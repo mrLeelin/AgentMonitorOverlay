@@ -7,9 +7,8 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
 import { StaticCredentialReader } from "./credentials.js";
-import { ClaudeRuntime } from "./claude/claude-runtime.js";
+import { ClaudeRuntime, DshRuntime } from "../host-runtimes.js";
 import { newLive } from "./claude/live.js";
-import { DshRuntime } from "./dsh/dsh-runtime.js";
 import { DshTranscript } from "./dsh/transcript.js";
 import type { RuntimeCore } from "./runtime.js";
 

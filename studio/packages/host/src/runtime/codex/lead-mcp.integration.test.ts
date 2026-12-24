@@ -9,7 +9,7 @@ import { McpIdentities } from "../../mcp/identity.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexServerManager } from "./server-manager.js";
 
 // A real app-server and AMO HTTP MCP with a scripted model: management writes must work without file access.

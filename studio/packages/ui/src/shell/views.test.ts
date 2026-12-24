@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workbenchEntries } from "./entries.js";
 import { backTo, withOrigin, visibleViews, viewAvailable, type AnyViewDef } from "./views.js";
 
 describe("where a task page returns", () => {
@@ -29,6 +30,13 @@ describe("workbench views", () => {
     { kind: "team", enabledBy: "teamTasksEnabled", render: () => null },
     { kind: "panorama", experimental: "panorama", render: () => null },
   ];
+  it("distinguishes a pending Host from an older Host and keeps chat available when only the board is off", () => {
+    expect(workbenchEntries(null)).toEqual({ teamPlatform: false, unity: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false });
+    expect(workbenchEntries({ teamTasksEnabled: true })).toEqual({ teamPlatform: true, unity: true, teamTasksEnabled: true, botsEnabled: true, orderAttention: true });
+    expect(workbenchEntries({ modules: { teamPlatform: true, unity: false }, teamTasksEnabled: false })).toEqual({
+      teamPlatform: true, unity: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false,
+    });
+  });
   it("does not restore a missing platform even with a saved board switch", () => {
     const settings = { teamTasksEnabled: true, modules: { teamPlatform: false, unity: true } };
     const current = visibleViews(pages, settings);

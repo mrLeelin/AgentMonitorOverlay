@@ -9,7 +9,7 @@ import { mockCodexProvider, removeTempDir, startMockModel } from "@amo-studio/te
 import { writeModelPrefs } from "../../core/model-prefs.js";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexServerManager } from "./server-manager.js";
 
 it("hands a real Codex app-server turn off to a second local provider on HTTP 401", async () => {

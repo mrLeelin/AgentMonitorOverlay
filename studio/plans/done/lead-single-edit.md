@@ -18,4 +18,4 @@
 
 ## 验证入口
 
-在 `studio/` 下低优先级运行主控权限与派工单测，见 `packages/host/src/features/tasks/lead-patch.test.ts`、`packages/host/src/mcp/lead-permissions.test.ts` 和 `packages/host/src/features/taskplans/ownership.test.ts`。构建后运行 `e2e/studio/lead-patch.spec.ts`，在独立的模拟模型桌面端核对草稿、预览、拒绝、确认、只读权限和预览过期。
+在 `studio/` 下低优先级运行主控权限与派工单测，见 `packages/host/src/features/taskfiles/lead-patch.test.ts`、`packages/host/src/mcp/lead-permissions.test.ts` 和 `packages/host/src/features/taskplans/ownership.test.ts`。构建后运行 `e2e/studio/lead-patch.spec.ts`，在独立的模拟模型桌面端核对草稿、预览、拒绝、确认、只读权限和预览过期。

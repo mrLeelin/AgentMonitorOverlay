@@ -1,5 +1,5 @@
 import type { Annotation, Id, NewAnnotationInput } from "@amo-studio/protocol";
-import { composeAnnotationMessage } from "@amo-studio/protocol";
+import { annotationNumbers } from "../../core/annotation-refs.js";
 import { newId } from "../../store/store.js";
 import type { SendMode } from "../../runtime/runtime.js";
 import { HostError } from "../../core/shared.js";
@@ -83,47 +83,9 @@ export class ReviewFeature extends Feature<"sessions"> {
 
   private nextAnnotationNumber(sessionId: Id): number {
     const key = `annotation-seq:${sessionId}`;
-    const n = Math.max(Number(this.store.getKv(key)?.value ?? 0) || 0, this.annotationNumbers(sessionId).max) + 1;
+    const n = Math.max(Number(this.store.getKv(key)?.value ?? 0) || 0, annotationNumbers(this.store.listAnnotations(sessionId)).max) + 1;
     this.store.setKv(key, String(n));
     return n;
-  }
-
-  /** Each annotation's number; older ones made before numbers existed count in the order they were made. */
-  annotationNumbers(sessionId: Id): { of(a: Annotation): number; max: number } {
-    const list = [...this.store.listAnnotations(sessionId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-    const numbers = new Map<Id, number>();
-    let max = 0;
-    for (const a of list) {
-      const n = a.n ?? max + 1;
-      numbers.set(a.id, n);
-      max = Math.max(max, n);
-    }
-    return { of: (a) => numbers.get(a.id) ?? a.n ?? 0, max };
-  }
-
-  /**
-   * The annotations a message refers to, numbered, and marks them sent once it went out. Annotations of another
-   * session are refused.
-   */
-  referencedAnnotations(sessionId: Id, ids: readonly Id[]): { refs: Array<{ n: number; quote: string; note: string }>; markSent(): void } {
-    const all = this.store.listAnnotations(sessionId);
-    const numbers = this.annotationNumbers(sessionId);
-    const chosen = [...new Set(ids)].map((id) => {
-      const a = all.find((x) => x.id === id);
-      if (!a) throw new HostError("bad_request", `annotation ${id} is not one of this session's`);
-      return a;
-    });
-    return {
-      refs: chosen.map((a) => ({ n: numbers.of(a), quote: a.quote, note: a.note })),
-      markSent: () => {
-        const at = new Date().toISOString();
-        for (const a of chosen) {
-          const next = { ...a, n: numbers.of(a), sentAt: at };
-          this.store.putAnnotation(next);
-          this.publish({ type: "annotation.upserted", annotation: next });
-        }
-      },
-    };
   }
 
   private requireAnnotation(id: Id): Annotation {

@@ -12,7 +12,7 @@ import { git } from "../gitreview/git.js";
 import { readyToRemove } from "../taskplans/worktrees.js";
 import { HostService } from "../../service.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 
 vi.mock("../gitreview/git.js", { spy: true });
 vi.mock("../taskplans/worktrees.js", { spy: true });

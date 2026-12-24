@@ -1,6 +1,7 @@
 import { executionPlanTool } from "@amo-studio/protocol";
 import { z } from "zod";
-import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { fail, json, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
+import type { HostCore } from "../../core/feature.js";
 import { PLAN_TOOL } from "../../mcp/names.js";
 import { readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { planFields, planStatus } from "../../runtime/execution-plan.js";
@@ -11,7 +12,7 @@ const schema = z.object({
 }).strict();
 
 /** The MCP bridge can wrap tool names and hide arguments. Record only accepted snapshots here, at the caller's turn. */
-export function planTools({ service, caller }: ToolContext, discovering: boolean): AmoTool[] {
+export function planTools(service: Pick<HostCore, "store" | "publish">, caller: McpCaller | null, discovering: boolean): AmoTool[] {
   const { store } = service;
   const mode = readExecutionPlanMode(store);
   if (mode === "off") return [];

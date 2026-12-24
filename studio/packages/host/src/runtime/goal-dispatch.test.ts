@@ -6,7 +6,7 @@ import type { ModelProfile, Session, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
-import { CodexRuntime } from "./codex/codex-runtime.js";
+import { CodexRuntime } from "../host-runtimes.js";
 import { FakeServers } from "./codex/fake-servers.test-support.js";
 import { currentMessagePurpose, pendingMessagePurpose } from "./message-purpose.js";
 

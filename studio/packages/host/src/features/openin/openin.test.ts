@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_HTML_PREVIEW_BYTES, MAX_TEXT_FILE_BYTES, type GitEditorOpenResult, type GitEditorState, type ModelProfile, type OpenInResult, type TextFile, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";

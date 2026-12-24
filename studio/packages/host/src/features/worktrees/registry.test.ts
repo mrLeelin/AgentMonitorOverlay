@@ -3,7 +3,8 @@ import { registerGuide } from "../../core/verification-guides.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";
-import { RuntimeRouter, type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
+import { RuntimeRouter } from "../../host-runtimes.js";
+import { type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { Store } from "../../store/store.js";
 import { DIRECT_WORKTREE_PREFIX, releaseDirectWorktree, replaceWorktreeInstructions, sessionWorktreeInstructions, worktreeId, type DirectWorktree } from "./registry.js";
 

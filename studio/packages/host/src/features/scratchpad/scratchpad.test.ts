@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { DEFAULT_SCRATCHPAD_SHORTCUT, normalizeShortcut, type Attachment, type HostEvent, type ModelProfile, type Scratchpad, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";

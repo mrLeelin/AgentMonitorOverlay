@@ -1,68 +1,57 @@
-import type { Id, ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StudioModules, Task, Topic, Workspace } from "@amo-studio/protocol";
 import type { HostEventInput, Store } from "../store/store.js";
 import type { SessionRuntimeApi } from "../runtime/runtime.js";
-import type { HostService } from "../service.js";
-import type { HostErrorCode } from "@amo-studio/protocol";
+import type { DispatchTiming } from "./dispatch-timing.js";
+import type { HostOptions } from "./options.js";
 
-/**
- * The features HostService holds, by the name it holds them under (service.ts checks this list against its fields).
- * A feature names the ones it uses in `Feature<…>` (plans/host-structure.md 8c, 2026-11-06).
- */
-export type FeatureName =
-  | "projects"
-  | "config"
-  | "claudeAccounts"
-  | "tasks"
-  | "topics"
-  | "sessions"
-  | "planning"
-  | "collab"
-  | "canvases"
-  | "canvasReview"
-  | "review"
-  | "promptTemplates"
-  | "mcp"
-  | "attachments"
-  | "scratchpad"
-  | "gitReview"
-  | "viewPacks"
-  | "files"
-  | "openIn"
-  | "marks"
-  | "topicDocs"
-  | "topicMemory"
-  | "taskPlans"
-  | "worktrees"
-  | "orchestration"
-  | "sharedContext"
-  | "relays"
-  | "chatFiles"
-  | "cli"
-  | "data"
-  | "stats"
-  | "channels"
-  | "dsh"
-  | "maintenance"
-  | "devices"
-  | "teamTasks"
-  | "gorilla"
-  | "duty"
-  | "bots"
-  | "botLeads";
+/** Local Review services need no model, profiles or Studio workflows. */
+export interface WorkspaceHost {
+  readonly store: Store;
+  readonly liveWindows: number;
+  publish(event: HostEventInput): HostEvent;
+  requireWorkspace(id: Id): Workspace;
+  requireLiveWorkspace(id: Id): Workspace;
+  requireSession?(id: Id): Session;
+}
 
-/** The Host without its features: the store, the runtimes, the event stream and the helpers every feature shares. */
-export type HostCore = Omit<HostService, FeatureName | "business">;
+/** Only shared operations are visible by default. Specific services are granted below. */
+export interface HostCore extends WorkspaceHost {
+  readonly runtime: SessionRuntimeApi;
+  readonly profiles: readonly ModelProfile[];
+  readonly options: HostOptions;
+  readonly modules: StudioModules;
+  readonly dispatchTiming: Pick<DispatchTiming, "log" | "expectFirstWork">;
+  readonly stopping: boolean;
+  allProfiles(): ModelProfile[];
+  profileByRef(ref: string): ModelProfile;
+  requireProfile(id: Id): ModelProfile;
+  commonWorkspace(): Workspace;
+  optionalWorkspace(value: unknown): Id | null;
+  requireTask(id: Id): Task;
+  requireTopic(id: Id): Topic;
+  requireLiveTopic(id: Id): Topic;
+  requireSession(id: Id): Session;
+  log(line: string): void;
+  wrap<T>(fn: () => Promise<T>, fallback?: HostErrorCode): Promise<T>;
+  transaction<T>(fn: () => T): T;
+  trackWorkflow<T>(work: () => Promise<T>): Promise<T>;
+  emit(name: "event", event: HostEvent): boolean;
+  on(name: "event", listener: (event: HostEvent) => void): void;
+  off(name: "event", listener: (event: HostEvent) => void): void;
+  observe(listener: (event: HostEvent) => void): void;
+  routingGroupSignature(task: Task | null | undefined): { id: Id; name: string; routes: string } | null;
+  platformUnavailable(taskId?: Id | null, sessionId?: Id): boolean;
+  assertPlatformAvailable(taskId?: Id | null, sessionId?: Id): void;
+  originalTaskContext(id: Id): string;
+  readonly hasTeamPlatform: boolean;
+  teamTasksEnabled(): boolean;
+  requireTeamTasks(): void;
+}
 
-/**
- * The Host as a feature (or a part of one, or a module of its folder) may use it: its core, and the features `D` it
- * declared. Modules of a feature's folder that need other features take this instead of HostService, so what they
- * use is declared too (src/features/feature-deps.test.ts reads the declarations).
- */
-export type FeatureHost<D extends FeatureName = never> = HostCore & Pick<HostService, D>;
-
-/** Local Review services must not need a model runtime, profiles or the Studio workflow. */
-export type WorkspaceHost = Pick<HostService, "store" | "liveWindows" | "publish" | "requireWorkspace" | "requireLiveWorkspace">
-  & Partial<Pick<HostService, "requireSession">>; // Only Studio can resolve a conversation or its worktree.
+/** Studio supplies its catalog by declaration merging in service.ts. No concrete service type enters the kernel. */
+export interface FeatureServices {}
+export type FeatureName = keyof FeatureServices;
+export type FeatureHost<D extends FeatureName = never> = HostCore & Pick<FeatureServices, D>;
 
 export abstract class WorkspaceFeature<H extends WorkspaceHost = WorkspaceHost> {
   constructor(protected readonly host: H) {}
@@ -93,11 +82,11 @@ export abstract class Feature<D extends FeatureName = never> extends WorkspaceFe
   get profiles(): readonly ModelProfile[] {
     return this.host.profiles;
   }
-  protected get options(): HostService["options"] {
+  protected get options(): HostOptions {
     return this.host.options;
   }
   /** The other features this one declared (`D`). */
-  protected get f(): Pick<HostService, D> {
+  protected get f(): Pick<FeatureServices, D> {
     return this.host;
   }
 

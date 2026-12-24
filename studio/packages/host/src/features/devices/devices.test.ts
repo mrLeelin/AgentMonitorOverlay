@@ -7,7 +7,7 @@ import { expect, it, afterEach, vi } from "vitest";
 import { Store } from "../../store/store.js";
 import { HostService } from "../../service.js";
 import { StaticCredentialReader } from "../../runtime/credentials.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { exchange, privateIP } from "./transport.js";
 import type { DeviceRight, ModelProfile, RemoteAction } from "@amo-studio/protocol";

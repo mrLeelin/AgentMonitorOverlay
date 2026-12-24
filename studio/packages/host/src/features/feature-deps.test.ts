@@ -1,19 +1,17 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SRC, FEATURES, sources, files, text, facts, rel, folderOf, isApi, featureProgram, reachingFeatures, actualGraph, cycles } from "./feature-graph.test-support.js";
 
 // Which features use which (plans/host-structure.md 8c, 2026-11-06). A feature names the others it uses in its class,
 // `class DutyFeature extends Feature<"sessions" | "tasks">`, and only those are on its `this.f` (core/feature.ts); a
 // module of its folder that needs the Host takes `FeatureHost<…>` the same way (guide/role.ts, remote's parts). Read
 // from the sources here, with the value imports of another feature's files, as a graph by folder (features/<name>):
 //   - an edge not in GRAPH below fails, and so does one in GRAPH that is gone (take it out);
-//   - a cycle (features that reach each other) not inside KNOWN_CYCLES fails: those are known and to be untangled.
+//   - every cycle between features fails, including one made entirely of declared edges.
 // Not counted: routes.ts and mcp.ts (the API, handed the whole Host), tests, `import type`, and imports of a file that
 // reaches no feature itself (gitreview/git.ts: plain helpers that happen to live in a folder).
 
-const SRC = resolve(fileURLToPath(import.meta.url), "..", "..");
-const FEATURES = join(SRC, "features");
 const HOW = "（依赖图：src/features/feature-deps.test.ts；为什么、怎么拆：plans/host-structure.md 的 8c）";
 
 /** features/<folder> → the folders it uses. Sorted; GRAPH lists every folder that uses another. */
@@ -26,20 +24,21 @@ const GRAPH: Record<string, string[]> = {
   devices: ["attachments", "bots", "canvas", "config", "orchestration", "sessions", "tasks", "topics"],
   duty: ["sessions", "tasks"],
   bots: ["attachments", "canvas", "datamgmt", "duty", "gitreview", "orchestration", "sessions", "sharedcontext", "taskplans", "tasks", "topics"],
-  botleads: ["bots", "canvas", "sessions", "taskplans", "tasks", "topics"],
+  botleads: ["attachments", "bots", "canvas", "sessions", "taskplans", "tasks", "topics"],
   gitreview: ["attachments", "orchestration", "sessions"],
   gorilla: ["botleads", "bots", "datamgmt", "sessions", "tasks", "topics"],
   guide: ["botleads", "config"],
+  taskfiles: ["botleads", "bots", "orchestration", "taskplans", "tasks", "worktrees"],
   marks: ["openin"],
-  orchestration: ["collab", "sessions", "sharedcontext", "tasks"],
+  orchestration: ["attachments", "collab", "sessions", "sharedcontext", "tasks"],
   planning: ["canvas", "tasks"],
   projects: ["tasks"],
   relays: ["collab", "sessions", "sharedcontext", "taskplans", "tasks"],
   review: ["sessions"],
   scratchpad: ["attachments"],
-  sessions: ["attachments", "collab", "config", "review", "sharedcontext", "tasks"],
-  taskplans: ["canvas", "collab", "orchestration", "sessions", "sharedcontext", "tasks", "topics"],
-  tasks: ["canvas", "config", "mcp", "sessions"],
+  sessions: ["attachments", "config", "sharedcontext", "tasks"],
+  taskplans: ["canvas", "collab", "config", "orchestration", "sessions", "sharedcontext", "tasks", "topics"],
+  tasks: ["attachments", "canvas", "config", "mcp"],
   teamtasks: ["attachments", "botleads", "bots", "gorilla", "orchestration", "sessions", "tasks", "topicdocs", "topics"],
   unity: ["verification"],
   verification: ["orchestration", "sessions"],
@@ -47,147 +46,6 @@ const GRAPH: Record<string, string[]> = {
   topics: ["tasks"],
   worktrees: ["bots", "taskplans", "tasks"],
 };
-
-/**
- * Known cycles, to be untangled (已知、待拆): each group is features that reach each other. The pairs in it, 2026-11-06:
- * tasks ⇄ sessions (a task starts sessions; a session starts tasks' sessions), sessions ⇄ collab
- * (mail goes into the inbox; reports go out as mail), sessions ⇄ review (sent annotations; quoted ones in a message),
- */
-const KNOWN_CYCLES: string[][] = [["collab", "review", "sessions", "tasks"]];
-
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) return sources(p);
-    return e.name.endsWith(".ts") && !e.name.endsWith(".test.ts") && !e.name.endsWith(".test-support.ts") ? [p] : [];
-  });
-}
-
-const rel = (file: string) => relative(FEATURES, file).replaceAll("\\", "/");
-const folderOf = (file: string): string | null => {
-  const parts = rel(file).split("/");
-  return parts.length > 1 && !parts[0]!.startsWith("..") ? parts[0]! : null;
-};
-/** The API files: they are handed the whole Host (8b types them), so they are not a feature's dependencies. */
-const isApi = (file: string) => /\/(routes|mcp)\.ts$/.test(rel(file)) || !folderOf(file);
-
-const files = sources(FEATURES);
-const text = new Map(files.map((f) => [f, readFileSync(f, "utf8")]));
-
-/** Both permanent fields and replaceable service getters declare the feature class. */
-function featureFolders(): Map<string, string> {
-  const classFolder = new Map<string, string>();
-  for (const f of files) for (const m of text.get(f)!.matchAll(/export class (\w+Feature) extends \w+\b/g)) classFolder.set(m[1]!, folderOf(f)!);
-  const out = new Map<string, string>();
-  for (const m of readFileSync(join(SRC, "service.ts"), "utf8").matchAll(/(?:readonly|get) (\w+)(?:\(\))?: (\w+Feature)\b/g)) {
-    const folder = classFolder.get(m[2]!);
-    if (folder) out.set(m[1]!, folder);
-  }
-  return out;
-}
-
-/** The feature names in each `Feature<…>` / `FeatureHost<…>` of a file: string literals, or a type of its folder naming them. */
-function declared(file: string): string[] {
-  const own = text.get(file)!;
-  const aliases = new Map<string, string>();
-  for (const f of files.filter((x) => folderOf(x) === folderOf(file))) {
-    for (const m of text.get(f)!.matchAll(/type (\w+) = ((?:\s*\|?\s*"\w+")+);/g)) aliases.set(m[1]!, m[2]!);
-  }
-  const names: string[] = [];
-  for (const m of own.matchAll(/\b(?:Feature|FeatureHost)<([^<>]*)>/g)) {
-    for (const token of m[1]!.split("|").map((t) => t.trim())) {
-      if (token === "never") continue;
-      const literal = /^"(\w+)"$/.exec(token);
-      if (literal) names.push(literal[1]!);
-      else if (aliases.has(token)) names.push(...[...aliases.get(token)!.matchAll(/"(\w+)"/g)].map((x) => x[1]!));
-      else throw new Error(`${rel(file)}：读不懂 Feature<${m[1]}> 里的 ${token}；写成 "名字" | "名字"，或者同一个文件夹里的 type X = "名字" | …`);
-    }
-  }
-  return names;
-}
-
-/** Relative value imports (and re-exports) of a file, resolved to files. `import type` and all-`type` lists do not count. */
-function valueImports(file: string): string[] {
-  const out: string[] = [];
-  for (const m of text.get(file)!.matchAll(/^(?:import|export)\s+(type\s+)?([\s\S]*?)\s+from\s+"(\.[^"]+)";/gm)) {
-    if (m[1]) continue;
-    const names = /\{([\s\S]*)\}/.exec(m[2]!)?.[1];
-    if (names && m[2]!.trim().startsWith("{") && names.split(",").every((n) => !n.trim() || /^type\s/.test(n.trim()))) continue;
-    const target = resolve(dirname(file), m[3]!.replace(/\.js$/, ".ts"));
-    if (existsSync(target)) out.push(target);
-  }
-  return out;
-}
-
-/** A file that reaches no feature: no Feature / FeatureHost, and what it imports of features/ reaches none either. */
-const leafMemo = new Map<string, boolean>();
-function isLeaf(file: string): boolean {
-  if (leafMemo.has(file)) return leafMemo.get(file)!;
-  leafMemo.set(file, true); // an import cycle among plain files stays plain
-  const own = text.get(file) ?? "";
-  const leaf = !/\bextends (?:Feature|WorkspaceFeature)\b|\bFeatureHost\b/.test(own) && valueImports(file).filter((t) => folderOf(t)).every(isLeaf);
-  leafMemo.set(file, leaf);
-  return leaf;
-}
-
-/** folder → used folder → where it is said. */
-function actualGraph(): Map<string, Map<string, string[]>> {
-  const folders = featureFolders();
-  const graph = new Map<string, Map<string, string[]>>();
-  const add = (from: string, to: string, where: string) => {
-    if (from === to) return;
-    const edges = graph.get(from) ?? new Map<string, string[]>();
-    edges.set(to, [...(edges.get(to) ?? []), where]);
-    graph.set(from, edges);
-  };
-  for (const file of files.filter((f) => !isApi(f))) {
-    const from = folderOf(file)!;
-    for (const name of declared(file)) {
-      const to = folders.get(name);
-      if (!to) throw new Error(`${rel(file)} 声明了 "${name}"，但 HostService（src/service.ts）没有叫这个名字的 feature`);
-      add(from, to, `${rel(file)} 的 Feature<…"${name}"…>`);
-    }
-    for (const target of valueImports(file)) {
-      const to = folderOf(target);
-      if (to && !isLeaf(target)) add(from, to, `${rel(file)} import 了 ${rel(target)}`);
-    }
-  }
-  return graph;
-}
-
-/** Strongly connected groups of two or more (Tarjan). */
-function cycles(graph: Map<string, Set<string>>): string[][] {
-  let index = 0;
-  const idx = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const on = new Set<string>();
-  const out: string[][] = [];
-  const visit = (v: string) => {
-    idx.set(v, index);
-    low.set(v, index++);
-    stack.push(v);
-    on.add(v);
-    for (const w of graph.get(v) ?? []) {
-      if (!idx.has(w)) {
-        visit(w);
-        low.set(v, Math.min(low.get(v)!, low.get(w)!));
-      } else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!));
-    }
-    if (low.get(v) === idx.get(v)) {
-      const group: string[] = [];
-      let w: string;
-      do {
-        w = stack.pop()!;
-        on.delete(w);
-        group.push(w);
-      } while (w !== v);
-      if (group.length > 1) out.push(group.sort());
-    }
-  };
-  for (const v of graph.keys()) if (!idx.has(v)) visit(v);
-  return out;
-}
 
 describe("feature dependencies", () => {
   const graph = actualGraph();
@@ -208,35 +66,108 @@ describe("feature dependencies", () => {
     expect(gone, `这些依赖已经没了，把它们从 GRAPH 里删掉${HOW}`).toEqual([]);
   });
 
-  it("has no cycle outside KNOWN_CYCLES", () => {
-    const fresh = cycles(plain).filter((group) => !KNOWN_CYCLES.some((known) => group.every((f) => known.includes(f))));
-    expect(
-      fresh.map((g) => g.join(" ⇄ ")),
-      `新的环：这些 feature 互相用到了。不要加进 KNOWN_CYCLES，改成单向：把两边都要的判断挪进 core/，或者让被调的一方在 src/service.ts 里接一个回调${HOW}`,
-    ).toEqual([]);
+  it("has no cycles between features", () => {
+    const groups = cycles(plain);
+    const edges = groups.flatMap(group => group.flatMap(from =>
+      [...graph.get(from)!].filter(([to]) => group.includes(to)).map(([to, where]) => `${from} → ${to}（${where.join("；")}）`)));
+    expect(edges, `功能模块形成循环依赖。共用判断下沉到 core/，跨模块操作在 Host 装配处连接${HOW}`).toEqual([]);
   });
 
-  it("lists in KNOWN_CYCLES only cycles still there", () => {
-    // Each known group must still be one cycle (a group that grew is the test above's); one that came apart is stale.
-    const now = cycles(plain);
-    const stale = KNOWN_CYCLES.filter((known) => !now.some((g) => known.every((f) => g.includes(f)))).map((k) => k.join(" ⇄ "));
-    expect(
-      stale,
-      `这些环已经拆开了（全部或一部分）：把 KNOWN_CYCLES 改成现在还在的环 ${JSON.stringify(now.filter((g) => KNOWN_CYCLES.some((k) => g.some((f) => k.includes(f)))))}，在 plans/host-structure.md 的 8c 记一笔${HOW}`,
-    ).toEqual([]);
+  it("checks side effects, mixed imports, re-exports and literal dynamic imports", () => {
+    const testFile = join(FEATURES, "tasks", "imports.fixture.ts");
+    const inspectImports = featureProgram([], new Map([[testFile, [
+      "import './start.js';",
+      "import type { A } from './types.js';",
+      "import { type B } from './interfaces.js';",
+      "export { type C } from './models.js';",
+      "import D, { type E } from './default.js';",
+      "export { type T, run } from './worker.js';",
+      "export * from './all.js';",
+      "const load = () => import('./late.js');",
+      "type Hidden = import('./shape.js').Shape;",
+      "const helper = require('./helper.js');",
+      "// import './example.js';",
+      "const sample = \"import('./example.js')\";",
+    ].join("\n")]]));
+    expect(inspectImports(testFile).imports).toEqual(["./start.js", "./default.js", "./worker.js", "./all.js", "./late.js", "./helper.js"]);
+  });
+
+  it("resolves renamed, forwarded, inline and borrowed host types in the caller's own folder", () => {
+    const example = join(FEATURES, "tasks", "caller.fixture.ts");
+    const inspectExample = featureProgram([join(SRC, "core/feature.ts"), join(SRC, "service.ts")], new Map([
+      [join(SRC, "core/aliases.fixture.ts"), [
+        'import type { FeatureHost, FeatureName } from "./feature.js";',
+        'export interface Inherited extends FeatureHost<"worktrees"> {}',
+        'export type Preselected = FeatureHost<"collab">;',
+        'export type Mixed<T extends FeatureName> = FeatureHost<T | "bots">;',
+      ].join("\n")],
+      [join(FEATURES, "tasks", "bridge.fixture.ts"), [
+        'export type { FeatureHost as Access } from "../../core/feature.js";',
+        'export type { Mixed, Preselected, Inherited } from "../../core/aliases.fixture.js";',
+      ].join("\n")],
+      [example, [
+        'import { Feature as Base } from "../../core/feature.js";',
+        'import type { Access, Mixed, Preselected, Inherited } from "./bridge.fixture.js";',
+        'class Custom extends Base<"review"> {}',
+        'type Inline = import("../../core/feature.js").FeatureHost<"attachments">;',
+        'type Whole = import("../../service.js").HostService;',
+        'function run(a: Access<"sessions">, b: Mixed<"canvases">, c: Preselected, d: Inherited) {}',
+        '// FeatureHost<"duty">',
+        'const hint = \'Feature<"topics">\';',
+      ].join("\n")],
+    ]));
+    const scan = inspectExample(example);
+    expect(scan.importsHost).toBe(true);
+    expect(scan.imports).toEqual(["../../core/feature.js"]);
+    expect([...scan.declared].sort()).toEqual(["attachments", "review", "sessions"]);
+    expect([...scan.dependencies].sort()).toEqual(["attachments", "bots", "canvases", "collab", "review", "sessions", "worktrees"]);
+    expect(cycles(new Map([["sessions", new Set(["tasks"])], ["tasks", scan.dependencies]]))).toEqual([["sessions", "tasks"]]);
+  });
+
+  it("rejects borrowing the entire service catalog even through a renamed import", () => {
+    const example = join(FEATURES, "tasks", "catalog.fixture.ts");
+    const scan = featureProgram([join(SRC, "core/feature.ts"), join(SRC, "service.ts")], new Map([
+      [example, 'import type { FeatureServices as All } from "../../core/feature.js"; type Context = All;'],
+    ]));
+    expect(scan(example).importsHost).toBe(true);
+  });
+
+  it("rejects a whole Host obtained from the MCP context, including an indexed alias", () => {
+    const kit = join(SRC, "mcp", "context.fixture.ts");
+    const handler = join(FEATURES, "tasks", "handler.fixture.ts");
+    const whole = join(FEATURES, "tasks", "whole.fixture.ts");
+    const alias = join(FEATURES, "tasks", "alias.fixture.ts");
+    const inspectFixture = featureProgram([], new Map([
+      [kit, 'class HostService {} export interface ToolContext { service: HostService } export type Ctx = ToolContext;'],
+      [alias, 'import type { Ctx } from "../../mcp/context.fixture.js"; function handle(ctx: Ctx) { return ctx.service; }'],
+      [handler, 'import type { ToolContext as C } from "../../mcp/context.fixture.js"; type Service = C["service"];'],
+      [whole, 'import type { ToolContext as C } from "../../mcp/context.fixture.js"; function run(ctx: C) {}'],
+    ]));
+    expect(inspectFixture(handler).importsHost).toBe(true);
+    expect(inspectFixture(alias).importsHost).toBe(true);
+    expect(inspectFixture(whole).importsHost).toBe(true);
+  });
+
+  it("finds indirect cycles and distinguishes a plain helper loop from a loop reaching a feature", () => {
+    const graph = new Map([["a", ["b", "service"]], ["b", ["a"]], ["x", ["y"]], ["y", ["x"]]]);
+    expect([...reachingFeatures(graph, ["service"])].sort()).toEqual(["a", "b", "service"]);
+    const base = new Map([["review", new Set(["sessions"])], ["sessions", new Set(["tasks"])]]);
+    expect(cycles(base)).toEqual([]);
+    base.set("tasks", new Set(["review"]));
+    expect(cycles(base)).toEqual([["review", "sessions", "tasks"]]);
   });
 
   it("declares only features it uses", () => {
     const unused: string[] = [];
-    for (const file of files.filter((f) => !isApi(f) && /\bextends Feature<|\bclass \w+Feature extends \w+/.test(text.get(f)!))) {
+    for (const file of files.filter(f => !isApi(f) && facts.get(f)!.declared.size)) {
       const folderText = files.filter((f) => folderOf(f) === folderOf(file) && !isApi(f)).map((f) => text.get(f)!).join("\n");
-      for (const name of declared(file)) if (!new RegExp(`\\.${name}\\b`).test(folderText)) unused.push(`${rel(file)}："${name}"`);
+      for (const name of facts.get(file)!.declared) if (!new RegExp(`\\.${name}\\b`).test(folderText)) unused.push(`${rel(file)}："${name}"`);
     }
     expect(unused, `声明了却没用到的 feature：从 Feature<…> 里删掉${HOW}`).toEqual([]);
   });
 
   it("reaches the Host only through Feature<…> / FeatureHost<…> outside the API files", () => {
-    const whole = files.filter((f) => !isApi(f) && /^import[^;]*\bHostService\b[^;]*from\s+"[./]*service\.js";/m.test(text.get(f)!)).map(rel);
+    const whole = files.filter(f => !isApi(f) && facts.get(f)!.importsHost).map(rel);
     expect(whole, `这些文件拿了整个 HostService，它们用到哪些 feature 就看不出来了：改成 FeatureHost<"用到的"…>（core/feature.ts）${HOW}`).toEqual([]);
   });
 });

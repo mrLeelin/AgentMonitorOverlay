@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import type { Session } from "@amo-studio/protocol";
-import { worktreePathKey } from "../features/worktrees/registry.js";
+import { worktreePathKey } from "../core/worktree-path.js";
 import type { Store } from "./store.js";
 
 // Reserve before turn/start. The request can finish after turn/completed, or lose its reply.

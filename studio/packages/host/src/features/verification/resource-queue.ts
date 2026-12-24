@@ -1,8 +1,8 @@
 import { PendingWork } from "../../core/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { inTurn, type Id, type ResourceQueueEntry, type SessionItem } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import { inTurn, type Id, type ResourceQueueEntry, type SessionItem, type TaskResult } from "@amo-studio/protocol";
+import type { FeatureHost, HostCore } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { taskOwnership } from "../../store/task-ownership.js";
@@ -11,7 +11,29 @@ import { editorResourceId, recordEditorUsage, type EditorUsage } from "./editor-
 import { ResourceReceipts, type Receipt } from "./resource-receipts.js";
 
 const OFFER_MS = 120_000;
-export type QueueHost = FeatureHost<"sessions" | "orchestration">;
+export interface QueueHost extends Pick<HostCore, "store" | "observe" | "publish" | "log"> {
+  latestResult(taskId: Id): Pick<TaskResult, "id" | "state" | "reopened"> | undefined;
+  isPaused(sessionId: Id): boolean;
+  remindCurrentTurn(item: SessionItem, turnId: Id): void;
+  expire(itemId: Id): void;
+  wake(sessionId: Id, text: string, messageId?: Id): Promise<unknown>;
+}
+
+/** Keep services on the Studio side. Resolve the current inbox and result at the point of use. */
+export function queueHost(host: FeatureHost<"sessions" | "orchestration">): QueueHost {
+  return Object.freeze<QueueHost>({
+    store: host.store,
+    observe: listener => host.observe(listener),
+    publish: event => host.publish(event),
+    log: line => host.log(line),
+    latestResult: taskId => host.orchestration.results(taskId).at(-1),
+    isPaused: id => host.sessions.inbox.isPaused(id),
+    remindCurrentTurn: (item, turnId) => host.sessions.inbox.remindCurrentTurn(item, turnId),
+    expire: id => host.sessions.inbox.expire(id, "资源排队已结束。"),
+    wake: (id, text, messageId) => host.sessions.inbox.put(id, text, undefined, messageId, { purpose: "work" }),
+  });
+}
+
 export type QueueTicket = {
   sessionId: Id; taskId?: Id; attemptId?: string; assignment: string; project: string; acquired: boolean; turnId?: Id;
   offeredAt?: number; messageId?: Id; since?: number; failure?: ResourceQueueEntry["failure"];
@@ -74,14 +96,14 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected owner(sessionId: Id) {
     const context = resourceCaller(this.host.store, sessionId);
-    if (!context || keepsAcceptance(currentMessagePurpose(this.host.store, sessionId)) || !inTurn(context.session.status) || this.host.sessions.inbox.isPaused(sessionId)) {
+    if (!context || keepsAcceptance(currentMessagePurpose(this.host.store, sessionId)) || !inTurn(context.session.status) || this.host.isPaused(sessionId)) {
       throw new HostError("read_only", "请从原项目可写执行主会话的工作回合申请资源。隔离验收沿用原验收队列。");
     }
     return context;
   }
 
   protected context(taskId: Id): string {
-    const latest = this.host.orchestration.results(taskId).at(-1);
+    const latest = this.host.latestResult(taskId);
     const task = this.host.store.getTask(taskId);
     return JSON.stringify([this.basis?.(taskId), taskOwnership(this.host.store, taskId)?.testScope,
       latest?.id, latest?.state, latest?.reopened, task?.title, task?.description, task?.requiredChecks]);
@@ -156,14 +178,14 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   private eligible(ticket: Ticket<P>): boolean {
-    const { store, sessions } = this.host;
+    const { store } = this.host;
     const context = resourceCaller(store, ticket.sessionId);
-    if (!context || context.assignment !== ticket.assignment || sessions.inbox.isPaused(ticket.sessionId)) return false;
+    if (!context || context.assignment !== ticket.assignment || this.host.isPaused(ticket.sessionId)) return false;
     const { status } = context.session;
     if (status === "interrupted" || status === "error") return false;
     if (ticket.acquired) return this.policy.lifetime === "session" || inTurn(status) && !keepsAcceptance(currentMessagePurpose(store, ticket.sessionId)) &&
       (!ticket.turnId || store.findItems(ticket.sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id === ticket.turnId);
-    if (context.task.column === "review" && this.host.orchestration.results(context.task.id).at(-1)?.state === "submitted") return false;
+    if (context.task.column === "review" && this.host.latestResult(context.task.id)?.state === "submitted") return false;
     return true;
   }
 
@@ -327,7 +349,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: Close, reported?: Reminder<P>): void {
-    const { store, sessions } = this.host;
+    const { store } = this.host;
     const seen = new Set(rows.filter(t => t.acquired || t.messageId).map(t => t.project)), notify: Ticket<P>[] = [];
     for (const row of rows) {
       if (row.failure || seen.has(row.project)) continue;
@@ -367,7 +389,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       });
       for (const { item, turnId } of notices) {
         this.host.publish({ type: "item.appended", item });
-        if (turnId) sessions.inbox.remindCurrentTurn(item, turnId);
+        if (turnId) this.host.remindCurrentTurn(item, turnId);
       }
       this.host.publish({ type: "resource-queues.changed" });
     }
@@ -379,12 +401,12 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       this.timer = setTimeout(() => this.schedule(), Math.max(1, Math.min(15_000, ...untilOffer, ...untilReminder))).unref();
     }
     for (const old of previous) if (old.messageId && !rows.some(row => row.messageId === old.messageId)) {
-      sessions.inbox.expire(old.messageId, "资源排队已结束。");
+      this.host.expire(old.messageId);
     }
     for (const row of notify) {
       const text = this.policy.wake(basename(row.project));
       if (this.stopped) return;
-      void this.deliveries.track(() => sessions.inbox.put(row.sessionId, text, undefined, row.messageId, { purpose: "work" })).catch(error => {
+      void this.deliveries.track(() => this.host.wake(row.sessionId, text, row.messageId)).catch(error => {
         if (this.stopped || !store.db.isOpen) return;
         this.host.log(`资源排队通知未送达：${String(error)}`);
         const now = this.tickets();

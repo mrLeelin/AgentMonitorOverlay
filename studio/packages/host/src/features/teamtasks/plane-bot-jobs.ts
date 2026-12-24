@@ -24,9 +24,8 @@ import { PlaneOriginalReviews } from "./plane-original-review.js";
 import { reviewRoot } from "../gitreview/review-repository.js";
 
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
-import type { SharedUnityReviews, UnityCandidate } from "../unity/shared-review.js";
+import type { OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../unity/order-contract.js";
 import { resolveUnityLayout } from "../unity/layout.js";
-import type { TaskVerificationInput } from "../unity/task-review.js";
 import { planeTicketChatId, planeTicketChatJobId } from "@amo-studio/protocol";
 
 type JobRow = {
@@ -103,7 +102,7 @@ function allRepairPaths(paths: UnityRepairPaths): string[] {
 
 const repairBlockPrefix = (runId: string) => "上轮失败 " + runId + " 对应的返工文件没有变化，已停止重复排队";
 
-function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<SharedUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
+function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<OrderReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
   if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !checks.length ||
       outcome.checks.length !== checks.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
   const verified: TaskAcceptanceCheck[] = [];
@@ -203,6 +202,7 @@ async function checkFiles(cwd: string | undefined, baseCommit: string | null): P
   }
 }
 
+
 export class PlaneBotJobs {
   private readonly advancing = new Map<string, Promise<void>>();
   private readonly archiving = new Set<string>();
@@ -216,9 +216,9 @@ export class PlaneBotJobs {
   private get store() { return this.host.store; }
 
   private readonly originalReviews: PlaneOriginalReviews;
-  get unityReviews(): SharedUnityReviews {
-    if (!this.host.unity) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
-    return this.host.unity.reviews;
+  get unityReviews(): OrderReviews {
+    if (!this.verification) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
+    return this.verification.reviews;
   }
   private readonly pendingOriginalReviews = new Set<string>();
   private readonly startingOriginalCheckouts = new Map<string, Promise<void>>();
@@ -390,7 +390,7 @@ export class PlaneBotJobs {
   assertSharedUnityAcceptance(taskId: string, result: TaskResult, integrating = false): void {
     if (!integrating) this.originalReviews.assertPushComplete(taskId, result.id);
     if (!this.requiresSharedUnityEvidence(taskId, result)) return;
-    if (!this.host.unity) throw new HostError("read_only", "请在装配 Unity 的工作台核验工单交付。");
+    if (!this.verification) throw new HostError("read_only", "请在装配 Unity 的工作台核验工单交付。");
     const job = this.taskJob(taskId), scope = job && this.originalScope(job);
     const review = scope && this.originalReviews.view(scope, result.id);
     const managed = planeManagedScope(this.store, taskId);
@@ -407,7 +407,7 @@ export class PlaneBotJobs {
   }
 
   canVerifyUnity(sessionId: string): boolean {
-    if (!this.host.unity) return false;
+    if (!this.verification) return false;
     const taskId = this.store.getSession(sessionId)?.taskId;
     const scope = taskId && planeManagedScope(this.store, taskId);
     return !!scope && taskId === scope.root_task_id && usesPlaneSharedCheckout(this.store, scope);
@@ -509,7 +509,7 @@ export class PlaneBotJobs {
 
   /** The submitted checks stay as filed. Display completed checks only for the matching current candidate and report. */
   async verifiedUnityChecks(taskId: string, resultId: string, documentId?: string): Promise<TaskAcceptanceCheck[] | undefined> {
-    if (!this.host.unity) return;
+    if (!this.verification) return;
     if (!documentId) return;
     const job = this.taskJob(taskId), scope = job && this.originalScope(job);
     if (!job || !scope || scope.taskId !== taskId) return;
@@ -522,7 +522,7 @@ export class PlaneBotJobs {
   }
 
   private async unityChecksForDelivery(job: JobRow, result: TaskResult, review: PlaneOriginalReview | undefined, receipt: BotReportReceipt | undefined): Promise<TaskAcceptanceCheck[] | undefined> {
-    if (!this.host.unity) return;
+    if (!this.verification) return;
     if (!review?.commit || review.resultId !== result.id || !["ready", "integrating", "integrated"].includes(review.state) ||
         !receipt?.passed || receipt.docId !== result.planeBotVerification?.documentId) return;
     const candidate = this.unityCandidate(job, result, review.commit);
@@ -664,7 +664,7 @@ export class PlaneBotJobs {
   }
 
   private async notifyUnityBot(job: JobRow, result: TaskResult): Promise<void> {
-    if (!this.host.unity) return;
+    if (!this.verification) return;
     if (!this.store.db.isOpen || !job.root_task_id || !this.host.teamTasksEnabled() || !this.sameAccount(job)) return;
     const scope = this.originalScope(job);
     const managed = scope && planeManagedScope(this.store, scope.taskId);
@@ -717,12 +717,12 @@ export class PlaneBotJobs {
   }
 
   constructor(private readonly host: FeatureHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics" | "topicDocs">, private readonly board: TeamBoardHost,
-    private readonly feedback: PlaneBotFeedback) {
+    private readonly feedback: PlaneBotFeedback, private readonly verification: OrderVerification | undefined) {
     const changed = (id: string) => {
       const job = this.findJob(id);
       if (job) this.changed(job.item_id, job.task_id, job.root_task_id);
     };
-    if (host.unity) host.unity.orders = {
+    verification?.connect({
       enabled: () => host.teamTasksEnabled(),
       current: run => {
         const job = this.findJob(run.jobId), scope = job && this.originalScope(job);
@@ -740,9 +740,9 @@ export class PlaneBotJobs {
           });
         });
       },
-    };
+    });
     this.originalReviews = new PlaneOriginalReviews(host, changed, new PlaneOriginalSelfTest(host),
-      (scope, resultId, commit) => host.unity?.reviews.proof({ jobId: scope.id, taskId: scope.taskId, resultId, commit }));
+      (scope, resultId, commit) => verification?.reviews.proof({ jobId: scope.id, taskId: scope.taskId, resultId, commit }));
     feedback.canResumeRework = (botId, jobId) => this.hasSlot(botId, jobId);
   }
 
@@ -1349,7 +1349,7 @@ export class PlaneBotJobs {
     const oldScope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
     const sharedUnity = job.root_task_id ? !!oldScope && usesPlaneSharedUnity(this.store, oldScope)
       : process.platform === "win32" && !!job.use_worktree && !!resolveUnityLayout(workspace.path, job.base_commit!);
-    if (sharedUnity && !this.host.unity) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
+    if (sharedUnity && !this.verification) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
     // 总主控的共享执行树 (2026-12-02): every new job with its own worktree; a root approved before keeps its mode (decision C).
     const leadTree = job.root_task_id ? !!oldScope && usesPlaneLeadTree(this.store, oldScope) : !!job.use_worktree;
     this.host.transaction(() => {
@@ -2018,7 +2018,7 @@ export class PlaneBotJobs {
         return { error: review.message || "共享验收提交准备受阻，请查看主控会话或处理冲突。" };
       }
       if (this.pendingOriginalReviews.has(job.id) || !review || review.state === "pending") { this.clearStallTimer(job.id); return; }
-      const run: PlaneUnityRun | undefined = this.host.unity?.reviews.latestRun(job.id, rootId, latest.id, review.commit);
+      const run: PlaneUnityRun | undefined = this.verification?.reviews.latestRun(job.id, rootId, latest.id, review.commit);
       if (run && ["queued", "preparing", "opening", "recording", "playing"].includes(run.state)) { this.clearStallTimer(job.id); return; }
       if (leadTurn?.type !== "turn" || !leadTurn.endedAt || leadTurn.state === "running") return;
       const sinceMs = Math.max(lastActiveMs, Date.parse(latest.updatedAt) || 0);
@@ -2232,7 +2232,7 @@ export class PlaneBotJobs {
       const previous = saved && JSON.parse(saved) as WritebackAttempt;
       if (!fresh && previous && previous.resultId === result.id) return previous;
       const run = original?.commit && original.resultId === result.id
-        ? this.host.unity?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
+        ? this.verification?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
       // 旧版仅保留回写行，沿用原来的对账方式。新版单独记录是否已经开始提交摘要。
       const pending = { resultId: result.id, runId: run?.state === "ready" && run.video ? run.id : undefined, submitStarted: !fresh };
       this.store.setKv(attemptKey, JSON.stringify(pending));
@@ -2434,7 +2434,7 @@ export class PlaneBotJobs {
     const originalReview = compact ? undefined : review;
     const receipt = usesBotVerification && review?.commit ? this.botUnityReport(job.id, review.resultId, review.commit) : undefined;
     const unityRun = !archived && !acceptance && usesBotVerification && latest
-      ? this.host.unity?.reviews.latestRun(job.id, job.root_task_id, latest.id) : undefined;
+      ? this.verification?.reviews.latestRun(job.id, job.root_task_id, latest.id) : undefined;
     const unityEnvironment = unityRun?.state === "failed" && unityRun.failureStage === "environment" && latest?.state === "submitted" && !receipt && review?.commit === unityRun.commit
       ? { runId: unityRun.id, message: unityRun.message ?? "共享 Unity 验收环境异常。" } : undefined;
     const unityFailure = unityRun?.state === "failed" && unityRun.failureStage !== "environment"
@@ -2442,7 +2442,7 @@ export class PlaneBotJobs {
     const managedIdle = !archived && !acceptance && !error && !returning && !rootQuestions
       ? this.managedIdleState(job, job.root_task_id, latest, usesBotVerification, review, receipt) : undefined;
     const verifying = !managedIdle && view.state === "review" && usesBotVerification && (!receipt?.passed || !review || !["ready", "integrating"].includes(review.state));
-    if (this.host.unity && originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
+    if (this.verification && originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
       base: originalScope.base, item: number, resultId: originalReview.resultId, commit: originalReview.commit ?? "" });
     if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresRecording = true;
     if (originalReview?.unity && usesBotVerification) {

@@ -5,7 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import { inTurn, type Attachment, type Id, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type Workspace } from "@amo-studio/protocol";
 import { readSkillCatalog } from "../skill-catalog.js";
-import type { AmoTool } from "../../mcp/tool-kit.js";
+import type { AmoTool } from "../../mcp/tool-contract.js";
 import { PLAN_TOOL } from "../../mcp/names.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
@@ -13,7 +13,6 @@ import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
 import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { queueMessagePurpose } from "../message-purpose.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
-import { botPromptText, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
 import { deepSeekClient, deepSeekFailure, listDeepSeekModels } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
 import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
@@ -73,7 +72,7 @@ export interface DeepSeekOptions {
 }
 
 /** API direct owns its native history. A session's runtime is fixed even when the channel's source changes. */
-export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
+export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
   hasBackgroundWork(sessionId: Id): boolean {
     return this.running.has(sessionId) || !!this.queues.get(sessionId)?.length;
   }
@@ -132,7 +131,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     this.key();
     if (input.resumeFrom) throw fail("API 直连不能接续外部客户端会话。");
-    const options = await this.validOptions(input.profileId, newChatOptions(this.store, input.taskId, input.profileId, "deepseek", input.options));
+    const options = await this.validOptions(input.profileId, this.sessionPolicy.newChatOptions(this.store, input.taskId, input.profileId, "deepseek", input.options));
     input.beforeStart?.();
     const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, ...input.managedPeer, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.supplementalInstructions);
     if (session.taskId && this.store.getTask(session.taskId)?.lead) this.store.setKv(`deepseek-lead-readonly:${session.id}`, session.runtimeRef!);
@@ -143,7 +142,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async setOptions(id: Id, options: SessionOptions): Promise<Session> {
     const session = this.writable(id);
-    return this.updateSession(id, { options: await this.validOptions(session.profileId, updatedChatOptions(this.store, session, options)) });
+    return this.updateSession(id, { options: await this.validOptions(session.profileId, this.sessionPolicy.updatedChatOptions(this.store, session, options)) });
   }
 
   private async validOptions(profileId: Id, options: SessionOptions): Promise<SessionOptions> {
@@ -248,7 +247,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       const history = this.loadHistory(id);
-      const promptText = botPromptText(this.store, id, session.taskId, [pending.itemId], pending.text);
+      const promptText = this.sessionPolicy.botPromptText(this.store, id, session.taskId, [pending.itemId], pending.text);
       queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false);
       const nativeTurn = randomUUID();
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;

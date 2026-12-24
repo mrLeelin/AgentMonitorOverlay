@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { ToolResult } from "./tool-contract.js";
 import type { Id } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import { HostError } from "../core/shared.js";
@@ -14,27 +14,7 @@ export interface McpCaller {
   sessionId: Id;
 }
 
-export interface ToolResult {
-  [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
-  isError?: boolean;
-}
-
-export interface AmoTool {
-  name: string;
-  title: string;
-  description: string;
-  inputSchema: z.ZodRawShape;
-  /** Reads only Studio's state (annotated readOnlyHint). */
-  readOnly: boolean;
-  /**
-   * Runs without asking the person: reads, writes to the caller's own task, and a lead's task/canvas management. Codex gets
-   * `tools.<name>.approval_mode = "approve"` for these; Claude lists them in allowedTools.
-   */
-  autoApprove: boolean;
-  /** A write that waits for the runtime (session_start) answers with a promise. */
-  run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
-}
+export type { AmoTool, ToolResult } from "./tool-contract.js";
 
 export const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -45,7 +45,7 @@ it.each([false, true])("resumes a persisted deletion and checks the directory id
     const workspace = store.addWorkspace({ path: repo, name: "Worktree test" });
     rememberDirectWorktree(store, { checkout: path, cwd: path, directory }, workspace, undefined, "task");
 
-    const runner = vi.spyOn(first.teamTasks.planeBots.unityReviews, "worktreeCheckouts").mockReturnValue([{
+    const runner = vi.spyOn(first.unity!.reviews, "worktreeCheckouts").mockReturnValue([{
       key: "runner", taskId: "previous-job", source: repo, name: "共享验收树", checkout: path, cwd: path, busy: false, releasedAt: new Date().toISOString(),
     }]);
     await expect(first.worktrees.list()).resolves.toMatchObject([{ kind: "unity", state: "blocked", reason: expect.stringContaining("永久保留") }]);

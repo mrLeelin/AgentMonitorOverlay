@@ -37,7 +37,7 @@ function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
 }
 
 type ReviewNotice = { id: string; message: string; text: string };
-interface DeliveryVerification {
+export interface DeliveryVerification {
   assertEntry(entry: unknown, hasChecks: boolean): void;
   assertScope(entry: string | undefined, rootCandidate: boolean, deferred: boolean): void;
   independent(project: string, base: string, paths: string[]): boolean;
@@ -49,7 +49,7 @@ class PendingRunError extends HostError {
   constructor(readonly notice: ReviewNotice) { super("conflict", notice.message); }
 }
 
-type OrchestrationPeers = "tasks" | "sessions" | "collab" | "sharedContext";
+type OrchestrationPeers = "attachments" | "tasks" | "sessions" | "collab" | "sharedContext";
 
 /** The management tree runs work; the inbox remains the sole automatic conversation delivery path. */
 export class OrchestrationFeature extends Feature<OrchestrationPeers> {
@@ -1558,7 +1558,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           // 从已确认的交付记录恢复原图，延迟通知和重试也不能带上后来加入的版本。
           const evidence = saved.direction === "user-return" && saved.resultId ? this.results(saved.targetTaskId).find(r => r.id === saved.resultId)?.reviewImages : undefined;
           if (evidence && (target.workspaceId !== evidence.workspaceId || this.store.getTask(saved.targetTaskId)?.workspaceId !== evidence.workspaceId)) throw new HostError("conflict", "来源项目已变化，不能发送审阅图片。");
-          const images = evidence && this.f.sessions.images(evidence.ids).map(({ id, path }) => ({ id, path }));
+          const images = evidence && this.f.attachments.messageImages(evidence.ids).map(({ id, path }) => ({ id, path }));
           await this.f.sessions.inbox.put(target.id, text, undefined, messageId, { images, purpose: notice.direction === "up" ? "notification" : "work", ...(reportSources.length ? { reportSources } : {}), ...(replacesItemId ? { replacesItemId } : {}) });
           const row = this.store.getItem(messageId);
           if (row?.type === "user" && row.delivery === "unsent") this.patchNotice(notice.id, { error: row.deliveryReason ?? "通知未送达，请进入目标任务的会话重新发送。" });

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { join, relative } from "node:path";
-import { isCommon, type PlaneUnityBuildTarget, type TaskUnityMode } from "@amo-studio/protocol";
+import { isCommon, type TaskUnityMode } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { workOrder } from "../../store/work-order.js";
@@ -9,7 +9,8 @@ import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview
 
 import { sequenceTestName } from "./shared-sequence.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
-import { SharedUnityReviews, type UnityReviewRun, type UnityCandidate } from "./shared-review.js";
+import { SharedUnityReviews, type UnityCandidate } from "./shared-review.js";
+import type { OrderReview, OrderReviews, OrderVerification, TaskVerificationInput } from "./order-contract.js";
 import { hasUnityEditorProject } from "./project.js";
 import { resolveUnityLayout } from "./layout.js";
 
@@ -64,20 +65,11 @@ export function taskUnityCandidate(store: Store, sessionId: string) {
   return { candidate, changes, mayStart: session.options.permission !== "plan" && session.options.permission !== "read-only" };
 }
 
-export type TaskVerificationInput = { action: "status" } |
-  { action: "log"; runId?: string; file?: "log" | "nunit" | "capture" | "frame-index"; offset?: number; limit?: number; tail?: boolean; query?: string } |
-  { action: "start"; method: string; seconds?: number; buildTarget?: PlaneUnityBuildTarget };
-
-interface OrderReview {
-  current(run: UnityReviewRun): boolean;
-  changed(id: string): void;
-  enabled(): boolean;
-}
-
 /** Local sessions and approved orders share one queue. Only an installed order provider may advance an order run. */
 export class UnityVerification {
   readonly reviews: SharedUnityReviews;
-  orders?: OrderReview;
+  private orderCallbacks?: OrderReview;
+  get orders() { return this.orderCallbacks; }
 
   constructor(private readonly store: Store) {
     this.reviews = new SharedUnityReviews(() => store, run => {
@@ -91,6 +83,33 @@ export class UnityVerification {
       return this.orders?.current(run) ?? false;
     }, id => this.orders?.changed(id), run => !!run.executionSessionId || !!this.orders?.enabled(),
       undefined, run => !!run.executionSessionId || !!this.orders);
+  }
+
+  forOrders(): OrderVerification {
+    const r = this.reviews;
+    const reviews = Object.freeze<OrderReviews>({
+      proof: (...args) => r.proof(...args),
+      view: (...args) => r.view(...args),
+      enqueue: (...args) => r.enqueue(...args),
+      latestRun: (...args) => r.latestRun(...args),
+      failedBotRun: (...args) => r.failedBotRun(...args),
+      failedBotRuns: (...args) => r.failedBotRuns(...args),
+      validateRepairFiles: (...args) => r.validateRepairFiles(...args),
+      hasRepairChange: (...args) => r.hasRepairChange(...args),
+      sameTreeFailedRun: (...args) => r.sameTreeFailedRun(...args),
+      botEditor: (...args) => r.botEditor(...args),
+      botOutcome: (...args) => r.botOutcome(...args),
+      readRunLog: (...args) => r.readRunLog(...args),
+      record: (...args) => r.record(...args),
+      media: (...args) => r.media(...args),
+    });
+    return Object.freeze<OrderVerification>({
+      reviews,
+      connect: callbacks => {
+        if (this.orders) throw new HostError("conflict", "工单验收已接入。");
+        this.orderCallbacks = callbacks;
+      },
+    });
   }
 
   canVerifyTaskUnity(sessionId: string): boolean {

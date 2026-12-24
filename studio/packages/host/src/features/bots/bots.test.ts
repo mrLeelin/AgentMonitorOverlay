@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { splitRoleUpdate, DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
 import { afterEach, expect, it, vi } from "vitest";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";

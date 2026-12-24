@@ -8,7 +8,7 @@ import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockSe
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { McpLaunch } from "../mcp-launch.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 import { CONTEXT_BINDING_PREFIX } from "../../store/kv-keys.js";
 import { HostService } from "../../service.js";
 import { amoToolsFor } from "../../mcp/tools.js";

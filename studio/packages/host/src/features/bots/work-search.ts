@@ -1,9 +1,16 @@
 import { botCanSeeProject, recordedFileEdits, type Task, type WorkHit, type WorkQuery } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
+import type { Outcomes } from "./outcomes.js";
+import type { BotPractices } from "./practices.js";
 import { HostError } from "../../core/shared.js";
 
+type SearchHost = FeatureHost<"bots" | "orchestration"> & {
+  outcomes: Pick<Outcomes, "searchable" | "preview">;
+  practices: Pick<BotPractices, "searchRules">;
+};
+
 // Do not persist snippets. Resolve scope before reading source content, including on every jump.
-export function workSearch(host: FeatureHost<"bots" | "orchestration">, raw: Record<string, unknown>) {
+export function workSearch(host: SearchHost, raw: Record<string, unknown>) {
   const q = raw as unknown as WorkQuery;
   if (typeof q.text !== "string" || q.text.length > 200 || !q.text.trim()) throw new HostError("bad_request", "请填写 1 至 200 个字符。");
   const needle = q.text.trim().toLowerCase();

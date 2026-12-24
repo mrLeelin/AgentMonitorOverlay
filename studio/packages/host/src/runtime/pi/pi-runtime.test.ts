@@ -7,7 +7,8 @@ import type { ModelProfile, Session, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { McpIdentities } from "../../mcp/identity.js";
-import { PiRuntime, piCommands } from "./pi-runtime.js";
+import { PiRuntime } from "../../host-runtimes.js";
+import { piCommands } from "./pi-runtime.js";
 
 const profiles: ModelProfile[] = [{ id: "pi", label: "Pi", runtime: "pi", provider: null, model: null }];
 const command = { command: process.execPath, args: [fileURLToPath(new URL("../../../../testkit/scripts/mock-pi.mjs", import.meta.url))] };

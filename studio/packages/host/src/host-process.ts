@@ -2,31 +2,25 @@ import { createHash } from "node:crypto";
 import { MIGRATIONS } from "./store/migrations.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_DEFAULT_PORT, inTurn, isLocalRuntime, type LocalRuntime, type ModelProfile } from "@amo-studio/protocol";
+import { HOST_DEFAULT_PORT, inTurn, studioModules, type StudioModules, type ModelProfile } from "@amo-studio/protocol";
 import { startHostServer, type HostServer, type HostServerOptions } from "./http/server.js";
 import { startResidentServer, type ResidentServer } from "./http/resident.js";
 import { HOST_BRIDGE_VERSION } from "./http/runtime-bridge.js";
 import type { BusinessBuild } from "./restart-signature.js";
-import { CodexRuntime, type CodexServers } from "./runtime/codex/codex-runtime.js";
+import { type CodexRuntime, RuntimeRouter } from "./host-runtimes.js";
+import { runtimeCatalog } from "./host-runtime-catalog.js";
+import type { CodexServers } from "./runtime/codex/codex-runtime.js";
 import { BUILTIN_CLAUDE_PROVIDERS, type ClaudeProviderDef } from "./runtime/claude/claude-env.js";
-import { ClaudeRuntime } from "./runtime/claude/claude-runtime.js";
 import { ClaudeAccounts } from "./runtime/claude/accounts.js";
-import { CLAUDE_CODE_MISSING, findClaudeCode } from "./runtime/claude/executable.js";
-import { DshRuntime } from "./runtime/dsh/dsh-runtime.js";
-import { DeepSeekRuntime, type DeepSeekOptions } from "./runtime/deepseek/deepseek-runtime.js";
+import type { DeepSeekOptions } from "./runtime/deepseek/deepseek-runtime.js";
 import type { FolderAccess } from "./runtime/dsh/folder-access.js";
-import { dshUnavailable } from "./runtime/dsh/install.js";
-import { PiRuntime, piUnavailable, type PiOptions } from "./runtime/pi/pi-runtime.js";
-import { AntigravityRuntime, agyUnavailable, type AntigravityOptions } from "./runtime/antigravity/antigravity-runtime.js";
+import type { PiOptions } from "./runtime/pi/pi-runtime.js";
+import type { AntigravityOptions } from "./runtime/antigravity/antigravity-runtime.js";
 import { localClaudeHome as localClaudeHomeOf } from "./runtime/claude/claude-login.js";
-import { RuntimeRouter, type SessionRuntimeApi } from "./runtime/runtime.js";
 import { personClaudeConfig } from "./features/mcp/local.js";
-import type { McpLaunch } from "./runtime/mcp-launch.js";
 import type { McpServerSpec } from "@amo-studio/protocol";
-import { amoInstructions, amoToolsFor } from "./mcp/tools.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
 import { readNetwork } from "./runtime/network.js";
-import { recordRole, roleCard, roleCardDelivery, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager, type CodexServerManagerOptions } from "./runtime/codex/server-manager.js";
 import { SessionRelay } from "./relay/client.js";
@@ -42,9 +36,7 @@ import { WindowsTerminalLauncher, type TerminalLauncher } from "./terminal/launc
 import { acquireLock, EVENTS_KEPT, hostPaths, loadOrCreateToken, pidAlive, writeHostInfo, type HostInfo } from "./host-files.js";
 export { HostAlreadyRunningError, hostPaths, readHostInfo, type HostInfo } from "./host-files.js";
 
-export interface StartHostOptions {
-  teamPlatform?: boolean;
-  unity?: boolean;
+export interface StartHostOptions extends Partial<StudioModules> {
   businessBuild?: BusinessBuild;
   /** The Studio executable owns a resident Runtime. Embedded Reviewer and library users stay inline. */
   separateHost?: boolean;
@@ -108,6 +100,7 @@ export interface RunningHost {
 }
 
 export async function startHost(options: StartHostOptions): Promise<RunningHost> {
+  const modules = studioModules(options);
   mkdirSync(options.dataDir, { recursive: true });
   const paths = hostPaths(options.dataDir);
   const release = acquireLock(options.dataDir);
@@ -118,10 +111,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   // Register ownership at construction time, including adapters created before a later factory fails.
   // Codex stays under the separate server/relay ownership rules below.
   const adapters: Array<{ closeAll(): Promise<void> }> = [];
-  function own<T extends SessionRuntimeApi & { closeAll(): Promise<void> }>(adapter: T): T {
-    adapters.push(adapter);
-    return adapter;
-  }
+  function own(adapter: { closeAll(): Promise<void> }) { adapters.push(adapter); }
   let started: HostService | undefined;
   let observers: CodexRuntime | RuntimeRouter | undefined;
   let published = false;
@@ -183,14 +173,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // The built-in profiles plus the person's own channels (设置 → 模型). The list and the provider tables are changed
     // in place when a channel is added or edited, so every runtime below sees it at once.
     // Probe on every refresh so a newly saved key or CLI can enable its channel immediately.
-    const unavailable: Record<LocalRuntime, (profile: ModelProfile) => string | undefined> = {
-      codex: () => undefined,
-      claude: () => findClaudeCode() ? undefined : CLAUDE_CODE_MISSING,
-      dsh: () => options.dshAgent ? undefined : dshUnavailable(liveKv) ?? undefined,
-      deepseek: (p) => credentials.read(p.credentialId ?? "deepseek-v4") ? undefined : "请先保存 DeepSeek API Key",
-      pi: () => options.pi?.command ? undefined : piUnavailable() ?? undefined,
-      antigravity: () => options.antigravity?.agent ? undefined : agyUnavailable() ?? undefined,
-    };
+    const catalog = runtimeCatalog(options, store, credentials);
     const channels = new ChannelRegistry({
       kv: store,
       credentials,
@@ -199,7 +182,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       claudeProviders: { ...(options.claudeProviders ?? BUILTIN_CLAUDE_PROVIDERS) },
       dshProviders: {},
       ...(options.profiles ? {} : { builtinBalance: BUILTIN_BALANCES }),
-      unavailable: (p) => isLocalRuntime(p.runtime) ? unavailable[p.runtime](p) : undefined,
+      unavailable: catalog.unavailable,
     });
     const profiles = channels.profiles;
     const serverConfig: CodexServerManagerOptions = {
@@ -222,34 +205,8 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const servers = options.servers ?? manager!;
     // Only app-servers Studio launches have the AMO MCP configured; threads then name their session to it.
     const identities = new McpIdentities(store);
-    const codex = new CodexRuntime({
-      kept: relay?.kept,
-      store,
-      servers,
-      profiles,
-      balanceFor: (profileId) => {
-        if (!profiles.some((p) => p.id === profileId && p.balance)) return null;
-        const ask = channels.balanceOf(profileId);
-        return ask && { profileId, ...ask };
-      },
-      ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
-      ...(manager ? { identities } : {}),
-      roleInstructions: (draft): string | undefined => {
-        try {
-          // The AMO MCP server's own instructions say the rest.
-          return roleCardFor(service, { ...draft, kind: "main", runtime: "codex" });
-        } catch {
-          return undefined;
-        }
-      },
-      roleGiven: (sessionId): void => {
-        try {
-          recordRole(service, sessionId);
-        } catch {
-          // Its card is still what amo_whoami says.
-        }
-      },
-    });
+    const context = { channels, service: (): HostService => service };
+    const codex = catalog.createCodex({ ...context, kept: relay?.kept, servers, ...(manager ? { identities } : {}) });
     observers = codex;
     // Managed Claude sessions keep their transcripts in Studio's own config dir, unless the person chose the local login
     // (设置 → 模型): then sessions started with it use their Claude Code login and ~/.claude.
@@ -261,69 +218,14 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       ...(options.claudeAccountsDir ? { root: options.claudeAccountsDir } : {}),
       ...(options.claudeBaseEnv ? { baseEnv: options.claudeBaseEnv } : {}),
     });
-    const local = {
-      codex,
-      claude: own(new ClaudeRuntime({
-        teamPlatform: options.teamPlatform,
-        store,
-        profiles,
-        providers: channels.claudeProviders,
-        credentials,
-        claudeHome: paths.claudeHome,
-        ...(options.claudeBaseEnv ? { baseEnv: options.claudeBaseEnv } : {}),
-        // Only an explicit dir is passed down: otherwise the CLI is left to find ~/.claude (and ~/.claude.json) itself.
-        ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
-        accounts: claudeAccounts,
-        mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
-        mcpTools: (sessionId): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId }),
-        roleInstructions: (sessionId): ReturnType<typeof roleCardDelivery> => roleCardDelivery(service, sessionId),
-        amoInstructions: (): string => amoInstructions(service),
-      })),
-      dsh: own(new DshRuntime({
-        store,
-        profiles,
-        credentials,
-        providers: channels.dshProviders,
-        dir: paths.dsh,
-        mcp: () => mcp,
-        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-        identities,
-        ...(options.dshAgent ? { agent: options.dshAgent } : {}),
-        ...(options.dshEnv ? { env: options.dshEnv } : {}),
-        ...(options.dshFolderAccess !== undefined ? { folderAccess: options.dshFolderAccess } : {}),
-        ...(options.dshFolderScanMs !== undefined ? { folderScanEveryMs: options.dshFolderScanMs } : {}),
-        ...(options.dshAutoQuietMs !== undefined ? { autoQuietMs: options.dshAutoQuietMs } : {}),
-        ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
-        ...(options.dshAutoStallMs !== undefined ? { autoStallMs: options.dshAutoStallMs } : {}),
-      })),
-      pi: own(new PiRuntime(store, profiles, {
-        dir: join(options.dataDir, "pi"),
-        mcp: () => mcp,
-        identities,
-        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-        ...options.pi,
-      })),
-      antigravity: own(new AntigravityRuntime({
-        store,
-        profiles,
-        dir: join(options.dataDir, "antigravity"),
-        mcp: () => mcp,
-        identities,
-        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-        leadMcpToolAllowed: (sessionId, name): boolean => amoToolsFor(service, { sessionId }).some((tool) => tool.name === name && (tool.readOnly || tool.autoApprove)),
-        ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
-        ...options.antigravity,
-      })),
-      deepseek: own(new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } })),
-    } satisfies Record<LocalRuntime, SessionRuntimeApi>;
+    const local = catalog.createManaged({ ...context, modules, paths, localClaudeHome, claudeAccounts, identities, mcp: () => mcp }, own);
     const { claude, dsh } = local;
-    const runtime = new RuntimeRouter(store, profiles, local);
+    const runtime = new RuntimeRouter(store, profiles, { codex, ...local });
     observers = runtime;
     const liveStore = store;
     const service: HostService = new HostService(store, runtime, profiles, {
       deferWorkflows: true,
-      unity: options.unity,
-      teamPlatform: options.teamPlatform,
+      ...modules,
       launcher: options.launcher ?? new WindowsTerminalLauncher(),
       credentials,
       localClaudeHome,

@@ -2,12 +2,11 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LeadPatch, SessionItem } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { write, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
 import { newId } from "../../store/store.js";
 import { applyDocument, patchHash, previewDocument } from "./lead-patch-file.js";
-import { leadPatchScope } from "./lead-patch-scope.js";
+import { leadPatchScope, type LeadPatchHost } from "./lead-patch-scope.js";
 
-type Service = ToolContext["service"];
 const proposal = z.object({
   path: z.string().min(1).max(512).describe("One existing documentation file relative to the current project, with / separators."),
   before: z.string().min(1).max(1000).describe("One unique complete original line, no newline."),
@@ -17,7 +16,7 @@ const proposal = z.object({
 const decision = z.object({ decision: z.enum(["apply", "reject"]), baseHash: z.string(), resultHash: z.string() }).strict();
 const conflict = (message: string) => new HostError("conflict", message);
 
-export function leadPatchTools(service: Service, caller: ToolContext["caller"]): AmoTool[] {
+export function leadPatchTools(service: LeadPatchHost, caller: McpCaller | null): AmoTool[] {
   const session = caller && service.store.getSession(caller.sessionId);
   if (!session?.taskId || !service.store.getTask(session.taskId)?.lead) return [];
   return [{
@@ -55,7 +54,7 @@ export function leadPatchTools(service: Service, caller: ToolContext["caller"]):
 
 // This handler is reachable from Studio only. MCP approvals, permission presets and
 // unattended agent turns cannot supply a decision, change either line or pick a new target.
-export function decideLeadPatch(service: Service, sessionId: string, itemId: string, body: unknown): SessionItem {
+export function decideLeadPatch(service: LeadPatchHost, sessionId: string, itemId: string, body: unknown): SessionItem {
   const input = decision.safeParse(body);
   if (!input.success) throw new HostError("bad_request", "请在单次修改预览中选择应用或拒绝。");
   const { store } = service;

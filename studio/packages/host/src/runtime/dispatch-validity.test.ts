@@ -7,7 +7,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { startLeadFixture } from "../features/botleads/lead.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
-import { CodexRuntime } from "./codex/codex-runtime.js";
+import { CodexRuntime } from "../host-runtimes.js";
 import { FakeServers } from "./codex/fake-servers.test-support.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];

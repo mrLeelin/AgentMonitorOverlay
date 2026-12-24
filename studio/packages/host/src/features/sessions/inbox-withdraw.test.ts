@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, SessionItem } from "@amo-studio/protocol";
-import { RuntimeRouter, type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
+import { RuntimeRouter } from "../../host-runtimes.js";
+import { type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 

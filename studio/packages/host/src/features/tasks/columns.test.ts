@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -325,6 +325,49 @@ describe("放进待办 (2026-11-05)", () => {
     // Started at once: nothing kept.
     const started = await service.tasks.createTask({ workspaceId: alpha.id, firstSession: { profileId: "p-ds", text: "直接开始" }, firstMessage: "不该留下" });
     expect(started.task.firstMessage).toBeUndefined();
+  });
+
+  it("sends a personal first message through the composer with its original checks and deduplicated images", async () => {
+    const task = store.createTask({ title: "看图", workspaceId: alpha.id });
+    const images = ["第一张.png", "第二张.png"].map(name => service.attachments.save(Buffer.from(name), { name, mime: "image/png" }).id);
+    const a = images[0]!, b = images[1]!;
+    const input = { profileId: "p-ds", text: "只核对两张图", attachments: [b, a, b] };
+    await expect(service.tasks.addSession(task.id, { ...input, attachments: Array(11).fill(a) })).rejects.toThrow(/at most 10/);
+    expect(store.listSessions({ taskId: task.id })).toHaveLength(0);
+    const sent = vi.spyOn(service.sessions, "sendMessage");
+    const checked = vi.fn();
+    try {
+      const confirmed = ["earlier-task"];
+      const session = await service.tasks.addSession(task.id, input, checked, confirmed, true);
+      expect(sent).toHaveBeenCalledExactlyOnceWith(session.id, input.text, [b, a], [], {
+        purpose: "work", fromPerson: true, beforeDispatch: expect.any(Function), confirmedEarly: confirmed,
+      });
+      const check = sent.mock.calls[0]![4]!.beforeDispatch!;
+      checked.mockClear();
+      check();
+      expect(checked).toHaveBeenCalledTimes(1);
+      await until(() => store.getSession(session.id)?.status === "idle" && store.findItems(session.id, "agent").length > 0);
+      expect(store.findItems(session.id, "user")).toMatchObject([{ text: input.text, images: [{ id: b }, { id: a }] }]);
+    } finally {
+      sent.mockRestore();
+    }
+  });
+
+  it("keeps an internal inquiry non-personal and propagates a rejected first delivery before completing startup", async () => {
+    const task = store.createTask({ title: "询问进度", workspaceId: alpha.id, column: "todo" });
+    const sent = vi.spyOn(service.sessions, "sendMessage").mockRejectedValueOnce(new Error("first delivery unavailable"));
+    try {
+      await expect(service.tasks.addSession(task.id, { profileId: "p-ds", purpose: "inquiry", text: "进度如何" })).rejects.toThrow("first delivery unavailable");
+      expect(sent).toHaveBeenCalledTimes(1);
+      const [id, text, images, refs, options] = sent.mock.calls[0]!;
+      expect([text, images, refs, options?.purpose]).toEqual(["进度如何", [], [], "inquiry"]);
+      expect(options).not.toHaveProperty("fromPerson");
+      expect(store.findItems(id, "user")).toHaveLength(0);
+      expect(service.tasks.hasStartingSession(task.id)).toBe(false);
+      expect(store.getTask(task.id)?.column).toBe("todo");
+    } finally {
+      sent.mockRestore();
+    }
   });
 
   it("files uploaded first-message images, validates them, and clears them with the first sentence", async () => {

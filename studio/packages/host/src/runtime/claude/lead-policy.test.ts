@@ -6,7 +6,7 @@ import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, mockClaudeProvider } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 import { leadReadOnlyHooks, leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
 
 describe("Claude leads with local files read-only", () => {

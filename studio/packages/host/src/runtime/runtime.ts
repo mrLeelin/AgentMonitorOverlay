@@ -6,10 +6,10 @@ import { newId, type HostEventInput, type SessionItemInput, type Store } from ".
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../store/task-execution-permission.js";
 import { unreadDelivery, withDelivery } from "./items.js";
 import { observeWrites } from "./script-writes.js";
-import { captureSessionGitBase, recordInitialPendingSegment } from "../features/gitreview/session-changes.js";
 import { profileGone } from "./profiles.js";
 import { consumeMessagePurpose, currentMessagePurpose, isBotConversationInput, joinsPurpose, keepsAcceptance, queueMessagePurpose, startTurnPurpose } from "./message-purpose.js";
-import { assertBotTaskEnabled, botSessionPrompt, botSessionPromptKey, taskExecutor, TASK_CAPABILITY_GUIDANCE } from "../features/bots/data.js";
+import type { RuntimePolicy } from "./policy.js";
+import { TASK_CAPABILITY_GUIDANCE } from "../guidance/task-capability.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 
@@ -227,7 +227,8 @@ const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", 
  * Codex, Claude and DSH; HostService registers "remote" (copies of tasks paired devices granted this computer, 远程
  * step 2) — 2026-11-05, plans/host-structure.md 8a: it used to be a wrapper around the router.
  */
-export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements SessionRuntimeApi {
+export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implements SessionRuntimeApi {
+  protected abstract assertExecutor(store: Store, taskId: Id | null): void;
   checkLeadStart: (input: Parameters<SessionRuntimeApi["startSession"]>[0]) => void = () => undefined;
   checkLeadTurn: (sessionId: Id) => void = () => undefined;
   checkTaskWorktree: (taskId: Id, cwd: string | undefined, work: boolean) => void = () => undefined;
@@ -324,8 +325,8 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
    * runtime registered later takes, and what it does not offer the router does not either (features ask whether the
    * runtime has an operation).
    */
-  static around(store: Store, runtime: SessionRuntimeApi): RuntimeRouter {
-    const router = new RuntimeRouter(store, [], {});
+  static around<T extends RuntimeRouter>(this: new (...args: ConstructorParameters<typeof RuntimeRouter>) => T, store: Store, runtime: SessionRuntimeApi): T {
+    const router = new this(store, [], {});
     router.fallback = runtime;
     router.listen(runtime);
     for (const k of OPTIONAL) if (!runtime[k]) (router as unknown as Record<string, unknown>)[k] = undefined;
@@ -459,7 +460,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
       this.requireRunningHost();
       this.checkLeadStart(owner);
       if (!owner.taskId) return;
-      if (!input.leadSessionId && taskExecutor(this.store, owner.taskId)) assertBotTaskEnabled(this.store, owner.taskId);
+      if (!input.leadSessionId) this.assertExecutor(this.store, owner.taskId);
       // A reserved read-only lead uses the project directory. A prior execution checkout stays with the handoff.
       if (!input.leadSessionId) this.checkTaskWorktree(owner.taskId, input.cwd, !!purpose && !keepsAcceptance(purpose));
       if (purpose) this.checkTaskDependencies(owner.taskId, purpose, undefined, input.confirmedEarly);
@@ -535,7 +536,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     if (session.runtime !== "codex" && taskExecutionNetworkAccess(this.store, session.taskId)) {
       throw Object.assign(new Error("此执行卡的联网授权仅支持 Codex，请选择 Codex 渠道或先关闭该卡的联网授权。"), { code: "conflict" });
     }
-    if (!session.botLeadTerm && taskExecutor(this.store, session.taskId)) assertBotTaskEnabled(this.store, session.taskId);
+    if (!session.botLeadTerm) this.assertExecutor(this.store, session.taskId);
     if (!session.botLeadTerm) this.checkTaskWorktree(session.taskId, session.cwd ?? undefined, !keepsAcceptance(purpose));
     this.checkTaskDependencies(session.taskId, purpose, sessionId, confirmedEarly);
     this.context?.checkStart?.(session.taskId, false, sessionId);
@@ -1002,6 +1003,7 @@ export const STOP_GRACE_MS = 15_000;
  * session takes messages, archiving, settling what a cut-off turn left open, and the 停止 fallback.
  */
 export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
+  protected abstract get sessionPolicy(): RuntimePolicy;
   private dispatchValidation: ((sessionId: Id, itemId: Id) => boolean) | null = null;
   private executionValidation: ((sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void) | null = null;
   private botContextResolver?: BotContextResolver;
@@ -1026,7 +1028,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     const key = `bots.deliveredContext:${sessionId}`;
     const compaction = this.store.findItems(sessionId, "compaction", { state: "completed" }, { newest: true, limit: 1 })[0]?.id;
     const delivered = this.store.getKv(key)?.value;
-    const launch = botSessionPrompt(this.store, sessionId);
+    const launch = this.sessionPolicy.botSessionPrompt(this.store, sessionId);
     if (!delivered && !compaction && launch && parts.every((part) => launch.includes(part))) return undefined;
     const text = formatBotContext(parts);
     const version = createHash("sha256").update(JSON.stringify([ref, compaction, text])).digest("hex");
@@ -1150,16 +1152,16 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     const create = () => this.store.createSession({ ...input, runtime: this.runtimeName, status: "idle", writer: "workbench" });
     const s = botPrompt ? this.store.transaction(() => {
       const session = create();
-      this.store.setKv(botSessionPromptKey(session.id), botPrompt);
-      recordInitialPendingSegment(this.store, session);
+      this.store.setKv(this.sessionPolicy.botSessionPromptKey(session.id), botPrompt);
+      this.sessionPolicy.recordInitialPendingSegment(this.store, session);
       return session;
     }) : this.store.transaction(() => {
       const session = create();
-      recordInitialPendingSegment(this.store, session);
+      this.sessionPolicy.recordInitialPendingSegment(this.store, session);
       return session;
     });
     this.publish({ type: "session.upserted", session: s });
-    void captureSessionGitBase(this.store, s);
+    void this.sessionPolicy.captureSessionGitBase(this.store, s);
     return s;
   }
 

@@ -6,7 +6,7 @@ import type { ModelProfile, Session, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, mockClaudeProvider, removeTempDir, startMockAnthropic, type ClaudeMockServer } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 
 const profiles: ModelProfile[] = [{ id: "claude-goal", label: "Claude Goal", runtime: "claude", provider: "mock", model: MOCK_CLAUDE_MODEL, credentialId: "mock" }];
 let root: string, store: Store, mock: ClaudeMockServer, runtime: ClaudeRuntime, workspace: Workspace;

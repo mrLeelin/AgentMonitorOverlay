@@ -9,9 +9,9 @@ import { amoToolsFor } from "../mcp/tools.js";
 import { bindLeadFixture } from "../features/botleads/lead.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
-import { RuntimeRouter, type RuntimeEvents, type SessionRuntimeApi } from "./runtime.js";
+import { CodexRuntime, RuntimeRouter } from "../host-runtimes.js";
+import { type RuntimeEvents, type SessionRuntimeApi } from "./runtime.js";
 import { currentMessagePurpose, queueMessagePurpose } from "./message-purpose.js";
-import { CodexRuntime } from "./codex/codex-runtime.js";
 import { FakeServers } from "./codex/fake-servers.test-support.js";
 
 const cleanup: Array<() => unknown> = [];

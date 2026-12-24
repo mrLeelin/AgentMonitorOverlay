@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostEvent, ModelProfile, Session, SessionGoal, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import { RpcError } from "./rpc-client.js";
-import { RuntimeRouter } from "../runtime.js";
 import { currentMessagePurpose, pendingMessagePurpose } from "../message-purpose.js";
 
 const PROFILES: ModelProfile[] = [{ id: "goal-test", label: "Goal test", runtime: "codex", provider: null, model: null }];

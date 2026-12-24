@@ -8,7 +8,6 @@ import { taskExecutionPermission } from "../../store/task-execution-permission.j
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
-import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
@@ -46,7 +45,6 @@ const NO_KEY = "还没有 DeepSeek 的 API Key：在 设置 → 模型 → DeepS
 import { blockText, DshTranscript, toolOutput, type AcpUpdate } from "./transcript.js";
 import { DshSubagents } from "./subagents.js";
 import { grantFailurePath, windowsFolderAccess, type FolderAccess, type FolderAccessState } from "./folder-access.js";
-import { agentCommandProblem, guardAgentShell } from "../agent-shell.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { acpServer, MissingMcpCommand, type McpLaunch, type McpSource } from "../mcp-launch.js";
@@ -263,7 +261,7 @@ const AUTO_STALL_MS = 10 * 60_000;
 /** After 停止 on such a turn: it ends this long after DSH's last update. */
 const AUTO_STOP_MS = 3000;
 
-export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
+export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   hasBackgroundWork(sessionId: Id): boolean {
     const live = this.live.get(sessionId);
     return this.starting.has(sessionId) || this.goalMutations.has(sessionId) || !!(live?.inflight || live?.auto || live?.queue.length || live?.waiting.size || live?.visionRequest);
@@ -414,12 +412,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     const profile = this.profile(input.profileId);
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
-    const options = newChatOptions(this.store, input.taskId, profile.id, "dsh", { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...input.options });
-    const bot = isBotTask(this.store, input.taskId);
-    const readOnly = isReadOnlyTask(this.store, input.taskId, "dsh", options);
+    const options = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "dsh", { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...input.options });
+    const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
+    const readOnly = this.sessionPolicy.isReadOnlyTask(this.store, input.taskId, "dsh", options);
     const permission = dshPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
+    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || this.sessionPolicy.taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
     const token = this.options.identities?.issue(bot, this.channelIds.has(conn) ? "vision" : undefined);
@@ -626,7 +624,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** Also used for a focused follow-up or a screenshot the agent saved inside its workspace. */
   async viewImage(sessionId: Id, args: Record<string, unknown>): Promise<string> {
     const session = this.writable(sessionId), live = this.live.get(sessionId);
-    if (session.runtime !== "dsh" || !live || (!live.inflight && !live.auto) || live.visionRequest || isBotTask(this.store, session.taskId)) throw visionError("只能在当前 DSH 会话工作时查看图片。");
+    if (session.runtime !== "dsh" || !live || (!live.inflight && !live.auto) || live.visionRequest || this.sessionPolicy.isBotTask(this.store, session.taskId)) throw visionError("只能在当前 DSH 会话工作时查看图片。");
     const { channel, model } = this.imageTarget(session, live);
     if (!channel || !model) throw visionError("当前登录方式没有可用的同渠道视觉助手。");
     const input = visionToolSchema.parse(args);
@@ -677,7 +675,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private async setGoalOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
     const before = this.requireSession(sessionId);
-    options = updatedChatOptions(this.store, before, options);
+    options = this.sessionPolicy.updatedChatOptions(this.store, before, options);
     const updated = this.updateSession(sessionId, { options });
     const from = dshPermissionMode(before.options.permission);
     const to = dshPermissionMode(options.permission);
@@ -883,7 +881,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       args = [...launch.args, ...DSH_ACP_ARGS];
       Object.assign(env, launch.env);
     }
-    guardAgentShell(this.store, cwd, env);
+    this.sessionPolicy.guardAgentShell(this.store, cwd, env);
     const goalBridge = new DshGoalBridge(this.options.dir, patch);
     env[DSH_GOAL_BRIDGE_ENV] = goalBridge.environment();
     if (!this.options.agent) args.push("--patch", goalBridge.patch);
@@ -931,7 +929,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       try {
         image = (await this.initialize(conn)).image;
         if (purpose || session.goal?.status === "active") this.assertExecutionReady(session.id, session.goal?.status === "active" ? "work" : purpose, confirmedEarly);
-        const token = this.options.identities?.tokenFor(session.id, isBotTask(this.store, session.taskId));
+        const token = this.options.identities?.tokenFor(session.id, this.sessionPolicy.isBotTask(this.store, session.taskId));
         amoMcp = this.amoMcpLaunch(token);
         if (!session.runtimeRef) {
           const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
@@ -1251,7 +1249,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
         if (channel) origin = visionOrigin(session, channel.baseUrl);
         if (session.options.model && this.routeAllowed(this.profile(session.profileId), session.options.model) && live.applied.model !== session.options.model) throw visionError("DSH 未完成型号切换，图片未发送，请重试。");
         const native = live.images && live.model === session.options.model && (!channel || this.vision.cached(channel, model) !== false);
-        if (native && channel && live.amoMcp && !isBotTask(this.store, session.taskId)) {
+        if (native && channel && live.amoMcp && !this.sessionPolicy.isBotTask(this.store, session.taskId)) {
           // When the person later switches to Pro, the native history no longer contains image pixels.
           imageRefs = `${imageReferences(this.store, sent)}\n\n`;
         }
@@ -1263,7 +1261,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
             const observation = await this.vision.describe(channel, model, images, question ?? "", controller.signal, this.visionOptions(session, live));
             controller.signal.throwIfAborted();
             this.checkImageSession(session, live);
-            const refs = live.amoMcp && !isBotTask(this.store, session.taskId) ? imageReferences(this.store, sent) : "";
+            const refs = live.amoMcp && !this.sessionPolicy.isBotTask(this.store, session.taskId) ? imageReferences(this.store, sent) : "";
             imageNote = `\n\n${refs}\n${observation}`;
             images = [];
           } catch (error) {
@@ -1309,8 +1307,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.updateItem(id, (it) => ({ ...it, raw: { runtime: "dsh", method: it.raw?.method ?? "user/inbox", itemId: id, ...live.transcript.turnRef() } }));
     }
     const session = this.requireSession(sessionId);
-    const persona = botTaskInstructions(this.store, session.taskId);
-    const saved = botSessionPrompt(this.store, sessionId);
+    const persona = this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
+    const saved = this.sessionPolicy.botSessionPrompt(this.store, sessionId);
     // Bot chats keep the persona in their saved launch prompt already; add it only when it is missing there.
     // ACP may read server instructions before its session token has been bound to the role card.
     const launch = [saved, persona && !sent.some((id) => id.startsWith("bot-request:")) && !saved?.includes(persona) ? persona : undefined,
@@ -1549,7 +1547,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
     }
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
-    const problem = shown.kind === "command" && agentCommandProblem(this.store, session.cwd, shown.summary);
+    const problem = shown.kind === "command" && this.sessionPolicy.agentCommandProblem(this.store, session.cwd, shown.summary);
     if (problem) {
       this.appendItem(sessionId, { type: "notice", level: "warning", message: problem }, { method });
       return { outcome: { outcome: "cancelled" } };
@@ -1580,7 +1578,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   // ---- helpers ----------------------------------------------------------------------------------------------------
 
   private readOnlyTask(session: Pick<Session, "taskId" | "options">): boolean {
-    return isReadOnlyTask(this.store, session.taskId, "dsh", session.options);
+    return this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "dsh", session.options);
   }
 
   /** The session's other MCP servers in ACP's shape, and a key to tell a change. */
@@ -1607,7 +1605,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): DshExtras {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
+      if (session && (this.sessionPolicy.isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || this.sessionPolicy.taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
     }
     let plan: McpLaunch | undefined;
     try {

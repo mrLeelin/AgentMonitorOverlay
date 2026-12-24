@@ -6,7 +6,7 @@ import type { ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/pro
 import { MOCK_ASK_QUESTIONS, MOCK_CLAUDE_MODEL, MOCK_PLAN, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 
 // Claude's questions (AskUserQuestion) and plan reviews (ExitPlanMode) through the real Claude Agent SDK against the
 // mock Anthropic API: what the person answers is what the model reads in the tool result. No model budget.

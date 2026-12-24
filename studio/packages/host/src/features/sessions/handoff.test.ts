@@ -5,10 +5,10 @@ import { Store } from "../../store/store.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
 import { HostService } from "../../service.js";
-import { RuntimeRouter, type RuntimeEvents, type SendMode, type SendOptions, type SessionRuntimeApi } from "../../runtime/runtime.js";
+import { CodexRuntime, RuntimeRouter } from "../../host-runtimes.js";
+import { type RuntimeEvents, type SendMode, type SendOptions, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { RecordingTerminalLauncher } from "../../terminal/launcher.js";
 import { configuredClaudeDir, withConfigDir } from "../../runtime/claude/config-dir.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { buildHandoffDigest } from "./handoff.js";
 
 const PROFILES: ModelProfile[] = [

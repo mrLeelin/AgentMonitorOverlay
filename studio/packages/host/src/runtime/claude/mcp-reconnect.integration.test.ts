@@ -8,7 +8,7 @@ import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockSe
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { McpLaunch } from "../mcp-launch.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 
 // 任务页侧栏的「重连」(2026-11-18) against the real Claude Agent SDK and CLI (mock Anthropic API): a server of the
 // person's own (~/.claude.json) that could not start connects again once fixed, and reconnecting writes nothing in the

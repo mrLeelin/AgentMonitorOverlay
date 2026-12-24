@@ -17,8 +17,9 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @amo-studio/ui",
-    "typecheck": "tsc -b && tsc -p packages/ui --noEmit && tsc -p tsconfig.tests.json",
+    "typecheck": "tsc -b && tsc -p packages/host/tsconfig.kernel.json && tsc -p packages/ui --noEmit && tsc -p tsconfig.tests.json",
     "test": "vitest run",
+    "diagram:host": "tsc -b && node scripts/host-diagram.mjs",
     "build": "tsc -b && npm run build -w @amo-studio/ui",
     "verify": "npm run typecheck && npm run test && npm run build",
     "test:codex-mock": "tsc -b && node packages/testkit/scripts/verify-mock-codex.mjs",

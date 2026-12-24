@@ -81,7 +81,7 @@ export function visualBoard(host: BoardHost, workspaceId: string, raw: Record<st
   return { title: task?.title ?? workspace.name, board, revision, pending };
 }
 
-export function visualReturn(host: FeatureHost<"attachments" | "orchestration" | "sessions">, workspaceId: string, raw: Record<string, unknown>) {
+export function visualReturn(host: FeatureHost<"attachments" | "orchestration">, workspaceId: string, raw: Record<string, unknown>) {
   const taskId = id(raw.taskId);
   const { board, revision, pending } = visualBoard(host, workspaceId, { taskId });
   if (!pending || pending !== raw.resultId || raw.revision !== revision) throw conflict("交付版本或批注已变化，请重新核对。");
@@ -92,7 +92,7 @@ export function visualReturn(host: FeatureHost<"attachments" | "orchestration" |
   const target = board.images.find(i => i.id === board.candidate)!;
   const images = [...new Set([...chosen.map(r => r.image), target.id])];
   if (images.length > 10) throw conflict("退回时最多附 10 张图片，请减少所选版本。");
-  if (host.sessions.images(images).some(i => !existsSync(i.path))) throw conflict("选中的图片已失效，请重新核对。");
+  if (host.attachments.messageImages(images).some(i => !existsSync(i.path))) throw conflict("选中的图片已失效，请重新核对。");
   const label = (image: ReviewImage) => "图 " + (images.indexOf(image.id) + 1) + " · " + image.title + " · " + (image.origin ?? image.id) + " · " + image.width + "×" + image.height;
   const lines = chosen.map(r => {
     const index = board.regions.indexOf(r);

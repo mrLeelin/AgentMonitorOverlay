@@ -14,7 +14,8 @@ import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { isOrderWorker, orderWorkerSession } from "../../store/work-order-identity.js";
 import { hasOpenBotOrders } from "../../store/work-order.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
-import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote, TASK_CAPABILITY_GUIDANCE } from "./data.js";
+import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote } from "./data.js";
+import { TASK_CAPABILITY_GUIDANCE } from "../../guidance/task-capability.js";
 import { newId } from "../../store/store.js";
 import { TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -126,7 +127,7 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
 }
 
-export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
+export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | "duty"> {
   currentWorkAccepted: (task: Task, result: TaskResult, tasks: Task[]) => boolean = () => false;
   readonly work = new BotWork(this, {
     workflow: this.host,
@@ -135,7 +136,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     append: (sessionId, input, beforeDispatch) => this.f.sessions.sendMessage(sessionId, input.text, input.attachments, [], { fromPerson: true, purpose: "work", beforeDispatch }),
     imageAvailable: id => {
       try {
-        const a = this.f.sessions.images([id])[0]!;
+        const a = this.f.attachments.messageImages([id])[0]!;
         return a.mime.startsWith("image/") && existsSync(a.path);
       } catch { return false; }
     },
@@ -164,7 +165,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     let images: Id[] = [];
     if (input.attachments?.length) {
       try {
-        images = this.f.sessions.images(input.attachments).map(a => {
+        images = this.f.attachments.messageImages(input.attachments).map(a => {
           if (!existsSync(a.path)) throw new HostError("bad_request", "委托图片文件已丢失。");
           return a.id;
         });
@@ -1699,7 +1700,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       if (peer && (!source || this.peerActor(source.id).bot.id !== peer.senderBotId || !this.peerEnabled(bot))) {
         throw new HostError("read_only", "协作双方的本机授权已变更。");
       }
-      const images = request.attachments?.length ? this.f.sessions.images(request.attachments) : undefined;
+      const images = request.attachments?.length ? this.f.attachments.messageImages(request.attachments) : undefined;
       const selected = request.destination;
       const workSource = peer && bot.workspaceId !== source?.workspaceId ? undefined : source;
       const session = request.sessionId ? this.requireSession(request.sessionId)

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { HostError } from "../core/shared.js";
-import { Feature } from "../core/feature.js";
-import { featureInstalled, installedFeatures, type HostFeature } from "../features/index.js";
+import { Feature, WorkspaceFeature } from "../core/feature.js";
+import { FEATURES, installedFeatures, type HostFeature } from "../features/index.js";
 import { businessBuild, businessServices, type BusinessBuild } from "../restart-signature.js";
 import type { HostService } from "../service.js";
 
@@ -9,6 +9,19 @@ const dist = fileURLToPath(new URL("../", import.meta.url));
 const conflict = () => new HostError("conflict", "业务模块与当前执行服务不兼容，需在空闲后完整更新。");
 type Routes = HostFeature["routes"];
 type ServiceKey = typeof businessServices[number];
+type BusinessService = HostService["business"][ServiceKey];
+
+/** Studio also reuses two local Reviewer services. A replacement must keep the same direct base
+ * and its only state must be this Host. A change to either contract needs a full handover. */
+export function replacementService(host: HostService, previous: BusinessService, type: unknown): BusinessService {
+  const base = Object.getPrototypeOf(previous.constructor);
+  if ((base !== Feature && base !== WorkspaceFeature) || typeof type !== "function" || type.name !== previous.constructor.name ||
+    Object.getPrototypeOf(type) !== base || !type.prototype || Object.getPrototypeOf(type.prototype) !== base.prototype) throw conflict();
+  const next = new (type as new (host: HostService) => BusinessService)(host);
+  if (Object.getPrototypeOf(next) !== type.prototype || Reflect.ownKeys(next).length !== 1 ||
+    Object.getOwnPropertyDescriptor(next, "host")?.value !== host) throw conflict();
+  return next;
+}
 
 export interface BusinessGeneration {
   build: BusinessBuild;
@@ -28,25 +41,28 @@ export async function prepareBusiness(host: HostService, previous: BusinessGener
   if (expected !== build.signature || Object.keys(previous.build.modules).join() !== Object.keys(build.modules).join()) throw conflict();
   const services = { ...previous.services };
   const routes = [...previous.routes];
+  const installed = installedFeatures(host);
   for (const [path, digest] of Object.entries(build.modules)) {
     if (previous.build.modules[path] === digest) continue;
     const feature = path.split("/")[1]!;
-    if (path.endsWith("/routes.js") && !featureInstalled(host, feature)) continue;
+    const index = installed.findIndex(entry => entry.name === feature);
+    if (path.endsWith("/routes.js") && index < 0) {
+      // A missing module is deliberate. An unrecognized route file still needs a full handover.
+      if (FEATURES.some(entry => entry.name === feature && entry.requires)) continue;
+      throw conflict();
+    }
     const url = new URL("../" + path, import.meta.url);
     url.searchParams.set("generation", digest);
     const exports = await import(url.href) as Record<string, unknown>;
     if (path.endsWith("/routes.js")) {
-      const index = installedFeatures(host).findIndex((entry) => entry.name === feature);
-      const factory = index < 0 ? null : exports[installedFeatures(host)[index]!.routes.name];
+      const factory = exports[installed[index]!.routes.name];
       if (typeof factory !== "function") throw conflict();
       routes[index] = factory as Routes;
     } else {
       const key = businessServices.find((name) => name.toLowerCase() === feature);
       if (!key) throw conflict();
-      const type = exports[previous.services[key].constructor.name];
-      if (typeof type !== "function" || !(type.prototype instanceof Feature)) throw conflict();
-      const next = new (type as new (service: HostService) => HostService["business"][ServiceKey])(host);
-      if (Reflect.ownKeys(next).some((name) => name !== "host")) throw conflict();
+      const previousService = previous.services[key];
+      const next = replacementService(host, previousService, exports[previousService.constructor.name]);
       Object.assign(services, { [key]: next });
     }
   }

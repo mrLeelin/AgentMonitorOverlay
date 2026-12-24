@@ -88,6 +88,11 @@ describe("kv keys", () => {
   it("keeps shared resource state out of task cleanup and retains legacy cleanup prefixes", () => {
     const grouped = [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS];
     expect(grouped).toHaveLength(23);
+    expect(KV_KEYS.filter(k => k.module === "teamPlatform").map(k => k.key)).toEqual(
+      [...TEAM_SETTINGS, ...ORDER_JOBS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT].map(k => k.key));
+    expect(KV_KEYS.filter(k => k.module === "unity").map(k => k.key)).toEqual(
+      [...UNITY_RETENTION, ...UNITY_REVIEWS, ...EDITOR_STATE].map(k => k.key));
+    for (const key of RESOURCE_HISTORY) expect(KV_KEYS.find(k => k.key === key.key)?.module).toBeUndefined();
     expect([...TEAM_SETTINGS, ...ORDER_JOBS].map(item => item.key)).not.toContain("plane-unity.runs");
     expect(UNITY_REVIEWS.map(k => k.key)).toEqual(["plane-unity.runs"]);
     expect(UNITY_RETENTION.map(k => k.key)).toEqual(["settings:unity-frame-retention-days"]);

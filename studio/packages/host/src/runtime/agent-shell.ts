@@ -3,8 +3,6 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { HostError } from "../core/shared.js";
-import { guardShellEnv } from "../features/worktrees/sparse-shell.js";
-import { sparseCommandProblem } from "../features/worktrees/sparse-unity.js";
 import type { Store } from "../store/store.js";
 
 const models = ["codex", "claude", "agy", "antigravity", "gemini", "dsh", "deepseek", "pi", "opencode"];
@@ -30,10 +28,6 @@ export function modelCommandProblem(command?: string | null): string | undefined
     if (word.startsWith("$") && tokens[i + 1] === "=") continue;
     expecting = false;
   }
-}
-
-export function agentCommandProblem(store: Store, cwd: string | undefined, command?: string | null) {
-  return modelCommandProblem(command) ?? sparseCommandProblem(store, cwd, command);
 }
 
 // Fully trusted ACP shells need not ask the Host for approval. Shadow CLI names only in the
@@ -75,15 +69,4 @@ export function guardModelEnv(store: Pick<Store, "path">, env: NodeJS.ProcessEnv
     for (const key of Object.keys(env)) if (key !== "PATH" && key.toUpperCase() === "PATH") delete env[key];
   }
   env.PATH = dir + delimiter + path;
-}
-
-export function guardAgentShell(store: Store, cwd: string | undefined, env: NodeJS.ProcessEnv) {
-  guardModelEnv(store, env);
-  guardShellEnv(store, cwd, env);
-}
-
-export function codexAgentShell(store: Store, cwd?: string) {
-  const env: Record<string, string> = {};
-  guardAgentShell(store, cwd, env);
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => ["shell_environment_policy.set." + key, value]));
 }

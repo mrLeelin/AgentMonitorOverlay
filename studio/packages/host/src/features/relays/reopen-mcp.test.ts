@@ -12,7 +12,7 @@ import { mockCodexProvider, removeTempDir, startMockModel } from "@amo-studio/te
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { MCP_SESSION_HEADER, McpIdentities } from "../../mcp/identity.js";
 import { listenInStudioRange } from "../../net.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { resolveCodexCommand } from "../../runtime/codex/command.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { CodexRpcClient, type ParamsOf, type ServerNotification } from "../../runtime/codex/rpc-client.js";

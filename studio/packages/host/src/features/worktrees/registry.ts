@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { worktreeGuide } from "../../core/verification-guides.js";
 import { statSync } from "node:fs";
-import { isAbsolute, normalize, sep } from "node:path";
+import { isAbsolute, sep } from "node:path";
+import { worktreePathKey } from "../../core/worktree-path.js";
 import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
 import { workOrder } from "../../store/work-order.js";
 import { HostError } from "../../core/shared.js";
@@ -27,10 +28,7 @@ export const SHARED_WORKTREE_INSTRUCTIONS = [
 export type DirectCheckout = { checkout: string; directory: string; cwd: string; storage?: RefsWorktree; sparse?: boolean };
 export type DirectWorktree = DirectCheckout & { workspaceId: Id; projectPath: string; projectName: string; taskId?: Id; releasedAt?: string; kind: "task" | "fork" | "lead" | "plane" };
 
-export function worktreePathKey(path: string): string {
-  const native = normalize(path);
-  return process.platform === "win32" ? native.toLowerCase() : native;
-}
+export { worktreePathKey };
 
 export function worktreeId(path: string): Id {
   return createHash("sha256").update(worktreePathKey(path)).digest("hex");

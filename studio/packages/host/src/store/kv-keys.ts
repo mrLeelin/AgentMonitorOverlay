@@ -1,3 +1,5 @@
+import type { KvKey } from "./module-keys.js";
+export type { KvKey, KvScope } from "./module-keys.js";
 import { EDITOR_STATE, RESOURCE_HISTORY, UNITY_RETENTION, UNITY_REVIEWS } from "./verification-keys.js";
 import { TEAM_SETTINGS, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
 
@@ -9,17 +11,6 @@ import { TEAM_SETTINGS, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from ".
 // the prefix + that id, and Store.purge deletes it with what it belongs to. "folder" / "token": the prefix + a folder
 // path or an MCP token (the token's key goes with its session, see Store.purge). "outside": the prefix + the id of a
 // Claude session started outside Studio (接续已有会话, 2026-11-05). "profile" / "bot": the feature owns its keys.
-
-export type KvScope = "global" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "profile" | "bot";
-
-export interface KvKey {
-  /** The whole key, or for a scope other than global the prefix the id is appended to. */
-  key: string;
-  scope: KvScope;
-  /** Where it is read and written (under packages/host/src). */
-  owner: string;
-  what: string;
-}
 
 export const CODEX_PROMOTED_THREAD_PREFIX = "codex-lead-promoted-thread:";
 export const SESSION_ROUTING_PREFIX = "sessions.routing-group:";
@@ -172,7 +163,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "antigravity-lead-agent:", scope: "session", owner: "runtime/antigravity/antigravity-runtime.ts", what: "Antigravity 主控使用了受限原生工具配置的线程标识" },
   { key: "dsh-session-readonly:", scope: "session", owner: "runtime/dsh/dsh-runtime.ts", what: "DSH 创建时只读权限的可核验标识，询问不能仅依赖后改设置" },
   { key: "annotation-seq:", scope: "session", owner: "features/review/service.ts", what: "批注编号" },
-  { key: "report-turn:", scope: "session", owner: "features/sessions/service.ts", what: "已汇报过的那一轮" },
+  { key: "report-turn:", scope: "session", owner: "features/sessions/reports.ts", what: "已汇报过的那一轮" },
   { key: "claude.login:", scope: "session", owner: "runtime/claude/claude-login.ts", what: "会话用的 Claude 登录方式" },
   { key: "claude-handoff-seen:", scope: "session", owner: "runtime/claude/transcripts.ts", what: "已读过的子会话交回" },
   { key: "claude-adopted:", scope: "outside", owner: "runtime/claude/outside.ts", what: "接续已有会话：已经接过的原会话 → 接着做的 Studio 会话" },

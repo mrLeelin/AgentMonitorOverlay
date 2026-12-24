@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import type { Session, Task, TaskResult } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { HostService } from "../../service.js";
 import { enableLeadTree } from "../../store/lead-tree.js";
 import { Store } from "../../store/store.js";

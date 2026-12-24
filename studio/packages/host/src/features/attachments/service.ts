@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { ATTACHMENT_MIMES, MAX_ATTACHMENT_BYTES, type Attachment } from "@amo-studio/protocol";
+import { ATTACHMENT_MIMES, MAX_ATTACHMENT_BYTES, type Attachment, type Id } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { WorkspaceFeature } from "../../core/feature.js";
 
+/** Most images one message can carry. */
+const MAX_MESSAGE_IMAGES = 10;
 const EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
 const ID = /^att-[0-9a-f-]{36}$/;
 
@@ -69,6 +71,19 @@ export class AttachmentsFeature extends WorkspaceFeature {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
+  }
+
+  /** The uploaded images a message carries, checked: known ids, at most MAX_MESSAGE_IMAGES. */
+  messageImages(attachments: readonly Id[]): Attachment[] {
+    if (!Array.isArray(attachments)) throw new HostError("bad_request", "attachments must be a list of ids");
+    if (attachments.length > MAX_MESSAGE_IMAGES) throw new HostError("bad_request", `at most ${MAX_MESSAGE_IMAGES} images per message`);
+    return [...new Set(attachments)].map((id) => {
+      try {
+        return this.get(String(id));
+      } catch {
+        throw new HostError("bad_request", `attachment ${id} not found`);
+      }
+    });
   }
 
   get(id: string): Attachment {

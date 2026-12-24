@@ -4,6 +4,7 @@ import { basename, extname, resolve } from "node:path";
 import { OUTCOME_LIBRARY_KINDS, activeWorkSession, botCanSeeProject, recordedFileEdits, type OutcomeDraftTarget,
   type OutcomeLibraryCounts, type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeLibraryPreview, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
+import type { Outcomes } from "./outcomes.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { worktreePathKey } from "../worktrees/registry.js";
@@ -48,7 +49,7 @@ function links(markdown: string) {
 }
 
 export class OutcomeLibrary {
-  constructor(private host: FeatureHost<"bots" | "orchestration" | "taskPlans">) {}
+  constructor(private host: FeatureHost<"bots" | "orchestration" | "taskPlans"> & { outcomes: Pick<Outcomes, "searchable" | "preview" | "retainDraftVersion"> }) {}
   private get store() { return this.host.store; }
   private project(raw: Input) {
     const project = this.store.getWorkspace(boundedText(raw.workspaceId, "项目", 200));

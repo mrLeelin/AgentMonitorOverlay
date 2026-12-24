@@ -6,7 +6,7 @@ import type { ModelProfile, Session, HostEvent } from "@amo-studio/protocol";
 import { fakeAcpAgent, removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { DshRuntime } from "./dsh-runtime.js";
+import { DshRuntime } from "../../host-runtimes.js";
 import { DshGoalBridge, dshGoalState, type DshNativeGoal } from "./goal-bridge.js";
 import type { AcpConnection } from "./acp.js";
 

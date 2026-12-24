@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
-import { writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { writeAsync, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
+import type { FeatureHost } from "../../core/feature.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -36,7 +37,7 @@ function checkFile(root: string, file: string) {
   if (!lstatSync(path).isFile()) throw denied("请逐个列出文件，不能传目录。");
 }
 
-export function taskGitTools(service: ToolContext["service"], caller: ToolContext["caller"]): AmoTool[] {
+export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "worktrees">, caller: McpCaller | null): AmoTool[] {
   const session = caller && service.store.getSession(caller.sessionId);
   if (!session?.taskId || (!service.store.getTask(session.taskId)?.lead && taskExecutionPermission(service.store, session.taskId) !== "workspace-write")) return [];
   if ((session.options.permission === "read-only" && !service.store.getTask(session.taskId)?.lead) || isManagedPeer(service.store, session) || workOrder(service.store, session.taskId)?.originalDirectory !== undefined) return [];

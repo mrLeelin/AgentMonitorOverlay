@@ -35,7 +35,7 @@ const deliveryId = () => newId("lead-input");
 // Appointments are synchronous transactions. Freeze only the relevant preferences until we can check the CLI catalog.
 type AppointmentSnapshot = BotLeadConfigSnapshot & { pendingDefaults?: Pick<ModelPrefs, "model" | "effort" | "fast" | "hidden" | "order"> };
 
-export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | "tasks" | "topics" | "taskPlans"> {
+export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases" | "sessions" | "tasks" | "topics" | "taskPlans"> {
   openingRoleCard?: (task: Task, term: BotLeadTerm) => string;
   private get records(): BotLeadStore { return new BotLeadStore(this.store); }
   private get legacy(): LegacyLeadTrees { return new LegacyLeadTrees(this.host); }
@@ -436,7 +436,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
 
     const workspace = this.project(input.workspaceId);
     if (input.startBranch && !verifiedBranchBase) throw new HostError("bad_request", "起始分支尚未核对。");
-    const firstMessageAttachments = input.firstMessageAttachments && this.f.sessions.images(input.firstMessageAttachments).map((attachment) => attachment.id);
+    const firstMessageAttachments = input.firstMessageAttachments && this.f.attachments.messageImages(input.firstMessageAttachments).map((attachment) => attachment.id);
     const existing = input.topic.topicId ? this.requireLiveTopic(input.topic.topicId) : null;
     if (existing && !topicWorkspaceIds(existing, this.store.listTasks(), this.store.listWorkspaces()).includes(workspace.id)) {
       throw new HostError("conflict", "请选择该专题已授权的项目，或先把项目加入专题。");
@@ -1017,7 +1017,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const stopTiming = launch ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: term.taskId, termId: term.termId,
         sessionId: session.id, ...(term.source.kind === "task-plan" ? { planId: term.source.planId } : {}) }) : undefined;
       try {
-        const images = delivery.attachments?.length ? this.f.sessions.images(delivery.attachments) : undefined;
+        const images = delivery.attachments?.length ? this.f.attachments.messageImages(delivery.attachments) : undefined;
         await this.f.sessions.inbox.put(session.id, text, undefined, delivery.messageId, { purpose: delivery.purpose, afterTurn: true, queuedSkillText: "", images });
       } catch (error) {
         stopTiming?.();

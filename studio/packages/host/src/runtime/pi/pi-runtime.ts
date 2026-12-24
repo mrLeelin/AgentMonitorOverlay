@@ -6,7 +6,6 @@ import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { guardAgentShell } from "../agent-shell.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
@@ -14,7 +13,6 @@ import { agentNetworkEnv } from "../network.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { PI_PERMISSIONS } from "../choices.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
-import { botPromptText, isBotTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { McpSource } from "../mcp-launch.js";
 import { piLeadExtension, piMcpExtension, PI_LEAD_TOOLS, PI_MCP_SERVERS_ENV, resolvePiCommand } from "./launch.js";
 import { PiRpc, type PiCommand } from "./rpc.js";
@@ -70,7 +68,7 @@ export function piCommands(result: Value): SlashCommand[] {
 }
 
 /** Pi keeps its own native session; Studio owns message validity and queue boundaries. */
-export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
+export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
   hasBackgroundWork(sessionId: Id): boolean {
     const live = this.live.get(sessionId);
     return this.starting.has(sessionId) || this.serials.has(sessionId) || !!(live?.inflight || live?.queue.length || live?.dialogs.size);
@@ -94,7 +92,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     const profile = this.profile(input.profileId);
-    const options: SessionOptions = newChatOptions(this.store, input.taskId, profile.id, "pi", { ...(profile.model ? { model: profile.model } : {}), ...(input.options ?? {}), permission: input.options?.permission ?? "full-access" });
+    const options: SessionOptions = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "pi", { ...(profile.model ? { model: profile.model } : {}), ...(input.options ?? {}), permission: input.options?.permission ?? "full-access" });
     this.checkAccess(input.taskId, options);
     if (input.resumeFrom) throw unsupported("Pi 暂不支持接续 Studio 外的会话。");
     input.beforeStart?.();
@@ -208,7 +206,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.serial(sessionId, async () => {
       const session = this.writable(sessionId);
       if (session.options.permission !== "read-only") this.checkAccess(session.taskId, options);
-      const next = { ...session, options: updatedChatOptions(this.store, session, { ...options, permission: session.options.permission ?? "full-access" }) };
+      const next = { ...session, options: this.sessionPolicy.updatedChatOptions(this.store, session, { ...options, permission: session.options.permission ?? "full-access" }) };
       this.checkAccess(session.taskId, next.options);
       const live = this.live.get(sessionId);
       if (live && !live.inflight) {
@@ -351,7 +349,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     const command = this.options.command ?? resolvePiCommand();
     if (!command) throw unsupported("没有找到 Pi：请先安装 Pi，并把 pi 加入 PATH，然后重新打开 Studio。");
     const env = agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...withoutHostEnv(process.env), ...extraEnv });
-    guardAgentShell(this.store, cwd, env);
+    this.sessionPolicy.guardAgentShell(this.store, cwd, env);
     return new PiRpc({ ...command, args: [...command.args, ...args] }, cwd, env);
   }
 
@@ -420,8 +418,8 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private mcp(session: Session): { servers: Record<string, Value>; amoMcp: HttpMcpLaunch | null } {
     const servers: Record<string, Value> = {};
-    const bot = isBotTask(this.store, session.taskId);
-    if (session.options.permission !== "read-only" && !bot && !taskExecutor(this.store, session.taskId)) {
+    const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
+    if (session.options.permission !== "read-only" && !bot && !this.sessionPolicy.taskExecutor(this.store, session.taskId)) {
       for (const [name, spec] of Object.entries(this.options.mcpServers?.launch(session.id, false).explicit ?? {})) {
         if (spec.type === "sse") throw unsupported(`Pi 不支持 MCP「${name}」的旧版 SSE 地址，请改用 HTTP 地址。`);
         servers[name] = this.mcpSpec(spec);
@@ -509,7 +507,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined);
-      const promptText = botPromptText(this.store, sessionId, current.taskId, [queued.itemId], queued.text);
+      const promptText = this.sessionPolicy.botPromptText(this.store, sessionId, current.taskId, [queued.itemId], queued.text);
       const guidance = live.amoMcp && !isManagedPeer(this.store, current) && !queued.text.trimStart().startsWith("/") ? missingWorkGuidance("pi", readExecutionPlanMode(this.store), promptText) : undefined;
       const accepted = await live.conn.request<Value>("prompt", { message: [promptText, botContextBlock(botParts, promptText), guidance].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);

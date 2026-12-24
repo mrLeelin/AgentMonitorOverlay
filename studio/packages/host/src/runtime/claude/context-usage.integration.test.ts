@@ -6,9 +6,8 @@ import type { ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/pro
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { RuntimeRouter } from "../runtime.js";
+import { ClaudeRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { HostService } from "../../service.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
 
 // 任务页侧栏「环境与上下文」(2026-11-18) against the real Claude Agent SDK and CLI (mock Anthropic API): the context
 // breakdown comes from the running process (getContextUsage), lists the project's CLAUDE.md, and stays shown (not

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Session, SessionItem } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
-import { RuntimeBase } from "../runtime.js";
+import { RuntimeBase } from "../../host-runtimes.js";
 import { TOOL_OUTPUT_LIMIT } from "../items.js";
 import { describePiTool, PiTranscript } from "./transcript.js";
 

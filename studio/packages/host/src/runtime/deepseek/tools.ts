@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { readFile, writeFile, readdir, mkdir, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import type { AmoTool } from "../../mcp/tool-kit.js";
+import type { AmoTool } from "../../mcp/tool-contract.js";
 import { withoutHostEnv } from "../agent-env.js";
 import { guardModelEnv, modelCommandProblem } from "../agent-shell.js";
 import type { Store } from "../../store/store.js";

@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { MIGRATIONS } from "../../store/migrations.js";
 import { DEFAULT_ROUTING_BEHAVIORS, type ModelProfile, type ProfileChoices, type RoutingConfig } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";

@@ -1,69 +1,111 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" role="img" aria-labelledby="title desc">
-  <title id="title">AMO Studio 模块与装配关系</title>
-  <desc id="desc">工作台从 Host 读取实际装配。启动入口连接任务与会话、六个运行时和两项可选服务。团队平台与 Unity 可以单独装配，业务数据共用 SQLite。当前仍有四个相互依赖的模块。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1128" viewBox="0 0 1200 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">AMO 的插件化设计与当前边界</title>
+  <desc id="desc">Host 只装配源码登记的 Unity 与团队平台，通过生命周期接口管理服务，通过功能清单筛选入口。Unity 实现通用资源队列接口，任务系统用它检查任务是否仍在排队。假设新增 Godot 验收队列，可以复用接口，仍需登记并重新构建。外部插件包的加载与隔离尚未实现。</desc>
   <defs>
     <style>
-      text { font-family: "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif; fill:#152e44 }
-      .title { font-size:36px;font-weight:700 } .name { font-size:23px;font-weight:700 }
-      .label { font-size:17px;fill:#4c6376 } .body { font-size:19px }
-      .code { font-family:Consolas,monospace; font-size:17px;fill:#526e84 }
-      .labelBlue { fill:#275898;font-size:16px;font-weight:700 }
-      .labelGreen { fill:#006b58;font-size:16px;font-weight:700 }
-      .arrow { fill:none;stroke:#67839a;stroke-width:2;marker-end:url(#arrow) }
-      .choice { fill:none;stroke:#11816f;stroke-width:2;stroke-dasharray:7 5;marker-end:url(#green) }
-      .card { fill:white;stroke:#c6d5e2;stroke-width:1.5 }
+      svg {
+        --paper:#f4f7fb; --surface:#fff; --ink:#142b42; --sub:#475f75; --line:#c5d2e0;
+        --host:#163957; --hostInk:#fff; --hostSub:#d2e4f5; --hostLine:#486782;
+        --real:#007261; --realBg:#e5f6f0; --realLine:#54a895; --idea:#915210; --ideaBg:#fff4dc; --ideaLine:#be7a2c;
+      }
+      @media (prefers-color-scheme:dark) {
+        svg {
+          --paper:#101c29; --surface:#17293a; --ink:#ebf4fc; --sub:#b8cadb; --line:#41586e;
+          --host:#1e405f; --hostInk:#f1f8ff; --hostSub:#d2e4f5; --hostLine:#587895;
+          --real:#87e8ce; --realBg:#173938; --realLine:#60b6a6; --idea:#ffd28d; --ideaBg:#3e3021; --ideaLine:#e1a458;
+        }
+      }
+      text { font:20px "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif; fill:var(--ink) }
+      .heading { font-size:36px; font-weight:700 }
+      .section { font-size:25px; font-weight:700 }
+      .bold { font-weight:700 }
+      .code { font:20px Consolas,"SFMono-Regular",monospace }
+      .sub { fill:var(--sub) }
+      .on { fill:var(--hostInk) }
+      .hint { fill:var(--hostSub) }
+      .real { fill:var(--real) }
+      .idea { fill:var(--idea) }
+      .solid { fill:var(--surface); stroke:var(--line); stroke-width:1.5 }
+      .current { fill:var(--realBg); stroke:var(--realLine); stroke-width:1.6 }
+      .possible { fill:var(--ideaBg); stroke:var(--ideaLine); stroke-width:1.6; stroke-dasharray:8 6 }
+      .link,.proposed { fill:none; stroke-width:2.4; stroke-linejoin:round; stroke-linecap:round }
+      .link { stroke:var(--real); marker-end:url(#arr) }
+      .proposed { stroke:var(--idea); stroke-dasharray:7 6; marker-end:url(#later) }
     </style>
-    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#67839a"/></marker>
-    <marker id="green" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#11816f"/></marker>
+    <marker id="arr" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 1l8 5-8 5" fill="none" stroke="var(--real)" stroke-width="2"/>
+    </marker>
+    <marker id="later" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 1l8 5-8 5" fill="none" stroke="var(--idea)" stroke-width="2"/>
+    </marker>
   </defs>
-  <rect width="1400" height="900" rx="22" fill="#f2f6fa"/>
-  <text x="48" y="61" class="title">AMO Studio 的模块如何连接</text>
-  <text x="50" y="96" class="label">模块化单体 · 启动时静态装配 · 正式版默认启用两项集成</text>
-  <path class="arrow" d="M963 67h58"/><text x="1034" y="73" class="label">固定连接</text>
-  <path class="choice" d="M1149 67h58"/><text x="1220" y="73" class="label">可选连接</text>
+  <rect width="1200" height="1128" fill="var(--paper)" rx="20"/>
+  <text x="42" y="61" class="heading">AMO 的插件化设计</text>
+  <path class="link" d="M756 49h54"/><text x="824" y="56" class="real bold">已实现</text>
+  <path class="proposed" d="M945 49h54"/><text x="1013" y="56" class="idea bold">设想，尚未实现</text>
+  <text x="44" y="101" class="sub">内置模块随程序编译，Host 启动时选择。新增模块仍要修改源码并重新构建。</text>
 
-  <rect class="card" x="48" y="128" width="804" height="119" rx="14"/>
-  <text x="76" y="167" class="name">工作台与 Focus</text>
-  <text x="76" y="200" class="body">看板、画布、任务、Bots 和设置共用入口判断</text>
-  <text x="76" y="226" class="code">shell/entries.ts   ·   shell/views.ts   ·   settings/catalog.ts</text>
-  <rect class="card" x="878" y="128" width="474" height="119" rx="14"/>
-  <text x="906" y="167" class="name">Agent 工具</text>
-  <text x="906" y="200" class="body">按已装配的能力、角色和权限开放工具</text>
-  <text x="906" y="226" class="code">MCP   ·   installedFeatures()</text>
-  <path class="arrow" d="M230 248v52"/><path class="arrow" d="M556 301v-52"/>
-  <text x="245" y="282" class="label">请求</text><text x="571" y="282" class="label">模块信息和事件</text>
-  <path class="arrow" d="M1115 248v52"/>
-  <rect x="48" y="303" width="1304" height="103" rx="14" fill="#173b60"/>
-  <text x="76" y="344" class="name" style="fill:white">Host 启动与关闭</text>
-  <text x="294" y="344" class="code" style="fill:#c6dff5">host-process.ts   ·   service.ts   ·   core/lifecycle.ts</text>
-  <text x="76" y="381" class="body" style="fill:#e3effd">选择模块，注册 HTTP 与 MCP 入口。退出时停止接收新工作，等待已受理的写入完成后关库。</text>
-  <path class="arrow" d="M339 407v43"/>
-  <path class="choice" d="M808 407v43"/><path class="choice" d="M1178 407v43"/>
-  <rect class="card" x="48" y="453" width="574" height="222" rx="14"/>
-  <text x="76" y="489" class="labelBlue">通用功能</text>
-  <text x="76" y="525" class="name">任务、会话与多 Agent 协作</text>
-  <text x="76" y="558" class="body">主控与执行卡、传话、审批、交付、工作树、资源队列</text>
-  <path d="M76 583h518" stroke="#d2e0eb"/>
-  <text x="76" y="615" class="body" style="font-weight:700">运行时路由与权限</text>
-  <text x="76" y="648" class="label">Codex · Claude · DSH · DeepSeek · Pi · Antigravity</text>
-  <rect x="646" y="453" width="341" height="222" rx="14" fill="#e9f7f3" stroke="#96cec0" stroke-width="1.5"/>
-  <text x="672" y="489" class="labelGreen">可选服务 01</text>
-  <text x="672" y="525" class="name">团队平台</text>
-  <text x="672" y="557" class="body">猩球看板、聊天和工单</text>
-  <text x="672" y="598" class="label">看板关闭时仍保留聊天审批</text>
-  <text x="672" y="648" class="code">teamPlatform</text>
-  <rect x="1011" y="453" width="341" height="222" rx="14" fill="#e9f7f3" stroke="#96cec0" stroke-width="1.5"/>
-  <text x="1037" y="489" class="labelGreen">可选服务 02</text>
-  <text x="1037" y="525" class="name">Unity 工程与验收</text>
-  <text x="1037" y="557" class="body">Editor 排队、运行和证据</text>
-  <text x="1037" y="598" class="label">普通任务可复用已登记的验收树</text>
-  <text x="1037" y="648" class="code">unity</text>
-  <path class="arrow" d="M339 676v39"/><path class="choice" d="M808 676v39"/><path class="choice" d="M1178 676v39"/>
-  <rect class="card" x="48" y="718" width="1304" height="90" rx="14"/>
-  <text x="76" y="756" class="name">共用 SQLite 与历史数据</text>
-  <text x="390" y="756" class="body">迁移顺序统一，按模块管理表结构、键和清理范围</text>
-  <text x="76" y="788" class="label">服务缺席时保留历史工单、原单链接和未完成的验收。两个服务都装配时，团队工单可接入 Unity 验收。</text>
-  <circle cx="58" cy="855" r="6" fill="#b87512"/>
-  <text x="76" y="862" class="body">仍待拆分</text>
-  <text x="190" y="862" class="label">协作、审查、会话、任务之间仍有循环依赖。现阶段不支持运行时安装或卸载外部插件。</text>
+  <rect x="40" y="131" width="1120" height="204" rx="16" fill="var(--host)"/>
+  <text x="70" y="175" class="section on">AMO Host</text>
+  <text x="267" y="174" class="hint">HostCore 明确声明共享能力</text>
+  <text x="1130" y="174" class="hint" text-anchor="end">正式版默认启用两个模块</text>
+  <path d="M70 196h1060M407 217v94M783 217v94" stroke="var(--hostLine)" stroke-width="1.5"/>
+  <g>
+    <text x="70" y="240" class="on bold">选择模块</text>
+    <text x="70" y="273" class="code hint">StudioModules · catalog</text>
+    <text x="70" y="306" class="hint">工厂与路由、工具一起声明</text>
+    <text x="436" y="240" class="on bold">管理生命周期</text>
+    <text x="436" y="273" class="code hint">ModuleHooks</text>
+    <text x="436" y="306" class="hint">注册、恢复工作、登记清理动作</text>
+    <text x="812" y="240" class="on bold">筛选功能入口</text>
+    <text x="812" y="273" class="code hint">FEATURES · requires</text>
+    <text x="812" y="306" class="hint">筛选 HTTP 路由和 MCP 工具</text>
+  </g>
+  <path class="link" d="M310 341v53"/><path class="link" d="M890 341v53"/>
+  <text x="328" y="374" class="code real">unity</text>
+  <text x="908" y="374" class="code real">teamPlatform</text>
+
+  <rect x="40" y="402" width="540" height="144" rx="14" class="current"/>
+  <rect x="620" y="402" width="540" height="144" rx="14" class="current"/>
+  <text x="69" y="444" class="section real">Unity 验收模块</text>
+  <text x="69" y="482">用 QueueHost 连接通知和交付查询</text>
+  <text x="69" y="517" class="code real">UnityEditorSlots · UnityVerification</text>
+  <text x="649" y="444" class="section real">团队平台模块</text>
+  <text x="649" y="482">接入聊天和工单，注册退回与归档回调</text>
+  <text x="649" y="517" class="code real">GorillaFeature · TeamTasksFeature</text>
+  <path d="M310 547v18h580v-18M600 565v12" stroke="var(--line)" stroke-width="2" fill="none"/>
+  <text x="600" y="603" text-anchor="middle" class="sub">两者都启用时，工单通过 OrderVerification 接入验收。任一缺席时，普通任务仍可运行。</text>
+
+  <text x="42" y="670" class="section">扩展点示例</text>
+  <text x="210" y="669" class="sub">不同引擎可共用队列接口。任务还在排队时，系统暂缓将它转入待审。</text>
+  <rect x="40" y="696" width="288" height="83" rx="12" class="current"/>
+  <text x="184" y="731" text-anchor="middle" class="real bold">Unity 编辑器队列</text>
+  <text x="184" y="760" text-anchor="middle" class="real code">UnityEditorSlots</text>
+  <rect x="40" y="803" width="288" height="83" rx="12" class="possible"/>
+  <text x="184" y="838" text-anchor="middle" class="idea bold">假设新增 Godot 队列</text>
+  <text x="184" y="867" text-anchor="middle" class="idea">自行实现引擎操作</text>
+  <path class="link" d="M336 738h44v33h44"/>
+  <path class="proposed" d="M336 845h44v-34h44"/>
+  <rect x="432" y="723" width="342" height="135" rx="12" class="solid"/>
+  <text x="603" y="758" text-anchor="middle" class="bold">共用队列接口</text>
+  <text x="603" y="795" text-anchor="middle" class="code real">ResourceEndpoint</text>
+  <text x="603" y="830" text-anchor="middle" class="code sub">holdsTask() · checkReceipt()</text>
+  <path class="link" d="M782 791h89"/>
+  <text x="827" y="776" text-anchor="middle" class="real">注册</text>
+  <rect x="879" y="723" width="281" height="135" rx="12" class="solid"/>
+  <text x="1019" y="758" text-anchor="middle" class="bold">Host 任务系统</text>
+  <text x="1019" y="795" text-anchor="middle" class="code real">tasks.resourceQueues</text>
+  <text x="1019" y="830" text-anchor="middle" class="sub">检查排队状态与回执</text>
+  <text x="602" y="917" text-anchor="middle" class="sub">Host 通过 registerResourceQueue() 登记队列。工程识别与验收规则仍需为新引擎单独实现。</text>
+
+  <rect x="40" y="949" width="1120" height="140" rx="15" class="possible"/>
+  <text x="68" y="992" class="section idea">未来可选方案</text>
+  <text x="262" y="992" class="idea">目标是让用户单独安装插件。当前 Host 尚不支持加载外部插件包。</text>
+  <text x="68" y="1050" class="bold">独立插件包</text>
+  <path class="proposed" d="M189 1043h79"/>
+  <text x="288" y="1050" class="bold">读取插件清单</text>
+  <path class="proposed" d="M432 1043h81"/>
+  <text x="533" y="1050" class="bold">核对接口版本与权限</text>
+  <path class="proposed" d="M741 1043h80"/>
+  <text x="841" y="1050" class="bold">隔离运行，只开放授权能力</text>
 </svg>

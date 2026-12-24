@@ -8,7 +8,7 @@ import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { writeAutoCompactProfiles } from "../compact.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexServerManager } from "./server-manager.js";
 
 // Integration: Store + CodexServerManager + CodexRuntime against the real `codex app-server` (npm CLI) and the mock

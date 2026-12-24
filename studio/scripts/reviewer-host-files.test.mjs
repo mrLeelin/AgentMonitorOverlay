@@ -26,12 +26,27 @@ it("only follows the standalone entry, including a cycle, subpaths and deferred 
   expect(pkg.exports).toEqual({ "./reviewer": { default: "./dist/local.js" } });
 });
 
+it("includes local services under the shared feature roots", () => {
+  const folder = join(root, "dist", "features", "viewpacks");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "service.js"), "export class ViewPacksFeature {}");
+  mkdirSync(join(root, "dist", "features", "projects"));
+  const routes = join(root, "dist", "features", "projects", "routes.js");
+  writeFileSync(routes, "export function workspaceRegistrationRoute() {}");
+  writeFileSync(join(root, "dist", "local.js"), 'import "./features/viewpacks/service.js"; import "./features/projects/routes.js";');
+  const { files } = reviewerHostFiles(root);
+  expect(files).toContain(join(folder, "service.js"));
+  expect(files).toContain(routes);
+});
+
 it.each(['import("./" + name)', 'import "missing";', 'import "../other.js";', 'import "./missing.js";'])("rejects unresolved module input %s", source => {
   writeFileSync(join(root, "dist", "local.js"), source);
   expect(() => reviewerHostFiles(root)).toThrow();
 });
 
-it.each(["store/work-order", "store/plane-bot", "runtime/runtime", "mcp/tools", "features/teamtasks/service"])("rejects a hidden Studio dependency through a shared module: %s", target => {
+it.each(["store/work-order", "store/plane-bot", "runtime/runtime", "mcp/tools", "host-modules", "host-process",
+  "host-router", "host-runtimes", "host-runtime-catalog", "feature-registration", "service", "features/index", "features/teamtasks/service",
+  "features/taskfiles/task-git", "features/gitreview/service", "features/projects/service", "features/other/service"])("rejects a hidden Studio dependency through a shared module: %s", target => {
   writeFileSync(join(root, "dist", "local.js"), 'import "./shared.js";');
   writeFileSync(join(root, "dist", "shared.js"), `export * from "./${target}.js";`);
   expect(() => reviewerHostFiles(root)).toThrow("独立 Reviewer 引用了 Studio 执行模块 " + target);

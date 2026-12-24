@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import type { CanvasDoc, Id, NewSessionInput, NewTaskInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, TaskNetworkAccess, TaskResult, Workspace } from "@amo-studio/protocol";
 import { independentBotReview, inTurn, isCommon, isManagedBy, withoutRoutingBrief, MAIN_CANVAS_ID, removeTask, splitFileRefItems, taskManagement, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
 import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, COMMON_NAME, SCHEDULER_TASK_KEY } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { Feature, type FeatureHost } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { assignedExecutor, assignmentPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
@@ -34,8 +34,19 @@ const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
 type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id } };
 
+type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
+// Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
+type FirstMessage = {
+  sessionId: Id; text: string; images: readonly Id[]; purpose: NonNullable<ReturnType<typeof publicMessagePurpose>>;
+  beforeDispatch: () => void; confirmedEarly?: readonly Id[]; fromPerson?: true;
+};
+
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
-export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessions"> {
+export class TasksFeature extends Feature<TaskDependencies> {
+  constructor(host: FeatureHost<TaskDependencies>, private readonly sendFirstMessage: (message: FirstMessage) => Promise<void>) {
+    super(host);
+  }
+
   readonly resourceQueues: import("../verification/resource-queue.js").ResourceEndpoint[] = [];
   pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
@@ -536,7 +547,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (input.column !== undefined && !TASK_COLUMNS.includes(input.column)) throw new HostError("bad_request", `unknown column ${String(input.column)}`);
     const first = firstMessageInput(input.firstMessage);
     const firstMessage = first.text;
-    const firstMessageAttachments = this.f.sessions.images(first.attachments).map((a) => a.id);
+    const firstMessageAttachments = this.f.attachments.messageImages(first.attachments).map((a) => a.id);
     const title = input.title?.trim() || firstMessage.split("\n")[0]!.slice(0, 60) || (localLead ? "主控任务" : "");
     const column = input.column ?? "todo";
     const managerTaskId = this.checkManager({ id: "", workspaceId: workspace.id, topicId: topic?.id ?? null }, input.managerTaskId ?? null);
@@ -962,8 +973,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
   /** The images the first message carries, checked before anything is created; DSH sessions take none. */
   private firstImages(input: NewSessionInput): Id[] {
     if (input.attachments === undefined) return [];
-    const ids = this.f.sessions.images(input.attachments).map((a) => a.id);
-    return ids;
+    return this.f.attachments.messageImages(input.attachments).map((a) => a.id);
   }
 
   /** What nothing was chosen for, from 设置 → 模型 (the CLI's own defaults when the person set none). */
@@ -1161,7 +1171,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (grant && input.resumeFrom) throw new HostError("bad_request", "主控已指定执行卡权限，请在当前卡新建会话。");
     const requested = executor ? { ...executor.options } : sessionOptions(input.options);
     if (grant && !original?.lead) {
-      const permission = (!owner.managedPeer && assignmentPermission(this.store, owner.taskId)) || await this.f.sessions.resolveDispatchPermission(input.profileId, grant);
+      const permission = (!owner.managedPeer && assignmentPermission(this.store, owner.taskId)) || await this.f.config.resolveDispatchPermission(input.profileId, grant);
       // A helper keeps the holder's model, never the holder's write grant.
       if (!owner.managedPeer && requested.permission && requested.permission !== permission) throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
       requested.permission = permission;
@@ -1216,7 +1226,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
       stopTiming?.();
       throw error;
     });
-    if (deferredFirst && firstMessagePurpose) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
+    if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });

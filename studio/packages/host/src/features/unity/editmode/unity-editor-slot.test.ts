@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { evidencePath } from "./exchange.js";
-import { ResourceQueue, type QueueTicket } from "../../verification/resource-queue.js";
+import { queueHost, ResourceQueue, type QueueTicket } from "../../verification/resource-queue.js";
 import type { Run } from "../../verification/resource-receipts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import type { ModelProfile, SessionStatus } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { amoToolsFor } from "../../../mcp/tools.js";
-import { CodexRuntime } from "../../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../../host-runtimes.js";
 import { FakeServers } from "../../../runtime/codex/fake-servers.test-support.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../../runtime/message-purpose.js";
 import { HostService } from "../../../service.js";
@@ -584,7 +584,7 @@ it("coordinates the nested project and its parent, wakes through the inbox and l
 type Build = { run?: Run };
 class BuildQueue extends ResourceQueue<Build, object> {
   constructor() {
-    super(host, { provider: "build", label: "构建", queueKey: "test-build-slots", lifetime: "session",
+    super(queueHost(host), { provider: "build", label: "构建", queueKey: "test-build-slots", lifetime: "session",
       resolve: path => path, wake: () => "重新申请构建资源" });
     host.registerResourceQueue(this);
   }
@@ -604,6 +604,20 @@ class BuildQueue extends ResourceQueue<Build, object> {
     });
   }
 }
+
+it("gives queues operations without exposing session or orchestration services", () => {
+  const access = queueHost(host);
+  expect(Object.isFrozen(access)).toBe(true);
+  expect(Object.keys(access).sort()).toEqual(["expire", "isPaused", "latestResult", "log", "observe", "publish", "remindCurrentTurn", "store", "wake"]);
+  expect(access.store).toBe(store);
+  const session = worker();
+  const pause = vi.spyOn(host.sessions.inbox, "isPaused").mockReturnValueOnce(true).mockReturnValueOnce(false);
+  try {
+    expect(access.isPaused(session.id)).toBe(true);
+    expect(access.isPaused(session.id)).toBe(false);
+    expect(pause).toHaveBeenLastCalledWith(session.id);
+  } finally { pause.mockRestore(); }
+});
 
 it("withdraws access to original-project resources when the order switches to a worktree", async () => {
   const lead = store.createTask({ workspaceId, title: "主控", lead: true });

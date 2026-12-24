@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>AMO Studio 内部架构与模块依赖</title>
+<style>
+:root{font:14px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#182f47;background:#f0f4f8;--rule:#d9e2ed;--muted:#53677e;--blue:#1d53a6;--green:#056956;--orange:#a3431c;--mono:Consolas,"Cascadia Mono",monospace}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,select,input{font:inherit;color:inherit}button,select{cursor:pointer}button{border:0;background:none;padding:0}button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #3278da;outline-offset:2px}
+button:disabled{cursor:default;opacity:.48}code,.mono{font:14px/1.45 var(--mono);overflow-wrap:anywhere}b,strong{font-weight:650}
+header{background:#152f4c;color:white}main,.top{width:min(calc(100% - 48px),1220px);margin:auto}
+.top,.row,nav,.head,.tools,.modes,.quick{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.top,.head{justify-content:space-between}
+h1{font-size:17px;font-weight:600;letter-spacing:.1px}h1 strong{font-size:18px;margin-right:14px}nav{gap:18px}nav a{color:#c7d8ed;font-weight:500;padding:18px 6px 15px;text-decoration:none;border-bottom:3px solid transparent}
+nav a[aria-current],nav a:hover{border-color:#77daca;color:white}
+main{padding:18px 0 42px}.sheet{background:white;min-width:0;border:1px solid var(--rule);border-radius:14px;box-shadow:0 3px 8px #213d5a04;margin-bottom:15px;overflow:hidden}
+.head{padding:18px 22px;border-bottom:1px solid var(--rule)}h2{font-size:19px}h3{font-size:16px}
+.sub,p{color:var(--muted)}.sub{font-size:13px}
+.btn,select,input{padding:7px 12px;border-radius:7px;border:1px solid #c8d6e5;font-size:13px;background:#fff;min-height:36px;max-width:100%}
+.btn:hover,button[aria-pressed=true],.mini:hover{background:#e8f1ff;border-color:#96b7e9;color:var(--blue)}
+button.primary{background:#1c54ac;color:white;border-color:#1c54ac}button.primary:hover{background:#123f84}
+.over{overflow:auto}.overview svg{display:block;width:100%;height:auto;min-width:955px}
+#topology [data-node]{cursor:pointer}#topology [data-node]:hover text{text-decoration:underline}
+.actions{padding:14px 21px;border-top:1px solid var(--rule);display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.actions .sub{margin-right:auto}
+.concepts{display:grid;grid-template-columns:repeat(3,1fr);padding:20px 0}.concepts article{padding:0 22px}.concepts article+article{border-left:1px solid var(--rule)}
+.concepts p,.sectiontext{margin:7px 0 9px;line-height:1.8}.link{color:var(--blue);font-size:13px;font-weight:600}.link:hover{text-decoration:underline}
+.modes{background:#eef3f8;border-radius:9px;padding:4px;gap:3px}
+.modes button{border:1px solid transparent;border-radius:7px;padding:6px 13px}
+.modes button[aria-pressed=true]{background:white;border-color:#ccd9e8;box-shadow:0 1px 3px #16314409;font-weight:650}
+.tools{padding:15px 20px;gap:9px}.tools label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.tools select{min-width:215px;color:#182f47}.quick{gap:6px}.quick .btn{padding-inline:10px}
+.legend{padding:0 20px 15px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.graph{--gap:clamp(36px,6.4vw,105px);border-block:1px solid var(--rule);background:radial-gradient(circle,#d8e0ea .8px,transparent 1px) 0 0/17px 17px,#f7fafd;padding:18px 24px 24px}
+.heading,.nodes{display:grid;grid-template-columns:1fr .92fr 1fr;gap:var(--gap)}
+.heading{margin-bottom:15px;font-weight:650}.heading>span{display:flex;gap:6px;align-items:center;justify-content:center;color:#205997}.heading>span:nth-child(2){color:#193857}.heading>span:last-child{color:var(--green)}
+.nodes{align-items:center;position:relative;isolation:isolate}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
+.nodeList{display:grid;gap:7px;min-width:0}.entry{background:white;display:flex;align-items:stretch;border:1px solid #bdd1ed;border-radius:8px;overflow:hidden;box-shadow:0 2px 2px #11244504}
+#to .entry{border-color:#9ccfbf}
+.entry>button:first-child{display:flex;flex:1;justify-content:space-between;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 11px;text-align:left;font-weight:600;min-width:0}
+.entry code{font-size:13px;font-weight:400;color:#50657c}
+.entry:hover{border-color:#477ac5}.entry button:hover{background:#eef5ff}.entry button:focus-visible{outline-offset:-3px}
+.evidence{font-size:12px;color:var(--blue);border-left:1px solid var(--rule);padding:5px 10px;font-weight:600}
+#to .evidence{color:var(--green)}
+.empty{text-align:center;padding:15px;background:#ffffffdb;border:1px dashed #b8c8dc;border-radius:8px;color:var(--muted)}
+#center{background:#183756;color:white;position:sticky;top:20px;border-radius:14px;padding:20px;box-shadow:0 5px 10px #1a345014;text-align:center}
+#center h3{font-size:21px}#center code{font-size:15px;color:#bfe1ff}#center p{color:#deebfa;font-size:13px;margin:10px 0;overflow-wrap:anywhere}
+.badge{display:inline-flex;align-items:center;padding:3px 8px;border-radius:6px;font-size:12px;background:#e7effa;color:#24518d;font-weight:600}
+#center .badge{background:#2c5074;color:white;margin:4px 2px}#center .tag{color:#9cf4d5;background:#165955}
+#center .link{color:#a9dcff;display:block;margin:11px auto 0}
+.under{padding:16px 22px;font-size:13px;color:var(--muted)}.under b{color:#1a395a}
+details{padding:16px 20px;border-top:1px solid var(--rule)}summary{cursor:pointer;font-weight:600}details p{margin:8px 0}
+.gridlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px;margin-top:10px}
+.gridlist button{text-align:left;padding:7px 10px}.gridlist code{display:block;font-size:12px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;text-align:left}td,th{padding:10px 14px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{background:#f0f5fb;color:#455d77;font-weight:600;white-space:nowrap}td code{font-size:13px}
+dialog{border:1px solid var(--rule);border-radius:16px;padding:0;color:inherit;width:min(780px,95vw);max-height:86dvh}
+dialog::backdrop{background:#0b233a80}dialog .head{position:sticky;top:0;background:white;z-index:1}
+#proof{padding:18px 22px}#proof p{margin-bottom:14px}#proof td{padding-left:6px}
+#proof code{color:#1d538d}#proof .row{margin-top:14px}
+.matrix-scroll{max-height:calc(100vh - 254px);min-height:310px;overflow:auto}
+#matrix{width:max-content;table-layout:fixed;margin:auto;--cell:22px;font-variant-numeric:tabular-nums}
+#matrix th,#matrix td{border:0;border-right:1px solid #e0e7f0;border-bottom:1px solid #e0e7f0;padding:0}
+#matrix th{position:sticky;left:0;background:#f8fafc;z-index:1}#matrix thead th{top:0;left:auto;vertical-align:bottom;background:#eff4f9;z-index:2}
+#matrix thead th:first-child{left:0;z-index:3;text-align:center;padding:10px}
+#matrix thead th button{display:block;writing-mode:vertical-rl;transform:rotate(180deg);width:var(--cell);line-height:var(--cell);font:12px/var(--cell) var(--mono);padding:7px 0}
+#matrix tbody th button{display:flex;align-items:center;justify-content:space-between;padding:0 7px;gap:7px;font-size:12px;width:100%;height:var(--cell)}#matrix tbody th code{font-size:11px}
+#matrix :is(td,th).lit,#matrix tbody tr:hover th,#matrix tbody tr:hover td{background:#e7f2ff}
+#matrix td.diag{background:#e2e8f0}#matrix td{width:var(--cell);height:var(--cell);vertical-align:middle}
+#matrix td button{display:grid;width:100%;height:100%;place-items:center}
+#matrix td button:before,.dot{content:"";display:inline-block;border-radius:4px;width:12px;height:12px;background:#3670c9;vertical-align:middle}
+#matrix td button.ref:before,.dot.ref{background:#098469;border-radius:50%}
+#matrix td button:hover{background:#b1d6ff}
+#matrix tr.marked th button,#matrix th.marked button{color:var(--green);font-weight:700}
+#readout{min-height:29px;color:var(--blue);font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.pathrow{display:grid;grid-template-columns:1fr 40px 1fr 40px 1fr;align-items:center;gap:8px;padding:14px 0}
+.pathrow>div{display:grid;gap:3px;padding:12px 16px;background:#f2f6fd;border:1px solid #cbdbf3;border-radius:10px}
+.pathrow>div:nth-child(3){background:#edf8f5;border-color:#b6dace;color:#06614f}
+.pathrow span{color:#237266;font-size:24px;text-align:center}
+.pathrow code{font-size:13px}.slice{border-bottom:1px solid var(--rule);padding:18px 22px}
+.slice p{margin:4px 0 0}.cite{color:var(--muted);font:13px/1.55 var(--mono);display:block;overflow-wrap:anywhere;margin-top:8px}
+.critical{color:var(--orange)}.boundary table{min-width:675px}
+footer{color:var(--muted);font-size:12px;padding:5px 0 16px}
+[hidden]{display:none!important}
+@media(max-width:900px){
+ .top{justify-content:center;gap:4px;padding-top:10px}.top nav a{padding:8px 4px}main,.top{width:calc(100% - 24px)}
+ .concepts{grid-template-columns:1fr;padding:0}.concepts article{padding:18px}.concepts article+article{border-left:none;border-top:1px solid var(--rule)}
+ .entry>button:first-child{display:grid;gap:1px}.graph{padding:13px;--gap:32px}#center{padding:13px}.pathrow>div{padding:10px}
+}
+@media(max-width:675px){
+ nav{gap:8px;justify-content:center}nav a{font-size:13px}h1{font-size:16px}.top{justify-content:flex-start}
+ .overview svg{min-width:935px}.head,.actions,.tools,.slice{padding:13px}.modes button{font-size:12px;padding:6px 8px}.modes{gap:2px}
+ #wires,.heading{display:none}.nodes{display:flex;flex-direction:column;gap:14px}.nodes>*{width:100%}
+ #center{order:-1;position:static}.nodeList:before{content:attr(data-heading);font-weight:600;color:#285591}#to:before{color:#06644f}
+ .entry>button:first-child{display:flex;padding:9px}.entry code{font-size:12px}
+ .pathrow{grid-template-columns:100%;gap:5px}.pathrow span{transform:rotate(90deg);line-height:24px}
+ .tools label{width:100%}.tools select{min-width:0;flex:1}.matrix-scroll{max-height:66dvh}.legend{padding-inline:13px}
+}
+@media print{header,.actions,.tools,.quick,footer{display:none}main{width:100%;padding:0}.overview svg{min-width:0}.sheet{box-shadow:none}body{background:white}*{print-color-adjust:exact}}
+#dagCanvas svg{display:block;width:100%;height:auto;min-width:970px}#dagCanvas a:hover rect,#dagCanvas a:focus rect{stroke:#182e52;stroke-width:2.5}
+@media(min-width:676px){
+ .nodeList{max-height:clamp(330px,54vh,700px);overflow-y:auto;scrollbar-color:#a1b5ce transparent;scrollbar-width:thin}
+ .nodeList:focus-visible{outline-offset:0}
+}
+@media(max-width:675px){nav{gap:4px 9px}nav a{font-size:12px;padding:6px 1px}.modes{width:100%;justify-content:space-between}.tools label select{width:0}#matrix{--cell:27px}}
+</style>
+</head>
+<body>
+<header><div class="top"><h1><strong>AMO Studio</strong>内部依赖图</h1><nav aria-label="图纸">
+<a href="#overview">结构总图</a><a href="#dag">功能全景</a><a href="#graph">逐模块依赖</a><a href="#matrix-view">全量矩阵</a><a href="#boundaries">回调与跨层引用</a>
+</nav></div></header>
+<main>
+<section id="overview">
+<div class="sheet overview"><div class="over"><svg xmlns="http://www.w3.org/2000/svg" id="topology" viewBox="0 0 1200 762" width="1200" height="762" role="img" aria-label="AMO Host 的组装、内核、功能依赖与宿主注入" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, sans-serif"><title>AMO Studio 内部架构 · 当前工作树</title><defs>
+<marker id="navy" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 7 4.5 1 8" fill="none" stroke="#3b5978" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></marker>
+<marker id="teal" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 7 4.5 1 8" fill="none" stroke="#087466" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></marker>
+<marker id="rust" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 7 4.5 1 8" fill="none" stroke="#b64b21" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></marker>
+</defs>
+<rect x="0" y="0" width="1200" height="762" rx="0" fill="#fff" stroke="none"/>
+<text x="26" y="40" text-anchor="start" fill="#192f49" font-size="25" font-weight="700" >AMO Studio  /  Host 内部架构</text>
+<text x="1174" y="37" text-anchor="end" fill="#526881" font-size="14" font-weight="500" >Lin/amo-modular-boundaries   ·   1fcc75e9 + 工作区</text>
+<text x="26" y="71" text-anchor="start" fill="#526881" font-size="16" font-weight="500" >模块化单体。内核可以独立做类型检查，宿主绑定业务策略和内置模块。团队平台与 Unity 可分别启用，新增模块仍需构建。</text>
+<path d="M26 90 L1174 90" stroke="#d1dfeb" fill="none"/>
+<g data-node="@host-process">
+<rect x="26" y="112" width="312" height="89" rx="12" fill="#eef3fa" stroke="#c7d6e8"/>
+<text x="44" y="140" text-anchor="start" fill="#192f49" font-size="20" font-weight="700" >进程启动  startHost()</text>
+<text x="44" y="164" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >打开数据库，按运行时清单创建适配器</text>
+<text x="44" y="186" text-anchor="start" fill="#2259b1" font-size="13" font-weight="500" font-family="Consolas, monospace">host-process.ts</text>
+</g>
+<g data-node="@service">
+<rect x="444" y="112" width="312" height="89" rx="12" fill="#173658" stroke="#173658"/>
+<text x="462" y="140" text-anchor="start" fill="#ffffff" font-size="20" font-weight="700" >装配中心  HostService</text>
+<text x="462" y="164" text-anchor="start" fill="#d2e4ff" font-size="14" font-weight="500" >持有功能实例，注入回调，管理生命周期</text>
+<text x="462" y="186" text-anchor="start" fill="#bddaff" font-size="13" font-weight="500" font-family="Consolas, monospace">service.ts</text>
+</g>
+<g data-node="@host-modules">
+<rect x="862" y="112" width="312" height="89" rx="12" fill="#eef3fa" stroke="#c7d6e8"/>
+<text x="880" y="140" text-anchor="start" fill="#192f49" font-size="20" font-weight="700" >内置清单  catalog</text>
+<text x="880" y="164" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >工厂、路由与工具随模块一起声明</text>
+<text x="880" y="186" text-anchor="start" fill="#2259b1" font-size="13" font-weight="500" font-family="Consolas, monospace">host-modules.ts</text>
+</g>
+<path d="M345 156H437" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="391" y="145" text-anchor="middle" fill="#3b5978" font-size="14" font-weight="600" >创建并注入</text>
+<path d="M763 156H855" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="809" y="145" text-anchor="middle" fill="#3b5978" font-size="14" font-weight="600" >按清单装配</text>
+<path d="M182 202v54" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="194" y="235" text-anchor="start" fill="#192f49" font-size="14" font-weight="550" >创建 Store 与路由器</text>
+<rect x="26" y="262" width="312" height="282" rx="14" fill="#f0f5fa" stroke="#cbd9e9"/>
+<text x="42" y="293" text-anchor="start" fill="#192f49" font-size="19" font-weight="700" >内核  /  共享契约和实现</text>
+<text x="42" y="317" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >不导入 features/，与 Host 一起发布。</text>
+<path d="M600 202v54" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="612" y="235" text-anchor="start" fill="#2259b1" font-size="14" font-weight="550" >构造并连接业务</text>
+<rect x="444" y="262" width="312" height="282" rx="14" fill="#f0f5ff" stroke="#c2d3f6"/>
+<text x="460" y="293" text-anchor="start" fill="#2259b1" font-size="19" font-weight="700" >常驻功能  /  业务依赖示例</text>
+<text x="460" y="317" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >下方每条箭头都是功能图中的直接依赖。</text>
+<path d="M1018 202v54" stroke="#087466" stroke-width="1.85" fill="none"  marker-end="url(#teal)"/>
+<text x="1030" y="235" text-anchor="start" fill="#087466" font-size="14" font-weight="550" >按开关构造</text>
+<rect x="862" y="262" width="312" height="282" rx="14" fill="#eaf8f4" stroke="#abdacb"/>
+<text x="878" y="293" text-anchor="start" fill="#087466" font-size="19" font-weight="700" >可选模块  /  两个开关</text>
+<text x="878" y="317" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >随程序发布，默认均启用。</text>
+<g data-node="@runtime">
+<rect x="39" y="331" width="286" height="58" rx="8" fill="#ffffff" stroke="#dae3ee"/>
+<text x="52" y="354" text-anchor="start" fill="#192f49" font-size="16" font-weight="650" >RuntimeRouter  运行时路由</text>
+<text x="52" y="375" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >按会话路由，执行策略由宿主传入</text>
+</g>
+<g data-node="@store">
+<rect x="39" y="400" width="286" height="58" rx="8" fill="#ffffff" stroke="#dae3ee"/>
+<text x="52" y="423" text-anchor="start" fill="#192f49" font-size="16" font-weight="650" >Store  持久化</text>
+<text x="52" y="444" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >SQLite、迁移、事件与业务数据</text>
+</g>
+<g data-node="@core">
+<rect x="39" y="469" width="286" height="58" rx="8" fill="#ffffff" stroke="#dae3ee"/>
+<text x="52" y="492" text-anchor="start" fill="#192f49" font-size="16" font-weight="650" >core/  公共规则</text>
+<text x="52" y="513" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >HostCore、角色和生命周期</text>
+</g>
+<rect x="457" y="331" width="286" height="58" rx="8" fill="#ffffff" stroke="#d4e0f8"/>
+<g data-node="orchestration">
+<text x="471" y="355" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">orchestration</text>
+</g>
+<path d="M598 350h24" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<g data-node="sessions">
+<text x="638" y="355" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">sessions</text>
+</g>
+<text x="471" y="376" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >编排依赖会话，也直接依赖任务</text>
+<rect x="457" y="400" width="286" height="58" rx="8" fill="#ffffff" stroke="#d4e0f8"/>
+<g data-node="sessions">
+<text x="471" y="424" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">sessions</text>
+</g>
+<path d="M598 419h24" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<g data-node="tasks">
+<text x="638" y="424" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">tasks</text>
+</g>
+<text x="471" y="445" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >会话还依赖配置、附件与共享上下文</text>
+<rect x="457" y="469" width="286" height="58" rx="8" fill="#ffffff" stroke="#d4e0f8"/>
+<g data-node="tasks">
+<text x="471" y="493" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">tasks</text>
+</g>
+<path d="M598 488h24" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<g data-node="config">
+<text x="638" y="493" text-anchor="start" fill="#2259b1" font-size="14" font-weight="700" font-family="Consolas, monospace">config</text>
+</g>
+<text x="471" y="514" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >任务还依赖附件、画布与 MCP 设置</text>
+<g data-node="teamtasks">
+<rect x="875" y="331" width="286" height="58" rx="8" fill="#ffffff" stroke="#dae3ee"/>
+<text x="888" y="354" text-anchor="start" fill="#087466" font-size="16" font-weight="650" >teamPlatform  团队平台</text>
+<text x="888" y="375" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >teamtasks → gorilla  ·  工单与聊天</text>
+</g>
+<g data-node="unity">
+<rect x="875" y="400" width="286" height="58" rx="8" fill="#ffffff" stroke="#dae3ee"/>
+<text x="888" y="423" text-anchor="start" fill="#087466" font-size="16" font-weight="650" >unity  工程验收</text>
+<text x="888" y="444" text-anchor="start" fill="#526881" font-size="13.5" font-weight="500" >unity → verification  ·  通用资源队列</text>
+</g>
+<g data-node="@host-modules">
+<text x="888" y="489" text-anchor="start" fill="#087466" font-size="16" font-weight="700" font-family="Consolas, monospace">ModuleHooks</text>
+<text x="888" y="512" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >工厂按接口接入，启停由宿主管理。</text>
+</g>
+<path d="M438 361H345" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="391" y="349" text-anchor="middle" fill="#3b5978" font-size="14" font-weight="600" >调用运行时</text>
+<path d="M438 430H345" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="391" y="418" text-anchor="middle" fill="#3b5978" font-size="14" font-weight="600" >读写数据</text>
+<path d="M438 500H345" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="391" y="488" text-anchor="middle" fill="#3b5978" font-size="14" font-weight="600" >使用基类</text>
+<path d="M856 361H763" stroke="#087466" stroke-width="1.85" fill="none"  marker-end="url(#teal)"/>
+<text x="809" y="349" text-anchor="middle" fill="#087466" font-size="14" font-weight="600" >工单依赖任务</text>
+<path d="M856 430H763" stroke="#087466" stroke-width="1.85" fill="none"  marker-end="url(#teal)"/>
+<text x="809" y="418" text-anchor="middle" fill="#087466" font-size="14" font-weight="600" >队列依赖会话</text>
+<path d="M763 500H856" stroke="#b64b21" stroke-width="1.85" fill="none" stroke-dasharray="5 4" marker-end="url(#rust)"/>
+<text x="809" y="488" text-anchor="middle" fill="#b64b21" font-size="14" font-weight="600" >引用工程识别</text>
+<rect x="26" y="565" width="1148" height="91" rx="12" fill="#eff5ff" stroke="#bfd5f1"/>
+<text x="44" y="592" text-anchor="start" fill="#2259b1" font-size="17" font-weight="700" >宿主注入</text>
+<text x="44" y="617" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >调用方 → 接口</text>
+<text x="44" y="638" text-anchor="start" fill="#526881" font-size="13" font-weight="500" >点击查看来源</text>
+<g data-node="@core">
+<text x="202" y="596" text-anchor="start" fill="#2259b1" font-size="15" font-weight="650" font-family="Consolas, monospace">core</text>
+<path d="M280 591h31" stroke="#2259b1" stroke-width="1.85" fill="none" marker-end="url(#navy)"/>
+<text x="321" y="596" text-anchor="start" fill="#192f49" font-size="15" font-weight="650" font-family="Consolas, monospace">RoleStampHost</text>
+<text x="202" y="628" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >宿主提供派工组签名</text>
+</g>
+<g data-node="@host-runtimes">
+<text x="529" y="596" text-anchor="start" fill="#2259b1" font-size="15" font-weight="650" font-family="Consolas, monospace">runtime</text>
+<path d="M607 591h31" stroke="#2259b1" stroke-width="1.85" fill="none" marker-end="url(#navy)"/>
+<text x="648" y="596" text-anchor="start" fill="#192f49" font-size="15" font-weight="650" font-family="Consolas, monospace">RuntimePolicy</text>
+<text x="529" y="628" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >宿主绑定权限、上下文和命令保护</text>
+</g>
+<g data-node="teamtasks">
+<text x="863" y="596" text-anchor="start" fill="#2259b1" font-size="15" font-weight="650" font-family="Consolas, monospace">teamtasks</text>
+<path d="M950 591h25" stroke="#2259b1" stroke-width="1.85" fill="none" marker-end="url(#navy)"/>
+<text x="982" y="596" text-anchor="start" fill="#192f49" font-size="15" font-weight="650" font-family="Consolas, monospace">OrderVerification</text>
+<text x="863" y="628" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >工单只接入候选、运行和证据操作</text>
+</g>
+<path d="M26 677 L1174 677" stroke="#d1dfeb" fill="none"/>
+<g data-node="@features">
+<text x="26" y="706" text-anchor="start" fill="#192f49" font-size="16" font-weight="700" >入口筛选</text>
+<text x="131" y="706" text-anchor="start" fill="#2259b1" font-size="16" font-weight="650" >HTTP / MCP</text>
+<path d="M249 700h42" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="309" y="706" text-anchor="start" fill="#2259b1" font-size="16" font-weight="600" font-family="Consolas, monospace">installedFeatures()</text>
+<path d="M495 700h42" stroke="#3b5978" stroke-width="1.85" fill="none"  marker-end="url(#navy)"/>
+<text x="555" y="706" text-anchor="start" fill="#2259b1" font-size="16" font-weight="600" font-family="Consolas, monospace">FEATURES.requires</text>
+<text x="759" y="706" text-anchor="start" fill="#526881" font-size="15" font-weight="500" >工作台另按模块状态和个人开关显示入口。</text>
+</g>
+<text x="26" y="740" text-anchor="start" fill="#526881" font-size="14" font-weight="500" >实线表示装配或功能调用，橙色虚线表示仍需读取的工程标记。功能依赖和源码导入分开统计。</text>
+<text x="1174" y="740" text-anchor="end" fill="#192f49" font-size="14" font-weight="650" id="feature-totals"></text>
+</svg></div>
+<div class="actions"><span class="sub">点击图中模块可追查依赖。小屏可左右滑动总图。</span>
+<button class="btn" id="download">保存总图 SVG</button><button class="btn" data-jump="imports|@service">查看 HostService 导入</button>
+<button class="btn primary" id="fullview">展开功能目录 →</button></div></div>
+<div class="sheet concepts">
+<article><h3>内核在哪里？</h3><p>core、runtime、store 和 guidance 可一起独立做类型检查。HostCore 明确列出共享能力，业务服务须单独声明。数据库和进程仍共用。</p><button class="link" data-jump="imports|@core">追查 core/ 的引用 →</button></article>
+<article><h3>哪些能力可以接入？</h3><p>ModuleHooks 管理启停。Unity 队列通过 QueueHost 查询和通知，团队工单通过 OrderVerification 调用验收。两者的入口与工厂在同一清单声明。</p><button class="link" data-jump="features|unity">展开 Unity 的直接依赖 →</button></article>
+<article><h3>可以单独装卸吗？</h3><p>可选模块只在启动时决定是否创建。九项内置服务支持受限换版。外部包发现、独立安装、插件权限和运行隔离均未实现。独立 Reviewer 走单独入口。</p><button class="link" data-jump="imports|@reviewer-host">查看 Reviewer 引用了什么 →</button></article>
+</div></section>
+<section id="dag" hidden><div class="sheet">
+<div class="head"><div><h2>功能依赖全景</h2><p class="sub">点任一模块进入双向依赖图，可查看该模块的全部直接连线和来源。</p></div>
+<div class="row"><button class="btn" id="all-edges" aria-pressed="false">展开全部连线</button><button class="btn" id="save-dag">保存全景 SVG</button></div></div>
+<div class="over" id="dagCanvas"></div>
+</div></section>
+<section id="graph" hidden>
+<div class="sheet">
+<div class="head"><div><h2>直接依赖关系</h2><p class="sub">A → B 表示 A 依赖 B。点名称切换中心，点「依据」查看对应文件。</p></div>
+<div class="modes" id="modes"><button data-mode="features">功能服务</button><button data-mode="imports">源码导入</button><button data-mode="packages">工作区包</button></div></div>
+<div class="tools"><label>中心模块<select id="select"></select></label><div class="quick" id="quick"></div>
+<label id="types" hidden><input type="checkbox" id="values" style="min-height:auto">排除纯类型导入</label></div>
+<div class="legend"><span id="scope" class="sub"></span><a class="link" href="#boundaries">查看宿主注入的回调 →</a></div>
+<div class="graph">
+<div class="heading"><span id="n-in"></span><span>当前模块</span><span id="n-out"></span></div>
+<div class="nodes" id="nodes">
+<svg aria-hidden="true" id="wires" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="from" class="nodeList"></div><div id="center" aria-live="polite"></div><div id="to" class="nodeList"></div>
+</div></div>
+<div class="under" id="explanation"></div>
+<details><summary>查看全部模块名称</summary><div id="all" class="gridlist"></div></details>
+</div></section>
+<section id="matrix-view" hidden><div class="sheet">
+<div class="head"><div><h2 id="matrix-totals"></h2><p class="sub">从左侧所在行读到上方目标列。点标记看依赖证据，点行名或列名进入模块图。</p></div>
+<div class="row sub"><span><i class="dot"></i> 声明或继承的功能访问</span><span><i class="dot ref"></i> 跨目录值导入</span></div></div>
+<div class="tools"><span id="readout">行 → 列　绿色名称表示由启动开关控制的功能。</span></div>
+<div class="matrix-scroll"><table id="matrix" aria-label="功能目录直接依赖矩阵"></table></div>
+<div class="under">灰格为自身，空格表示此口径下无直接边。<span id="matrix-groups"></span>接口、纯辅助函数、共享宿主成员与注入回调另看「源码导入」和「回调与跨层引用」。</div>
+</div></section>
+<section id="boundaries" class="boundary" hidden><div class="sheet">
+<div class="head"><div><h2>静态功能图之外，谁还会调用谁？</h2><p>以下箭头表示实际调用或登记方向。中间一列标出宿主传入的接口与回调。路径相对 packages/host/src/。</p></div></div>
+<div id="paths"></div>
+</div>
+<div class="sheet">
+<div class="head"><div><h2>宿主边界的直接引用</h2><p class="sub">共 <span id="cross-count"></span> 对文件，由 host-dependencies.test.ts 核对。最后一组补充运行时策略与业务代码的连接，点「追查」可查看导入来源。</p></div></div>
+<div id="cross"></div>
+</div>
+<div class="sheet">
+<div class="head"><h2>如何判断有无独立内核和外部插件</h2></div>
+<div class="over"><table><thead><tr><th>检查点</th><th>当前实现</th><th>对扩展的影响</th></tr></thead>
+<tbody>
+<tr><td>内核 API</td><td><code>core/feature.ts:18–54</code><br>HostCore 列出共享接口，FeatureHost 仅增加显式声明的服务。内核单独进行类型检查。</td><td>控制 TypeScript 可见范围。服务仍共享宿主对象，未形成独立运行的权限边界。</td></tr>
+<tr><td>启动与卸载</td><td><code>host-modules.ts · installModules</code><br>遍历编译进应用的工厂，启动时冻结已选实例。</td><td>可以跳过工厂，无法从外部插件包发现并加载新模块。关闭某项也不会移除对应源码和历史迁移。</td></tr>
+<tr><td>插件入口</td><td><code>host-modules.ts · catalog</code><br>清单生成 requires 和 extraTools，features/index.ts 按顺序合并。工作台在 ui/src/shell/entries.ts 控制可见性。</td><td>新增模块需修改协议默认值和清单，按需接入界面和存储。团队看板的个人开关不会卸载聊天服务。</td></tr>
+<tr><td>生命周期</td><td><code>service.ts:276–283、320–352</code><br>先登记停止动作。prepare 和 resume 后恢复队列，再执行 afterQueues。HostLifecycle 逆序发起停止并等待结束。</td><td>生命周期由同一宿主管理。无插件级别的独立进程、单独重启或故障隔离。</td></tr>
+<tr><td>兼容换版</td><td><code>restart-signature.ts:8</code><br><span id="replaceable"></span></td><td>只支持指定内置业务的兼容替换，无法借此注册第三方插件。</td></tr>
+<tr><td>独立 Reviewer</td><td><code>reviewer-host.ts:27–43</code><br>ReviewerService 实现 WorkspaceHost，共用本地文件、查看包及部分 Git 功能。</td><td>这是边界更窄的实际例子。它单独组装本地服务，不会启动 Studio 的模型路由、MCP 与工单工作流。</td></tr>
+</tbody></table></div>
+</div></section>
+<footer>源码快照 · 2026-12-24 · Lin/amo-modular-boundaries · 1fcc75e9 加当前未提交改动。数据内嵌，离线查看，不会读取本机项目或随代码自动更新。</footer>
+</main>
+<dialog id="dialog" aria-labelledby="proofTitle"><div class="head"><h2 id="proofTitle"></h2><button id="close" class="btn">关闭</button></div><div id="proof"></div></dialog>
+<script id="snapshot" type="application/json">{"names":["attachments","botleads","bots","canvas","canvasreview","channels","chatfiles","claudeaccounts","cli","collab","config","datamgmt","devices","dsh","duty","files","gitreview","gorilla","guide","maintenance","marks","mcp","openin","orchestration","planning","projects","prompttemplates","relays","review","scratchpad","sessions","sharedcontext","stats","taskfiles","taskplans","tasks","teamtasks","topicdocs","topicmemory","topics","unity","verification","viewpacks","worktrees"],"edges":{"botleads":{"sessions":["botleads/holder.ts 的 Feature\u003c…\"sessions\"…>","botleads/service.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["botleads/holder.ts 的 Feature\u003c…\"tasks\"…>","botleads/service.ts 的 Feature\u003c…\"tasks\"…>"],"taskplans":["botleads/holder.ts 的 Feature\u003c…\"taskPlans\"…>","botleads/service.ts 的 Feature\u003c…\"taskPlans\"…>"],"canvas":["botleads/legacy.ts 的 Feature\u003c…\"canvases\"…>","botleads/service.ts 的 Feature\u003c…\"canvases\"…>"],"topics":["botleads/legacy.ts 的 Feature\u003c…\"topics\"…>","botleads/service.ts 的 Feature\u003c…\"topics\"…>"],"attachments":["botleads/service.ts 的 Feature\u003c…\"attachments\"…>"],"bots":["botleads/service.ts 的 Feature\u003c…\"bots\"…>"]},"bots":{"attachments":["bots/checks.ts 的 Feature\u003c…\"attachments\"…>","bots/checkSignals.ts 的 Feature\u003c…\"attachments\"…>","bots/outcomes.ts 的 Feature\u003c…\"attachments\"…>","bots/service.ts 的 Feature\u003c…\"attachments\"…>"],"gitreview":["bots/checks.ts 的 Feature\u003c…\"gitReview\"…>"],"orchestration":["bots/checks.ts 的 Feature\u003c…\"orchestration\"…>","bots/outcome-library.ts 的 Feature\u003c…\"orchestration\"…>","bots/practices.ts 的 Feature\u003c…\"orchestration\"…>","bots/release-plan.ts 的 Feature\u003c…\"orchestration\"…>","bots/team.ts 的 Feature\u003c…\"orchestration\"…>","bots/work-search.ts 的 Feature\u003c…\"orchestration\"…>"],"taskplans":["bots/outcome-library.ts 的 Feature\u003c…\"taskPlans\"…>","bots/outcome-paths.ts 的 Feature\u003c…\"taskPlans\"…>","bots/outcomes.ts 的 Feature\u003c…\"taskPlans\"…>","bots/release-plan.ts 的 Feature\u003c…\"taskPlans\"…>","bots/team.ts 的 Feature\u003c…\"taskPlans\"…>"],"sessions":["bots/outcomes.ts 的 Feature\u003c…\"sessions\"…>","bots/release-plan.ts 的 Feature\u003c…\"sessions\"…>","bots/service.ts 的 Feature\u003c…\"sessions\"…>"],"datamgmt":["bots/outcomes.ts 的 Feature\u003c…\"data\"…>"],"tasks":["bots/release-plan.ts 的 Feature\u003c…\"tasks\"…>","bots/service.ts 的 Feature\u003c…\"tasks\"…>"],"canvas":["bots/release-plan.ts 的 Feature\u003c…\"canvases\"…>"],"topics":["bots/release-plan.ts 的 Feature\u003c…\"topics\"…>"],"sharedcontext":["bots/release-plan.ts 的 Feature\u003c…\"sharedContext\"…>"],"duty":["bots/service.ts 的 Feature\u003c…\"duty\"…>"]},"canvasreview":{"sessions":["canvasreview/returns.ts 的 Feature\u003c…\"sessions\"…>","canvasreview/service.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["canvasreview/service.ts 的 Feature\u003c…\"tasks\"…>"],"canvas":["canvasreview/service.ts 的 Feature\u003c…\"canvases\"…>"]},"cli":{"gitreview":["cli/service.ts 的 Feature\u003c…\"gitReview\"…>"]},"collab":{"sessions":["collab/service.ts 的 Feature\u003c…\"sessions\"…>"]},"config":{"claudeaccounts":["config/service.ts 的 Feature\u003c…\"claudeAccounts\"…>"],"scratchpad":["config/service.ts 的 Feature\u003c…\"scratchpad\"…>"],"channels":["config/service.ts 的 Feature\u003c…\"channels\"…>"]},"datamgmt":{"attachments":["datamgmt/service.ts 的 Feature\u003c…\"attachments\"…>"],"projects":["datamgmt/service.ts 的 Feature\u003c…\"projects\"…>"]},"devices":{"attachments":["devices/actions.ts 的 Feature\u003c…\"attachments\"…>","devices/catalog.ts 的 Feature\u003c…\"attachments\"…>","devices/desk.ts 的 Feature\u003c…\"attachments\"…>","devices/mobile.ts 的 Feature\u003c…\"attachments\"…>","devices/models.ts 的 Feature\u003c…\"attachments\"…>","devices/service.ts 的 Feature\u003c…\"attachments\"…>","devices/watch.ts 的 Feature\u003c…\"attachments\"…>"],"sessions":["devices/actions.ts 的 Feature\u003c…\"sessions\"…>","devices/catalog.ts 的 Feature\u003c…\"sessions\"…>","devices/desk.ts 的 Feature\u003c…\"sessions\"…>","devices/mobile.ts 的 Feature\u003c…\"sessions\"…>","devices/models.ts 的 Feature\u003c…\"sessions\"…>","devices/service.ts 的 Feature\u003c…\"sessions\"…>","devices/watch.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["devices/actions.ts 的 Feature\u003c…\"tasks\"…>","devices/catalog.ts 的 Feature\u003c…\"tasks\"…>","devices/desk.ts 的 Feature\u003c…\"tasks\"…>","devices/mobile.ts 的 Feature\u003c…\"tasks\"…>","devices/models.ts 的 Feature\u003c…\"tasks\"…>","devices/service.ts 的 Feature\u003c…\"tasks\"…>","devices/watch.ts 的 Feature\u003c…\"tasks\"…>"],"canvas":["devices/actions.ts 的 Feature\u003c…\"canvases\"…>","devices/catalog.ts 的 Feature\u003c…\"canvases\"…>","devices/desk.ts 的 Feature\u003c…\"canvases\"…>","devices/mobile.ts 的 Feature\u003c…\"canvases\"…>","devices/models.ts 的 Feature\u003c…\"canvases\"…>","devices/service.ts 的 Feature\u003c…\"canvases\"…>","devices/watch.ts 的 Feature\u003c…\"canvases\"…>"],"topics":["devices/actions.ts 的 Feature\u003c…\"topics\"…>","devices/catalog.ts 的 Feature\u003c…\"topics\"…>","devices/desk.ts 的 Feature\u003c…\"topics\"…>","devices/mobile.ts 的 Feature\u003c…\"topics\"…>","devices/models.ts 的 Feature\u003c…\"topics\"…>","devices/service.ts 的 Feature\u003c…\"topics\"…>","devices/watch.ts 的 Feature\u003c…\"topics\"…>"],"bots":["devices/actions.ts 的 Feature\u003c…\"bots\"…>","devices/catalog.ts 的 Feature\u003c…\"bots\"…>","devices/desk.ts 的 Feature\u003c…\"bots\"…>","devices/mobile.ts 的 Feature\u003c…\"bots\"…>","devices/models.ts 的 Feature\u003c…\"bots\"…>","devices/service.ts 的 Feature\u003c…\"bots\"…>","devices/watch.ts 的 Feature\u003c…\"bots\"…>"],"orchestration":["devices/actions.ts 的 Feature\u003c…\"orchestration\"…>","devices/catalog.ts 的 Feature\u003c…\"orchestration\"…>","devices/desk.ts 的 Feature\u003c…\"orchestration\"…>","devices/mobile.ts 的 Feature\u003c…\"orchestration\"…>","devices/models.ts 的 Feature\u003c…\"orchestration\"…>","devices/service.ts 的 Feature\u003c…\"orchestration\"…>","devices/watch.ts 的 Feature\u003c…\"orchestration\"…>"],"config":["devices/actions.ts 的 Feature\u003c…\"config\"…>","devices/catalog.ts 的 Feature\u003c…\"config\"…>","devices/desk.ts 的 Feature\u003c…\"config\"…>","devices/mobile.ts 的 Feature\u003c…\"config\"…>","devices/models.ts 的 Feature\u003c…\"config\"…>","devices/service.ts 的 Feature\u003c…\"config\"…>","devices/watch.ts 的 Feature\u003c…\"config\"…>"]},"duty":{"sessions":["duty/service.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["duty/service.ts 的 Feature\u003c…\"tasks\"…>"]},"gitreview":{"sessions":["gitreview/service.ts 的 Feature\u003c…\"sessions\"…>"],"attachments":["gitreview/visual.ts 的 Feature\u003c…\"attachments\"…>"],"orchestration":["gitreview/visual.ts 的 Feature\u003c…\"orchestration\"…>"]},"gorilla":{"tasks":["gorilla/chat-actions.ts 的 Feature\u003c…\"tasks\"…>","gorilla/service.ts 的 Feature\u003c…\"tasks\"…>"],"topics":["gorilla/chat-actions.ts 的 Feature\u003c…\"topics\"…>","gorilla/service.ts 的 Feature\u003c…\"topics\"…>"],"bots":["gorilla/chat-actions.ts 的 Feature\u003c…\"bots\"…>","gorilla/chat-consult.ts 的 Feature\u003c…\"bots\"…>","gorilla/service.ts 的 Feature\u003c…\"bots\"…>"],"datamgmt":["gorilla/chat-actions.ts 的 Feature\u003c…\"data\"…>","gorilla/service.ts 的 Feature\u003c…\"data\"…>"],"botleads":["gorilla/chat-actions.ts 的 Feature\u003c…\"botLeads\"…>","gorilla/service.ts 的 Feature\u003c…\"botLeads\"…>"],"sessions":["gorilla/chat-watch.ts 的 Feature\u003c…\"sessions\"…>","gorilla/service.ts 的 Feature\u003c…\"sessions\"…>"]},"guide":{"config":["guide/role.ts 的 Feature\u003c…\"config\"…>"],"botleads":["guide/role.ts 的 Feature\u003c…\"botLeads\"…>"]},"marks":{"openin":["marks/service.ts 的 Feature\u003c…\"openIn\"…>"]},"orchestration":{"sessions":["orchestration/recovery.ts 的 Feature\u003c…\"sessions\"…>","orchestration/service.ts 的 Feature\u003c…\"sessions\"…>"],"attachments":["orchestration/service.ts 的 Feature\u003c…\"attachments\"…>"],"tasks":["orchestration/service.ts 的 Feature\u003c…\"tasks\"…>"],"collab":["orchestration/service.ts 的 Feature\u003c…\"collab\"…>"],"sharedcontext":["orchestration/service.ts 的 Feature\u003c…\"sharedContext\"…>"]},"planning":{"tasks":["planning/service.ts 的 Feature\u003c…\"tasks\"…>"],"canvas":["planning/service.ts 的 Feature\u003c…\"canvases\"…>"]},"projects":{"tasks":["projects/service.ts 的 Feature\u003c…\"tasks\"…>"]},"relays":{"sessions":["relays/service.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["relays/service.ts 的 Feature\u003c…\"tasks\"…>"],"taskplans":["relays/service.ts 的 Feature\u003c…\"taskPlans\"…>"],"collab":["relays/service.ts 的 Feature\u003c…\"collab\"…>"],"sharedcontext":["relays/service.ts 的 Feature\u003c…\"sharedContext\"…>"]},"review":{"sessions":["review/service.ts 的 Feature\u003c…\"sessions\"…>"]},"scratchpad":{"attachments":["scratchpad/service.ts 的 Feature\u003c…\"attachments\"…>"]},"sessions":{"sharedcontext":["sessions/inbox.ts 的 Feature\u003c…\"sharedContext\"…>","sessions/service.ts 的 Feature\u003c…\"sharedContext\"…>"],"attachments":["sessions/service.ts 的 Feature\u003c…\"attachments\"…>"],"tasks":["sessions/service.ts 的 Feature\u003c…\"tasks\"…>"],"config":["sessions/service.ts 的 Feature\u003c…\"config\"…>"]},"taskfiles":{"tasks":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"tasks\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"tasks\"…>"],"taskplans":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"taskPlans\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"taskPlans\"…>","taskfiles/task-git.ts 的 Feature\u003c…\"taskPlans\"…>"],"bots":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"bots\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"bots\"…>"],"orchestration":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"orchestration\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"orchestration\"…>"],"worktrees":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"worktrees\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"worktrees\"…>","taskfiles/task-git.ts 的 Feature\u003c…\"worktrees\"…>"],"botleads":["taskfiles/lead-patch-scope.ts 的 Feature\u003c…\"botLeads\"…>","taskfiles/lead-patch.ts 的 Feature\u003c…\"botLeads\"…>","taskfiles/task-git.ts 的 Feature\u003c…\"botLeads\"…>"]},"taskplans":{"sessions":["taskplans/service.ts 的 Feature\u003c…\"sessions\"…>"],"tasks":["taskplans/service.ts 的 Feature\u003c…\"tasks\"…>"],"canvas":["taskplans/service.ts 的 Feature\u003c…\"canvases\"…>"],"topics":["taskplans/service.ts 的 Feature\u003c…\"topics\"…>"],"orchestration":["taskplans/service.ts 的 Feature\u003c…\"orchestration\"…>"],"config":["taskplans/service.ts 的 Feature\u003c…\"config\"…>"],"collab":["taskplans/service.ts 的 Feature\u003c…\"collab\"…>"],"sharedcontext":["taskplans/service.ts 的 Feature\u003c…\"sharedContext\"…>"]},"tasks":{"attachments":["tasks/service.ts 的 Feature\u003c…\"attachments\"…>"],"canvas":["tasks/service.ts 的 Feature\u003c…\"canvases\"…>"],"config":["tasks/service.ts 的 Feature\u003c…\"config\"…>"],"mcp":["tasks/service.ts 的 Feature\u003c…\"mcp\"…>"]},"teamtasks":{"attachments":["teamtasks/board.ts 的 Feature\u003c…\"attachments\"…>","teamtasks/service.ts 的 Feature\u003c…\"attachments\"…>"],"tasks":["teamtasks/board.ts 的 Feature\u003c…\"tasks\"…>","teamtasks/plane-bot-feedback.ts 的 Feature\u003c…\"tasks\"…>","teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"tasks\"…>","teamtasks/plane-original-self-test.ts 的 Feature\u003c…\"tasks\"…>","teamtasks/service.ts 的 Feature\u003c…\"tasks\"…>"],"gorilla":["teamtasks/board.ts import 了 gorilla/board.ts","teamtasks/plane-bot-auto-intake.ts import 了 gorilla/board.ts","teamtasks/plane-bot-jobs.ts import 了 gorilla/board.ts","teamtasks/plane-bot-questions.ts import 了 gorilla/board.ts"],"bots":["teamtasks/intake-center.ts 的 Feature\u003c…\"bots\"…>","teamtasks/intake-recommend.ts 的 Feature\u003c…\"bots\"…>","teamtasks/plane-bot-auto-intake.ts 的 Feature\u003c…\"bots\"…>","teamtasks/plane-bot-chat.ts 的 Feature\u003c…\"bots\"…>","teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"bots\"…>","teamtasks/plane-original-self-test.ts 的 Feature\u003c…\"bots\"…>","teamtasks/service.ts 的 Feature\u003c…\"bots\"…>"],"orchestration":["teamtasks/plane-bot-feedback.ts 的 Feature\u003c…\"orchestration\"…>","teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"orchestration\"…>","teamtasks/plane-bot-questions.ts 的 Feature\u003c…\"orchestration\"…>","teamtasks/plane-original-review.ts 的 Feature\u003c…\"orchestration\"…>","teamtasks/service.ts 的 Feature\u003c…\"orchestration\"…>"],"botleads":["teamtasks/plane-bot-feedback.ts 的 Feature\u003c…\"botLeads\"…>","teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"botLeads\"…>","teamtasks/service.ts 的 Feature\u003c…\"botLeads\"…>"],"sessions":["teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"sessions\"…>","teamtasks/service.ts 的 Feature\u003c…\"sessions\"…>"],"topics":["teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"topics\"…>","teamtasks/service.ts 的 Feature\u003c…\"topics\"…>"],"topicdocs":["teamtasks/plane-bot-jobs.ts 的 Feature\u003c…\"topicDocs\"…>","teamtasks/service.ts 的 Feature\u003c…\"topicDocs\"…>"]},"topicmemory":{"config":["topicmemory/service.ts 的 Feature\u003c…\"config\"…>"]},"topics":{"tasks":["topics/service.ts 的 Feature\u003c…\"tasks\"…>"]},"unity":{"verification":["unity/editmode/unity-editor-slot.ts import 了 verification/resource-queue.ts"]},"verification":{"sessions":["verification/resource-queue.ts 的 Feature\u003c…\"sessions\"…>"],"orchestration":["verification/resource-queue.ts 的 Feature\u003c…\"orchestration\"…>"]},"worktrees":{"tasks":["worktrees/service.ts 的 Feature\u003c…\"tasks\"…>"],"taskplans":["worktrees/service.ts 的 Feature\u003c…\"taskPlans\"…>"],"bots":["worktrees/service.ts 的 Feature\u003c…\"bots\"…>"]}},"cross":[["features/sessions/unity-worktree","features/unity/project",9],["features/teamtasks/mcp","features/unity/order-contract",5],["features/teamtasks/plane-bot-jobs","features/unity/order-contract",27],["features/teamtasks/plane-bot-jobs","features/unity/layout",28],["features/teamtasks/plane-original-review-git","features/unity/project",6],["features/teamtasks/plane-original-review","features/unity/layout",9],["features/teamtasks/service","features/unity/order-contract",9],["features/worktrees/occupancy","features/unity/project",4],["features/worktrees/sparse-unity","features/unity/project",5],["host-modules","features/teamtasks/routes",4],["host-modules","features/gorilla/routes",5],["host-modules","features/gorilla/mcp",6],["host-modules","features/unity/mcp",7],["host-modules","features/teamtasks/mcp",8],["host-modules","features/teamtasks/plane-bot-chat",9],["host-modules","features/gorilla/service",12],["host-modules","features/teamtasks/service",13],["host-modules","features/unity/task-review",14],["host-modules","features/unity/editmode/unity-editor-slot",16],["host-modules","features/unity/project",17],["host-modules","features/unity/delivery",23],["host-modules","features/unity/layout",24],["store/work-order","store/plane-bot",4]],"files":{"attachments":2,"botleads":5,"bots":28,"canvas":4,"canvasreview":5,"channels":2,"chatfiles":2,"claudeaccounts":2,"cli":2,"collab":3,"config":6,"datamgmt":2,"devices":14,"dsh":3,"duty":3,"files":2,"gitreview":11,"gorilla":14,"guide":3,"maintenance":4,"marks":3,"mcp":4,"openin":4,"orchestration":5,"planning":3,"projects":3,"prompttemplates":3,"relays":3,"review":2,"scratchpad":3,"sessions":11,"sharedcontext":3,"stats":2,"taskfiles":4,"taskplans":5,"tasks":4,"teamtasks":17,"topicdocs":3,"topicmemory":4,"topics":3,"unity":22,"verification":5,"viewpacks":8,"worktrees":8},"reg":{"projects":{"module":"","routes":true,"tools":true},"config":{"module":"","routes":true,"tools":false},"claudeaccounts":{"module":"","routes":true,"tools":false},"channels":{"module":"","routes":true,"tools":false},"dsh":{"module":"","routes":true,"tools":true},"tasks":{"module":"","routes":true,"tools":true},"topics":{"module":"","routes":true,"tools":true},"sessions":{"module":"","routes":true,"tools":true},"planning":{"module":"","routes":true,"tools":true},"collab":{"module":"","routes":true,"tools":true},"canvas":{"module":"","routes":true,"tools":true},"canvasreview":{"module":"","routes":true,"tools":true},"review":{"module":"","routes":true,"tools":false},"prompttemplates":{"module":"","routes":true,"tools":true},"mcp":{"module":"","routes":true,"tools":true},"attachments":{"module":"","routes":true,"tools":false},"scratchpad":{"module":"","routes":true,"tools":false},"gitreview":{"module":"","routes":true,"tools":true},"viewpacks":{"module":"","routes":true,"tools":true},"files":{"module":"","routes":true,"tools":false},"openin":{"module":"","routes":true,"tools":false},"marks":{"module":"","routes":true,"tools":true},"topicmemory":{"module":"","routes":true,"tools":true},"topicdocs":{"module":"","routes":true,"tools":true},"guide":{"module":"","routes":false,"tools":true},"taskplans":{"module":"","routes":true,"tools":true},"orchestration":{"module":"","routes":true,"tools":true},"sharedcontext":{"module":"","routes":true,"tools":true},"relays":{"module":"","routes":true,"tools":true},"chatfiles":{"module":"","routes":true,"tools":false},"cli":{"module":"","routes":true,"tools":false},"datamgmt":{"module":"","routes":true,"tools":false},"worktrees":{"module":"","routes":true,"tools":false},"maintenance":{"module":"","routes":true,"tools":false},"devices":{"module":"","routes":true,"tools":false},"stats":{"module":"","routes":true,"tools":false},"unity":{"module":"unity","routes":false,"tools":true},"teamtasks":{"module":"teamPlatform","routes":true,"tools":true},"gorilla":{"module":"teamPlatform","routes":true,"tools":true},"duty":{"module":"","routes":true,"tools":true},"bots":{"module":"","routes":true,"tools":true},"botleads":{"module":"","routes":true,"tools":false}},"replace":["projects","review","prompttemplates","attachments","scratchpad","viewpacks","topicdocs","cli","stats"],"packages":{"app":["@amo-studio/app",["updates","host","protocol","reviewer","traymenu"],[]],"host":["@amo-studio/host",["locate","protocol"],["testkit"]],"locate":["@amo-studio/locate",[],[]],"notes":["@amo-studio/notes",["updates","protocol"],[]],"protocol":["@amo-studio/protocol",[],[]],"reviewer":["@amo-studio/reviewer",["updates","host","protocol"],[]],"testkit":["@amo-studio/testkit",["protocol"],[]],"traymenu":["@amo-studio/traymenu",[],[]],"ui":["@amo-studio/ui",["protocol"],[]],"updates":["@amo-studio/updates",[],[]]},"ids":{"@bin":1,"@core":21,"@desktop":2,"@feature-registration":1,"attachments":2,"botleads":5,"bots":28,"canvas":4,"canvasreview":5,"channels":2,"chatfiles":2,"claudeaccounts":2,"cli":2,"collab":3,"config":6,"datamgmt":2,"devices":14,"dsh":3,"duty":3,"files":2,"gitreview":11,"gorilla":14,"guide":3,"@features":1,"maintenance":4,"marks":3,"mcp":4,"openin":4,"orchestration":5,"planning":3,"projects":3,"prompttemplates":3,"relays":3,"review":2,"scratchpad":3,"sessions":11,"sharedcontext":3,"stats":2,"taskfiles":4,"taskplans":5,"tasks":4,"teamtasks":17,"topicdocs":3,"topicmemory":4,"topics":3,"unity":22,"verification":5,"viewpacks":8,"worktrees":8,"@guidance":3,"@host-files":1,"@host-modules":1,"@host-process":1,"@host-router":1,"@host-runtime-catalog":1,"@host-runtimes":1,"@http":9,"@index":1,"@mcp":8,"@net":1,"@relay":4,"@restart-signature":1,"@reviewer-host":1,"@runtime/acp":1,"@runtime":25,"@runtime/antigravity":5,"@runtime/claude":28,"@runtime/codex":14,"@runtime/deepseek":6,"@runtime/dsh":8,"@runtime/pi":4,"@scheduler":1,"@service":1,"@store":28,"@terminal":1},"importsBy":{"@bin":{"@core":[["V",2,2,18]],"@host-process":[["V",2,4,273]],"@runtime":[["V",2,5,353]],"@runtime/dsh":[["V",2,6,365]],"@runtime/deepseek":[["V",2,7,354]],"@terminal":[["V",2,8,414]],"@store":[["V",2,9,404]],"@runtime/claude":[["V",2,10,326]],"@protocol":[["V",2,11,1]],"@http":[["V",2,12,284]],"@restart-signature":[["V",2,13,298]]},"@core":{"@protocol":[["T",3,1,1],["V",4,1,1],["T",6,1,1],["T",7,1,1],["T",10,1,1],["T",11,1,1],["T",12,1,1],["T",13,1,1],["T",14,1,1],["T",16,1,1],["V",16,2,1],["V",17,1,1],["T",20,1,1],["T",21,1,1],["T",22,3,1]],"@store":[["T",3,2,404],["V",4,2,390],["T",4,3,404],["V",4,4,394],["T",6,3,404],["T",7,2,404],["T",8,1,404],["T",10,2,404],["T",12,2,404],["V",16,3,409],["V",16,4,406],["T",16,5,404],["T",20,2,404],["T",22,6,404]],"@runtime":[["V",6,2,373],["T",7,3,384],["T",11,2,353],["T",11,4,309]],"@terminal":[["T",11,3,414]],"@runtime/dsh":[["T",11,5,362]],"@runtime/claude":[["T",11,6,312]],"@mcp":[["V",12,3,289]]},"@desktop":{"@http":[["V",24,1,279],["V",24,4,282],["V",24,5,283],["V",25,13,282]],"@protocol":[["T",24,2,1],["T",25,10,1]],"@core":[["V",24,3,17],["V",25,11,17]],"@net":[["V",25,12,294]]},"@feature-registration":{"@protocol":[["T",26,1,1]],"@service":[["T",26,2,389]],"@http":[["T",26,3,282]],"@mcp":[["T",26,4,292]]},"attachments":{"@protocol":[["V",27,1,1],["V",28,4,1]],"@service":[["T",27,2,389]],"@http":[["V",27,3,282]],"@store":[["V",28,5,404]],"@core":[["V",28,6,17],["V",28,7,7]]},"botleads":{"@store":[["V",29,1,412],["V",29,6,390],["V",29,7,393],["V",29,9,394],["V",29,10,410],["V",29,11,406],["V",33,14,390],["V",33,16,410],["V",33,17,412],["V",33,18,394],["V",33,19,404],["V",33,24,393],["V",33,25,406],["V",33,26,407],["V",33,27,413]],"@protocol":[["T",29,3,1],["T",30,1,1],["V",30,2,1],["T",31,1,1],["V",33,5,1],["V",33,6,1]],"@core":[["V",29,4,7],["V",29,5,17],["V",30,3,17],["V",31,2,4],["V",31,3,7],["V",31,4,17],["V",33,1,9],["V",33,7,4],["V",33,8,5],["V",33,9,7],["V",33,10,8],["V",33,11,10],["V",33,12,17]],"@runtime":[["V",29,8,375],["T",33,13,384]],"bots":[["V",29,12,38],["V",33,20,38]],"worktrees":[["V",29,13,261]],"@http":[["V",30,4,282],["V",32,1,282]],"@service":[["T",32,2,389]],"config":[["V",33,15,85]],"taskplans":[["V",33,28,195]],"tasks":[["T",33,29,199]],"sessions":[["V",33,30,175]]},"bots":{"@protocol":[["V",34,4,1],["V",35,1,1],["V",36,4,1],["V",37,3,1],["V",38,1,1],["T",39,5,1],["V",40,1,1],["T",41,4,1],["V",42,2,1],["V",43,2,1],["V",44,3,1],["V",45,4,1],["V",46,5,1],["T",47,3,1],["V",48,5,1],["T",49,2,1],["V",50,2,1],["T",51,7,1],["V",52,6,1],["T",54,3,1],["V",54,5,1],["V",54,23,1],["T",54,33,1],["V",55,4,1],["T",56,1,1],["V",57,4,1],["T",58,1,1],["V",59,3,1],["V",60,1,1],["V",61,4,1],["V",61,8,1]],"@core":[["V",34,5,17],["V",35,2,17],["T",36,5,7],["V",37,4,17],["T",37,6,7],["V",38,5,17],["V",39,6,17],["V",40,2,21],["V",41,6,17],["V",42,3,17],["V",43,3,17],["V",44,4,17],["T",46,6,7],["V",46,8,4],["V",46,9,17],["T",47,4,7],["T",48,6,7],["V",48,7,17],["T",49,3,7],["V",49,4,17],["V",50,3,17],["V",51,8,17],["T",52,7,7],["V",52,8,17],["V",54,7,7],["V",54,8,17],["V",54,9,4],["V",55,5,17],["V",57,5,17],["V",58,2,17],["T",59,4,7],["V",59,5,17],["T",60,2,7],["V",60,5,17],["V",61,9,17],["V",61,10,21],["T",61,45,7]],"@store":[["V",34,6,407],["T",38,2,404],["V",38,3,394],["V",38,4,406],["T",39,7,404],["T",42,4,404],["T",43,4,404],["T",45,7,404],["T",50,4,404],["V",52,1,412],["V",52,9,410],["V",52,10,406],["V",54,14,410],["V",54,15,412],["V",54,16,390],["V",54,19,404],["V",54,20,394],["V",54,22,413],["T",55,7,404],["T",56,2,404],["V",56,3,413],["T",57,6,404],["V",57,7,412],["T",58,3,404],["V",59,1,412],["V",59,7,410],["V",59,9,407],["V",61,2,407],["V",61,11,390],["V",61,12,394],["T",61,13,404]],"@runtime/deepseek":[["V",34,7,359]],"@http":[["V",37,5,282],["V",48,8,282],["V",49,5,282],["V",53,2,282],["V",59,6,282]],"@runtime":[["V",38,6,375],["V",45,5,371],["T",45,6,384],["V",54,21,373],["T",55,6,384],["V",55,8,387]],"worktrees":[["V",38,7,261],["V",46,10,261],["V",47,5,261],["V",48,10,261],["V",54,12,261],["V",54,13,264]],"@mcp":[["V",44,5,289],["V",44,6,292]],"@service":[["T",53,1,389]],"duty":[["T",54,10,108]],"sessions":[["V",54,11,175]],"@guidance":[["V",54,18,268]]},"canvas":{"@core":[["V",62,2,17],["V",64,6,17],["V",64,7,7],["V",64,8,4],["V",64,9,16],["V",65,2,17]],"@mcp":[["V",62,3,290],["V",62,4,292]],"@service":[["T",63,1,389]],"@http":[["V",63,2,282]],"@protocol":[["V",64,2,1],["T",64,3,1],["V",64,4,1],["V",65,1,1]],"@store":[["V",64,5,404]]},"canvasreview":{"@protocol":[["V",66,1,1],["V",67,2,1],["V",68,2,1],["V",70,1,1]],"@core":[["V",67,3,17],["V",68,3,7],["V",70,3,17],["V",70,4,7]],"@mcp":[["V",67,4,292]],"@store":[["V",68,4,404],["V",70,2,404]],"@service":[["T",69,1,389]],"@http":[["V",69,2,282]]},"channels":{"@protocol":[["T",71,1,1],["V",72,3,1]],"@service":[["T",71,2,389]],"@http":[["V",71,3,282]],"@runtime":[["V",72,4,308],["V",72,6,309],["V",72,7,386],["V",72,8,369]],"@runtime/claude":[["V",72,5,321],["V",72,9,315]],"@core":[["V",72,10,17],["V",72,11,7]]},"chatfiles":{"@service":[["T",73,1,389]],"@http":[["V",73,2,282]],"@protocol":[["V",74,3,1]],"@core":[["V",74,4,17],["V",74,5,7]],"gitreview":[["V",74,6,111]]},"claudeaccounts":{"@service":[["T",75,1,389]],"@http":[["V",75,2,282]],"@protocol":[["T",76,1,1]],"@runtime/claude":[["V",76,2,312],["V",76,3,315]],"@core":[["V",76,4,17],["V",76,5,7]]},"cli":{"@service":[["T",77,1,389]],"@http":[["V",77,2,282]],"@protocol":[["V",78,3,1]],"@core":[["V",78,4,17],["V",78,5,7]],"@runtime":[["V",78,6,310],["V",78,7,387]]},"collab":{"@protocol":[["T",79,2,1],["V",81,1,1]],"@core":[["V",79,3,17],["V",81,4,17],["V",81,5,7]],"@mcp":[["V",79,4,292]],"@service":[["T",80,1,389]],"@http":[["V",80,2,282]],"@store":[["V",81,2,404],["V",81,3,406]]},"config":{"@service":[["T",82,1,389]],"@http":[["V",82,2,282]],"@runtime":[["V",82,3,374],["T",83,7,384],["V",86,12,352],["V",86,13,301],["T",86,17,353],["V",86,20,374],["V",86,22,375],["T",87,7,384]],"@core":[["V",82,4,17],["V",83,6,17],["V",84,2,17],["V",85,16,17],["V",86,7,12],["V",86,15,10],["V",86,18,17],["V",86,19,7],["V",87,6,17]],"@protocol":[["V",83,5,1],["V",84,1,1],["V",85,15,1],["V",86,4,1],["V",86,5,1],["V",86,21,1],["T",87,5,1]],"@store":[["V",83,8,404],["V",84,3,394],["T",84,4,404],["V",84,5,390],["V",85,17,404],["V",86,1,411],["V",86,6,395],["V",86,16,404],["V",86,23,401]],"@runtime/claude":[["V",86,11,315]],"@runtime/dsh":[["V",86,14,365]],"worktrees":[["V",86,24,264]],"bots":[["V",86,25,38]]},"datamgmt":{"@service":[["T",88,1,389]],"@http":[["V",88,2,282]],"@protocol":[["V",89,4,1]],"@store":[["V",89,5,408]],"@core":[["V",89,6,17],["V",89,7,7]]},"devices":{"@protocol":[["T",90,4,1],["V",91,1,1],["V",92,2,1],["V",93,5,1],["T",94,4,1],["V",95,3,1],["T",96,2,1],["T",97,6,1],["T",98,1,1],["T",100,5,1],["T",102,1,1]],"@core":[["V",90,8,17],["T",91,2,7],["V",92,6,17],["V",100,6,7],["V",100,7,17],["V",101,6,17]],"@store":[["T",98,2,404]],"@service":[["T",99,1,389]],"@http":[["V",99,2,282]],"@runtime":[["V",100,8,353]]},"dsh":{"@mcp":[["V",103,1,292]],"@runtime/deepseek":[["V",103,2,358],["V",105,6,354],["V",105,7,356]],"@service":[["T",104,1,389]],"@http":[["V",104,2,282]],"@protocol":[["V",105,3,1]],"@locate":[["V",105,4,0]],"@runtime/dsh":[["V",105,5,365],["T",105,8,362]],"@core":[["V",105,9,17],["V",105,10,7]]},"duty":{"@protocol":[["V",106,2,1],["V",108,2,1]],"@core":[["V",106,3,17],["V",108,4,17],["V",108,5,7]],"@mcp":[["V",106,4,292]],"@service":[["T",107,1,389]],"@http":[["V",107,2,282]],"@store":[["V",108,3,404]],"@runtime":[["V",108,6,301],["V",108,7,302],["V",108,8,381]]},"files":{"@service":[["T",109,1,389]],"@http":[["V",109,2,282]],"@protocol":[["V",110,4,1]],"@core":[["V",110,5,7]]},"gitreview":{"@protocol":[["V",111,25,1],["V",113,28,1],["V",115,5,1],["T",118,4,1],["V",119,1,1],["V",120,19,1],["V",121,3,1]],"@http":[["V",112,1,282],["V",117,2,282],["V",121,5,282]],"@store":[["V",113,31,404],["V",115,1,412],["T",115,7,404],["V",115,9,410],["V",120,21,394],["T",120,22,404]],"@core":[["V",113,32,17],["V",113,33,7],["V",113,34,22],["V",114,3,17],["V",115,6,17],["V",118,5,17],["T",118,6,7],["T",119,2,7],["V",119,3,17],["V",120,20,17],["V",121,4,17],["T",121,6,7]],"@mcp":[["V",114,2,292]],"@service":[["T",117,1,389]],"@runtime":[["T",119,4,384]]},"gorilla":{"@protocol":[["V",122,1,1],["V",122,7,1],["V",123,1,1],["V",124,1,1],["T",125,3,1],["T",126,2,1],["T",128,1,1],["V",129,2,1],["T",130,2,1],["V",133,2,1]],"@core":[["V",122,8,7],["V",122,9,17],["V",123,2,21],["T",123,4,7],["V",123,5,17],["T",124,2,7],["V",124,3,17],["V",125,4,17],["V",127,4,17],["V",130,4,7],["V",130,5,17],["V",130,12,13],["V",133,4,7],["V",133,5,17]],"bots":[["V",124,4,38],["V",133,6,38]],"gitreview":[["V",125,5,111],["V",133,16,111]],"@mcp":[["V",131,2,292]],"@http":[["V",132,1,282]],"@service":[["T",132,2,389]],"@runtime":[["T",133,7,353]]},"guide":{"@core":[["V",134,2,16],["V",134,3,8],["V",134,4,19],["V",136,2,17],["V",136,3,12],["V",136,5,19],["T",136,6,7],["V",136,7,16],["V",136,14,20],["V",136,24,16]],"@mcp":[["V",135,2,292]],"@protocol":[["V",136,1,1]],"@guidance":[["V",136,4,270]],"@store":[["V",136,9,410],["V",136,10,412],["V",136,11,396],["V",136,12,407],["V",136,13,406]],"config":[["V",136,15,84]],"taskplans":[["V",136,16,195]]},"@features":{"@host-modules":[["V",137,1,272]],"@feature-registration":[["V",137,2,26],["T",137,3,26]],"@service":[["T",137,4,389]],"@mcp":[["T",137,5,292]],"projects":[["V",137,6,161],["V",137,7,160]],"config":[["V",137,8,82]],"claudeaccounts":[["V",137,9,75]],"tasks":[["V",137,10,201],["V",137,11,200]],"topics":[["V",137,12,228],["V",137,13,227]],"sessions":[["V",137,14,182],["V",137,15,178]],"planning":[["V",137,16,158],["V",137,17,157]],"collab":[["V",137,18,80],["V",137,19,79]],"canvas":[["V",137,20,63],["V",137,21,62]],"canvasreview":[["V",137,22,69],["V",137,23,67]],"review":[["V",137,24,169]],"prompttemplates":[["V",137,25,164],["V",137,26,163]],"mcp":[["V",137,27,146],["V",137,28,145]],"attachments":[["V",137,29,27]],"scratchpad":[["V",137,30,172]],"gitreview":[["V",137,31,117],["V",137,32,114]],"viewpacks":[["V",137,33,258],["V",137,34,257]],"files":[["V",137,35,109]],"openin":[["V",137,36,150]],"marks":[["V",137,37,142],["V",137,38,141]],"topicmemory":[["V",137,39,225],["V",137,40,224]],"topicdocs":[["V",137,41,221],["V",137,42,220]],"guide":[["V",137,43,135]],"taskplans":[["V",137,44,196],["V",137,45,194]],"orchestration":[["V",137,46,155],["V",137,47,153]],"sharedcontext":[["V",137,48,186],["V",137,49,185]],"relays":[["V",137,50,167],["V",137,51,166]],"chatfiles":[["V",137,52,73]],"cli":[["V",137,53,77]],"datamgmt":[["V",137,54,88]],"worktrees":[["V",137,55,262]],"channels":[["V",137,56,71]],"dsh":[["V",137,57,104],["V",137,58,103]],"maintenance":[["V",137,59,139]],"devices":[["V",137,60,99]],"stats":[["V",137,61,188]],"duty":[["V",137,62,107],["V",137,63,106]],"bots":[["V",137,64,53],["V",137,65,44]],"botleads":[["V",137,66,32]]},"maintenance":{"@locate":[["V",138,3,0],["V",140,8,0]],"@protocol":[["T",138,4,1],["T",140,4,1]],"@core":[["V",138,5,17],["V",139,3,17],["V",140,5,17],["V",140,6,7]],"@runtime/claude":[["V",138,6,321],["V",140,9,333],["V",140,10,321]],"@runtime/pi":[["V",138,8,376]],"@service":[["T",139,1,389]],"@http":[["V",139,2,282]],"gitreview":[["V",140,7,111]]},"marks":{"@protocol":[["V",141,2,1],["V",143,3,1]],"@core":[["V",141,3,17],["V",143,5,17],["V",143,6,7]],"@mcp":[["V",141,4,292]],"@service":[["T",142,1,389]],"@http":[["V",142,2,282]],"@store":[["V",143,4,404]]},"mcp":{"@protocol":[["V",144,4,1],["V",145,2,1],["V",147,23,1]],"@mcp":[["V",145,3,292]],"@core":[["V",145,4,17],["V",147,25,17],["V",147,26,7]],"@service":[["T",146,1,389]],"@http":[["V",146,2,282]],"@store":[["V",147,24,404]],"@runtime":[["T",147,27,353],["T",147,28,372]]},"openin":{"@core":[["V",148,6,17],["V",149,5,17],["V",151,7,17],["V",151,8,7]],"@protocol":[["T",149,4,1],["V",151,6,1]],"@service":[["T",150,3,389]],"@http":[["V",150,4,282]]},"orchestration":{"@protocol":[["T",152,2,1],["V",153,8,1],["T",154,2,1],["T",156,3,1],["V",156,5,1],["V",156,6,1]],"@core":[["V",152,3,17],["V",153,5,20],["V",153,7,17],["V",154,1,9],["T",154,3,7],["V",154,4,17],["V",155,4,17],["V",156,7,7],["V",156,8,4],["V",156,9,17]],"@store":[["V",153,1,412],["V",154,5,404],["V",155,1,405],["V",156,1,412],["V",156,10,409],["V",156,11,404],["V",156,12,394],["V",156,13,405],["V",156,14,392],["V",156,15,406],["V",156,16,410],["V",156,19,407]],"@mcp":[["V",153,3,292]],"@service":[["T",155,2,389]],"@http":[["V",155,5,282]],"bots":[["V",156,2,58]],"@runtime":[["V",156,17,373]]},"planning":{"@mcp":[["V",157,2,292]],"@service":[["T",158,1,389]],"@http":[["V",158,2,282]],"@protocol":[["T",159,1,1],["V",159,2,1]],"@store":[["V",159,3,404]],"@scheduler":[["V",159,4,388]],"@core":[["V",159,5,17],["V",159,6,7]]},"projects":{"@mcp":[["V",160,2,292]],"@service":[["T",161,1,389]],"@http":[["V",161,2,282]],"@core":[["V",162,1,22],["V",162,4,17],["V",162,5,7]],"@protocol":[["T",162,2,1],["V",162,3,1]],"sessions":[["V",162,6,175]],"@store":[["V",162,7,413]]},"prompttemplates":{"@protocol":[["V",163,2,1],["V",165,1,1]],"@core":[["V",163,3,17],["V",165,3,17],["V",165,4,7]],"@mcp":[["V",163,4,292]],"@service":[["T",163,5,389],["T",164,1,389]],"@http":[["V",164,2,282]],"@store":[["V",165,2,404]]},"relays":{"@mcp":[["V",166,2,292]],"@service":[["T",167,1,389]],"@http":[["V",167,2,282]],"@store":[["V",168,1,412],["V",168,3,404],["V",168,4,392]],"@protocol":[["V",168,2,1]],"@core":[["V",168,5,17],["V",168,6,7],["V",168,7,16]]},"review":{"@service":[["T",169,1,389]],"@http":[["V",169,2,282]],"@protocol":[["T",170,1,1]],"@core":[["V",170,2,3],["V",170,5,17],["V",170,6,7]],"@store":[["V",170,3,404]],"@runtime":[["T",170,4,384]]},"scratchpad":{"@protocol":[["V",171,2,1],["V",173,1,1]],"@service":[["T",172,1,389]],"@http":[["V",172,2,282]],"@core":[["V",173,2,17],["V",173,3,7]]},"sessions":{"@protocol":[["T",174,1,1],["V",175,7,1],["V",176,1,1],["V",177,2,1],["T",177,35,1],["V",179,1,1],["T",181,1,1],["V",183,5,1],["T",183,19,1],["V",184,7,1]],"@core":[["V",174,2,17],["V",175,5,17],["V",177,1,9],["V",177,6,7],["V",177,8,17],["V",177,9,16],["V",178,5,17],["T",179,4,7],["V",179,6,12],["V",180,5,17],["V",181,2,17],["V",182,3,17],["V",182,4,14],["V",183,8,17],["V",183,9,7],["V",183,11,3],["V",183,12,16],["V",183,13,10],["V",183,26,4],["V",184,8,17]],"@store":[["V",174,3,394],["V",177,3,404],["V",177,10,390],["V",177,11,410],["V",179,8,404],["T",181,3,404],["V",183,18,404],["V",183,22,394],["V",183,23,412],["V",183,24,396],["V",183,28,406],["V",183,29,392]],"bots":[["V",174,4,38],["V",177,12,38],["V",183,1,38],["V",183,25,38]],"gitreview":[["V",175,6,111],["V",183,30,120],["V",184,10,111]],"worktrees":[["V",175,8,267],["V",175,9,264],["V",183,21,261],["V",183,22,264]],"@runtime":[["T",176,3,380],["T",176,4,380],["V",177,4,373],["V",177,5,371],["V",178,3,375],["V",178,4,311],["V",179,7,370],["T",183,6,384],["V",183,27,375]],"@mcp":[["V",178,2,292],["V",179,3,292],["V",179,5,289]],"@service":[["T",182,1,389]],"@http":[["V",182,2,282]],"taskfiles":[["V",182,107,191]],"@runtime/claude":[["V",183,2,319]],"@terminal":[["T",183,7,414]],"config":[["V",183,17,84]],"unity":[["V",184,9,241]]},"sharedcontext":{"@protocol":[["T",185,2,1],["T",186,1,1],["V",187,1,1]],"@mcp":[["V",185,3,292]],"@service":[["T",186,2,389]],"@http":[["V",186,3,282]],"@core":[["V",187,2,7],["V",187,3,4],["V",187,4,16],["V",187,5,17]],"@store":[["V",187,6,404],["V",187,7,394]]},"stats":{"@service":[["T",188,1,389]],"@http":[["V",188,2,282]],"@protocol":[["T",189,1,1]],"@core":[["V",189,2,7],["V",189,3,17]]},"taskfiles":{"@protocol":[["T",190,5,1],["V",191,3,1],["T",192,3,1]],"@core":[["V",190,6,17],["V",191,6,4],["V",191,7,17],["T",191,8,7],["V",192,4,17],["V",193,6,4],["V",193,7,17],["T",193,9,7]],"@store":[["V",191,4,395],["V",191,5,397],["V",191,10,412],["V",191,11,406],["V",191,12,390],["V",192,6,404],["V",193,10,412],["V",193,12,406],["V",193,13,407]],"@runtime":[["V",191,9,373],["V",193,11,373]],"worktrees":[["V",191,13,261]],"@mcp":[["V",192,5,292],["V",193,8,292]]},"taskplans":{"@protocol":[["V",194,2,1],["V",195,1,1],["V",197,3,1],["V",197,4,1],["T",197,238,1],["V",198,7,1]],"@mcp":[["V",194,3,292]],"@core":[["V",194,4,17],["V",195,2,17],["V",197,7,5],["V",197,8,17],["V",197,9,7],["V",197,10,16],["V",197,11,4],["V",198,8,17]],"@runtime":[["V",194,5,375],["V",197,13,373],["V",197,14,360]],"@store":[["T",195,3,407],["V",197,5,404],["V",197,6,403],["V",197,16,412],["V",197,17,396],["V",197,19,406],["V",197,20,405],["V",197,21,407],["V",197,22,397],["V",197,23,390],["V",197,24,413],["V",198,9,404],["V",198,10,412],["V",198,11,396]],"@service":[["T",196,1,389]],"@http":[["V",196,2,282]],"bots":[["V",197,1,58],["V",197,12,38]],"config":[["V",197,18,84]],"sharedcontext":[["T",197,26,187]],"gitreview":[["V",198,12,111]],"sessions":[["V",198,13,180],["V",198,14,184]],"worktrees":[["V",198,15,261],["V",198,16,260],["V",198,17,260],["V",198,18,266],["V",198,19,267]]},"tasks":{"@protocol":[["T",199,1,1],["V",200,2,1],["T",201,2,1],["T",202,5,1],["V",202,6,1],["V",202,21,1]],"@core":[["V",199,2,7],["V",199,3,17],["V",200,3,17],["V",200,4,8],["V",201,3,17],["V",202,7,17],["V",202,8,7],["V",202,9,16],["V",202,10,10],["V",202,27,14],["V",202,29,4]],"@store":[["V",200,5,407],["V",202,13,393],["V",202,14,392],["V",202,16,412],["V",202,17,410],["V",202,18,394],["V",202,19,406],["V",202,20,396],["V",202,28,390],["V",202,30,413],["V",202,31,394]],"@mcp":[["V",200,6,292]],"guide":[["V",200,7,136]],"taskfiles":[["V",200,8,193],["V",200,9,192],["V",201,5,192]],"@service":[["T",201,1,389]],"@http":[["V",201,4,282]],"bots":[["V",202,11,38],["V",202,12,39],["V",202,15,55]],"sessions":[["V",202,22,175]],"worktrees":[["V",202,23,261],["V",202,24,264]],"@runtime":[["V",202,26,373]],"verification":[["T",202,50,249]]},"teamtasks":{"@protocol":[["V",203,1,1],["V",203,2,1],["T",204,2,1],["T",205,2,1],["V",206,2,1],["V",207,4,1],["V",208,2,1],["V",209,3,1],["V",210,2,1],["V",211,1,1],["V",212,4,1],["T",212,22,1],["V",212,29,1],["V",213,1,1],["T",214,9,1],["V",215,3,1],["V",216,6,1],["V",217,1,1],["V",218,1,1],["V",219,1,1]],"@core":[["T",203,4,7],["V",203,5,17],["T",204,3,7],["V",204,4,17],["T",206,4,7],["V",206,5,17],["T",207,6,7],["V",208,3,17],["V",209,4,17],["T",209,7,7],["T",210,3,7],["V",210,4,17],["T",211,2,7],["V",211,3,17],["V",212,5,4],["T",212,6,7],["V",212,7,17],["V",212,17,19],["V",212,55,13],["V",213,2,4],["T",213,3,7],["V",213,4,17],["V",214,10,17],["T",215,4,7],["V",215,5,17],["T",216,7,7],["V",217,2,17],["V",218,3,17],["V",218,4,7]],"@store":[["V",203,6,400],["T",205,3,404],["V",212,8,396],["V",212,9,410],["V",212,10,401],["V",212,11,400],["V",216,8,410]],"gorilla":[["V",203,7,122],["V",209,8,122],["V",212,13,122],["V",213,6,122],["T",218,5,122]],"bots":[["V",206,6,35],["V",206,7,38],["V",207,7,38],["V",210,8,38]],"@mcp":[["V",208,4,292],["V",210,5,289],["V",210,6,292]],"unity":[["V",208,5,240],["T",212,27,240],["V",212,28,238],["V",214,6,241],["V",215,9,238],["T",218,9,240]],"@runtime":[["V",210,7,371]],"gitreview":[["V",212,12,111],["V",212,24,116],["V",214,1,116],["V",215,6,116],["V",216,9,116]],"sessions":[["V",212,14,175]],"@guidance":[["V",212,16,269]],"orchestration":[["V",212,18,152]],"guide":[["V",212,19,134]],"@http":[["V",217,3,282]],"@service":[["T",217,4,389]]},"topicdocs":{"@core":[["V",220,2,17],["V",222,3,17],["V",222,4,7]],"@mcp":[["V",220,3,292]],"guide":[["V",220,4,136]],"@service":[["T",221,1,389]],"@http":[["V",221,2,282]],"@protocol":[["V",222,1,1]],"@store":[["V",222,2,404]]},"topicmemory":{"@protocol":[["T",223,4,1],["T",225,1,1],["V",226,4,1]],"@runtime":[["T",223,6,384]],"@store":[["V",223,7,409],["V",224,3,409],["V",226,7,409]],"@mcp":[["V",224,2,292]],"@service":[["T",225,2,389]],"@http":[["V",225,3,282]],"@core":[["V",226,3,10],["V",226,5,7],["V",226,6,17]]},"topics":{"@mcp":[["V",227,2,292]],"@service":[["T",228,1,389]],"@http":[["V",228,2,282]],"@protocol":[["T",229,1,1],["V",229,2,1]],"@core":[["V",229,3,17],["V",229,4,7]]},"unity":{"@protocol":[["T",230,3,1],["V",231,1,1],["T",237,10,1],["V",240,2,1],["T",242,9,1],["V",243,3,1],["V",244,7,1],["V",245,6,1],["V",246,3,1]],"@core":[["V",231,2,17],["V",232,4,17],["V",233,5,17],["V",234,4,17],["V",235,2,17],["V",237,11,17],["V",238,4,17],["V",239,3,17],["V",241,3,17],["V",244,8,17],["V",246,4,17]],"verification":[["T",233,6,251],["V",233,7,251],["V",233,8,247],["T",236,1,247],["V",236,2,247],["V",237,6,251],["T",237,7,247],["V",237,15,248],["V",237,16,249],["V",237,17,250]],"@mcp":[["V",235,3,292],["V",239,4,292]],"@store":[["T",237,12,404],["T",243,4,404],["V",243,5,408],["V",243,6,410],["V",243,7,401],["T",244,9,404],["V",244,23,402],["V",246,5,410],["V",246,6,412],["T",246,7,404]],"gitreview":[["V",238,5,116],["V",243,8,111],["V",244,10,111],["V",244,11,116],["V",246,8,116]],"taskplans":[["V",243,10,198]],"@runtime":[["V",246,11,373]]},"verification":{"@protocol":[["T",247,2,1],["V",248,2,1],["V",249,4,1],["T",250,1,1]],"@store":[["T",247,3,404],["T",248,3,404],["V",248,4,406],["V",248,5,412],["V",249,8,407],["T",250,2,404]],"@core":[["V",249,1,9],["T",249,5,7],["V",249,6,17],["T",249,61,20],["V",250,3,17],["V",251,1,17]],"@runtime":[["V",249,7,373]]},"viewpacks":{"@protocol":[["V",252,3,1],["V",253,1,1],["T",254,1,1],["T",255,2,1],["V",256,5,1],["V",257,2,1],["V",259,1,1]],"@core":[["V",252,4,17],["V",253,2,17],["V",255,3,17],["V",256,6,17],["V",259,3,17],["V",259,4,7]],"gitreview":[["V",253,3,111],["V",256,7,111]],"@mcp":[["V",257,3,292]],"@service":[["T",258,1,389]],"@http":[["V",258,2,282]],"@store":[["V",259,2,404]]},"worktrees":{"unity":[["V",260,4,241],["V",266,5,241]],"@core":[["V",261,2,20],["V",261,5,23],["V",261,8,17],["V",263,1,9],["V",263,7,5],["V",263,8,7],["V",263,9,17],["V",264,21,17],["V",265,6,17],["V",266,3,17],["V",267,4,17]],"@protocol":[["V",261,6,1],["V",263,4,1],["V",264,20,1]],"@store":[["V",261,7,412],["T",261,9,404],["V",263,5,402],["T",263,6,412],["T",264,22,404],["T",265,5,404],["T",266,4,404]],"sessions":[["T",261,10,180],["V",263,12,180]],"@service":[["T",262,1,389]],"@http":[["V",262,2,282]],"gitreview":[["V",263,10,111]],"taskplans":[["V",263,11,198]]},"@guidance":{"@core":[["V",269,1,19]],"@protocol":[["T",270,1,1]],"@store":[["T",270,2,404],["V",270,3,406],["V",270,4,412]]},"@host-modules":{"@protocol":[["T",272,1,1]],"@service":[["T",272,2,389]],"@feature-registration":[["V",272,3,26]],"teamtasks":[["V",272,4,217],["V",272,8,208],["V",272,9,210],["V",272,13,218]],"gorilla":[["V",272,5,132],["V",272,6,131],["V",272,12,133]],"unity":[["V",272,7,239],["V",272,14,246],["V",272,16,237],["V",272,17,241],["V",272,23,231],["V",272,24,238]],"@core":[["T",272,10,9],["V",272,11,15],["V",272,20,17],["V",272,26,13]],"verification":[["V",272,15,249]],"taskplans":[["V",272,18,198]],"@store":[["V",272,19,412],["V",272,22,411],["V",272,25,410]],"orchestration":[["T",272,21,156]]},"@host-process":{"@store":[["V",273,2,398],["V",273,33,404]],"@protocol":[["V",273,5,1],["T",273,21,1]],"@http":[["V",273,6,284],["V",273,7,281],["V",273,8,283]],"@restart-signature":[["T",273,9,298]],"@host-runtimes":[["V",273,10,276]],"@host-runtime-catalog":[["V",273,11,275]],"@runtime/codex":[["T",273,12,340],["V",273,25,348]],"@runtime/claude":[["V",273,13,314],["V",273,14,312],["V",273,19,315]],"@runtime/deepseek":[["T",273,15,355]],"@runtime/dsh":[["T",273,16,363]],"@runtime/pi":[["T",273,17,377]],"@runtime/antigravity":[["T",273,18,303]],"mcp":[["V",273,20,144]],"@runtime":[["V",273,22,301],["V",273,23,374],["V",273,29,353],["V",273,30,382],["V",273,31,309]],"@mcp":[["V",273,24,287]],"@relay":[["V",273,26,295],["V",273,27,297]],"@core":[["V",273,28,17]],"@service":[["V",273,32,389]],"@terminal":[["V",273,34,414]],"@host-files":[["V",273,36,271],["V",273,37,271]]},"@host-router":{"@protocol":[["T",274,1,1]],"@store":[["T",274,2,404]],"@runtime":[["V",274,3,384]],"bots":[["V",274,4,38]]},"@host-runtime-catalog":{"@protocol":[["V",275,2,1]],"@host-process":[["T",275,3,273]],"@host-files":[["T",275,4,271]],"@service":[["T",275,5,389]],"@store":[["T",275,6,404]],"@runtime":[["T",275,7,353],["T",275,8,309],["T",275,12,384],["T",275,13,372]],"@runtime/claude":[["T",275,9,312],["V",275,14,321]],"@runtime/codex":[["T",275,10,340]],"@mcp":[["T",275,11,287],["V",275,18,293]],"@runtime/dsh":[["V",275,15,365]],"@runtime/pi":[["V",275,16,377]],"@runtime/antigravity":[["V",275,17,303]],"guide":[["V",275,19,136]],"@host-runtimes":[["V",275,20,276]]},"@host-runtimes":{"@store":[["T",276,1,404]],"@runtime":[["T",276,2,380],["V",276,3,384],["V",276,4,302]],"@runtime/codex":[["V",276,5,340]],"@runtime/claude":[["V",276,6,316]],"@runtime/deepseek":[["V",276,7,355]],"@runtime/dsh":[["V",276,8,362]],"@runtime/antigravity":[["V",276,9,303]],"@runtime/pi":[["V",276,10,377]],"bots":[["V",276,14,38]],"gitreview":[["V",276,15,120]],"sessions":[["V",276,16,176]],"worktrees":[["V",276,17,261],["V",276,18,265],["V",276,19,266]],"@host-router":[["V",276,44,274]]},"@http":{"@core":[["V",277,2,17],["V",277,3,7],["V",278,2,18],["V",280,3,17],["V",281,1,17],["V",282,2,17],["T",283,2,17],["V",284,6,17],["V",284,7,18]],"@features":[["V",277,4,137],["V",284,5,137]],"@restart-signature":[["V",277,5,298],["T",284,11,298]],"@service":[["T",277,6,389],["T",284,3,389]],"@protocol":[["T",278,1,1],["T",282,1,1],["T",283,1,1]],"@desktop":[["T",278,3,25],["V",280,4,25],["V",281,2,25],["T",283,3,25],["V",284,9,25],["V",284,14,25]],"@store":[["T",278,4,404]],"@mcp":[["V",284,4,286],["T",284,10,287]]},"@index":{"@protocol":[["V",285,1,1]],"@store":[["V",285,3,404],["V",285,4,398]],"@runtime":[["V",285,5,353],["V",285,6,382],["V",285,13,384]],"@runtime/codex":[["V",285,7,341],["V",285,10,347],["V",285,11,348],["V",285,12,340]],"@runtime/claude":[["V",285,8,321],["V",285,9,315],["V",285,16,314],["V",285,17,316]],"@host-runtimes":[["V",285,14,276]],"@mcp":[["V",285,15,287]],"@service":[["V",285,18,389]],"@http":[["V",285,19,284]],"@host-process":[["V",285,20,273]],"@terminal":[["V",285,21,414]]},"@mcp":{"@core":[["V",286,2,18],["V",288,1,8],["V",290,4,17],["V",292,4,17],["V",292,5,16],["V",292,6,4],["V",293,6,17],["V",293,13,4]],"@service":[["T",286,5,389],["T",290,2,389],["T",292,3,389],["T",293,1,389]],"guide":[["V",286,9,136]],"@protocol":[["T",287,2,1],["V",290,1,1],["T",292,2,1],["T",293,5,1]],"@store":[["T",287,3,404],["V",287,5,394],["V",293,12,410],["V",293,14,406]],"@runtime":[["T",287,4,382],["V",293,10,373]],"@features":[["V",293,2,137]],"sessions":[["V",293,3,179]],"bots":[["V",293,11,38]]},"@relay":{"@runtime/codex":[["V",295,8,347],["T",295,9,348],["T",295,10,340],["V",296,10,348],["V",296,11,347],["T",297,5,340],["T",297,6,347],["T",297,7,348]],"@net":[["V",296,7,294]],"@desktop":[["V",296,8,25]],"@http":[["V",296,9,279]],"@protocol":[["T",297,3,1]],"@runtime":[["T",297,4,382]]},"@restart-signature":{"@relay":[["V",298,4,297]]},"@reviewer-host":{"@protocol":[["T",299,3,1]],"@core":[["T",299,4,7],["V",299,5,17],["V",299,6,22]],"@desktop":[["V",299,7,25]],"attachments":[["V",299,8,28],["V",299,9,27]],"chatfiles":[["V",299,10,74],["V",299,11,73]],"files":[["V",299,12,110],["V",299,13,109]],"gitreview":[["V",299,14,113],["V",299,15,112]],"openin":[["V",299,16,151],["V",299,17,150]],"projects":[["V",299,18,161]],"viewpacks":[["V",299,19,259],["V",299,20,258]],"@host-files":[["V",299,21,271]],"@http":[["V",299,22,278],["V",299,23,282]],"@store":[["V",299,24,404]]},"@runtime/acp":{"@runtime":[["V",300,5,381]]},"@runtime":{"@runtime/claude":[["V",301,1,319],["T",309,3,314]],"@core":[["V",302,5,17],["V",307,4,17],["V",360,2,17],["V",370,4,12],["V",375,2,17]],"@store":[["T",302,6,404],["T",310,2,404],["T",352,2,404],["V",360,4,394],["V",360,5,410],["T",360,6,404],["V",360,7,406],["V",373,2,394],["T",373,3,404],["T",380,2,404],["T",383,2,404],["V",384,5,404],["V",384,6,406],["V",384,13,394],["T",385,6,404]],"@protocol":[["T",307,2,1],["T",308,1,1],["V",309,2,1],["V",310,1,1],["T",311,4,1],["V",352,1,1],["T",360,1,1],["T",369,3,1],["T",370,2,1],["T",371,1,1],["T",372,1,1],["T",373,1,1],["T",374,3,1],["V",375,1,1],["T",380,1,1],["T",382,3,1],["T",383,1,1],["T",384,3,1],["V",384,4,1],["T",384,14,1],["V",385,5,1],["T",387,4,1]],"@runtime/dsh":[["T",309,7,362],["V",309,8,365]],"@mcp":[["V",360,3,287],["V",370,3,289],["V",382,5,289]],"@guidance":[["V",384,12,268]]},"@runtime/antigravity":{"@protocol":[["V",303,4,1],["T",304,3,1],["T",305,1,1],["T",306,2,1]],"@store":[["T",303,5,404],["V",303,9,406],["V",305,2,404]],"@mcp":[["V",303,6,287]],"@runtime":[["V",303,7,360],["V",303,10,301],["V",303,11,374],["V",303,13,311],["V",303,14,371],["V",303,15,372],["V",303,16,373],["V",303,17,384],["V",304,4,387],["T",305,3,384],["V",305,4,370],["V",305,5,371]],"@core":[["V",303,8,12]],"@runtime/acp":[["V",303,12,300]]},"@runtime/claude":{"@protocol":[["T",312,6,1],["V",313,3,1],["T",314,3,1],["T",315,5,1],["V",316,6,1],["T",316,51,1],["T",317,3,1],["T",318,2,1],["T",320,1,1],["T",321,6,1],["T",322,6,1],["T",323,4,1],["T",323,5,1],["T",324,2,1],["T",325,4,1],["T",326,2,1],["V",327,1,1],["T",328,4,1],["T",329,3,1],["T",330,3,1],["T",332,1,1],["T",333,5,1],["T",334,2,1],["T",335,1,1],["T",336,1,1],["T",337,4,1]],"@store":[["T",312,7,404],["T",315,6,404],["T",316,10,404],["V",316,47,406],["T",325,5,404],["T",335,2,404]],"@runtime":[["V",312,10,301],["V",313,4,311],["V",314,4,311],["T",314,5,353],["V",314,6,301],["V",316,7,310],["V",316,8,311],["V",316,9,386],["T",316,11,353],["V",316,12,384],["V",316,13,371],["V",316,15,352],["V",316,16,381],["V",316,19,301],["V",316,20,374],["V",316,24,360],["V",316,27,372],["V",316,48,373],["T",320,2,384],["V",322,10,373],["T",323,2,372],["V",324,3,310],["V",324,4,383],["V",324,10,371],["V",331,2,370],["V",332,2,371],["V",332,3,370],["T",333,6,384],["V",333,7,371],["V",334,3,371],["V",334,9,370]],"@core":[["V",316,2,17],["V",316,33,12],["V",334,7,12]],"@mcp":[["V",316,22,288],["T",316,23,291],["V",316,26,289]],"@locate":[["V",321,5,0],["V",333,79,0]]},"@runtime/codex":{"@protocol":[["T",338,1,1],["V",339,1,1],["V",340,5,1],["V",340,28,1],["T",340,32,1],["T",342,1,1],["T",343,7,1],["V",344,2,1],["T",345,4,1],["T",346,1,1],["T",347,4,1],["T",348,9,1],["T",348,63,1],["T",348,66,1],["T",348,156,1],["T",349,1,1],["T",350,2,1],["T",351,1,1]],"@runtime":[["T",339,2,380],["V",340,15,382],["V",340,19,352],["V",340,20,311],["V",340,21,384],["V",340,22,371],["V",340,23,373],["T",340,35,308],["V",340,36,310],["V",340,37,383],["V",340,39,360],["V",342,2,371],["V",344,3,371],["V",344,4,373],["V",344,5,384],["V",346,2,382],["T",346,3,384],["T",348,10,353],["V",348,11,301],["V",348,12,381],["V",348,13,382],["V",348,17,374],["T",349,2,384],["V",350,3,308]],"@store":[["V",339,3,404],["V",340,6,397],["V",340,7,390],["V",340,8,410],["V",340,10,412],["V",340,12,406],["V",340,13,394],["T",340,14,404],["V",344,633,397]],"@guidance":[["V",340,9,270]],"@core":[["V",340,11,12],["V",340,17,4],["V",340,29,10],["V",344,15,12],["V",348,2,18]],"@mcp":[["V",340,16,287],["V",340,18,289]]},"@runtime/deepseek":{"@protocol":[["V",354,2,1],["V",355,6,1],["V",358,4,1]],"@runtime":[["V",355,7,387],["T",355,11,353],["V",355,13,384],["V",355,14,373],["V",355,15,311],["V",355,18,360],["V",357,6,301],["V",357,7,302],["V",359,5,386]],"@mcp":[["T",355,8,291],["V",355,9,289],["T",357,5,291]],"@store":[["T",355,10,404],["T",357,8,404],["T",358,6,404]],"@runtime/dsh":[["V",355,12,365]]},"@runtime/dsh":{"@runtime/acp":[["V",361,2,300]],"@protocol":[["V",362,4,1],["T",362,51,1],["T",364,7,1],["T",365,6,1],["T",366,4,1],["T",367,2,1],["T",368,1,1]],"@store":[["T",362,5,404],["V",362,6,404],["V",362,7,406],["V",367,3,404],["V",368,3,404]],"@mcp":[["V",362,8,287]],"@runtime":[["V",362,9,360],["V",362,10,311],["T",362,11,353],["V",362,12,384],["V",362,14,371],["V",362,15,373],["V",362,48,301],["V",362,49,374],["V",362,50,372],["T",367,4,384],["V",367,5,371],["T",368,4,384],["V",368,5,370],["V",368,7,371]],"@core":[["V",362,13,12],["V",368,6,12]],"@runtime/deepseek":[["V",362,53,359],["V",362,54,358],["V",362,55,354],["V",365,7,356]],"@locate":[["V",365,5,0]]},"@runtime/pi":{"@runtime/dsh":[["V",376,3,365]],"@protocol":[["V",377,4,1],["T",379,1,1]],"@store":[["T",377,5,404],["V",377,10,406],["V",379,2,404]],"@mcp":[["V",377,6,287]],"@runtime":[["V",377,7,360],["V",377,8,384],["V",377,11,301],["V",377,12,374],["V",377,13,371],["V",377,14,311],["V",377,15,373],["T",377,16,372],["V",378,3,381],["T",379,3,384],["V",379,4,371]],"@core":[["V",377,9,12]]},"@scheduler":{"@protocol":[["T",388,1,1]]},"@service":{"@core":[["T",389,1,15],["T",389,8,11],["V",389,39,20],["V",389,61,9],["V",389,62,6],["T",389,63,7],["V",389,64,22],["V",389,66,17],["V",389,71,17]],"@host-modules":[["V",389,2,272]],"@protocol":[["T",389,4,1],["V",389,5,1]],"@store":[["T",389,6,404],["V",389,54,394]],"@runtime":[["T",389,7,384],["V",389,59,307]],"dsh":[["V",389,9,105]],"projects":[["V",389,10,162]],"config":[["V",389,11,86],["V",389,12,84]],"claudeaccounts":[["V",389,13,76]],"tasks":[["V",389,14,202]],"topics":[["V",389,15,229]],"sessions":[["V",389,16,183]],"planning":[["V",389,17,159]],"collab":[["V",389,18,81]],"canvas":[["V",389,19,64]],"review":[["V",389,20,170]],"prompttemplates":[["V",389,21,165]],"mcp":[["V",389,22,147]],"attachments":[["V",389,23,28]],"bots":[["V",389,24,48],["V",389,25,46],["V",389,26,49],["V",389,27,37],["V",389,28,52],["V",389,44,54]],"scratchpad":[["V",389,29,173]],"gitreview":[["V",389,30,119]],"viewpacks":[["V",389,31,259]],"files":[["V",389,32,110]],"openin":[["V",389,33,151]],"marks":[["V",389,34,143]],"topicmemory":[["V",389,35,226]],"topicdocs":[["V",389,36,222]],"canvasreview":[["V",389,37,70]],"taskplans":[["V",389,38,197],["V",389,40,198]],"taskfiles":[["V",389,41,191]],"relays":[["V",389,42,168]],"duty":[["V",389,43,108]],"botleads":[["V",389,45,33]],"guide":[["V",389,46,136]],"orchestration":[["V",389,47,156]],"sharedcontext":[["V",389,48,187]],"chatfiles":[["V",389,49,74]],"cli":[["V",389,50,78]],"datamgmt":[["V",389,51,89]],"worktrees":[["V",389,52,263],["V",389,53,261]],"stats":[["V",389,55,189]],"channels":[["V",389,56,72]],"maintenance":[["V",389,57,140]],"devices":[["V",389,58,100]],"@host-router":[["V",389,60,274]],"@restart-signature":[["T",389,65,298]],"verification":[["T",389,293,249]]},"@store":{"@protocol":[["T",390,2,1],["T",391,3,1],["T",392,1,1],["T",393,1,1],["V",395,2,1],["V",396,1,1],["T",397,3,1],["T",399,1,1],["T",400,2,1],["V",401,1,1],["V",403,2,1],["V",404,6,1],["T",405,1,1],["V",406,1,1],["V",407,1,1],["T",408,1,1],["V",409,3,1],["V",410,1,1],["V",412,1,1],["T",413,1,1]],"@core":[["V",390,3,17],["V",395,3,17],["V",397,4,23],["V",400,3,17],["V",404,5,18],["V",407,3,17],["V",412,2,17]]}},"fileKeys":["@amo-studio/locate","@amo-studio/protocol","bin.ts","core/annotation-refs.ts","core/bot-lead-access.ts","core/dispatch-queue.ts","core/dispatch-timing.ts","core/feature.ts","core/lead-request.ts","core/lifecycle.ts","core/model-prefs.ts","core/options.ts","core/plan-guidance.ts","core/platform-messages.ts","core/public-message-purpose.ts","core/retention-schedule.ts","core/role.ts","core/shared.ts","core/stalls.ts","core/test-isolation.ts","core/verification-guides.ts","core/workspace-mentions.ts","core/workspaces.ts","core/worktree-path.ts","desktop/host.ts","desktop/server.ts","feature-registration.ts","features/attachments/routes.ts","features/attachments/service.ts","features/botleads/holder.ts","features/botleads/input.ts","features/botleads/legacy.ts","features/botleads/routes.ts","features/botleads/service.ts","features/bots/assignment.ts","features/bots/auto-intake.ts","features/bots/checkSignals.ts","features/bots/checks.ts","features/bots/data.ts","features/bots/files.ts","features/bots/home-intent.ts","features/bots/import-link.ts","features/bots/items.ts","features/bots/lessons.ts","features/bots/mcp.ts","features/bots/memory.ts","features/bots/outcome-library.ts","features/bots/outcome-paths.ts","features/bots/outcomes.ts","features/bots/practices.ts","features/bots/proposals.ts","features/bots/release-operations.ts","features/bots/release-plan.ts","features/bots/routes.ts","features/bots/service.ts","features/bots/skills.ts","features/bots/stats.ts","features/bots/suggestions.ts","features/bots/task-brief.ts","features/bots/team.ts","features/bots/work-search.ts","features/bots/work.ts","features/canvas/mcp.ts","features/canvas/routes.ts","features/canvas/service.ts","features/canvas/wait-graph.ts","features/canvasreview/context.ts","features/canvasreview/mcp.ts","features/canvasreview/returns.ts","features/canvasreview/routes.ts","features/canvasreview/service.ts","features/channels/routes.ts","features/channels/service.ts","features/chatfiles/routes.ts","features/chatfiles/service.ts","features/claudeaccounts/routes.ts","features/claudeaccounts/service.ts","features/cli/routes.ts","features/cli/service.ts","features/collab/mcp.ts","features/collab/routes.ts","features/collab/service.ts","features/config/routes.ts","features/config/routing-ai.ts","features/config/routing-resolve.ts","features/config/routing.ts","features/config/service.ts","features/config/skin-ai.ts","features/datamgmt/routes.ts","features/datamgmt/service.ts","features/devices/actions.ts","features/devices/catalog.ts","features/devices/desk.ts","features/devices/documents.ts","features/devices/install-code.ts","features/devices/mobile.ts","features/devices/models.ts","features/devices/projectRead.ts","features/devices/projection.ts","features/devices/routes.ts","features/devices/service.ts","features/devices/transport.ts","features/devices/watch.ts","features/dsh/mcp.ts","features/dsh/routes.ts","features/dsh/service.ts","features/duty/mcp.ts","features/duty/routes.ts","features/duty/service.ts","features/files/routes.ts","features/files/service.ts","features/gitreview/git.ts","features/gitreview/local-routes.ts","features/gitreview/local.ts","features/gitreview/mcp.ts","features/gitreview/rehearsal.ts","features/gitreview/review-repository.ts","features/gitreview/routes.ts","features/gitreview/selection.ts","features/gitreview/service.ts","features/gitreview/session-changes.ts","features/gitreview/visual.ts","features/gorilla/board.ts","features/gorilla/chat-actions.ts","features/gorilla/chat-consult.ts","features/gorilla/chat-files.ts","features/gorilla/chat-group.ts","features/gorilla/chat-markdown.ts","features/gorilla/chat-planning.ts","features/gorilla/chat-policy.ts","features/gorilla/chat-watch.ts","features/gorilla/mcp.ts","features/gorilla/routes.ts","features/gorilla/service.ts","features/guide/guide.ts","features/guide/mcp.ts","features/guide/role.ts","features/index.ts","features/maintenance/cli-updates.ts","features/maintenance/routes.ts","features/maintenance/service.ts","features/marks/mcp.ts","features/marks/routes.ts","features/marks/service.ts","features/mcp/local.ts","features/mcp/mcp.ts","features/mcp/routes.ts","features/mcp/service.ts","features/openin/blend.ts","features/openin/git-editor.ts","features/openin/routes.ts","features/openin/service.ts","features/orchestration/acceptance-checks.ts","features/orchestration/mcp.ts","features/orchestration/recovery.ts","features/orchestration/routes.ts","features/orchestration/service.ts","features/planning/mcp.ts","features/planning/routes.ts","features/planning/service.ts","features/projects/mcp.ts","features/projects/routes.ts","features/projects/service.ts","features/prompttemplates/mcp.ts","features/prompttemplates/routes.ts","features/prompttemplates/service.ts","features/relays/mcp.ts","features/relays/routes.ts","features/relays/service.ts","features/review/routes.ts","features/review/service.ts","features/scratchpad/doc.ts","features/scratchpad/routes.ts","features/scratchpad/service.ts","features/sessions/archive-children.ts","features/sessions/fork-worktree.ts","features/sessions/handoff.ts","features/sessions/inbox.ts","features/sessions/mcp.ts","features/sessions/plan-tool.ts","features/sessions/refs-worktree.ts","features/sessions/reports.ts","features/sessions/routes.ts","features/sessions/service.ts","features/sessions/unity-worktree.ts","features/sharedcontext/mcp.ts","features/sharedcontext/routes.ts","features/sharedcontext/service.ts","features/stats/routes.ts","features/stats/service.ts","features/taskfiles/lead-patch-file.ts","features/taskfiles/lead-patch-scope.ts","features/taskfiles/lead-patch.ts","features/taskfiles/task-git.ts","features/taskplans/mcp.ts","features/taskplans/ownership.ts","features/taskplans/routes.ts","features/taskplans/service.ts","features/taskplans/worktrees.ts","features/tasks/lead-promotion.ts","features/tasks/mcp.ts","features/tasks/routes.ts","features/tasks/service.ts","features/teamtasks/board.ts","features/teamtasks/desktop-reads.ts","features/teamtasks/dispatch-facts.ts","features/teamtasks/intake-center.ts","features/teamtasks/intake-recommend.ts","features/teamtasks/mcp.ts","features/teamtasks/plane-bot-auto-intake.ts","features/teamtasks/plane-bot-chat.ts","features/teamtasks/plane-bot-feedback.ts","features/teamtasks/plane-bot-jobs.ts","features/teamtasks/plane-bot-questions.ts","features/teamtasks/plane-original-review-git.ts","features/teamtasks/plane-original-review.ts","features/teamtasks/plane-original-self-test.ts","features/teamtasks/routes.ts","features/teamtasks/service.ts","features/teamtasks/team-board-poller.ts","features/topicdocs/mcp.ts","features/topicdocs/routes.ts","features/topicdocs/service.ts","features/topicmemory/extract.ts","features/topicmemory/mcp.ts","features/topicmemory/routes.ts","features/topicmemory/service.ts","features/topics/mcp.ts","features/topics/routes.ts","features/topics/service.ts","features/unity/build-target.ts","features/unity/delivery.ts","features/unity/editmode/discovery.ts","features/unity/editmode/exchange.ts","features/unity/editmode/injection.ts","features/unity/editmode/mcp.ts","features/unity/editmode/policy.ts","features/unity/editmode/unity-editor-slot.ts","features/unity/layout.ts","features/unity/mcp.ts","features/unity/order-contract.ts","features/unity/project.ts","features/unity/shared-process.ts","features/unity/shared-retention.ts","features/unity/shared-review.ts","features/unity/shared-sequence.ts","features/unity/task-review.ts","features/verification/editor-usage.ts","features/verification/resource-caller.ts","features/verification/resource-queue.ts","features/verification/resource-receipts.ts","features/verification/samples.ts","features/viewpacks/kinds/file.ts","features/viewpacks/kinds/git.ts","features/viewpacks/kinds/index.ts","features/viewpacks/kinds/kind.ts","features/viewpacks/kinds/proposal.ts","features/viewpacks/mcp.ts","features/viewpacks/routes.ts","features/viewpacks/service.ts","features/worktrees/occupancy.ts","features/worktrees/registry.ts","features/worktrees/routes.ts","features/worktrees/service.ts","features/worktrees/settings.ts","features/worktrees/sparse-shell.ts","features/worktrees/sparse-unity.ts","features/worktrees/sparse.ts","guidance/task-capability.ts","guidance/unity.ts","guidance/work-order.ts","host-files.ts","host-modules.ts","host-process.ts","host-router.ts","host-runtime-catalog.ts","host-runtimes.ts","http/business.ts","http/event-feed.ts","http/forward-mcp.ts","http/host-child.ts","http/resident.ts","http/route.ts","http/runtime-bridge.ts","http/server.ts","index.ts","mcp/amo-mcp.ts","mcp/identity.ts","mcp/instructions.ts","mcp/names.ts","mcp/read-model.ts","mcp/tool-contract.ts","mcp/tool-kit.ts","mcp/tools.ts","net.ts","relay/client.ts","relay/daemon.ts","relay/wire.ts","restart-signature.ts","reviewer-host.ts","runtime/acp/connection.ts","runtime/agent-env.ts","runtime/agent-shell.ts","runtime/antigravity/antigravity-runtime.ts","runtime/antigravity/skills.ts","runtime/antigravity/transcript.ts","runtime/antigravity/usage.ts","runtime/archived.ts","runtime/balance.ts","runtime/channels.ts","runtime/chat-settings.ts","runtime/choices.ts","runtime/claude/accounts.ts","runtime/claude/asks.ts","runtime/claude/claude-env.ts","runtime/claude/claude-login.ts","runtime/claude/claude-runtime.ts","runtime/claude/claude-usage.ts","runtime/claude/commands.ts","runtime/claude/config-dir.ts","runtime/claude/core.ts","runtime/claude/executable.ts","runtime/claude/goals.ts","runtime/claude/live.ts","runtime/claude/messages.ts","runtime/claude/outside.ts","runtime/claude/probe.ts","runtime/claude/role-input.ts","runtime/claude/skill-paths.ts","runtime/claude/subagent-log.ts","runtime/claude/subagents.ts","runtime/claude/task-plan.ts","runtime/claude/tool-use.ts","runtime/claude/transcripts.ts","runtime/claude/turns.ts","runtime/claude/usage-tracker.ts","runtime/claude/wake-control.ts","runtime/claude/wake.ts","runtime/codex/account.ts","runtime/codex/asks.ts","runtime/codex/codex-runtime.ts","runtime/codex/command.ts","runtime/codex/describe.ts","runtime/codex/dxx-catalog.ts","runtime/codex/events.ts","runtime/codex/failover.ts","runtime/codex/reply-only.ts","runtime/codex/rpc-client.ts","runtime/codex/server-manager.ts","runtime/codex/state.ts","runtime/codex/turn-charges.ts","runtime/codex/turn-clock.ts","runtime/compact.ts","runtime/credentials.ts","runtime/deepseek/api.ts","runtime/deepseek/deepseek-runtime.ts","runtime/deepseek/settings.ts","runtime/deepseek/tools.ts","runtime/deepseek/vision-files.ts","runtime/deepseek/vision.ts","runtime/delivery-tools.ts","runtime/dsh/acp.ts","runtime/dsh/dsh-runtime.ts","runtime/dsh/folder-access.ts","runtime/dsh/goal-bridge.ts","runtime/dsh/install.ts","runtime/dsh/session-log.ts","runtime/dsh/subagents.ts","runtime/dsh/transcript.ts","runtime/endpoints.ts","runtime/execution-plan.ts","runtime/items.ts","runtime/mcp-launch.ts","runtime/message-purpose.ts","runtime/network.ts","runtime/permissions.ts","runtime/pi/launch.ts","runtime/pi/pi-runtime.ts","runtime/pi/rpc.ts","runtime/pi/transcript.ts","runtime/policy.ts","runtime/priority.ts","runtime/profiles.ts","runtime/prompt-suggestion.ts","runtime/runtime.ts","runtime/script-writes.ts","runtime/site-models.ts","runtime/skill-catalog.ts","scheduler/brief.ts","service.ts","store/bot-leads.ts","store/documents.ts","store/execution-owner.ts","store/holder-switch.ts","store/kv-keys.ts","store/lead-policy.ts","store/lead-tree.ts","store/lead-turn.ts","store/migrations.ts","store/module-keys.ts","store/plane-bot.ts","store/retention.ts","store/review-checkouts.ts","store/rows.ts","store/store.ts","store/task-dispatch-route.ts","store/task-execution-permission.ts","store/task-ownership.ts","store/team-data.ts","store/topic-memory.ts","store/work-order-identity.ts","store/work-order-keys.ts","store/work-order.ts","store/workspace-bots.ts","terminal/launcher.ts"]}</script>
+<script>
+"use strict";
+const by=id=>document.getElementById(id), data=JSON.parse(by("snapshot").textContent);
+const {edges,reg,names,importsBy,fileKeys,packages,replace}=data;
+const edgeCount=Object.values(edges).reduce((sum,targets)=>sum+Object.keys(targets).length,0);
+const registered=Object.keys(reg).length;
+const graphCount=names.length+" 个功能目录 · "+edgeCount+" 条直接依赖 · 0 个环";
+by("feature-totals").textContent=names.length+" 个功能目录   /   "+edgeCount+" 条功能依赖";
+by("fullview").textContent="展开 "+names.length+" 个功能目录 →";
+by("matrix-totals").textContent=graphCount;
+by("matrix-groups").textContent="矩阵包含 "+registered+" 个登记入口及 "+(names.length-registered)+" 个内部目录。";
+const label={
+ attachments:"附件",botleads:"主控任期",bots:"机器人",canvas:"画布",canvasreview:"画布审查",channels:"模型渠道",chatfiles:"聊天文件",claudeaccounts:"Claude 账号",cli:"斜杠命令",collab:"协作留言",config:"配置",datamgmt:"数据管理",devices:"设备",dsh:"DSH 配置",duty:"值守",files:"本地文件",gitreview:"Git 审查",gorilla:"猩球办公",guide:"使用指引",maintenance:"维护",marks:"标记与收藏",mcp:"MCP 设置",openin:"外部打开",orchestration:"任务编排",planning:"规划",projects:"项目",prompttemplates:"提示模板",relays:"主控传话",review:"审查与批注",scratchpad:"便签",sessions:"会话",sharedcontext:"共享上下文",stats:"统计",taskfiles:"任务文件操作",taskplans:"任务计划",tasks:"任务",teamtasks:"团队工单",topicdocs:"专题文档",topicmemory:"专题记忆",topics:"专题",unity:"Unity 验收",verification:"通用验证队列",viewpacks:"查看包",worktrees:"工作树",
+ "@bin":"进程入口","@core":"核心公共代码","@desktop":"桌面服务","@features":"功能清单","@guidance":"业务指引","@host-files":"宿主文件与锁","@host-modules":"内置模块装配","@host-runtime-catalog":"运行时工厂清单","@host-runtimes":"会话策略绑定","@host-router":"路由策略绑定","@feature-registration":"功能入口契约","@host-process":"进程启动","@http":"HTTP 入口","@index":"Host 导出","@mcp":"MCP 入口","@net":"网络工具","@relay":"会话中继","@restart-signature":"换版清单","@reviewer-host":"独立审查宿主","@runtime":"运行时公共层","@runtime/acp":"ACP 协议","@runtime/antigravity":"Antigravity 适配","@runtime/claude":"Claude 适配","@runtime/codex":"Codex 适配","@runtime/deepseek":"DeepSeek 适配","@runtime/dsh":"DSH 适配","@runtime/pi":"Pi 适配","@scheduler":"定时调度","@service":"宿主装配中心","@store":"数据存储","@terminal":"终端","@protocol":"共享协议包","@locate":"定位工具包",
+ app:"桌面主进程",host:"常驻宿主",ui:"用户界面",notes:"独立便签",protocol:"共享协议",reviewer:"审查程序",testkit:"测试工具",updates:"版本更新",locate:"定位工具",traymenu:"托盘菜单"
+};
+const path=k=>k==="@features"?"features/index.ts":!k.startsWith("@")?k:["@protocol","@locate"].includes(k)?"@amo-studio/"+k.slice(1):k.slice(1)+(["@bin","@feature-registration","@host-runtime-catalog","@host-runtimes","@host-router","@host-files","@host-modules","@host-process","@index","@net","@restart-signature","@reviewer-host","@service"].includes(k)?".ts":"/");
+const packGraph=Object.fromEntries(Object.entries(packages).map(([k,arr])=>[k,Object.fromEntries(arr[1].map(to=>[to,["dependencies"]]))]));
+const allImports=[...new Set([...Object.keys(data.ids),...Object.values(importsBy).flatMap(Object.keys)])].sort();
+const types={features:names,imports:allImports,packages:Object.keys(packages)};
+const quick={features:["tasks","sessions","bots","teamtasks","unity","verification"],imports:["@service","@core","@store","@runtime","@host-modules","@host-runtimes","@host-runtime-catalog","teamtasks"],packages:["app","host","ui","reviewer","notes"]};
+const sections=["overview","dag","graph","matrix-view","boundaries"];
+const modeDefault={features:"orchestration",imports:"@service",packages:"host"};
+const graphs={features:edges,imports:importsBy,packages:packGraph};
+const moduleKey=k=>reg[k]?.module;
+const valueGraph=Object.fromEntries(Object.entries(importsBy).map(([a,m])=>[a,Object.fromEntries(Object.entries(m).filter(([b,rows])=>rows.some(r=>r[0]!=="T")))]));
+const titleKey=k=>label[k]||path(k);
+const escapeHTML=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+const jump=(m,k,txt,c="link")=>'<button class="'+c+'" data-jump="'+m+'|'+k+'">'+txt+'</button>';
+let mode="features", focus="orchestration";
+function go(m,k) {
+ const h="#graph/"+m+"/"+k;
+ if (location.hash===h) route();else location.hash=h;
+}
+const keyFor=k=>k.startsWith("@")?"imports":"features";
+function route() {
+ const id=location.hash.slice(1).split("/")[0];
+ const page=sections.includes(id)?id:"overview";
+ sections.forEach(n=>by(n).hidden=n!==page);
+ document.querySelectorAll("nav a").forEach(a=>{if(a.hash==="#"+page)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+ if(page==="graph"){
+  const parts=location.hash.slice(1).split("/");
+  if(Object.hasOwn(types,parts[1])) {
+    mode=parts[1];const chosen=parts.slice(2).join("/");
+    focus=types[mode].includes(chosen)?chosen:modeDefault[mode];
+  }
+  drawGraph();
+ }
+ if(page==="dag"&&!by("dagCanvas").children.length)drawDag();
+ if(page==="matrix-view"&&!by("matrix").children.length)drawMatrix();
+ if(page==="boundaries"&&!by("cross").children.length)drawBoundary();
+ window.scrollTo(0,0);
+}
+function edgeButton(m,a,b,txt="依据",c="evidence"){
+ return '<button class="'+c+'" data-edge="'+[m,a,b].join('|')+'" aria-label="'+path(a)+' → '+path(b)+' 的依据">'+txt+'</button>';
+}
+function relList(keys,side) {
+ return keys.map(k=>{
+  const a=side==="from"?k:focus,b=side==="to"?k:focus;
+  return '<div class="entry">'+jump(mode,k,'<span>'+titleKey(k)+'</span><code>'+path(k)+'</code>',"mini")+edgeButton(mode,a,b)+'</div>';
+ }).join("") || '<div class="empty">此口径下无'+(side==="from"?"传入":"传出")+'依赖</div>';
+}
+function drawGraph(){
+ const filtered=mode==="imports"&&by("values").checked;
+ const graph=filtered?valueGraph:graphs[mode];
+ const list=types[mode],from=list.filter(n=>graph[n]?.[focus]),to=Object.keys(graph[focus]||{}).sort();
+ const count=Object.values(graph).reduce((a,m)=>a+Object.keys(m).length,0);
+ by("select").innerHTML=list.map(k=>'<option value="'+k+'">'+titleKey(k)+' · '+path(k)+'</option>').join("");
+ by("select").value=focus;
+ by("types").hidden=mode!=="imports";
+ by("quick").innerHTML=quick[mode].map(k=>jump(mode,k,k==="@service"?"HostService":k.startsWith("@")?k.slice(1):titleKey(k),"btn")).join("");
+ by("modes").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===mode));
+ by("quick").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.jump.split("|")[1]===focus));
+ by("scope").textContent=mode==="features"?graphCount+"。按 feature-deps.test.ts 的实际规则计算。":
+ mode==="imports"?Object.values(data.ids).reduce((a,b)=>a+b,0)+" 份 Host 源文件 · "+count+" 对跨组引用 · "+(filtered?"排除纯类型":"含纯类型、路由、MCP 入口和辅助函数")+"。":Object.keys(packages).length+" 个工作区包 · "+count+" 条内部 dependencies。仅展示包清单声明。";
+ by("from").dataset.heading=by("n-in").textContent="谁依赖它  ·  "+from.length;
+ by("to").dataset.heading=by("n-out").textContent="它依赖谁  ·  "+to.length;
+ by("from").innerHTML=relList(from,"from");by("to").innerHTML=relList(to,"to");
+ for(const side of ["from","to"]){
+  const panel=by(side);panel.scrollTop=0;
+  if(panel.scrollHeight>panel.clientHeight+1)by(side==="from"?"n-in":"n-out").textContent+="（可滚动）";
+ }
+ const feature=names.includes(focus), r=reg[focus], isPack=mode==="packages";
+ const chip=(s,cls="")=>'<span class="badge '+cls+'">'+s+'</span>';
+ let badges="";
+ if(feature){
+  badges+=r?chip(r.module?"可选 · "+r.module:"默认登记",r.module?"tag":""):chip("内部目录");
+  if(r?.routes)badges+=chip("路由清单");if(r?.tools)badges+=chip("工具清单");
+  if(replace.includes(focus))badges+=chip("兼容换版","tag");
+ }
+ const about=isPack?"包清单 "+packages[focus][0]:feature?data.files[focus]+" 份源码 · features/"+focus+"/":data.ids[focus]?data.ids[focus]+" 份源码 · Host 内部":"Host 引用的工作区包";
+ by("center").innerHTML='<h3>'+titleKey(focus)+'</h3><code>'+path(focus)+'</code><p>'+about+'</p>'+badges+
+ (feature?jump(mode==="features"?"imports":"features",focus,mode==="features"?"查看同一模块的源码导入 →":"查看同一模块的功能依赖 →"):"");
+ by("explanation").innerHTML=mode==="features"?
+ "<b>统计口径</b>　箭头来自 Feature、FeatureHost 等声明或继承的访问范围，以及可到达功能实现的跨目录值导入。排除 routes.ts、mcp.ts、测试、单纯类型导入和不触及功能的辅助文件。没有箭头的目录仍可能使用共享宿主、存储或回调。":
+ mode==="imports"?"<b>统计口径</b>　按功能目录、Host 顶层文件或目录、运行时子目录分组。追踪相对路径和工作区包的直接导入、转发、字面量动态导入。组内、测试、Node 内置与外部依赖不计。导入可双向，不代表运行时递归。协议和定位工具只统计 Host 指向它们的引用。":
+ "<b>统计口径</b>　包清单不体现进程间 HTTP、WebSocket、静态资源和动态分发关系。host 另有开发依赖 testkit，未画入此图。独立 Reviewer 使用 host/reviewer 子入口。";
+ by("all").innerHTML=list.map(k=>jump(mode,k,titleKey(k)+'<code>'+path(k)+'</code>',"btn")).join("");
+ wires();
+}
+function wires(){
+ const svg=by("wires"), area=by("nodes").getBoundingClientRect();
+ if(!area.width||!svg.clientWidth)return;
+ const center=by("center").getBoundingClientRect();
+ svg.setAttribute("viewBox","0 0 "+area.width+" "+area.height);
+ let out="";
+ for(const side of ["from","to"]){
+  const left=side==="from", c=left?"#4472af":"#20816d";
+  out+='<defs><marker id="tip'+side+'" orient="auto" markerWidth="9" markerHeight="9" refX="7" refY="4" markerUnits="userSpaceOnUse"><path d="M1 1L7 4 1 7" fill="none" stroke="'+c+'" stroke-width="1.6"/></marker></defs>';
+  const panel=by(side).getBoundingClientRect();
+  const entries=[...by(side).querySelectorAll(".entry")].filter(el=>{const r=el.getBoundingClientRect();return r.top+r.height/2>=panel.top&&r.bottom-r.height/2<=panel.bottom;});
+  entries.forEach((el,i)=>{
+   const r=el.getBoundingClientRect();
+   const joinY=center.top-area.top+center.height*(.12+.76*(i+.5)/entries.length);
+   const edgeY=r.top-area.top+r.height/2;
+   const x=left?r.right-area.left+1:center.right-area.left+1, X=left?center.left-area.left-3:r.left-area.left-3;
+   const y=left?edgeY:joinY,Y=left?joinY:edgeY;
+   out+='<path d="M'+x+' '+y+' C'+(x+(X-x)*.45)+' '+y+' '+(X-(X-x)*.45)+' '+Y+' '+X+' '+Y+'" stroke="'+c+'" stroke-width="1.25" opacity=".86" marker-end="url(#tip'+side+')" fill="none"/>';
+  });
+ }
+ svg.innerHTML=out;
+}
+function proof(m,a,b){
+ const rows=graphs[m][a][b];
+ by("proofTitle").textContent=titleKey(a)+" → "+titleKey(b);
+ let html='<p><code>'+path(a)+' → '+path(b)+'</code></p>';
+ if(m==="features"){
+  html+='<p>按功能测试解析得到的声明或导入位置。路径相对 packages/host/src/features/。声明可以来自类型别名和继承，表示可访问范围，不等于逐次调用。</p><table><thead><tr><th>来源</th><th>依赖依据</th></tr></thead><tbody>';
+  for(const s of rows){
+   const [source,kind,target]=s.split(" ");
+   const member=target.split('"')[1];
+   html+='<tr><td><code>'+source+'</code></td><td>'+(kind==="import"?"值导入 "+s.split(" ").at(-1):"访问 "+member+(a==="unity"?" · 经 QueueHost 继承":""))+'</td></tr>';
+  }
+  html+='</tbody></table>';
+  if(importsBy[a]?.[b])html+='<p style="margin-top:12px">'+edgeButton("imports",a,b,"查看这两个目录的文件导入","link")+'</p>';
+  else html+='<p style="margin-top:12px">这两个目录间没有同向的直接文件导入。功能访问可通过宿主提供的对象完成。</p>';
+ }else if(m==="imports"){
+  html+='<p>路径相对 packages/host/src/。行号指向导入说明符。值导入也包括混合导入及转发。</p><table><thead><tr><th>种类</th><th>引用方</th><th>目标</th></tr></thead><tbody>';
+  for(const [kind,f,line,t] of rows){
+   if(kind==="T"&&mode==="imports"&&by("values").checked&&!by("graph").hidden)continue;
+   html+='<tr><td>'+({T:"纯类型",V:"值",D:"动态"})[kind]+'</td><td><code>'+fileKeys[f]+':'+line+'</code></td><td><code>'+fileKeys[t]+'</code></td></tr>';
+  }
+  html+='</tbody></table>';
+  if(names.includes(a)&&names.includes(b))html+='<p style="margin-top:12px">'+(edges[a]?.[b]?edgeButton("features",a,b,"查看功能依赖来源","link"):"这一方向没有计入功能依赖图。两种口径统计的对象不同。")+'</p>';
+ }else html+='<p><code>packages/'+a+'/package.json</code> 的 dependencies 声明了 <code>'+packages[b][0]+'</code>。</p>';
+ by("proof").innerHTML=html+'<div class="row">'+jump(m,a,"查看 "+path(a),"btn")+jump(m,b,"查看 "+path(b),"btn")+'</div>';
+ if(!by("dialog").open)by("dialog").showModal();
+ by("dialog").scrollTop=0;
+}
+function drawMatrix(){
+ const header=names.map(k=>'<th scope="col" class="'+(moduleKey(k)?"marked":"")+'">'+jump("features",k,k,"")+'</th>').join("");
+ let rows="";
+ for(const a of names){
+  let cells="";
+  for(const b of names){
+   const e=edges[a]?.[b];
+   cells+='<td class="'+(a===b?"diag":"")+'">'+(e?edgeButton("features",a,b,"",e.some(s=>s.includes(" import "))?"ref":"granted"):"")+'</td>';
+  }
+  rows+='<tr class="'+(moduleKey(a)?"marked":"")+'"><th scope="row">'+jump("features",a,titleKey(a)+' <code>'+a+'</code>',"")+'</th>'+cells+'</tr>';
+ }
+ by("matrix").innerHTML='<thead><tr><th>使用方 ↓　目标 →</th>'+header+'</tr></thead><tbody>'+rows+'</tbody>';
+ function point(event) {
+  const td=event.target.closest("td");if(!td)return;
+  const i=td.parentElement.rowIndex,j=td.cellIndex,a=names[i-1],b=names[j-1],count=edges[a]?.[b]?.length;
+  by("matrix").querySelectorAll(".lit").forEach(n=>n.classList.remove("lit"));
+  for(const r of by("matrix").rows){r.cells[j].classList.add("lit")}
+  td.parentElement.cells[0].classList.add("lit");
+  by("readout").textContent=titleKey(a)+" ("+a+") → "+titleKey(b)+" ("+b+")　"+(count?count+" 处依据，点击展开":a===b?"同一模块":"无直接功能边");
+ }
+ by("matrix").onpointerover=point;by("matrix").onfocusin=point;
+}
+const callbacks=[
+ ["启动会话的首条消息","tasks","请求发送首条消息","sendFirstMessage","由 HostService 注入","sessions","sendMessage()","service.ts:106–108 · features/tasks/service.ts:45–50","任务服务只拿到发送首条消息的函数。反方向 sessions → tasks 是显式功能依赖。"],
+ ["子会话回报的后备路径","sessions","回报需要改投留言","reportFallback","由 HostService 注入","collab","sendMail()","service.ts:110–112 · features/sessions/service.ts:44–45","会话收到函数即可改投留言。功能图里保留 collab → sessions。"],
+ ["查询最近交付","tasks","读取交付状态","latestDelivery","HostService 绑定","orchestration","results(id).at(-1)","service.ts:282 · features/tasks/service.ts:52","任务通过回调查询编排结果，编排仍显式依赖任务。"],
+ ["工单退回","orchestration","用户退回根任务交付","queuePlaneReturn","团队模块登记回调","teamtasks","queueEngineeringReturn()","host-modules.ts:70 · features/orchestration/service.ts:979","仅平台接手时走工单退回。旧工单在平台缺席时受保护。普通任务仍走通用通知。"],
+ ["资源队列登记","UnityEditorSlots","继承 ResourceQueue","ResourceEndpoint","统一队列约定","HostService","registerResourceQueue()","features/unity/editmode/unity-editor-slot.ts:76 · features/verification/resource-queue.ts:42–54 · host-modules.ts:54 · service.ts:293–309","Unity 工厂在 register 中提交队列。Host 校验队列标识、唤醒前缀和存储键，接入任务队列与关闭流程。"],
+ ["自动转待审","tasks","检查资源队列","holdsTask(id)","查询有效排队请求","ResourceQueue","尚未取得资源才计入","features/tasks/service.ts:245 · features/verification/resource-queue.ts:213–215","命中等待请求时暂缓转待审。取得编辑器后该请求退出等待判断，任务仍要满足其他条件。"],
+ ["交付回执检查","orchestration","核对交付证据","checkResourceRun","Host 按提供方找到队列","ResourceEndpoint","checkReceipt()","service.ts:370–380 · features/verification/resource-queue.ts:131","编排按提供方检查回执，历史回执保留原归属。PlayMode 的范围判断由 ModuleAccess.delivery 接入。"],
+ ["角色与派工组","core/role","生成角色签名","RoleStampHost","只请求派工签名","config","routingGroupSignature()","core/role.ts:168 · service.ts:103","核心只声明需要的操作，宿主负责把请求接入配置模块。"],
+ ["运行时与业务策略","runtime","发起会话或执行命令","RuntimePolicy","由宿主绑定","bots / worktrees","机器人权限和工作树保护","runtime/policy.ts · host-runtimes.ts · host-router.ts","六个运行时的探测和构造在 host-runtime-catalog.ts。运行时不需要自行导入机器人或任务代码。"],
+ ["资源排队和唤醒","unity","请求排队或交还","QueueHost","冻结的操作接口","verification","会话通知与交付查询","host-modules.ts · features/verification/resource-queue.ts:14–35","队列可读写共享存储。查询暂停状态、提醒和唤醒由适配函数转交当前收件箱，队列不持有会话和编排服务。"],
+ ["工单接入验收","teamtasks","提交候选和查询证据","OrderVerification","forOrders() 提供","unity","共享验收队列","host-modules.ts:65 · features/unity/order-contract.ts · features/unity/task-review.ts:88","只有两者都装配才会连接。平台可登记一次工单回调，不能通过该接口接管整个队列的启停与回收。"],
+ ["工作树与工单目录","store/lead-turn","比较目录路径","worktreePathKey","通用路径归一化","core","worktree-path.ts","store/lead-turn.ts · core/worktree-path.ts","存储和工作树使用相同的路径规则，存储无需加载工作树服务。"]
+];
+const group=f=>f==="features/index"?"@features":f.startsWith("features/")?f.split("/")[1]:f.startsWith("runtime/")&&f.split("/").length>2?"@runtime/"+f.split("/")[1]:"@"+f.split("/")[0];
+function drawBoundary(){
+ by("replaceable").textContent=replace.join("、")+"。";
+ by("paths").innerHTML=callbacks.map(([name,a,x,b,y,c,z,src,note])=>'<article class="slice"><h3>'+name+'</h3><div class="pathrow"><div><code>'+a+'</code>'+x+'</div><span>→</span><div><code>'+b+'</code>'+y+'</div><span>→</span><div><code>'+c+'</code>'+z+'</div></div><p>'+note+'</p><span class="cite">'+src+'</span></article>').join("");
+ by("cross-count").textContent=data.cross.length;
+ const extra=(a,b)=>(importsBy[a]?.[b]||[]).map(([kind,f,n,t])=>[fileKeys[f].slice(0,-3),fileKeys[t].slice(0,-3),n,kind]);
+ const groups=[
+  ["内置装配 → 可选服务、路由与工具",data.cross.filter(([f])=>f==="host-modules")],
+  ["工单 → 验收契约与工程规则",data.cross.filter(([f])=>f.startsWith("features/teamtasks/"))],
+  ["会话和工作树 → 工程识别",data.cross.filter(([f])=>/^features\/(sessions|worktrees)\//.test(f))],
+  ["工单存储 → 平台存储",data.cross.filter(([f])=>f==="store/work-order")],
+  ["另查 · 运行时装配 → 功能实现",["@host-runtimes","@host-router","@host-runtime-catalog"].flatMap(a=>names.flatMap(b=>extra(a,b)))]
+ ];
+ const seen=new Set(groups.slice(0,-1).flatMap(([,rows])=>rows));
+ const others=data.cross.filter(row=>!seen.has(row));
+ if(others.length)groups.splice(-1,0,["其他跨层依赖",others]);
+ by("cross").innerHTML=groups.map(([name,rows],i)=>'<details '+(i===0||i>4?'open':'')+'><summary>'+name+'  ·  '+rows.length+' 处</summary><div class="over"><table><thead><tr><th>引用方</th><th>引用目标</th><th>类别</th><th>分组</th></tr></thead><tbody>'+rows.map(([a,b,n,kind])=>{
+  const x=group(a),y=group(b);
+  const ty=kind||importsBy[x]?.[y]?.find(r=>fileKeys[r[1]]===a+'.ts'&&r[2]===n)?.[0];
+  return '<tr><td><code>'+a+'.ts:'+n+'</code></td><td><code>'+b+'.ts</code></td><td>'+(ty==="T"?"纯类型":"值")+'</td><td>'+(x===y?"组内":edgeButton("imports",x,y,"追查","link"))+'</td></tr>';
+ }).join("")+'</tbody></table></div></details>').join("");
+}
+by("close").onclick=()=>by("dialog").close();
+document.addEventListener("click",e=>{
+ const el=e.target.closest("[data-jump],[data-mode],[data-edge],[data-node]");
+ if(!el)return;
+ if(el.dataset.edge){proof(...el.dataset.edge.split("|"));return}
+ if(by("dialog").open)by("dialog").close();
+ if(el.dataset.jump)go(...el.dataset.jump.split("|"));
+ if(el.dataset.node)go(keyFor(el.dataset.node),el.dataset.node);
+ if(el.dataset.mode){
+  const next=el.dataset.mode;
+  go(next,types[next].includes(focus)?focus:modeDefault[next]);
+ }
+});
+by("select").onchange=e=>go(mode,e.target.value);
+by("values").onchange=drawGraph;
+function saveSvg(id,name){
+ const svg=by(id).cloneNode(true);
+ for(const e of svg.querySelectorAll(".edge,[data-id]"))e.removeAttribute("style");
+ const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:"image/svg+xml;charset=utf-8"}));
+ const a=document.createElement("a");a.href=url;a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+by("download").onclick=()=>saveSvg("topology","amo-host-architecture.svg");
+by("fullview").onclick=()=>location.hash="dag";
+for(const id of ["from","to"])by(id).addEventListener("scroll",wires);
+const coords={"teamtasks":[3,0],"gorilla":[3,1],"topicdocs":[4,1],"guide":[2,1],"taskfiles":[1,1],"botleads":[3,2],"devices":[4,2],"worktrees":[1,2],"bots":[3,3],"relays":[1,3],"cli":[4,3],"unity":[6,3],"datamgmt":[0,4],"taskplans":[1,4],"duty":[2,4],"gitreview":[4,4],"verification":[6,4],"projects":[0,5],"topics":[1,5],"orchestration":[3,5],"collab":[3,6],"review":[4,6],"canvasreview":[5,6],"sessions":[3,7],"planning":[0,7],"tasks":[1,8],"sharedcontext":[4,8],"topicmemory":[3,8],"canvas":[0,9],"config":[1,9],"mcp":[2,9],"channels":[0,10],"scratchpad":[1,10],"claudeaccounts":[2,10],"attachments":[1,11],"marks":[6,0],"openin":[6,1],"chatfiles":[4,9],"dsh":[5,9],"files":[6,9],"maintenance":[4,10],"prompttemplates":[5,10],"stats":[6,10],"viewpacks":[4,11]};
+function drawDag(){
+ const all=by("all-edges").getAttribute("aria-pressed")==="true";
+ const step=83, X=k=>94+168*coords[k][0],Y=k=>133+step*coords[k][1],ids=Object.keys(coords);
+ const reach={};
+ const dest=k=>Object.keys(edges[k]||{});
+ const reachable=k=>reach[k]??=new Set(dest(k).flatMap(t=>[t,...reachable(t)]));
+ const ink="#1b3454",blue="#2d5fb2",teal="#006f5b",muted="#54697f";
+ const baseColor="#627d9b",light="#9babc3";
+ let content='<svg id="full-dag" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1196 1154" width="1196" height="1154" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, sans-serif" role="img" aria-label="功能模块依赖全景"><title>AMO Studio 的功能依赖方向</title><defs>';
+ for(const [id,c] of [["main",baseColor],["more",light],["opt",teal]])content+='<marker id="dag-'+id+'" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7.5 4.5 1 8" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" fill="none" stroke="'+c+'"/></marker>';
+ const t=(x,y,text,size=14,c=ink,w=500,align="start",mono=false)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+align+'" fill="'+c+'" font-size="'+size+'" font-weight="'+w+'" '+(mono?'font-family="Consolas, monospace"':'')+'>'+text+'</text>';
+ const rect=(x,y,w,h,c,b="none",r=10)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'" rx="'+r+'" stroke="'+b+'"/>';
+ content+='</defs>'+rect(0,0,1196,1154,"#fff")+t(21,37,"AMO Studio  /  功能依赖全景",24,ink,700)+t(1176,34,graphCount,15,ink,600,"end");
+ content+=t(1176,66,"绿色为可选模块　·　蓝色为任务与会话主链",14,teal,600,"end");
+ content+='<path d="M20 87H1176" stroke="#dce5ee"/>';
+ content+=rect(681,838,500,247,"#f3f6fa","#dae3ec",12)+t(850,1019,ids.filter(k=>!dest(k).length&&!ids.some(a=>dest(a).includes(k))).length+" 个无直接连线的目录",15,muted,650);
+ content+=t(850,1045,"仍可使用宿主、数据和 API，",14,muted)+t(850,1067,"不能据此判定可以独立卸载。",14,muted);
+ let trunk="",rest="",n=0;
+ for(const a of ids){
+  const outs=dest(a).sort((a,b)=>X(a)-X(b));
+  for(const b of outs){
+   const bypass=outs.some(other=>other!==b&&reachable(other).has(b));
+   if(bypass&&!all)continue;
+   const siblings=outs.filter(i=>!outs.some(c=>i!==c&&reachable(c).has(i)));
+   const incoming=ids.filter(i=>dest(i).includes(b)&&!dest(i).some(c=>b!==c&&reachable(c).has(b))).sort((a,b)=>X(a)-X(b));
+   const shift=(ns,k)=>bypass?0:(ns.indexOf(k)-(ns.length-1)/2)*27;
+   const x=X(a)+shift(siblings,b),y=Y(a)+26,xx=X(b)+shift(incoming,a),yy=Y(b)-29;
+   const color=moduleKey(a)?teal:baseColor;
+   const mid=y+(yy-y)/2;
+   const d=a==="duty"&&b==="sessions"?"M"+x+" "+y+" V"+(yy-15)+" Q"+x+" "+(yy-10)+" "+(x+10)+" "+(yy-10)+" H"+(xx-7)+" Q"+xx+" "+(yy-10)+" "+xx+" "+yy:
+    xx===x?'M'+x+' '+y+' V'+yy:'M'+x+' '+y+' C'+x+' '+(mid+6)+' '+xx+' '+(mid-6)+' '+xx+' '+yy;
+   const attribute='class="edge" data-start="'+a+'" data-end="'+b+'"';
+   if(bypass){
+    const dir=xx>x?1:-1,offset=(ids.indexOf(a)%8-3.5)*1.65,rail=x+dir*84+offset,other=xx-dir*84+offset;
+    const e='M'+(x+dir*36)+' '+y+' Q'+rail+' '+(y+8)+' '+rail+' '+(y+14)+' V'+(yy-14)+' H'+(x===xx?rail:other)+' Q'+(x===xx?rail:other)+' '+(yy-8)+' '+(xx+(x===xx?dir:-dir)*36)+' '+yy;
+    rest+='<path '+attribute+' d="'+e+'" stroke="'+light+'" fill="none" stroke-width="1.05" stroke-dasharray="4 4" marker-end="url(#dag-more)"/>';
+   } else {
+    n++;
+    trunk+='<path '+attribute+' d="'+d+'" stroke="'+color+'" fill="none" stroke-width="1.7" marker-end="url(#dag-'+(moduleKey(a)?"opt":"main")+')"/>';
+   }
+  }
+ }
+ const other=edgeCount-n;
+ content+=t(21,66,all?"实线显示 "+n+" 条主干，虚线补齐另外 "+other+" 条直接边。箭头从使用方指向被依赖方。":"箭头从使用方指向被依赖方。保留 "+n+" 条主干，另 "+other+" 条直连已可沿其他路径到达。",15,muted);
+ by("all-edges").textContent=all?"只看 "+n+" 条主干":"展开全部 "+edgeCount+" 条边";
+ content+=rest+trunk;
+ for(const k of ids){
+   const x=X(k),y=Y(k),opt=moduleKey(k),main=["orchestration","sessions","tasks","taskplans","bots","botleads","collab"].includes(k);
+   const bg=opt?"#e2f6ee":main?"#eaf2ff":"#fff", bd=opt?"#54ac93":main?"#88ade9":"#bbcce0";
+   content+='<a data-id="'+k+'" href="#graph/features/'+k+'" aria-label="'+titleKey(k)+'"><title>'+titleKey(k)+' · 直接依赖 '+dest(k).length+' 项，'+ids.filter(a=>dest(a).includes(k)).length+' 个目录依赖它</title>'+
+    rect(x-72,y-26,144,52,bg,bd,9)+t(x,y-4,titleKey(k),15,opt?teal:main?blue:ink,650,"middle")+t(x,y+15,k,13,opt?teal:muted,500,"middle",true)+'</a>';
+ }
+ content+='<path d="M20 1097H1176" stroke="#dce5ee"/>'+t(21,1128,"统计范围为功能服务声明和关联的值导入。宿主回调、路由、纯类型与普通辅助函数另查。",14,muted)+t(1176,1128,"1fcc75e9 + 工作区  ·  2026-12-24",13,muted,500,"end")+"</svg>";
+ by("dagCanvas").innerHTML=content;
+ const diagram=by("full-dag");
+ function highlight(id){
+  const linked=new Set([id]);
+  for(const line of diagram.querySelectorAll(".edge")){
+   const {start,end}=line.dataset,yes=start===id||end===id;
+   if(yes){linked.add(start);linked.add(end)}
+   line.style.opacity=!id||yes?"1":".075";
+   if(yes){line.style.stroke=start===id?teal:blue;line.style.strokeWidth="2.1"}
+   else{line.style.stroke="";line.style.strokeWidth=""}
+  }
+  for(const el of diagram.querySelectorAll("[data-id]")) el.style.opacity=!id||linked.has(el.dataset.id)?"1":".35";
+ }
+ for(const el of diagram.querySelectorAll("[data-id]")){
+  el.addEventListener("pointerenter",()=>highlight(el.dataset.id));
+  el.addEventListener("pointerleave",()=>highlight(null));
+  el.addEventListener("focus",()=>highlight(el.dataset.id));
+  el.addEventListener("blur",()=>highlight(null));
+ }
+}
+by("all-edges").onclick=()=>{
+ const btn=by("all-edges"),show=btn.getAttribute("aria-pressed")!=="true";
+ btn.setAttribute("aria-pressed",show);drawDag();
+};
+by("save-dag").onclick=()=>saveSvg("full-dag","amo-feature-dependencies.svg");
+window.addEventListener("hashchange",route);
+new ResizeObserver(wires).observe(by("nodes"));
+window.addEventListener("scroll",()=>{if(!by("graph").hidden)wires()},{passive:true});
+route();
+</script>
+</body></html>

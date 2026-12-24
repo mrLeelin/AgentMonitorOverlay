@@ -1,5 +1,7 @@
+import { attachModuleTools, moduleFeatures } from "../host-modules.js";
+import { noRoutes, type HostFeature } from "../feature-registration.js";
+export type { HostFeature } from "../feature-registration.js";
 import type { HostService } from "../service.js";
-import type { Route } from "../http/route.js";
 import type { AmoTool, ToolContext } from "../mcp/tool-kit.js";
 import { projectsRoutes } from "./projects/routes.js";
 import { projectsTools } from "./projects/mcp.js";
@@ -57,31 +59,14 @@ import { dshTools } from "./dsh/mcp.js";
 import { maintenanceRoutes } from "./maintenance/routes.js";
 import { deviceRoutes } from "./devices/routes.js";
 import { statsRoutes } from "./stats/routes.js";
-import { teamTasksRoutes } from "./teamtasks/routes.js";
-import { gorillaRoutes } from "./gorilla/routes.js";
-import { gorillaTools } from "./gorilla/mcp.js";
-import { unityTools } from "./unity/mcp.js";
-import { teamTasksTools } from "./teamtasks/mcp.js";
 import { dutyRoutes } from "./duty/routes.js";
 import { dutyTools } from "./duty/mcp.js";
 import { botsRoutes } from "./bots/routes.js";
-import { planeBotChatTools } from "./teamtasks/plane-bot-chat.js";
 import { botsTools } from "./bots/mcp.js";
 import { botLeadsRoutes } from "./botleads/routes.js";
 
-/**
- * Every Host feature (features/<name>/): its service class lives on HostService, its routes and MCP tools are listed
- * here. Adding a feature is a new folder plus a line here; removing one is the reverse (its tables stay: migrations
- * are never undone).
- */
-export interface HostFeature {
-  name: string;
-  routes(service: HostService): Route[];
-  /** Its tools for agents (mcp/tools.ts gathers them). */
-  tools?(ctx: ToolContext): AmoTool[];
-}
-
-export const FEATURES: readonly HostFeature[] = [
+/** HTTP and MCP share the same ordered registrations, including built-in contributions. */
+export const FEATURES = attachModuleTools([
   { name: "projects", routes: projectsRoutes, tools: projectsTools },
   { name: "config", routes: configRoutes },
   { name: "claudeaccounts", routes: claudeAccountsRoutes },
@@ -106,7 +91,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "marks", routes: marksRoutes, tools: marksTools },
   { name: "topicmemory", routes: topicMemoryRoutes, tools: topicMemoryTools },
   { name: "topicdocs", routes: topicDocsRoutes, tools: topicDocsTools },
-  { name: "guide", routes: () => [], tools: guideTools },
+  { name: "guide", routes: noRoutes, tools: guideTools },
   { name: "taskplans", routes: taskPlansRoutes, tools: taskPlansTools },
   { name: "orchestration", routes: orchestrationRoutes, tools: orchestrationTools },
   { name: "sharedcontext", routes: sharedContextRoutes, tools: sharedContextTools },
@@ -118,20 +103,19 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "maintenance", routes: maintenanceRoutes },
   { name: "devices", routes: deviceRoutes },
   { name: "stats", routes: statsRoutes },
-  { name: "unity", routes: () => [], tools: unityTools },
-  { name: "teamtasks", routes: teamTasksRoutes, tools: teamTasksTools },
-  { name: "gorilla", routes: gorillaRoutes, tools: gorillaTools },
+  ...moduleFeatures(),
   { name: "duty", routes: dutyRoutes, tools: dutyTools },
-  { name: "bots", routes: botsRoutes, tools: ctx => ctx.service.hasTeamPlatform ? [...botsTools(ctx), ...planeBotChatTools(ctx.service, ctx.caller)] : botsTools(ctx) },
+  { name: "bots", routes: botsRoutes, tools: botsTools },
   { name: "botleads", routes: botLeadsRoutes },
-];
+]);
 
-export function featureInstalled(host: HostService, name: string): boolean {
-  if (name === "unity") return !!host.unity;
-  return host.hasTeamPlatform || name !== "gorilla" && name !== "teamtasks";
+export function featureTools(feature: HostFeature, ctx: ToolContext): AmoTool[] {
+  const base = feature.tools?.(ctx) ?? [];
+  if (!feature.extraTools) return base;
+  return base.concat(feature.extraTools.flatMap(extra => ctx.service.modules[extra.requires] ? extra.tools(ctx) : []));
 }
 
 /** Both HTTP generations and MCP use the same set. Disabling a page is a separate preference. */
-export function installedFeatures(host: HostService): readonly HostFeature[] {
-  return FEATURES.filter(({ name }) => featureInstalled(host, name));
+export function installedFeatures(host: Pick<HostService, "modules">): readonly HostFeature[] {
+  return FEATURES.filter(f => !f.requires || host.modules[f.requires]);
 }

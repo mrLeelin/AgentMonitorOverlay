@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import type { ModelProfile, TaskResult } from "@amo-studio/protocol";
 import { afterEach, expect, it } from "vitest";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";

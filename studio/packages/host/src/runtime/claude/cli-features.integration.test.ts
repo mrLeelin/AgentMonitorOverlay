@@ -7,7 +7,8 @@ import { MOCK_CLAUDE_MODEL, MOCK_SUGGESTION, TINY_PNG_BASE64, removeTempDir, sta
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { writeChatSettings } from "../chat-settings.js";
-import { ClaudeRuntime, claudeCommands, localCommandText, retryReason } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
+import { claudeCommands, localCommandText, retryReason } from "./claude-runtime.js";
 
 // Stage 12, S12-E: Claude Code's CLI features as they reach Studio — / commands, local command output, compaction,
 // background commands, image results, retries, prompt suggestions — with the real CLI against the mock Anthropic API.

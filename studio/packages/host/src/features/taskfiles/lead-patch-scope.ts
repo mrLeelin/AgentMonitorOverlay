@@ -5,7 +5,7 @@ import { readLeadPolicy } from "../../store/lead-policy.js";
 import { leadTurnBusy, leadTurnReserved, reserveLeadTurn } from "../../store/lead-turn.js";
 import { activeManagementTerm, isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
-import type { ToolContext } from "../../mcp/tool-kit.js";
+import type { FeatureHost } from "../../core/feature.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { writableExecutionTaskIds } from "../../store/task-execution-permission.js";
@@ -13,13 +13,13 @@ import { BotLeadStore, grantedLeadSessions, manualLeadPermission } from "../../s
 import { worktreePathKey } from "../worktrees/registry.js";
 import { patchHash } from "./lead-patch-file.js";
 
-type Service = ToolContext["service"];
+export type LeadPatchHost = FeatureHost<"tasks" | "taskPlans" | "bots" | "botLeads" | "orchestration" | "worktrees">;
 const conflict = (message: string) => new HostError("conflict", message);
 const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
 
 // A lead has no ownedPaths. Until it participates in the dispatcher's path reservations,
 // even a non-overlapping writable card in this checkout rules out the shortcut.
-function requireQuietTree(service: Service, tasks: Task[], lead: Session, cwd: string) {
+function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, cwd: string) {
   const { store } = service;
   if (leadTurnBusy(store, cwd)) throw conflict("同一工作树的主控尚未结束写入或后台命令。");
   const home = worktreePathKey(cwd);
@@ -63,14 +63,14 @@ function requireQuietTree(service: Service, tasks: Task[], lead: Session, cwd: s
 }
 
 /** Called at both the human grant and the final work-turn check. Never obstruct revocation or read-only inquiries. */
-export function checkManualLeadWrite(service: Service, sessionId: string, grant = false) {
+export function checkManualLeadWrite(service: LeadPatchHost, sessionId: string, grant = false) {
   const session = service.store.getSession(sessionId);
   if (!session?.taskId || !service.store.getTask(session.taskId)?.lead || (!grant && !manualLeadPermission(service.store, session))) return;
   if (!leadMayWrite(service, session)) throw new HostError("read_only", "自动接单、下级主控和工作范围外的机器人只能只读。");
   checkLeadScope(service, session, true);
 }
 
-function leadMayWrite(service: Service, session: Session) {
+function leadMayWrite(service: LeadPatchHost, session: Session) {
   const task = session.taskId && service.store.getTask(session.taskId);
   if (!task || !task.lead || task.managerTaskId || workOrder(service.store, task.id)) return false;
   if (!session.botLeadTerm) return isLocalLeadSession(service.store, session, { allowPaused: true });
@@ -83,7 +83,7 @@ function leadMayWrite(service: Service, session: Session) {
   } catch { return false; }
 }
 
-export function leadFileStatus(service: Service, sessionId: string) {
+export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
   const { store } = service;
   const s = store.getSession(sessionId);
   if (!s || s.runtime !== "codex" || !s.taskId) return { automatic: false, reserved: false };
@@ -93,11 +93,11 @@ export function leadFileStatus(service: Service, sessionId: string) {
   return { automatic, reserved: leadTurnReserved(store, s) };
 }
 
-export function leadPatchScope(service: Service, sessionId: string) {
+export function leadPatchScope(service: LeadPatchHost, sessionId: string) {
   return checkLeadScope(service, service.store.getSession(sessionId), false);
 }
 
-function checkLeadScope(service: Service, session: Session | undefined, manual: boolean) {
+function checkLeadScope(service: LeadPatchHost, session: Session | undefined, manual: boolean) {
   const { store } = service;
   const task = session?.taskId ? store.getTask(session.taskId) : undefined;
   const directory = orderDirectory(store, session?.taskId ?? null);
@@ -134,7 +134,7 @@ function checkLeadScope(service: Service, session: Session | undefined, manual: 
 }
 
 /** Synchronous last check at the native turn boundary. Any uncertainty leaves the thread read-only. */
-export function reserveAutomaticLeadWrite(service: Service, session: Session, itemId?: string): boolean {
+export function reserveAutomaticLeadWrite(service: LeadPatchHost, session: Session, itemId?: string): boolean {
   if (session.runtime !== "codex" || session.options.permission !== "read-only" || !session.taskId || session.goal?.status === "active") return false;
   const { store } = service;
   const task = store.getTask(session.taskId);

@@ -309,9 +309,16 @@ export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[nu
 export type ExecutionPlanMode = "off" | "smart" | "required";
 
 /** Selected once by the Host. Older Hosts always included both modules. */
-export interface StudioModules {
-  readonly teamPlatform: boolean;
-  readonly unity: boolean;
+const MODULE_DEFAULTS = Object.freeze({ teamPlatform: true, unity: true });
+export type StudioModules = Readonly<Record<keyof typeof MODULE_DEFAULTS, boolean>>;
+
+/** Old Hosts predate module selection. Only an explicit false omits a built-in. */
+export function studioModules(options?: Partial<StudioModules>): StudioModules {
+  const modules: Record<keyof StudioModules, boolean> = { ...MODULE_DEFAULTS };
+  for (const id of Object.keys(MODULE_DEFAULTS) as Array<keyof StudioModules>) {
+    if (options?.[id] === false) modules[id] = false;
+  }
+  return Object.freeze(modules);
 }
 
 export interface StudioSettings {

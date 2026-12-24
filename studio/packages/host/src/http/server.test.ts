@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { composeAnnotationRefs, type Annotation, type ProjectFiles, type CanvasDoc, type HostEvent, type ModelProfile, type Session, type SessionItem, type StateSnapshot, type StudioSettings, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../host-runtimes.js";
 import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
@@ -945,6 +945,27 @@ describe("Host API", () => {
     expect(result.sent.map((a) => a.id)).toEqual([fresh.id]);
     expect(result.sent[0]!.sentAt).not.toBeNull();
   });
+  it("preserves legacy annotation numbers and leaves failed or unrelated references unsent", async () => {
+    const { session } = await createTask("legacy refs");
+    await until(async () => (await lastAgentText(session.id)) === "FAKE: legacy refs", "reply to annotate");
+    const item = (await items(session.id)).find((i) => i.type === "agent")!;
+    const path = `/api/sessions/${session.id}`;
+    const base = { sessionId: session.id, itemId: item.id, start: 6, end: 12, quote: "legacy", suffix: "", prefix: "", sentAt: null, createdAt: "2026-01-01T00:00:00.000Z" };
+    store.putAnnotation({ ...base, id: "an-b", note: "乙" });
+    store.putAnnotation({ ...base, id: "an-a", note: "甲", n: 4 });
+    const fresh = await ok<Annotation>("POST", path + "/annotations", { itemId: item.id, quote: "refs", start: 13, end: 17, note: "丙" });
+    expect(fresh.n).toBe(6);
+    expect((await api("POST", path + "/messages", { annotations: ["an-b", "an-missing"] })).status).toBe(400);
+    expect((await api("POST", path + "/messages", { annotations: ["an-b"], attachments: ["missing-image"] })).status).toBe(400);
+    expect(store.getAnnotation("an-b")).toEqual({ ...base, id: "an-b", note: "乙" });
+    await ok("POST", path + "/messages", { text: "改", annotations: ["an-b", "an-b"] });
+    expect(store.getAnnotation("an-b")).toMatchObject({ n: 5, sentAt: expect.any(String) });
+    expect(store.getAnnotation("an-a")!.sentAt).toBeNull();
+    expect(store.getAnnotation(fresh.id)!.sentAt).toBeNull();
+    const expected = composeAnnotationRefs("改", [{ n: 5, quote: "legacy", note: "乙" }]);
+    await until(async () => (await lastAgentText(session.id)) === "FAKE: " + expected, "one reference");
+  });
+
   it("keeps attachments: raw image upload, the file back (header or ?token=), images only", async () => {
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c80000000049454e44ae426082", "hex");
     const up = await fetch(`${http.url}/api/attachments?name=${encodeURIComponent("截图.png")}&type=image/png`, {

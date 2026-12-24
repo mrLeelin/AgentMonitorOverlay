@@ -6,7 +6,7 @@ import type { ModelProfile } from "@amo-studio/protocol";
 import { mockCodexProvider, removeTempDir, startMockModel } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexServerManager } from "./server-manager.js";
 
 // Inspect the HTTP body, not just turn/start: Codex can normalize both settings after accepting the RPC.

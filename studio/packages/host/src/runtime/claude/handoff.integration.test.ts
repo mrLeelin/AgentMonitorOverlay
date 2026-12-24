@@ -11,8 +11,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { RecordingTerminalLauncher } from "../../terminal/launcher.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { RuntimeRouter } from "../runtime.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { handoffKey } from "./transcripts.js";
 
 // Handing a Claude session to a terminal and taking it back, through HostService. The terminal itself is simulated:

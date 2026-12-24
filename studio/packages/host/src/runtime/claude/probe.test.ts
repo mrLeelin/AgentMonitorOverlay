@@ -67,7 +67,7 @@ describe("Claude model list", () => {
 
   it("pulls and persists remote models for baseUrl Claude/GLM channels while keeping configured default model", async () => {
     const { Store } = await import("../../store/store.js");
-    const { ClaudeRuntime } = await import("./claude-runtime.js");
+    const { ClaudeRuntime } = await import("../../host-runtimes.js");
     const { StaticCredentialReader } = await import("../credentials.js");
     const store = new Store(join(root, "studio.db"));
     try {

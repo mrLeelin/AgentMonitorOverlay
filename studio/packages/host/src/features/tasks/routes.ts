@@ -2,7 +2,7 @@ import type { HostService } from "../../service.js";
 import type { NewTaskInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { route, type Route, obj, str } from "../../http/route.js";
-import { decideLeadPatch } from "./lead-patch.js";
+import { decideLeadPatch } from "../taskfiles/lead-patch.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function tasksRoutes(service: HostService): Route[] {

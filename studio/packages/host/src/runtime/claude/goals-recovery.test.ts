@@ -7,8 +7,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { sessionMoving } from "../../core/shared.js";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { RuntimeRouter } from "../runtime.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime, RuntimeRouter } from "../../host-runtimes.js";
 
 const profiles: ModelProfile[] = [{ id: "claude-recovery", label: "Claude recovery", runtime: "claude", provider: null, model: null }];
 let root: string, store: Store, runtime: ClaudeRuntime | undefined, workspaceId: string, taskId: string;

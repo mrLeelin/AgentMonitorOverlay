@@ -1,26 +1,7 @@
-import { recordedFileEdits, splitHandoffContext, splitRoleUpdate, type Id, type SessionItem, type SessionRuntime } from "@amo-studio/protocol";
+import { recordedFileEdits, splitHandoffContext, splitRoleUpdate, type SessionItem } from "@amo-studio/protocol";
 
-export interface HandoffDigestMeta {
-  sessionId: Id;
-  fromRuntime: SessionRuntime;
-  fromLabel: string;
-  fromModel?: string;
-  toRuntime: SessionRuntime;
-  toLabel: string;
-  toModel?: string;
-  cwd: string;
-  isolatedCwd?: boolean;
-  budgetChars?: number;
-}
-
-export interface HandoffDigest {
-  text: string;
-  digestChars: number;
-  initialRequest: boolean;
-  recentTurns: number;
-  editedFiles: number;
-  omittedTurns: number;
-}
+import type { HandoffDigest, HandoffDigestMeta } from "../../runtime/policy.js";
+export type { HandoffDigest, HandoffDigestMeta } from "../../runtime/policy.js";
 
 const DEFAULT_BUDGET_CHARS = 16_000;
 const INITIAL_REQUEST_MAX_CHARS = 2_000;

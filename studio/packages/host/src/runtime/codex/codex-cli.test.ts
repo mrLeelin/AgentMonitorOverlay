@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
-import { CodexRuntime, codexRetry, describeTool, reviewTarget } from "./codex-runtime.js";
+import { CodexRuntime, RuntimeRouter } from "../../host-runtimes.js";
+import { codexRetry, describeTool, reviewTarget } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
-import { RuntimeRouter } from "../runtime.js";
 import { HostService } from "../../service.js";
 
 // Stage 12, S12-E: Codex CLI features against the fake app-server, which replays what the real Codex 0.162 sent with

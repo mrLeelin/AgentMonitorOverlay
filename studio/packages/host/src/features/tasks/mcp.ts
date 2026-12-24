@@ -5,8 +5,8 @@ import { LEAD_REQUEST_INSTRUCTIONS, leadEvidence } from "../../core/lead-request
 import { taskOwnership } from "../../store/task-ownership.js";
 import { answer, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { noteOwnDescription } from "../guide/role.js";
-import { taskGitTools } from "./task-git.js";
-import { leadPatchTools } from "./lead-patch.js";
+import { taskGitTools } from "../taskfiles/task-git.js";
+import { leadPatchTools } from "../taskfiles/lead-patch.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: ToolContext): AmoTool[] {

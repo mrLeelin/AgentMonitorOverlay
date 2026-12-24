@@ -9,7 +9,7 @@ import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { bindLeadFixture } from "../features/botleads/lead.test-support.js";
 import { startHostServer, type HostServer } from "../http/server.js";
-import { CodexRuntime } from "../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../host-runtimes.js";
 import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";

@@ -9,9 +9,8 @@ import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockSe
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { RuntimeRouter } from "../runtime.js";
+import { ClaudeRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { ClaudeAccounts } from "./accounts.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
 import { claudeEnv } from "./claude-env.js";
 import { adoptedKey } from "./outside.js";
 import { configuredClaudeDir, withConfigDir } from "./config-dir.js";

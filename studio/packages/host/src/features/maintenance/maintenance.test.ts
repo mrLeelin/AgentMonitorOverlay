@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaintenanceCliStatus, MaintenanceInfo, MaintenanceTerminalResult, ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { installedClaudeExe } from "../../runtime/claude/transcripts.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RecordingTerminalLauncher } from "../../terminal/launcher.js";

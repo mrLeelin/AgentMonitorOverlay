@@ -6,7 +6,7 @@ import { removeTempDir, startFakeAppServer, type TurnContext } from "@amo-studio
 import { expect, it, vi } from "vitest";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import type { ParamsOf } from "./rpc-client.js";
 

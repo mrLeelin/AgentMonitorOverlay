@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { readExecutionPlan, type SessionRuntime } from "@amo-studio/protocol";
 import { Store } from "../store/store.js";
 import { EXECUTION_PLAN_MODE_KEY } from "../core/plan-guidance.js";
-import { RuntimeBase } from "./runtime.js";
+import { RuntimeBase } from "../host-runtimes.js";
 import { AntigravityTranscript } from "./antigravity/transcript.js";
 import { DshTranscript } from "./dsh/transcript.js";
 import { ClaudeTaskPlan } from "./claude/task-plan.js";

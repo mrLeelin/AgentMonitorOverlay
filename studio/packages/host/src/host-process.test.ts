@@ -18,17 +18,19 @@ import { BotLeadStore } from "./store/bot-leads.js";
 import { StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
 import * as signatures from "./restart-signature.js";
-import { initialBusiness, prepareBusiness } from "./http/business.js";
-import { CodexRuntime } from "./runtime/codex/codex-runtime.js";
+import { Feature, WorkspaceFeature } from "./core/feature.js";
+import { initialBusiness, prepareBusiness, replacementService } from "./http/business.js";
+import { ClaudeRuntime, CodexRuntime, DshRuntime, RuntimeBase } from "./host-runtimes.js";
+import { attachModuleTools } from "./host-modules.js";
 import { reviewCheckouts, REVIEW_RUNS_KEY } from "./store/review-checkouts.js";
 import { businessServices } from "./restart-signature.js";
 import { amoToolsFor } from "./mcp/tools.js";
 import { GorillaFeature } from "./features/gorilla/service.js";
 import { verificationGuides } from "./core/verification-guides.js";
 import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
-import { installedFeatures } from "./features/index.js";
+import { FEATURES, installedFeatures } from "./features/index.js";
+import { PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL } from "./mcp/names.js";
 import { TeamBoardPoller } from "./features/teamtasks/team-board-poller.js";
-import { ClaudeRuntime } from "./runtime/claude/claude-runtime.js";
 
 // Each test boots a fresh server, and the OS may hand out a port that a closed server just used. A pooled keep-alive
 // socket to that old server would then fail ("fetch failed"), so test requests never reuse connections.
@@ -73,6 +75,16 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
 }
 
 describe("Host process", () => {
+  it("binds optional tools to registered owners in the original order and rejects ambiguous declarations", () => {
+    const optional = FEATURES.filter(f => f.requires).map(f => [f.name, f.requires]);
+    expect(optional).toEqual([["unity", "unity"], ["teamtasks", "teamPlatform"], ["gorilla", "teamPlatform"]]);
+    expect(FEATURES.slice(-7).map(f => f.name)).toEqual(["stats", "unity", "teamtasks", "gorilla", "duty", "bots", "botleads"]);
+    expect(FEATURES.flatMap(f => f.extraTools?.map(t => [f.name, t.requires]) ?? [])).toEqual([["bots", "teamPlatform"]]);
+    const entry = { name: "bots", routes: () => [] };
+    expect(() => attachModuleTools([entry, entry])).toThrow(/名称重复/);
+    expect(() => attachModuleTools([{ ...entry, name: "unknown" }])).toThrow(/bots 未注册/);
+  });
+
   it.each([
     { teamPlatform: true, unity: true },
     { teamPlatform: true, unity: false },
@@ -90,6 +102,20 @@ describe("Host process", () => {
       workspaceId: ws.id, firstSession: { profileId: "p-ds", options: { permission: "workspace-write" } },
     });
     expect(service.hasTeamPlatform).toBe(teamPlatform);
+    expect(Object.isFrozen(service.modules)).toBe(true);
+    expect(service.modules).toEqual({ teamPlatform, unity });
+    expect(installedFeatures(service).map(f => f.name)).toEqual(FEATURES.map(f => f.name).filter(name =>
+      name === "unity" ? unity : name === "teamtasks" || name === "gorilla" ? teamPlatform : true));
+    const botTools = () => amoToolsFor(service, null, true).map(t => t.name)
+      .filter(name => name === PLANE_BOT_FEEDBACK_TOOL || name === PLANE_BOT_ORDERS_TOOL).sort();
+    expect(botTools()).toEqual([]);
+    if (teamPlatform) {
+      expect(service.teamTasks.gorilla).toBe(service.gorilla.board);
+      service.config.updateSettings({ teamTasksEnabled: true });
+      expect(botTools()).toEqual([PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL].sort());
+      service.config.updateSettings({ teamTasksEnabled: false });
+      expect(botTools()).toEqual([]);
+    }
     const settings = await call<StudioSettings>(host, "GET", "/api/settings");
     expect(settings.modules).toEqual({ teamPlatform, unity });
     expect("planeWorktreeRetentionDays" in settings).toBe(teamPlatform);
@@ -104,6 +130,13 @@ describe("Host process", () => {
     expect(service.config.settings().shellHelp).toBe(false);
     expect(!!service.unity).toBe(unity);
     expect(!!service.unity?.orders).toBe(unity && teamPlatform);
+    if (unity && teamPlatform) {
+      const port = service.teamTasks.planeBots.unityReviews;
+      expect(Object.isFrozen(port)).toBe(true);
+      expect(port).not.toBe(service.unity!.reviews);
+      for (const operation of ["stop", "resume", "worktreeCheckouts", "reclaimStorage"]) expect(port).not.toHaveProperty(operation);
+      expect(() => service.unity!.forOrders().connect(service.unity!.orders!)).toThrow(/已接入/);
+    }
     expect(service.tasks.resourceQueues.map(q => q.provider)).toEqual(unity ? ["unity-editor"] : []);
     expect(verificationGuides(service.store, session.id).map(([id]) => id)).toEqual(unity ? ["unity-editor"] : []);
     expect(sessionWorktreeInstructions(service.store, task.id, path).includes("Unity")).toBe(unity);
@@ -270,6 +303,14 @@ describe("Host process", () => {
       expect(next.routes.map(fn => fn.name)).not.toContain("teamTasksRoutes");
       expect(next.routes.map(fn => fn.name)).not.toContain("gorillaRoutes");
       await expect(prepareBusiness(service, previous, "unknown")).rejects.toThrow(/不兼容/);
+      build.mockReturnValueOnce({ signature: "new", modules: { ...modules, "features/attachments/service.js": "added" } });
+      await expect(prepareBusiness(service, previous, "new")).rejects.toThrow(/不兼容/);
+      build.mockReturnValueOnce({ signature: "new", modules }).mockReturnValueOnce({ signature: "changed-again", modules });
+      await expect(prepareBusiness(service, previous, "new")).rejects.toThrow(/不兼容/);
+      expect(service.business).toBe(previous.services);
+      const unknown = "features/unknown/routes.js";
+      build.mockReturnValue({ signature: "new", modules: { [unknown]: "changed" } });
+      await expect(prepareBusiness(service, initialBusiness(service, { signature: "old", modules: { [unknown]: "old" } }), "new")).rejects.toThrow(/不兼容/);
     } finally { build.mockRestore(); }
   });
 
@@ -351,6 +392,27 @@ describe("Host process", () => {
     expect(host.service.store.schemaVersion()).toBe(MIGRATIONS.length);
   });
 
+  it("requires the same service contract on both sides of a reload and rejects extra state", async () => {
+    const { service } = await boot({ teamPlatform: false, unity: false });
+    const initial = service.business;
+    for (const name of businessServices) {
+      const replacement = replacementService(service, initial[name], initial[name].constructor);
+      expect(replacement).not.toBe(initial[name]);
+      expect(replacement.store).toBe(service.store);
+      expect(service[name]).toBe(initial[name]);
+    }
+    class FeatureWithSideEffects extends WorkspaceFeature { calls = 0; }
+    const local = (type: unknown) => replacementService(service, initial.attachments, type);
+    for (const candidate of [
+      undefined, () => null, class AttachmentsFeature {}, class AttachmentsFeature extends Feature {},
+      class Renamed extends WorkspaceFeature {}, class AttachmentsFeature extends FeatureWithSideEffects {},
+      class AttachmentsFeature extends WorkspaceFeature { pending = new Set(); },
+      class AttachmentsFeature extends WorkspaceFeature { constructor() { super(Object.create(service)); } },
+    ]) expect(() => local(candidate)).toThrow(/不兼容/);
+    expect(() => replacementService(service, initial.projects, class ProjectsFeature extends WorkspaceFeature {})).toThrow(/不兼容/);
+    expect(service.business).toBe(initial);
+  });
+
   it("reloadable features hold only their host reference; watchers and native handles must stay in the Runtime", async () => {
     const { service } = await boot();
     expect(Object.keys(service.business)).toEqual([...businessServices]);
@@ -381,6 +443,31 @@ describe("Host process", () => {
     expect(await health.json()).toMatchObject({ ok: true, pid: process.pid });
   });
 
+  it("releases constructed adapters when a later runtime factory fails before routing", async () => {
+    const failure = new Error("Pi factory failed");
+    const claude = vi.spyOn(ClaudeRuntime.prototype, "closeAll");
+    const dsh = vi.spyOn(DshRuntime.prototype, "closeAll");
+    const codex = vi.spyOn(CodexRuntime.prototype, "detachObservers");
+    try {
+      await expect(boot({ pi: { get command(): never { throw failure; } } })).rejects.toBe(failure);
+      expect(claude).toHaveBeenCalledOnce();
+      expect(dsh).toHaveBeenCalledOnce();
+      expect(codex).toHaveBeenCalledOnce();
+      expect(claude.mock.contexts[0]).toBeInstanceOf(RuntimeBase);
+      expect(codex.mock.contexts[0]).toBeInstanceOf(RuntimeBase);
+      class OtherRuntime extends RuntimeBase {}
+      expect(codex.mock.contexts[0]).not.toBeInstanceOf(OtherRuntime);
+      expect(readHostInfo(dataDir)).toBeNull();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally {
+      claude.mockRestore();
+      dsh.mockRestore();
+      codex.mockRestore();
+    }
+    const retry = await boot();
+    expect(readHostInfo(dataDir)?.url).toBe(retry.info.url);
+  });
+
   it("stops already started features and adapters when startup fails after the HTTP server is published", async () => {
     const options = { credentials: new StaticCredentialReader({}) };
     const failure = new Error("injected poller start failure");
@@ -405,12 +492,16 @@ describe("Host process", () => {
     expect(readHostInfo(dataDir)?.url).toBe(retry.info.url);
   });
 
-  it.each([true, false])("stops owned timers and observers exactly once, leaves external listeners installed (platform=%s)", async teamPlatform => {
-    const host = await boot({ teamPlatform, unity: teamPlatform });
+  it.each([[true, true], [true, false], [false, true], [false, false]])("stops only installed timers and observers exactly once (platform=%s, unity=%s)", async (teamPlatform, unity) => {
+    const host = await boot({ teamPlatform, unity });
     const { service } = host;
     const external = vi.fn();
     service.on("event", external);
     const before = service.listenerCount("event");
+    const boardStop = teamPlatform && vi.spyOn(service.teamTasks.poller, "shutdown");
+    const chatStop = teamPlatform && vi.spyOn(service.gorilla, "stop");
+    const retryStop = teamPlatform && vi.spyOn(service.teamTasks.planeBots, "stopRecoveryRetries");
+    service.connectPlatform();
     service.startWorkflows();
     service.startBackground();
     service.startMaintenance();
@@ -425,6 +516,11 @@ describe("Host process", () => {
     expect(worktrees).toHaveBeenCalledOnce();
     expect(recovery).toHaveBeenCalledOnce();
     expect(leads).toHaveBeenCalledOnce();
+    if (boardStop && chatStop && retryStop) {
+      expect(boardStop).toHaveBeenCalledOnce();
+      expect(chatStop).toHaveBeenCalledOnce();
+      expect(retryStop).toHaveBeenCalledOnce();
+    }
     if (slots && reviews) {
       expect(slots).toHaveBeenCalledOnce();
       expect(reviews).toHaveBeenCalledOnce();

@@ -8,7 +8,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CLAUDE_PERMISSIONS } from "../../runtime/choices.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
@@ -548,6 +548,54 @@ describe("session_start (开会话)", () => {
     // Once only.
     await new Promise((r) => setTimeout(r, 300));
     expect(userTexts(caller.id).filter((t) => t.includes("这一轮做完了"))).toHaveLength(1);
+  });
+
+  it("rechecks a fast turn when the title is saved before the final session event arrives", async () => {
+    const child = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    const start = vi.spyOn(service.tasks, "startSession").mockResolvedValueOnce(child);
+    const rename = vi.spyOn(service.sessions, "renameSession").mockImplementationOnce(async (sessionId, title) => {
+      const now = new Date().toISOString();
+      store.appendItem({ id: "i-fast", sessionId, createdAt: now, type: "turn", turnId: "fast", state: "completed", startedAt: now });
+      return store.updateSession(sessionId, { status: "idle", title: String(title) });
+    });
+    try {
+      const result = await service.sessions.startPeer(caller.id, { text: "核对", title: "快速核对", report: true });
+      const id = `i-delegation-report-${child.id}-fast`;
+      expect(store.getKv("report-turn:" + child.id)?.value).toBe("i-fast");
+      expect(store.getItem(id)).toMatchObject({ sessionId: caller.id, type: "user", text: expect.stringContaining("「快速核对」"),
+        messagePurpose: "notification", delegationReport: { childSessionId: child.id, turnId: "fast", outcome: "completed" } });
+      service.publish({ type: "session.upserted", session: result });
+      // The caller starts idle too. Wait for this particular row and the fake runtime's reply before closing the store.
+      await until(() => {
+        const row = store.getItem(id);
+        return row?.type === "user" && row.delivery === undefined && store.getSession(caller.id)?.status === "idle" &&
+          store.findItems(caller.id, "agent").some((item) => item.type === "agent" && item.markdown.includes(child.id));
+      });
+      expect(userTexts(caller.id).filter(t => t.includes(child.id))).toHaveLength(1);
+      expect(store.listMail({ sessionId: caller.id })).toHaveLength(0);
+    } finally {
+      start.mockRestore();
+      rename.mockRestore();
+    }
+  });
+
+  it("falls back to one unread report when the caller was archived, even after a repeated session update", async () => {
+    const child = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    store.setSessionStartedBy(child.id, caller.id);
+    store.setSessionReportTo(child.id, caller.id);
+    store.updateSession(caller.id, { writer: "archived" });
+    const now = new Date().toISOString();
+    const turn = store.appendItem({ id: "i-report", sessionId: child.id, createdAt: now, type: "turn", turnId: "turn-report", state: "failed", error: "未能完成", startedAt: now });
+    const session = store.updateSession(child.id, { status: "error", title: "核对目录" });
+    const mail = () => store.listMail({ sessionId: caller.id });
+    service.publish({ type: "session.upserted", session });
+    await until(() => mail().length === 1);
+    service.publish({ type: "session.upserted", session });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(store.getKv(`report-turn:${child.id}`)?.value).toBe(turn.id);
+    expect(mail()).toMatchObject([{ fromSessionId: child.id, fromTaskId: task.id, to: { kind: "session", sessionId: caller.id },
+      state: "unread", text: `【你开的会话「核对目录」（${child.id}）出错停下了】\n未能完成` }]);
+    expect(store.getItem(`i-delegation-report-${child.id}-turn-report`)).toBeUndefined();
   });
 
   it("reports every turn that ends: stopped by the person is not done; the turn that finishes reports its reply; mail already left gets one line", async () => {

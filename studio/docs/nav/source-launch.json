@@ -4,7 +4,7 @@
     {
       "id": "app.sourceLaunch",
       "label": "源码版启动与双击重启",
-      "aliases": ["启动", "重启", "bat", "restart-amo", "start-studio", "源码版", "端口冲突", "Runtime", "常驻执行服务", "无感重启", "进程接管", "会话保活", "Daemon", "托管进程", "消息回放", "托盘退出", "空闲回收"],
+      "aliases": ["启动", "重启", "bat", "restart-amo", "start-studio", "源码版", "热更新", "业务换版", "端口冲突", "Runtime", "常驻执行服务", "无感重启", "进程接管", "会话保活", "Daemon", "托管进程", "消息回放", "托盘退出", "空闲回收"],
       "category": "app",
       "purpose": "start-studio.cmd 启动开发版。根目录 restart-amo.bat 在 studio/build 独立构建，固定使用 studio/.data。可在线换兼容的业务、HTTP Host 和界面。源码版的 Codex 连接由独立进程托管，执行服务换版时按序补回消息和审批。只有不支持交接的工作需要等待。",
       "anchors": [
@@ -16,6 +16,8 @@
         { "label": "后台兼容性检查", "path": "studio/packages/host/src/restart-signature.ts", "anchor": "export function restartSignature(" },
         { "label": "常驻执行服务与 Host 接管", "path": "studio/packages/host/src/http/resident.ts", "anchor": "export async function startResidentServer" },
         { "label": "无状态业务和路由", "path": "studio/packages/host/src/http/business.ts", "anchor": "export async function prepareBusiness" },
+        { "label": "可换版服务和原有基类检查", "path": "studio/packages/host/src/http/business.ts", "anchor": "export function replacementService" },
+        { "label": "程序目录换版与失败回退验证", "path": "studio/e2e/studio/business-replacement.spec.ts", "anchor": "业务换版使用当前程序" },
         { "label": "执行服务等待与交接", "path": "studio/scripts/runtime-handover.mjs", "anchor": "export async function retireWhenIdle" },
         { "label": "托管进程与工具转发", "path": "studio/packages/host/src/relay/daemon.ts", "anchor": "const manager = new CodexServerManager" },
         { "label": "接管原生连接", "path": "studio/packages/host/src/relay/client.ts", "anchor": "export class SessionRelay" },

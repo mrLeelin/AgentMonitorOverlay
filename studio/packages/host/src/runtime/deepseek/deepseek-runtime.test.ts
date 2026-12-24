@@ -10,7 +10,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../../features/guide/role.js";
 import { json } from "../../mcp/tool-kit.js";
 import { HostService } from "../../service.js";
-import { DeepSeekRuntime } from "./deepseek-runtime.js";
+import { DeepSeekRuntime } from "../../host-runtimes.js";
 import { deepSeekClient } from "./api.js";
 import { visionFiles } from "./vision-files.js";
 import { DEEPSEEK_MAX_OUTPUT_DEFAULT, DEEPSEEK_MAX_OUTPUT_KEY } from "./settings.js";

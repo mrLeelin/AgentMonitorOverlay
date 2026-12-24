@@ -3,6 +3,12 @@ import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
+// Only the local subset of Host features can be shared with Reviewer.
+// The projects and gitreview folders also implement Studio operations, so share only their local files.
+const sharedFeatures = new Set(["attachments", "chatfiles", "files", "openin", "viewpacks"]);
+const sharedFiles = new Set(["features/projects/routes.js", "features/gitreview/git.js", "features/gitreview/local.js",
+  "features/gitreview/local-routes.js", "features/gitreview/visual.js"]);
+
 /** Follow the built Reviewer entry, including re-exports. Never ship a partial Studio root export. */
 export function reviewerHostFiles(root) {
   const source = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -15,7 +21,8 @@ export function reviewerHostFiles(root) {
     if (!file.startsWith(dist + sep) || !file.endsWith(".js")) throw new Error("独立 Reviewer 的 Host 引用了 dist 外部或非 JS 模块 " + file);
     // Store and schema metadata are shared. A transitive import must not pull in Studio execution.
     const path = relative(dist, file).split(sep).join("/");
-    if (/^(?:runtime\/|mcp\/|(?:host-process|service)\.js$|store\/(?:work-order|plane-bot)\.js$|features\/(?:bots|gorilla|sessions|tasks|teamtasks|unity|verification)\/)/.test(path)) {
+    if (/^(?:runtime\/|mcp\/|(?:host-modules|host-process|host-router|host-runtime-catalog|host-runtimes|feature-registration|service)\.js$|store\/(?:work-order|plane-bot)\.js$)/.test(path) ||
+      (path.startsWith("features/") && !sharedFiles.has(path) && !sharedFeatures.has(path.split("/")[1]))) {
       throw new Error("独立 Reviewer 引用了 Studio 执行模块 " + path);
     }
     files.add(file);

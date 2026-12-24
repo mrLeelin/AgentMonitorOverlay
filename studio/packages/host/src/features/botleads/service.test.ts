@@ -11,7 +11,7 @@ import { HostError } from "../../core/shared.js";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { MCP_SESSION_HEADER, McpIdentities } from "../../mcp/identity.js";
 import { amoToolsFor } from "../../mcp/tools.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { CodexServerManager } from "../../runtime/codex/server-manager.js";

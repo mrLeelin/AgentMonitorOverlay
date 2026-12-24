@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>AMO Studio · 插件接入原型</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --page:light-dark(#f4f6fa,#10131b); --panel:light-dark(#fff,#191e29); --plane:light-dark(#f9fafc,#151a23);
+  --ink:light-dark(#172235,#edf2fc); --muted:light-dark(#59667b,#afb9cd); --rule:light-dark(#dce2eb,#303a4c);
+  --grid:light-dark(#dce1eb,#2b3444); --faint:light-dark(#eef2f7,#252d3c); --off:light-dark(#8994a8,#737f94);
+  --blue:light-dark(#285fc9,#88afff); --purple:light-dark(#6b4bc8,#bca8ff); --green:light-dark(#00795e,#63d6b2);
+  --amber:light-dark(#aa590d,#ffc180); --danger:light-dark(#b43244,#ff9caa);
+  --elev:0 2px 4px #10193006,0 8px 19px #10193005; --mono:"Cascadia Mono",Consolas,monospace;
+  font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,ol,dl,dd{margin:0}
+body{background:var(--page);color:var(--ink)}
+button,input{font:inherit;color:inherit} button{background:none;border:none;cursor:pointer;padding:0} button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+button:disabled{opacity:.56;cursor:default} [hidden]{display:none!important}
+svg{display:block;flex:none}
+.i{width:18px;height:18px;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none}
+code{font:13px/1.5 var(--mono);overflow-wrap:anywhere}
+.frame{width:min(1220px,calc(100% - 88px));margin:auto}
+.flex{display:flex;gap:9px;align-items:center}.spread{justify-content:space-between}
+.muted,p{color:var(--muted)}.small{font-size:12px}
+.bar{background:var(--panel);border-bottom:1px solid var(--rule)}
+.bar .frame{height:64px}.brand{font-size:17px;font-weight:700;letter-spacing:-.4px}.brand svg{width:32px;height:32px}
+.divider{height:18px;width:1px;background:var(--rule);margin:0 7px}
+.pill{font-size:12px;display:inline-flex;align-items:center;gap:6px;font-weight:550;color:var(--muted);background:var(--faint);padding:3px 9px;border-radius:7px;white-space:nowrap}
+.pill:before,.legend span:before,.status:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+button.soft,button.action{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:9px;padding:8px 13px;font-weight:550;font-size:13px}
+button.soft{color:var(--muted)}button.soft:hover{background:var(--faint);color:var(--ink)}
+button.icon-only{min-width:38px;padding:7px}
+button.action{border:1px solid var(--rule);background:var(--panel);box-shadow:0 1px 2px #0c22310a}
+button.action:not(:disabled):hover{border-color:var(--off)}
+button.main{color:white;background:#285bd8;border:1px solid #285bd8;box-shadow:inset 0 1px 1px #ffffff29,0 2px 4px #244ab028}
+button.main:not(:disabled):hover{background:#174abf;border-color:#174abf}
+.intro{margin:clamp(24px,4.4vh,54px) 0 24px;gap:16px}
+h1{font-size:clamp(25px,2.24vw,33px);font-weight:700;line-height:1.3;letter-spacing:-.7px;margin-bottom:8px}
+h2{font-size:16px;line-height:1.4;font-weight:650}h3{font-size:14px}
+.intro .action{min-height:44px;font-size:14px;padding-inline:18px;flex-shrink:0}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(329px,29%,365px);gap:20px;align-items:stretch}
+.sheet{min-width:0;border:1px solid var(--rule);background:var(--panel);border-radius:18px;box-shadow:var(--elev)}
+.map{overflow:hidden;display:flex;flex-direction:column}
+.head{padding:18px 24px;border-bottom:1px solid var(--rule);gap:16px}
+.head h2 .i{color:var(--muted)}
+.legend{font-size:12px;color:var(--muted);gap:18px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend span:before{width:21px;height:0;border-radius:0;border-top:2px solid var(--blue);background:none}
+.legend span:last-child:before{border-top:dashed 2px var(--amber)}
+.board{
+  --pad:clamp(21px,2.6vw,39px);--gap:clamp(17px,2.15vw,34px);flex:1;
+  background:radial-gradient(circle,var(--grid) .85px,transparent 1.05px) center/18px 18px,var(--plane);
+  padding:var(--pad);display:flex;flex-direction:column;justify-content:center
+}
+.network{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+[data-kind="team"]{--accent:var(--blue)}[data-kind="unity"]{--accent:var(--purple)}[data-kind="godot"]{--accent:var(--amber)}
+.node{min-width:0;position:relative;display:flex;flex-direction:column}
+.tile{
+  display:flex;flex-direction:column;align-items:center;text-align:center;height:100%;position:relative;padding:14px 12px 17px;
+  border-radius:15px;background:var(--panel);border:1.5px solid var(--rule);box-shadow:0 2px 3px #0c1f3405,0 5px 12px #0c1f3407
+}
+.node[data-kind="godot"] .tile{border-style:dashed;border-color:color-mix(in srgb,var(--amber) 60%,var(--panel))}
+.tile:hover{border-color:var(--accent)}
+.node[data-chosen="true"] .tile{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 0 0 5px color-mix(in srgb,var(--accent) 11%,transparent)}
+.pick{width:100%;display:flex;flex-direction:column;align-items:center}
+.pick:after{content:"";position:absolute;inset:0;border-radius:14px}
+.tag{font-size:12px;line-height:21px;font-weight:550;color:var(--muted);align-self:flex-start}
+.node[data-kind="godot"] .tag{color:var(--amber)}
+.art{width:104px;height:78px;max-width:100%;margin:4px 0 9px;overflow:visible}
+.name{font-size:17px;line-height:1.45;font-weight:660}
+.caption{font-size:12px;color:var(--muted);margin-top:4px}
+.switch,.plus{width:44px;height:44px;position:absolute;z-index:1;right:8px;top:3px;display:grid;place-items:center}
+.switch:before,.switch:after{content:"";display:block;border-radius:20px}
+.switch:before{width:33px;height:19px;background:var(--off)}
+.switch:after{width:13px;height:13px;position:absolute;left:9px;background:#fff;box-shadow:0 1px 2px #192b4c30}
+.switch[aria-checked="true"]:before{background:var(--accent)}
+.switch[aria-checked="true"]:after{left:22px}
+.plus .i{width:24px;height:24px;padding:4px;background:color-mix(in srgb,var(--amber) 12%,var(--panel));border-radius:8px;color:var(--amber);stroke-width:2.25}
+.plus:hover .i{background:color-mix(in srgb,var(--amber) 22%,var(--panel))}
+.wire{display:flex;align-items:center;justify-content:center;position:relative;flex:none;height:var(--wire-size,clamp(82px,11vh,116px));color:var(--accent)}
+.wire:before,.wire:after{content:"";position:absolute;left:50%;transform:translateX(-50%)}
+.wire:before{height:100%;border-left:2px solid currentColor}
+.node[data-kind="godot"] .wire:before{border-left-style:dashed}
+.wire:after{z-index:1;bottom:-6px;width:9px;height:9px;border:2px solid var(--plane);background:currentColor;border-radius:50%;box-shadow:0 0 0 1px currentColor}
+.wire span{display:flex;align-items:center;gap:6px;position:relative;background:var(--panel);padding:5px 11px;border-radius:30px;font-size:12px;line-height:1.45;font-weight:600;border:1px solid color-mix(in srgb,currentColor 32%,var(--panel))}
+.wire .i{width:15px;height:15px}
+.node[data-request="1"] .wire span{background:color-mix(in srgb,var(--accent) 12%,var(--panel));border-color:var(--accent)}
+.node[data-request="2"] .wire span{color:var(--green);background:color-mix(in srgb,var(--green) 9%,var(--panel))}
+.node[data-live="false"] .wire{color:var(--muted)}
+.node[data-live="false"] .wire:before{border-color:var(--off);clip-path:polygon(0 0,100% 0,100% 26%,0 26%,0 74%,100% 74%,100% 100%,0 100%)}
+.node[data-live="false"] .wire:after{background:var(--plane)}
+.node[data-live="false"] .art{filter:grayscale(100%);opacity:.63}
+.node[data-kind="godot"][data-missing="true"] .art{filter:none;opacity:1}
+.node[data-kind="godot"][data-missing="true"] .wire{color:var(--amber)}
+.node[data-kind="godot"][data-missing="true"] .wire:before{clip-path:none;border-color:currentColor}
+.core{color:#fff;background:linear-gradient(109deg,#1c3157,#142640);border:1px solid #344868;box-shadow:0 5px 11px #0f274522;border-radius:14px;padding:22px 25px;gap:20px}
+.core-heading{gap:13px;flex:none}.core-heading b{font-size:19px;display:block;letter-spacing:-.3px}
+.core-heading small{color:#c0cee5;font-size:12px;display:block}
+.core-art{width:48px;height:48px}
+.services{display:flex;align-items:center;flex:1;justify-content:space-evenly;border-left:1px solid #ffffff30;gap:8px}
+.services span{display:flex;align-items:center;flex-direction:column;color:#e7efff;gap:6px;font-size:12px}
+.services .i{color:#bed4ff;width:20px;height:20px}
+.abilities{padding:17px 24px;display:flex;align-items:center;gap:12px 21px;border-top:1px solid var(--rule);min-height:65px;flex-wrap:wrap}
+.abilities h3{font-size:13px;color:var(--muted);font-weight:500}
+#available{gap:9px 16px;flex-wrap:wrap;flex:1;font-size:13px}
+#available span{display:flex;align-items:center;gap:5px;white-space:nowrap}
+#available .i{width:15px;height:15px;color:var(--green)}
+#available [data-sim] .i{color:var(--amber)}
+.inspector{display:flex;flex-direction:column;--tint:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+.inspector .head{padding-block:17px}
+.source{font-size:13px;color:var(--blue);height:24px;flex:none}
+.source:hover{text-decoration:underline}
+.source .i{width:16px}
+.info{padding:22px 24px 20px;display:flex;flex-direction:column;flex:1}
+.info h3{font-size:20px;letter-spacing:-.4px;line-height:1.4}
+.info>p{margin-top:9px;line-height:1.75;font-size:13px}
+.status{display:flex;align-items:center;gap:6px;font-size:12px;border-radius:50px;padding:3px 9px;color:var(--accent);background:var(--tint);font-weight:550}
+.status.off{color:var(--muted);background:var(--faint)}
+.steps{padding:0;list-style:none;display:grid;gap:17px;margin:22px 0 23px}
+.steps li{position:relative;display:grid;grid-template-columns:30px 1fr;column-gap:12px;row-gap:3px;align-items:start}
+.steps li:not(:last-child):before{content:"";position:absolute;left:14.5px;top:29px;bottom:-17px;border-left:1px solid var(--rule)}
+.steps .mark{color:var(--accent);background:var(--tint);width:30px;height:30px;border-radius:9px;display:grid;place-items:center;grid-row:span 2}
+.steps .i{width:17px}
+.steps b,.example b{font-weight:620;font-size:14px}.steps p,.example p{font-size:13px;line-height:1.62}
+.example{margin-top:auto;background:var(--tint);padding:14px 16px 16px;border-radius:12px}
+.example .i{color:var(--accent);width:16px}
+.example p{margin:6px 0 13px}
+.example button.action{width:100%;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 31%,var(--panel));gap:7px}
+.example button.action:hover{border-color:var(--accent)}
+.foot{display:flex;align-items:baseline;justify-content:space-between;color:var(--muted);margin:19px 2px 30px;gap:20px;font-size:13px}
+.foot .i{width:16px}.foot .flex{align-items:flex-start}.foot .flex .i{margin-top:2px}
+dialog{width:min(500px,calc(100% - 28px));border:1px solid var(--rule);border-radius:18px;padding:0;background:var(--panel);color:var(--ink);box-shadow:0 22px 80px #08152e38;max-height:92dvh}
+dialog::backdrop{background:#0a163760;backdrop-filter:blur(4px)}
+dialog .head{padding:15px 20px 15px 25px}
+dialog .head h2{font-size:18px}
+.content{padding:22px 25px}
+.package{gap:15px;margin-bottom:15px}
+.package .art{width:77px;height:60px;margin:0}
+.package b{font-size:18px;display:block;margin-bottom:3px}
+.package .small{color:var(--amber)}
+.content p{font-size:13px;line-height:1.75}
+.content h3{margin:20px 0 10px}
+.checklist{border:1px solid var(--rule);border-radius:12px}
+.checklist label,.checklist .row{display:flex;padding:13px 15px;gap:12px;align-items:center}
+.checklist label{cursor:pointer;border-top:1px solid var(--rule)}
+.checklist label input{accent-color:var(--blue);margin:0;width:17px;height:17px;flex:none}
+.checklist label small{display:block;color:var(--muted);margin-top:3px;font-size:12px}
+.checklist input:disabled{cursor:default}
+.checklist .row{font-size:13px;justify-content:space-between}
+.ok{color:var(--green);font-weight:550}
+#warning{color:var(--danger);margin-top:10px}
+.actions{padding:16px 24px;justify-content:flex-end;border-top:1px solid var(--rule);flex-wrap:wrap}
+.actions .action{min-width:90px}.remove{color:var(--danger)}
+#source{width:min(590px,calc(100% - 28px))}
+#source .content{padding-top:6px}
+#source dt{font-weight:600;margin-top:17px}
+#source dd code{display:block;color:var(--blue);margin:5px 0}
+#source .note{background:var(--faint);border-radius:10px;padding:12px 15px;margin-top:18px}
+@media(max-width:1120px){
+  .frame{width:calc(100% - 48px)}.layout{gap:15px;grid-template-columns:minmax(0,1fr) 320px}
+  .board{--gap:16px;--pad:22px}
+  .core{padding:18px 16px;gap:15px}.core-heading{gap:8px}.core-heading b{font-size:17px}
+  .core-art{width:40px;height:40px}
+  .services{padding-left:10px}
+  .head,.abilities{padding-inline:18px}.info{padding:19px 18px}.caption{font-size:12px}.tile{padding-inline:10px}
+}
+@media(max-width:960px){
+  .layout{grid-template-columns:100%}.board{--pad:25px;--gap:20px}
+  .info{display:grid;grid-template-columns:1fr minmax(230px,38%);gap:0 28px;align-items:start;padding:18px 22px}
+  .info>p{margin-top:5px}.steps{margin:16px 0 0;gap:10px}.steps li:not(:last-child):before{bottom:-10px}
+  .example{grid-area:1/2/4/3;align-self:center;margin:0}.core{padding:17px 24px}.services span{flex-direction:row}
+  .tile{padding-bottom:12px}.wire{--wire-size:72px}
+  .art{height:66px;margin:0 0 5px}.foot{flex-wrap:wrap;gap:10px}
+}
+@media(max-width:720px){
+  .frame{width:calc(100% - 28px)}.intro{flex-wrap:wrap;margin:22px 0 18px;gap:14px}
+  .intro p{font-size:13px}.intro .action{min-height:40px}
+  .bar .frame{height:56px}.bar .divider{display:none}.brand{font-size:15px;gap:6px}.brand svg{width:27px;height:27px}
+  .head,.inspector .head{padding:15px 16px}.info{padding:17px;display:flex;align-items:stretch}.example{align-self:stretch}
+  .board{--pad:15px;--gap:12px}.core{padding:15px}.core-art{width:36px;height:36px}
+  .services span{flex-direction:column}.services{gap:12px}
+  .steps{gap:15px;margin:18px 0}.steps li:not(:last-child):before{bottom:-15px}
+  .legend{gap:11px}.legend span:before{width:16px}
+  .core-heading small{font-size:11px}.name{font-size:15px}
+  .abilities{padding:13px 16px;gap:10px 15px}.abilities h3{font-size:12px}
+  .tile{padding-inline:7px}.art{width:78px;height:57px;margin-top:4px}
+  button.action,button.soft{min-height:42px}button.soft{padding:6px}
+  .foot{margin-bottom:20px;font-size:12px}.source{min-height:30px}
+}
+@media(max-width:555px){
+  .bar .pill{font-size:11px;padding-inline:7px}.bar .flex{gap:6px}.bar .pill:before{display:none}
+  .head h2 .i{display:none}.legend{font-size:11px}
+  .board{--gap:10px;--pad:13px}
+  .tile{padding:10px 4px;border-radius:11px}
+  .art{width:70px;height:54px;margin:23px 0 6px}.tag,.caption{display:none}
+  .name{font-size:14px}
+  .switch,.plus{top:-4px;right:calc(50% - 22px)}
+  .wire{--wire-size:68px}.wire span{padding:4px 6px;font-size:11px}
+  .wire .i{display:none}
+  .core{display:block}.core-heading{justify-content:center}.core-heading b{font-size:16px}
+  .core-heading small{display:inline;margin-left:8px;font-size:12px}
+  .core-heading>div{display:flex;align-items:center}
+  .services{padding:12px 0 0;border:0;border-top:1px solid #ffffff30;margin-top:10px;gap:5px}
+  .services .i{width:17px;height:17px}.services span{font-size:11px;gap:4px}
+  .abilities{display:block}.abilities h3{display:none}#available{font-size:12px;gap:8px 14px}
+  .content{padding:18px}.actions{padding:13px 17px}.pill{font-size:11px}
+  .package{gap:6px}.package .art{width:60px;height:48px}.package b{font-size:16px}
+  .actions .action{min-width:70px}
+}
+@media(max-width:380px){
+  .frame{width:calc(100% - 20px)}.bar .brand{font-size:14px}
+  .bar .soft .i#reset-icon{display:none}.bar .icon-only{min-width:32px}
+  .head{gap:5px;padding-inline:12px}.legend{gap:7px}.legend span{gap:3px}.legend span:before{width:10px}
+  .name{font-size:12px}.wire span{padding:4px}.services span{font-size:11px}
+  .board{--pad:10px;--gap:8px}.services{justify-content:space-between}.core{padding:11px}
+}
+@media(min-width:961px) and (max-height:820px){
+  .bar .frame{height:53px}.intro{margin:19px 0 16px}h1{font-size:27px;margin-bottom:4px}
+  .board{padding-block:21px}.tile{padding-block:12px}.art{height:64px;margin:0 0 5px}
+  .wire{--wire-size:76px}.core{padding-block:16px}
+  .map .head,.inspector .head{padding-block:13px;min-height:51px}
+  .abilities{min-height:52px;padding-block:13px}
+  .info{padding:16px 19px}.info>p{line-height:1.55;margin-top:6px}
+  .steps{gap:12px;margin:16px 0}.steps li:not(:last-child):before{bottom:-12px}
+  .steps li{row-gap:2px}.steps p{line-height:1.5}
+  .example{padding:12px 14px}.example p{margin:5px 0 10px}
+  .foot{margin:13px 2px 14px}
+}
+@media(pointer:coarse){button.soft,button.action,.source{min-height:44px}.checklist label{min-height:48px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <symbol id="brand" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#285bd8"/><path d="m6 21 8-15h4l8 15h-5l-5-10-5 10z" fill="white"/><path d="m12 25 4-8 4 8z" fill="#9ef2eb"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></symbol>
+  <symbol id="add" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" stroke-width="2.5"/></symbol>
+  <symbol id="network" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.2"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></symbol>
+  <symbol id="tasks" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5Z"/><path d="m9 11 2 2 4-4"/></symbol>
+  <symbol id="data" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5m-3-13-4 16"/></symbol>
+  <symbol id="plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v4"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h9M3 6h1M3 12h1M3 18h1"/></symbol>
+  <symbol id="return" viewBox="0 0 24 24"><path d="M21 18v-4a4 4 0 0 0-4-4H3m6-6-6 6 6 6"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 11v5m0-9v.5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <linearGradient id="board-front" x2="1" y2="1"><stop stop-color="#639aff"/><stop offset="1" stop-color="#2454c0"/></linearGradient>
+  <linearGradient id="cube-front" x2="0" y2="1"><stop stop-color="#ab90ff"/><stop offset="1" stop-color="#7852dd"/></linearGradient>
+  <linearGradient id="box-front" x2="0" y2="1"><stop stop-color="#ffc277"/><stop offset="1" stop-color="#ed8a29"/></linearGradient>
+  <symbol id="pic-team" viewBox="0 0 110 84">
+    <path fill="#2669cb" opacity=".13" d="m7 64 50-16 46 11-56 21Z"/>
+    <g transform="matrix(1 -.24 0 1 13 21)" stroke-linejoin="round">
+      <rect width="70" height="51" x="6" y="0" rx="6" fill="#b8d5ff" stroke="#83abf8"/>
+      <rect width="70" height="51" x="3" y="3" rx="6" fill="#90b5ff"/>
+      <rect width="70" height="51" y="5" rx="6" fill="url(#board-front)" stroke="#336bd7"/>
+      <path d="M0 17h70M24 17v39m21-39v39" stroke="#bbd7ff" stroke-width=".8" opacity=".6"/>
+      <path d="M7 11h1m4 0h1m4 0h1" stroke="#fff" stroke-width="2.3" stroke-linecap="round"/>
+      <g fill="#f7fbff"><rect x="6" y="22" width="14" height="14" rx="2"/><rect x="28" y="22" width="13" height="21" rx="2"/><rect x="49" y="22" width="15" height="11" rx="2"/></g>
+      <rect x="6" y="40" width="14" height="9" rx="2" fill="#a0cfff"/>
+      <path d="M9 26h7m-7 4h4m18-4h7m-7 4h5m-5 4h7m14-8h8" stroke="#699af4" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+    <circle cx="82" cy="56" r="14.5" fill="#2c60b9" opacity=".28"/>
+    <circle cx="83" cy="53" r="13.5" fill="#eff6ff" stroke="#8ab6ff" stroke-width="1.6"/>
+    <path d="m77 53 4 4 8-9" fill="none" stroke="#296adc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="pic-unity" viewBox="0 0 110 84" stroke-linejoin="round">
+    <path d="m10 62 45-22 45 22-45 22Z" fill="#8c62e0" opacity=".17"/>
+    <path d="M18 22 55 3l37 19-37 20Z" fill="#cfbefe" stroke="#a68bf3"/>
+    <path d="m18 22 37 20v37L18 58Z" fill="url(#cube-front)" stroke="#8e6cea"/>
+    <path d="m92 22-37 20v37l37-21Z" fill="#5d3ab1" stroke="#6a49ce"/>
+    <path d="m18 22 37 20 37-20M55 42v36" fill="none" stroke="#f1ebff" stroke-width="1.5"/>
+    <path d="m31 22 24-12 24 12-24 13Z" fill="#f0eaff"/>
+    <path d="m40 22 15-8 15 8-15 8Z" fill="#9c81f1"/>
+    <path d="m26 35 21 12v19L26 54Z" fill="#cabbfa" stroke="#e8e0ff"/>
+    <path d="m32 44 9 6v7l-9-6z" fill="#8559e1"/>
+    <path d="m65 48 17-10m-17 17 17-10m-17 17 10-6" stroke="#c5abff" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="pic-godot" viewBox="0 0 110 84" stroke-linejoin="round">
+    <path d="m9 61 46-21 46 21-46 22Z" fill="#f7a345" opacity=".19"/>
+    <path d="M18 33 55 15l37 18-37 19Z" fill="#a95718"/>
+    <path d="M18 33 55 15v35Z" fill="#cb6e20"/>
+    <path d="M18 33v28l37 18V52Z" fill="url(#box-front)" stroke="#e69237"/>
+    <path d="M92 33v28L55 79V52Z" fill="#d36d1c" stroke="#cd6a19"/>
+    <path d="M18 33 4 22 41 4l14 11ZM92 33l14-11L69 4 55 15Z" fill="#ffdfab" stroke="#f2ab59"/>
+    <path d="M18 33 5 44l37 19 13-11ZM92 33l13 11-37 19-13-11Z" fill="#ffd08c" stroke="#f4a449"/>
+    <g transform="translate(55 26)"><circle r="15.5" fill="#fff6e2" stroke="#f39a39" stroke-width="1.6"/><path d="M-7 0H7M0-7V7" stroke="#e27c18" stroke-width="3.5" stroke-linecap="round"/></g>
+  </symbol>
+  <symbol id="pic-core" viewBox="0 0 48 48" stroke-linejoin="round">
+    <path d="M3 31 24 20l21 11v4L24 46 3 35Z" fill="#4174ec"/>
+    <path d="m3 31 21 11 21-11-21-11Z" fill="#7199f8"/>
+    <path d="M3 22 24 11l21 11v4L24 37 3 26Z" fill="#558aff"/>
+    <path d="m3 22 21 11 21-11-21-11Z" fill="#9bb9ff"/>
+    <path d="M3 13 24 2l21 11v4L24 28 3 17Z" fill="#78a0ff"/>
+    <path d="m3 13 21 11 21-11L24 2Z" fill="#d8e6ff"/>
+    <path d="m15 13 9 5 9-5-9-5Z" fill="#477eed"/>
+  </symbol>
+</defs>
+</svg>
+<header class="bar">
+  <div class="frame flex spread">
+    <div class="flex">
+      <div class="brand flex"><svg aria-hidden="true"><use href="#brand"/></svg>AMO Studio</div>
+      <span class="divider"></span><span class="pill">离线原型</span>
+    </div>
+    <div class="flex">
+      <button class="soft" id="reset-demo"><svg class="i" id="reset-icon" aria-hidden="true"><use href="#reset"/></svg>重置演示</button>
+      <button class="soft icon-only" id="theme" aria-label="切换明暗主题"><svg class="i" aria-hidden="true"><use href="#moon"/></svg></button>
+    </div>
+  </div>
+</header>
+<main class="frame">
+  <div class="intro flex spread">
+    <div>
+      <h1>插件如何接入 AMO？</h1>
+      <p>切换启动时装配的内置模块，或试试未来的外部插件。所有操作仅在本页模拟。</p>
+    </div>
+    <button class="action main" id="install"><svg class="i" aria-hidden="true"><use href="#add"/></svg><span>模拟安装 Godot</span></button>
+  </div>
+  <div class="layout">
+    <section class="sheet map" aria-label="模块与宿主的接入关系">
+      <div class="head flex spread">
+        <h2 class="flex"><svg class="i" aria-hidden="true"><use href="#network"/></svg>接入关系</h2>
+        <div class="legend flex"><span>内置模块</span><span>外部插件设想</span></div>
+      </div>
+      <div class="board">
+        <div class="network" id="modules"></div>
+        <div class="core flex">
+          <div class="core-heading flex">
+            <svg class="core-art" aria-hidden="true"><use href="#pic-core"/></svg>
+            <div><b>AMO Host</b><small>核心服务始终保留</small></div>
+          </div>
+          <div class="services">
+            <span><svg class="i" aria-hidden="true"><use href="#tasks"/></svg>任务编排</span>
+            <span><svg class="i" aria-hidden="true"><use href="#chat"/></svg>会话协作</span>
+            <span><svg class="i" aria-hidden="true"><use href="#shield"/></svg>权限检查</span>
+            <span><svg class="i" aria-hidden="true"><use href="#data"/></svg>数据存储</span>
+          </div>
+        </div>
+      </div>
+      <div class="abilities" aria-live="polite" aria-atomic="true">
+        <h3>可用能力</h3>
+        <div class="flex" id="available" aria-label="当前组合提供的能力"></div>
+      </div>
+    </section>
+    <aside class="sheet inspector" id="detail" data-kind="unity" aria-label="选中模块的接入详情">
+      <div class="head flex spread">
+        <h2>接入详情</h2>
+        <button class="source flex" id="show-code"><svg class="i" aria-hidden="true"><use href="#code"/></svg>对照源码</button>
+      </div>
+      <div class="info">
+        <div class="flex spread" aria-live="polite" aria-atomic="true"><h3 id="name"></h3><span id="state" class="status"></span></div>
+        <p id="summary"></p>
+        <ol class="steps" id="steps"></ol>
+        <div class="example">
+          <div aria-live="polite" aria-atomic="true">
+            <b class="flex"><svg class="i" aria-hidden="true"><use href="#play"/></svg><span id="scene"></span></b>
+            <p id="outcome"></p>
+          </div>
+          <button class="action" id="next"><span></span><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <div class="foot">
+    <span class="flex"><svg class="i" aria-hidden="true"><use href="#info"/></svg><span id="impact"></span></span>
+    <button class="source flex" id="compare">现在能直接加插件吗？<svg class="i" aria-hidden="true"><use href="#arrow"/></svg></button>
+  </div>
+</main>
+<dialog id="installer" aria-labelledby="install-title" aria-describedby="install-desc">
+  <div class="head flex spread">
+    <h2 id="install-title">模拟安装外部插件</h2>
+    <button class="soft icon-only" data-close aria-label="关闭安装窗口"><svg class="i" aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <div class="content">
+    <div class="package flex">
+      <svg class="art" aria-hidden="true"><use href="#pic-godot"/></svg>
+      <div><b>Godot 验收</b><span class="small">外部插件设想 · 尚未实现</span></div>
+    </div>
+    <p id="install-desc">插件负责识别工程、运行测试和生成证据。它通过获准的接口与 AMO 通信，在独立进程里运行。</p>
+    <h3>声明的能力与权限</h3>
+    <div class="checklist">
+      <div class="row"><span>接口版本</span><span class="ok flex"><svg class="i" aria-hidden="true"><use href="#check"/></svg>兼容（模拟）</span></div>
+      <label><input type="checkbox" id="allow-queue" checked><span>使用资源队列<small>为当前任务排队，接收编辑器可用通知。</small></span></label>
+      <label><input type="checkbox" id="allow-proof" checked><span>提交验收证据<small>只为当前任务登记运行结果与回执。</small></span></label>
+    </div>
+    <p id="warning" role="alert" hidden></p>
+    <p class="small" style="margin-top:14px">仅演示授权流程。不会读取工程、安装软件或启动进程。</p>
+  </div>
+  <div class="actions flex">
+    <button id="remove" class="action remove" hidden>模拟卸载</button>
+    <button class="action" id="cancel" data-close>取消</button>
+    <button id="confirm" class="action main">授权并模拟安装</button>
+  </div>
+</dialog>
+<dialog id="source" aria-labelledby="source-title">
+  <div class="head flex spread">
+    <h2 id="source-title">源码中的接入点</h2>
+    <button class="soft icon-only" data-close aria-label="关闭代码说明"><svg class="i" aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <div class="content"><dl id="files"></dl><p class="note" id="boundary"></p></div>
+  <div class="actions flex"><button class="action" data-close>返回原型</button></div>
+</dialog>
+<noscript>请用支持 JavaScript 的浏览器打开这个离线原型。</noscript>
+<script>
+"use strict";
+// 只模拟接入规则。每次更改内置组合都代表一次新的启动预览。
+const Demo = (() => {
+  const initial = () => ({ selected:"unity", team:true, unity:true, godot:false, installed:false, board:true, queue:{unity:0,godot:0} });
+  function change(s, action, id = s.selected) {
+    switch (action) {
+      case "reset": return initial();
+      case "pick": return {...s,selected:id};
+      case "switch":
+        if (id === "godot" && !s.installed) return s;
+        return {...s, selected:id, [id]:!s[id], queue:id === "godot" ? {...s.queue,godot:0} : {unity:0,godot:0}};
+      case "install":
+        if (s.installed || !id.queue || !id.proof) return s;
+        return {...s, installed:true, godot:true, selected:"godot"};
+      case "remove":
+        return {...s, selected:"godot", installed:false, godot:false, queue:{...s.queue,godot:0}};
+      case "advance":
+        if (!s[id]) return change(s,"switch",id);
+        if (id === "team") return {...s,board:!s.board};
+        return {...s,queue:{...s.queue,[id]:(s.queue[id]+1)%3}};
+      default: return s;
+    }
+  }
+  const names = {team:"团队平台",unity:"Unity 验收",godot:"Godot 验收"};
+  const ports = {team:["return","工单回调"],unity:["list","资源队列"],godot:["shield","受限队列"]};
+  function tile(s,id) {
+    const idea = id === "godot";
+    const missing = idea && !s.installed;
+    const state = missing ? "未安装 · 设想" : idea ? (s.godot ? "已启用 · 模拟" : "已停用 · 模拟") : (s[id] ? "已装配" : "未装配");
+    const caption = {team:s.team && !s.board?"看板已隐藏":"工单与团队聊天",unity:"编辑器与验收",godot:missing?"独立安装 · 设想":s.godot?"隔离运行 · 模拟":"保留授权 · 模拟"}[id];
+    const request = s.queue[id] || 0;
+    const [icon,port] = missing ? ["plug","等待接入"] : !s[id] ? ["pause",idea?"已停用":"未装配"] :
+      request === 1 ? ["list","正在排队"] : request === 2 ? ["check","已取得资源"] : ports[id];
+    return {name:names[id], state, caption, icon, port, missing, request};
+  }
+  function available(s) {
+    const labels = ["普通任务","会话"];
+    if (s.team) {
+      if (s.board) labels.push("团队看板");
+      labels.push("团队聊天");
+    }
+    if (s.unity) labels.push("Unity 验收");
+    if (s.godot) labels.push("Godot 验收（模拟）");
+    return labels;
+  }
+  function impact(s) {
+    if (!s.team && !s.unity) return "两个内置模块都未装配。普通任务仍可开会话、派助手，历史工单仍受保护。";
+    if (!s.team) return "没有团队平台时，普通任务仍可使用 Unity 验收，但只能复用已登记的共享树。";
+    if (!s.unity) return "团队平台可独立运行。需要 Unity 共享验收的旧工单将等待完整装配。";
+    if (!s.board) return "看板入口已隐藏，团队平台仍在运行，聊天审批仍可使用。";
+    return "正式版默认装配两个内置模块。点击模块查看接入详情，开关可预览不同启动组合。";
+  }
+  function details(s) {
+    const id = s.selected, engine = id === "unity" ? "Unity" : "Godot";
+    if (id === "team") return {
+      summary:s.team ? "团队平台把工单退回逻辑接到任务编排里。普通任务仍走原有通知流程。" : "本次启动跳过团队服务和后台轮询。旧工单保留原有归属，不能当普通任务继续执行。",
+      steps:s.team ? [
+        ["box","创建服务","团队聊天提供看板，工单服务复用这块看板。"],
+        ["return","登记退回回调","用户退回交付时，符合条件的工单由平台接手。"],
+        ["network","按需显示入口","团队看板受个人开关控制，聊天审批独立。"]
+      ] : [
+        ["power","跳过平台服务","不启动团队聊天、工单轮询和自动接单。"],
+        ["network","隐藏平台入口","工作台隐藏团队看板，Agent 无法使用工单工具。"],
+        ["shield","保留历史数据","旧工单等待平台恢复，普通任务仍可正常协作。"]
+      ],
+      example:s.team ? (s.board ? ["隐藏看板会怎样？","只关闭看板入口，观察团队聊天是否还在。","模拟隐藏看板"] : ["看板已隐藏","平台仍然装配，团队聊天和审批不受影响。","重新显示看板"]) :
+        ["平台未装配","恢复平台后，工作台仍会沿用看板开关。","模拟装配团队平台"]
+    };
+    if (id === "godot" && !s.installed) return {
+      summary:"未来的接入设想。插件自己负责 Godot 工程识别和验收，向 Host 申请复用资源队列。",
+      steps:[
+        ["box","声明插件能力","插件包列出接口版本、队列标识和所需权限。"],
+        ["shield","检查授权","Host 核对版本和权限，只开放获准的接口。"],
+        ["list","接入通用队列","适配器在隔离进程中运行，任务沿用排队检查。"]
+      ],
+      example:["权限不足会怎样？","安装时取消任一授权，观察 Host 是否会接入插件。","模拟安装 Godot"]
+    };
+    const summary = id === "godot" ? (s.godot ? "已模拟接入。Godot 通过受限接口复用资源队列，工程验收仍由插件处理。" : "已模拟停用。插件仍在列表中，工作台不再提供它的验收入口。") :
+      (s.unity ? "Unity 负责编辑器和验收。任务编排只需询问通用队列，判断任务是否还在排队。" : "本次启动不创建编辑器队列和共享验收服务。已有工作树保护与历史记录仍保留。");
+    const steps = id === "unity" ? (s.unity ? [
+      ["power","启动时装配","Host 按内置清单创建编辑器队列和验收服务。"],
+      ["plug","注册资源队列","Host 核对标识，登记队列和停止动作。"],
+      ["tasks","任务查询排队状态","有效请求仍在排队时，暂缓自动转入待审。"]
+    ] : [
+      ["power","跳过 Unity 工厂","Host 不再登记 Unity 编辑器队列。"],
+      ["network","移除验收入口","Agent 无法发起 Unity 验收或录制。"],
+      ["shield","保留保护规则","需要共享验收的旧工单等待完整装配。"]
+    ]) : s.godot ? [
+      ["shield","授权通过 · 模拟","仅允许使用队列和提交当前任务的验收证据。"],
+      ["plug","复用队列接口","独立的 Godot 队列通过授权接口连接 Host。"],
+      ["tasks","任务沿用原有判断","与 Unity 使用相同的等待规则，两个队列互相独立。"]
+    ] : [
+      ["pause","断开队列 · 模拟","Godot 不再接受新的排队请求。"],
+      ["shield","暂停授权 · 模拟","停用期间无法为任务登记新的验收结果。"],
+      ["data","保留插件 · 模拟","可在管理窗口重新启用，或卸载并撤销授权。"]
+    ];
+    const examples = [
+      ["任务何时需要等待？","为普通任务申请 "+engine+" 编辑器，观察排队对待审的影响。","模拟排队"],
+      ["等待编辑器","请求有效，尚未取得编辑器。排队检查会暂缓任务自动转入待审。","模拟取得编辑器"],
+      ["已取得编辑器","这条请求不再阻止转入待审。任务还要满足其余条件，验收结果另行判断。","释放并结束演示"]
+    ];
+    const idle = id === "unity" ? ["队列未装配","普通任务仍可运行，无法申请 Unity 编辑器。","模拟装配 Unity"] :
+      ["模拟插件已停用","重新启用即可演示排队，不必重新安装。","模拟启用 Godot"];
+    return {summary,steps,example:s[id]?examples[s.queue[id]]:idle};
+  }
+  return {initial,change,tile,available,impact,details,names};
+})();
+</script>
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const icon = id => '<svg class="i" aria-hidden="true"><use href="#'+id+'"/></svg>';
+  const modules = Object.keys(Demo.names);
+  let model = Demo.initial();
+  for (const id of modules) {
+    const el = document.createElement("div");
+    el.className = "node";
+    el.dataset.kind = id;
+    el.innerHTML = '<div class="tile"><button class="pick" aria-controls="detail"><span class="tag">'+(id === "godot" ? "外部设想" : "内置")+'</span>'+
+      '<svg class="art" aria-hidden="true"><use href="#pic-'+id+'"/></svg><span class="name">'+Demo.names[id]+'</span><span class="caption"></span></button>'+
+      '<button class="switch" role="switch"></button></div><div class="wire"><span></span></div>';
+    get("modules").append(el);
+    el.querySelector(".pick").onclick = () => {
+      send("pick",id);
+      if (matchMedia("(max-width:960px)").matches) get("detail").scrollIntoView({block:"nearest"});
+    };
+    el.querySelector(".switch").onclick = () => {
+      if (id === "godot" && !model.installed) showInstaller();
+      else send("switch",id);
+    };
+  }
+  function send(type,id) {
+    model = Demo.change(model,type,id);
+    render();
+  }
+  function render() {
+    for (const node of get("modules").children) {
+      const id = node.dataset.kind;
+      const t = Demo.tile(model,id);
+      node.dataset.live = model[id];
+      node.dataset.request = t.request;
+      node.dataset.chosen = model.selected === id;
+      node.dataset.missing = t.missing;
+      node.querySelector(".pick").setAttribute("aria-pressed",node.dataset.chosen);
+      node.querySelector(".pick").setAttribute("aria-label",t.name+"，"+t.state+"，查看接入详情");
+      node.querySelector(".caption").textContent = t.caption;
+      const btn = node.querySelector(".tile > button:last-child");
+      if (t.missing) {
+        btn.className = "plus";
+        btn.setAttribute("aria-label","模拟安装 Godot 验收");
+        btn.removeAttribute("role");
+        btn.removeAttribute("aria-checked");
+        btn.innerHTML = icon("add");
+      } else {
+        btn.className = "switch";
+        btn.setAttribute("role","switch");
+        btn.setAttribute("aria-checked",String(model[id]));
+        btn.setAttribute("aria-label",(id === "godot"?"模拟启用":"模拟启动时装配")+t.name);
+        btn.textContent = "";
+      }
+      node.querySelector(".wire span").innerHTML = icon(t.icon)+t.port;
+    }
+    const id = model.selected, detail = Demo.details(model), t = Demo.tile(model,id);
+    get("detail").dataset.kind = id;
+    get("name").textContent = t.name;
+    get("state").textContent = t.state;
+    get("state").classList.toggle("off",!model[id] && !t.missing);
+    get("summary").textContent = detail.summary;
+    get("steps").innerHTML = detail.steps.map(([symbol,name,desc])=>'<li><span class="mark">'+icon(symbol)+'</span><b>'+name+'</b><p>'+desc+'</p></li>').join("");
+    get("scene").textContent = detail.example[0];
+    get("outcome").textContent = detail.example[1];
+    get("next").querySelector("span").textContent = detail.example[2];
+    get("install").querySelector("span").textContent = model.installed?"管理 Godot":"模拟安装 Godot";
+    get("install").querySelector("use").setAttribute("href",model.installed?"#box":"#add");
+    get("available").innerHTML = Demo.available(model).map(name=>'<span'+(name.includes("模拟")?' data-sim':'')+'>'+icon("check")+name+'</span>').join("");
+    get("impact").textContent = Demo.impact(model);
+  }
+  get("next").onclick = () => {
+    if (model.selected === "godot" && !model.installed) showInstaller();
+    else send("advance");
+  };
+  get("reset-demo").onclick = () => send("reset");
+  const systemDark = matchMedia("(prefers-color-scheme:dark)");
+  function theme(dark) {
+    document.documentElement.style.colorScheme = dark ? "dark":"light";
+    get("theme").querySelector("use").setAttribute("href",dark?"#sun":"#moon");
+    get("theme").setAttribute("aria-label",dark?"切换为浅色":"切换为深色");
+  }
+  theme(systemDark.matches);
+  get("theme").onclick = () => theme(document.documentElement.style.colorScheme !== "dark");
+  const permissions = [get("allow-queue"),get("allow-proof")];
+  function validate() {
+    const allowed = permissions.every(input=>input.checked);
+    get("confirm").disabled = !allowed;
+    get("warning").hidden = allowed;
+    get("warning").textContent = allowed ? "" : "缺少"+permissions.filter(input=>!input.checked).map(input=>input.id === "allow-queue"?"队列权限":"证据权限").join("和")+"，无法接入。";
+  }
+  function showInstaller() {
+    const managed = model.installed;
+    get("install-title").textContent = managed ? "管理模拟插件" : "模拟安装外部插件";
+    get("install-desc").textContent = managed ?
+      (model.godot?"插件已模拟启用，能够使用以下两项权限。":"插件已模拟停用，以下授权暂停使用。")+" 模拟卸载会撤销授权，其他模块不受影响。" :
+      "插件负责识别工程、运行测试和生成证据。它通过获准的接口与 AMO 通信，在独立进程里运行。";
+    permissions.forEach(input=>{input.checked=true; input.disabled=managed});
+    get("cancel").textContent = managed?"返回":"取消";
+    get("remove").hidden = !managed;
+    get("confirm").textContent = !managed ? "授权并模拟安装" : model.godot ? "模拟停用" : "模拟启用";
+    validate();
+    get("installer").showModal();
+  }
+  get("install").onclick = showInstaller;
+  permissions.forEach(input=>input.onchange=validate);
+  get("confirm").onclick = () => {
+    if (model.installed) send("switch","godot");
+    else send("install",{queue:permissions[0].checked, proof:permissions[1].checked});
+    if (model.installed) get("installer").close();
+  };
+  get("remove").onclick = () => {send("remove");get("installer").close()};
+  for (const btn of document.querySelectorAll("[data-close]")) btn.onclick = () => btn.closest("dialog").close();
+  const source = {
+    unity: [
+      ["创建内置模块","host/src/host-modules.ts","unity() 向 UnityEditorSlots 传入 QueueHost，只交给队列需要的存储、事件、通知和交付查询。"],
+      ["队列接口","host/src/features/verification/resource-queue.ts","UnityEditorSlots 继承 ResourceQueue，后者实现 ResourceEndpoint。"],
+      ["登记队列","host/src/service.ts","registerResourceQueue() 检查队列和存储标识是否重复，登记停止动作。"],
+      ["暂缓自动转待审","host/src/features/tasks/service.ts","只要任一队列的 holdsTask() 返回真，任务就继续等待。取得资源后，这条请求不再算等待。"]
+    ],
+    team:[
+      ["接入团队服务","host/src/host-modules.ts","teamPlatform() 在 register() 中为任务编排设置 queuePlaneReturn。"],
+      ["工单退回","host/src/features/orchestration/service.ts","用户退回根任务交付时尝试交给平台处理。平台未接手才发送常规退回通知。"],
+      ["筛选功能","host/src/features/index.ts","从模块清单合并团队入口和扩展工具。调用仍受装配、角色和个人开关限制。"],
+      ["工作台入口","ui/src/shell/entries.ts","workbenchEntries() 结合模块装配情况和个人开关，分别判断团队平台和团队看板。"]
+    ],
+    godot:[
+      ["先编写 Godot 适配器","host/src/features/verification/resource-queue.ts","可以复用 ResourceEndpoint。工程识别、运行、证据和队列策略仍需实现。"],
+      ["声明内置模块","protocol/src/api.ts","在 MODULE_DEFAULTS 声明模块和默认值。StudioModules 和 studioModules() 使用同一份声明。"],
+      ["登记工厂","host/src/host-modules.ts","在 catalog 登记工厂、工具和路由。实现 ModuleHooks，按需接入宿主回调。"],
+      ["接入功能后重新构建","host/src/features/index.ts","内置清单合并到 FEATURES。补上工作台入口与存储归属，分别验证模块启用和缺席。"]
+    ]
+  };
+  function showSource(id) {
+    get("source-title").textContent = id === "godot" ? "按现有架构新增 Godot" : Demo.names[id]+"的接入点";
+    get("files").innerHTML = source[id].map(([title,path,text])=>"<dt>"+title+"</dt><dd><code>packages/"+path+"</code><p>"+text+"</p></dd>").join("");
+    get("boundary").textContent = id === "godot" ?
+      "目前新增模块要改源码并重新构建。页面演示的独立安装、权限申请和隔离运行都属于未来方案。" :
+      "这些模块随应用一起发布。演示开关模拟不同的启动参数，正式版默认全部装配。现有的业务换版只支持指定服务。";
+    get("source").showModal();
+  }
+  get("compare").onclick = () => showSource("godot");
+  get("show-code").onclick = () => showSource(model.selected);
+  render();
+})();
+</script>
+</body>
+</html>

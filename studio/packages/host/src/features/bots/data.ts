@@ -10,7 +10,6 @@ import { lessonConflicts } from "./lessons.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
-export const TASK_CAPABILITY_GUIDANCE = "【当前任务引用的机器人能力】本清单完整替换此前的能力引用，未列出的能力不再沿用。保持当前任务身份、模型和授权，不扩大任务范围，不联系机器人。遵循用户要求和项目规范。执行前，将每个参与机器人与本次请求相关的职责转化为具体步骤和验收条件，按步骤执行。项目经验仅供参考，按需使用技能，技能不能替代职责要求。交付前逐项核对验收条件，如有未满足项，说明原因。有实质冲突且无法判断时按当前任务的决策流程处理。";
 export const BOT_CONTEXT_GUIDANCE = "收到 AMO Studio 的 [AMO_BOT_CONTEXT] 时，以其中的身份、职责、长期记忆和已分配技能替换旧资料。当前任务和授权仍以本会话的约定为准。";
 
 export function withBotContextGuidance(prompt?: string): string {

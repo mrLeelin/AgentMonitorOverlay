@@ -6,7 +6,7 @@ import type { ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/pro
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 import { LIMIT_CONTINUE_TEXT } from "./wake.js";
 
 // Stage 15 (2026-10-16): the agent's /loop, usage limits and agents resumed with SendMessage. Real SDK against the mock

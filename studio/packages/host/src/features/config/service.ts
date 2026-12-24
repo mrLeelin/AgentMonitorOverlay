@@ -18,7 +18,8 @@ import type { CredentialStore } from "../../runtime/credentials.js";
 import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js";
-import { inTurn } from "@amo-studio/protocol";
+import { inTurn, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
+import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/permissions.js";
 import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays, UNITY_FRAME_RETENTION_KEY, unityFrameRetentionDays } from "../../store/retention.js";
 import { readWorktreeSettings, writeWorktreeSettings } from "../worktrees/settings.js";
 import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bots/data.js";
@@ -52,10 +53,10 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       commonWorkspace: this.commonWorkspace(),
       presets: this.presets(),
       disabledFeatures: this.disabledFeatures(),
-      modules: { teamPlatform: this.host.hasTeamPlatform, unity: !!this.host.unity },
+      modules: this.host.modules,
       teamTasksEnabled: this.host.teamTasksEnabled(),
       ...(this.host.hasTeamPlatform ? { planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store) } : {}),
-      ...(this.host.unity ? { unityFrameRetentionDays: unityFrameRetentionDays(this.store) } : {}),
+      ...(this.host.modules.unity ? { unityFrameRetentionDays: unityFrameRetentionDays(this.store) } : {}),
       worktrees: readWorktreeSettings(this.store),
       botsEnabled: botsEnabled(this.store),
       confirmBotHomeReset: this.store.getKv(CONFIRM_BOT_HOME_RESET_KEY)?.value !== "0",
@@ -272,7 +273,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
       throw new HostError("read_only", "当前工作台未装配团队工单。");
     }
-    if (!this.host.unity && input.unityFrameRetentionDays !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
+    if (!this.host.modules.unity && input.unityFrameRetentionDays !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
     if (input.executionPlanMode !== undefined) {
       if (!isExecutionPlanMode(input.executionPlanMode)) throw new HostError("bad_request", "请选择有效的执行清单模式。");
       this.store.setKv(EXECUTION_PLAN_MODE_KEY, input.executionPlanMode);
@@ -408,6 +409,16 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     const settings = this.settings();
     this.publish({ type: "settings.updated", settings });
     return settings;
+  }
+
+  async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
+    const profile = this.requireProfile(profileId);
+    const choices = await this.choices(profile.id);
+    if (!supportsDispatchPermission(profile.runtime, choices.permissions, scope)) {
+      const label = scope === "read-only" ? "只读" : "工作区可写";
+      throw new HostError("bad_request", `执行渠道「${profile.label}」不支持「${label}」。请通过 task_plan_models 核对该渠道支持的派工权限。`);
+    }
+    return dispatchPermissionId(profile.runtime, scope);
   }
 
   /** The profile's models, efforts and permissions as its CLI offers them, in the person's order and with their defaults. */

@@ -7,7 +7,7 @@ import { MOCK_CLAUDE_MODEL, TINY_PNG_BASE64, defaultClaudeScript, removeTempDir,
 import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
-import { ClaudeRuntime } from "./claude-runtime.js";
+import { ClaudeRuntime } from "../../host-runtimes.js";
 import { writeClaudeLogin } from "./claude-login.js";
 import { ClaudeAccounts } from "./accounts.js";
 

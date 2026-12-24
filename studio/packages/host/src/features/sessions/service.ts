@@ -6,7 +6,9 @@ import { inTurn, isCommon, isLocalRuntime, readExecutionPlan, type ModelOption, 
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, textPreview, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { Feature, type FeatureHost } from "../../core/feature.js";
+import { reportTurn, type ReportFallback } from "./reports.js";
+import { referencedAnnotations } from "../../core/annotation-refs.js";
 import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { buildHandoffDigest } from "./handoff.js";
@@ -22,14 +24,11 @@ import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, homeModel, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
-import { dispatchPermissionId, peerPermission, peerPermissionLevel, supportsDispatchPermission, type PermissionLevel } from "../../runtime/permissions.js";
+import { dispatchPermissionId, peerPermission, peerPermissionLevel, type PermissionLevel } from "../../runtime/permissions.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { captureSessionGitBase, readSessionGitBase, recordWorktreeBoundary } from "../gitreview/session-changes.js";
-import type { TaskPlanExecutionPermission } from "@amo-studio/protocol";
 
-/** Most images one message can carry. */
-const MAX_MESSAGE_IMAGES = 10;
 /** A message from the person still on its way after this long is written to host.log (sendMessage). */
 export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
@@ -39,8 +38,14 @@ type WorktreeSwitch = Pick<Session, "workspaceId" | "profileId" | "runtimeRef" |
   taskId: Id; branch: string; checkout: "sparse" | "full"; paths: string[]; allocatedWorktreeId?: Id;
 };
 
+type SessionDependencies = "attachments" | "config" | "tasks" | "sharedContext";
+
 /** Sessions: conversation, approvals, branches, archive, names and options, terminals. */
-export class SessionsFeature extends Feature<"attachments" | "collab" | "config" | "review" | "tasks" | "sharedContext"> {
+export class SessionsFeature extends Feature<SessionDependencies> {
+  constructor(host: FeatureHost<SessionDependencies>, private readonly reportFallback: ReportFallback) {
+    super(host);
+  }
+
   /** Messages from agents and from Studio: held until the session is free (inbox.ts). */
   readonly inbox = new SessionInbox(this.host, this);
   leadDigest?: (session: Session) => { lines: string[]; told(): void } | undefined;
@@ -165,16 +170,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (task) this.publish({ type: "task.upserted", task });
   }
 
-  async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
-    const profile = this.requireProfile(profileId);
-    const choices = await this.f.config.choices(profile.id);
-    if (!supportsDispatchPermission(profile.runtime, choices.permissions, scope)) {
-      const label = scope === "read-only" ? "只读" : "工作区可写";
-      throw new HostError("bad_request", `执行渠道「${profile.label}」不支持「${label}」。请通过 task_plan_models 核对该渠道支持的派工权限。`);
-    }
-    return dispatchPermissionId(profile.runtime, scope);
-  }
-
   latestReplies(taskId: Id): Record<Id, string> {
     this.requireTask(taskId);
     return this.store.latestTaskReplies(taskId);
@@ -230,13 +225,13 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const session = await this.syncHomeModel(sessionId);
     assertBotTaskEnabled(this.store, session.taskId);
     if (options.afterTurn && session.writer === "terminal-handoff") throw new HostError("read_only", "会话已交给终端，工作台暂时只读。");
-    const referenced = annotations.length ? this.f.review.referencedAnnotations(sessionId, annotations) : null;
+    const referenced = annotations.length ? referencedAnnotations(this.store, sessionId, annotations) : null;
     if (referenced) {
       const result = await this.sendMessage(sessionId, composeAnnotationRefs(text ?? "", referenced.refs), attachments, [], options);
-      referenced.markSent();
+      referenced.markSent((event) => this.publish(event));
       return result;
     }
-    const images = this.images(attachments);
+    const images = this.f.attachments.messageImages(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
     // Only backfill a pending initial baseline (or brand-new session with 0 items) before the first turn writes/commits.
     const gitBase = session.runtime !== "remote" ? readSessionGitBase(this.store, sessionId) : null;
@@ -335,19 +330,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
         return [this.f.attachments.get(i.id)];
       } catch {
         return [];
-      }
-    });
-  }
-
-  /** The uploaded images a message carries, checked: known ids, at most MAX_MESSAGE_IMAGES. */
-  images(attachments: readonly Id[]): Attachment[] {
-    if (!Array.isArray(attachments)) throw new HostError("bad_request", "attachments must be a list of ids");
-    if (attachments.length > MAX_MESSAGE_IMAGES) throw new HostError("bad_request", `at most ${MAX_MESSAGE_IMAGES} images per message`);
-    return [...new Set(attachments)].map((id) => {
-      try {
-        return this.f.attachments.get(String(id));
-      } catch {
-        throw new HostError("bad_request", `attachment ${id} not found`);
       }
     });
   }
@@ -661,7 +643,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // Pin the effective permission on the session so the target runtime receives the exact mode the UI displays
     // (2026-12-07: leaving permission undefined made the UI show defaultPermission like 完全访问 while the runtime fell back to ask/default).
     const resolvedPermission = scope
-      ? await this.resolveDispatchPermission(target.id, scope)
+      ? await this.f.config.resolveDispatchPermission(target.id, scope)
       : filled.permission ?? (targetChoices?.defaultPermission || undefined);
     const current = this.requireSession(sessionId);
     if (current.archivedAt || busy(current) || current.profileId !== s.profileId || current.runtimeRef !== s.runtimeRef || current.pendingHandoff?.fromRuntimeRef !== s.pendingHandoff?.fromRuntimeRef
@@ -993,7 +975,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
     const named = title ? await this.renameSession(session.id, title).catch(() => session) : session;
     // A quick turn may have ended before the session was marked.
-    if (report) this.checkReport(this.requireSession(named.id));
+    if (report) reportTurn(this.store, this.inbox, this.requireSession(named.id), this.reportFallback);
     return named;
   }
 
@@ -1260,18 +1242,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return found;
   }
 
-  /**
-   * session_start's report (2026-10-22, after a session stopped by the person reported a half answer as done and its
-   * real end went unreported): each turn of the session that ends is told to the one that started it, once — done
-   * (its last reply, or only a line when it already left that session mail during the turn), stopped by the person
-   * (no answer yet; the turn that finishes the work reports it), or failed (its error). A turn waiting for the person
-   * has not ended. Which turn was told last is kept, so a restart neither repeats nor loses one.
-   */
+  /** Register reports before the inbox so the caller hears of a finished turn before its next message. */
   watchReports(): void {
     this.host.observe((e) => {
       if (e.type !== "session.upserted") return;
       this.maybeSwitchWorktree(e.session);
-      if (e.session.reportTo) this.checkReport(e.session);
+      if (e.session.reportTo) reportTurn(this.store, this.inbox, e.session, this.reportFallback);
     });
     // The inbox (session_send's messages among them) after the reports: the caller hears of the turn first.
     this.inbox.watch();
@@ -1281,46 +1257,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       else this.store.deleteKv(key);
     }
   }
-
-  private checkReport(s: Session): void {
-    // A copy of a remote session (远程 step 2) is reported where it runs, never again from here.
-    if (isRemoteCopy(s)) return;
-    if (!s.reportTo || s.archivedAt || !(s.status === "idle" || s.status === "completed" || s.status === "interrupted" || s.status === "error")) return;
-    const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
-    if (!turn || turn.type !== "turn" || turn.state === "running") return;
-    const key = `report-turn:${s.id}`;
-    if (this.store.getKv(key)?.value === turn.id) return;
-    const to = s.reportTo;
-    const name = `「${s.title || "未命名会话"}」（${s.id}）`;
-    let text: string;
-    if (turn.state === "interrupted") text = `【你开的会话${name}被人停下了，还没有结论】它接着做完后，结果会再转给你。`;
-    else if (turn.state === "failed") text = `【你开的会话${name}出错停下了】\n${reportExcerpt(turn.error ?? "（没有错误信息）", turn.id)}`;
-    else {
-      const mailed = this.store.listMail({ sessionId: to }).some((m) => m.fromSessionId === s.id && m.createdAt >= turn.startedAt);
-      const [last] = this.store.findItems(s.id, "agent", {}, { newest: true, limit: 1 });
-      const reply = last && last.type === "agent" && last.createdAt >= turn.startedAt ? last.markdown.trim() : "";
-      const excerpt = last && reply ? reportExcerpt(reply, last.id) : "";
-      text = mailed ? `【你开的会话${name}这一轮做完了，它已经用留言把结果发给你】` : `【你开的会话${name}这一轮做完了】\n${excerpt || "（它没有回复文字）"}`;
-    }
-    // Into the caller's inbox (2026-11-04): it goes in once the caller is free, rather than into its running turn.
-    const outcome = turn.state === "failed" ? "failed" : turn.state === "interrupted" ? "interrupted" : "completed";
-    const delivery = this.inbox.put(to, text, undefined, `i-delegation-report-${s.id}-${turn.turnId}`, { purpose: "notification", rebaseOnContextUpgrade: true, delegationReport: { childSessionId: s.id, turnId: turn.turnId, outcome } });
-    this.store.setKv(key, turn.id);
-    delivery.catch(() => {
-      // The caller is gone or archived: it can still read it as mail.
-      try {
-        this.f.collab.sendMail(s.id, { kind: "session", sessionId: to }, text);
-      } catch {
-        // Nowhere to report to.
-      }
-    });
-  }
-}
-
-/** How much of the new session's reply a report carries. */
-function reportExcerpt(body: string, itemId: Id): string {
-  const preview = textPreview(body);
-  return preview === body ? body : `${preview}\n完整记录见 task_read_reply({itemId:"${itemId}"})。`;
 }
 
 /** Checks the shape of a question reply (the answers' sizes are bounded: they go to the model as they are). */

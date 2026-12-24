@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, SessionRuntime, Task } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { HostService } from "../../service.js";
-import { RuntimeRouter, type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
+import { RuntimeRouter } from "../../host-runtimes.js";
+import { type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 

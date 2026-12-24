@@ -23,19 +23,19 @@
       "anchors": [
         { "label": "主控权限设置", "path": "studio/packages/ui/src/settings/LeadPermissionsPage.tsx", "anchor": "export function LeadPermissionsPage(" },
         { "label": "项目与机器人继承顺序", "path": "studio/packages/protocol/src/lead-policy.ts", "anchor": "export function leadFileRule(" },
-        { "label": "自动写入前复核", "path": "studio/packages/host/src/features/tasks/lead-patch-scope.ts", "anchor": "export function reserveAutomaticLeadWrite(" },
+        { "label": "自动写入前复核", "path": "studio/packages/host/src/features/taskfiles/lead-patch-scope.ts", "anchor": "export function reserveAutomaticLeadWrite(" },
         { "label": "工作树占用", "path": "studio/packages/host/src/store/lead-turn.ts", "anchor": "export function leadTurnBusy(" },
-        { "label": "单次修改提案与人工确认", "path": "studio/packages/host/src/features/tasks/lead-patch.ts", "anchor": "export function decideLeadPatch(" },
-        { "label": "主控写入范围与并发检查", "path": "studio/packages/host/src/features/tasks/lead-patch-scope.ts", "anchor": "function checkLeadScope(" },
-        { "label": "文档范围和原文核对", "path": "studio/packages/host/src/features/tasks/lead-patch-file.ts", "anchor": "export function previewDocument(" },
+        { "label": "单次修改提案与人工确认", "path": "studio/packages/host/src/features/taskfiles/lead-patch.ts", "anchor": "export function decideLeadPatch(" },
+        { "label": "主控写入范围与并发检查", "path": "studio/packages/host/src/features/taskfiles/lead-patch-scope.ts", "anchor": "function checkLeadScope(" },
+        { "label": "文档范围和原文核对", "path": "studio/packages/host/src/features/taskfiles/lead-patch-file.ts", "anchor": "export function previewDocument(" },
         { "label": "对话中的逐行预览与回执", "path": "studio/packages/ui/src/chat/LeadPatchCard.tsx", "anchor": "export function LeadPatchCard(" },
-        { "label": "主控与执行卡按清单暂存或本地提交", "path": "studio/packages/host/src/features/tasks/task-git.ts", "anchor": "export function taskGitTools(" },
+        { "label": "主控与执行卡按清单暂存或本地提交", "path": "studio/packages/host/src/features/taskfiles/task-git.ts", "anchor": "export function taskGitTools(" },
         { "label": "现任主控会话设置校验", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "assertSessionOptions(" },
         { "label": "AMO 管理工具白名单", "path": "studio/packages/host/src/mcp/names.ts", "anchor": "LEAD_MANAGEMENT_TOOLS" },
         { "label": "任务管理", "path": "studio/packages/host/src/features/tasks/mcp.ts", "anchor": "task_update" },
         { "label": "画布移动排序", "path": "studio/packages/host/src/features/canvas/mcp.ts", "anchor": "canvas_arrange" },
         { "label": "任务角色切换", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "updateTask(id:" },
-        { "label": "派工权限和渠道校验", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async resolveDispatchPermission" },
+        { "label": "派工权限和渠道校验", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "async resolveDispatchPermission" },
         { "label": "执行卡授权的持久化", "path": "studio/packages/host/src/store/task-execution-permission.ts", "anchor": "export function setTaskExecutionPermission" },
         { "label": "执行阶段与写入路径冲突校验", "path": "studio/packages/host/src/features/taskplans/ownership.ts", "anchor": "export function validateTaskOwnership" },
         { "label": "执行阶段与写入路径持久化", "path": "studio/packages/host/src/store/task-ownership.ts", "anchor": "export function setTaskOwnership" },
@@ -44,7 +44,7 @@
         { "label": "DSH 会话隔离记录", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "dsh-lead-readonly:" }
       ],
       "related": ["studio.leadManagement", "studio.topics", "host.agentMcp", "runtime.common"],
-      "next": ["studio/plans/done/lead-single-edit.md", "studio/packages/host/src/features/tasks/lead-patch.test.ts", "studio/packages/host/src/mcp/lead-permissions.test.ts", "studio/packages/host/src/runtime/claude/lead-policy.test.ts"]
+      "next": ["studio/plans/done/lead-single-edit.md", "studio/packages/host/src/features/taskfiles/lead-patch.test.ts", "studio/packages/host/src/mcp/lead-permissions.test.ts", "studio/packages/host/src/runtime/claude/lead-policy.test.ts"]
     }
   ]
 }

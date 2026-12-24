@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CanvasDoc, ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CodexRuntime } from "./runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "./host-runtimes.js";
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
 import { HostService } from "./service.js";
 import { MIGRATIONS } from "./store/migrations.js";

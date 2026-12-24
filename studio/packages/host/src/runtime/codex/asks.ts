@@ -1,5 +1,5 @@
 import { codexAnswers, elicitationForm, formContent, storedAnswers, type ApprovalDecision, type Id, type QuestionReply, type SessionItem } from "@amo-studio/protocol";
-import { agentCommandProblem } from "../agent-shell.js";
+import type { RuntimePolicy } from "../policy.js";
 import { newId } from "../../store/store.js";
 import type { ServerRequest } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
@@ -24,7 +24,7 @@ export class CodexAsks {
   /** question item id -> the server request waiting for its answer */
   private readonly questions = new Map<Id, PendingQuestion>();
 
-  constructor(private readonly core: CodexCore) {}
+  constructor(private readonly core: CodexCore, private readonly agentCommandProblem: RuntimePolicy["agentCommandProblem"]) {}
 
   // Only a handover of the *same* live RPC connection can reuse an approval receipt.
   // A newly spawned server can reuse request numbers and must take cancelStale instead.
@@ -76,7 +76,7 @@ export class CodexAsks {
     const toolItemId = params.itemId ? this.core.sessionState(s.id).items.get(params.itemId) : undefined;
     const tool = toolItemId ? this.core.store.getItem(toolItemId) : undefined;
     const toolSummary = tool?.type === "tool" ? (kind === "command" ? tool.input : tool.summary) || undefined : undefined;
-    const problem = kind === "command" && agentCommandProblem(this.core.store, s.cwd, toolSummary ?? (Array.isArray(params.command) ? params.command.join(" ") : params.command));
+    const problem = kind === "command" && this.agentCommandProblem(this.core.store, s.cwd, toolSummary ?? (Array.isArray(params.command) ? params.command.join(" ") : params.command));
     if (problem) {
       handle.client.respond(r.id, { decision: "decline" });
       this.core.appendItem(s.id, { type: "notice", level: "warning", message: problem }, { method: r.method });

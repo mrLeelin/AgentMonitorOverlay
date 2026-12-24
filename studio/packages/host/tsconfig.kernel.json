@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "noEmit": true },
+  "include": [
+    "src/core/**/*.ts",
+    "src/runtime/**/*.ts",
+    "src/store/**/*.ts",
+    "src/guidance/**/*.ts",
+    "src/mcp/identity.ts",
+    "src/mcp/instructions.ts",
+    "src/mcp/names.ts",
+    "src/mcp/tool-contract.ts",
+    "src/terminal/launcher.ts"
+  ],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test-support.ts"],
+  "references": [{ "path": "../protocol" }, { "path": "../locate" }]
+}

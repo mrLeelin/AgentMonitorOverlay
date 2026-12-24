@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
-import { CodexRuntime, inputQuestions } from "./codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
+import { inputQuestions } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 
 // Codex's request_user_input and MCP forms against the fake app-server (the real Codex 0.162 only offers

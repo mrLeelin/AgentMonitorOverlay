@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1028" viewBox="0 0 1400 1028" role="img" aria-labelledby="title desc">
+  <title id="title">AMO Studio 模块与装配关系</title>
+  <desc id="desc">工作台从 Host 读取实际装配。启动入口连接任务与会话、六个运行时和两项可选服务。团队平台与 Unity 可以单独装配，业务数据共用 SQLite。审查和协作依赖会话，会话依赖任务，反向通知由 Host 接入。九项服务支持兼容换版，独立 Reviewer 仅打包本地审阅功能。</desc>
+  <defs>
+    <style>
+      text { font-family: "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif; fill:#152e44 }
+      .title { font-size:36px;font-weight:700 } .name { font-size:23px;font-weight:700 }
+      .label { font-size:17px;fill:#4c6376 } .body { font-size:19px }
+      .code { font-family:Consolas,monospace; font-size:17px;fill:#526e84 }
+      .labelBlue { fill:#275898;font-size:16px;font-weight:700 }
+      .labelGreen { fill:#006b58;font-size:16px;font-weight:700 }
+      .arrow { fill:none;stroke:#67839a;stroke-width:2;marker-end:url(#arrow) }
+      .choice { fill:none;stroke:#11816f;stroke-width:2;stroke-dasharray:7 5;marker-end:url(#green) }
+      .card { fill:white;stroke:#c6d5e2;stroke-width:1.5 }
+    </style>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#67839a"/></marker>
+    <marker id="green" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#11816f"/></marker>
+  </defs>
+  <rect width="1400" height="1028" rx="22" fill="#f2f6fa"/>
+  <text x="48" y="61" class="title">AMO Studio 的模块如何连接</text>
+  <text x="50" y="96" class="label">模块化单体 · 内核可独立做类型检查 · 两项内置模块按启动参数装配</text>
+  <path class="arrow" d="M963 67h58"/><text x="1034" y="73" class="label">固定连接</text>
+  <path class="choice" d="M1149 67h58"/><text x="1220" y="73" class="label">可选连接</text>
+
+  <rect class="card" x="48" y="128" width="804" height="119" rx="14"/>
+  <text x="76" y="167" class="name">工作台与 Focus</text>
+  <text x="76" y="200" class="body">看板、画布、任务、Bots 和设置共用入口判断</text>
+  <text x="76" y="226" class="code">shell/entries.ts   ·   shell/views.ts   ·   settings/catalog.ts</text>
+  <rect class="card" x="878" y="128" width="474" height="119" rx="14"/>
+  <text x="906" y="167" class="name">Agent 工具</text>
+  <text x="906" y="200" class="body">按已装配的能力、角色和权限开放工具</text>
+  <text x="906" y="226" class="code">MCP   ·   installedFeatures()</text>
+  <path class="arrow" d="M230 248v52"/><path class="arrow" d="M556 301v-52"/>
+  <text x="245" y="282" class="label">请求</text><text x="571" y="282" class="label">模块信息和事件</text>
+  <path class="arrow" d="M1115 248v52"/>
+  <rect x="48" y="303" width="1304" height="103" rx="14" fill="#173b60"/>
+  <text x="76" y="344" class="name" style="fill:white">Host 启动与关闭</text>
+  <text x="294" y="344" class="code" style="fill:#c6dff5">host-process.ts   ·   host-runtime-catalog.ts   ·   host-modules.ts</text>
+  <text x="76" y="381" class="body" style="fill:#e3effd">读取静态声明，创建服务并按需注册 HTTP 路由与 MCP 工具。关闭时先停止接收新工作，待写入完成后关库。</text>
+  <path class="arrow" d="M339 407v43"/>
+  <path class="choice" d="M808 407v43"/><path class="choice" d="M1178 407v43"/>
+  <rect class="card" x="48" y="453" width="574" height="222" rx="14"/>
+  <text x="76" y="489" class="labelBlue">通用功能</text>
+  <text x="76" y="525" class="name">任务、会话与多 Agent 协作</text>
+  <text x="76" y="558" class="body">主控与执行卡、传话、审批、交付、工作树、资源队列</text>
+  <path d="M76 583h518" stroke="#d2e0eb"/>
+  <text x="76" y="615" class="body" style="font-weight:700">运行时路由和宿主注入的策略</text>
+  <text x="76" y="648" class="label">Codex · Claude · DSH · DeepSeek · Pi · Antigravity</text>
+  <rect x="646" y="453" width="341" height="222" rx="14" fill="#e9f7f3" stroke="#96cec0" stroke-width="1.5"/>
+  <text x="672" y="489" class="labelGreen">可选服务 01</text>
+  <text x="672" y="525" class="name">团队平台</text>
+  <text x="672" y="557" class="body">猩球看板、聊天和工单</text>
+  <text x="672" y="598" class="label">看板关闭时仍保留聊天审批</text>
+  <text x="672" y="648" class="code">teamPlatform</text>
+  <rect x="1011" y="453" width="341" height="222" rx="14" fill="#e9f7f3" stroke="#96cec0" stroke-width="1.5"/>
+  <text x="1037" y="489" class="labelGreen">可选服务 02</text>
+  <text x="1037" y="525" class="name">Unity 工程与验收</text>
+  <text x="1037" y="557" class="body">Editor 排队、运行和证据</text>
+  <text x="1037" y="598" class="label">普通任务可复用已登记的验收树</text>
+  <text x="1037" y="648" class="code">unity</text>
+  <path class="arrow" d="M339 676v39"/><path class="choice" d="M808 676v39"/><path class="choice" d="M1178 676v39"/>
+  <rect class="card" x="48" y="718" width="1304" height="90" rx="14"/>
+  <text x="76" y="756" class="name">共用 SQLite 与历史数据</text>
+  <text x="390" y="756" class="body">迁移顺序统一，按模块管理表结构、键和清理范围</text>
+  <text x="76" y="788" class="label">服务缺席时保留历史工单、原单链接和未完成的验收。两者都装配时，工单通过 OrderVerification 接入验收。</text>
+  <circle cx="58" cy="855" r="6" fill="#11816f"/>
+  <text x="76" y="862" class="body">依赖方向</text>
+  <text x="190" y="862" class="label">审查、协作 → 会话 → 任务。首条消息和回报失败后的留言由 Host 接入。尚未开放外部插件安装。</text>
+  <rect class="card" x="48" y="891" width="640" height="105" rx="14"/>
+  <text x="76" y="931" class="name">兼容换版</text>
+  <text x="76" y="968" class="body">9 项无状态服务可替换，保留运行时、会话和数据库。</text>
+  <rect class="card" x="711" y="891" width="641" height="105" rx="14"/>
+  <text x="739" y="931" class="name">独立 Reviewer</text>
+  <text x="739" y="968" class="body">从本地入口裁剪 Host，只带审阅所需代码和共享数据结构。</text>
+</svg>

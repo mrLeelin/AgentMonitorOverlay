@@ -42,7 +42,7 @@ const START_HELD = "派工启动期间管理权限或前置交付已变化，开
  * A lead organises its managed work directly; a topic session without a lead keeps the editable proposal workflow.
  * Tasks and dependencies are created before any session, and dependent work waits for accepted prerequisites.
  */
-export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions" | "tasks" | "topics" | "orchestration" | "sharedContext"> {
+export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" | "sessions" | "tasks" | "topics" | "orchestration" | "sharedContext"> {
   private starting: Promise<void> | null = null;
   private startScheduled: NodeJS.Immediate | undefined;
   get keepsHostAlive(): boolean { return !!this.starting || !!this.startScheduled; }
@@ -161,7 +161,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (card.networkAccess && this.requireProfile(executor.profileId).runtime !== "codex") throw new HostError("bad_request", `Bot「${name}」的模型渠道不是 Codex，接不了这张已授权联网的卡。`);
     if (!card.executionPermission) return assignedExecutor(this.store, executor, card.workspaceId);
     const label = card.executionPermission === "read-only" ? "只读" : "工作区可写";
-    const permission = await this.f.sessions.resolveDispatchPermission(executor.profileId, card.executionPermission).catch((error: unknown) => {
+    const permission = await this.f.config.resolveDispatchPermission(executor.profileId, card.executionPermission).catch((error: unknown) => {
       if (error instanceof HostError) throw new HostError("bad_request", `Bot「${name}」的模型渠道不支持这张卡的「${label}」授权，换一个 Bot，或先改这张卡的派工权限。`);
       throw error;
     });
@@ -328,7 +328,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         // Only explicit overrides belong to the receipt. Retrying after a change to the lead's settings must not redispatch.
         pinnedDefaults.set(key, { ...(explicitEffort ? { effort } : {}), ...(t.fast !== undefined ? { fast: t.fast } : {}) });
       }
-      const permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.sessions.resolveDispatchPermission(picked.profileId, executionPermission);
+      const permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.config.resolveDispatchPermission(picked.profileId, executionPermission);
       const options = picked.model || effort || typeof fast === "boolean" || permission
         ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}), ...(permission ? { permission } : {}) }
         : undefined;

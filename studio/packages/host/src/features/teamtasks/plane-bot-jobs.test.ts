@@ -8,7 +8,7 @@ import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type Model
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRuntime } from "../../host-runtimes.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
 import { HostError } from "../../core/shared.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -18,7 +18,7 @@ import { Store } from "../../store/store.js";
 import { GorillaTeamBoard, toWorkItemDetail } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
-import { leadPatchScope } from "../tasks/lead-patch-scope.js";
+import { leadPatchScope } from "../taskfiles/lead-patch-scope.js";
 import { originalItemFacts, originalItemIndex, workerItemIndex } from "./dispatch-facts.js";
 
 const project = "pj_fixture";
@@ -500,14 +500,14 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const a = await deliver(itemId, "First");
   const launches: string[] = [];
   const phase = (path: string, value: unknown) => writeFileSync(join(path, "status.json"), JSON.stringify(value));
-  Object.assign(jobs.unityReviews, { startProcess: (path: string) => {
+  Object.assign(host.unity!.reviews, { startProcess: (path: string) => {
     launches.push(path);
     writeFileSync(join(path, "owner.json"), JSON.stringify({ pid: process.pid }));
     phase(path, { state: "recording", editorPid: process.pid });
   } });
   const editor = join(root, "Unity.exe");
   writeFileSync(editor, "isolated runner fixture; no GUI");
-  vi.spyOn(jobs.unityReviews, "botEditor").mockReturnValue(editor);
+  vi.spyOn(host.unity!.reviews, "botEditor").mockReturnValue(editor);
   const startCheck = { action: "start" as const, method: "Fixture.Play", buildTarget: "android" as const };
   // 2026-12-02: the person asks the lead to retry in an ordinary work turn. Its own turn does not block the start or make
   // the run stale, while the person's acceptance still waits for the lead to be idle.
@@ -603,7 +603,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   });
   await vi.waitFor(async () => expect((await jobs.forTask(a.rootTaskId))?.originalReview).toMatchObject({ resultId: duplicateResubmit.id, state: "ready" }), later);
   await expect(jobs.verifyUnityByBot(a.leadId, startCheck)).rejects.toThrow("已停止重复排队");
-  const noMatchingTree = vi.spyOn(jobs.unityReviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
+  const noMatchingTree = vi.spyOn(host.unity!.reviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
   try { await expect(jobs.verifyUnityByBot(a.leadId, startCheck)).rejects.toThrow("返工文件没有变化"); }
   finally { noMatchingTree.mockRestore(); }
   const runHistory = store.getKv("plane-unity.runs")!.value;
@@ -613,8 +613,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const earlierReceiptKey = `plane-unity.bot-report:${a.jobId}:${earlierResultId}:${a.commit}`;
   store.setKv(earlierReceiptKey, JSON.stringify({ ...failedReceipt, runId: earlierRunId }));
   store.setKv("plane-unity.runs", JSON.stringify([{ ...failedRun, id: earlierRunId, resultId: earlierResultId }, ...JSON.parse(runHistory)]));
-  const differentTree = vi.spyOn(jobs.unityReviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
-  const changedRepair = vi.spyOn(jobs.unityReviews, "hasRepairChange").mockReturnValueOnce(true);
+  const differentTree = vi.spyOn(host.unity!.reviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
+  const changedRepair = vi.spyOn(host.unity!.reviews, "hasRepairChange").mockReturnValueOnce(true);
   try { await expect(jobs.verifyUnityByBot(a.leadId, startCheck, true)).rejects.toThrow("连续两轮复现同一组失败"); }
   finally {
     differentTree.mockRestore();

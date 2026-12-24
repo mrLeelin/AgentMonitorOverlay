@@ -33,7 +33,7 @@
       { "label": "可拖动缩放的原生详情窗口与看板隔离", "path": "studio/packages/app/src/platforms/gorilla/card-window.ts", "anchor": "export function createGorillaCardWindow" },
       { "label": "猩球办公原生网页与登录", "path": "studio/packages/app/src/platforms/gorilla/board-view.ts", "anchor": "export function installTeamGorillaView" },
       { "label": "猩球原单会话工具", "path": "studio/packages/host/src/features/teamtasks/mcp.ts", "anchor": "export function teamTasksTools" },
-      { "label": "团队任务本机开关", "path": "studio/packages/host/src/service.ts", "anchor": "teamTasksEnabled(): boolean" },
+      { "label": "团队任务本机开关", "path": "studio/packages/host/src/host-modules.ts", "anchor": "teamTasksEnabled(): boolean" },
       { "label": "原单链接与猩球工单适配", "path": "studio/packages/host/src/features/teamtasks/board.ts", "anchor": "export class TeamBoardHost" },
       { "label": "Bot 接单与验收回写", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "export class PlaneBotJobs" },
       { "label": "接单提问与验收人评论续工", "path": "studio/packages/host/src/features/teamtasks/plane-bot-questions.ts", "anchor": "export class PlaneBotQuestions" },
