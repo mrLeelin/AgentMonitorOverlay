@@ -277,6 +277,7 @@ test("工具版本：源码打包与分发、版本校验、窄窗口和独立�
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   await dialog.getByLabel("搜索设置").fill("分发");
+  await dialog.getByLabel("搜索设置").press("Enter");
   await expect(dialog.getByRole("heading", { name: "环境与维护" })).toBeVisible();
   const version = JSON.parse(readFileSync(join(studioRoot, "packages", "app", "package.json"), "utf8")).version;
   await expect(dialog.getByRole("region", { name: "当前版本" })).toContainText(version);

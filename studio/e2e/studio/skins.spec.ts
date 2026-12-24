@@ -1,3 +1,4 @@
+import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
 import type { Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
@@ -39,8 +40,8 @@ test("skins: preview all five link styles and restore saved references after rel
   await expect(page.locator("html")).toHaveCSS("--amo-ref-session-max", "44ch");
 });
 
-// 自定义外观（2026-12-10，plans/done/studio-custom-skin.md）：界面页的快捷卡换皮肤，外观皮肤页调参数、预览、保存。
-test("skins: quick switch, edit a preset into a copy, preview both modes and go back to the default", async () => {
+// 自定义外观（2026-12-10，plans/done/studio-custom-skin.md）：外观皮肤页切换预设，外观皮肤页调参数、预览、保存。
+test("skins: switch a preset, edit a preset into a copy, preview both modes and go back to the default", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const primary = () => page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--primary").trim());
@@ -49,17 +50,17 @@ test("skins: quick switch, edit a preset into a copy, preview both modes and go 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
 
-  // 界面 → 外观：点一下就换；默认皮肤不在窗口上留任何覆盖。
-  await expect(dialog.getByTestId("skin-quick-default")).toHaveAttribute("aria-checked", "true");
+  await selectSettingsPage(dialog, "外观皮肤");
+  await expect(dialog.getByTestId("skin-card-default")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).not.toHaveAttribute("data-skin");
-  await dialog.getByTestId("skin-quick-cyan").click();
+  await dialog.getByTestId("skin-card-cyan").click();
+  await dialog.getByTestId("skin-save").click();
   await expect(page.locator("html")).toHaveAttribute("data-skin", "cyan");
   expect(await primary()).not.toBe(before);
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "skin-quick-cyan-dark", page);
 
   // 外观皮肤页：改预设的主色，保存时另存为副本并应用。
-  await dialog.getByRole("button", { name: "自定义皮肤…" }).click();
   await expect(dialog.getByTestId("skin-page")).toBeVisible();
   await dialog.getByTestId("skin-card-amber").click();
   await expect(page.locator("html")).toHaveAttribute("data-skin", "amber"); // 同步到当前窗口
@@ -104,7 +105,7 @@ test("skins: a local wallpaper is shrunk, kept across reloads, and custom CSS ca
 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  await dialog.getByRole("button", { name: "自定义皮肤…" }).click();
+  await selectSettingsPage(dialog, "外观皮肤");
   await dialog.getByTestId("skin-card-cyan").click();
   await dialog.getByRole("tab", { name: "背景层次" }).click();
   await dialog.getByRole("radio", { name: "自定义壁纸" }).click();
@@ -178,15 +179,15 @@ test("skins: carbon-cyan preset renders elevated rounded cards, cyan outline and
   await dialog.getByTestId("skin-save").click();
   await expect(page.locator("html")).toHaveAttribute("data-skin", "carbon-cyan");
 
-  await dialog.getByRole("tab", { name: "界面" }).click();
-  await expect(dialog.getByRole("region", { name: "外观" })).toBeVisible();
+  await expect(dialog.getByLabel("HDR 显示（scRGB）")).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "显示", exact: true })).toBeVisible();
   await screenshot(app, "studio", "skin-carbon-cyan-settings-ui", page);
 
-  await dialog.getByRole("tab", { name: "MCP" }).click();
+  await selectSettingsPage(dialog, "MCP");
   await expect(dialog.getByTestId("mcp-kpi-grid")).toBeVisible();
   await screenshot(app, "studio", "skin-carbon-cyan-settings-mcp", page);
 
-  await dialog.getByRole("tab", { name: "工作树管理" }).click();
+  await selectSettingsPage(dialog, "工作树管理");
   await expect(dialog.getByTestId("wt-kpi-grid")).toBeVisible();
   await screenshot(app, "studio", "skin-carbon-cyan-settings-worktrees", page);
 

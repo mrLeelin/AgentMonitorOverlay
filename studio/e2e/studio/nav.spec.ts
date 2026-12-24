@@ -12,6 +12,31 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("团队任务和全部任务在展开和收起左栏时使用不同图标", async () => {
+  studio = await launchStudio({ mockModel: false });
+  const { page, app } = studio;
+  await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("boards") });
+  const nav = page.getByRole("navigation", { name: "范围" });
+  const team = nav.getByRole("button", { name: "团队任务", exact: true });
+  for (const count of [0, 1]) {
+    if (count) await studio.api("POST", "/api/tasks", { workspaceId: ws.id, title: "本地待办" });
+    const all = page.getByTestId("scope-all");
+    await expect(all.locator(".nav-count")).toHaveText(String(count));
+    await expect(all.locator("svg rect")).toBeVisible();
+    await expect(team.locator("svg.lucide-user-round-check")).toBeVisible();
+    await page.getByTestId("nav-collapse").click();
+    const rail = page.getByTestId("nav-rail-all");
+    await expect(rail).toHaveAccessibleName(`全部任务（${count}）`);
+    await expect(rail.locator("svg rect")).toBeVisible();
+    await expect(rail.locator(".nav-rail-pip")).toHaveCount(count);
+    if (count) await expect(rail.locator(".nav-rail-pip")).toHaveText(String(count));
+    await expect(team.locator("svg.lucide-user-round-check")).toBeVisible();
+    if (count) await screenshot(app, "studio", "team-local-board-rail", page);
+    await page.getByTestId("nav-expand").click();
+  }
+});
+
 test("switching topics keeps the selected canvas or board view", async () => {
   studio = await launchStudio();
   const { page } = studio;

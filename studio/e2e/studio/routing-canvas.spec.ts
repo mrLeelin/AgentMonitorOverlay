@@ -1,3 +1,4 @@
+import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
 import { DEFAULT_ROUTING_BEHAVIORS, type StudioSettings } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
@@ -18,12 +19,14 @@ test("派工画布缩放后移动卡片，分组记住位置，顺位单独保�
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-    await dialog.getByRole("tab", { name: "模型分工" }).click();
+    await selectSettingsPage(dialog, "模型分工");
     const node = dialog.locator('.rg-node[data-id="quick"]');
     const grip = node.locator(".rg-lane-top .rg-grip");
     await dialog.getByRole("button", { name: "展开画布" }).click();
     await dialog.getByRole("button", { name: "查看全部" }).click();
     await dialog.getByRole("button", { name: "缩小", exact: true }).click();
+    // The settings dialog enters with a vertical translation. Measure after it settles.
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)).then(() => undefined));
     await grip.hover();
     const before = (await grip.boundingBox())!;
     await page.mouse.down();
@@ -43,9 +46,11 @@ test("派工画布缩放后移动卡片，分组记住位置，顺位单独保�
     await page.mouse.up();
     await expect(dialog.locator(".rg-marquee")).toHaveCount(0);
     await grip.hover();
-    await page.mouse.down();
     const handle = (await grip.boundingBox())!;
-    await page.mouse.move(handle.x + handle.width / 2 - 15, handle.y + handle.height / 2 - 12, { steps: 4 });
+    const x = Math.round(handle.x + handle.width / 2), y = Math.round(handle.y + handle.height / 2);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 15, y - 12, { steps: 4 });
     await page.mouse.up();
     expect((await review.boundingBox())!.x - b.x).toBeCloseTo(-15, 0);
     expect((await node.boundingBox())!.y - a.y).toBeCloseTo(-12, 0);

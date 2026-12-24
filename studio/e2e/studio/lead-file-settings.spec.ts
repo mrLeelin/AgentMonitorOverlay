@@ -1,3 +1,4 @@
+import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
 import type { StudioSettings, Workspace } from "@amo-studio/protocol";
 import { appointment, createBot, firstSession, items, snapshot } from "../support/bot-lead-local.js";
@@ -12,7 +13,7 @@ test("lead file settings persist project and independent Bot choices and apply o
     await createBot(studio, ws, "产品负责人");
     const open = async () => {
       await page.getByRole("button", { name: "设置", exact: true }).click();
-      await page.getByRole("tab", { name: "主控读写权限" }).click();
+      await selectSettingsPage(page.getByRole("dialog", { name: "设置", exact: true }), "主控读写权限");
     };
     const id = (key: string) => page.getByTestId("lp-" + key);
     const setting = id("bot-setting-" + bot.id);

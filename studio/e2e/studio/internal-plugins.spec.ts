@@ -28,6 +28,8 @@ async function manage(studio: Studio) {
   const dialog = studio.page.getByRole("dialog", { name: "设置", exact: true });
   await studio.page.getByRole("button", { name: "设置", exact: true }).click();
   await selectSettingsPage(dialog, "内部插件");
+  const group = dialog.getByRole("button", { name: "模型与会话", exact: true });
+  if (await group.getAttribute("aria-expanded") === "false") await group.click();
   const card = dialog.getByTestId("internal-plugin-usage");
   await expect(card).toContainText("版本 1.0.0 · 接口版本 1");
   await expect(card).toContainText("读取统计所需的用量和渠道信息");

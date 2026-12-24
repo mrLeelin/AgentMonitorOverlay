@@ -66,12 +66,14 @@ test("装配状态同时约束侧栏、设置、机器人入口和工作树回�
       await expect(team).toHaveCount(Number(teamPlatform && board));
       if (teamPlatform && board) {
         await expect(team).toBeVisible();
-        await expect(team.locator("svg path")).toHaveAttribute("d", "M7 3v14m6-14v14");
+        await expect(team.locator("svg.lucide-user-round-check")).toBeVisible();
         await expect(team).toHaveAttribute("aria-pressed", "false");
       }
       await open();
       const platform = dialog.getByRole("button", { name: "平台接入", exact: true });
       await expect(platform).toHaveCount(Number(teamPlatform));
+      await expect(dialog.locator(".settings-sidebar-foot button")).toHaveText(teamPlatform
+        ? ["插件管理", "平台接入", "环境与维护"] : ["插件管理", "环境与维护"]);
       if (teamPlatform) await expect(platform.locator("svg")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "环境与维护", exact: true })).toBeVisible();
       if (!teamPlatform) {

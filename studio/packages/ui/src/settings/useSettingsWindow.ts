@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GORILLA_SETTINGS_PAGE, OPEN_GORILLA_SETTINGS, gorillaTargetAvailable, type GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 import { workbenchEntries } from "../shell/entries.js";
 import { transitionOut } from "../shell/motion.js";
-import { PAGES, isPluginSettingsPage, pageAvailable, type SettingsAvailability, type SettingsPage } from "./catalog.js";
+import { PAGES, isPluginSettingsPage, pageAvailable, type SettingsAvailability, type SettingsTargetPage } from "./catalog.js";
 import { OPEN_SETTINGS_EVENT } from "./navigation.js";
 
 interface SettingsTarget {
-  page?: SettingsPage;
+  page?: SettingsTargetPage;
   routingId?: string;
   botId?: string;
   worktreeProject?: string;
@@ -26,7 +26,7 @@ export function useSettingsWindow(settings: SettingsAvailability | null) {
       return;
     }
     if (target.page && latest.current && !pageAvailable(target.page, latest.current)) {
-      if (isPluginSettingsPage(target.page)) target = { page: "ui" };
+      if (isPluginSettingsPage(target.page)) target = { page: "plugins" };
       else {
         target.gorilla?.onCancel?.();
         return;
@@ -51,7 +51,9 @@ export function useSettingsWindow(settings: SettingsAvailability | null) {
   }, [settings, dismiss]);
   useEffect(() => {
     const onPage = (e: Event) => {
-      const page = PAGES.find(p => p.id === (e as CustomEvent<unknown>).detail);
+      const id = (e as CustomEvent<unknown>).detail;
+      if (id === "internal-plugins" || id === "external-plugins") return open({ page: id });
+      const page = PAGES.find(p => p.id === id);
       if (page) open({ page: page.id });
     };
     const onPlatform = (e: Event) => open({ page: GORILLA_SETTINGS_PAGE.id, gorilla: (e as CustomEvent<GorillaSettingsTarget>).detail });

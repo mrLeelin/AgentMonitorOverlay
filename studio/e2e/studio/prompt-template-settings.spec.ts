@@ -39,7 +39,7 @@ test("settings manages global and project prompt templates", async () => {
   await panel.getByTestId("prompt-save").click();
   await expect(panel.getByTestId("prompt-item")).toHaveCount(3);
   await expect(panel.getByTestId("prompt-preview")).toContainText("alpha");
-  await settings.getByLabel("清空设置搜索").click();
+  await expect(settings.getByLabel("搜索设置")).toHaveValue("");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "prompt-template-settings-dark", page);
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });

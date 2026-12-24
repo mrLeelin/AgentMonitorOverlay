@@ -105,3 +105,17 @@ it("binds dependency names and blocks the corresponding actions as installation 
   const removed = render(readyConnector, orders, chat);
   expect(button(card(removed, "gorilla"), "卸载")).toMatch(/^<button(?![^>]*disabled=)/);
 });
+
+it("renders Bento KPI summary counts and slide-over detail drawer when a plugin is selected", () => {
+  const usage: InternalPluginStatus = { ...bundled, installed: true, enabled: true, state: "running", permissions: ["usage.read", "session.usage"] };
+  const unity: InternalPluginStatus = { ...bundled, id: "unity", name: "Unity 验收", installed: true, enabled: true, state: "ready", permissions: ["unity.verify"], settingsPage: undefined };
+  const html = renderToStaticMarkup(createElement(InternalPluginsPage, {
+    link: { url: "", token: "" }, plugins: [usage, unity], onOpenPage: () => {}, initialDrawerId: "usage",
+  }));
+  expect(html).toContain('data-testid="internal-plugins-kpi"');
+  expect(html).toContain("内置插件总数");
+  expect(html).toContain("运行中进程");
+  expect(html).toContain('data-testid="internal-plugin-drawer"');
+  expect(html).toContain("宿主授权边界（2 项）");
+  expect(html).toContain("usage.read");
+});

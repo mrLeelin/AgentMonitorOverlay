@@ -15,7 +15,9 @@ import { ScratchpadSettings } from "../scratchpad/ScratchpadSettings.js";
 import { DataPage } from "./DataPage.js";
 import { WorktreesPage } from "./WorktreesPage.js";
 import { QuotaPage } from "./QuotaPage.js";
+import { PluginInstaller } from "../external/PluginInstaller.js";
 import { InternalPluginsPage } from "./InternalPluginsPage.js";
+import { ExternalPluginsPage } from "../external/ExternalPluginsPage.js";
 import { useDialogSize } from "../lib/dialogSize.js";
 import { MaintenancePage } from "./MaintenancePage.js";
 import { DevicesPage } from "../devices/DevicesPage.js";
@@ -42,7 +44,7 @@ import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 
-import { GROUPS, matchedKeyword, pageAvailable, pageMeta, pinnedPages, settingsPages, type SettingsPage, type SettingsGroup, type SettingsLayout } from "./catalog.js";
+import { GROUPS, matchingFields, isPluginSettingsPage, type SettingsTargetPage, type PluginFilter, matchedKeyword, pageAvailable, pageMeta, pinnedPages, settingsPages, type SettingsPage, type SettingsGroup, type SettingsLayout } from "./catalog.js";
 
 /** 页头说明 (2026-11-23 设置整理): the paragraph each page opened with, moved word for word under the page's title. */
 const INTROS: Partial<Record<SettingsPage, string>> = {
@@ -55,7 +57,7 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   quota: "Studio 能跟踪的额度：GPT、Claude 订阅的用量，和设置了余额查询的渠道（在 设置 → 模型 里给渠道选查询方式）。左下角点开能看每个窗口剩多少、什么时候重置。",
   mcp: "会话除了 Studio 自带的 amo，还能用哪些 MCP。这里是全局的默认；某个项目可以在「编辑项目」里另外开关，某个会话可以在输入框上方的「MCP」按钮里开关。改了以后，正在运行的 Claude 会话下一次调用工具就能用上 Studio 里加的；换掉本机配置的那几个，要等这一轮回复结束后从下一条消息起生效。DeepSeek 会话从下一条消息起生效。Codex 只用 Studio 里加的、全局开着的，要等 Codex 下次启动（比如重启 Studio）才生效，也不能按项目或会话开关。",
   skills: "集中浏览本机与项目中的技能，找到需要的工作方法。",
-  "internal-plugins": "管理 Studio 随附的本机插件。安装后可按需启用。",
+  plugins: "管理随附插件，或从本机安装和升级外部插件。安装前请核对来源和权限。",
   "git-editor": "点击任务标题下的分支名，用这里选的 Git 编辑器打开该项目的仓库。",
   duty: "到点了就做一件事：开一个会话、跑一条命令，或者 Studio 自带的任务。等待和计时不用模型，只有动作是开会话时才用额度；同一项上一次还没结束，这次就跳过。Studio 退出时值守也停。",
   experimental: "还在试的新功能，默认都关着。打开后入口才出现；用着别扭、出错可以随时关掉，关掉不影响任务和会话的数据。",
@@ -64,10 +66,13 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
 };
 
 // The page and expanded groups last open, for the next time 设置 opens in this window.
-let lastPage: SettingsPage = "ui";
-let lastExpanded: ReadonlySet<SettingsGroup> = new Set(GROUPS.map((g) => g.id));
-/** Settings defaults to all groups open for fast scanning while allowing independent collapse; search temporarily previews matches. */
-export function SettingsDialog({ link, state, settings, page: startPage, startBotId, startRoutingId, startWorktreeProject, gorillaTarget, currentSessionId, onGorillaConnected, onClose, onOpenBotChat, onOpenTask }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; startRoutingId?: string; startWorktreeProject?: string; gorillaTarget?: GorillaSettingsTarget; currentSessionId?: string; onGorillaConnected?: GorillaSettingsTarget["onConnected"]; onClose(): void; onOpenBotChat?: (session: Session) => void; onOpenTask?: (taskId: string, sessionId?: string) => void }) {
+let lastPage: SettingsPage = "chat";
+let lastExpanded: ReadonlySet<SettingsGroup> = new Set(["general"]);
+
+export function SettingsDialog({ link, state, settings, page: target, startBotId, startRoutingId, startWorktreeProject, gorillaTarget, currentSessionId, onGorillaConnected, onClose, onOpenBotChat, onOpenTask }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsTargetPage; startBotId?: string; startRoutingId?: string; startWorktreeProject?: string; gorillaTarget?: GorillaSettingsTarget; currentSessionId?: string; onGorillaConnected?: GorillaSettingsTarget["onConnected"]; onClose(): void; onOpenBotChat?: (session: Session) => void; onOpenTask?: (taskId: string, sessionId?: string) => void }) {
+  const legacyPlugin = target === "internal-plugins" || target === "external-plugins";
+  const startPage = legacyPlugin ? "plugins" : target;
+  const [pluginFilter, setPluginFilter] = useState<PluginFilter>(legacyPlugin ? target : "all");
   const [selectedPage, setPage] = useState<SettingsPage>(startPage ?? lastPage);
   const [expanded, setExpanded] = useState<Set<SettingsGroup>>(() => {
     const next = new Set(lastExpanded);
@@ -77,13 +82,17 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   });
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
-  const [searchPage, setSearchPage] = useState<SettingsPage | null>(null);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
   const entries = workbenchEntries(settings);
   const pages = settingsPages(terms, settings);
-  // Search previews never overwrite the page/groups to restore when it is cleared.
-  const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : pageAvailable(selectedPage, settings) ? selectedPage : "ui";
+  const results = searching ? pages.flatMap(p => {
+    const labels = matchingFields(p.id, terms).filter(label => !label.startsWith("HDR") || window.amo?.hdr);
+    return (labels.length ? labels : [null]).map(field => ({ id: p.id, field }));
+  }) : [];
+  const fallback = isPluginSettingsPage(selectedPage) ? "plugins" : "ui";
+  const page = searching ? undefined : pageAvailable(selectedPage, settings) ? selectedPage : fallback;
+  const content = useRef<HTMLDivElement>(null);
   const activeMeta = page ? pageMeta(page) : null;
   const ModulePage = activeMeta && "render" in activeMeta ? activeMeta.render : null;
   const activeGroup = GROUPS.find((g) => g.id === activeMeta?.group);
@@ -92,19 +101,30 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const pluginSources = page === "plugins" && (
+    <div className="settings-row" role="group" aria-label="插件来源">
+      {([["all", "全部"], ["internal-plugins", "内部插件"], ["external-plugins", "外部插件"]] as const).map(([id, label]) =>
+        <button key={id} type="button" className="chip" aria-pressed={pluginFilter === id} onClick={() => setPluginFilter(id)}>{label}</button>)}
+    </div>
+  );
   const size = useDialogSize("amo.settings.size", 640, 420);
 
   useEffect(() => {
     if (settings && !pageAvailable(selectedPage, settings)) {
-      setPage("ui");
+      setPage(fallback);
+      if (fallback === "plugins") {
+        setPluginFilter("internal-plugins");
+        return;
+      }
       setExpanded(prev => prev.has("general") ? prev : new Set(prev).add("general"));
     }
-  }, [selectedPage, settings]);
+  }, [selectedPage, settings, fallback]);
   useEffect(() => { lastPage = selectedPage; lastExpanded = new Set(expanded); }, [selectedPage, expanded]);
   useEffect(() => setDir(settings?.commonWorkspace?.path ?? ""), [settings?.commonWorkspace?.path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (searching) { setSearch(""); searchInput.current?.focus(); return; }
         onClose();
         return;
       }
@@ -116,7 +136,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, searching]);
 
   async function saveCommon(value: string) {
     setBusy(true);
@@ -136,21 +156,24 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
     if (chosen) setDir(chosen);
   }
 
-  function open(next: SettingsPage, clearSearch = false) {
-    if (clearSearch) { setSearch(""); setSearchPage(null); }
-    if (searching && !clearSearch) setSearchPage(next);
-    else {
-      setPage(next);
-      setExpanded((prev) => {
-        const g = pageMeta(next).group;
-        if (!g) return prev;
-        if (prev.has(g)) return prev;
-        const copy = new Set(prev);
-        copy.add(g);
-        return copy;
-      });
+  function open(next: SettingsPage, field?: string | null) {
+    if (next === "plugins") {
+      setPluginFilter(search.includes("外部") ? "external-plugins" : search.includes("内部") ? "internal-plugins" : "all");
     }
+    setSearch("");
+    setPage(next);
+    const group = pageMeta(next).group;
+    if (group) setExpanded(prev => prev.has(group) ? prev : new Set(prev).add(group));
     setMessage(null);
+    if (searching) requestAnimationFrame(() => {
+      const row = field && content.current?.querySelector<HTMLElement>(`[data-setting-label="${CSS.escape(field)}"]`);
+      if (row) {
+        const control = row.querySelector<HTMLElement>("button[aria-checked=true]") ?? row.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled");
+        (control ?? content.current)?.focus({ preventScroll: true });
+        row.scrollIntoView({ block: "center" });
+      } else content.current?.focus();
+      document.getElementById(`settings-tab-${next}`)?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   function toggleGroup(group: SettingsGroup) {
@@ -170,7 +193,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
             <div className="settings-sidebar-head">
               <div className="settings-sidebar-title-row">
                 <span className="settings-title" aria-hidden="true">设置</span>
-                {searching && <span className="settings-pill brand" aria-hidden="true">匹配 {pages.length}</span>}
+                {searching && <span className="settings-pill brand" aria-hidden="true">匹配 {results.length}</span>}
               </div>
               <div className="settings-search">
                 <span className="settings-search-icon" aria-hidden="true"><IconSearch /></span>
@@ -181,8 +204,12 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   aria-label="搜索设置"
                   placeholder="搜索设置…"
                   value={search}
-                  onChange={(e) => { setSearch(e.target.value); setSearchPage(null); }}
+                  onChange={(e) => { setSearch(e.target.value); }}
                   onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && results[0]) {
+                      e.preventDefault();
+                      open(results[0].id, results[0].field);
+                    }
                     if (e.key === "Escape" && search) {
                       e.preventDefault();
                       e.stopPropagation();
@@ -216,7 +243,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               }
               const next = buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]!;
               next.focus();
-              if (next.dataset.page) open(next.dataset.page as SettingsPage);
+              if (!searching && next.dataset.page) open(next.dataset.page as SettingsPage);
             }}>
               {GROUPS.map((group) => {
                 const children = pages.filter((p) => p.group === group.id);
@@ -251,9 +278,9 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                               aria-selected={page === p.id}
                               aria-controls="settings-page"
                               data-page={p.id}
-                              tabIndex={page === p.id ? 0 : -1}
+                              tabIndex={searching || page === p.id ? 0 : -1}
                               className="settings-tab"
-                              onClick={() => open(p.id)}
+                              onClick={() => open(p.id, results.find(r => r.id === p.id)?.field)}
                             >
                               <span>{p.label}</span>
                               {kw && <span className="settings-tab-match" aria-hidden="true">{kw}</span>}
@@ -268,37 +295,39 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
             </nav>
             <div className="settings-sidebar-foot">
               {pinnedPages.filter(item => pageAvailable(item.id, settings)).map(item => (
-                <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="settings-foot-btn" aria-controls="settings-page"
-                  aria-current={page === item.id ? "page" : undefined} onClick={() => open(item.id, true)}>
-                  <IconGlobe />
+                <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="settings-foot-btn" title={item.id === "maintenance" ? "查看工具版本、运行环境和 CLI 更新" : undefined} aria-controls="settings-page"
+                  aria-current={page === item.id ? "page" : undefined} onClick={() => open(item.id)}>
+                  {item.id === "plugins" ? <IconTerminal /> : item.id === "maintenance" ? <VersionDot /> : <IconGlobe />}
                   <span>{item.label}</span>
                 </button>
               ))}
-              <button
-                type="button"
-                className="settings-foot-btn"
-                aria-current={page === "maintenance" ? "page" : undefined}
-                onClick={() => open("maintenance", true)}
-                title="查看工具版本、运行环境和 CLI 更新"
-              >
-                <VersionDot />
-                <span>环境与维护</span>
-              </button>
             </div>
           </div>
           <div className="settings-page" id="settings-page" role={activeMeta?.group === null ? "region" : page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
             <header className="settings-page-head">
               <div className="settings-page-titles">
                 {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
-                <h2 className="settings-page-title">{page === "maintenance" ? "环境与维护" : activeMeta ? activeMeta.label : "搜索设置"}</h2>
+                <h2 className="settings-page-title">{activeMeta?.label ?? "搜索结果"}</h2>
               </div>
               {page && <div className="settings-page-actions" ref={setActionsSlot} />}
               <button type="button" className="settings-close" onClick={onClose} aria-label="关闭设置" title="关闭设置"><IconX /></button>
             </header>
             <PageActionsSlot.Provider value={actionsSlot}>
-              <div className="settings-page-content" data-layout={layout}>
+              <div ref={content} tabIndex={-1} className="settings-page-content" data-layout={layout}>
                 <div className="settings-page-inner">
-                  {page ? INTROS[page] && <p className="settings-page-intro">{INTROS[page]}</p> : (
+                  {page ? INTROS[page] && <p className="settings-page-intro">{INTROS[page]}</p> : results.length ? (
+                    <SettingCard title="按 Enter 打开首项">
+                      {results.map(({ id, field }) => {
+                        const meta = pageMeta(id);
+                        const group = GROUPS.find(g => g.id === meta.group);
+                        return <button type="button" key={id + field} className="settings-search-result" onClick={() => open(id, field)}>
+                          <span>{field ?? meta.label}</span>
+                          <span className="settings-hint">{[group?.label, field && meta.label].filter(Boolean).join(" / ")}</span>
+                          <IconChevronRight />
+                        </button>;
+                      })}
+                    </SettingCard>
+                  ) : (
                     <div className="settings-search-empty" role="status">
                       <IconSearch />
                       <strong>没有匹配的设置</strong>
@@ -307,7 +336,14 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "network" && <NetworkPage link={link} value={settings?.network} />}
                   {page === "bots" && <BotsPage link={link} state={state} settings={settings} startBotId={startBotId} onOpenChat={onOpenBotChat} />}
-                  {page === "ui" && <UiPage link={link} />}
+                  {page === "ui" && <NotificationPage />}
+                  {page === "chat" && <ChatPreferences link={link} />}
+                  {page === "safety" && <SafetyPage />}
+                  {page === "appearance" && window.amo?.hdr && (
+                    <SettingCard title="显示" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
+                      <HdrDisplayRow />
+                    </SettingCard>
+                  )}
                   {page === "appearance" && <AppearancePage link={link} profiles={state.profiles} />}
 
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
@@ -317,7 +353,18 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   {page === "routing" && <RoutingGroupsPage initialGroupId={startRoutingId} link={link} settings={settings} />}
                   {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
                   {page === "quota" && <QuotaPage link={link} settings={settings} />}
-                  {page === "internal-plugins" && settings?.internalPlugins && <InternalPluginsPage link={link} plugins={settings.internalPlugins} onOpenPage={id => open(id, true)} />}
+                  {page === "plugins" && settings && <>
+                    {settings.externalPlugins && pluginFilter !== "internal-plugins"
+                      ? <PluginInstaller key={link.url} link={link} plugins={settings.externalPlugins}>{pluginSources}</PluginInstaller>
+                      : pluginSources}
+                    {pluginFilter !== "external-plugins" && (settings.internalPlugins
+                      ? <InternalPluginsPage link={link} plugins={settings.internalPlugins} onOpenPage={id => open(id)} />
+                      : <p className="settings-hint">当前 Host 不支持内部插件。</p>)}
+                    {pluginFilter !== "internal-plugins" && <ExternalPluginsPage showInstaller={false} key={link.url} link={link} plugins={settings.externalPlugins} workspaces={state.workspaces} />}
+                  </>}
+                  {page && isPluginSettingsPage(page) && settings?.internalPlugins && <div className="settings-row">
+                    <button type="button" className="btn-ghost small" onClick={() => open("plugins")}>管理插件</button>
+                  </div>}
 
                   {page === "common" && <DefaultFolderSection />}
                   {page === "git-editor" && <GitEditorPage link={link} />}
@@ -388,34 +435,14 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   );
 }
 
-/**
- * 设置 → 界面: grouped into 外观 / 对话 / 输入 cards. Everything here is kept on this machine except 建议的下一句
- * (the Host's chat settings).
- */
-function UiPage({ link }: { link: HostLink }) {
-  const view = useTranscriptView();
+function NotificationPage() {
   const runningGroup = useRunningGroupPref();
   const notifyPrefs = useNotifyPrefs();
-  const workflowPrefs = useWorkflowPrefs();
   const runningGroupId = useId();
   const notifyInAppId = useId();
   const notifySoundId = useId();
-  const wtAutoPermId = useId();
-  const confirmArchiveId = useId();
-  const confirmDeleteId = useId();
-  const scrollOnSendId = useId();
-  const suggestionsId = useId();
-  const jumpOnSend = useScrollOnSend();
-  const chat = useChatSettings(link);
-  const [error, setError] = useState<string | null>(null);
   return (
     <>
-      {window.amo?.hdr && (
-        <SettingCard title="外观" ariaLabel="外观" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
-          <HdrDisplayRow />
-        </SettingCard>
-      )}
-
       <SettingCard title="通知" ariaLabel="通知">
         <SettingField
           icon={<IconSparkle />}
@@ -466,23 +493,18 @@ function UiPage({ link }: { link: HostLink }) {
           />
         </SettingField>
       </SettingCard>
+    </>
+  );
+}
 
-      <SettingCard title="工作树与确认操作" ariaLabel="工作树与确认操作">
-        <SettingField
-          icon={<IconWorktree />}
-          iconTone="green"
-          label="独立工作树自动放宽权限"
-          htmlFor={wtAutoPermId}
-          hint="新建任务勾选独立 Git 工作树时，自动切换到该渠道的推荐隔离权限（如自动接受编辑 / 完全访问）；取消工作树时自动恢复。"
-        >
-          <input
-            id={wtAutoPermId}
-            type="checkbox"
-            className="settings-switch"
-            checked={workflowPrefs.worktreeAutoPermission}
-            onChange={(e) => setWorkflowPref("worktreeAutoPermission", e.target.checked)}
-          />
-        </SettingField>
+function SafetyPage() {
+  const workflowPrefs = useWorkflowPrefs();
+  const wtAutoPermId = useId();
+  const confirmArchiveId = useId();
+  const confirmDeleteId = useId();
+  return (
+    <>
+      <SettingCard title="任务操作">
         <SettingField
           icon={<IconShield />}
           iconTone="amber"
@@ -514,8 +536,40 @@ function UiPage({ link }: { link: HostLink }) {
           />
         </SettingField>
       </SettingCard>
+      <SettingCard title="工作树权限">
+        <SettingField
+          icon={<IconWorktree />}
+          iconTone="green"
+          label="独立工作树自动放宽权限"
+          htmlFor={wtAutoPermId}
+          hint="新建任务勾选独立 Git 工作树时，自动切换到该渠道的推荐隔离权限（如自动接受编辑 / 完全访问）；取消工作树时自动恢复。"
+        >
+          <input
+            id={wtAutoPermId}
+            type="checkbox"
+            className="settings-switch"
+            checked={workflowPrefs.worktreeAutoPermission}
+            onChange={(e) => setWorkflowPref("worktreeAutoPermission", e.target.checked)}
+          />
+        </SettingField>
+      </SettingCard>
+    </>
+  );
+}
 
-      <SettingCard title="对话" ariaLabel="对话">
+function ChatPreferences({ link }: { link: HostLink }) {
+  const view = useTranscriptView();
+  const scrollOnSendId = useId();
+  const suggestionsId = useId();
+  const jumpOnSend = useScrollOnSend();
+  const chat = useChatSettings(link);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <SettingCard title="输入与快捷键" ariaLabel="输入">
+        <InputSettings />
+      </SettingCard>
+      <SettingCard title="阅读与建议" ariaLabel="对话">
         <SettingField icon={<IconRead />} iconTone="cyan" label="工作步骤展示" hint={`${TRANSCRIPT_VIEW_HINTS[view]}。`}>
           <div role="radiogroup" aria-label="工作步骤展示" className="chips">
             {(Object.keys(TRANSCRIPT_VIEW_LABELS) as TranscriptView[]).map((v) => (
@@ -540,10 +594,6 @@ function UiPage({ link }: { link: HostLink }) {
           />
         </SettingField>
         {error && <span className="form-error" role="alert" data-testid="settings-message">{error}</span>}
-      </SettingCard>
-
-      <SettingCard title="输入与快捷键" ariaLabel="输入">
-        <InputSettings />
       </SettingCard>
 
     </>

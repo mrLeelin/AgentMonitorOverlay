@@ -99,7 +99,7 @@ export function SettingField({ label, htmlFor, hint, badge, icon, iconTone = "cy
   children: ReactNode;
 }) {
   return (
-    <div className={`setting-field${stack ? " is-stack" : ""}${icon ? " has-icon" : ""}`} data-testid={testId}>
+    <div className={`setting-field${stack ? " is-stack" : ""}${icon ? " has-icon" : ""}`} data-setting-label={typeof label === "string" ? label : undefined} data-testid={testId}>
       <div className="setting-field-lead">
         {icon && <SettingIconBadge icon={icon} tone={iconTone} size="md" />}
         <div className="setting-field-info">
