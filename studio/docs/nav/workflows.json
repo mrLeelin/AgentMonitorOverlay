@@ -18,7 +18,7 @@
         { "label": "主题自己的路由声明（例）", "path": "studio/packages/protocol/src/duty.ts", "anchor": "DutyRoutes" },
         { "label": "route()", "path": "studio/packages/host/src/http/route.ts", "anchor": "export function route" },
         { "label": "注册（例）", "path": "studio/packages/host/src/features/duty/routes.ts", "anchor": "export function dutyRoutes" },
-        { "label": "服务器收集路由", "path": "studio/packages/host/src/http/server.ts", "anchor": "installedFeatures(service)" },
+        { "label": "服务器收集路由", "path": "studio/packages/host/src/http/server.ts", "anchor": "installedFeatures({ modules: service.configuredModules })" },
         { "label": "界面调用", "path": "studio/packages/ui/src/host/client.ts" }
       ],
       "related": ["host.structure", "studio.archivedCopies", "ui.shell"],

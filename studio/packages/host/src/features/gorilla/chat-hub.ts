@@ -1,6 +1,32 @@
 import { z } from "zod";
+import { HostError } from "../../core/shared.js";
+import { platformRequest } from "../../plugins/platform.js";
+import { callPlugin, pluginEnabled } from "../../plugins/ports.js";
+import type { GorillaChatOperation } from "../../plugins/gorilla.js";
+import type { Store } from "../../store/store.js";
 
-const HUB = "https://messages.dxx.cn/api/v1/agent-hub/agent/v1";
+const HUB = "https://messages.dxx.cn/api/v1/agent-hub/agent/v1/";
+type Method = "GET" | "POST" | "PATCH";
+
+function chatOperation(method: Method, path: string): GorillaChatOperation {
+  const route = path.split("?")[0];
+  switch (`${method} ${route}`) {
+    case "POST /pair": return "pair";
+    case "GET /me": return "identity";
+    case "PATCH /me": return "profile";
+    case "GET /events": return "poll";
+    case "POST /events/ack": return "ack";
+    case "POST /events/extend": return "extend";
+    case "POST /people/find": return "people";
+    case "POST /dm": return "dm";
+  }
+  if (/^\/conversations\/[^/]+\/messages$/.test(route ?? "")) {
+    if (method === "GET") return "history";
+    if (method === "POST") return "send";
+  }
+  if (method === "GET" && /^\/conversations\/[^/]+\/members$/.test(route ?? "")) return "members";
+  throw new HostError("bad_request", "猩球聊天请求不在已登记的接口范围内。");
+}
 export const agentIdentity = z.object({ id: z.string().min(1), name: z.string().min(1), owner: z.object({ id: z.string().min(1) }).optional() });
 
 export const eventEnvelope = z.object({ id: z.string().min(1).max(200), agent_id: z.string(), type: z.string() });
@@ -23,14 +49,42 @@ export class HubFailure extends Error {
 }
 
 export class GorillaChatHub {
-  async request<T>(method: "GET" | "POST" | "PATCH", path: string, schema: z.ZodType<T>, options: { token?: string; body?: unknown; signal?: AbortSignal; wait?: number } = {}): Promise<T> {
-    const timeout = AbortSignal.timeout(options.wait ?? 15_000);
-    const response = await fetch(`${HUB}${path}`, {
-      method, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-      headers: { ...(options.token ? { "x-agent-token": options.token } : {}), ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  constructor(private readonly store: Store, private readonly authorizeChat: () => void) {}
+
+  async request<T>(method: Method, path: string, schema: z.ZodType<T>, options: { token?: string; body?: unknown; signal?: AbortSignal; wait?: number } = {}): Promise<T> {
+    options.signal?.throwIfAborted();
+    const authorize = () => {
+      if (!pluginEnabled(this.store, "gorilla") || !pluginEnabled(this.store, "chat")) {
+        throw new HostError("read_only", "猩球办公连接器或聊天插件未启用。");
+      }
+      this.authorizeChat();
+    };
+    const operation = chatOperation(method, path);
+    const response = await platformRequest({
+      base: HUB, relativePath: path.slice(1), timeoutMs: options.wait ?? 15_000, signal: options.signal,
+      authorize,
+      prepare: async (signal) => {
+        const plan = await callPlugin(this.store, "gorilla", "gorilla.chatPlan", () => {
+          signal.throwIfAborted();
+          authorize();
+          return { operation };
+        });
+        const plannedMethod = plan === "create" ? "POST" : plan === "update" ? "PATCH" : "GET";
+        if (plannedMethod !== method || (plan === "poll") !== (operation === "poll")) {
+          throw new HostError("runtime_error", "猩球聊天请求计划与已授权接口不匹配。");
+        }
+        const json = plannedMethod !== "GET" && options.body !== undefined;
+        return {
+          method: plannedMethod,
+          headers: { ...(options.token ? { "x-agent-token": options.token } : {}), ...(json ? { "Content-Type": "application/json" } : {}) },
+          ...(json ? { body: JSON.stringify(options.body) } : {}),
+        };
+      },
     });
+    options.signal?.throwIfAborted();
     if (!response.ok) throw new HubFailure(response.status);
-    return schema.parse(await response.json());
+    const data: unknown = await response.json();
+    options.signal?.throwIfAborted();
+    return schema.parse(data);
   }
 }

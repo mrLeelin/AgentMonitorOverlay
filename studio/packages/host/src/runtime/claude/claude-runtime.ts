@@ -71,7 +71,7 @@ export { askedQuestions, describeToolUse, retryReason } from "./tool-use.js";
 // the turn's rows (turns.ts), loops and usage limits (wake-control.ts) and the quota (usage-tracker.ts) are parts.
 
 export interface ClaudeRuntimeOptions {
-  teamPlatform?: boolean;
+  teamPlatform?: boolean | (() => boolean);
   store: Store;
   profiles: readonly ModelProfile[];
   providers: Record<string, ClaudeProviderDef>;
@@ -1278,7 +1278,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
-      instructions: bot ? botInstructions(this.options.teamPlatform !== false) : this.options.roleInstructions
+      instructions: bot ? botInstructions(typeof this.options.teamPlatform === "function" ? this.options.teamPlatform() : this.options.teamPlatform !== false) : this.options.roleInstructions
         ? "AMO Studio 工具。使用 amo_whoami 查看当前完整角色卡，使用 amo_guide 查询操作说明。"
         : AMO_MCP_INSTRUCTIONS,
       tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),

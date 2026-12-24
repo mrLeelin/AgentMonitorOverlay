@@ -31,7 +31,7 @@ export interface BusinessGeneration {
 }
 
 export function initialBusiness(host: HostService, build: BusinessBuild): BusinessGeneration {
-  return { build, services: host.business, routes: installedFeatures(host).map((feature) => feature.routes) };
+  return { build, services: host.business, routes: installedFeatures({ modules: host.configuredModules }).map((feature) => feature.routes) };
 }
 
 /** The control request carries only a digest. Resolve every module under the installed
@@ -42,7 +42,7 @@ export async function prepareBusiness(host: HostService, previous: BusinessGener
   if (expected !== build.signature || Object.keys(previous.build.modules).join() !== Object.keys(build.modules).join()) throw conflict();
   const services = { ...previous.services };
   const routes = [...previous.routes];
-  const installed = installedFeatures(host);
+  const installed = installedFeatures({ modules: host.configuredModules });
   for (const [path, digest] of Object.entries(build.modules)) {
     if (previous.build.modules[path] === digest) continue;
     const feature = path.split("/")[1]!;

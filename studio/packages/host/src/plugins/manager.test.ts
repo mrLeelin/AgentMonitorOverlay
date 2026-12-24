@@ -62,6 +62,11 @@ it("rejects ambiguous entries, unsupported APIs, forged grants and arbitrary pat
   expect(() => definePlugins([{ ...spec, apiVersion: 2 }])).toThrow(/不兼容/);
   expect(() => definePlugins([{ ...spec, permissions: ["usage.read"] }])).toThrow(/授权/);
   expect(() => definePlugins([{ ...spec, tools: ["other"] }])).toThrow(/授权/);
+  expect(() => definePlugins([{ ...spec, requires: ["unknown"] }])).toThrow(/缺少/);
+  expect(() => definePlugins([{ ...spec, requires: [spec.id] }])).toThrow(/成环/);
+  expect(() => definePlugins([{ ...spec, requires: ["a", "a"] }])).toThrow(/重复/);
+  expect(definePlugins([...internalCatalog].reverse()).map(entry => entry.id).slice(0, 3)).toEqual(["gorilla", "chat", "orders"]);
+  await expect(manager.change("orders", { action: "configure", preferences: { sessionTool: false, autoRefresh: false } })).rejects.toThrow(/能力/);
   await expect(manager.change("unknown", { action: "install" })).rejects.toThrow(/没有/);
   for (const body of [{ action: "install", entry: "other.js" }, { action: "configure" }, { action: "configure", preferences: { sessionTool: true, autoRefresh: 1 } }]) {
     await expect(manager.change("usage", body)).rejects.toThrow(/操作/);
@@ -164,6 +169,91 @@ it("recovers on demand from process death, limits repeated failures and supports
   expect(launches).toHaveLength(4);
 }, 20000);
 
+it("repairs a failed provider while preserving dependencies and admitted work without replaying lifecycle callbacks", async () => {
+  const pause = vi.fn(), resume = vi.fn();
+  manager.attach("gorilla", { busy: () => true, pause, resume });
+  const read = () => manager.call("gorilla", "gorilla.desktopFiles", () => ({ fileIds: ["a"] }));
+  const before = await read();
+  await expect(manager.change("gorilla", { action: "restart" })).rejects.toThrow(/请先停用/);
+  launches[0]!.child.kill();
+  await vi.waitFor(() => expect(manager.list().find(p => p.id === "gorilla")?.state).toBe("faulted"));
+  await manager.change("gorilla", { action: "restart" });
+  expect(await read()).toEqual(before);
+  expect(manager.enabled("orders") && manager.enabled("chat")).toBe(true);
+  expect(pause).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  expect(launches).toHaveLength(2);
+});
+
+it("closes admission before waiting for work accepted by more than one plugin", async () => {
+  let finish!: () => void;
+  const pending = manager.work(["orders", "unity"], () => new Promise<void>(resolve => { finish = resolve; }));
+  const exited = vi.fn();
+  const closing = manager.stop();
+  const shutdown = closing.then(exited);
+  expect(manager.stop()).toBe(closing);
+  expect(() => manager.work(["orders"], vi.fn())).toThrow(/停用/);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(exited).not.toHaveBeenCalled();
+  finish();
+  await Promise.all([pending, shutdown]);
+  expect(exited).toHaveBeenCalledOnce();
+});
+
+it("keeps an active adapter intact on a failed revocation write and prevents calls after a failed pause or activation", async () => {
+  const pause = vi.fn(), resume = vi.fn();
+  manager.attach("unity", { pause, resume });
+  const rejectWrite = vi.spyOn(store, "setKv").mockImplementationOnce(() => { throw new Error("fixture write failed"); });
+  try { await expect(manager.change("unity", { action: "disable" })).rejects.toThrow(/write failed/); }
+  finally { rejectWrite.mockRestore(); }
+  expect(manager.enabled("unity")).toBe(true);
+  expect(pause).not.toHaveBeenCalled();
+  pause.mockRejectedValueOnce(new Error("fixture pause failed"));
+  await expect(manager.change("unity", { action: "uninstall" })).rejects.toThrow(/pause failed/);
+  expect(manager.list().find(p => p.id === "unity")).toMatchObject({ installed: true, enabled: false });
+  expect(JSON.parse(store.getKv("internal.plugin:unity")!.value)).toMatchObject({ installed: true, enabled: false });
+  expect(() => manager.work(["unity"], vi.fn())).toThrow(/停用/);
+  resume.mockRejectedValueOnce(new Error("fixture resume failed"));
+  await expect(manager.change("unity", { action: "enable" })).rejects.toThrow(/resume failed/);
+  expect(launches[0]!.child.connected).toBe(false);
+  expect(manager.enabled("unity")).toBe(false);
+  expect(JSON.parse(store.getKv("internal.plugin:unity")!.value)).toMatchObject({ installed: true, enabled: false });
+  await manager.change("unity", { action: "enable" });
+  expect(manager.enabled("unity")).toBe(true);
+  expect(pause).toHaveBeenCalledTimes(3);
+  expect(resume).toHaveBeenCalledTimes(2);
+});
+
+it("leaves a plugin without lifecycle callbacks disabled after a failed activation write", async () => {
+  await change("disable");
+  const before = store.getKv("internal.plugin:usage")!.value;
+  const rejectWrite = vi.spyOn(store, "setKv").mockImplementationOnce(() => { throw new Error("fixture write failed"); });
+  try { await expect(change("enable")).rejects.toThrow(/write failed/); }
+  finally { rejectWrite.mockRestore(); }
+  expect(store.getKv("internal.plugin:usage")!.value).toBe(before);
+  expect(status()).toMatchObject({ installed: true, enabled: false, state: "disabled" });
+  expect(launches[0]!.child.connected).toBe(false);
+  expect(manager.allows("usage", "usage.report")).toBe(false);
+  await change("enable");
+  expect(status()).toMatchObject({ enabled: true, state: "running" });
+});
+
+it("a responsive real worker exits via IPC disconnect if the OS kill request is unsuccessful", async () => {
+  await change("restart");
+  const child = launches[0]!.child;
+  const kill = vi.spyOn(child, "kill").mockReturnValueOnce(false);
+  try {
+    await change("disable");
+    expect(kill).toHaveBeenCalledOnce();
+    expect(child.connected).toBe(false);
+    expect(child.exitCode).toBe(0);
+    expect(child.signalCode).toBeNull();
+  } finally {
+    kill.mockRestore();
+    if (child.exitCode === null && !child.signalCode) child.kill();
+  }
+});
+
 it("rejects an incompatible worker handshake and stops the process", async () => {
   const worker = new PluginProcess({ ...internalCatalog[0]!, version: "2.0.0" }, () => {});
   try { await expect(worker.start()).rejects.toThrow(/不兼容/); }
@@ -237,6 +327,20 @@ it("retires a stuck child when the IPC deadline expires", async () => {
   } finally { vi.useRealTimers(); }
   await change("restart");
   expect(status().state).toBe("running");
+});
+
+it("does not revive a dependent on reopen after repairing an inconsistent provider", async () => {
+  await manager.stop();
+  store.setKv("internal.plugin:gorilla", JSON.stringify({ schema: 1, apiVersion: 1, installed: true, enabled: false, preferences: { sessionTool: false, autoRefresh: false } }));
+  manager = new InternalPluginManager(host());
+  expect(manager.enabled("orders")).toBe(false);
+  expect(manager.enabled("chat")).toBe(false);
+  await manager.change("gorilla", { action: "enable" });
+  await manager.stop();
+  manager = new InternalPluginManager(host());
+  expect(manager.enabled("gorilla")).toBe(true);
+  expect(manager.enabled("orders")).toBe(false);
+  expect(manager.enabled("chat")).toBe(false);
 });
 
 it("does not re-enable a broken or newer installation record or overwrite it", async () => {

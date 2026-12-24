@@ -364,7 +364,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   {page === "worktrees" && (
                     <WorktreesPage
                       link={link}
-                      retentionDays={entries.teamPlatform ? settings?.planeWorktreeRetentionDays : undefined}
+                      retentionDays={entries.orders ? settings?.planeWorktreeRetentionDays : undefined}
                       frameDays={entries.unity ? settings?.unityFrameRetentionDays : undefined}
                       worktreeSettings={settings?.worktrees}
                       workspaces={state.workspaces}

@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { studioCatalog } from "../packages/protocol/src/studio-modules.ts";
-import { checkInternalPluginFiles } from "./internal-plugin-files.mjs";
+import { checkInternalPluginFiles, includedPlugin } from "./internal-plugin-files.mjs";
 
 const { entries: builtinEntries, distribution: distributionModules, ids: moduleIds } = studioCatalog;
 
@@ -15,6 +15,10 @@ export function hostSelection(spec) {
 }
 
 export function includeHostFile(path, modules) {
+  if (path.startsWith("plugins/packages/")) {
+    const file = /^plugins\/packages\/([a-z][a-z0-9-]*)\.js$/.exec(path);
+    return !!file && includedPlugin(file[1], modules);
+  }
   // Only registered entry points belong here. Supporting files live under the module's feature directories.
   if (path.startsWith("modules/")) return moduleIds.some(id => modules[id] && "./" + path === builtinEntries[id].entry);
   for (const id of moduleIds) {
@@ -31,7 +35,6 @@ export function checkHostModules(dir, pkg) {
   if (!Object.hasOwn(pkg, "amoHostModules") && !existsSync(join(dist, "builtin-loader.js"))) return;
   const selection = distributionModules(pkg.amoHostModules);
   if (!selection) throw new Error("Studio 程序包缺少 Host 内置模块清单。");
-  if (existsSync(join(dist, "bin.js")) || existsSync(join(dist, "plugins"))) checkInternalPluginFiles(dist);
   const folder = join(dist, "modules");
   if (existsSync(folder)) for (const file of readdirSync(folder)) {
     if (!includeHostFile("modules/" + file, selection)) throw new Error("Host 模块入口与清单不符 ./modules/" + file);
@@ -49,4 +52,8 @@ export function checkHostModules(dir, pkg) {
       }
     }
   }
+  // A Studio manifest requires the Host and its plugin runtime even in a minimal distribution.
+  const bin = lstatSync(join(dist, "bin.js"), { throwIfNoEntry: false });
+  if (!bin?.isFile() || !bin.size) throw new Error("缺少 Studio Host 入口 dist/bin.js。");
+  checkInternalPluginFiles(dist, selection);
 }

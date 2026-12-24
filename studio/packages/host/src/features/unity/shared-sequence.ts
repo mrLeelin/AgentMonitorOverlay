@@ -61,15 +61,20 @@ export function sequenceEditorEnv(dir: string, spec: Pick<UnityLaunch, "runId" |
   };
 }
 
-export function unityBatchArgs(dir: string, spec: UnityLaunch, cwd: string, test?: string) {
-  if (spec.mode === "compile" ? !!test || !!spec.method : !test) throw new Error("Unity 验证模式与测试方法不匹配。");
-  return ["-batchmode", "-projectPath", cwd, "-logFile", join(dir, "editor.log"), ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []),
-    ...(test ? ["-runTests", "-testPlatform", "PlayMode", "-testFilter", test, "-testResults", join(dir, "tests.xml")] : ["-quit"])];
+export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, test?: string) {
+  const parameters = { $project: cwd, $log: join(dir, "editor.log"), $target: spec.buildTarget, $test: test,
+    $results: join(dir, "tests.xml"), $method: spec.method };
+  return spec.recipe.args.map(arg => {
+    if (!arg.startsWith("$")) return arg;
+    const value = parameters[arg as keyof typeof parameters];
+    if (!value) throw new Error("Unity 验证模式与测试方法不匹配。");
+    return value;
+  });
 }
 
 async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>): Promise<void> {
-  const compile = spec.mode === "compile";
-  const args = unityBatchArgs(dir, spec, cwd, test);
+  const compile = spec.recipe.kind === "compile";
+  const args = sequenceEditorArgs(dir, spec, cwd, test);
   const checkBuild = watchUnityBuild(dir, cwd, Date.now());
   const editor = spawn(spec.editor, args, { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
   let failure: UnityBuildFailure | undefined, checking: Promise<void> | undefined;

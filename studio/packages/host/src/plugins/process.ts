@@ -94,6 +94,9 @@ export class PluginProcess {
       if (instance.online || reply.id !== spec.id || reply.version !== spec.version || reply.apiVersion !== spec.apiVersion ||
         !Array.isArray(reply.operations) || JSON.stringify([...reply.operations].sort()) !== JSON.stringify([...spec.operations].sort())) return invalid();
       instance.online = true;
+      // Idle workers must not pin an embedded Host. Pending calls and shutdown have their own deadlines.
+      instance.child.unref();
+      instance.child.channel?.unref();
       this.fault = undefined;
     } else if (!instance.online || reply.kind !== "result") {
       return this.retire(instance, "插件处理请求失败。", true);

@@ -1,6 +1,7 @@
 import { GORILLA_SOURCE_PREFIX } from "@amo-studio/protocol";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
+import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import type { TeamBoardHost } from "./board.js";
 
 type Job = { id: string; bot_id: string; root_task_id: string; topic_id: string | null; item_id: string; source: string; viewer_id: string; sent_result_id: string | null };
@@ -8,11 +9,25 @@ type Receipt = { comment_id: string; requester_comment_id: string | null; rework
 
 export class PlaneBotFeedback {
   canResumeRework?: (botId: string, jobId: string) => boolean;
-  private refreshing = false;
+  private refreshing?: Promise<void>;
+  private paused = false;
   private nextCheck = 0;
   private readonly pending = new Map<string, Promise<void>>();
 
   constructor(private readonly host: PlatformHost<"orchestration" | "botLeads" | "tasks">, private readonly board: TeamBoardHost) {}
+
+  private get running(): boolean { return !this.paused && this.host.store.db.isOpen && pluginEnabled(this.host.store, "orders"); }
+  get busy(): boolean { return !!this.refreshing || this.pending.size > 0; }
+
+  async pause(): Promise<void> {
+    this.paused = true;
+    await Promise.allSettled([this.refreshing, ...this.pending.values()]);
+  }
+
+  resumePlugin(): void {
+    this.paused = false;
+    this.nextCheck = 0;
+  }
 
   private job(botId: string, id: string): Job {
     const job = this.host.store.db.prepare(`SELECT j.* FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
@@ -28,7 +43,7 @@ export class PlaneBotFeedback {
 
   private isCurrent(job: Job, resultId: string): boolean {
     const task = this.host.store.getTask(job.root_task_id);
-    return this.host.teamTasksEnabled() && !!task && !task.archivedAt && !task.managerTaskId && job.sent_result_id === resultId
+    return this.running && this.host.teamTasksEnabled() && !!task && !task.archivedAt && !task.managerTaskId && job.sent_result_id === resultId
       && !!this.host.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE id = ? AND archived_at IS NULL").get(job.id)
       && this.host.orchestration.currentUserAcceptance(task.id, resultId);
   }
@@ -55,7 +70,7 @@ export class PlaneBotFeedback {
 
   /** The global attention view checks outstanding receipts even when the Bot chat is closed. */
   refresh(): void {
-    if (this.refreshing || this.nextCheck > Date.now() || !this.host.teamTasksEnabled()) return;
+    if (!this.running || this.refreshing || this.nextCheck > Date.now() || !this.host.teamTasksEnabled()) return;
     const target = this.board.planeBotTarget();
     if (!target) return;
     const rows = this.host.store.db.prepare(`SELECT j.*, w.rework_text FROM plane_bot_jobs j
@@ -65,9 +80,9 @@ export class PlaneBotFeedback {
         AND j.viewer_id = ? AND j.source GLOB ?`).all(target.viewerId, GORILLA_SOURCE_PREFIX + "*") as (Job & { rework_text: string | null })[];
     if (!rows.length) return;
     this.nextCheck = Date.now() + 25_000;
-    this.refreshing = true;
-    void (async () => {
+    this.refreshing = withPluginWork(this.host.store, "orders", async () => {
       for (const row of rows) {
+        if (!this.running) return;
         const id = row.sent_result_id!;
         try {
           if (!this.isCurrent(row, id)) continue;
@@ -80,10 +95,13 @@ export class PlaneBotFeedback {
           }
         } catch { /* A disconnected account or obsolete result is checked again on a subsequent refresh. */ }
       }
-    })().finally(() => { this.refreshing = false; });
+    }).catch((error: unknown) => {
+      if (this.running) this.host.log(`刷新工单反馈失败：${String(error)}`);
+    }).finally(() => { this.refreshing = undefined; });
   }
 
   async submit(botId: string, id: string, resultId: unknown, rawText: unknown): Promise<string> {
+    if (!this.running) throw new HostError("read_only", "团队工单插件未启用。");
     if (typeof resultId !== "string" || !resultId || typeof rawText !== "string" || !rawText.trim() || rawText.length > 6000) {
       throw new HostError("bad_request", "请填写这版交付的问题或要机器人查看的评论，最多 6000 字。");
     }

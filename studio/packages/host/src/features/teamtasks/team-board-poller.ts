@@ -16,8 +16,10 @@ export class TeamBoardPoller {
   private dirty = false;
   private timer?: ReturnType<typeof setInterval>;
   private stopped = false;
+  private paused = false;
 
-  constructor(private readonly active: () => boolean, private readonly log: (message: string) => void, public intervalMs = DEFAULT_BOARD_REPLIES.pollSeconds * 1000) {}
+  constructor(private readonly active: () => boolean, private readonly log: (message: string) => void,
+    public intervalMs = DEFAULT_BOARD_REPLIES.pollSeconds * 1000, private readonly runPass: (pass: TeamBoardPass) => Promise<void> = pass => pass()) {}
 
   setIntervalMs(ms: number): void {
     if (ms === this.intervalMs) return;
@@ -29,7 +31,7 @@ export class TeamBoardPoller {
 
   /** Whether passes should keep going: false after stop or once team tasks are off or the store is closed. */
   get running(): boolean {
-    return !this.stopped && this.active();
+    return !this.stopped && !this.paused && this.active();
   }
 
   get checking(): boolean { return !!this.pending; }
@@ -39,7 +41,7 @@ export class TeamBoardPoller {
   }
 
   start(): void {
-    if (this.timer) return;
+    if (this.timer || this.paused) return;
     this.stopped = false;
     void this.poke();
     this.schedule();
@@ -62,6 +64,17 @@ export class TeamBoardPoller {
     await this.pending;
   }
 
+  pause(): Promise<void> {
+    this.paused = true;
+    return this.shutdown();
+  }
+
+  resume(): void {
+    this.paused = false;
+    this.start();
+    if (!this.pending) void this.poke();
+  }
+
   poke(): Promise<void> {
     if (!this.running) return Promise.resolve();
     if (this.pending) {
@@ -74,8 +87,8 @@ export class TeamBoardPoller {
         for (const [name, pass] of this.passes) {
           if (!this.running) return;
           // One board being unreachable must not keep the other passes from running.
-          try { await pass(); }
-          catch (error) { this.log(`team board poll ${name}: ${String(error)}`); }
+          try { await this.runPass(pass); }
+          catch (error) { if (this.running) this.log(`team board poll ${name}: ${String(error)}`); }
         }
       } while (this.dirty && this.running);
     }).finally(() => {

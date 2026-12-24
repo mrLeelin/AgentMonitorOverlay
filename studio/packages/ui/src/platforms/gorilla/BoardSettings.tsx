@@ -61,9 +61,10 @@ function IconTip() {
   );
 }
 
-export function BoardSettings({ link, enabled, pendingCard, session: controlledSession, onConnected, onStatus }: {
+export function BoardSettings({ link, enabled, orders, pendingCard, session: controlledSession, onConnected, onStatus }: {
   link: HostLink;
   enabled: boolean | undefined;
+  orders: boolean;
   pendingCard?: GorillaCardSelection;
   session?: "ready" | "login" | "unavailable";
   onConnected?(status: GorillaRobotStatus): void;
@@ -148,12 +149,12 @@ export function BoardSettings({ link, enabled, pendingCard, session: controlledS
 
   return (
     <div className="gorilla-settings gorilla-platform-fields">
-        <SettingCard title="团队任务">
+        {orders && <SettingCard title="团队任务">
           <SettingField label="在左栏显示团队任务" htmlFor={`${id}-enabled`} hint="关闭后暂停自动接单，保留连接、分配规则和原单关联。">
             <SettingSwitch id={`${id}-enabled`} testId="feature-teamtasks" checked={shownEnabled === true} disabled={enabled === undefined || toggleBusy} onChange={(next) => void toggle(next)} />
           </SettingField>
           {toggleError && <p className="form-error" role="alert">{toggleError}</p>}
-        </SettingCard>
+        </SettingCard>}
         {pendingCard && (
           <div className="gorilla-pending-banner" role="status">
             <strong>连接后继续派工</strong>
@@ -290,17 +291,17 @@ export function BoardSettings({ link, enabled, pendingCard, session: controlledS
         )}
 
         {window.amo?.teamGorilla && <SettingCard title="看板网页登录">
-          <SettingField label={session === "ready" ? "已登录" : session === "login" ? "未登录" : session === "unavailable" ? "暂时无法检查登录" : "检查登录中…"} hint="打开原单、指派和编辑看板时使用你的猩球账号。">
+          <SettingField label={session === "ready" ? "已登录" : session === "login" ? "未登录" : session === "unavailable" ? "暂时无法检查登录" : "检查登录中…"} hint={orders ? "打开原单、指派和编辑看板时使用你的猩球账号。" : "使用你的猩球账号管理看板连接。"}>
             {session === "ready"
               ? <span className="gorilla-status-pill" data-state="connected">登录态有效</span>
               : session !== undefined && <button type="button" className="btn-ghost small" onClick={() => { void window.amo?.teamGorilla?.signIn().catch((cause) => setError(teamBoardMessage(cause))); }}>登录猩球办公</button>}
           </SettingField>
         </SettingCard>}
 
-        <p className="gorilla-dispatch-tip">
+        {orders && <p className="gorilla-dispatch-tip">
           <IconTip />
           <span>在看板卡片右键选择「交给 AMO Bot」，即可按单选择接单机器人、本地项目与独立工作树。</span>
-        </p>
+        </p>}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { reopenedCompletion } from "@amo-studio/protocol";
 import type { Id, PlaneBotJob, PlaneOriginalReview as OriginalReviewState, PlaneUnityRun, SharedContextView, Task, TaskResult, TaskWorkflow as Workflow } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
+import { useWorkbenchEntry } from "../lib/features.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import { DeliveryArtifacts, DeliveryEvidence } from "./DeliveryEvidence.js";
@@ -13,11 +14,12 @@ import "./context.css";
 const RESULT_LABEL = { submitted: "待主控验收", accepted: "已验收", returned: "已退回", manual: "用户手动完成" } as const;
 
 /** The board remains inspectable while the manager handles routine decisions and verifies deliveries. */
-export function TaskWorkflow({ link, task, tasks, onOpenTask, onReview, planeBot = false, separatePlaneReview = false, waitingForBot = false, reviewTarget, unityRun, splitDelivery = false, originalReview, onJobChange, onOpenDiagnostics }: {
+export function TaskWorkflow({ link, task, tasks, onOpenTask, onReview, planeBot = false, separatePlaneReview = false, waitingForBot = false, reviewTarget, unityRun: recordedUnityRun, splitDelivery = false, originalReview, onJobChange, onOpenDiagnostics }: {
   onReview?(): void;
   link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; planeBot?: boolean | "manual"; separatePlaneReview?: boolean; waitingForBot?: boolean; reviewTarget?: HTMLElement | null; unityRun?: PlaneUnityRun; splitDelivery?: boolean;
   originalReview?: OriginalReviewState; onJobChange?(job: PlaneBotJob): void; onOpenDiagnostics?(): void;
 }) {
+  const unityRun = useWorkbenchEntry("unity") ? recordedUnityRun : undefined;
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryError, setRetryError] = useState("");

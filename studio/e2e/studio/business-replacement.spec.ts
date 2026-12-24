@@ -92,12 +92,29 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
     expect(await (await fetch(control, { headers })).json()).toEqual(before);
     await readBack();
 
+    const switchable = [...(teamPlatform ? ["orders", "chat", "gorilla"] : []), ...(unity ? ["unity"] : [])];
+    for (const id of switchable) await plugins.change(id, { action: "disable" });
+    const checkDisabled = async () => {
+      for (const path of ["/api/team-board/gorilla/status", "/api/team-board/reply-settings", "/api/gorilla/chat/attention"]) {
+        const result = await fetch(address + path, { headers });
+        expect(result.status).toBe(404);
+        expect(await result.json()).toMatchObject({ error: { code: "not_found" } });
+      }
+      expect(plugins.list().filter(p => p.enabled).map(p => p.id)).toEqual(["usage"]);
+      expect(plugins.list().find(p => p.id === "usage")?.state).toBe("running");
+    };
+    await checkDisabled();
     fail = false;
     const after = await replace(build.signature);
     expect(after).toMatchObject({ status: 200, body: { hostPid: server.hostPid, runtimePid: before.runtimePid, businessSignature: build.signature } });
     expect(server.hostPid).not.toBe(before.hostPid);
     expect(service.sessions).toBe(sessions);
     expect(service.runtime).toBe(runtime);
+    await checkDisabled();
+    for (const id of switchable.reverse()) await plugins.change(id, { action: "enable" });
+    const chat = await fetch(address + "/api/gorilla/chat/attention", { headers });
+    expect(chat.status).toBe(teamPlatform ? 200 : 404);
+    await chat.json();
     expect(service.unity).toBe(verification);
     expect(service.internalPlugins).toBe(plugins);
     if (orders) expect(service.teamTasks).toBe(orders);

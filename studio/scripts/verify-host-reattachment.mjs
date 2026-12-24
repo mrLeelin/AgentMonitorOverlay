@@ -14,6 +14,7 @@ const temp = mkdtempSync(join(tmpdir(), "amo-host-reattach-"));
 const dataDir = join(temp, "data");
 const workspacePath = join(temp, "workspace");
 const snapshot = store => ({
+  plugins: store.db.prepare("SELECT * FROM kv WHERE key LIKE 'internal.plugin:%' ORDER BY key").all(),
   migrations: store.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all(),
   links: store.db.prepare("SELECT * FROM local_gorilla_board_links").all(),
   orders: store.db.prepare("SELECT * FROM plane_bot_jobs").all(),
@@ -48,7 +49,10 @@ try {
         store.db.prepare("INSERT INTO plane_bot_approvals (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at) VALUES ('job', 'v1', 'approve', '{}', 'base', ?, ?, '{}', ?)").run(workspace.id, workspacePath, now);
         store.setKv("plane-bot.shared-unity:" + id, "2");
         service.config.updateSettings({ teamTasksEnabled: false, planeWorktreeRetentionDays: 14, unityFrameRetentionDays: 90 });
+        await service.internalPlugins.change("chat", { action: "uninstall" });
+        await service.internalPlugins.change("usage", { action: "disable" });
         expected = snapshot(store);
+        assert.equal(expected.plugins.length, 2);
         assert.equal(expected.orders.length, 1);
         assert.equal(expected.approvals.length, 1);
         assert.equal(expected.verification.length, 1);
@@ -56,6 +60,8 @@ try {
         assert.equal(expected.settings.length, 3);
       }
       const settings = service.config.settings();
+      assert.equal(settings.internalPlugins.find(entry => entry.id === "usage")?.state, "disabled");
+      assert.equal(settings.internalPlugins.find(entry => entry.id === "chat")?.state, modules.teamPlatform ? "uninstalled" : undefined);
       assert.equal(settings.planeWorktreeRetentionDays, modules.teamPlatform ? 14 : undefined);
       assert.equal(settings.unityFrameRetentionDays, modules.unity ? 90 : undefined);
       if (!modules.teamPlatform || !modules.unity) {

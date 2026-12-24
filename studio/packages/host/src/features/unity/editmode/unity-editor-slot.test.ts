@@ -65,6 +65,25 @@ const history = (): EditorUsage[] => JSON.parse(store.getKv("editor-usage.v1")?.
 const prepared = { testMethod: "Example.EditMode.Check" };
 const scoped = { ...prepared, reuseScope: { entry: "Panel.Bind", sampleVersion: "cases-v1", environment: "Editor A, Windows" } };
 const samples = [{ input: "a", expected: "A", display: "A" }, { input: "b", expected: "B", display: "B" }];
+
+it("rejects every stale Unity Editor request after disabling the plugin", async () => {
+  const session = worker(), slots = host.editorSlots;
+  const request = slots.request.bind(slots);
+  await host.internalPlugins.change("unity", { action: "disable" });
+  const state = {
+    tasks: store.listTasks(),
+    queue: store.getKv("unity-editor-slots"),
+    recovery: store.getKv("unity-editor-recovery"),
+  };
+  const reads = vi.spyOn(store, "getSession");
+  for (const action of ["discover", "acquire", "begin", "result", "reuse", "status", "release"] as const) {
+    expect(() => request(session.id, action, undefined, prepared)).toThrow(/插件已停用/);
+  }
+  expect(reads).not.toHaveBeenCalled();
+  expect(store.listTasks()).toEqual(state.tasks);
+  expect(store.getKv("unity-editor-slots")).toEqual(state.queue);
+  expect(store.getKv("unity-editor-recovery")).toEqual(state.recovery);
+});
 function acquireScoped(sessionId: string) {
   const grant = host.editorSlots.request(sessionId, "acquire", undefined, scoped);
   if (!("editMode" in grant) || !grant.editMode?.runId) throw new Error("expected versioned test");

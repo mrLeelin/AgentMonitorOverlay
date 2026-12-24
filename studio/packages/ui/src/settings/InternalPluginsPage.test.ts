@@ -10,9 +10,9 @@ const bundled: InternalPluginStatus = {
   state: "uninstalled", preferences: { sessionTool: false, autoRefresh: false },
 };
 
-function render(plugin: InternalPluginStatus) {
+function render(...plugins: InternalPluginStatus[]) {
   return renderToStaticMarkup(createElement(InternalPluginsPage, {
-    link: { url: "", token: "" }, plugins: [plugin], onOpenPage: () => {},
+    link: { url: "", token: "" }, plugins, onOpenPage: () => {},
   }));
 }
 
@@ -62,4 +62,46 @@ it("shows enable and uninstall after installation, while keeping the statistics 
   expect(disabled).toContain(">启用</button>");
   expect(disabled).toContain(">卸载</button>");
   expect(disabled).not.toContain("打开用量统计");
+});
+
+it("binds dependency names and blocks the corresponding actions as installation and enablement change", () => {
+  const connector: InternalPluginStatus = {
+    ...bundled, id: "gorilla", name: "测试连接器", permissions: ["gorilla.board"], settingsPage: undefined,
+  };
+  const orders: InternalPluginStatus = {
+    ...connector, id: "orders", name: "测试工单", requires: ["gorilla"], permissions: ["orders.manage"],
+  };
+  const chat: InternalPluginStatus = {
+    ...connector, id: "chat", name: "测试聊天", requires: ["gorilla"], permissions: ["chat.messaging"],
+  };
+  const card = (html: string, id: string) => html.split(`data-testid="internal-plugin-${id}">`)[1]?.split("</section>")[0] ?? "";
+  const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
+  const missing = card(render(orders), "orders");
+  expect(missing).toContain("gorilla（本版本未提供）");
+  expect(button(missing, "安装")).toContain('disabled=""');
+  const uninstalled = card(render(connector, orders), "orders");
+  expect(uninstalled).toContain("测试连接器（未安装）");
+  expect(button(uninstalled, "安装")).toContain('disabled=""');
+
+  const installedConnector = { ...connector, installed: true, state: "disabled" } as const;
+  const canInstall = render(installedConnector, orders);
+  expect(button(card(canInstall, "orders"), "安装")).toMatch(/^<button(?![^>]*disabled=)/);
+  const installedOrders = { ...orders, installed: true, state: "disabled" } as const;
+  const installed = render(installedConnector, installedOrders, chat);
+  expect(card(installed, "orders")).toContain("测试连接器（已停用）");
+  expect(button(card(installed, "orders"), "启用")).toContain('disabled=""');
+  expect(button(card(installed, "gorilla"), "卸载")).toContain("请先卸载 测试工单");
+  const readyConnector = { ...installedConnector, enabled: true, state: "ready" } as const;
+  const ready = render(readyConnector, installedOrders, chat);
+  expect(button(card(ready, "orders"), "启用")).toMatch(/^<button(?![^>]*disabled=)/);
+  expect(button(card(ready, "gorilla"), "停用")).toMatch(/^<button(?![^>]*disabled=)/);
+  const running = render({ ...readyConnector, state: "faulted" }, { ...installedOrders, enabled: true, state: "running" }, chat);
+  expect(card(running, "orders")).toContain("测试连接器（故障）");
+  expect(button(card(running, "gorilla"), "停用")).toContain("请先停用 测试工单");
+  // Repair the failed process without pausing or replaying the dependent's work.
+  expect(button(card(running, "gorilla"), "重试")).toMatch(/^<button(?![^>]*disabled=)/);
+  expect(button(card(running, "gorilla"), "停用")).toContain('disabled=""');
+  expect(button(card(running, "gorilla"), "卸载")).toContain('disabled=""');
+  const removed = render(readyConnector, orders, chat);
+  expect(button(card(removed, "gorilla"), "卸载")).toMatch(/^<button(?![^>]*disabled=)/);
 });

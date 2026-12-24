@@ -1,5 +1,7 @@
 import type { ModuleFactoryHost, ModuleLifecycle, ModuleToolContext } from "../module-ports.js";
 import { WorkOrder } from "../store/work-order.js";
+import { pluginEnabled, withPluginWork } from "../plugins/ports.js";
+import type { PluginBinding } from "../feature-registration.js";
 import { GorillaFeature } from "../features/gorilla/service.js";
 import { TeamTasksFeature } from "../features/teamtasks/service.js";
 import { teamTasksRoutes } from "../features/teamtasks/routes.js";
@@ -22,43 +24,89 @@ export const extraTools = {
   bots: ({ service, caller }: ModuleToolContext<"teamPlatform">) => planeBotChatTools(service, caller),
 };
 
+export const bindings = {
+  teamtasks: {
+    owner: "orders",
+    routeOwners: path => path.includes("/unity-review") ? ["orders", "unity"] : ["orders"],
+    toolOwners: name => name === "team_unity_verification" ? ["orders", "unity"] : ["orders"],
+  },
+  gorilla: {
+    owner: "chat",
+    routeOwners: path => path.startsWith("/api/gorilla/chat") ? ["chat"] :
+      path.startsWith("/api/team-board/gorilla/local/") ? ["orders"] : ["gorilla"],
+  },
+  bots: { owner: "orders" },
+} satisfies Record<string, PluginBinding>;
+
 export function create(host: ModuleFactoryHost<"teamPlatform">) {
   const { verification } = host;
   const chat = new GorillaFeature(host.chat);
   const orders = new TeamTasksFeature(host.orders, chat.board, verification);
   const jobs = orders.planeBots;
+  const orderActive = () => pluginEnabled(host.store, "orders");
+  const chatActive = () => pluginEnabled(host.store, "chat");
+  let workflows = false, connected = false;
+  const watchOrders = () => {
+    jobs.watch();
+    orders.planeQuestions.watch();
+  };
+  const afterQueues = () => {
+    orders.loadReplies();
+    orders.planeAutoIntake.watch();
+  };
   return {
     chat, orders,
-    keepsHostAlive: () => chat.keepsHostAlive || orders.keepsHostAlive,
+    plugins: {
+      orders: {
+        busy: () => orders.pluginBusy(),
+        pause: () => orders.pausePlugin(),
+        resume() {
+          if (workflows) { watchOrders(); afterQueues(); }
+          orders.resumePlugin();
+        },
+      },
+      chat: {
+        busy: () => chat.pluginBusy(),
+        pause: () => chat.pausePlugin(),
+        resume() { chat.resumePlugin(connected); },
+      },
+    },
+    keepsHostAlive: () => (chatActive() && chat.keepsHostAlive) || (orderActive() && orders.keepsHostAlive),
     register() {
-      if (verification) host.orchestration.verifiedChecks = (task, result, doc) => jobs.verifiedUnityChecks(task, result, doc);
-      host.orchestration.queuePlaneReturn = (id, result) => jobs.queueEngineeringReturn(id, result);
+      if (verification) host.orchestration.verifiedChecks = async (task, result, doc) => {
+        if (!orderActive() || !pluginEnabled(host.store, "unity")) return;
+        return withPluginWork(host.store, "orders", () => withPluginWork(host.store, "unity", () => jobs.verifiedUnityChecks(task, result, doc)));
+      };
+      host.orchestration.queuePlaneReturn = (id, result) => orderActive() && jobs.queueEngineeringReturn(id, result);
       jobs.reclaimExecution = (scope, result, eligible) => host.taskPlans.worktrees.reclaimPlaneExecution(new WorkOrder(host.store, scope), result, eligible);
       jobs.restoreExecution = (scope, result) => host.taskPlans.worktrees.restorePlaneExecution(new WorkOrder(host.store, scope), result);
-      host.topics.restorePlaneWorktrees = id => jobs.restoreTopicWorktrees(id);
+      host.topics.restorePlaneWorktrees = async id => {
+        if (orderActive()) await withPluginWork(host.store, "orders", () => jobs.restoreTopicWorktrees(id));
+      };
       host.data.retainedWorktreeTasks = id => jobs.retainedWorktreeTasks(id);
       host.worktrees.orderReclamation = id => {
-        if (host.platformUnavailable(id)) return;
+        if (!orderActive() || host.platformUnavailable(id)) return;
         const job = jobs.worktreeReclamation(id);
         return job && { order: new WorkOrder(host.store, job.scope), result: job.result, eligible: job.eligible, reclaimAt: job.reclaimAt };
       };
-      host.taskPlans.workerItemIndex = (id, root) => orders.workerItemIndex(id, root);
-      host.botLeads.holders.assignmentApproved = (key, taskId, botId) => chat.assignmentApproved(key, taskId, botId);
+      host.taskPlans.workerItemIndex = (id, root) => orderActive() ? orders.workerItemIndex(id, root) : "";
+      host.botLeads.holders.assignmentApproved = (key, taskId, botId) => chatActive() && chat.assignmentApproved(key, taskId, botId);
     },
     stop() { return orders.poller.shutdown(); },
-    connect(lifecycle: ModuleLifecycle) { lifecycle.start("gorilla", () => chat.start(), () => chat.stop()); },
-    maintain(lifecycle: ModuleLifecycle) { lifecycle.start("board-poller", () => orders.poller.start()); },
+    connect(lifecycle: ModuleLifecycle) {
+      lifecycle.start("gorilla", () => { connected = true; if (chatActive()) chat.start(); }, () => chat.stop());
+    },
+    maintain(lifecycle: ModuleLifecycle) { lifecycle.start("board-poller", () => { if (orderActive()) orders.poller.start(); }); },
     prepare(lifecycle: ModuleLifecycle) {
       lifecycle.onStop(() => jobs.stopRecoveryRetries());
-      host.collab.canAskPlaneRequester = decision => orders.planeQuestions.canAskRequester(decision);
+      host.collab.canAskPlaneRequester = decision => orderActive() && orders.planeQuestions.canAskRequester(decision);
     },
     resume() {
-      jobs.watch();
-      orders.planeQuestions.watch();
+      workflows = true;
+      if (orderActive()) watchOrders();
     },
     afterQueues() {
-      orders.loadReplies();
-      orders.planeAutoIntake.watch();
+      if (orderActive()) afterQueues();
     },
   };
 }

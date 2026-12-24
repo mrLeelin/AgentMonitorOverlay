@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { gorillaBoardSource, isCommon, type IntakeScope, type BotAutoIntake, type IntakeCenterView } from "@amo-studio/protocol";
+import { gorillaBoardSource, isCommon, type IntakeScope, type IntakeCenterView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { intakeCenter, migrateIntake, saveIntakeCenter } from "./intake-center.js";
 import { recommendLead } from "./intake-recommend.js";
 import type { PlatformHost } from "../../platform-host.js";
@@ -16,27 +17,6 @@ export const AUTO_INTAKE_READS_PER_ROUND = 20;
 const PROJECTS_CACHE_MS = 5 * 60_000;
 
 type Target = { botId: string };
-type CardFacts = { projectId: string; title: string; requester: string | null };
-
-const fold = (text: string) => text.trim().toLowerCase();
-
-export function intakeBranch(rules: BotAutoIntake, description?: string | null): string | undefined {
-  if (!rules.allowCardBranch) return rules.startBranch;
-  const lines = (description ?? "").split(/\r?\n/u).map((line) => line.trim()).filter((line) => /^起始分支\s*[:：]/u.test(line));
-  if (!lines.length) return rules.startBranch;
-  const branch = lines[0]!.replace(/^起始分支\s*[:：]/u, "").trim();
-  if (lines.length !== 1 || !branch || /\s/u.test(branch) || branch.startsWith("amo/review/")) throw new Error("请在工单说明中只写一行「起始分支：本地分支名」，不能使用验收分支。");
-  return branch;
-}
-
-export function autoIntakeMatches(rules: BotAutoIntake, card: CardFacts): boolean {
-  if (rules.projectIds.length && !rules.projectIds.includes(card.projectId)) return false;
-  const title = fold(card.title);
-  if (rules.keywords.length && !rules.keywords.some((word) => title.includes(fold(word)))) return false;
-  const requester = card.requester && fold(card.requester);
-  return !rules.requesters.length || (!!requester && rules.requesters.some((name) => fold(name) === requester));
-}
-
 // Keep only the routing decision and a fingerprint, never a copy of comments, files or card text in the inbox.
 type Admission = { projectId: string; itemId: string; key: string; robotId: string; scopeId: string; workspaceId: string; startBranch?: string; fingerprint: string };
 type Pending = IntakeCenterView["pending"][number] & Admission & { revision: string };
@@ -61,6 +41,23 @@ export class PlaneBotAutoIntake {
   private generation = 0;
   private projectCache?: { robotId: string; at: number; ids: string[] };
   private recommending?: AbortController;
+  private recommendation?: Promise<void>;
+  private watching = false;
+  private paused = false;
+
+  get hasPending(): boolean { return !!this.recommendation || (this.pending.size > 0 && this.view().pending.length > 0); }
+
+  async pause(): Promise<void> {
+    this.paused = true;
+    this.generation++;
+    this.recommending?.abort();
+    await this.recommendation;
+  }
+
+  resume(): void {
+    this.paused = false;
+    if (this.watching) this.refresh(false);
+  }
 
   constructor(private readonly host: PlatformHost<"bots">, private readonly gorilla: GorillaTeamBoard, private readonly jobs: PlaneBotJobs,
     private readonly poller: TeamBoardPoller) {
@@ -137,11 +134,14 @@ export class PlaneBotAutoIntake {
   }
 
   watch(): void {
+    if (this.watching) return;
+    this.watching = true;
     try { migrateIntake(this.host); }
     catch { this.host.log("auto intake: invalid settings, intake disabled"); }
     this.refresh(false);
     this.host.observe((event) => {
-      if (!["bots.changed", "settings.updated", "profiles.updated", "workspace.upserted", "workspace.removed"].includes(event.type)) return;
+      if (this.paused || !pluginEnabled(this.host.store, "orders") ||
+          !["bots.changed", "settings.updated", "profiles.updated", "workspace.upserted", "workspace.removed"].includes(event.type)) return;
       try { this.refresh(); }
       catch (error) { this.host.log(`auto intake rules: ${String(error)}`); }
     });
@@ -182,12 +182,15 @@ export class PlaneBotAutoIntake {
   }
 
   async check(now = Date.now()): Promise<void> {
-    try { await this.scan(now); }
-    finally { this.notifyAttention(); }
+    if (!this.poller.running) return;
+    await withPluginWork(this.host.store, "orders", async () => {
+      try { await this.scan(now); }
+      finally { if (!this.paused && this.poller.running) this.notifyAttention(); }
+    });
   }
 
   private async scan(now: number): Promise<void> {
-    if (!this.poller.running) return;
+    if (this.paused || !this.poller.running) return;
     const current = plan(intakeCenter(this.host));
     const { scopes, bots, assignments } = current;
     if (!scopes.length) return;
@@ -256,19 +259,25 @@ export class PlaneBotAutoIntake {
         }
         const facts = { projectId, title: detail.card.title, requester: gorillaReviewer(detail)?.name ?? null };
         // Only the Studio scope determines admission and the checkout. No Bot or model can admit another card.
-        const scope = scopes.find((s) => autoIntakeMatches(s.conditions, facts));
-        if (!scope) { this.failures.delete(key); skip(key); continue; }
         const valid = () => active() && this.gorilla.cachedIdentity()?.id === robot.id && !this.taken(projectId, id) && intakeCenter(this.host).revision === current.revision;
         if (!valid()) return;
+        const selection = await callPlugin(this.host.store, "orders", "orders.intake", () => ({
+          scopes: scopes.map(({ id, conditions: { projectIds, keywords, requesters, allowCardBranch, startBranch } }) =>
+            ({ id, conditions: { projectIds, keywords, requesters, allowCardBranch, startBranch } })),
+          assignments, bots: bots.map(({ id, blocked, canDispatch }) => ({ id, blocked: !!blocked, canDispatch })),
+          card: { ...facts, description: detail.card.description },
+        }));
+        if (!valid()) return;
+        if (selection.kind === "skip") { this.failures.delete(key); skip(key); continue; }
+        const scope = scopes.find(entry => entry.id === selection.scopeId);
+        if (!scope) throw new HostError("conflict", "接单范围已变化，请刷新。");
         const workspace = this.host.store.getWorkspace(scope.workspaceId);
         if (!workspace || workspace.archivedAt || isCommon(workspace)) {
           const message = `${detail.card.key} 本地项目不可用`;
           this.failed(key, message, projectId, id); warn(message); skip(key); continue;
         }
-        let startBranch: string | undefined;
-        try { startBranch = intakeBranch(scope.conditions, detail.card.description); }
-        catch (cause) { this.failed(key, `${detail.card.key} 起始分支填写有误`, projectId, id); warn(`${detail.card.key} 未接单：${String(cause)}`); skip(key); continue; }
-        const ticket: Admission = { projectId, itemId: id, key: detail.card.key, robotId: robot.id, scopeId: scope.id, workspaceId: workspace.id, startBranch, fingerprint: fingerprint(detail) };
+        if (selection.kind === "bad-branch") { this.failed(key, `${detail.card.key} 起始分支填写有误`, projectId, id); warn(`${detail.card.key} 未接单：${selection.message}`); skip(key); continue; }
+        const ticket: Admission = { projectId, itemId: id, key: detail.card.key, robotId: robot.id, scopeId: scope.id, workspaceId: workspace.id, startBranch: selection.startBranch, fingerprint: fingerprint(detail) };
         if (previous && previous.fingerprint === ticket.fingerprint && previous.scopeId === scope.id && previous.revision === current.revision) {
           // Keep an unresolved recommendation for the human. Do not charge the model again on each poll.
           this.pending.set(previous.id, previous);
@@ -282,37 +291,32 @@ export class PlaneBotAutoIntake {
           this.pending.set(token, { ...ticket, id: token, title: facts.title, reason, revision: current.revision });
           this.report(`${detail.card.key} 待分配 · ${reason}`);
         };
-        const assignment = assignments.find((a) => a.scopeId === scope.id);
-        const route = assignment?.routes.find((r) => r.keywords.some((word) => fold(facts.title).includes(fold(word))));
-        const lead = route?.botId ?? (assignment?.fallback === "fixed" ? assignment.botId : undefined);
-        if (lead) {
-          if (!bots.some((bot) => bot.id === lead && !bot.blocked)) wait("指定主控不可用");
-          else if (await this.take(ticket, lead, valid, route ? "关键词分配" : "固定主控")) return;
-        } else if (assignment?.fallback === "smart") {
-          const candidates = bots.filter((bot) => assignment.candidateBotIds.includes(bot.id) && !bot.blocked);
-          if (!candidates.length || !bots.some((b) => b.id === assignment.dispatcherBotId && b.canDispatch)) {
-            wait("调度机器人或候选主控不可用"); skip(key); continue;
-          }
-          if (this.recommending) continue;
+        const route = selection.route;
+        if (route.kind === "assigned") {
+          if (await this.take(ticket, route.botId, valid, route.method)) return;
+        } else if (route.kind === "recommend") {
+          if (this.recommendation) continue;
           // Keep the shared poller free for pending questions while one recommendation runs.
           const controller = this.recommending = new AbortController();
           this.report(`${detail.card.key} 正在推荐主控`);
           skip(key);
-          void recommendLead(this.host, assignment.dispatcherBotId, candidates.map((bot) => bot.id), facts.title, controller.signal)
-            .then(async (chosen) => {
+          this.recommendation = withPluginWork(this.host.store, "orders", async () => {
+              if (!valid() || controller.signal.aborted) return;
+              const chosen = await recommendLead(this.host, route.dispatcherBotId, route.candidateBotIds, facts.title, controller.signal);
               if (!valid()) {
                 if (active()) this.report(`${detail.card.key} 已跳过：${this.taken(projectId, id) ? "工单已接走" : "接单条件已变化"}`);
                 return;
               }
-              if (!chosen || !candidates.some((bot) => bot.id === chosen)) { wait("智能分配未能确定主控"); return; }
+              if (!chosen || !route.candidateBotIds.includes(chosen)) { wait("智能分配未能确定主控"); return; }
               await this.take(ticket, chosen, valid, "智能分配");
             }).catch((error: unknown) => this.host.log(`auto intake dispatch: ${String(error)}`))
             .finally(() => {
               if (controller === this.recommending) this.recommending = undefined;
-              this.notifyAttention();
+              this.recommendation = undefined;
+              if (active()) this.notifyAttention();
             });
           return;
-        } else wait("等待人工选择主控");
+        } else wait(route.reason);
         skip(key);
       }
     }
@@ -323,6 +327,7 @@ export class PlaneBotAutoIntake {
     if (!valid()) return false;
     const check = () => {
       if (!valid()) throw new HostError("conflict", "接单条件已变化或工单已接走。");
+      if (!intakeCenter(this.host).bots.some(bot => bot.id === botId && !bot.blocked)) throw new HostError("conflict", "指定主控不可用。");
     };
     const checkCard = (live: GorillaCardDetail) => {
       const next = live.card;

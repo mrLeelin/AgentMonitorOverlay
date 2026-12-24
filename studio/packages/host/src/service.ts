@@ -55,6 +55,7 @@ import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { InternalPluginManager } from "./plugins/manager.js";
+import { bindPluginManager } from "./plugins/ports.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { DevicesFeature } from "./features/devices/service.js";
@@ -144,7 +145,13 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly dsh: DshFeature = new DshFeature(this);
   readonly maintenance: MaintenanceFeature = new MaintenanceFeature(this);
   readonly devices: DevicesFeature = new DevicesFeature(this);
-  readonly modules: StudioModules;
+  readonly configuredModules: StudioModules;
+  get modules(): StudioModules {
+    const selected = this.configuredModules;
+    if (!this.internalPlugins) return selected;
+    const unity = this.internalPlugins.enabled("unity"), teamPlatform = this.internalPlugins.enabled("gorilla");
+    return selected.unity === unity && selected.teamPlatform === teamPlatform ? selected : Object.freeze({ ...selected, unity, teamPlatform });
+  }
   readonly internalPlugins: InternalPluginManager;
   private readonly hooks: readonly ModuleHooks[];
   readonly retention: RetentionSchedule;
@@ -212,12 +219,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     const router = runtime instanceof RuntimeRouter ? runtime : RuntimeRouter.around(store, runtime);
     router.register("remote", new ArchivedRuntime());
     this.runtime = router;
-    this.modules = hostModules(options);
-    this.hooks = installModules(this, this.integrations.installed);
-    this.retention = moduleRetention(this, this.integrations.installed);
-    this.lifecycle.onStop(() => this.retention.stop());
+    this.configuredModules = hostModules(options);
     this.internalPlugins = new InternalPluginManager({
-      store,
+      store, modules: this.configuredModules,
       changed: () => { if (!this.stopping) this.publish({ type: "settings.updated", settings: this.config.settings() }); },
       refresh: pluginId => { if (!this.stopping) this.publish({ type: "plugin.refresh", pluginId }); },
       subscribe: listener => {
@@ -225,6 +229,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
         return () => { this.off("event", listener); };
       },
     });
+    const unbind = bindPluginManager(store, this.internalPlugins);
+    this.lifecycle.onStop(unbind);
+    this.hooks = installModules(this, this.integrations.installed);
+    this.retention = moduleRetention(this, this.integrations.installed);
+    this.lifecycle.onStop(() => this.retention.stop());
     this.config.internalPlugins = () => this.internalPlugins.list();
     this.lifecycle.onStop(() => this.internalPlugins.stop());
     this.wireTaskWorkflow(router);
@@ -307,10 +316,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     if (!options.deferWorkflows) this.startWorkflows();
   }
 
-  registerResourceQueue(queue: import("./core/resource-endpoint.js").ResourceEndpoint): void {
+  private readonly registeredQueues = new Set<import("./core/resource-endpoint.js").ResourceEndpoint>();
+  registerResourceQueue(queue: import("./core/resource-endpoint.js").ResourceEndpoint, active = true) {
     if (this.lifecycle.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const keys = [queue.policy.queueKey, queue.policy.recoveryKey].filter(Boolean);
-    if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || this.tasks.resourceQueues.some(other =>
+    if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || [...this.registeredQueues].some(other =>
       other.provider === queue.provider || other.wakePrefix.startsWith(queue.wakePrefix) || queue.wakePrefix.startsWith(other.wakePrefix) ||
       keys.includes(other.policy.queueKey) || keys.includes(other.policy.recoveryKey) || queue.policy.legacyReceipts && other.policy.legacyReceipts)) {
       throw new HostError("conflict", "重复的资源队列或存储标识。");
@@ -319,11 +329,24 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       const manager = this.store.getTask(id)?.managerTaskId;
       return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && this.botLeads.currentTerm(manager)?.termId]);
     };
-    if (queue.policy.guide) registerGuide(this.store, queue.provider, queue.policy.guide);
     queue.version ??= testTreeVersion;
-    this.tasks.resourceQueues.push(queue);
-    this.lifecycle.onStop(() => queue.stop?.());
-    if (this.workflowsStarted) queue.watch();
+    this.registeredQueues.add(queue);
+    let detachGuide: (() => void) | undefined;
+    const detach = () => {
+      detachGuide?.();
+      const index = this.tasks.resourceQueues.indexOf(queue);
+      if (index >= 0) this.tasks.resourceQueues.splice(index, 1);
+    };
+    const attach = () => {
+      if (this.lifecycle.stopped) throw new HostError("conflict", "工作台正在关闭。");
+      if (this.tasks.resourceQueues.includes(queue)) return;
+      if (queue.policy.guide) detachGuide = registerGuide(this.store, queue.provider, queue.policy.guide);
+      this.tasks.resourceQueues.push(queue);
+      if (this.workflowsStarted) queue.watch();
+    };
+    this.lifecycle.onStop(() => { detachGuide?.(); return queue.stop?.(); });
+    if (active) attach();
+    return { attach, detach };
   }
 
   startWorkflows(): void {

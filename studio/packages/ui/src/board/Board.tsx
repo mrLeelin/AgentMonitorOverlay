@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEven
 import { AppWindow, Users, Zap } from "lucide-react";
 import { GorillaCardDialog } from "../teamtasks/GorillaCardDialog.js";
 import { QueueCount, QueueDialog, QueueStatus, useQueuePopup, useResourceQueues } from "../resources/ResourceQueue.js";
+import { useWorkbenchEntry } from "../lib/features.js";
 import type { ResourceQueueEntry } from "@amo-studio/protocol";
 import { TASK_COLUMNS, taskProject, type GorillaBoardReference, type ModelProfile, type ProfileChoices, type Session, type StudioBot, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
@@ -106,7 +107,8 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
     return () => { live = false; };
   }, [link, teamTasksEnabled, tasks.length]);
   const prerequisites = usePrerequisites(link);
-  const queues = useResourceQueues(link);
+  const unity = useWorkbenchEntry("unity");
+  const queues = useResourceQueues(link, unity);
   const popup = useQueuePopup();
   const [moves, setMoves] = useState<ReadonlyMap<string, CardMove>>(new Map());
   // The PATCH response and the live task update travel separately. Keep the saved position until the board catches up.
@@ -409,7 +411,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
           </div>
         );
       })}
-      {popup.target && <QueueDialog target={popup.target} entries={queues.entries} link={link} close={popup.close} reload={queues.reload} onOpenTask={e => { const t = tasks.find(x => x.id === e.taskId); if (t) onOpen(t); }}/>}
+      {popup.target && (unity || popup.target.provider !== "unity-editor") && <QueueDialog target={popup.target} entries={queues.entries} link={link} close={popup.close} reload={queues.reload} onOpenTask={e => { const t = tasks.find(x => x.id === e.taskId); if (t) onOpen(t); }}/>}
       {reviewTask && <BoardDelivery key={reviewTask.id} profiles={profiles} workspaces={workspaces} link={link} task={reviewTask} tasks={tasks} onOpen={onOpen} onClose={() => setReviewId(undefined)} />}
       {activeLeadSummary && leadModal && (
         <LeadCommandModal
@@ -425,7 +427,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
         />
       )}
     </section>
-    {original && <GorillaCardDialog target={original} onClose={() => setOriginal(null)} />}
+    {teamTasksEnabled && original && <GorillaCardDialog target={original} onClose={() => setOriginal(null)} />}
   </>);
 }
 

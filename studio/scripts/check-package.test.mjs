@@ -63,8 +63,14 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
   add(dir + "package.json", JSON.stringify({ amoHostModules: selection }));
   add(dir + "dist/builtin-loader.js");
   const files = {
+    "bin.js": true,
     "modules/unity.js": selection.unity,
     "modules/teamPlatform.js": selection.teamPlatform,
+    "plugins/packages/usage.js": true,
+    "plugins/packages/unity.js": selection.unity,
+    "plugins/packages/gorilla.js": selection.teamPlatform,
+    "plugins/packages/chat.js": selection.teamPlatform,
+    "plugins/packages/orders.js": selection.teamPlatform,
     "features/teamtasks/service.js": selection.teamPlatform,
     "features/gorilla/service.js": selection.teamPlatform,
     "features/unity/task-review.js": selection.unity,
@@ -74,8 +80,9 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
   };
   for (const [file, included] of Object.entries(files)) {
     expect(includeHostFile(file, selection)).toBe(included);
-    if (included) add(dir + "dist/" + file);
+    if (included) add(dir + "dist/" + file, "export {}");
   }
+  for (const file of ["catalog", "manager", "process", "runner"]) add(dir + "dist/plugins/" + file + ".js", "export {}");
   expect(checkPackage(root).unexpected).toEqual([]);
   const entry = dir + "dist/modules/unity.js";
   if (selection.unity) rmSync(join(root, "resources/app", entry));
@@ -102,6 +109,15 @@ it("never copies or accepts a module missing from the compiled-in registry", () 
   add(dir + "package.json", JSON.stringify({ amoHostModules: hostSelection("none") }));
   add(dir + "dist/" + path);
   expect(() => checkPackage(root)).toThrow(/modules\/unknown/);
+});
+
+it("rejects a Studio manifest without a Host entry even when the entire plugin directory is missing", () => {
+  const dir = "packages/host/";
+  add(dir + "package.json", JSON.stringify({ amoHostModules: hostSelection("none") }));
+  add(dir + "dist/builtin-loader.js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/bin\.js/);
+  add(dir + "dist/bin.js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/plugins\/manager\.js/);
 });
 
 it("requires the process runner and exactly the local plugin payloads before packaging", () => {

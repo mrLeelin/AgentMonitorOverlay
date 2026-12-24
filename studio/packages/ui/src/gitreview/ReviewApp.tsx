@@ -15,6 +15,8 @@ import {
 } from "@amo-studio/protocol";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { useHostState } from "../host/useHostState.js";
+import { useSettings } from "../settings/useSettings.js";
+import { workbenchEntries } from "../shell/entries.js";
 import { openInApps, openInDefault, openInEditor, revealInExplorer } from "../lib/openin.js";
 import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { BaseBranchPicker, readBranches } from "./BaseBranchPicker.js";
@@ -56,6 +58,7 @@ import { RemoteReviewScope, RemoteStaleBar, remoteProjectPath, remoteWorkspace, 
 export function ReviewApp() {
   const host = useHostState();
   const [target, setTarget] = useState<ReviewTarget | null>(() => parseReviewHash(location.hash));
+  const settings = useSettings(host.kind === "ready" && target?.planeDelivery ? host.link : { url: "", token: "" });
   // Opened again for another session: the window stays, the hash changes.
   useEffect(() => {
     const on = () => setTarget(parseReviewHash(location.hash));
@@ -71,7 +74,9 @@ export function ReviewApp() {
       {(link, remote) => {
         const ws = remote ? remoteWorkspace(target.workspaceId, remote.device) : host.state.workspaces.find((w) => w.id === target.workspaceId);
         if (!ws) return <WindowPlaceholder title="Git Review">项目不存在或已移除。</WindowPlaceholder>;
-        if (target.planeDelivery) return <TurnReview key={`${ws.id}:plane:${target.planeDelivery.resultId}`} link={link} workspace={ws} planeDelivery={target.planeDelivery} file={null} nonce={target.nonce ?? ""} />;
+        if (target.planeDelivery) return workbenchEntries(settings).teamTasksEnabled
+          ? <TurnReview key={`${ws.id}:plane:${target.planeDelivery.resultId}`} link={link} workspace={ws} planeDelivery={target.planeDelivery} file={null} nonce={target.nonce ?? ""} />
+          : <WindowPlaceholder title="Git Review">{settings ? "团队任务入口已关闭。" : "正在读取团队任务设置…"}</WindowPlaceholder>;
         if (target.sessionId && target.sessionChanges) {
           const session = !remote ? host.state.sessions.find((s) => s.id === target.sessionId && s.workspaceId === ws.id) : undefined;
           const cwd = session?.cwd;

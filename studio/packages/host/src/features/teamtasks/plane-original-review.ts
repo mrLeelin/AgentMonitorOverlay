@@ -54,6 +54,14 @@ const integrationText = (commit: string, evidence: PlaneReviewEvidence) =>
 
 export class PlaneOriginalReviews {
   private readonly pushing = new Set<string>();
+  private readonly launchingTests = new Set<Promise<void>>();
+
+  get busy(): boolean { return !!(this.pushing.size || this.preparing.size || this.launchingTests.size); }
+
+  async drain(): Promise<void> {
+    await Promise.allSettled(this.preparing.values());
+    await Promise.allSettled(this.launchingTests);
+  }
 
   assertPushComplete(taskId: string, resultId: string): void {
     const saved = this.read(taskId);
@@ -186,7 +194,7 @@ export class PlaneOriginalReviews {
     }
     const target = selected ? reviewRef(scope.path, branchRef(selected)) : null;
     if (saved?.resultId === resultId && saved.target === target && (saved.commit || automatic && !saved.message?.includes("执行任务仍在工作"))) {
-      if (saved.commit && !eligibleEvidence(saved) && !saved.selfTest) void this.runSelfTest(scope, saved, result);
+      if (saved.commit && !eligibleEvidence(saved) && !saved.selfTest) this.launchSelfTest(scope, saved, result);
       return;
     }
     const oldEvidence = saved?.evidence ?? saved?.selfTest?.evidence;
@@ -224,8 +232,15 @@ export class PlaneOriginalReviews {
     const latest = this.host.orchestration.results(scope.taskId).at(-1);
     if (latest?.id === resultId && latest.state === "submitted") {
       this.save(next);
-      if (next.commit && !next.selfTest) void this.runSelfTest(scope, next, result);
+      if (next.commit && !next.selfTest) this.launchSelfTest(scope, next, result);
     }
+  }
+
+  private launchSelfTest(scope: Scope, review: SavedReview, result: TaskResult): void {
+    const pending = this.runSelfTest(scope, review, result).catch((error: unknown) => {
+      if (this.host.store.db.isOpen) this.host.log(`工单自测启动失败：${String(error)}`);
+    }).finally(() => { this.launchingTests.delete(pending); });
+    this.launchingTests.add(pending);
   }
 
   private async runSelfTest(scope: Scope, review: SavedReview, result: TaskResult): Promise<void> {
@@ -443,7 +458,7 @@ export class PlaneOriginalReviews {
     if (head !== target && !(needsRecoveryEvidence && head === (review.integrationCommit ?? commit))) throw conflict("开发分支已前进，请准备最新版本并复测。");
     if (input.action === "self-test") {
       if (needsCandidate(scope, result, commit)) throw conflict("请用工单卡片中的「共享 Unity 验收」运行这版交付。");
-      void this.runSelfTest(scope, review, result);
+      this.launchSelfTest(scope, review, result);
       return;
     }
     this.protectOtherCheckouts(review);

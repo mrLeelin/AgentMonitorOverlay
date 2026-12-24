@@ -367,6 +367,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     vi.spyOn(host.botLeads, "flush").mockResolvedValue();
     await http?.close();
     await servers.close();
+    await host.internalPlugins.stop();
     fetchSpy.mockRestore();
     store.close();
     removeTempDir(root);
@@ -445,6 +446,7 @@ it("lists bidirectional Gorilla card bindings and local task references", async 
     host.removeAllListeners("event");
     await host.botLeads.flush();
     await servers.close();
+    await host.internalPlugins.stop();
     store.close();
     removeTempDir(root);
   }

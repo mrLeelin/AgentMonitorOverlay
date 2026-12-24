@@ -9,9 +9,17 @@ import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequ
 import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "./diagnostics.js";
 import * as generatedOutput from "./generated.js";
 import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./generated.js";
-import { readUnityChecks, readUnityTimings, runUnityReviewProcess } from "./shared-process.js";
+import { readUnityChecks, readUnityTimings, runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
+import unityPlugin from "../../plugins/packages/unity.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";
+function fixtureLaunch(input: Pick<UnityLaunch, "cwd" | "commit"> & Partial<Omit<UnityLaunch, "recipe">>): UnityLaunch {
+  const { mode, automated, buildTarget } = input;
+  const reply = unityPlugin.handlers["unity.planRun"]({ mode, automated: !!automated, hasBuildTarget: !!buildTarget,
+    method: sequenceTestName(input.method) ? "playmode" : input.method ? "editor" : "none" });
+  if (!reply.ok) throw new Error("Unity 验证模式与测试方法不匹配。");
+  return { editor: "Unity.exe", seconds: 20, ...input, recipe: reply.recipe };
+}
 it("requires an aborted build and refused PlayMode entry before diagnosing this run's Bee memory failure", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-build-monitor-"));
   try {
@@ -47,13 +55,15 @@ it("reads Editor import and NUnit durations from their own artifacts", async () 
 
 it("only quits immediately for compilation and always passes a specific filter for PlayMode", () => {
   const spec = { cwd: "project", editor: "Unity.exe", seconds: 20, commit: "fixture" };
-  const compile = sequence.unityBatchArgs("run", { ...spec, mode: "compile" }, spec.cwd);
+  const compile = sequence.sequenceEditorArgs("run", fixtureLaunch({ ...spec, mode: "compile" }), spec.cwd);
   expect(compile).toEqual(["-batchmode", "-projectPath", spec.cwd, "-logFile", join("run", "editor.log"), "-quit"]);
   for (const mode of ["test", "visual"] as const) {
-    const args = sequence.unityBatchArgs("run", { ...spec, mode }, spec.cwd, method);
+    const launch = fixtureLaunch({ ...spec, mode, method: "UnityTests.PlayMode." + method });
+    const args = sequence.sequenceEditorArgs("run", launch, spec.cwd, method);
     expect(args.slice(-7)).toEqual(["-runTests", "-testPlatform", "PlayMode", "-testFilter", method, "-testResults", join("run", "tests.xml")]);
     expect(args).not.toContain("-quit");
-    expect(() => sequence.unityBatchArgs("run", { ...spec, mode }, spec.cwd)).toThrow(/不匹配/);
+    expect(() => sequence.sequenceEditorArgs("run", launch, spec.cwd)).toThrow(/不匹配/);
+    expect(() => fixtureLaunch({ ...spec, mode })).toThrow(/不匹配/);
   }
 });
 
@@ -273,10 +283,11 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
     writeFileSync(es3File, settings);
     git("add", "--", ".gitignore", es3);
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
-    writeFileSync(join(report, "launch.json"), JSON.stringify({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method }));
+    writeFileSync(join(report, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(report);
     expect(JSON.parse(readFileSync(join(report, "status.json"), "utf8"))).toEqual({ state: "failed", message: "Unity 测试退出码为 2",
-      ...(complete && { video: true }), timings: { editorMs: expect.any(Number) } });
+      ...(complete && { video: true }), timings: { editorMs: expect.any(Number) },
+      evidence: { nunitPassed: false, logVerified: false, video: complete, completion: false, assertions: null } });
     expect(encode).toHaveBeenCalledTimes(complete ? 1 : 0);
     expect(existsSync(join(report, "runtime.mp4"))).toBe(complete);
     expect(git("status", "--porcelain", "--ignored=matching")).toBe("");
@@ -331,7 +342,7 @@ it.each([true, false])("classifies an archive failure without masking the PlayMo
   const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
   const cleanup = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockRejectedValue(new Error("archive unavailable"));
   try {
-    writeFileSync(join(dir, "launch.json"), JSON.stringify({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method }));
+    writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(dir);
     const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as { state: string; failureStage?: string; message: string };
     expect(status.state).toBe("failed");
@@ -347,7 +358,7 @@ it.each([true, false])("classifies an archive failure without masking the PlayMo
   }
 });
 
-it.each(["compile", "test", "visual", "compile-error"])("keeps the evidence requirements separate for %s", async (scenario) => {
+it.each(["compile", "test", "visual", "compile-error"] as const)("keeps the evidence requirements separate for %s", async (scenario) => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-mode-"));
   const mode = scenario === "compile-error" ? "compile" : scenario;
   const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
@@ -359,7 +370,7 @@ it.each(["compile", "test", "visual", "compile-error"])("keeps the evidence requ
   const archive = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
   const restore = vi.spyOn(generatedOutput, "restoreTrackedEditorModifications").mockResolvedValue([]);
   try {
-    writeFileSync(join(dir, "launch.json"), JSON.stringify({ cwd: dir, mode, automated: true, commit: "fixture", method: mode === "compile" ? undefined : "UnityTests.PlayMode." + method }));
+    writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, mode, automated: true, commit: "fixture", method: mode === "compile" ? undefined : "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(dir);
     const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
     expect(status.state).toBe(scenario === "compile-error" || mode === "visual" ? "failed" : "ready");
@@ -475,7 +486,7 @@ it("attaches compile error summary and environment failureStage onto status.json
     writeFileSync(join(project, "seed.txt"), "ok");
     git("add", "--", "seed.txt");
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
-    writeFileSync(join(report, "launch.json"), JSON.stringify({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method }));
+    writeFileSync(join(report, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(report);
     expect(JSON.parse(readFileSync(join(report, "status.json"), "utf8"))).toMatchObject({
       state: "failed",

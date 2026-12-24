@@ -175,7 +175,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const save = botSettingsSave(link, selected);
   const { bot, changes, saving, saved, error } = useSyncExternalStore(save.subscribe, save.read);
   const liveSettings = useSettings(link);
-  const teamPlatform = useWorkbenchEntry("teamPlatform");
+  const orders = useWorkbenchEntry("orders");
   const draft: BotInput = { ...bot, ...changes };
   const { change } = save;
   const [textEdit, editText] = useState<{ field: "name" | BotMarkdownField; value: string }>();
@@ -196,8 +196,8 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     origin.current = null;
   }, [detail]);
   useEffect(() => {
-    if (liveSettings && !teamPlatform && (detail === "orders" || detail === "count")) setDetail(undefined);
-  }, [teamPlatform, liveSettings, detail]);
+    if (liveSettings && !orders && (detail === "orders" || detail === "count")) setDetail(undefined);
+  }, [orders, liveSettings, detail]);
   const dialog = detail && stationDetails[detail];
   const DialogIcon = dialog?.[1];
   const [chats, setChats] = useState<Session[]>([]);
@@ -418,12 +418,12 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       <button type="button" className="bot-editor-reception" aria-label="接收设置" aria-describedby={receptionStatusId} onClick={() => openSection("reception")}>
         <span id={receptionStatusId} className="bot-reception-status">
           <span data-active={acceptsMessages}>{acceptsMessages ? "消息开启" : "消息暂停"}</span>
-          {teamPlatform && <span data-active={acceptsPlane}>{!supportsPlane ? "接单不可用" : acceptsPlane ? "接单开启" : "接单暂停"}</span>}
+          {orders && <span data-active={acceptsPlane}>{!supportsPlane ? "接单不可用" : acceptsPlane ? "接单开启" : "接单暂停"}</span>}
         </span><IconChevronRight />
       </button>
     </header>
     <nav ref={tabs} className="bot-settings-tabs" aria-label="Bot 设置分区">
-      {botSettingsTabs.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => openSection(key)}>{key === "reception" && !teamPlatform ? "消息与运行" : label}</button>)}
+      {botSettingsTabs.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => openSection(key)}>{key === "reception" && !orders ? "消息与运行" : label}</button>)}
     </nav></>}
     {workspace ? <>
       <div className="station-body" ref={scroll} inert={!!detail}>

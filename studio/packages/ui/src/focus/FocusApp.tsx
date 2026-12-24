@@ -18,6 +18,7 @@ import { RelayCard, useRelays } from "../relays/Relays.js";
 import { useWaitingQuestionList } from "../canvas/useCallouts.js";
 import { workflowRoots } from "../canvas/useTaskFlow.js";
 import { useSettings } from "../settings/useSettings.js";
+import { workbenchEntries } from "../shell/entries.js";
 import { ANGRY_AFTER_MS, attentionKeys, longestWait, PASSTHROUGH_INTERACTIVE, pruneSeen, trackFirstSeen, readFocusLocked, readFocusPassthrough, shouldAlert, writeFocusLocked, writeFocusPassthrough } from "./attention.js";
 import { PixelBot, type BotMood } from "./PixelBot.js";
 import { usePetSkin } from "./petSkin.js";
@@ -61,7 +62,6 @@ const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--p
 
 export function FocusApp() {
   const host = useHostState();
-  const queues = useResourceQueues(host.kind === "ready" ? host.link : null);
   const [compact, setCompact] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   // The entry folded by a click on its title: it stays folded (the newest otherwise opens by itself, 2026-10-26).
@@ -76,6 +76,7 @@ export function FocusApp() {
   const decisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
   const pending = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
+  const queues = useResourceQueues(host.kind === "ready" ? host.link : null, workbenchEntries(settings).unity);
   const botsEnabled = settings?.botsEnabled !== false;
   const bots = useBots(host.kind === "ready" ? host.link : NO_LINK);
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);

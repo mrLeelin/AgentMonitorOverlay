@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { InternalPluginPermission, InternalPluginStatus } from "@amo-studio/protocol";
 import { workbenchEntries } from "./entries.js";
 import { backTo, withOrigin, visibleViews, viewAvailable, type AnyViewDef } from "./views.js";
 
@@ -31,11 +32,45 @@ describe("workbench views", () => {
     { kind: "panorama", experimental: "panorama", render: () => null },
   ];
   it("distinguishes a pending Host from an older Host and keeps chat available when only the board is off", () => {
-    expect(workbenchEntries(null)).toEqual({ teamPlatform: false, unity: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false });
-    expect(workbenchEntries({ teamTasksEnabled: true })).toEqual({ teamPlatform: true, unity: true, teamTasksEnabled: true, botsEnabled: true, orderAttention: true });
+    expect(workbenchEntries(null)).toEqual({ teamPlatform: false, unity: false, orders: false, chat: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false });
+    expect(workbenchEntries({ teamTasksEnabled: true })).toEqual({ teamPlatform: true, unity: true, orders: true, chat: true, teamTasksEnabled: true, botsEnabled: true, orderAttention: true });
     expect(workbenchEntries({ modules: { teamPlatform: true, unity: false }, teamTasksEnabled: false })).toEqual({
-      teamPlatform: true, unity: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false,
+      teamPlatform: true, unity: false, orders: true, chat: true, teamTasksEnabled: false, botsEnabled: true, orderAttention: false,
     });
+  });
+
+  it("gates each plugin from successive Host snapshots and preserves the legacy usage-only catalog", () => {
+    const plugin = (id: string, permission: InternalPluginPermission): InternalPluginStatus => ({
+      id, name: id, description: "", version: "1.0.0", apiVersion: 1, permissions: [permission],
+      tools: [], events: [], installed: true, enabled: true, state: "ready", preferences: { sessionTool: false, autoRefresh: false },
+    });
+    const gorilla = plugin("gorilla", "gorilla.board");
+    const orders = plugin("orders", "orders.manage");
+    const chat = plugin("chat", "chat.messaging");
+    const unity = plugin("unity", "unity.verify");
+    const usage = plugin("usage", "usage.read");
+    const fromHost = (internalPlugins: InternalPluginStatus[], teamTasksEnabled = true) => ({
+      modules: { teamPlatform: true, unity: true }, teamTasksEnabled, internalPlugins,
+    });
+    const both = fromHost([gorilla, orders, chat, unity, usage]);
+    expect(workbenchEntries(both)).toEqual({
+      teamPlatform: true, orders: true, chat: true, unity: true, teamTasksEnabled: true, botsEnabled: true, orderAttention: true,
+    });
+    const connectorOnly = fromHost([gorilla, { ...orders, permissions: [] }, { ...chat, enabled: false, state: "disabled" }]);
+    expect(workbenchEntries(connectorOnly)).toEqual({
+      teamPlatform: true, orders: false, chat: false, unity: false, teamTasksEnabled: false, botsEnabled: true, orderAttention: false,
+    });
+    const chatOnly = fromHost([gorilla, chat, { ...unity, state: "faulted" }], false);
+    expect(workbenchEntries(chatOnly)).toMatchObject({ chat: true, orders: false, unity: false, teamTasksEnabled: false, orderAttention: false });
+    const ordersOnly = fromHost([gorilla, orders, { ...chat, permissions: [] }]);
+    expect(visibleViews(pages, ordersOnly).map(page => page.kind)).toEqual(["board", "bots", "team"]);
+    expect(workbenchEntries(ordersOnly)).toMatchObject({ chat: false, orders: true, unity: false, teamTasksEnabled: true, orderAttention: true });
+    expect(workbenchEntries({ ...both, botsEnabled: false })).toMatchObject({ chat: true, teamTasksEnabled: true, orderAttention: false });
+    expect(workbenchEntries({ ...both, teamTasksEnabled: false })).toMatchObject({ chat: true, orders: true, teamTasksEnabled: false, orderAttention: false });
+    expect(workbenchEntries(fromHost([{ ...gorilla, permissions: [] }, orders, chat]))).toMatchObject({ teamPlatform: false, orders: false, chat: false });
+    expect(workbenchEntries(fromHost([]))).toMatchObject({ teamPlatform: false, orders: false, chat: false, unity: false });
+    expect(workbenchEntries(fromHost([usage]))).toEqual(workbenchEntries(both));
+    expect(workbenchEntries(both)).toMatchObject({ chat: true, teamTasksEnabled: true, unity: true, orderAttention: true });
   });
   it("does not restore a missing platform even with a saved board switch", () => {
     const settings = { teamTasksEnabled: true, modules: { teamPlatform: false, unity: true } };

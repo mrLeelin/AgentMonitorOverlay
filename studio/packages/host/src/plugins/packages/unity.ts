@@ -1,0 +1,35 @@
+import type { InternalPlugin } from "../sdk.js";
+import type { UnityRecipe } from "../unity.js";
+
+const plugin: InternalPlugin<"unity.planRun" | "unity.assessRun"> = {
+  id: "unity", version: "1.0.0", apiVersion: 1,
+  handlers: {
+    "unity.planRun"({ mode, method, hasBuildTarget, automated }) {
+      if (mode === "compile" ? method !== "none" : mode ? method !== "playmode" : automated && method === "none") return { ok: false };
+      const kind = mode === "compile" ? "compile" : mode === "test" ? "test" : method === "playmode" ? "sequence" : method === "editor" ? "window" : "manual";
+      const args: UnityRecipe["args"] = ["-projectPath", "$project", "-logFile", "$log"];
+      if (hasBuildTarget) args.push("-buildTarget", "$target");
+      if (kind === "compile" || method === "playmode") args.unshift("-batchmode");
+      if (kind === "compile") args.push("-quit");
+      if (method === "playmode") args.push("-runTests", "-testPlatform", "PlayMode", "-testFilter", "$test", "-testResults", "$results");
+      if (kind === "window") args.push("-executeMethod", "$method");
+      return { ok: true, recipe: { kind, args, waitForCompletion: kind === "window" && automated } };
+    },
+    "unity.assessRun"({ kind, waitForCompletion, evidence, expectedChecks, runnerFailed }) {
+      if (runnerFailed) return { ready: false, reason: "runner" };
+      if (!evidence) return { ready: false, reason: "missing" };
+      if ((kind === "test" || kind === "sequence") && !evidence.nunitPassed) return { ready: false, reason: "nunit" };
+      if (kind === "compile" || kind === "test") return evidence.logVerified ? { ready: true } : { ready: false, reason: "log" };
+      if (kind === "sequence") {
+        const checks = evidence.assertions;
+        if (checks && expectedChecks !== undefined && checks.count !== expectedChecks) return { ready: false, reason: "count" };
+        if (!checks?.complete || !checks.count || !checks.passed) return { ready: false, reason: "assertions" };
+      }
+      if (!evidence.video) return { ready: false, reason: "video" };
+      if (waitForCompletion && !evidence.completion) return { ready: false, reason: "completion" };
+      return { ready: true };
+    },
+  },
+};
+
+export default plugin;

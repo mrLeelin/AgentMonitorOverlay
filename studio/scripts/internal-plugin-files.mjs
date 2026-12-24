@@ -1,12 +1,19 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { internalPluginModules } from "../packages/protocol/src/internal-plugins.ts";
+
+export function includedPlugin(id, modules) {
+  const owner = internalPluginModules[id];
+  return !modules || !owner || modules[owner] === true;
+}
 
 // The runner and its payloads are resolved at runtime and invisible to the ordinary JS import scanner.
 // The catalog test checks the same source directory against the reviewed API registrations.
-export function checkInternalPluginFiles(hostDist) {
+export function checkInternalPluginFiles(hostDist, modules) {
   const entry = join(hostDist, "plugins");
   const packages = readdirSync(new URL("../packages/host/src/plugins/packages/", import.meta.url))
-    .filter(name => /^[a-z][a-z0-9-]*\.ts$/.test(name)).map(name => name.replace(/\.ts$/, ".js")).sort();
+    .filter(name => /^[a-z][a-z0-9-]*\.ts$/.test(name) && includedPlugin(name.slice(0, -3), modules))
+    .map(name => name.replace(/\.ts$/, ".js")).sort();
   for (const relative of ["manager.js", "process.js", "catalog.js", "runner.js", ...packages.map(name => "packages/" + name)]) {
     const file = join(entry, relative);
     if (!existsSync(file) || !lstatSync(file).isFile() || !lstatSync(file).size) throw new Error("缺少内部插件构建产物 plugins/" + relative);

@@ -3,6 +3,7 @@ import { GitBranch, GitCommitHorizontal } from "lucide-react";
 import type { PlaneBotJob, PlaneOriginalReviewAction, PlaneReviewEvidence } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
+import { useWorkbenchEntry } from "../lib/features.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneUnityReview } from "./PlaneUnityReview.js";
 
@@ -27,6 +28,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
   link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen?(taskId: string, sessionId?: string): void; hidePrimaryDecision?: boolean; showReplay?: boolean;
 }) {
   const review = job.originalReview;
+  const unity = useWorkbenchEntry("unity");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [branch, setBranch] = useState("");
@@ -67,7 +69,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
   const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state];
   const reviewTone = failedUnity || review.state === "blocked" ? "error" : review.state === "integrated" ? "ok" : "pending";
   // Only the job detail owns a preview. The review dialog already has its own player in the runtime tab.
-  const replay = showReplay && !!review.unity?.current?.video;
+  const replay = unity && showReplay && !!review.unity?.current?.video;
   const record = review.evidence ?? selfTest?.evidence;
   const findings = record ? <Evidence evidence={record} separateEnvironment={replay} method={replay && review.evidenceSource === "unity" ? review.unity?.current?.method : undefined} />
     : commit && !selfTest && <p className="side-note">这版还没有实测记录。执行工作树的验证见交付记录。</p>;
@@ -93,7 +95,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     {selfTestBlocked && <p className="form-error">{selfTest.message}</p>}
     {review.evidenceSource === "manual" && <strong>人工实测</strong>}
     {review.evidenceSource === "unity" && !review.unity && <strong>Unity 运行录像</strong>}
-    {review.unity && <PlaneUnityReview key={commit ?? resultId} link={link} review={review.unity} taskId={taskId} topicId={job.topicId} resultId={resultId} commit={commit} available={canTest} onUpdate={onJobChange}
+    {unity && review.unity && <PlaneUnityReview key={commit ?? resultId} link={link} review={review.unity} taskId={taskId} topicId={job.topicId} resultId={resultId} commit={commit} available={canTest} onUpdate={onJobChange}
       pendingDecision={submitted && job.state === "review" && review.state !== "integrated"}
       preview={replay ? { summary: <>{findings}{version}</>, environment: record?.environment } : undefined} />}
     {!replay && findings}

@@ -89,6 +89,7 @@ it("recovers quoted replies, skips expired questions and closes a silent group o
     expect(model).toHaveBeenCalledTimes(5);
   } finally {
     host.gorilla.stop();
+    await host.internalPlugins.stop();
     fetchSpy.mockRestore();
     await servers.close();
     store.close();

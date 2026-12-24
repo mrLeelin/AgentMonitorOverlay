@@ -92,6 +92,8 @@ describe("token stats", () => {
       expect(await tools()).toHaveLength(0);
       expect((await cached.run({})).isError).toBe(true);
       await allow(true);
+      expect((await cached.run({})).isError).toBe(true);
+      expect((await find(one.id)!.run({})).isError).toBeFalsy();
       await host.internalPlugins.change("usage", { action: "disable" });
       expect((await cached.run({})).isError).toBe(true);
       expect(await tools()).toHaveLength(0);

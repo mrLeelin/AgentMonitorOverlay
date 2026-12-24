@@ -97,6 +97,116 @@ it("combines startup preferences with immutable shipped modules", () => {
 });
 
 describe("Host process", () => {
+  it("revokes tools, HTTP, verification guides and live queue registrations without changing the Host", async () => {
+    const host = await boot();
+    const { service } = host;
+    const path = join(root, "ws");
+    for (const dir of ["Assets", "ProjectSettings", "Packages"]) mkdirSync(join(path, dir));
+    writeFileSync(join(path, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2022.3.0f1");
+    writeFileSync(join(path, "Packages", "manifest.json"), "{}");
+    const ws = service.projects.addWorkspace({ path });
+    const { session } = await call<{ session: Session }>(host, "POST", "/api/tasks", {
+      workspaceId: ws.id, firstSession: { profileId: "p-ds", options: { permission: "workspace-write" } },
+    });
+    const change = (id: string, action: string) => call<StudioSettings>(host, "PUT", "/api/internal-plugins/" + id, { action });
+    const status = async (path: string) => {
+      const response = await fetch(host.info.url + path, { headers: { authorization: "Bearer " + host.token } });
+      await response.text();
+      return response.status;
+    };
+    const tools = () => amoToolsFor(service, { sessionId: session.id });
+    const find = (name: string) => tools().find(t => t.name === name);
+    const check = async (unity: boolean, orders: boolean, chat: boolean, connector: boolean) => {
+      const settings = await call<StudioSettings>(host, "GET", "/api/settings");
+      expect(settings.modules).toEqual({ teamPlatform: connector, unity });
+      expect(settings.teamTasksEnabled).toBe(orders);
+      expect(service.tasks.resourceQueues.map(q => q.provider)).toEqual(unity ? ["unity-editor"] : []);
+      expect(verificationGuides(service.store, session.id).map(([id]) => id)).toEqual(unity ? ["unity-editor"] : []);
+      expect(!!find("unity_editor_slot")).toBe(unity);
+      expect(!!find("gorilla_people_find")).toBe(chat);
+      expect(!!find("team_task_get")).toBe(orders);
+      expect(amoToolsFor(service, null, true).some(t => t.name === PLANE_BOT_ORDERS_TOOL)).toBe(orders);
+      expect(await status("/api/team-board/reply-settings")).toBe(orders ? 200 : 404);
+      expect(await status("/api/gorilla/chat/attention")).toBe(chat ? 200 : 404);
+      expect(await status("/api/team-board/gorilla/status")).toBe(connector ? 200 : 404);
+      const evidence = await fetch(host.info.url + "/api/team-board/local/task/bot/unity-review/run/log", { headers: { authorization: "Bearer " + host.token } });
+      expect(evidence.status).toBe(404);
+      expect((await evidence.json() as { error: { message: string } }).error.message).toMatch(orders && unity ? /运行证据/ : /插件未启用/);
+    };
+    service.config.updateSettings({ teamTasksEnabled: true });
+    await check(true, true, true, true);
+    const cached = ["unity_editor_slot", "gorilla_people_find", "team_task_get"].map(name => find(name)!);
+    await expect(change("gorilla", "disable")).rejects.toThrow(/先停用/);
+    const chatAdapter = service.gorilla;
+    await change("chat", "disable");
+    expect(() => chatAdapter.status()).toThrow(/未启用/);
+    expect(() => chatAdapter.attention()).toThrow(/未启用/);
+    await check(true, true, false, true);
+    await change("chat", "enable");
+    await change("orders", "disable");
+    await check(true, false, true, true);
+    await change("chat", "disable");
+    await check(true, false, false, true);
+    await change("gorilla", "disable");
+    await expect(change("orders", "enable")).rejects.toThrow(/先启用/);
+    await expect(change("gorilla", "uninstall")).rejects.toThrow(/先卸载/);
+    await change("unity", "uninstall");
+    await check(false, false, false, false);
+    expect(tools().some(t => t.name === "session_start")).toBe(true);
+    for (const tool of cached) expect((await tool.run({})).isError).toBe(true);
+    await change("orders", "uninstall");
+    await change("chat", "uninstall");
+    await change("gorilla", "uninstall");
+    await expect(change("chat", "install")).rejects.toThrow(/先安装/);
+    for (const id of ["gorilla", "orders", "chat", "unity"]) {
+      await change(id, "install");
+      await change(id, "enable");
+    }
+    await check(true, true, true, true);
+    for (const tool of cached) expect((await tool.run({})).content[0]!.text).toMatch(/重新装配/);
+    const observers = service.listenerCount("event");
+    for (const id of ["unity", "orders", "chat"]) {
+      await change(id, "disable");
+      await change(id, "enable");
+    }
+    await check(true, true, true, true);
+    expect(service.listenerCount("event")).toBe(observers);
+  }, 45000);
+
+  it("denies removal during admitted work and preserves disabled choices over a fresh Host", async () => {
+    const host = await boot();
+    const plugins = host.service.internalPlugins;
+    const pause = (id: string) => plugins.change(id, { action: "disable" });
+    let finish!: () => void;
+    const pending = plugins.work(["orders", "unity"], () => new Promise<void>(resolve => { finish = resolve; }));
+    try {
+      await expect(pause("orders")).rejects.toThrow(/仍有任务/);
+      await expect(plugins.change("unity", { action: "uninstall" })).rejects.toThrow(/仍有任务/);
+    } finally { finish(); await pending; }
+    const poller = host.service.teamTasks.poller;
+    await pause("orders");
+    expect(poller.running).toBe(false);
+    await pause("chat");
+    await pause("unity");
+    await host.shutdown();
+    const reopened = await boot();
+    const { service } = reopened;
+    for (const id of ["orders", "chat", "unity"]) expect(service.internalPlugins.enabled(id)).toBe(false);
+    expect(service.internalPlugins.enabled("gorilla")).toBe(true);
+    expect(service.tasks.resourceQueues).toHaveLength(0);
+    expect(() => service.teamTasks).toThrow(/未启用团队工单/);
+    expect(service.modulesBusy).toBe(false);
+    expect(service.gorilla.keepsHostAlive).toBe(false);
+    expect(service.unity).toBeUndefined();
+    await service.internalPlugins.change("orders", { action: "enable" });
+    await service.internalPlugins.change("unity", { action: "enable" });
+    service.config.updateSettings({ teamTasksEnabled: true });
+    expect(service.tasks.resourceQueues).toHaveLength(1);
+    expect(service.teamTasks.poller.running).toBe(true);
+    expect(await call(reopened, "GET", "/api/team-board/reply-settings")).toEqual(service.teamTasks.board.replySettings);
+    expect((await call<StudioSettings>(reopened, "GET", "/api/settings")).modules?.unity).toBe(true);
+  }, 20000);
+
   it("rejects duplicate tool names and HTTP patterns even with different parameter names", async () => {
     const { service } = await boot();
     const first = untypedRoute("GET", "/api/example/:id", () => null);

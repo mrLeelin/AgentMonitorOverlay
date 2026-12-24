@@ -6,8 +6,9 @@ export function statsTools({ service, caller }: ToolContext): AmoTool[] {
   if (!caller) return [];
   const { sessionId } = caller;
   const name = "session_token_usage";
+  const current = service.internalPlugins.guard(["usage"]);
   const available = () => {
-    if (!service.internalPlugins.allows("usage", name)) return false;
+    if (!current() || !service.internalPlugins.allows("usage", name)) return false;
     const session = service.store.getSession(sessionId);
     return !!session && !session.archivedAt && !isRemoteCopy(session) && (!session.taskId || !service.store.getTask(session.taskId)?.remote);
   };

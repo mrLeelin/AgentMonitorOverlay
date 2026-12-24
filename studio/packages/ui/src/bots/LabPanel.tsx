@@ -184,7 +184,7 @@ export function useStationLeave() {
 }
 
 export function LabPanel(props: Props) {
-  const teamPlatform = useWorkbenchEntry("teamPlatform");
+  const orders = useWorkbenchEntry("orders");
   const { body, leave, confirmation } = useStationLeave();
   const { bot, busy, context, target, embedded, onChat, onTask, onClose } = props;
   useEffect(() => {
@@ -196,7 +196,7 @@ export function LabPanel(props: Props) {
   const [choice,choose] = useState<StationTarget>(target ?? {page:props.seed ? "记忆与工具" : "概览"});
   const groups = tabs;
   const route = embedded?.page ?? choice.page;
-  const selected = route === "记忆与工具" ? "职责与记忆" : route;
+  const selected = route === "团队工单" && !orders ? "概览" : route === "记忆与工具" ? "职责与记忆" : route;
   const active = groups.find(group => group.pages.some(p => p === selected)) ?? groups[0];
   const page: StationPage = selected;
   const [seed, setSeed] = useState(props.seed);
@@ -223,7 +223,7 @@ export function LabPanel(props: Props) {
       case "概览": return <StationOverview {...props} embedded={!!embedded} go={go} edit={edit} shared={shared} newChat={newChat} />;
       case "个人档案": return <Profile props={props} edit={edit}/>;
       case "工作状态": return <LabStatus {...props} open={s => s.taskId ? open(s.taskId, s.id) : onChat(bot, s)} newChat={newChat} requests={() => go("请求记录")}/>;
-      case "团队工单": return teamPlatform && <div className="station-orders"><section className="orbit-pane">{context.teamTasksEnabled ? <PlaneBotJobs link={props.link} botId={bot.id} initialJob={choice.jobKey} onOpen={open} onLeave={onClose} station showEmpty /> :
+      case "团队工单": return <div className="station-orders"><section className="orbit-pane">{context.teamTasksEnabled ? <PlaneBotJobs link={props.link} botId={bot.id} initialJob={choice.jobKey} onOpen={open} onLeave={onClose} station showEmpty /> :
         <><h3><Inbox/>团队工单</h3><p className="settings-hint">未开启团队任务。可以先查看机器人的接单配置。</p>
           <button className="btn-ghost small" type="button" onClick={() => go("接收与接单")}>接收与接单</button></>}</section>{side}</div>;
       case "请求记录": return <Requests {...props} open={open} />;
@@ -238,8 +238,8 @@ export function LabPanel(props: Props) {
   const navigation = <nav aria-label="工位分区" className="station-tabs">{groups.map(({ name, icon: Icon, pages }) =>
     <button type="button" key={name} title={name} aria-label={name} disabled={busy} aria-current={active.name===name?"page":undefined} onClick={()=>go(pages[0]!)}><Icon/>{name !== "设置" && name}</button>
   )}</nav>;
-  const subnav = active.pages.length > 1 && <div className="bot-brief-picks lab-tabs">{active.pages.filter(name => name !== "团队工单" || context.teamTasksEnabled || (teamPlatform && page === name)).map(name =>
-    <button className="btn-ghost small" type="button" key={name} disabled={busy} aria-pressed={name===page} onClick={() => go(name)}>{!teamPlatform && name === "接收与接单" ? "消息与运行" : pageLabels[name] ?? name}</button>
+  const subnav = active.pages.length > 1 && <div className="bot-brief-picks lab-tabs">{active.pages.filter(name => name !== "团队工单" || context.teamTasksEnabled || (orders && page === name)).map(name =>
+    <button className="btn-ghost small" type="button" key={name} disabled={busy} aria-pressed={name===page} onClick={() => go(name)}>{!orders && name === "接收与接单" ? "消息与运行" : pageLabels[name] ?? name}</button>
   )}</div>;
   const surface: StationSurface = { page, tabs: subnav, go, content, file: documentPath, online: props.live, access: choice.access, collected: materialCount(bot.id),
     team: embedded && { status: embedded.status, chat: <StationChatButton {...props} primary /> } };

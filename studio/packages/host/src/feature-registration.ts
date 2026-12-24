@@ -6,6 +6,13 @@ import type { AmoTool, ToolContext } from "./mcp/tool-kit.js";
 /** A tools-only entry participates in the common ordering with no HTTP routes. */
 export const noRoutes = (): Route[] => [];
 
+/** A compatibility adapter may host several independently revocable plugins behind stable wire names. */
+export interface PluginBinding {
+  owner: string;
+  routeOwners?(path: string): readonly string[];
+  toolOwners?(name: string): readonly string[];
+}
+
 /** Reject ambiguous registrations before a listener or an agent can pick the first match. */
 export function checkedRoutes(routes: Route[]) {
   const patterns = new Set<string>();

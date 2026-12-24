@@ -13,20 +13,21 @@ import { readyToRemove } from "../checkout/snapshot.js";
 import { HostService } from "../../service.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { CodexRuntime } from "../../host-runtimes.js";
+import { bindUnityTestPlugin } from "./plugin.test-support.js";
 
 vi.mock("../repository/git.js", { spy: true });
 vi.mock("../checkout/snapshot.js", { spy: true });
 
 const day = 86_400_000;
-const roots: { path: string; store: Store }[] = [];
-afterEach(() => {
-  for (const { path, store } of roots.splice(0)) { store.close(); removeTempDir(path); }
+const roots: { path: string; store: Store; plugin: ReturnType<typeof bindUnityTestPlugin> }[] = [];
+afterEach(async () => {
+  for (const { path, store, plugin } of roots.splice(0)) { await plugin.stop(); store.close(); removeTempDir(path); }
 });
 
 function fixture() {
   const path = realpathSync(mkdtempSync(join(tmpdir(), "amo-unity-retention-")));
   const store = new Store(join(path, "studio.db"));
-  roots.push({ path, store });
+  roots.push({ path, store, plugin: bindUnityTestPlugin(store) });
   const workspace = store.addWorkspace({ name: "Unity", path });
   const changed = vi.fn();
   const queue = new SharedUnityReviews(() => store, () => false, changed, () => true);

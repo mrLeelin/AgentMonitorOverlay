@@ -1,0 +1,52 @@
+import { z } from "zod";
+import type { PluginOperation, PluginRegistration } from "./sdk.js";
+
+const runKind = z.enum(["compile", "test", "sequence", "window", "manual"]);
+const editorArg = z.enum([
+  "-batchmode", "-projectPath", "-logFile", "-buildTarget", "-runTests", "-testPlatform", "PlayMode",
+  "-testFilter", "-testResults", "-quit", "-executeMethod", "$project", "$log", "$target", "$test", "$results", "$method",
+]);
+const recipe = z.strictObject({ kind: runKind, args: z.array(editorArg).min(4).max(15), waitForCompletion: z.boolean() });
+const assessment = z.discriminatedUnion("ready", [
+  z.strictObject({ ready: z.literal(true) }),
+  z.strictObject({ ready: z.literal(false), reason: z.enum(["runner", "missing", "nunit", "log", "count", "assertions", "video", "completion"]) }),
+]);
+
+export type UnityRecipe = z.infer<typeof recipe>;
+export const unityRunEvidence = z.strictObject({
+  nunitPassed: z.boolean(), logVerified: z.boolean(), video: z.boolean(), completion: z.boolean(),
+  assertions: z.strictObject({ complete: z.boolean(), count: z.number().int().min(0).max(100), passed: z.boolean() }).nullable(),
+});
+export type UnityRunEvidence = z.infer<typeof unityRunEvidence>;
+
+declare module "./sdk.js" {
+  interface PluginOperations {
+    "unity.planRun": PluginOperation<{
+      mode?: "compile" | "test" | "visual";
+      method: "none" | "playmode" | "editor";
+      hasBuildTarget: boolean;
+      automated: boolean;
+    }, { ok: true; recipe: UnityRecipe } | { ok: false }>;
+    "unity.assessRun": PluginOperation<{
+      kind: UnityRecipe["kind"];
+      waitForCompletion: boolean;
+      evidence: UnityRunEvidence | null;
+      expectedChecks?: number;
+      runnerFailed: boolean;
+    }, z.infer<typeof assessment>>;
+  }
+}
+
+export const unityOperations = {
+  "unity.planRun": { permission: "unity.verify", kind: "request", reply: z.discriminatedUnion("ok", [
+    z.strictObject({ ok: z.literal(true), recipe }),
+    z.strictObject({ ok: z.literal(false) }),
+  ]) },
+  "unity.assessRun": { permission: "unity.verify", kind: "request", reply: assessment },
+} as const;
+
+export const unityPlugin = {
+  id: "unity", name: "Unity 验收", version: "1.0.0", apiVersion: 1, preinstalled: true,
+  description: "为本地任务和工单编排 Unity 编译、PlayMode 测试及画面验收，并核对运行证据。",
+  permissions: ["unity.verify"], operations: ["unity.planRun", "unity.assessRun"], tools: [], events: [],
+} as const satisfies PluginRegistration;

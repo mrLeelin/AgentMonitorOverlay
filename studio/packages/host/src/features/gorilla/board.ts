@@ -7,8 +7,11 @@ import { z } from "zod";
 import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, type GorillaBoardProject, type GorillaBoardReference, type GorillaRobotStatus, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneItemContext, type PlaneWorkItemDetail } from "@amo-studio/protocol";
 import { GORILLA_BOARD_CREDENTIAL, PlatformFeature } from "../../platform-host.js";
 import { HostError, textPage, textPreview } from "../../core/shared.js";
+import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
+import { platformRequest } from "../../plugins/platform.js";
 
 export { GORILLA_BOARD_CREDENTIAL };
+const PLUGIN_ID = "gorilla";
 const ROBOT_CACHE_KEY = "team-board:gorilla-robot";
 const TIMEOUT = 12_000;
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
@@ -22,11 +25,19 @@ export type GorillaDelivery = {
 };
 type CardSubmission = GorillaDelivery & { itemId: string; projectId: string; robotId: string; check: () => void };
 
-const projectSchema = z.object({ id: z.string(), name: z.string() });
-const projectListSchema = z.union([
-  z.object({ projects: z.array(projectSchema) }).transform((value) => value.projects),
-  z.array(projectSchema),
-]);
+// Only project display fields cross IPC. The plugin checks the list and its rows as a whole.
+function projectInput(raw: unknown) {
+  const rows = (value: unknown[]) => value.map((row) => {
+    if (!row || typeof row !== "object") return null;
+    return {
+      id: "id" in row && typeof row.id === "string" ? row.id : null,
+      name: "name" in row && typeof row.name === "string" ? row.name : null,
+    };
+  });
+  if (Array.isArray(raw)) return rows(raw);
+  if (raw && typeof raw === "object" && "projects" in raw && Array.isArray(raw.projects)) return { projects: rows(raw.projects) };
+  return null;
+}
 const robotSchema = z.object({ robot: z.object({ id: z.string(), name: z.string() }) });
 const cachedRobotSchema = z.object({ credentialId: z.string(), id: z.string(), name: z.string() });
 const personSchema = z.object({ id: z.string(), name: z.string(), kind: z.string().optional() });
@@ -92,25 +103,6 @@ function detailText(value: unknown): string {
   });
 }
 
-export function parseDesktopCard(data: Buffer, projectId: string, itemId: string) {
-  let raw;
-  try { raw = JSON.parse(data.toString("utf8")); }
-  catch { throw new HostError("runtime_error", "猩球原单响应无效，请检查团队任务登录状态。"); }
-  const parsed = cardResponseSchema.safeParse({
-    ...raw, project: { id: projectId, name: "", ...raw?.project },
-    comments: raw?.comments ?? (Array.isArray(raw?.card?.comments) ? raw.card.comments : undefined),
-    files: raw?.files ?? (Array.isArray(raw?.card?.files) ? raw.card.files : undefined),
-  });
-  if (!parsed.success) throw new HostError("runtime_error", "无法识别猩球原单的资料格式，请在团队任务中查看原单。");
-  const detail = parsed.data;
-  if (detail.card.id !== itemId || detail.card.projectId !== projectId || detail.project.id !== projectId) {
-    throw new HostError("not_found", "猩球项目里找不到这张原单。");
-  }
-  const files = new Map((detail.files ?? []).map((file) => [file.id, file]));
-  for (const comment of detail.comments ?? []) for (const file of comment.files ?? []) files.set(file.id, file);
-  detail.files = [...files.values()];
-  return { detail, raw };
-}
 
 function credentialId(key: string): string {
   return createHash("sha256").update(key).digest("hex");
@@ -121,39 +113,6 @@ function gorillaOrigin(): string {
   return testOrigin?.hostname === "127.0.0.1" && testOrigin.protocol === "http:" ? testOrigin.origin : GORILLA_BOARD_ORIGIN;
 }
 
-function creatorName(creator: GorillaCardDetail["card"]["creator"]): string {
-  if (typeof creator === "string" && creator.trim()) return creator.trim();
-  if (creator && typeof creator === "object" && creator.name.trim()) return creator.name.trim();
-  return "猩球办公";
-}
-
-function commentAuthor(author: z.infer<typeof commentSchema>["author"]): string {
-  if (typeof author === "string" && author.trim()) return author.trim();
-  if (author && typeof author === "object" && author.name?.trim()) return author.name.trim();
-  return "成员";
-}
-
-function commentTimestamp(entry: z.infer<typeof commentSchema>): number {
-  if (typeof entry.at === "number") return entry.at;
-  if (typeof entry.createdAt === "number") return entry.createdAt;
-  if (typeof entry.createdAt === "string") {
-    const parsed = Date.parse(entry.createdAt);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return Date.now();
-}
-
-function mapComments(comments: GorillaCardDetail["comments"] = []) {
-  return comments.map((entry, index) => ({
-    id: entry.id || `gorilla-comment-${index}`,
-    author: commentAuthor(entry.author),
-    text: entry.text ?? entry.content ?? "",
-    at: commentTimestamp(entry),
-    files: entry.files ?? [],
-    canEdit: false,
-    canDelete: false,
-  }));
-}
 
 /**
  * The card's reviewer: the person who raised it. Gorilla sends `submit` to them for review, so the Bot's questions go to
@@ -238,33 +197,73 @@ export function gorillaQuestionReply(detail: GorillaCardDetail, robotId: string,
   return { posted: true, reply: { commentId: first.id || `gorilla-reply:${questionId}`, answer } };
 }
 
-export function toWorkItemDetail(data: GorillaCardDetail): PlaneWorkItemDetail {
-  const { card, project } = data;
-  const reviewNote = card.review?.note?.trim();
-  const baseDescription = card.description ?? "";
-  const description = reviewNote ? [baseDescription, `【最近一次打回说明】\n${reviewNote}`].filter(Boolean).join("\n\n") : baseDescription;
-  return {
-    id: card.id,
-    number: card.key,
-    title: card.title,
-    stateId: card.role,
-    priority: "none",
-    assigneeIds: card.assignee ? [card.assignee.id] : [],
-    labelIds: [],
-    startDate: null,
-    dueDate: null,
-    revision: 1,
-    archived: false,
-    description,
-    creator: creatorName(card.creator),
-    url: gorillaCardUrl(project.id, card.id),
-    canDelete: false,
-    files: data.files ?? [],
-    comments: mapComments(data.comments),
-  };
-}
-
 export class GorillaTeamBoard extends PlatformFeature {
+  private requirePlugin(): void {
+    if (!pluginEnabled(this.store, PLUGIN_ID)) throw new HostError("read_only", "猩球办公看板插件未启用。");
+  }
+
+  async parseDesktopCard(data: Buffer, projectId: string, itemId: string, current: () => boolean) {
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const check = () => {
+        if (!current()) throw new HostError("conflict", "猩球原单关联已变化，请重试。");
+      };
+      check();
+      let raw;
+      try { raw = JSON.parse(data.toString("utf8")); }
+      catch { throw new HostError("runtime_error", "猩球原单响应无效，请检查团队任务登录状态。"); }
+      const parsed = cardResponseSchema.safeParse({
+        ...raw, project: { id: projectId, name: "", ...raw?.project },
+        comments: raw?.comments ?? (Array.isArray(raw?.card?.comments) ? raw.card.comments : undefined),
+        files: raw?.files ?? (Array.isArray(raw?.card?.files) ? raw.card.files : undefined),
+      });
+      if (!parsed.success) throw new HostError("runtime_error", "无法识别猩球原单的资料格式，请在团队任务中查看原单。");
+      const detail = parsed.data;
+      if (detail.card.id !== itemId || detail.card.projectId !== projectId || detail.project.id !== projectId) {
+        throw new HostError("not_found", "猩球项目里找不到这张原单。");
+      }
+      const files = [...(detail.files ?? []), ...(detail.comments ?? []).flatMap((comment) => comment.files ?? [])];
+      const indices = await callPlugin(this.store, PLUGIN_ID, "gorilla.desktopFiles", () => {
+        check();
+        return { fileIds: files.map((file) => file.id) };
+      });
+      check();
+      const selected = indices.flatMap((index) => files[index] ?? []);
+      if (selected.length !== indices.length || new Set(selected.map((file) => file.id)).size !== indices.length) {
+        throw new HostError("runtime_error", "猩球原单附件索引无效。");
+      }
+      detail.files = selected;
+      return { detail, raw };
+    });
+  }
+
+  async workItemDetail(data: GorillaCardDetail, current?: () => void): Promise<PlaneWorkItemDetail> {
+    const { card, project } = data;
+    const comments = data.comments ?? [];
+    const display = await callPlugin(this.store, PLUGIN_ID, "gorilla.workItem", () => {
+      current?.();
+      return {
+        description: card.description,
+        reviewNote: card.review?.note,
+        creator: typeof card.creator === "object" ? card.creator?.name : card.creator,
+        comments: comments.map((entry) => ({
+          id: entry.id, author: typeof entry.author === "object" ? entry.author.name : entry.author,
+          text: entry.text ?? entry.content, at: entry.at, createdAt: entry.createdAt,
+        })),
+        readAt: Date.now(),
+      };
+    });
+    current?.();
+    if (display.comments.length !== comments.length) throw new HostError("runtime_error", "猩球原单评论索引无效。");
+    return {
+      id: card.id, number: card.key, title: card.title, stateId: card.role,
+      priority: "none", assigneeIds: card.assignee ? [card.assignee.id] : [], labelIds: [],
+      startDate: null, dueDate: null, revision: 1, archived: false,
+      description: display.description, creator: display.creator, url: gorillaCardUrl(project.id, card.id),
+      canDelete: false, files: data.files ?? [],
+      comments: display.comments.map((entry, index) => ({ ...entry, files: comments[index]!.files ?? [], canEdit: false, canDelete: false })),
+    };
+  }
+
   private key(): string | null {
     return this.options.credentials?.read(GORILLA_BOARD_CREDENTIAL) ?? null;
   }
@@ -274,6 +273,7 @@ export class GorillaTeamBoard extends PlatformFeature {
   }
 
   cachedIdentity(): { id: string; name: string } | null {
+    if (!pluginEnabled(this.store, PLUGIN_ID)) return null;
     const key = this.key();
     if (!key) return null;
     const row = this.store.getKv(ROBOT_CACHE_KEY);
@@ -287,33 +287,38 @@ export class GorillaTeamBoard extends PlatformFeature {
   }
 
   async currentRobot(): Promise<{ id: string; name: string } | null> {
-    const key = this.key();
-    if (!key) return null;
-    const cached = this.cachedIdentity();
-    if (cached) return cached;
-    try {
-      const { robot } = await this.agentRequest(key, "me", robotSchema);
-      if (this.key() === key) this.cacheRobot(key, robot);
-      return robot;
-    } catch {
-      return null;
-    }
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) return null;
+      const cached = this.cachedIdentity();
+      if (cached) return cached;
+      try {
+        const { robot } = await this.agentRequest(key, "me", robotSchema);
+        this.requirePlugin();
+        if (this.key() !== key) return null;
+        this.cacheRobot(key, robot);
+        return robot;
+      } catch {
+        return null;
+      }
+    });
   }
 
   private async agentFetch(key: string, path: string, accept: string, method: "GET" | "POST" = "GET", body?: Record<string, unknown> | Blob): Promise<Response> {
     const video = body instanceof Blob;
-    const url = new URL(path, `${gorillaOrigin()}/ai/api/board/agent/`);
     try {
-      const response = await fetch(url, {
-        method,
-        headers: {
-          authorization: `Bearer ${key}`,
-          accept,
-          ...(method === "POST" ? { "content-type": video ? "video/mp4" : "application/json" } : {}),
-        },
-        ...(method === "POST" ? { body: video ? body : JSON.stringify(body ?? {}) } : {}),
-        redirect: "error",
-        signal: AbortSignal.timeout(video ? 300_000 : TIMEOUT),
+      const response = await platformRequest({
+        base: `${gorillaOrigin()}/ai/api/board/agent/`, relativePath: path, timeoutMs: video ? 300_000 : TIMEOUT,
+        authorize: () => this.requirePlugin(),
+        prepare: () => ({
+          method,
+          headers: {
+            authorization: `Bearer ${key}`,
+            accept,
+            ...(method === "POST" ? { "content-type": video ? "video/mp4" : "application/json" } : {}),
+          },
+          ...(method === "POST" ? { body: video ? body : JSON.stringify(body ?? {}) } : {}),
+        }),
       });
       if (response.status === 401) throw new HostError("bad_request", "猩球办公钥匙无效或已收回，请更新钥匙。");
       if (response.status === 403) throw new HostError("read_only", "猩球办公机器人没有这张工单的操作权限。");
@@ -339,160 +344,186 @@ export class GorillaTeamBoard extends PlatformFeature {
   }
 
   async status(): Promise<GorillaRobotStatus> {
-    const key = this.key();
-    if (!key) return { robot: null, projects: [], error: "" };
-    try {
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) return { robot: null, projects: [], error: "" };
+      try {
+        const [{ robot }, projects] = await Promise.all([
+          this.agentRequest(key, "me", robotSchema),
+          this.listProjects(key),
+        ]);
+        this.requirePlugin();
+        if (key !== this.key()) throw new HostError("conflict", "猩球办公钥匙已更换，请重新读取。");
+        this.cacheRobot(key, robot);
+        return { robot, projects, error: "" };
+      } catch (error) {
+        return { robot: null, projects: [], error: error instanceof HostError ? error.message : "无法读取猩球办公机器人身份。" };
+      }
+    });
+  }
+
+  async connect(input: unknown): Promise<GorillaRobotStatus> {
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = typeof input === "string" ? input.trim() : "";
+      if (!/^gbk_[A-Za-z0-9_-]{24,250}$/.test(key)) throw new HostError("bad_request", "请输入猩球办公发放的机器人钥匙。");
+      const credentials = this.options.credentials;
+      if (!credentials || !("write" in credentials)) throw new HostError("runtime_error", "无法使用本机凭据管理器保存钥匙。");
+      const previous = this.key();
       const [{ robot }, projects] = await Promise.all([
         this.agentRequest(key, "me", robotSchema),
         this.listProjects(key),
       ]);
-      if (key !== this.key()) throw new HostError("conflict", "猩球办公钥匙已更换，请重新读取。");
+      this.requirePlugin();
+      if (this.key() !== previous) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
+      try { credentials.write(GORILLA_BOARD_CREDENTIAL, key); }
+      catch { throw new HostError("runtime_error", "无法使用本机凭据管理器保存钥匙。"); }
       this.cacheRobot(key, robot);
       return { robot, projects, error: "" };
-    } catch (error) {
-      return { robot: null, projects: [], error: error instanceof HostError ? error.message : "无法读取猩球办公机器人身份。" };
-    }
-  }
-
-  async connect(input: unknown): Promise<GorillaRobotStatus> {
-    const key = typeof input === "string" ? input.trim() : "";
-    if (!/^gbk_[A-Za-z0-9_-]{24,250}$/.test(key)) throw new HostError("bad_request", "请输入猩球办公发放的机器人钥匙。");
-    const credentials = this.options.credentials;
-    if (!credentials || !("write" in credentials)) throw new HostError("runtime_error", "无法使用本机凭据管理器保存钥匙。");
-    const previous = this.key();
-    const [{ robot }, projects] = await Promise.all([
-      this.agentRequest(key, "me", robotSchema),
-      this.listProjects(key),
-    ]);
-    if (this.key() !== previous) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
-    try { credentials.write(GORILLA_BOARD_CREDENTIAL, key); }
-    catch { throw new HostError("runtime_error", "无法使用本机凭据管理器保存钥匙。"); }
-    this.cacheRobot(key, robot);
-    return { robot, projects, error: "" };
+    });
   }
 
   async projects(): Promise<{ projects: GorillaBoardProject[] }> {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先连接猩球办公机器人。");
-    const projects = await this.listProjects(key);
-    if (this.key() !== key) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
-    return { projects };
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先连接猩球办公机器人。");
+      const projects = await this.listProjects(key);
+      this.requirePlugin();
+      if (this.key() !== key) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
+      return { projects };
+    });
   }
 
   async readCardForRobot(itemId: string, projectId: string, robotId: string): Promise<{ robot: { id: string; name: string }; detail: GorillaCardDetail }> {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    const [{ robot }, detail] = await Promise.all([
-      this.agentRequest(key, "me", robotSchema),
-      this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}`, cardResponseSchema),
-    ]);
-    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
-    this.cacheRobot(key, robot);
-    if (robot.id !== robotId) throw new HostError("conflict", "猩球办公机器人钥匙已变更，请使用发起接单时的机器人。");
-    if (detail.card.id !== itemId || detail.card.projectId !== projectId || detail.project.id !== projectId) {
-      throw new HostError("not_found", "猩球项目里找不到这张工单。");
-    }
-    return { robot, detail };
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const [{ robot }, detail] = await Promise.all([
+        this.agentRequest(key, "me", robotSchema),
+        this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}`, cardResponseSchema),
+      ]);
+      this.requirePlugin();
+      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+      this.cacheRobot(key, robot);
+      if (robot.id !== robotId) throw new HostError("conflict", "猩球办公机器人钥匙已变更，请使用发起接单时的机器人。");
+      if (detail.card.id !== itemId || detail.card.projectId !== projectId || detail.project.id !== projectId) {
+        throw new HostError("not_found", "猩球项目里找不到这张工单。");
+      }
+      return { robot, detail };
+    });
   }
 
   async readCardAttachment(itemId: string, projectId: string, robotId: string, fileId: string) {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
-    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
-    // The download API also accepts files from other readable cards. Only use IDs on this linked card.
-    const file = detail.files?.find((entry) => entry.id === fileId);
-    if (!file) throw new HostError("not_found", "当前猩球原单中找不到这个附件。");
-    if (file.size > MAX_ATTACHMENT_BYTES) throw new HostError("bad_request", "猩球原单附件超过 20 MB，无法下载到会话。");
-    const response = await this.agentFetch(key, `files/${encodeURIComponent(file.id)}`, "application/octet-stream");
-    const reader = response.body?.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (reader) {
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          size += value.length;
-          if (size > file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
-          chunks.push(value);
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+      // The download API also accepts files from other readable cards. Only use IDs on this linked card.
+      const file = detail.files?.find((entry) => entry.id === fileId);
+      if (!file) throw new HostError("not_found", "当前猩球原单中找不到这个附件。");
+      if (file.size > MAX_ATTACHMENT_BYTES) throw new HostError("bad_request", "猩球原单附件超过 20 MB，无法下载到会话。");
+      const response = await this.agentFetch(key, `files/${encodeURIComponent(file.id)}`, "application/octet-stream");
+      const reader = response.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      if (reader) {
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.length;
+            if (size > file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+            chunks.push(value);
+          }
+        } catch (error) {
+          await reader.cancel().catch(() => undefined);
+          if (error instanceof HostError) throw error;
+          throw new HostError("runtime_error", "下载猩球原单附件时连接中断，请重试。");
+        } finally {
+          reader.releaseLock();
         }
-      } catch (error) {
-        await reader.cancel().catch(() => undefined);
-        if (error instanceof HostError) throw error;
-        throw new HostError("runtime_error", "下载猩球原单附件时连接中断，请重试。");
-      } finally {
-        reader.releaseLock();
       }
-    }
-    if (size !== file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
-    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
-    return { file, data: Buffer.concat(chunks, size) };
+      this.requirePlugin();
+      if (size !== file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+      return { file, data: Buffer.concat(chunks, size) };
+    });
   }
 
   async startCardForRobot(itemId: string, projectId: string, robotId: string): Promise<PlaneWorkItemDetail> {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
-    const assigned = detail.card.assignee?.kind === "robot" && detail.card.assignee.id === robotId;
-    if (!assigned) throw new HostError("conflict", "猩球原单的负责人还没有设为当前机器人。");
-    let current = detail;
-    if (detail.card.role === "todo") {
-      let claimError: unknown;
-      try { await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/claim`, z.unknown(), "POST"); }
-      catch (error) { claimError = error; }
-      current = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
-      if (current.card.role !== "doing" && claimError) throw claimError;
-    }
-    if (current.card.assignee?.kind !== "robot" || current.card.assignee.id !== robotId) {
-      throw new HostError("conflict", "猩球原单的负责人已变化，请检查原单。");
-    }
-    if (current.card.role !== "doing") {
-      throw new HostError("conflict", "猩球原单尚未进入「进行中」，请检查原单状态。");
-    }
-    return toWorkItemDetail(current);
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      const assigned = detail.card.assignee?.kind === "robot" && detail.card.assignee.id === robotId;
+      if (!assigned) throw new HostError("conflict", "猩球原单的负责人还没有设为当前机器人。");
+      const checkKey = () => {
+        this.requirePlugin();
+        if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+      };
+      checkKey();
+      let current = detail;
+      if (detail.card.role === "todo") {
+        let claimError: unknown;
+        try { await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/claim`, z.unknown(), "POST"); }
+        catch (error) { claimError = error; }
+        checkKey();
+        current = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
+        if (current.card.role !== "doing" && claimError) throw claimError;
+      }
+      if (current.card.assignee?.kind !== "robot" || current.card.assignee.id !== robotId) {
+        throw new HostError("conflict", "猩球原单的负责人已变化，请检查原单。");
+      }
+      if (current.card.role !== "doing") {
+        throw new HostError("conflict", "猩球原单尚未进入「进行中」，请检查原单状态。");
+      }
+      return this.workItemDetail(current, checkKey);
+    });
   }
 
   async submitCardForRobot({ itemId, projectId, robotId, resultId, summary, reconcile, recording, check, beforeSubmit }: CardSubmission): Promise<string> {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    const checkCurrent = () => {
-      check();
-      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请切回接单时的机器人后重试。");
-    };
-    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
-    checkCurrent();
-    const reviewed = detail.card.role === "review" || detail.card.role === "done";
-    if (reviewed && !reconcile) throw new HostError("conflict", "原单已在待验收或完成列，AMO 尚未提交本版交付，请核对原单。");
-    if (recording) {
-      // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机录像。
-      const name = `AMO-Unity-${recording.runId}.mp4`;
-      const attached = detail.files?.find(file => file.name === name);
-      if (attached && (!attached.size || recording.size !== undefined && attached.size !== recording.size)) {
-        throw new HostError("conflict", "原单中同名录屏的大小与本版不符，请核对附件。");
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const checkCurrent = () => {
+        check();
+        this.requirePlugin();
+        if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请切回接单时的机器人后重试。");
+      };
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      checkCurrent();
+      const reviewed = detail.card.role === "review" || detail.card.role === "done";
+      if (reviewed && !reconcile) throw new HostError("conflict", "原单已在待验收或完成列，AMO 尚未提交本版交付，请核对原单。");
+      if (recording) {
+        // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机录像。
+        const name = `AMO-Unity-${recording.runId}.mp4`;
+        const attached = detail.files?.find(file => file.name === name);
+        if (attached && (!attached.size || recording.size !== undefined && attached.size !== recording.size)) {
+          throw new HostError("conflict", "原单中同名录屏的大小与本版不符，请核对附件。");
+        }
+        const oversized = recording.size !== undefined && recording.size > MAX_RECORDING_BYTES;
+        if (reviewed && !attached && !oversized) throw new HostError("conflict", "原单已在待验收或完成列，但没有本版验收录屏，请核对附件。");
+        const file = !attached && !oversized ? recording.media() : undefined;
+        if (oversized || file && file.size > MAX_RECORDING_BYTES) {
+          summary = "验收录屏超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
+        } else if (file) {
+          const video = await openAsBlob(file.path).catch(() => null);
+          if (!video || !video.size || video.size !== file.size) throw new HostError("conflict", "验收录屏已变更或无法读取，请检查后重试。");
+          checkCurrent();
+          const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", video);
+          await response.body?.cancel();
+        }
       }
-      const oversized = recording.size !== undefined && recording.size > MAX_RECORDING_BYTES;
-      if (reviewed && !attached && !oversized) throw new HostError("conflict", "原单已在待验收或完成列，但没有本版验收录屏，请核对附件。");
-      const file = !attached && !oversized ? recording.media() : undefined;
-      if (oversized || file && file.size > MAX_RECORDING_BYTES) {
-        summary = "验收录屏超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
-      } else if (file) {
-        const video = await openAsBlob(file.path).catch(() => null);
-        if (!video || !video.size || video.size !== file.size) throw new HostError("conflict", "验收录屏已变更或无法读取，请检查后重试。");
-        checkCurrent();
-        const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", video);
-        await response.body?.cancel();
+      if (reviewed) return `gorilla-submit:${resultId}`;
+      checkCurrent();
+      beforeSubmit();
+      const reply = await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/submit`, z.unknown(), "POST", { summary: textPreview(summary, GORILLA_SUMMARY_LIMIT) });
+      checkCurrent();
+      if (reply && typeof reply === "object" && "id" in reply && typeof (reply as { id?: unknown }).id === "string") {
+        return (reply as { id: string }).id;
       }
-    }
-    if (reviewed) return `gorilla-submit:${resultId}`;
-    checkCurrent();
-    beforeSubmit();
-    const reply = await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/submit`, z.unknown(), "POST", { summary: textPreview(summary, GORILLA_SUMMARY_LIMIT) });
-    checkCurrent();
-    if (reply && typeof reply === "object" && "id" in reply && typeof (reply as { id?: unknown }).id === "string") {
-      return (reply as { id: string }).id;
-    }
-    return `gorilla-submit:${resultId}`;
+      return `gorilla-submit:${resultId}`;
+    });
   }
 
   /**
@@ -503,111 +534,139 @@ export class GorillaTeamBoard extends PlatformFeature {
    * Returns whether it posted.
    */
   async commentCardForRobot(itemId: string, projectId: string, robotId: string, text: string, mentions: readonly string[], stillWanted: () => boolean, onCard: (detail: GorillaCardDetail) => boolean, beforePost: () => void): Promise<boolean> {
-    const key = this.key();
-    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
-    if (!stillWanted()) throw new HostError("conflict", "提问已回答或主控已更换。");
-    if (onCard(detail)) return false;
-    beforePost();
-    await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/comments`, z.unknown(), "POST", { text, ...(mentions.length ? { mentions } : {}) });
-    return true;
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      if (!stillWanted()) throw new HostError("conflict", "提问已回答或主控已更换。");
+      if (onCard(detail)) return false;
+      this.requirePlugin();
+      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+      beforePost();
+      await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/comments`, z.unknown(), "POST", { text, ...(mentions.length ? { mentions } : {}) });
+      return true;
+    });
   }
 
   /** Unfinished cards assigned to the robot in one project; Gorilla's robot API lists no others. */
   async robotCards(projectId: string): Promise<{ id: string; role?: string }[]> {
-    const key = this.key();
-    if (!key) return [];
-    const { tasks } = await this.agentRequest(key, `tasks?project=${encodeURIComponent(projectId)}`, taskListSchema);
-    if (this.key() !== key) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
-    return tasks;
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) return [];
+      const { tasks } = await this.agentRequest(key, `tasks?project=${encodeURIComponent(projectId)}`, taskListSchema);
+      this.requirePlugin();
+      if (this.key() !== key) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
+      return tasks;
+    });
   }
 
   async readArchiveStates(projectId: string, robotId: string, itemIds: readonly string[]): Promise<Map<string, PlaneBotOriginalArchiveReason>> {
-    const key = this.key();
-    const result = new Map<string, PlaneBotOriginalArchiveReason>();
-    if (!key) return result;
-    const { robot } = await this.agentRequest(key, "me", robotSchema);
-    if (this.key() !== key || robot.id !== robotId) return result;
-    this.cacheRobot(key, robot);
-    const listed = await this.agentRequest(key, `tasks?project=${encodeURIComponent(projectId)}&all=1`, taskListSchema).catch(() => null);
-    if (listed) {
-      const byId = new Map(listed.tasks.map((task) => [task.id, task.role]));
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      const result = new Map<string, PlaneBotOriginalArchiveReason>();
+      if (!key) return result;
+      const { robot } = await this.agentRequest(key, "me", robotSchema);
+      this.requirePlugin();
+      if (this.key() !== key || robot.id !== robotId) return result;
+      this.cacheRobot(key, robot);
+      const listed = await this.agentRequest(key, `tasks?project=${encodeURIComponent(projectId)}&all=1`, taskListSchema).catch(() => null);
+      this.requirePlugin();
+      if (this.key() !== key) return result;
+      if (listed) {
+        const byId = new Map(listed.tasks.map((task) => [task.id, task.role]));
+        for (const itemId of itemIds) {
+          const role = byId.get(itemId);
+          if (role === "done") result.set(itemId, "done");
+          else if (role === "cancelled" || role === "canceled") result.set(itemId, "cancelled");
+        }
+        return result;
+      }
       for (const itemId of itemIds) {
-        const role = byId.get(itemId);
-        if (role === "done") result.set(itemId, "done");
-        else if (role === "cancelled" || role === "canceled") result.set(itemId, "cancelled");
+        this.requirePlugin();
+        if (this.key() !== key) return new Map();
+        try {
+          const detail = await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}`, cardResponseSchema);
+          if (this.key() !== key) return new Map();
+          if (detail.card.role === "done") result.set(itemId, "done");
+          else if (detail.card.role === "cancelled" || detail.card.role === "canceled") result.set(itemId, "cancelled");
+        } catch (error) {
+          if (error instanceof HostError && error.code === "not_found") result.set(itemId, "original-missing");
+        }
       }
+      this.requirePlugin();
+      if (this.key() !== key) return new Map();
       return result;
-    }
-    for (const itemId of itemIds) {
-      try {
-        const detail = await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}`, cardResponseSchema);
-        if (detail.card.role === "done") result.set(itemId, "done");
-        else if (detail.card.role === "cancelled" || detail.card.role === "canceled") result.set(itemId, "cancelled");
-      } catch (error) {
-        if (error instanceof HostError && error.code === "not_found") result.set(itemId, "original-missing");
-      }
-    }
-    return result;
+    });
   }
 
   async cardContext(itemId: string, projectId: string, robotId: string, query: PlaneContextQuery): Promise<Omit<PlaneItemContext, "viewerId">> {
-    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
-    return this.presentCard(detail, query);
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      return this.presentCard(detail, query, detail, () => this.key() === key);
+    });
   }
 
-  presentCard(detail: GorillaCardDetail, query: PlaneContextQuery, raw: unknown = detail): Omit<PlaneItemContext, "viewerId"> {
-    const item = toWorkItemDetail(detail);
-    const readAt = Date.now();
-    const offset = query.offset ?? 0;
-    if (query.section === "details") return { readAt, details: textPage(detailText(raw), offset) };
-    const summaryItem = {
-      id: item.id,
-      url: item.url,
-      number: item.number,
-      title: item.title,
-      state: item.stateId,
-      assignees: detail.card.assignee ? [detail.card.assignee.name] : [],
-      project: detail.project,
-      columnId: detail.card.columnId,
-      sprint: detail.card.sprint,
-      progress: detail.card.progress,
-      subtasks: detail.card.subtasks,
-      priority: detail.card.priority ?? item.priority,
-      creator: detail.card.createdBy?.name ?? item.creator,
-      requester: detail.card.requester,
-      review: detail.card.review,
-      labels: detail.card.labels ?? [],
-      startDate: detail.card.startDate ?? null,
-      dueDate: detail.card.dueDate ?? null,
-      createdAt: detail.card.createdAt,
-      updatedAt: detail.card.updatedAt,
-      archived: detail.card.archived ?? false,
-      description: textPage(item.description, 0),
-      files: detail.files ?? [],
-      filesTotal: item.files.length,
-      commentsTotal: item.comments.length,
-      relationsTotal: detail.card.links?.length ?? 0,
-      details: "用 section=details 分页读取原单字段、成员和变更记录。",
-    };
-    if (query.section === "description") return { readAt, item: summaryItem, description: textPage(item.description, offset) };
-    if (query.section === "comments") {
-      const items = [...item.comments].reverse().slice(offset, offset + 20).map((entry) => ({ ...entry, ...textPage(entry.text) }));
-      return { readAt, item: summaryItem, comments: { items, nextOffset: offset + items.length < item.comments.length ? offset + items.length : null } };
-    }
-    if (query.section === "comment") {
-      const comment = item.comments.find((entry) => entry.id === query.commentId);
-      if (!comment) throw new HostError("not_found", "猩球原单中找不到这条评论。");
-      return { readAt, item: summaryItem, comment: { ...comment, ...textPage(comment.text, offset) } };
-    }
-    return {
-      readAt,
-      item: summaryItem,
-      comments: { items: [...item.comments].reverse().slice(0, 10).map((entry) => ({ ...entry, ...textPage(entry.text) })), nextOffset: item.comments.length > 10 ? 10 : null },
-    };
+  async presentCard(detail: GorillaCardDetail, query: PlaneContextQuery, raw: unknown = detail, current?: () => boolean): Promise<Omit<PlaneItemContext, "viewerId">> {
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const check = () => {
+        this.requirePlugin();
+        if (current && !current()) throw new HostError("conflict", "猩球原单关联或机器人钥匙已变化，请重试。");
+      };
+      check();
+      const readAt = Date.now();
+      const offset = query.offset ?? 0;
+      if (query.section === "details") return { readAt, details: textPage(detailText(raw), offset) };
+      const item = await this.workItemDetail(detail, check);
+      const summaryItem = {
+        id: item.id,
+        url: item.url,
+        number: item.number,
+        title: item.title,
+        state: item.stateId,
+        assignees: detail.card.assignee ? [detail.card.assignee.name] : [],
+        project: detail.project,
+        columnId: detail.card.columnId,
+        sprint: detail.card.sprint,
+        progress: detail.card.progress,
+        subtasks: detail.card.subtasks,
+        priority: detail.card.priority ?? item.priority,
+        creator: detail.card.createdBy?.name ?? item.creator,
+        requester: detail.card.requester,
+        review: detail.card.review,
+        labels: detail.card.labels ?? [],
+        startDate: detail.card.startDate ?? null,
+        dueDate: detail.card.dueDate ?? null,
+        createdAt: detail.card.createdAt,
+        updatedAt: detail.card.updatedAt,
+        archived: detail.card.archived ?? false,
+        description: textPage(item.description, 0),
+        files: detail.files ?? [],
+        filesTotal: item.files.length,
+        commentsTotal: item.comments.length,
+        relationsTotal: detail.card.links?.length ?? 0,
+        details: "用 section=details 分页读取原单字段、成员和变更记录。",
+      };
+      if (query.section === "description") return { readAt, item: summaryItem, description: textPage(item.description, offset) };
+      if (query.section === "comments") {
+        const items = [...item.comments].reverse().slice(offset, offset + 20).map((entry) => ({ ...entry, ...textPage(entry.text) }));
+        return { readAt, item: summaryItem, comments: { items, nextOffset: offset + items.length < item.comments.length ? offset + items.length : null } };
+      }
+      if (query.section === "comment") {
+        const comment = item.comments.find((entry) => entry.id === query.commentId);
+        if (!comment) throw new HostError("not_found", "猩球原单中找不到这条评论。");
+        return { readAt, item: summaryItem, comment: { ...comment, ...textPage(comment.text, offset) } };
+      }
+      return {
+        readAt,
+        item: summaryItem,
+        comments: { items: [...item.comments].reverse().slice(0, 10).map((entry) => ({ ...entry, ...textPage(entry.text) })), nextOffset: item.comments.length > 10 ? 10 : null },
+      };
+    });
   }
 
   reference(taskId: string): GorillaBoardReference | null {
+    this.requirePlugin();
     // Old imports still point to their original cards. New Bot jobs are linked via local_team_board_links.
     return (this.store.db.prepare(`SELECT project_id AS projectId, project_name AS projectName, item_id AS itemId, item_key AS key, title FROM local_gorilla_board_links WHERE task_id = ?
       UNION ALL SELECT project_id, project_name, item_id, item_key, title FROM gorilla_board_dispatches WHERE task_id = ?`).get(taskId, taskId) as GorillaBoardReference | undefined) ?? null;
@@ -615,10 +674,14 @@ export class GorillaTeamBoard extends PlatformFeature {
 
   private async listProjects(key: string): Promise<GorillaBoardProject[]> {
     try {
-      return await this.agentRequest(key, "projects", projectListSchema);
+      const result = await this.agentRequest(key, "projects", z.unknown());
+      const projects = await callPlugin(this.store, PLUGIN_ID, "gorilla.projects", () => projectInput(result));
+      if (!projects) throw new HostError("runtime_error", "猩球办公返回了无法识别的数据。");
+      return projects;
     } catch (error) {
       if (!(error instanceof HostError && error.code === "not_found")) throw error;
     }
+    this.requirePlugin();
     const endpoint = `${gorillaOrigin()}/ai/api/board/mcp`;
     const client = new Client({ name: "AMO Studio", version: "1" });
     const transport = new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { Authorization: `Bearer ${key}` }, redirect: "error" } });
@@ -626,9 +689,11 @@ export class GorillaTeamBoard extends PlatformFeature {
       await client.connect(transport, { timeout: TIMEOUT });
       const result = await client.callTool({ name: "list_projects", arguments: {} }, undefined, { timeout: TIMEOUT });
       if (result.isError) throw new HostError("bad_request", "猩球办公拒绝读取项目，请检查机器人权限。");
-      if (result.structuredContent !== undefined) return projectListSchema.parse(result.structuredContent);
       const content = Array.isArray(result.content) ? result.content.find((part) => part.type === "text") : undefined;
-      return projectListSchema.parse(content ? JSON.parse(content.text) : undefined);
+      const raw = result.structuredContent !== undefined ? result.structuredContent : content ? JSON.parse(content.text) : undefined;
+      const projects = await callPlugin(this.store, PLUGIN_ID, "gorilla.projects", () => projectInput(raw));
+      if (!projects) throw new HostError("runtime_error", "猩球办公返回了无法识别的项目数据。");
+      return projects;
     } catch (error) {
       if (error instanceof HostError) throw error;
       if (error instanceof StreamableHTTPError && error.code === 401) throw new HostError("bad_request", "猩球办公钥匙无效或已收回，请更新钥匙。");

@@ -23,23 +23,24 @@ export function gorillaNotices(center: Pick<IntakeCenterView, "pending" | "persi
 }
 
 export function useGorillaAttention(source: HostLink | null, settings: EntrySettings | null) {
-  const { teamPlatform, orderAttention: intakeEnabled } = workbenchEntries(settings);
-  const link = teamPlatform ? source : null;
+  const { chat, orderAttention: intakeEnabled } = workbenchEntries(settings);
+  const chatLink = chat ? source : null;
+  const intakeLink = intakeEnabled ? source : null;
   // Chat approvals remain actionable even when the team board is disabled.
   const [requests] = useLiveResource<RouteResponse<"GET /api/gorilla/chat/attention">>({
-    load: link ? () => call(link, "GET /api/gorilla/chat/attention") : null,
+    load: chatLink ? () => call(chatLink, "GET /api/gorilla/chat/attention") : null,
     initial: [], reset: true, reloadDelay: 100,
     reloadOn: (e) => e.type === "gorilla.chat.changed" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged",
-  }, [link]);
+  }, [chatLink]);
   const [center, , reload] = useLiveResource<IntakeCenterView | null>({
-    load: link && intakeEnabled ? () => call(link, "GET /api/team-board/intake-center") : null,
+    load: intakeLink ? () => call(intakeLink, "GET /api/team-board/intake-center") : null,
     initial: null, reset: true, reloadDelay: 100,
     reloadOn: (e) => e.type === "gorilla.intake.changed" || e.type === "plane.bot.changed" || e.type === "bots.changed" || e.type === "data.purged",
-  }, [link, intakeEnabled]);
+  }, [intakeLink]);
   useEffect(() => {
-    if (!link || !intakeEnabled) return;
+    if (!intakeLink) return;
     const timer = setInterval(reload, 30_000);
     return () => clearInterval(timer);
-  }, [link, intakeEnabled, reload]);
-  return link ? gorillaNotices(intakeEnabled ? center : null, requests) : [];
+  }, [intakeLink, reload]);
+  return gorillaNotices(intakeLink ? center : null, chatLink ? requests : []);
 }

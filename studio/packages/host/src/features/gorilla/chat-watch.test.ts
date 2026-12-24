@@ -65,6 +65,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   host.gorilla.stop();
+  await host.internalPlugins.stop();
   vi.restoreAllMocks();
   await servers.close();
   store.close();
@@ -212,4 +213,68 @@ it("does not retry a quoted send when the Hub response is lost", async () => {
   expect((await call("send", args)).isError).toBe(true);
   expect(attempts).toBe(1);
   expect((await call("inbox", { ref: args.ref })).content[0]!.text).toContain("unknown");
+});
+
+it("blocks plugin pause during a send and drops a late poll response before resuming one listener", async () => {
+  host.sessions.inbox.pause(session);
+  await call("watch", { group: "g" });
+  events.push(mention("queued"));
+  await vi.waitFor(() => expect(acks).toEqual(["queued"]));
+  const item = notifications()[0]!;
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  function deferred() {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(send => { resolve = send; });
+    return { promise, resolve };
+  }
+  const pendingPoll = deferred();
+  const pendingSend = deferred();
+  let poll: AbortSignal | undefined;
+  let polls = 0;
+  let sending = false;
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (new URL(String(url)).pathname.endsWith("/events")) {
+      polls++;
+      if (polls === 1) {
+        poll = options?.signal ?? undefined;
+        return pendingPoll.promise;
+      }
+    }
+    if (String(url).endsWith("/conversations/g/messages") && options?.method === "POST") {
+      sending = true;
+      return pendingSend.promise;
+    }
+    return original(url, options);
+  });
+  try {
+    await vi.waitFor(() => expect(poll).toBeDefined());
+    expect(host.gorilla.pluginBusy()).toBe(false);
+    const send = call("send", { group: "g", ref: refOf(), text: "正在发送" });
+    await vi.waitFor(() => expect(sending).toBe(true));
+    expect(host.gorilla.pluginBusy()).toBe(true);
+    await expect(host.gorilla.pausePlugin()).rejects.toThrow("正在处理操作");
+    expect(poll?.aborted).toBe(false);
+    pendingSend.resolve(Response.json({ message_ids: ["sent"] }));
+    expect((await send).isError).toBeFalsy();
+    expect(host.gorilla.pluginBusy()).toBe(false);
+
+    const paused = host.gorilla.pausePlugin();
+    expect(poll?.aborted).toBe(true);
+    expect(() => host.gorilla.groupSessions.validate(item)).toThrow("未启用");
+    expect((await call("send", { group: "g", text: "停用后发送" })).isError).toBe(true);
+    host.gorilla.resumePlugin();
+    host.gorilla.start(false);
+    expect(polls).toBe(1);
+    pendingPoll.resolve(Response.json({ events: [mention("stale")] }));
+    await paused;
+    await vi.waitFor(() => expect(polls).toBeGreaterThan(1));
+    expect(acks).toEqual(["queued"]);
+    expect(posts).toHaveLength(0);
+    const meRequests = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/me") && init?.method === "GET");
+    expect(meRequests).toHaveLength(4); // two group lookups and two listener handshakes
+    expect(notifications()).toHaveLength(1);
+  } finally {
+    pendingPoll.resolve(Response.json({ events: [] }));
+    pendingSend.resolve(Response.json({ message_ids: ["sent"] }));
+  }
 });

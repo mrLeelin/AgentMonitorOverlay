@@ -505,6 +505,7 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     expect(store.findItems(session.id, "user").some((item) => item.type === "user" && item.text.includes(taskText(4000)))).toBe(true);
   } finally {
     host.gorilla.stop();
+    await host.internalPlugins.stop();
     network.mockRestore();
     await servers.close();
     store.close();

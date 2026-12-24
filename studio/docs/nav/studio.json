@@ -37,13 +37,13 @@
     },
     {
       "id": "host.internalPlugins",
-      "label": "内部插件管理、权限、独立进程与用量统计",
+      "label": "内部插件管理、独立进程、用量统计、Unity、猩球连接器、团队工单与聊天",
       "aliases": ["内部插件", "内部插件 SDK", "安装插件", "卸载插件", "插件授权", "插件进程", "用量统计", "会话用量工具", "session_token_usage", "plugin.refresh", "InternalPluginManager", "internalPlugins"],
       "category": "host",
-      "purpose": "设置 → 工具与自动化 → 内部插件。只允许本版本随附的可信插件。用量统计在独立进程计算，Host 控制授权、会话过滤、通知及停用。Unity 和团队平台仍按 Studio 模块装配。",
+      "purpose": "设置 → 工具与自动化 → 内部插件。完整发行版随附用量统计、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天。宿主管理依赖、业务授权、资源占用、受控请求和关停，插件在各自的进程处理业务数据。",
       "steps": [
         "新增内部插件时在 plugins/ 下提供宿主适配器，扩展 PluginOperations，说明每项能力的输入、返回校验、权限和触发条件。向 catalog.ts 登记清单。",
-        "plugins/packages/<id>.ts 只导入类型。插件没有宿主引用，按 SDK 处理同步 JSON 请求。权限校验和范围过滤留在 Host。",
+        "plugins/packages/<id>.ts 只导入类型，处理同步或异步的 JSON 请求。用 requires 声明插件依赖，通过 internalPluginModules 声明可选包归属。宿主检查权限、调用范围、进程代次和返回值。",
         "界面通过 ui/src/modules/internalPlugins.tsx 按授权和安装状态登记。设置管理路由只用桌面认证。工具在对应功能下暴露，调用时复查身份。",
         "运行 npm run verify:modules，检查内部插件、业务换版与设置导航的桌面用例。接入不信任的公共代码需要另行设计。"
       ],
@@ -54,6 +54,14 @@
         { "label": "安装、启停和事件订阅", "path": "studio/packages/host/src/plugins/manager.ts", "anchor": "export class InternalPluginManager" },
         { "label": "进程回收和故障恢复", "path": "studio/packages/host/src/plugins/process.ts", "anchor": "export class PluginProcess" },
         { "label": "独立执行入口", "path": "studio/packages/host/src/plugins/runner.ts", "anchor": "async function start()" },
+        { "label": "宿主操作与在途工作", "path": "studio/packages/host/src/plugins/ports.ts", "anchor": "export async function withPluginWork" },
+        { "label": "平台请求与取消", "path": "studio/packages/host/src/plugins/platform.ts", "anchor": "export async function platformRequest" },
+        { "label": "Unity 方案与证据判定", "path": "studio/packages/host/src/plugins/packages/unity.ts", "anchor": "unity.assessRun" },
+        { "label": "猩球办公连接器", "path": "studio/packages/host/src/plugins/packages/gorilla.ts", "anchor": "gorilla.chatPlan" },
+        { "label": "工单规则与交付", "path": "studio/packages/host/src/plugins/packages/orders.ts", "anchor": "orders.dispatch" },
+        { "label": "机器人讨论与回复", "path": "studio/packages/host/src/plugins/packages/chat.ts", "anchor": "chat.incoming" },
+        { "label": "工具与路由归属", "path": "studio/packages/host/src/host-modules.ts", "anchor": "function protectedTools" },
+        { "label": "工作台按授权提供入口", "path": "studio/packages/ui/src/shell/entries.ts", "anchor": "export function workbenchEntries" },
         { "label": "用量授权与输出校验", "path": "studio/packages/host/src/plugins/usage.ts", "anchor": "export const usageOperations" },
         { "label": "用量统计实现", "path": "studio/packages/host/src/plugins/packages/usage.ts", "anchor": "const plugin:" },
         { "label": "会话工具", "path": "studio/packages/host/src/features/stats/mcp.ts", "anchor": "export function statsTools" },
@@ -62,7 +70,7 @@
         { "label": "发行与换版构建检查", "path": "studio/scripts/internal-plugin-files.mjs", "anchor": "export function checkInternalPluginFiles" }
       ],
       "related": ["host.structure", "studio.config", "studio.settingsMisc"],
-      "next": ["studio/plans/done/internal-plugins.md", "studio/e2e/studio/internal-plugins.spec.ts"]
+      "next": ["studio/plans/done/internal-plugins.md", "studio/e2e/studio/internal-plugins.spec.ts", "studio/e2e/studio/plugin-system.spec.ts"]
     },
     {
       "id": "host.structure",

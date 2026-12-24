@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GORILLA_SETTINGS_PAGE, OPEN_GORILLA_SETTINGS, type GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
+import { GORILLA_SETTINGS_PAGE, OPEN_GORILLA_SETTINGS, gorillaTargetAvailable, type GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
+import { workbenchEntries } from "../shell/entries.js";
 import { transitionOut } from "../shell/motion.js";
 import { PAGES, isPluginSettingsPage, pageAvailable, type SettingsAvailability, type SettingsPage } from "./catalog.js";
 import { OPEN_SETTINGS_EVENT } from "./navigation.js";
@@ -20,6 +21,10 @@ export function useSettingsWindow(settings: SettingsAvailability | null) {
   const active = useRef<SettingsTarget | null>(null);
   const sequence = useRef(0);
   const open = useCallback((target: SettingsTarget = {}) => {
+    if (target.gorilla && latest.current && !gorillaTargetAvailable(workbenchEntries(latest.current), target.gorilla)) {
+      target.gorilla.onCancel?.();
+      return;
+    }
     if (target.page && latest.current && !pageAvailable(target.page, latest.current)) {
       if (isPluginSettingsPage(target.page)) target = { page: "ui" };
       else {
@@ -39,9 +44,10 @@ export function useSettingsWindow(settings: SettingsAvailability | null) {
     previous?.gorilla?.onCancel?.();
   }, []);
   useEffect(() => {
-    const page = active.current?.page;
+    const { page, gorilla } = active.current ?? {};
     // SettingsDialog falls back in place when a plugin page disappears.
-    if (page && settings && !isPluginSettingsPage(page) && !pageAvailable(page, settings)) dismiss();
+    if (gorilla && settings && !gorillaTargetAvailable(workbenchEntries(settings), gorilla)) dismiss();
+    else if (page && settings && !isPluginSettingsPage(page) && !pageAvailable(page, settings)) dismiss();
   }, [settings, dismiss]);
   useEffect(() => {
     const onPage = (e: Event) => {
@@ -72,7 +78,8 @@ export function useSettingsWindow(settings: SettingsAvailability | null) {
       });
     },
     onGorillaConnected: ((status) => {
-      if (!pageAvailable(GORILLA_SETTINGS_PAGE.id, latest.current) || current.key !== sequence.current || !active.current || !status.robot || !current.gorilla?.onConnected) return;
+      if (current.key !== sequence.current || !active.current || !status.robot || !current.gorilla?.onConnected
+        || !gorillaTargetAvailable(workbenchEntries(latest.current), current.gorilla)) return;
       active.current = null;
       setCurrent(null);
       current.gorilla.onConnected(status);

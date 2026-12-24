@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { editorProject, hasUnityEditorProject, taskProjects } from "../project.js";
 import type { Id } from "@amo-studio/protocol";
 import { HostError } from "../../../core/shared.js";
+import { pluginEnabled } from "../../../plugins/ports.js";
 import type { Store } from "../../../store/store.js";
 import { checkAdvice, DIAGNOSIS_MS, holdAdvice, HOLD_REPORT_MS, HOLD_WARNING_MS, STAGE_LABEL, type EditorCheck, type EditorProgress, type EditorStage, type TestOutcome } from "./policy.js";
 import { editModeCommands } from "./unity-editmode.js";
@@ -173,6 +174,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   request(sessionId: Id, action: Action, projectPath?: string, options: Options = {}) {
+    if (!pluginEnabled(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用。");
     const { testMethod, stage } = options;
     let outcome = options.outcome;
     if (action === "acquire" && projectPath && needsEditorDiscovery(this.host.store, sessionId)) {

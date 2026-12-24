@@ -1,10 +1,34 @@
 import { expect, it, onTestFinished, vi } from "vitest";
+import type { ForkOptions } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gorillaBoardSource } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
+import { InternalPluginManager } from "../../plugins/manager.js";
+import { bindPluginManager } from "../../plugins/ports.js";
+import { Store } from "../../store/store.js";
 import { TeamBoardHost } from "./board.js";
-import { GORILLA_REPLY_MERGE_MS, GORILLA_UNSURE_REPOST_MS, GorillaTeamBoard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail } from "../gorilla/board.js";
+import { GORILLA_BOARD_CREDENTIAL, GORILLA_REPLY_MERGE_MS, GORILLA_UNSURE_REPOST_MS, GorillaTeamBoard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail } from "../gorilla/board.js";
+
+const workers = vi.hoisted(() => [] as Array<{
+  pid: number | undefined;
+  sent: unknown[];
+  closed: () => boolean;
+}>);
+vi.mock("node:child_process", async (importOriginal) => {
+  const node = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...node,
+    fork(file: string, args: string[], options: ForkOptions) {
+      const child = node.fork(file, args, options);
+      if (args[0] === "gorilla") {
+        const send = vi.spyOn(child, "send");
+        workers.push({ pid: child.pid, sent: send.mock.calls, closed: () => child.exitCode !== null || child.signalCode !== null });
+      }
+      return child;
+    },
+  };
+});
 
 const robot = { id: "rb_bot", kind: "robot", name: "AMO 机器人" };
 const reviewer = { id: "us_reviewer", kind: "person", name: "策划同学" };
@@ -25,10 +49,168 @@ const asked = (id: string, text = question, minute = 1) => ({ id: `q-${id}`, aut
 // Long after every reply in these tests, so the merge wait is over.
 const later = Date.parse(at(59));
 
+function boardFixture(readKey: () => string | null = () => "fixture", bound = true) {
+  const store = new Store(":memory:");
+  const write = vi.fn();
+  const host = { store, options: { credentials: { read: vi.fn(readKey), write } } } as unknown as FeatureHost<"tasks" | "attachments">;
+  const manager = new InternalPluginManager({ store, changed() {}, refresh() {}, subscribe: () => () => {} });
+  const unbind = bound ? bindPluginManager(store, manager) : undefined;
+  onTestFinished(async () => {
+    unbind?.();
+    try { await manager.stop(); }
+    finally { store.close(); }
+  });
+  return { host, gorilla: new GorillaTeamBoard(host), manager, write };
+}
+
+function gorillaFetch(reply: (path: string) => Promise<Response> | Response) {
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => reply(new URL(String(url)).pathname));
+  onTestFinished(() => fetch.mockRestore());
+  return fetch;
+}
+
+it("connects after uninstalling both dependent plugins", async () => {
+  let saved = "";
+  const { gorilla, manager, write } = boardFixture(() => saved || null);
+  write.mockImplementation((_credential, key: string) => { saved = key; });
+  await manager.change("orders", { action: "uninstall" });
+  await manager.change("chat", { action: "uninstall" });
+  for (const id of ["orders", "chat"]) {
+    expect(manager.list().find((entry) => entry.id === id)).toMatchObject({ installed: false, enabled: false });
+  }
+  const projects = [{ id: "pj_fixture", name: "项目 A" }];
+  const remote = gorillaFetch((path) => path.endsWith("/me") ? Response.json({ robot }) : Response.json({ projects }));
+  const key = "gbk_" + "x".repeat(24);
+  const identity = { id: robot.id, name: robot.name };
+  await expect(gorilla.connect(key)).resolves.toEqual({ robot: identity, projects, error: "" });
+  expect(write).toHaveBeenCalledExactlyOnceWith(GORILLA_BOARD_CREDENTIAL, key);
+  expect(gorilla.cachedIdentity()).toEqual(identity);
+  await expect(gorilla.projects()).resolves.toEqual({ projects });
+  expect(remote.mock.calls.map(([, init]) => init?.headers)).toEqual(Array.from({ length: 3 },
+    () => expect.objectContaining({ authorization: `Bearer ${key}` })));
+});
+
+it("decodes both project listing formats in its worker and sends only project IDs and names", async () => {
+  const { gorilla } = boardFixture(() => "fixture-secret");
+  const first = [{ id: "pj_example", name: "项目 A" }, { id: "pj_second", name: "项目 B" }];
+  const second = [{ id: "pj_other1", name: "另一个项目" }];
+  const remote = gorillaFetch(() => Response.json({ projects: first.map((project) => ({ ...project, token: "fixture-extra" })), cookie: "fixture-session" }));
+  await expect(gorilla.projects()).resolves.toEqual({ projects: first });
+  remote.mockResolvedValueOnce(Response.json(second));
+  await expect(gorilla.projects()).resolves.toEqual({ projects: second });
+  remote.mockResolvedValueOnce(Response.json({ projects: [{ id: "pj_invalid", name: { secret: "nested" } }] }));
+  await expect(gorilla.projects()).rejects.toThrow("无法识别的数据");
+  expect(remote.mock.calls[0]?.[1]?.headers).toMatchObject({ authorization: "Bearer fixture-secret" });
+  const worker = workers.at(-1)!;
+  expect(worker.pid).toBeTypeOf("number");
+  expect(worker.pid).not.toBe(process.pid);
+  const sent = worker.sent.map((call) => (call as Array<{ operation: string; input: unknown }>)[0]!);
+  expect(sent.map(({ operation, input }) => ({ operation, input }))).toEqual([
+    { operation: "gorilla.projects", input: { projects: first } },
+    { operation: "gorilla.projects", input: second },
+    { operation: "gorilla.projects", input: { projects: [{ id: "pj_invalid", name: null }] } },
+  ]);
+});
+
+const projectId = "pj_fixture";
+const itemId = "cd_fixture";
+const fixtureFile = { id: "bf_fixture", name: "附件", size: 3, mime: "text/plain" };
+
+it("projects an authenticated robot card and comments and keeps attachment authorization in Host", async () => {
+  const { gorilla } = boardFixture();
+  const current = card([{ author: { ...reviewer, name: " 策划同学 " }, content: "长说明", createdAt: at(2), files: [fixtureFile] }], {
+    description: "正文", creator: { id: reviewer.id, name: " 创建人 " }, review: { note: " 改一下 " },
+  });
+  current.card.id = itemId;
+  current.card.projectId = projectId;
+  current.project.id = projectId;
+  const remote = gorillaFetch((path) => path.endsWith("/me") ? Response.json({ robot }) : Response.json({
+    ...current, members: [{ id: "private-member" }], sessionToken: "fixture-session",
+  }));
+  const context = await gorilla.cardContext(itemId, projectId, robot.id, { section: "comments" });
+  expect(context.item).toMatchObject({
+    id: itemId, creator: "创建人", description: { text: "正文\n\n【最近一次打回说明】\n改一下" }, commentsTotal: 1, filesTotal: 0,
+  });
+  expect(context.comments).toEqual({ nextOffset: null, items: [{
+    id: "gorilla-comment-0", author: "策划同学", at: Date.parse(at(2)), text: "长说明",
+    length: 3, nextOffset: null, files: [fixtureFile], canEdit: false, canDelete: false,
+  }] });
+  const worker = workers.at(-1)!;
+  expect(worker.sent).toEqual([[expect.objectContaining({
+    operation: "gorilla.workItem", input: {
+      description: "正文", reviewNote: " 改一下 ", creator: " 创建人 ",
+      comments: [{ author: " 策划同学 ", text: "长说明", createdAt: at(2) }], readAt: expect.any(Number),
+    },
+  }), expect.any(Function)]]);
+  await expect(gorilla.cardContext(itemId, projectId, "rb_other", {})).rejects.toThrow("发起接单时的机器人");
+  await expect(gorilla.readCardAttachment(itemId, projectId, robot.id, fixtureFile.id)).rejects.toThrow("找不到这个附件");
+  expect(worker.sent).toHaveLength(1);
+  expect(remote.mock.calls.some(([url]) => String(url).includes("/files/"))).toBe(false);
+});
+
+it("deduplicates desktop original attachments and rejects a changed or mismatched link", async () => {
+  const { gorilla } = boardFixture();
+  const current = card([], { creator: " " });
+  const latestFile = { ...fixtureFile, name: "评论上更新的附件" };
+  const anotherFile = { ...fixtureFile, id: "bf_another" };
+  const raw = { card: {
+    ...current.card, id: itemId, projectId,
+    files: [fixtureFile, anotherFile], comments: [{ text: "评论", at: 25, files: [latestFile] }],
+  }, token: "fixture-session" };
+  const data = Buffer.from(JSON.stringify(raw));
+  const { detail } = await gorilla.parseDesktopCard(data, projectId, itemId, () => true);
+  expect(detail.files).toEqual([latestFile, anotherFile]);
+  const worker = workers.at(-1)!;
+  expect(worker.sent).toEqual([[expect.objectContaining({
+    operation: "gorilla.desktopFiles", input: { fileIds: [fixtureFile.id, anotherFile.id, fixtureFile.id] },
+  }), expect.any(Function)]]);
+  const context = await gorilla.presentCard(detail, { section: "comment", commentId: "gorilla-comment-0" });
+  expect(context.item).toMatchObject({ creator: "猩球办公", filesTotal: 2, commentsTotal: 1 });
+  expect(context.comment).toMatchObject({ text: "评论", at: 25, author: "成员", files: [latestFile] });
+  await expect(gorilla.parseDesktopCard(data, projectId, "cd_another", () => true)).rejects.toMatchObject({ code: "not_found" });
+  const stillLinked = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+  await expect(gorilla.parseDesktopCard(data, projectId, itemId, stillLinked)).rejects.toThrow("关联已变化");
+});
+
+it.each([false, true])("rejects protected entry points without an enabled Host binding (bound=%s)", async (bound) => {
+  const { gorilla, manager, host } = boardFixture(() => "fixture", bound);
+  const fetch = gorillaFetch(() => Response.json([]));
+  if (bound) {
+    await gorilla.projects();
+    const worker = workers.at(-1)!;
+    for (const plugin of manager.list().reverse()) {
+      if (plugin.enabled && plugin.requires?.includes("gorilla")) await manager.change(plugin.id, { action: "disable" });
+    }
+    let reply!: (response: Response) => void;
+    const response = new Promise<Response>(send => { reply = send; });
+    fetch.mockImplementationOnce(() => response);
+    const inFlight = gorilla.projects();
+    try {
+      await expect(manager.change("gorilla", { action: "disable" })).rejects.toThrow("仍有任务或资源在使用");
+    } finally {
+      reply(Response.json([]));
+      await inFlight;
+    }
+    await manager.change("gorilla", { action: "disable" });
+    expect(worker.closed()).toBe(true);
+    fetch.mockClear();
+    vi.mocked(host.options.credentials!.read).mockClear();
+  }
+  const check = vi.fn(() => true);
+  await expect(gorilla.projects()).rejects.toMatchObject({ code: "read_only" });
+  await expect(gorilla.readCardForRobot(itemId, projectId, robot.id)).rejects.toMatchObject({ code: "read_only" });
+  await expect(gorilla.parseDesktopCard(Buffer.from("{}"), projectId, itemId, check)).rejects.toMatchObject({ code: "read_only" });
+  await expect(gorilla.presentCard(card([]), { section: "details" })).rejects.toMatchObject({ code: "read_only" });
+  expect(() => gorilla.reference("fixture")).toThrow("插件未启用");
+  expect(gorilla.cachedIdentity()).toBeNull();
+  expect(check).not.toHaveBeenCalled();
+  expect(host.options.credentials!.read).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 function recordingDelivery() {
   let key = "fixture";
-  const host = { options: { credentials: { read: () => key } } } as unknown as FeatureHost;
-  const gorilla = new GorillaTeamBoard(host);
+  const { gorilla } = boardFixture(() => key);
   const detail = card([]);
   vi.spyOn(gorilla, "readCardForRobot").mockResolvedValue({ robot, detail });
   const path = fileURLToPath(new URL("../../../../../e2e/fixtures/viewer-video.mp4", import.meta.url));
@@ -117,8 +299,7 @@ it("keeps text-only deliveries and counts the oversize notice against the full s
 });
 
 it("posts open questions without mentions and preserves their audience when the setting changes", async () => {
-  const host = {} as FeatureHost<"tasks" | "attachments">;
-  const gorilla = new GorillaTeamBoard(host);
+  const { host, gorilla } = boardFixture();
   const board = new TeamBoardHost(host, gorilla);
   const source = gorillaBoardSource("pj_fixture");
   const detail = card([], {});
@@ -257,8 +438,7 @@ it("looks for a persisted send until its five-minute window expires", () => {
 });
 
 it("confirms a question found on the final read even when its reply needs a manual answer", async () => {
-  const host = { options: { credentials: { read: () => "fixture" } } } as unknown as FeatureHost<"tasks" | "attachments">;
-  const gorilla = new GorillaTeamBoard(host);
+  const { host, gorilla } = boardFixture();
   const board = new TeamBoardHost(host, gorilla);
   const reads = vi.spyOn(gorilla, "readCardForRobot")
     .mockResolvedValueOnce({ robot, detail: card([]) })

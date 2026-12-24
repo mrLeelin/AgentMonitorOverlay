@@ -22,6 +22,7 @@ function deliveryProgress(delivery: DecisionRequest["planeDelivery"]): GorillaQu
 }
 
 export class PlaneBotQuestions {
+  private watching = false;
   constructor(private readonly host: PlatformHost<"orchestration">, private readonly board: TeamBoardHost, private readonly poller: TeamBoardPoller) {
     poller.add("bot-questions", () => this.checkOpenQuestions());
   }
@@ -31,7 +32,10 @@ export class PlaneBotQuestions {
    * upsert; following it with another round would reread a card whose fresh comment may not show yet (2026-12-09 review).
    */
   watch(): void {
+    if (this.watching) return;
+    this.watching = true;
     this.host.observe((event) => {
+      if (!this.poller.running) return;
       const delivery = event.type === "decision.upserted" ? event.decision.planeDelivery : undefined;
       if (event.type === "decision.upserted" && delivery?.state === "pending" && !delivery.reviewerId && !delivery.confirmed && this.jobFor(event.decision)) void this.refresh();
     });
@@ -50,7 +54,7 @@ export class PlaneBotQuestions {
   }
 
   canAskRequester(decision: DecisionRequest): boolean {
-    return decision.audience === "plane-requester" && this.host.teamTasksEnabled() && !!this.jobFor(decision);
+    return decision.audience === "plane-requester" && this.poller.running && !!this.jobFor(decision);
   }
 
   canAutoDispatch(sessionId: string): boolean {

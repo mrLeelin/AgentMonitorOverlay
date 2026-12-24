@@ -121,6 +121,9 @@ if (!process.argv[3]) {
         return body;
       };
       const settings = await get("/api/settings");
+      const plugins = ["usage", ...(selected.unity ? ["unity"] : []), ...(selected.teamPlatform ? ["gorilla", "orders", "chat"] : [])];
+      assert.deepEqual(settings.internalPlugins.map(entry => entry.id), plugins);
+      assert.ok(settings.internalPlugins.every(entry => entry.installed && entry.enabled));
       assert.equal(settings.internalPlugins.find(plugin => plugin.id === "usage")?.state, "ready");
       assert.deepEqual((await get("/api/stats/tokens")).days, []);
       assert.equal((await get("/api/settings")).internalPlugins.find(plugin => plugin.id === "usage")?.state, "running");
@@ -137,6 +140,21 @@ if (!process.argv[3]) {
       assert.equal(seen.has("platform-host.js"), selected.teamPlatform, "平台服务基类加载");
       assert.equal(!!service.unity?.orders, selected.teamPlatform && selected.unity);
       assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), selected.unity ? ["unity-editor"] : []);
+      for (const id of [...plugins].reverse()) await service.internalPlugins.change(id, { action: "disable" });
+      assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), []);
+      await get("/api/team-board/gorilla/status", 404);
+      await get("/api/gorilla/chat/attention", 404);
+      await get("/api/team-board/reply-settings", 404);
+      for (const id of plugins) await service.internalPlugins.change(id, { action: "enable" });
+      assert.ok(service.internalPlugins.list().every(entry => entry.state === "running"));
+      assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), selected.unity ? ["unity-editor"] : []);
+      // checkTools left the separate team board preference off. Restoring the plugin must preserve that choice.
+      if (selected.teamPlatform) {
+        await get("/api/team-board/reply-settings", 409);
+        service.config.updateSettings({ teamTasksEnabled: true });
+      }
+      await get("/api/team-board/reply-settings", selected.teamPlatform ? 200 : 404);
+      await get("/api/gorilla/chat/attention", selected.teamPlatform ? 200 : 404);
       await host.shutdown();
       assert.equal(existsSync(hostPaths(dataDir).lock), false);
       assert.equal(existsSync(hostPaths(dataDir).info), false);
@@ -150,7 +168,7 @@ if (!process.argv[3]) {
           assert.equal(names.includes(name), selected[id], name + " 登记");
         }
       }
-      console.log(JSON.stringify({ request, selected, loadedFiles: counts, entries: names.length }));
+      console.log(JSON.stringify({ request, selected, loadedFiles: counts, entries: names.length, plugins }));
     }
   } finally {
     await host?.shutdown();

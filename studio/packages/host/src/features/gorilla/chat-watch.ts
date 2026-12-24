@@ -38,7 +38,8 @@ function parse<T>(schema: z.ZodType<T>, value?: string) {
 // Only the Host consumes Hub events. An ordinary session receives an opaque notification,
 // never raw group text as a local user's instructions, and no local transcript is mirrored.
 export class GroupSessions extends PlatformFeature<"sessions"> {
-  constructor(host: PlatformHost<"sessions">, private readonly hub: GorillaChatHub, private readonly connect: () => Connection) { super(host); }
+  constructor(host: PlatformHost<"sessions">, private readonly hub: GorillaChatHub, private readonly connect: () => Connection,
+    private readonly work: <T>(run: () => Promise<T>) => Promise<T>, private readonly assertEnabled: () => void) { super(host); }
 
   private eligible(sessionId: string) {
     const s = this.store.getSession(sessionId);
@@ -75,6 +76,7 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
   }
 
   stop(sessionId: string, group?: string) {
+    this.assertEnabled();
     const matches = this.watches().filter(w => w.sessionId === sessionId && (!group || w.groupId === group || w.group === group));
     if (group && new Set(matches.map(w => w.groupId)).size > 1) throw new HostError("conflict", "有多个同名群，请使用群 ID。");
     for (const w of matches) this.store.deleteKv(watchKey(w));
@@ -95,13 +97,15 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
     }
   }
 
+  private assertConnection(sessionId: string, c: Connection): void {
+    c.signal.throwIfAborted();
+    if (!this.eligible(sessionId) || this.connect().signal !== c.signal) throw new GroupError("会话或猩球配置已变更。");
+  }
+
   private async withPeople<T>(sessionId: string, run: (c: Connection, check: () => void) => Promise<T>) {
     if (!this.eligible(sessionId)) throw new HostError("read_only", "请选择未归档的本地执行任务主会话。");
     const c = this.connect();
-    const check = () => {
-      c.signal.throwIfAborted();
-      if (!this.eligible(sessionId) || this.connect().signal !== c.signal) throw new GroupError("会话或猩球配置已变更。");
-    };
+    const check = () => this.assertConnection(sessionId, c);
     try {
       const { agent } = await this.hub.request("GET", "/me", z.object({ agent: agentIdentity }), { token: c.token, signal: c.signal });
       if (agent.id !== c.robot.id || agent.owner?.id !== c.robot.ownerId) throw new GroupError("猩球机器人或主人已变更。");
@@ -116,17 +120,17 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
 
   async findPerson(sessionId: string, field: string, value: string) {
     if (!["email", "job_num", "employee_id"].includes(field) || !value.trim()) throw new HostError("bad_request", "请指定邮箱、工号或 OA 员工 ID。");
-    return this.withPeople(sessionId, async ({ token, signal }, check) => {
+    return this.work(() => this.withPeople(sessionId, async ({ token, signal }, check) => {
       const schema = z.object({ person: z.object({ user_id: z.string().min(1), name: z.string().min(1) }) });
       const { person } = await this.hub.request("POST", "/people/find", schema, { token, signal, body: { [field]: value.trim() } });
       check();
       return person;
-    });
+    }));
   }
 
   async sendDirect(sessionId: string, userId: string, text: string) {
     if (!userId.trim() || !text.trim() || text.trim().length > 1800) throw new HostError("bad_request", "请指定收件人和 1 至 1800 字的私聊消息。");
-    return this.withPeople(sessionId, async ({ token, signal }, check) => {
+    return this.work(() => this.withPeople(sessionId, async ({ token, signal }, check) => {
       const { conversation_id } = await this.hub.request("POST", "/dm", z.object({ conversation_id: z.string().min(1).max(200).regex(/^[^./?#\\]+$/u) }), { token, signal, body: { user_id: userId.trim() } });
       check();
       try {
@@ -136,15 +140,18 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
       } catch {
         throw new GroupError("没有拿到私聊消息回执，请先核对私聊，勿重复发送。");
       }
-    });
+    }));
   }
 
-  async members(sessionId: string, name: string) {
+  members(sessionId: string, name: string) {
+    return this.work(() => this.activeMembers(sessionId, name));
+  }
+
+  private async activeMembers(sessionId: string, name: string) {
     const { group, c } = await this.target(sessionId, name);
     try {
       const result = await this.hub.request("GET", "/conversations/" + encodeURIComponent(group.id) + "/members", roster, { token: c.token, signal: c.signal });
-      c.signal.throwIfAborted();
-      if (!this.eligible(sessionId) || this.connect().signal !== c.signal) throw new GroupError("会话或猩球配置已变更。");
+      this.assertConnection(sessionId, c);
       if (result.conversation.id !== group.id) throw new GroupError("猩球返回的群 ID 不匹配。");
       return { groupId: group.id, group: group.name, count: result.members.length, members: result.members };
     } catch (error) {
@@ -152,8 +159,13 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
     }
   }
 
-  async watch(sessionId: string, name: string, minutes: number, follow: boolean, ownerOnly: boolean) {
+  watch(sessionId: string, name: string, minutes: number, follow: boolean, ownerOnly: boolean) {
+    return this.work(() => this.registerWatch(sessionId, name, minutes, follow, ownerOnly));
+  }
+
+  private async registerWatch(sessionId: string, name: string, minutes: number, follow: boolean, ownerOnly: boolean) {
     const { group, c } = await this.target(sessionId, name);
+    this.assertConnection(sessionId, c);
     this.prune();
     const previous = this.watches(watchPrefix(group.id)).find(w => !w.claimed && this.active(w, c));
     if (previous && previous.sessionId !== sessionId) {
@@ -189,8 +201,13 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
       canSend: c.policy.sendGroupMessage === "allow", replyStatus: message.sentIds ? "sent" : message.attempted ? "unknown" : "none" };
   }
 
-  async send(sessionId: string, name: string, text: string, ref?: string) {
+  send(sessionId: string, name: string, text: string, ref?: string) {
+    return this.work(() => this.sendActive(sessionId, name, text, ref));
+  }
+
+  private async sendActive(sessionId: string, name: string, text: string, ref?: string) {
     const { group, c } = await this.target(sessionId, name);
+    this.assertConnection(sessionId, c);
     const message = ref ? this.ticket(sessionId, ref, c).message : undefined;
     if (message && message.groupId !== group.id) throw new HostError("conflict", "只能回复到原群。");
     if (message?.attempted) throw new HostError("conflict", "已尝试回复这条消息，请先查看群聊，勿重复发送。");
@@ -198,6 +215,7 @@ export class GroupSessions extends PlatformFeature<"sessions"> {
     if (message) this.store.setKv(MESSAGE + ref, JSON.stringify({ ...message, attempted: true }));
     try {
       const ids = await postGroupText(this.hub, c.token, c.policy, group.id, text, message?.messageId, c.signal);
+      c.signal.throwIfAborted();
       if (message && this.store.getKv(MESSAGE + ref)) this.store.setKv(MESSAGE + ref, JSON.stringify({ ...message, attempted: true, sentIds: ids }));
       return { group, ids };
     } catch (error) {

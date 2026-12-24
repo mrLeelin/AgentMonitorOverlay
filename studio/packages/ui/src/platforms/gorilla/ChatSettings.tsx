@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { GORILLA_CHAT_WRITES, supportsIsolatedReply, type GorillaChatPolicy, type GorillaChatStatus, type GorillaProjectPermissions, type ModelProfile, type Session, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { BotAvatar } from "../../bots/BotAvatar.js";
@@ -119,6 +119,11 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
   const queuedRef = useRef<Draft | null>(null);
   const debounceRef = useRef<number | undefined>(undefined);
   const fadeRef = useRef<number | undefined>(undefined);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; queuedRef.current = null; };
+  }, []);
 
   const candidates = bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId && supportsIsolatedReply(profile.runtime)));
   const peers = candidates.filter((bot) => bot.id !== draft.botId && bot.preferences?.receiveMessages !== false && bot.preferences?.allowGroupAsk !== false);
@@ -166,6 +171,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
   }, [link, onStatus, initialBotId, profiles, attentionId]);
 
   async function flushSave(nextDraft: Draft) {
+    if (!mounted.current) return;
     const issue = validateDraft(nextDraft, candidatesRef.current, workspacesRef.current);
     if (issue) {
       setSaveState({ kind: "warn", text: issue });
@@ -181,6 +187,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
     try {
       const policy = buildPolicy(nextDraft);
       const value = await call(link, "PUT /api/gorilla/chat/policy", {}, { ...policy, expectedPolicy: serverPolicyRef.current });
+      if (!mounted.current) return;
       serverPolicyRef.current = value.policy;
       setStatus(value);
       onStatus(value);
@@ -229,6 +236,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
     setError("");
     try {
       const value = await operation();
+      if (!mounted.current) return;
       setStatus(value);
       onStatus(value);
       after?.(value);

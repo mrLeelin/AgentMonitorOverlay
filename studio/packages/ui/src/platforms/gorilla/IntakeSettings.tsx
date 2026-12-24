@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isCommon, manualAssignment, type BotAutoIntake, type GorillaRobotStatus, type IntakeAssignment, type IntakeCenter, type IntakeCenterView, type IntakeScope, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, type BoardReplySettings } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { BotAvatar } from "../../bots/BotAvatar.js";
 import { IconPlus } from "../../chat/icons.js";
 import { SettingSwitch } from "../../settings/SettingField.js";
+import { useSettings } from "../../settings/useSettings.js";
+import { workbenchEntries } from "../../shell/entries.js";
 import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
 import { revealAttention } from "./navigation.js";
 import "./intake.css";
@@ -27,6 +29,10 @@ function ReplySettings({ link }: { link: HostLink }) {
     saving.current = true;
     try {
       while (pending.current) {
+        if (!workbenchEntries(useSettings.peek(link)).orders) {
+          pending.current = null;
+          break;
+        }
         const next = pending.current;
         pending.current = null;
         try {
@@ -231,6 +237,11 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   const fadeRef = useRef<number | undefined>(undefined);
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; queuedRef.current = null; };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -270,6 +281,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   }, [drawerId]);
 
   async function flushSave(nextSettings: IntakeCenter) {
+    if (!mounted.current) return;
     const issue = validateIntake(nextSettings, workspacesRef.current);
     if (issue) {
       setSaveState({ kind: "warn", text: issue });
@@ -284,6 +296,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     setError("");
     try {
       const next = await call(link, "PUT /api/team-board/intake-center", {}, { revision: revisionRef.current, settings: nextSettings });
+      if (!mounted.current) return;
       revisionRef.current = next.revision;
       setView(next);
       if (queuedRef.current) {

@@ -19,10 +19,10 @@ function add(total: SessionUsage, row: Pick<UsageRow, "input" | "cached" | "outp
   total.turns++;
 }
 
-const plugin: InternalPlugin<"usage.report" | "session_token_usage" | "usage.changed"> = {
+const plugin: InternalPlugin<"usage.report" | "session_token_usage" | "usage.changed", "usage.report"> = {
   id: "usage", apiVersion: 1, version: "1.0.0",
   handlers: {
-    "usage.report"({ rows, profiles, range }) {
+    async "usage.report"({ rows, profiles, range }) {
       const started = Date.now();
       const from = range ? Date.parse(range.from) : 0;
       const to = range ? Date.parse(range.to) : 0;

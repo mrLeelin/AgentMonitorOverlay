@@ -1,16 +1,24 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { FeatureHost } from "../../core/feature.js";
+import { InternalPluginManager } from "../../plugins/manager.js";
+import { bindPluginManager } from "../../plugins/ports.js";
 import { Store } from "../../store/store.js";
 import type { TeamBoardHost } from "./board.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
 
-const stores: Store[] = [];
 const source = "https://workbench.dxx.cn/ai/board/projects/pj_fixture";
-afterEach(() => { while (stores.length) stores.pop()!.close(); });
 
 function fixture() {
   const store = new Store(":memory:");
-  stores.push(store);
+  const manager = new InternalPluginManager({ store, changed() {}, refresh() {}, subscribe: () => () => {} });
+  const unbind = bindPluginManager(store, manager);
+  let feedback: PlaneBotFeedback | undefined;
+  onTestFinished(async () => {
+    await feedback?.pause();
+    unbind();
+    try { await manager.stop(); }
+    finally { store.close(); }
+  });
   const ws = store.addWorkspace({ name: "demo", path: "C:/fixture" });
   const task = store.createTask({ workspaceId: ws.id, title: "D-1", column: "done" });
   store.db.prepare(`INSERT INTO plane_bot_jobs
@@ -31,6 +39,7 @@ function fixture() {
     { id: "system", author: "本人", text: "接单回执", isBotWorkflow: true }] }));
   const board = { planeBotTarget: () => ({ source, viewerId: "person" }), readPlaneBotFeedback: read, startPlaneBotItem: start };
   const service = new PlaneBotFeedback(host as unknown as FeatureHost<"orchestration" | "botLeads" | "tasks">, board as unknown as TeamBoardHost);
+  feedback = service;
   return { store, task, host, read, start, service, setStage: (s: typeof stage) => { stage = s; } };
 }
 

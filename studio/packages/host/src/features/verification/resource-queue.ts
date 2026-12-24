@@ -54,6 +54,8 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   protected get receipts() { return new ResourceReceipts(this.host.store, this.provider, !!this.policy.legacyReceipts); }
   private pending = false;
   private stopped = false;
+  private paused = false;
+  private watching = false;
   private readonly deliveries = new PendingWork();
   private timer?: NodeJS.Timeout;
   private active = new Set<Id>();
@@ -120,16 +122,28 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   watch(): void {
-    this.host.observe((e) => {
+    if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
+    this.paused = false;
+    if (!this.watching) this.host.observe((e) => {
+      if (this.paused || this.stopped) return;
       if (e.type === "item.updated" && e.item.type === "user" && e.item.id.startsWith(this.wakePrefix) && e.item.delivery === "unsent") this.schedule();
       if (this.active.size && ((e.type === "session.upserted" && this.active.has(e.session.id)) || e.type === "task.upserted" || e.type === "topic.upserted" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged")) this.schedule();
     });
+    this.watching = true;
     if (this.host.store.getKv(this.policy.queueKey)) {
       // A persisted turn-bound hold with no verifiable turn cannot authorize the next process.
       const saved = this.tickets();
       const valid = this.current(saved).filter(t => !t.acquired || this.policy.lifetime !== "turn" || !!t.turnId);
       this.reconcile(saved, valid);
     }
+  }
+
+  hasLiveTickets(): boolean { return this.tickets().some(ticket => !ticket.failure); }
+
+  pause(): void {
+    this.paused = true;
+    clearTimeout(this.timer);
+    this.active.clear();
   }
 
   stop(): Promise<void> {
@@ -140,11 +154,11 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   private schedule(): void {
-    if (this.stopped || this.pending) return;
+    if (this.stopped || this.paused || this.pending) return;
     this.pending = true;
     queueMicrotask(() => {
       this.pending = false;
-      if (!this.stopped && this.host.store.db.isOpen) this.reconcile();
+      if (!this.stopped && !this.paused && this.host.store.db.isOpen) this.reconcile();
     });
   }
 
@@ -215,6 +229,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   /** The UI can only restore an existing failed ticket. The original session must claim it in a work turn. */
   retry(failureId: string): void {
+    if (this.paused) throw new HostError("read_only", "资源插件已停用。");
     if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const rows = this.tickets(), queue = this.current(rows);
     const failed = queue.find(t => t.failure?.id === failureId);
@@ -243,6 +258,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected operate<R extends object>(sessionId: Id, action: string, projectPath: string | undefined, options: Options,
     use: (holder: Ticket<P>, waitingCount: number, inspect: boolean, report: (message: string) => void) => R) {
+    if (this.paused) throw new HostError("read_only", "资源插件已停用。");
     if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const context = this.owner(sessionId), { store } = this.host;
     const rows = this.tickets(), current = this.current(rows);
@@ -386,7 +402,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       const text = this.policy.wake(basename(row.project));
       if (this.stopped) return;
       void this.deliveries.track(() => this.host.wake(row.sessionId, text, row.messageId)).catch(error => {
-        if (this.stopped || !store.db.isOpen) return;
+        if (this.stopped || this.paused || !store.db.isOpen) return;
         this.host.log(`资源排队通知未送达：${String(error)}`);
         const now = this.tickets();
         if (now.some(r => r.messageId === row.messageId)) this.reconcile(now, this.current(now).map(r =>

@@ -219,7 +219,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const modelText = session ? sessionModelName(sessionChoices, session.options) : null;
   const profile = (id: string) => profiles.find((p) => p.id === id);
   const copy = copyStatus(task);
-  const [planeBotJob, setPlaneBotJob] = usePlaneBotJob(link, teamTasksEnabled && !copy ? task.id : null);
+  const [loadedPlaneBotJob, setPlaneBotJob] = usePlaneBotJob(link, teamTasksEnabled && !copy ? task.id : null);
+  const planeBotJob = teamTasksEnabled && !copy ? loadedPlaneBotJob : null;
   const taskSource = useTaskSource(link, task.id, { enabled: copy ? false : settings && teamTasksEnabled, showLink: !chatBot });
   const localSessionId = copy ? null : session?.id ?? null;
   const reviewItems = useReviewItems(link, earlier ? localSessionId : null, items);

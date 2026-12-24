@@ -1,4 +1,5 @@
 import type { GorillaCardSelection, GorillaRobotStatus } from "@amo-studio/protocol";
+import type { workbenchEntries } from "../../shell/entries.js";
 export type GorillaAttentionTarget = { kind: "intake" | "chat" | "error"; id: string };
 
 export function gorillaAttentionOf(value: unknown): GorillaAttentionTarget | undefined {
@@ -20,11 +21,13 @@ export function jumpToGorilla(hostUrl: string, target: GorillaAttentionTarget) {
   void window.amo?.openInWorkbench?.({ show: true });
 }
 
-export function listenForGorillaJump(hostUrl: string) {
+export function listenForGorillaJump(hostUrl: string, canOpen: (target: GorillaSettingsTarget) => boolean) {
   const channel = focusChannel(hostUrl);
   channel.onmessage = ({ data }) => {
     const target = gorillaAttentionOf(data);
-    if (target) openGorillaSettings(settingsForAttention(target));
+    if (!target) return;
+    const destination = settingsForAttention(target);
+    if (canOpen(destination)) openGorillaSettings(destination);
   };
   return () => channel.close();
 }
@@ -40,6 +43,13 @@ export interface GorillaSettingsTarget {
   botId?: string;
   onConnected?: (status: GorillaRobotStatus) => void;
   onCancel?: () => void;
+}
+
+export function gorillaTargetAvailable(entries: ReturnType<typeof workbenchEntries>, target: GorillaSettingsTarget) {
+  if (!entries.teamPlatform) return false;
+  if (target.section === "chat") return entries.chat;
+  if (target.pendingCard) return entries.teamTasksEnabled;
+  return !target.boardPage || target.boardPage === "connection" || entries.orders;
 }
 
 export function settingsForAttention({ kind, id }: GorillaAttentionTarget): GorillaSettingsTarget {

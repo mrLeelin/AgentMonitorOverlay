@@ -90,7 +90,8 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
   ];
 
   return {
-    routes: checkedRoutes([...routes, ...installedFeatures(service).flatMap((f) => f.routes(service))]),
+    // Descriptor positions are fixed for the resident listener. Module handlers check live grants on each call.
+    routes: checkedRoutes([...routes, ...installedFeatures({ modules: service.configuredModules }).flatMap((f) => f.routes(service))]),
     core: routes,
     stopping: () => shuttingDown || parking,
     canStopWhenIdle: () => !!options.onShutdown && !shuttingDown && !parking && !writes && !service.liveWindows &&

@@ -1,6 +1,7 @@
 import { DEFAULT_BOARD_REPLIES } from "@amo-studio/protocol";
 import { z } from "zod";
 import { HostError } from "../../core/shared.js";
+import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { PlatformFeature, type PlatformHost } from "../../platform-host.js";
 import type { GorillaTeamBoard } from "../gorilla/board.js";
 import { workerItemIndex } from "./dispatch-facts.js";
@@ -28,18 +29,40 @@ export class TeamTasksFeature extends PlatformFeature<TeamDependencies> {
   readonly poller: TeamBoardPoller;
   readonly planeQuestions: PlaneBotQuestions;
   readonly planeAutoIntake: PlaneBotAutoIntake;
+  private pausing?: Promise<void>;
 
   constructor(host: PlatformHost<TeamDependencies>, readonly gorilla: GorillaTeamBoard, verification: OrderVerification | undefined) {
     super(host);
     this.board = new TeamBoardHost(host, gorilla);
     this.planeFeedback = new PlaneBotFeedback(host, this.board);
     this.planeBots = new PlaneBotJobs(host, this.board, this.planeFeedback, verification);
-    this.poller = new TeamBoardPoller(() => this.store.db.isOpen && host.teamTasksEnabled(), message => host.log(message));
+    this.poller = new TeamBoardPoller(() => this.store.db.isOpen && pluginEnabled(this.store, "orders") && host.teamTasksEnabled(),
+      message => host.log(message), undefined, pass => withPluginWork(this.store, "orders", pass));
     this.planeQuestions = new PlaneBotQuestions(host, this.board, this.poller);
     this.planeAutoIntake = new PlaneBotAutoIntake(host, gorilla, this.planeBots, this.poller);
   }
 
   workerItemIndex(id: string, root: string) { return workerItemIndex(this.store, id, root); }
+
+  pluginBusy(): boolean {
+    return this.store.db.isOpen && (!!this.pausing || this.poller.checking || this.planeBots.pluginBusy ||
+      this.planeFeedback.busy || this.planeAutoIntake.hasPending ||
+      this.store.listDecisions({ state: "open" }).some(decision => this.planeQuestions.canAskRequester(decision)));
+  }
+
+  pausePlugin(): Promise<void> {
+    return this.pausing ??= Promise.all([
+      this.poller.pause(), this.planeAutoIntake.pause(), this.planeBots.pausePlugin(), this.planeFeedback.pause(),
+    ]).then(() => {}).finally(() => { this.pausing = undefined; });
+  }
+
+  resumePlugin(): void {
+    if (this.pausing) throw new HostError("conflict", "团队工单正在挂起。");
+    this.planeFeedback.resumePlugin();
+    this.planeBots.resumePlugin();
+    this.poller.resume();
+    this.planeAutoIntake.resume();
+  }
 
   get keepsHostAlive(): boolean {
     // Merely being signed in starts the poller, even when both passes have no work.

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice, type TaskResult } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../repository/git.js";
@@ -15,7 +15,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { GorillaTeamBoard, toWorkItemDetail } from "../gorilla/board.js";
+import { GorillaTeamBoard } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
 import { leadPatchScope } from "../taskfiles/lead-patch-scope.js";
@@ -50,6 +50,7 @@ function start(root: string, deferWorkflows = false) {
     jobs.stopRecoveryRetries();
     await host.retention.stop();
     await servers.close();
+    await host.internalPlugins.stop();
     store.close();
   };
   cleanup.push(close);
@@ -170,11 +171,11 @@ function prepare(writeback?: "lost-receipt", projectSubdir?: string, legacy = tr
     boardCall("read", id);
     return { robot: robot(), detail: card(id, robotId) };
   });
-  vi.spyOn(GorillaTeamBoard.prototype, "startCardForRobot").mockImplementation(async (id, _, robotId) => {
+  vi.spyOn(GorillaTeamBoard.prototype, "startCardForRobot").mockImplementation(async function (this: GorillaTeamBoard, id, _, robotId) {
     boardCall("claim", id);
     card(id, robotId);
     roles.set(id, "doing");
-    return toWorkItemDetail(card(id, robotId));
+    return this.workItemDetail(card(id, robotId));
   });
   vi.spyOn(GorillaTeamBoard.prototype, "readArchiveStates").mockImplementation(async () => new Map());
   const comments = new Map<string, string>();
@@ -214,6 +215,68 @@ function prepare(writeback?: "lost-receipt", projectSubdir?: string, legacy = tr
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
 
+it("keeps orders active while an intake or a durable Bot request is pending", async () => {
+  const { host, store, bot, seedLegacy } = prepare(undefined, undefined, false);
+  seedLegacy(itemId);
+  expect(host.teamTasks.planeBots.pluginBusy).toBe(true);
+  await expect(host.internalPlugins.change("orders", { action: "disable" })).rejects.toThrow(/仍有任务或资源在使用/);
+
+  const jobId = `old-${itemId}`, requestId = `old-request-${itemId}`;
+  store.db.prepare("UPDATE plane_bot_jobs SET error = ? WHERE id = ?").run("夹具：已结束", jobId);
+  await vi.waitFor(() => expect(host.teamTasks.planeBots.pluginBusy).toBe(false));
+  store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, created_at, data) VALUES (?, ?, ?, ?)")
+    .run(requestId, bot.id, new Date().toISOString(), JSON.stringify({ status: "waiting" }));
+  expect(host.teamTasks.planeBots.pluginBusy).toBe(true);
+  await expect(host.internalPlugins.change("orders", { action: "disable" })).rejects.toThrow(/仍有任务或资源在使用/);
+});
+
+it("keeps both saved Unity order modes protected across plugin disable and enable", async () => {
+  const { host, store, jobs, workspace, repo, git, seedLegacy, request, boardCall } = prepare(undefined, undefined, false);
+  for (const name of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, name), { recursive: true });
+  writeFileSync(join(repo, "Assets", "sample.txt"), "test fixture");
+  writeFileSync(join(repo, "Packages", "manifest.json"), "{}");
+  writeFileSync(join(repo, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+  git("add", "--", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "isolated Unity order");
+  const base = git("rev-parse", "HEAD"), now = new Date().toISOString();
+  const root = store.createTask({ title: "验收夹具", workspaceId: workspace.id, lead: true });
+  const session = store.createSession({ taskId: root.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test",
+    workspaceId: workspace.id, title: "验收夹具", status: "idle", writer: "workbench", runtimeRef: null, options: { permission: "read-only" } });
+  seedLegacy(itemId);
+  const id = `old-${itemId}`;
+  store.db.prepare("UPDATE plane_bot_jobs SET root_task_id = ?, approved_plan_hash = 'v1', approved_at = ?, use_worktree = 1 WHERE id = ?").run(root.id, now, id);
+  store.db.prepare(`INSERT INTO plane_bot_approvals
+    (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+    VALUES (?, 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(id, base, workspace.id, repo, now);
+  const result: TaskResult = {
+    id: "fixture-result", taskId: root.id, sessionId: session.id, managerTaskId: null, summary: "测试交付", verification: "测试记录",
+    state: "submitted", createdAt: now, updatedAt: now, planePlanHash: "v1",
+    worktrees: [{ taskId: root.id, sessionId: session.id, cwd: repo, baseCommit: base, changedPaths: ["Assets/sample.txt"] }],
+  };
+  const mode = `plane-bot.shared-unity:${root.id}`;
+  store.setKv(mode, "2");
+  expect(jobs.canVerifyUnity(session.id)).toBe(true);
+  const reviews = jobs.unityReviews;
+  await host.internalPlugins.change("unity", { action: "disable" });
+  if (process.platform === "win32") {
+    const intake = await jobs.intake(otherItemId, { ...request, useWorktree: true });
+    expect(intake).toMatchObject({ state: "failed", taskId: null, error: expect.stringContaining("完整的 Unity 验收") });
+    expect(intake.rootTaskId).toBeUndefined();
+    expect(boardCall).not.toHaveBeenCalledWith("claim", otherItemId);
+  }
+  expect(jobs.canVerifyUnity(session.id)).toBe(false);
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/装配 Unity/);
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, { ...result, independentVerification: true }, true)).not.toThrow();
+  store.setKv(mode, "1");
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/装配 Unity/);
+  await host.internalPlugins.change("unity", { action: "enable" });
+  expect(jobs.unityReviews).toBe(reviews);
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/保存对应录像/);
+  store.setKv(mode, "2");
+  expect(jobs.canVerifyUnity(session.id)).toBe(true);
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/生成验收文档/);
+});
+
 it.skipIf(process.platform !== "win32").each([true, false])("cleans only the registered shared Unity tree and tests the calling task's commit without Plane (platform=%s)", async teamPlatform => {
   const fixture = prepare(undefined, undefined, false);
   const { repo, root, git, boardCall } = fixture;
@@ -223,7 +286,12 @@ it.skipIf(process.platform !== "win32").each([true, false])("cleans only the reg
     store = new Store(join(root, "studio.db"));
     const servers = new FakeServers(profiles);
     host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { teamPlatform, commonDir: join(root, "common") });
-    cleanup.push(async () => { host.taskPlans.stop(); await servers.close(); store.close(); });
+    cleanup.push(async () => {
+      host.taskPlans.stop();
+      await servers.close();
+      await host.internalPlugins.stop();
+      store.close();
+    });
     workspace = store.getWorkspace(workspace.id)!;
     expect(host.hasTeamPlatform).toBe(false);
   }
@@ -308,7 +376,9 @@ it.skipIf(process.platform !== "win32").each([true, false])("cleans only the reg
   mkdirSync(join(runDirectory, "frames"));
   for (const n of ["0000", "0001", "0002"]) writeFileSync(join(runDirectory, "frames", "frame-" + n + ".png"), "fixture");
   writeFileSync(join(runDirectory, "runtime.mp4"), "fixture recording bytes");
-  writeFileSync(join(runDirectory, "status.json"), JSON.stringify({ state: "ready", video: true }));
+  writeFileSync(join(runDirectory, "status.json"), JSON.stringify({ state: "ready", video: true,
+    evidence: { nunitPassed: true, logVerified: false, video: true, completion: false, assertions: { complete: true, count: 1, passed: true } },
+  }));
   await vi.waitFor(async () => expect(value(await call({ action: "status" }))).toMatchObject({ videoPath: join(runDirectory, "runtime.mp4"), screenshotPaths: ["0000", "0001", "0002"].map((n) => join(runDirectory, "frames", "frame-" + n + ".png")),
     outcome: { id: started.runId, commit, state: "ready", complete: true, checks: [{ index: 1, passed: true, observed: "Matched fixture" }] } }), waitOptions);
   await vi.waitFor(async () => expect(value(await otherTool.run({ action: "status" }))).toMatchObject({ commit: advanced,
@@ -325,7 +395,9 @@ it.skipIf(process.platform !== "win32").each([true, false])("cleans only the reg
     expect(launch.mode).toBe(mode);
     expect(launch.method).toBe(args.method);
     expect(await call({ action: "start", mode: "visual", method, commit })).toMatchObject({ isError: true });
-    writeFileSync(join(runDirectory, "status.json"), JSON.stringify({ state: "ready" }));
+    writeFileSync(join(runDirectory, "status.json"), JSON.stringify({ state: "ready",
+      evidence: { nunitPassed: mode === "test", logVerified: true, video: false, completion: false, assertions: null },
+    }));
     await vi.waitFor(async () => expect(value(await call({ action: "status" })).outcome).toMatchObject({ mode, id: check.runId, complete: true, checks: [], state: "ready" }), waitOptions);
     expect(value(await call(args)).runId).toBe(check.runId);
   }
@@ -498,8 +570,15 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     return { rootTaskId, leadId: lead.id, second, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, leafId: leaf.id, commit: review.commit! };
   };
   const a = await deliver(itemId, "First");
+  // Poll persisted run state before reading the board view, which also resolves Git worktrees and review refs.
+  const waitForRun = (job: Pick<typeof a, "jobId" | "rootTaskId" | "resultId" | "commit">, state: string) =>
+    vi.waitFor(() => expect(host.unity!.reviews.latestRun(job.jobId, job.rootTaskId, job.resultId, job.commit)?.state).toBe(state), later);
   const launches: string[] = [];
-  const phase = (path: string, value: unknown) => writeFileSync(join(path, "status.json"), JSON.stringify(value));
+  const phase = (path: string, value: import("../unity/shared-process.js").UnityProcessState) =>
+    writeFileSync(join(path, "status.json"), JSON.stringify(value));
+  const sequenceEvidence = {
+    nunitPassed: true, logVerified: false, video: true, completion: false, assertions: { complete: true, count: 1, passed: true },
+  };
   Object.assign(host.unity!.reviews, { startProcess: (path: string) => {
     launches.push(path);
     writeFileSync(join(path, "owner.json"), JSON.stringify({ pid: process.pid }));
@@ -519,12 +598,14 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const aRun = await jobs.verifyUnityByBot(a.leadId, startCheck) as { runId: string };
   expect(await jobs.verifyUnityByBot(a.leadId, startCheck)).toMatchObject(aRun);
   const b = await deliver(otherItemId, "Second", "Fixture.Tests.Play");
+  await waitForRun(b, "queued");
   const bQueued = await vi.waitFor(async () => {
     const status = await jobs.verifyUnityByBot(b.leadId, { action: "status" }) as { method: string; outcome?: { id: string; state: string } };
     expect(status).toMatchObject({ method: "UnityTests.PlayMode.Fixture.Tests.Play", outcome: { state: "queued" } });
     return { runId: status.outcome!.id };
   }, later);
   await expect(jobs.verifyUnityByBot(b.leadId, startCheck)).rejects.toThrow("这版交付固定的 PlayMode 测试");
+  await waitForRun(a, "recording");
   const active = await vi.waitFor(async () => {
     const view = (await jobs.forTask(a.rootTaskId))?.originalReview?.unity;
     expect(view?.current?.state).toBe("recording");
@@ -542,6 +623,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   writeFileSync(editorLock, "fixture editor still owns this project");
   writeFileSync(join(launches[0]!, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":false,"observed":"实际游戏中没有显示目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
   phase(launches[0]!, { state: "failed", message: "场景断言失败，未生成回放" });
+  await waitForRun(b, "failed");
   await vi.waitFor(async () => expect(await jobs.verifyUnityByBot(b.leadId, { action: "status" })).toMatchObject({ outcome: {
     id: bQueued.runId, state: "failed", failureStage: "environment", checks: [],
   } }), later);
@@ -572,7 +654,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const samples = [{ input: "1", expected: "实际游戏中显示了目标内容", display: "实际游戏中显示了目标内容" }, { input: "2", expected: "另一项", display: "另一项" }];
   const observed = JSON.stringify({ entry: "Panel.Bind", samples });
   writeFileSync(join(launches[1]!, "editor.log"), "AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK " + JSON.stringify({ index: 1, passed: true, observed }) + "\nAMO_UNITY_RUN_COMPLETE\n");
-  phase(launches[1]!, { state: "ready", video: true });
+  phase(launches[1]!, { state: "ready", video: true, evidence: sequenceEvidence });
+  await waitForRun(b, "ready");
   await vi.waitFor(async () => expect((await jobs.forTask(b.rootTaskId))?.originalReview?.evidenceSource).toBe("unity"), later);
   expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks?.[0]?.status).toBe("unverified");
   expect((await jobs.forTask(a.rootTaskId))?.originalReview?.evidenceSource).toBeUndefined();
@@ -612,7 +695,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const failedReceipt = JSON.parse(store.getKv(`plane-unity.bot-report:${a.jobId}:${a.resultId}:${a.commit}`)!.value);
   const earlierReceiptKey = `plane-unity.bot-report:${a.jobId}:${earlierResultId}:${a.commit}`;
   store.setKv(earlierReceiptKey, JSON.stringify({ ...failedReceipt, runId: earlierRunId }));
-  store.setKv("plane-unity.runs", JSON.stringify([{ ...failedRun, id: earlierRunId, resultId: earlierResultId }, ...JSON.parse(runHistory)]));
+  store.setKv("plane-unity.runs", JSON.stringify([{ ...failedRun, id: earlierRunId, resultId: earlierResultId, recipe: undefined }, ...JSON.parse(runHistory)]));
   const differentTree = vi.spyOn(host.unity!.reviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
   const changedRepair = vi.spyOn(host.unity!.reviews, "hasRepairChange").mockReturnValueOnce(true);
   try { await expect(jobs.verifyUnityByBot(a.leadId, startCheck, true)).rejects.toThrow("连续两轮复现同一组失败"); }
@@ -685,7 +768,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ id: repaired.id, state: "submitted" });
   writeFileSync(join(launches[2]!, "runtime.mp4"), "recovered candidate video fixture");
   writeFileSync(join(launches[2]!, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"修复通过"}\nAMO_UNITY_RUN_COMPLETE\n');
-  phase(launches[2]!, { state: "ready", video: true });
+  phase(launches[2]!, { state: "ready", video: true, evidence: sequenceEvidence });
+  await waitForRun({ ...a, resultId: repaired.id, commit: frozenRepair }, "ready");
   const recoveredRun = await vi.waitFor(async () => {
     const status = await jobs.verifyUnityByBot(a.leadId, { action: "status" }) as { outcome?: { id: string; state: string } };
     expect(status.outcome?.state).toBe("ready");
@@ -1122,8 +1206,12 @@ it("reuses only the current approved job index in worker startup without a board
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已核对。") }));
   const claim = vi.mocked(GorillaTeamBoard.prototype.startCardForRobot);
   const startCard = claim.getMockImplementation()!;
-  claim.mockImplementation(async (...args) => ({ ...await startCard(...args), files: [{ id: "img_fixture", name: "private-name.png", size: 72 }] }));
-  const { rootTaskId } = await jobs.intake(itemId, { ...request, useWorktree: false });
+  claim.mockImplementation(async function (this: GorillaTeamBoard, ...args) {
+    return { ...await startCard.apply(this, args), files: [{ id: "img_fixture", name: "private-name.png", size: 72 }] };
+  });
+  const intake = await jobs.intake(itemId, { ...request, useWorktree: false });
+  expect(intake).toMatchObject({ state: "executing", rootTaskId: expect.any(String) });
+  const { rootTaskId } = intake;
   await host.botLeads.flush();
   const leadId = host.botLeads.currentTerm(rootTaskId!)!.sessionId!;
   expect(roleCard(host, leadId)).toContain("原目录工单不暂存、不提交");

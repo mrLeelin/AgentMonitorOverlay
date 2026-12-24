@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { studioCatalog, studioModules, type ModuleDeclaration, type Id, type SessionItem, type StudioModules } from "@amo-studio/protocol";
 import type { HostService } from "./service.js";
-import { noRoutes, type HostFeature } from "./feature-registration.js";
+import { noRoutes, type HostFeature, type PluginBinding } from "./feature-registration.js";
 import { loadBuiltin, type Builtins } from "./builtin-loader.js";
+import type { PluginLifecycle } from "./plugins/sdk.js";
+import { pluginEnabled } from "./plugins/ports.js";
+import { fail } from "./mcp/tool-kit.js";
 import type { GorillaFeature, TeamTasksFeature } from "./modules/teamPlatform.js";
 import type { UnityVerification, UnityEditorSlots } from "./modules/unity.js";
 import { factoryGrants, routeGrants, toolGrants, extraGrants, moduleLifecycle, type ModuleLifecycle } from "./module-ports.js";
@@ -18,12 +21,13 @@ import { TEAM_TASKS_ENABLED_KEY } from "./store/work-order-keys.js";
 import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/orchestration/playmode.js";
 import { independentChanges } from "./features/unityproject/unity-layout.js";
 import { isOrderOwnedTask, isOrderSession } from "./store/work-order-identity.js";
-import { assertLocalMessage } from "./core/platform-messages.js";
+import { assertLocalMessage, GROUP_MENTION } from "./core/platform-messages.js";
 
 const { ids: moduleIds, entries: builtinEntries, distribution: distributionModules } = studioCatalog;
 
 /** The embedding application chooses the built-ins once. Only selected factories run. */
 export interface ModuleHooks {
+  plugins?: Readonly<Record<string, PluginLifecycle>>;
   keepsHostAlive?(): boolean;
   register(): void;
   stop?(): void | Promise<void>;
@@ -71,7 +75,31 @@ function toolAccess(ctx: ToolContext, table: Grants, key: string) {
 
 export function moduleRoutes(id: keyof StudioModules, name: string, factory: (access: object, scope: ModuleContext) => Route[]): HostFeature["routes"] {
   if (factory === noRoutes) return noRoutes;
-  return host => factory(grant(routeGrants, name, host), context(host, id));
+  return host => factory(grant(routeGrants, name, host), context(host, id)).map(route => {
+    const binding = entry(id).bindings?.[name];
+    if (!binding) return route;
+    const owners = binding.routeOwners?.(route.path) ?? [binding.owner];
+    if (!owners.length) throw new Error("路由未声明内部插件归属 " + route.path);
+    return { ...route, handle: input => {
+      if (!owners.every(owner => host.internalPlugins.enabled(owner))) throw new HostError("not_found", "对应的内部插件未启用。");
+      return host.internalPlugins.work(owners, () => route.handle(input));
+    } };
+  });
+}
+
+function protectedTools(ctx: ToolContext, binding: PluginBinding | undefined, create: () => AmoTool[]): AmoTool[] {
+  if (!binding) return create();
+  const manager = ctx.service.internalPlugins;
+  if (!manager.enabled(binding.owner)) return [];
+  return create().flatMap(tool => {
+    const ids = binding.toolOwners?.(tool.name) ?? [binding.owner];
+    if (!ids.includes(binding.owner)) throw new Error("工具未声明内部插件归属 " + tool.name);
+    if (!ids.every(id => manager.enabled(id))) return [];
+    const current = manager.guard(ids);
+    return [{ ...tool, run: (args: Record<string, unknown>) => current()
+      ? manager.work(ids, () => tool.run(args))
+      : fail("插件已停用或已重新装配，请刷新工具列表。") }];
+  });
 }
 
 interface Endpoints {
@@ -79,6 +107,7 @@ interface Endpoints {
   tools?(ctx: ToolInput<object>, scope: ModuleContext): AmoTool[];
 }
 interface BuiltinModule {
+  bindings?: Readonly<Record<string, PluginBinding>>;
   upgrades?: readonly ModuleUpgrade[];
   create(access: object, scope: ModuleContext): ModuleHooks;
   features: Readonly<Record<string, Endpoints>>;
@@ -133,7 +162,8 @@ export function moduleFeatures(): HostFeature[] {
       get routes() { return moduleRoutes(requires, name, resolve().routes); },
       get tools() {
         const tools = resolve().tools;
-        return tools && ((ctx: ToolContext) => tools(toolAccess(ctx, toolGrants, name), context(ctx.service, requires)));
+        return tools && ((ctx: ToolContext) => protectedTools(ctx, entry(requires).bindings?.[name], () =>
+          tools(toolAccess(ctx, toolGrants, name), context(ctx.service, requires))));
       },
     };
   }));
@@ -147,7 +177,8 @@ export function attachModuleTools(features: readonly HostFeature[]): readonly Ho
     for (const owner of spec.toolsFor ?? []) {
       const tools: NonNullable<HostFeature["tools"]> = ctx => {
         const impl: BuiltinModule = entry(requires);
-        return impl.extraTools![owner]!(toolAccess(ctx, extraGrants, requires), context(ctx.service, requires));
+        return protectedTools(ctx, impl.bindings?.[owner], () =>
+          impl.extraTools![owner]!(toolAccess(ctx, extraGrants, requires), context(ctx.service, requires)));
       };
       const feature = entries.get(owner);
       if (!feature || feature.requires) throw new Error(`模块 ${requires} 指定的常驻工具入口 ${owner} 未注册。`);
@@ -158,7 +189,7 @@ export function attachModuleTools(features: readonly HostFeature[]): readonly Ho
 }
 
 export function installModules(host: HostService, installed: InstalledModules): readonly ModuleHooks[] {
-  const active = moduleIds.filter(id => host.modules[id]).map(id => [id, entry(id)] as const);
+  const active = moduleIds.filter(id => host.configuredModules[id]).map(id => [id, entry(id)] as const);
   // Upgrade all selected documents before starting any producer. Disabled providers are never resolved.
   const scopes = host.store.transaction(() => new Map(active.map(([id, implementation]) => {
     const state = openModuleState(host.store, id, builtinEntries[id].dataVersion, implementation.upgrades);
@@ -172,6 +203,7 @@ export function installModules(host: HostService, installed: InstalledModules): 
     const instance = implementation.create(access, context(host, id));
     if (typeof instance?.register !== "function" || typeof instance.resume !== "function") throw new Error("模块缺少启动入口 " + id);
     Object.assign(installed, { [id]: instance });
+    for (const [plugin, lifecycle] of Object.entries(instance.plugins ?? {})) host.internalPlugins.attach(plugin, lifecycle);
     hooks.push({
       register: () => instance.register(), resume: () => instance.resume(),
       keepsHostAlive: () => instance.keepsHostAlive?.() ?? false,
@@ -194,23 +226,23 @@ export class ModuleAccess {
   constructor(private readonly host: Pick<HostService, "store" | "modules">) {}
 
   private get store() { return this.host.store; }
-  private get chatPlatform() { return this.installed.teamPlatform?.chat; }
-  private get ordersPlatform() { return this.installed.teamPlatform?.orders; }
-  get hasTeamPlatform() { return this.host.modules.teamPlatform; }
+  private get chatPlatform() { return pluginEnabled(this.store, "chat") ? this.installed.teamPlatform?.chat : undefined; }
+  private get ordersPlatform() { return this.hasTeamPlatform ? this.installed.teamPlatform?.orders : undefined; }
+  get hasTeamPlatform() { return pluginEnabled(this.store, "orders"); }
   get gorilla(): GorillaFeature {
-    if (!this.chatPlatform) throw new HostError("read_only", "当前工作台未装配猩球办公。");
-    return this.chatPlatform;
+    if (!this.installed.teamPlatform || !this.host.modules.teamPlatform) throw new HostError("read_only", "当前工作台未装配或未启用猩球办公。");
+    return this.installed.teamPlatform.chat;
   }
   get teamTasks(): TeamTasksFeature {
-    if (!this.ordersPlatform) throw new HostError("read_only", "当前工作台未装配团队工单。");
-    return this.ordersPlatform;
+    if (!this.installed.teamPlatform || !this.hasTeamPlatform) throw new HostError("read_only", "当前工作台未装配或未启用团队工单。");
+    return this.installed.teamPlatform.orders;
   }
 
   originalTaskContext(id: Id): string {
     return this.ordersPlatform?.board.contextInstruction(id) ?? "";
   }
-  get unity(): UnityVerification | undefined { return this.installed.unity?.verification; }
-  private get editorQueue() { return this.installed.unity?.editor; }
+  get unity(): UnityVerification | undefined { return this.host.modules.unity ? this.installed.unity?.verification : undefined; }
+  private get editorQueue() { return this.host.modules.unity ? this.installed.unity?.editor : undefined; }
   get editorSlots(): UnityEditorSlots {
     if (!this.editorQueue) throw new HostError("read_only", "当前工作台未装配 Unity 编辑器。");
     return this.editorQueue;
@@ -255,8 +287,10 @@ export class ModuleAccess {
   canAutoDispatch(id: Id) { return this.ordersPlatform?.planeQuestions.canAutoDispatch(id) ?? true; }
 
   validateProducer(item: SessionItem) {
+    const mention = item.type === "user" && item.id.startsWith(GROUP_MENTION);
+    if (mention && !this.chatPlatform) assertLocalMessage(item);
     if (!this.hasTeamPlatform) {
-      assertLocalMessage(item);
+      if (!mention) assertLocalMessage(item);
       if (isOrderSession(this.store, item.sessionId)) throw new HostError("read_only", "当前工作台未装配团队工单。");
     }
     if (!this.unity && item.type === "user" && ["i-unity-editor-slot-", "plane-unity-notice:", "plane-unity-repair-paths:"].some(prefix => item.id.startsWith(prefix))) {
@@ -269,14 +303,20 @@ export class ModuleAccess {
     this.ordersPlatform?.planeBots.validateContinuation(item);
   }
 
-  snapshot(path: string) { return testTreeSnapshot(path, this.installed.unity?.snapshotInputs); }
+  snapshot(path: string) { return testTreeSnapshot(path, this.unity ? this.installed.unity?.snapshotInputs : undefined); }
 }
 
-export function moduleRetention(host: Pick<HostService, "log">, installed: InstalledModules) {
+export function moduleRetention(host: Pick<HostService, "log" | "internalPlugins">, installed: InstalledModules) {
   const reviews = installed.unity?.verification.reviews;
   const orders = installed.teamPlatform?.orders;
   const log = (message: string) => host.log(message);
   return new RetentionSchedule(log,
-    reviews && ((at, stopping) => reviews.reclaimStorage(at, stopping, log, !!orders)),
-    orders && ((at, stopping) => orders.planeBots.reclaimArchivedWorktrees(at, stopping)));
+    reviews && (async (at, stopping) => {
+      if (!host.internalPlugins.enabled("unity")) return;
+      const includeOrders = host.internalPlugins.enabled("orders");
+      await host.internalPlugins.work(includeOrders ? ["unity", "orders"] : ["unity"], () => reviews.reclaimStorage(at, stopping, log, includeOrders));
+    }),
+    orders && (async (at, stopping) => {
+      if (host.internalPlugins.enabled("orders")) await host.internalPlugins.work(["orders"], () => orders.planeBots.reclaimArchivedWorktrees(at, stopping));
+    }));
 }

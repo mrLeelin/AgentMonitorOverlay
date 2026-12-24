@@ -5,14 +5,15 @@ import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import "./resource-queue.css";
 
-export function useResourceQueues(link: HostLink | null) {
-  const [entries, , reload] = useLiveResource<Entry[]>({
+export function useResourceQueues(link: HostLink | null, unity: boolean) {
+  const [allEntries, , reload] = useLiveResource<Entry[]>({
     initial: [], reset: true,
     load: link ? () => call(link, "GET /api/resource-queues") : null,
     reloadOn: e => e.type === "resource-queues.changed" || e.type === "data.purged",
     onEvent: (rows, e) => e.type === "task.upserted" && rows.some(r => r.taskId === e.task.id && r.taskTitle !== e.task.title)
       ? rows.map(r => r.taskId === e.task.id ? { ...r, taskTitle: e.task.title || "未命名任务" } : r) : rows,
   }, [link?.url, link?.token]);
+  const entries = unity ? allEntries : allEntries.filter(entry => entry.provider !== "unity-editor");
   return { entries, reload, sessions: new Set(entries.map(e => e.sessionId)), failures: entries.filter(e => e.failure),
     waiting: entries.filter(e => e.state === "queued" || e.state === "offered") };
 }

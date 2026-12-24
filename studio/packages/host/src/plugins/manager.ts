@@ -1,10 +1,11 @@
 import { z } from "zod";
-import type { HostEvent, InternalPluginStatus, InternalPluginPreferences } from "@amo-studio/protocol";
+import { internalPluginModules, type HostEvent, type InternalPluginStatus, type InternalPluginPreferences, type StudioModules } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
+import { StopOnce } from "../core/lifecycle.js";
 import type { Store } from "../store/store.js";
 import { internalCatalog, operations } from "./catalog.js";
 import { PluginProcess } from "./process.js";
-import type { Input, Operation, Output, PluginRegistration, RefreshEvent } from "./sdk.js";
+import type { Input, Operation, Output, PluginRegistration, RefreshEvent, PluginLifecycle } from "./sdk.js";
 
 const preferences = z.strictObject({ sessionTool: z.boolean(), autoRefresh: z.boolean() });
 const changeSchema = z.union([
@@ -19,6 +20,7 @@ type Control = z.infer<typeof changeSchema>;
 
 export interface PluginHost {
   store: Pick<Store, "getKv" | "setKv">;
+  modules?: StudioModules;
   changed(): void;
   refresh(id: string): void;
   subscribe(listener: (event: HostEvent) => void): () => void;
@@ -31,6 +33,35 @@ class InstalledPlugin {
   private changing = false;
   private closed = false;
   private generation = 0;
+  private lifecycle?: PluginLifecycle;
+  private workCount = 0;
+  private drained?: () => void;
+  private switching = false;
+  private recovering = false;
+  private needsPause = false;
+  get faulted() { return this.worker.state === "faulted"; }
+  get installed() { return this.record.installed; }
+  get enabled() { return !this.closed && !this.switching && this.record.enabled; }
+  get revision() { return this.generation; }
+
+  attach(lifecycle: PluginLifecycle) {
+    if (this.lifecycle) throw new Error("内部插件重复绑定 " + this.spec.id);
+    this.lifecycle = lifecycle;
+  }
+
+  enter() {
+    if (!this.enabled) throw new HostError("read_only", this.spec.name + "已停用或正在切换。");
+    this.workCount++;
+    return () => { if (--this.workCount === 0) this.drained?.(); };
+  }
+
+  // Inconsistent data must not activate a dependent in the absence of its provider.
+  reconcile(installed: boolean, enabled: boolean) {
+    if (this.invalid || (installed && enabled)) return;
+    const next = { ...this.record, installed: this.record.installed && installed, enabled: this.record.enabled && installed && enabled };
+    // Restoring the provider and reopening the Host must not silently re-grant a previously blocked dependent.
+    if (next.installed !== this.record.installed || next.enabled !== this.record.enabled) this.save(next);
+  }
   private unsubscribe?: () => void;
   private readonly refreshTimers = new Map<RefreshEvent, NodeJS.Timeout>();
 
@@ -67,7 +98,7 @@ class InstalledPlugin {
   }
 
   allows(operation: Operation) {
-    if (this.closed || !this.record.enabled || !this.spec.operations.includes(operation)) return false;
+    if (!this.enabled || !this.spec.operations.includes(operation)) return false;
     const { permission, kind } = operations[operation];
     if (!this.spec.permissions.includes(permission)) return false;
     if (kind === "event") return this.record.preferences.autoRefresh;
@@ -76,7 +107,7 @@ class InstalledPlugin {
   }
 
   async call<K extends Operation>(operation: K, input: () => Input<K>): Promise<Output<K>> {
-    if (this.changing) throw new HostError("conflict", "插件正在切换，请稍后重试。");
+    if (this.switching || this.recovering) throw new HostError("conflict", "插件正在切换，请稍后重试。");
     if (!this.allows(operation)) throw new HostError("read_only", "内部插件已停用或未获授权。");
     const generation = this.generation;
     const check = () => {
@@ -120,17 +151,39 @@ class InstalledPlugin {
     this.listen();
   }
 
+  private async pause() {
+    this.needsPause = true;
+    try {
+      await this.lifecycle?.pause?.();
+      this.needsPause = false;
+    } finally {
+      await this.worker.stop();
+    }
+  }
+
   async change(control: Control) {
     if (this.closed || this.changing) throw new HostError("conflict", "插件正在切换或工作台正在关闭。");
     if (this.invalid) throw new HostError("conflict", "安装记录无法读取，未覆盖原数据。");
     const { installed, enabled } = this.record;
     const { action } = control;
     if (!installed && action !== "install") throw new HostError("conflict", "请先安装插件。");
+    // Restart a dead worker without disturbing already admitted orders, editor tickets or dependent listeners.
+    const repair = enabled && action === "restart" && this.faulted;
+    if (enabled && !repair && (action === "disable" || action === "uninstall" || action === "restart") &&
+      (this.workCount || this.lifecycle?.busy?.())) {
+      throw new HostError("conflict", this.spec.name + "仍有任务或资源在使用，请先完成或取消后再试。");
+    }
     this.changing = true;
     try {
-      if (action === "configure") {
+      if (repair) {
+        this.recovering = true;
+        await this.worker.stop();
+        if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
+        await this.worker.start();
+      } else if (action === "configure") {
         const prefs: InternalPluginPreferences = control.preferences;
-        if ((prefs.sessionTool && !this.spec.tools.length) || (prefs.autoRefresh && !this.spec.events.length)) {
+        if ((!this.spec.tools.length && !this.spec.events.length) ||
+            (prefs.sessionTool && !this.spec.tools.length) || (prefs.autoRefresh && !this.spec.events.length)) {
           throw new HostError("read_only", "当前插件未提供此能力。");
         }
         this.save({ ...this.record, preferences: prefs });
@@ -139,42 +192,112 @@ class InstalledPlugin {
         // Validate the actual local payload and its API before committing the installation.
         try { await this.worker.start(); } finally { await this.worker.stop(); }
         this.save({ ...this.record, installed: true, enabled: false });
-      } else if (action === "disable" || action === "uninstall") {
-        // A tombstone distinguishes uninstall from first launch. Never delete usage history or preferences.
-        this.save({ ...this.record, installed: action !== "uninstall", enabled: false });
-        await this.worker.stop();
       } else {
-        if (action === "restart") {
-          if (!enabled) throw new HostError("conflict", "请先启用插件。");
-          this.generation++;
-          await this.worker.stop();
-          if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
+        if (action === "restart" && !enabled) throw new HostError("conflict", "请先启用插件。");
+        if (action === "enable" && enabled) return;
+        // If storage refuses revocation, leave the adapter and all of its observers untouched.
+        // If teardown fails later, a new Host must not assume the operation completed successfully.
+        if (enabled && action !== "restart") this.save({ ...this.record, enabled: false });
+        this.switching = true;
+        this.generation++;
+        this.listen();
+        if (enabled || this.needsPause) await this.pause();
+        else await this.worker.stop();
+        if (action === "disable" || action === "uninstall") {
+          if (action === "uninstall") this.save({ ...this.record, installed: false, enabled: false });
+          return;
         }
-        if (!enabled) this.save({ ...this.record, enabled: true });
+        if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
         await this.worker.start();
+        if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
+        this.switching = false;
+        try {
+          this.save({ ...this.record, enabled: true });
+          await this.lifecycle?.resume?.();
+        } catch (error) {
+          this.switching = true;
+          await this.pause();
+          throw error;
+        }
       }
+    } catch (error) {
+      if (this.switching && !this.closed && this.record.enabled && this.lifecycle) {
+        this.save({ ...this.record, enabled: false });
+      }
+      throw error;
     } finally {
+      this.switching = false;
+      this.recovering = false;
       this.changing = false;
       if (!this.closed) this.host.changed();
     }
   }
 
-  stop() {
+  async stop() {
     this.closed = true;
     this.generation++;
     this.listen();
-    return this.worker.stop();
+    const exit = this.worker.stop();
+    if (!this.workCount) return exit;
+    // Revoke new work immediately, but let already admitted host adapters finish before closing their store.
+    const drain = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new HostError("runtime_error", this.spec.name + "仍有未退出的操作。")), 15000);
+      this.drained = () => { clearTimeout(timer); resolve(); };
+    });
+    const results = await Promise.allSettled([exit, drain]);
+    const error = results.find(result => result.status === "rejected");
+    if (error) throw error.reason;
   }
 }
 
 /** Installation state belongs to this Host, never to a browser window or a global process registry. */
 export class InternalPluginManager {
   private readonly entries: Map<string, InstalledPlugin>;
+  private readonly ending = new StopOnce();
+  private switching = false;
+  private closed = false;
   constructor(host: PluginHost) {
-    this.entries = new Map(internalCatalog.map(spec => [spec.id, new InstalledPlugin(spec, host)]));
+    this.entries = new Map();
+    for (const spec of internalCatalog) {
+      const module = internalPluginModules[spec.id];
+      if (module && host.modules && !host.modules[module]) continue;
+      const entry = new InstalledPlugin(spec, host);
+      for (const dependency of spec.requires ?? []) {
+        const parent = this.entries.get(dependency);
+        entry.reconcile(!!parent?.installed, !!parent?.enabled);
+      }
+      this.entries.set(spec.id, entry);
+    }
   }
 
   list() { return [...this.entries.values()].map(entry => entry.status()); }
+
+  enabled(id: string) {
+    return !this.closed && this.entries.get(id)?.enabled === true;
+  }
+
+  attach(id: string, lifecycle: PluginLifecycle) { this.get(id).attach(lifecycle); }
+
+  /** Previously discovered tools cannot survive a disable/reinstall cycle. */
+  guard(ids: readonly string[]) {
+    const entries = ids.map(id => this.get(id));
+    const revisions = entries.map(entry => entry.revision);
+    return () => entries.every((entry, index) => entry.enabled && entry.revision === revisions[index]);
+  }
+
+  /** Reserve all required capabilities before permitting side effects. Release synchronously for synchronous tools. */
+  work<T>(ids: readonly string[], work: () => T): T {
+    const entries = [...new Set(ids)].map(id => this.get(id));
+    if (entries.some(entry => !entry.enabled)) throw new HostError("read_only", "内部插件已停用或正在切换。");
+    const release = entries.map(entry => entry.enter());
+    const done = () => { for (const leave of release) leave(); };
+    try {
+      const result = work();
+      if (result instanceof Promise) return result.finally(done) as T;
+      done();
+      return result;
+    } catch (error) { done(); throw error; }
+  }
 
   private get(id: string) {
     const entry = this.entries.get(id);
@@ -186,7 +309,20 @@ export class InternalPluginManager {
     const entry = this.get(id);
     const control = changeSchema.safeParse(body);
     if (!control.success) throw new HostError("bad_request", "请检查插件操作和设置。");
-    await entry.change(control.data);
+    if (this.switching || this.closed) throw new HostError("conflict", "插件正在切换或工作台正在关闭。");
+    const { action } = control.data;
+    for (const parentId of entry.spec.requires ?? []) {
+      const parent = this.get(parentId);
+      if (action === "install" && !parent.installed) throw new HostError("conflict", "请先安装" + parent.spec.name + "。");
+      if ((action === "enable" || action === "restart") && !parent.enabled) throw new HostError("conflict", "请先启用" + parent.spec.name + "。");
+    }
+    for (const child of this.entries.values()) {
+      if (!child.spec.requires?.includes(id)) continue;
+      if (action === "uninstall" && child.installed) throw new HostError("conflict", "请先卸载" + child.spec.name + "。");
+      if ((action === "disable" || (action === "restart" && !entry.faulted)) && child.enabled) throw new HostError("conflict", "请先停用" + child.spec.name + "。");
+    }
+    this.switching = true;
+    try { await entry.change(control.data); } finally { this.switching = false; }
   }
 
   allows(id: string, operation: Operation) { return this.get(id).allows(operation); }
@@ -195,5 +331,12 @@ export class InternalPluginManager {
     return this.get(id).call(operation, input);
   }
 
-  async stop() { await Promise.all([...this.entries.values()].map(entry => entry.stop())); }
+  stop() {
+    return this.ending.run(async () => {
+      this.closed = true;
+      const results = await Promise.allSettled([...this.entries.values()].reverse().map(entry => entry.stop()));
+      const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      if (failures.length) throw new AggregateError(failures, "内部插件退出失败。");
+    });
+  }
 }

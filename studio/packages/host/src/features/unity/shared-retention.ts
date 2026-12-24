@@ -81,7 +81,8 @@ export async function expireUnityRun(root: string, run: UnityReviewRun, now: num
       if (!/^frame-\d+\.png$/i.test(name)) continue;
       const file = join(frames, name), stat = await lstat(file);
       if (!stat.isFile() || stat.mtimeMs > cutoff) continue;
-      if (count % 64 === 0 && (!await directory(frames) || !eligible())) return;
+      if (count % 64 === 0 && !await directory(frames)) return;
+      if (!eligible()) return;
       await unlink(file);
       count++;
     }

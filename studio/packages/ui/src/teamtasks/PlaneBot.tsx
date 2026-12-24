@@ -1,4 +1,4 @@
-import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type SessionForkOptions, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
@@ -308,6 +308,11 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const settings = useSettings(link);
   const executionHintId = useId();
   const [step, setStep] = useState<"bot" | "project">("bot");
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob, reloadJob] = useLiveResource<PlaneBotJob | null>({
@@ -372,6 +377,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   };
   const start = () => update(async () => {
     if (!job && beforeStart) await beforeStart({ botId, workspaceId, useWorktree, ...(startBranch ? { startBranch } : {}) });
+    if (!mounted.current) throw new Error("团队任务入口已关闭。");
     return call(link, "POST /api/team-board/gorilla/cards/:id/bot", { id: item.id }, {
       source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
     });

@@ -59,6 +59,33 @@ it("does nothing once stopped or inactive", async () => {
   expect(pass).toHaveBeenCalledTimes(1);
 });
 
+it("drains the current pass without letting a queued poke or a concurrent start reopen polling", async () => {
+  let release!: () => void;
+  const poller = new TeamBoardPoller(() => true, vi.fn());
+  const first = vi.fn(async () => {}).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  const last = vi.fn(async () => {});
+  poller.add("first", first);
+  poller.add("last", last);
+  const round = poller.poke();
+  await Promise.resolve();
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(poller.poke()).toBe(round);
+  const paused = poller.pause();
+  poller.start();
+  await poller.poke();
+  expect(poller.running).toBe(false);
+  expect(poller.checking).toBe(true);
+  release();
+  await paused;
+  expect(last).not.toHaveBeenCalled();
+  expect(poller.checking).toBe(false);
+  try {
+    poller.resume();
+    await vi.waitFor(() => expect(last).toHaveBeenCalledTimes(1));
+    expect(first).toHaveBeenCalledTimes(2);
+  } finally { await poller.shutdown(); }
+});
+
 it("skips timer ticks while a slow round runs instead of running rounds back to back", async () => {
   vi.useFakeTimers();
   try {

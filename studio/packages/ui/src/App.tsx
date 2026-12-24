@@ -96,7 +96,7 @@ export function App() {
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
   const leadWork = useLeadWorkStatus(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" ? host.state : null);
   useTaskbarBadge(host, planeJobs, leadWork.reviews);
-  useGorillaWorkbench(host.kind === "ready" && workbenchEntries(settings).teamPlatform ? host.link.url : null);
+  useGorillaWorkbench(host.kind === "ready" ? host.link.url : null, workbenchEntries(settings));
   useBotNotifications(availableBots, paired ? computers.localName : undefined);
   // Where the workbench was left, again after a restart or reload (2026-10-15; shell/lastPlace).
   const [scope, setScope] = useState<Scope>(() => readPlace().scope);

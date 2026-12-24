@@ -47,6 +47,11 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
     target.projectId && target.itemId ? { projectId: target.projectId, itemId: target.itemId } : null,
   );
   const dispatchSeq = useRef(0);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; dispatchSeq.current += 1; };
+  }, []);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
   const busy = session === "loading" || (session === "ready" && !loaded);
@@ -55,6 +60,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
 
   const refreshBindings = useCallback(() => {
     void call(link, "GET /api/team-board/gorilla/links").then((next) => {
+      if (!mounted.current) return;
       setBindings(next);
       api?.setBindings?.(id, next);
     }, () => undefined);
@@ -274,7 +280,11 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
       {session === "ready" && <div ref={region} className="gorilla-native-region" aria-label="猩球办公原生页面" />}
 
       {todo && <GorillaTodoDialog link={link} card={todo} projects={localProjects} topics={topics} onClose={() => setTodo(null)}
-        onOpen={(taskId) => { refreshBindings(); onOpen(taskId, undefined, todo.projectId, todo.itemId); }} />}
+        onOpen={(taskId) => {
+          if (!mounted.current) return;
+          refreshBindings();
+          onOpen(taskId, undefined, todo.projectId, todo.itemId);
+        }} />}
       {cardIntake && (
         <PlaneBotIntakeDialog
           key={`${cardIntake.card.projectId}:${cardIntake.card.itemId}`}
@@ -294,13 +304,15 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
               useWorktree,
               ...(startBranch ? { startBranch } : {}),
             });
+            if (!mounted.current) throw new Error("团队任务入口已关闭。");
             if (!checkResult.existing && checkResult.needsAssign) {
               if (!window.amo?.teamGorilla) throw new Error("请在 AMO Studio 桌面客户端派工。");
               await window.amo.teamGorilla.assignCard(cardIntake.card.itemId, cardIntake.robot.id);
-              api?.reload(id);
+              if (mounted.current) api?.reload(id);
             }
           }}
           onOpen={(taskId, sessionId) => {
+            if (!mounted.current) return;
             const { projectId, itemId } = cardIntake.card;
             setCardIntake(null);
             api?.clearCard?.(id);

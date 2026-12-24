@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, parseDesktopCard, toWorkItemDetail, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
+import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
 import { GorillaDesktopReads } from "./desktop-reads.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };
@@ -74,7 +74,9 @@ export class TeamBoardHost {
     if (resumingQueue && ["done", "cancelled", "canceled"].includes(detail.card.role)) {
       throw new HostError("conflict", "排队期间猩球原单已完成或取消。可以归档这张工单，或恢复原单后重试。");
     }
-    return toWorkItemDetail(detail);
+    return this.gorilla.workItemDetail(detail, () => {
+      if (this.gorilla.cachedIdentity()?.id !== viewerId) throw new HostError("conflict", "猩球机器人连接已变化，请重试。");
+    });
   }
 
   planeBotTarget(source = GORILLA_SOURCE_PREFIX): { source: string; viewerId: string } | null {
@@ -309,7 +311,7 @@ export class TeamBoardHost {
       return !!task && !task.remote && !task.archivedAt && active?.account === "" && active.server === link.server && active.ticket_id === link.ticket_id;
     };
     const data = await this.desktop.read(target, current);
-    return { ...parseDesktopCard(data, target.projectId, target.itemId), target, current };
+    return { ...await this.gorilla.parseDesktopCard(data, target.projectId, target.itemId, current), target, current };
   }
 
   pendingBotContext(botId: string, jobId: string, query: PlaneContextQuery) {

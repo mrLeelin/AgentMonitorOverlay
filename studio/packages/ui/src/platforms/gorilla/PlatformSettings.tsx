@@ -93,9 +93,11 @@ function IconRefresh() {
   );
 }
 
-export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConnected, profiles, workspaces, currentSession }: {
+export function GorillaPlatformSettings({ link, orders, chatEnabled, teamTasksEnabled, target, onConnected, profiles, workspaces, currentSession }: {
   link: HostLink;
-  teamTasksEnabled?: boolean;
+  orders: boolean;
+  chatEnabled: boolean;
+  teamTasksEnabled: boolean;
   target?: GorillaSettingsTarget;
   onConnected?: GorillaSettingsTarget["onConnected"];
   profiles: readonly ModelProfile[];
@@ -103,7 +105,8 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
   currentSession?: Session;
 }) {
   const teamGorilla = window.amo?.teamGorilla;
-  const [section, setSection] = useState(target?.section ?? "board");
+  const [selectedSection, setSection] = useState(target?.section ?? "board");
+  const section = selectedSection === "chat" && chatEnabled ? "chat" : "board";
   const [boardPage, setBoardPage] = useState<NonNullable<GorillaSettingsTarget["boardPage"]>>(target?.pendingCard ? "connection" : target?.boardPage ?? "connection");
   const [board, setBoard] = useState<GorillaRobotStatus>();
   const [chat, setChat] = useState<GorillaChatStatus>();
@@ -114,6 +117,16 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
   const [signInError, setSignInError] = useState("");
   const checkSeq = useRef(0);
   const signingInRef = useRef(false);
+
+  useEffect(() => {
+    if (!chatEnabled) {
+      setSection("board");
+      setChat(undefined);
+    }
+  }, [chatEnabled]);
+  useEffect(() => {
+    if (!orders) setBoardPage("connection");
+  }, [orders]);
 
   const checkSession = useCallback(async (fromSignInClose = false) => {
     if (!teamGorilla) {
@@ -172,6 +185,9 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
   }
 
   const locked = platformSession !== "ready";
+  const connectionPanel = <BoardSettings link={link} enabled={teamTasksEnabled} orders={orders}
+    pendingCard={teamTasksEnabled ? target?.pendingCard : undefined} session={teamGorilla ? "ready" : undefined}
+    onConnected={target?.pendingCard && !teamTasksEnabled ? undefined : onConnected} onStatus={setBoard} />;
   const statusBadge = platformSession === "checking"
     ? { tone: "loading", text: "检查登录中" }
     : platformSession === "unavailable"
@@ -189,11 +205,11 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
       {!locked && (
         <nav className="gorilla-platform-nav" aria-label="猩球办公平台功能">
           <button type="button" aria-pressed={section === "board"} onClick={() => setSection("board")}>
-            <IconPlan /><span><strong>团队任务</strong><small>{board?.robot?.name ?? (board?.error ? "连接异常" : board ? "未连接" : "检查中")}</small></span>
+            <IconPlan /><span><strong>{orders ? "团队任务" : "看板与连接"}</strong><small>{board?.robot?.name ?? (board?.error ? "连接异常" : board ? "未连接" : "检查中")}</small></span>
           </button>
-          <button type="button" aria-pressed={section === "chat"} onClick={() => setSection("chat")}>
+          {chatEnabled && <button type="button" aria-pressed={section === "chat"} onClick={() => setSection("chat")}>
             <IconAgent /><span><strong>机器人聊天</strong><small>{chat ? chatStateLabel[chat.state] : "检查中"}</small></span>
-          </button>
+          </button>}
         </nav>
       )}
     </div>
@@ -205,7 +221,7 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
             <div className="gorilla-gate-icon"><span className="gorilla-gate-spinner is-lg" aria-hidden="true" /></div>
             <div className="gorilla-gate-copy">
               <h4>正在检查猩球办公登录状态…</h4>
-              <p>确认账号登录态后将自动加载团队任务与机器人聊天设置。</p>
+              <p>确认账号登录状态后将自动加载已启用的平台功能。</p>
             </div>
             <div className="gorilla-gate-skeleton" aria-hidden="true">
               <span className="gorilla-gate-skel-bar" />
@@ -222,31 +238,31 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
             <div className="gorilla-gate-icon"><IconLock /></div>
             <div className="gorilla-gate-copy">
               <h4>先登录猩球办公账号</h4>
-              <p>登录后才能使用猩球办公平台功能，包括团队任务看板、机器人自动接单与机器人聊天。</p>
+              <p>登录后可管理猩球办公连接及已启用的平台功能。</p>
             </div>
 
             <ul className="gorilla-gate-features" aria-label="登录后可用功能">
               <li>
                 <span className="gorilla-gate-feature-ico"><IconBoardFeature /></span>
                 <div className="gorilla-gate-feature-text">
-                  <strong>团队任务看板</strong>
-                  <span>同步原单、拖动状态、指派负责人并右键派工</span>
+                  <strong>{orders ? "团队任务看板" : "看板与连接"}</strong>
+                  <span>{orders ? "同步原单、拖动状态、指派负责人并右键派工" : "管理看板机器人钥匙和授权看板"}</span>
                 </div>
               </li>
-              <li>
+              {orders && <li>
                 <span className="gorilla-gate-feature-ico"><IconRobotFeature /></span>
                 <div className="gorilla-gate-feature-text">
                   <strong>机器人自动接单与评论读取</strong>
                   <span>连接接单机器人，按看板和关键词自动分配主控</span>
                 </div>
-              </li>
-              <li>
+              </li>}
+              {chatEnabled && <li>
                 <span className="gorilla-gate-feature-ico"><IconChatFeature /></span>
                 <div className="gorilla-gate-feature-text">
                   <strong>机器人聊天协作</strong>
                   <span>配对聊天机器人，配置群聊响应与本地项目权限</span>
                 </div>
-              </li>
+              </li>}
             </ul>
 
             {loginDismissed && !signInError && (
@@ -282,7 +298,7 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
             <div className="gorilla-gate-icon is-error"><IconWifiOff /></div>
             <div className="gorilla-gate-copy">
               <h4>暂时无法检查猩球办公登录状态</h4>
-              <p>未确认平台登录态前，无法使用团队任务与机器人聊天功能。请检查网络连接后重试。</p>
+              <p>请检查网络连接后重试。</p>
             </div>
 
             <div className="gorilla-gate-banner error" role="alert">
@@ -307,8 +323,8 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
 
       {platformSession === "ready" && (
         <>
-          <div hidden={section !== "board"} role="region" aria-label="团队任务设置">
-            <IntakeSettings
+          <div hidden={section !== "board"} role="region" aria-label={orders ? "团队任务设置" : "看板与连接设置"}>
+            {orders ? <IntakeSettings
               active={section === "board"}
               attentionId={target?.section === "board" ? target.attentionId : undefined}
               page={boardPage}
@@ -317,14 +333,12 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
               board={board}
               teamTasksEnabled={teamTasksEnabled}
               workspaces={workspaces}
-              connectionPanel={
-                <BoardSettings link={link} enabled={teamTasksEnabled} pendingCard={target?.pendingCard} session={teamGorilla ? "ready" : undefined} onConnected={onConnected} onStatus={setBoard} />
-              }
-            />
+              connectionPanel={connectionPanel}
+            /> : connectionPanel}
           </div>
-          <div hidden={section !== "chat"}>
+          {chatEnabled && <div hidden={section !== "chat"}>
             <ChatSettings link={link} initialBotId={target?.section === "chat" ? target.botId : undefined} attentionId={target?.section === "chat" ? target.attentionId : undefined} profiles={profiles} workspaces={workspaces} currentSession={currentSession} onStatus={setChat} />
-          </div>
+          </div>}
         </>
       )}
     </div>

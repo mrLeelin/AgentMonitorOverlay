@@ -1,4 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
+import { pluginEnabled } from "../../plugins/ports.js";
 import { statSync } from "node:fs";
 import type { BotLeadHandoffBlocker, Id, Session, Task, TaskHolderSwitchInput, TaskHolderView } from "@amo-studio/protocol";
 import { Feature, type FeatureHost } from "../../core/feature.js";
@@ -131,7 +132,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     for (const record of pendingHolderSwitches(this.store)) {
       if (this.deps.stopped()) return;
       const pending = record.pending!;
-      if (pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !this.host.hasTeamPlatform) continue;
+      if (pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !pluginEnabled(this.store, "chat")) continue;
       try {
         if (pending.state === "waiting") await this.switchWhenIdle(record);
         else await this.startNewHolder(record);

@@ -16,6 +16,7 @@ export function registerGuide(store: Store, provider: string, guide: Verificatio
   let entries = guides.get(store);
   if (!entries) guides.set(store, entries = new Map());
   entries.set(provider, guide);
+  return () => { if (entries.get(provider) === guide) entries.delete(provider); };
 }
 
 export function worktreeGuide(store: Store) {

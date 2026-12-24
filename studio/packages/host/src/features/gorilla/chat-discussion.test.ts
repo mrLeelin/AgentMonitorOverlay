@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { discussionReply, nextDiscussion } from "./chat-discussion.js";
+import { discussionReply, nextDiscussion } from "../../plugins/packages/chat.js";
 import { chatEvent, type ChatEvent } from "./chat-hub.js";
 
 const now = Date.parse("2026-12-12T03:40:41Z");
@@ -31,7 +31,7 @@ it("requires real multi-agent mentions and a matching human-initiated discussion
     expect(nextDiscussion({ ...peer, wake: { ...peer.wake, reason } }, rows, now)).toBeUndefined();
   }
   expect(nextDiscussion({ ...peer, wake: { ...peer.wake, discussion: { ...peer.wake.discussion!, started_by: "other" } } }, rows, now)).toBeUndefined();
-  expect(nextDiscussion({ ...peer, conversation: { kind: "dm", id: "dm" } }, rows, now)).toBeUndefined();
+  expect(nextDiscussion({ ...peer, conversation: { kind: "dm" } }, rows, now)).toBeUndefined();
 });
 
 it("only accepts direct replies to a sent message from this discussion", () => {

@@ -12,7 +12,8 @@ import { Store } from "../../store/store.js";
 import { GORILLA_BOARD_CREDENTIAL } from "../gorilla/board.js";
 import { migrateIntake } from "./intake-center.js";
 import * as recommendation from "./intake-recommend.js";
-import { AUTO_INTAKE_RECHECK_MS, autoIntakeMatches, intakeBranch } from "./plane-bot-auto-intake.js";
+import { AUTO_INTAKE_RECHECK_MS } from "./plane-bot-auto-intake.js";
+import { autoIntakeMatches, intakeBranch } from "../../plugins/packages/orders.js";
 
 const rules = (change: Partial<BotAutoIntake>): BotAutoIntake => ({ enabled: true, projectIds: [], keywords: [], requesters: [], ...change });
 
@@ -77,12 +78,13 @@ async function setup() {
     });
   });
   onTestFinished(async () => {
-    host.teamTasks.planeBots.stopRecoveryRetries();
+    await host.teamTasks.pausePlugin();
     await host.retention.stop();
     host.removeAllListeners("event");
     await host.botLeads.flush();
     vi.spyOn(host.botLeads, "flush").mockResolvedValue();
     await servers.close();
+    await host.internalPlugins.stop();
     fetchSpy.mockRestore();
     store.close();
     removeTempDir(root);
@@ -313,6 +315,34 @@ it("admits a matching card before any Bot exists and checks for reassignment bef
   await expect(auto.assign({ revision, botId: bot.id, id: pending[0]!.id })).rejects.toThrow(/已变更/);
   expect(auto.view().pending).toEqual([]);
   expect(calls.filter((call) => call.endsWith("/claim"))).toEqual([]);
+});
+
+it("refuses to disable orders with a pending assignment and resumes without adding observers", async () => {
+  const { auto, workspace, host, cards, calls, projectId } = await setup();
+  const settings: IntakeCenter = { version: 2, enabled: true,
+    scopes: [{ id: "ui", workspaceId: workspace.id, conditions: rules({ projectIds: [projectId], keywords: ["按钮"] }) }], assignments: [] };
+  auto.save({ revision: auto.view().revision, settings });
+  await auto.check();
+  expect(auto.view().pending.map(entry => entry.key)).toEqual(["#3"]);
+  expect(host.teamTasks.pluginBusy()).toBe(true);
+  await expect(host.internalPlugins.change("orders", { action: "disable" })).rejects.toThrow(/仍有任务或资源在使用/);
+  cards[2]!.role = "doing";
+  await auto.check(Date.now() + AUTO_INTAKE_RECHECK_MS + 1);
+  expect(auto.view().pending).toEqual([]);
+  await vi.waitFor(() => expect(host.teamTasks.pluginBusy()).toBe(false));
+  const observers = host.listenerCount("event");
+  const poller = host.teamTasks.poller;
+  await host.internalPlugins.change("orders", { action: "disable" });
+  cards[2]!.role = "todo";
+  calls.length = 0;
+  await auto.check();
+  expect(calls).toEqual([]);
+  expect(poller.running).toBe(false);
+  expect(() => host.teamTasks).toThrow(/未启用团队工单/);
+  await host.internalPlugins.change("orders", { action: "enable" });
+  expect(host.listenerCount("event")).toBe(observers);
+  await auto.check(Date.now() + 2 * AUTO_INTAKE_RECHECK_MS + 1);
+  expect(auto.view().pending.map(entry => entry.key)).toEqual(["#3"]);
 });
 
 it("applies Studio priority then internal priority, independently of Bot creation order and defaults", async () => {

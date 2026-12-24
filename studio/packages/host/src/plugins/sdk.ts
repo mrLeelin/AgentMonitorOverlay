@@ -9,15 +9,21 @@ export type RefreshEvent = { [K in Operation]: PluginOperations[K] extends Plugi
 export type Operation = keyof PluginOperations;
 export type Input<K extends Operation> = PluginOperations[K]["input"];
 export type Output<K extends Operation> = PluginOperations[K]["output"];
-export interface InternalPlugin<K extends Operation> {
+export interface InternalPlugin<K extends Operation, Async extends K = never> {
   id: string;
   version: string;
   apiVersion: number;
-  handlers: { [P in K]: (input: Input<P>) => Output<P> };
+  handlers: { [P in K]: (input: Input<P>) => P extends Async ? Promise<Output<P>> : Output<P> };
 }
 export type PluginRegistration = InternalPluginManifest & {
   readonly operations: readonly Operation[];
 };
+/** Only a reviewed Host adapter owns these resources. Children receive data, never handles. */
+export interface PluginLifecycle {
+  busy?(): boolean;
+  pause?(): void | Promise<void>;
+  resume?(): void | Promise<void>;
+}
 export type PluginReply =
   | { kind: "ready"; id: string; apiVersion: number; version: string; operations: string[] }
   | { kind: "result"; seq: number; value: unknown }

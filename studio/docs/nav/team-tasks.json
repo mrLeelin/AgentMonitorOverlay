@@ -25,7 +25,7 @@
       { "label": "机器人讨论整理与开工总文档", "path": "studio/packages/host/src/features/gorilla/chat-planning.ts", "anchor": "export function planningIntent" },
       { "label": "本地文档目录和版本保护", "path": "studio/packages/host/src/features/gorilla/chat-markdown.ts", "anchor": "export function writeMarkdown" },
       { "label": "隔离式 Bot 评审与汇总", "path": "studio/packages/host/src/features/gorilla/chat-consult.ts", "anchor": "export async function consultBots" },
-      { "label": "Gorilla 猩球机器人群聊讨论、接话与轮数限制", "path": "studio/packages/host/src/features/gorilla/chat-discussion.ts", "anchor": "export function nextDiscussion" },
+      { "label": "Gorilla 猩球机器人群聊讨论、接话与轮数限制", "path": "studio/packages/host/src/plugins/packages/chat.ts", "anchor": "export function nextDiscussion" },
       { "label": "猩球聊天权限设置", "path": "studio/packages/ui/src/platforms/gorilla/ProjectPermissions.tsx", "anchor": "export function ProjectPermissions" },
       { "label": "猩球聊天授权的仓库文件查找", "path": "studio/packages/host/src/features/gorilla/chat-files.ts", "anchor": "export async function findRepoFiles" },
       { "label": "猩球看板宿主页面与 Bot 工单入口", "path": "studio/packages/ui/src/teamtasks/NativeGorillaBoard.tsx", "anchor": "export function NativeGorillaBoard" },

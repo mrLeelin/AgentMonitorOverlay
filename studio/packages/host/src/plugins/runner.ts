@@ -15,30 +15,29 @@ async function start() {
   if (!process.send || !process.permission || !/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw new Error("invalid launch");
   const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
   const source = readFileSync(new URL("./packages/" + id + ext, import.meta.url), "utf8");
-  const context = createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: "afterEvaluate" });
+  const context = createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
   const module = new SourceTextModule(ext === ".ts" ? stripTypeScriptTypes(source) : source, { context, identifier: id });
   await module.link(() => { throw new Error("imports are not allowed"); });
   await module.evaluate({ timeout: 2000 });
   context.plugin = (module.namespace as { default: unknown }).default;
   const manifest = JSON.parse(runInContext(`JSON.stringify({ id: plugin.id, version: plugin.version, apiVersion: plugin.apiVersion,
     operations: Object.keys(plugin.handlers).filter(key => typeof plugin.handlers[key] === "function") })`, context, { timeout: 1000 }));
-  process.on("message", (message: { seq: number; operation: string; input: unknown }) => {
+  process.on("message", async (message: { seq: number; operation: string; input: unknown }) => {
     const { seq, operation, input } = message;
     try {
       context.request = JSON.stringify({ operation, input });
-      const result = runInContext(`(() => {
+      const reply = runInContext(`(async () => {
         const { operation, input } = JSON.parse(request);
         if (!Object.hasOwn(plugin.handlers, operation)) throw new Error("unknown operation");
-        const value = plugin.handlers[operation](input);
-        if (typeof value?.then === "function") throw new Error("async handlers are not supported");
+        const value = await plugin.handlers[operation](input);
         return JSON.stringify(value);
       })()`, context, { timeout: 10000 });
-      send({ kind: "result", seq, value: JSON.parse(result) });
+      delete context.request;
+      // Only serialized values leave the realm. The supervisor bounds the whole call, including async continuations.
+      send({ kind: "result", seq, value: JSON.parse(await reply) });
     } catch {
       send({ kind: "error", seq });
-    } finally {
-      delete context.request;
-    }
+    } finally { delete context.request; }
   });
   send({ kind: "ready", ...manifest });
 }

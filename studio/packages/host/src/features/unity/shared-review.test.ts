@@ -13,6 +13,7 @@ import { sourceUnityBuildTarget } from "./build-target.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { readyLog, type UnityLaunch, type UnityProcessState } from "./shared-process.js";
 import { SharedUnityReviews, lockEditor, unityEditorCandidates } from "./shared-review.js";
+import { bindUnityTestPlugin } from "./plugin.test-support.js";
 
 const git = (cwd: string, ...args: string[]) => reviewGit(cwd, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
 
@@ -190,6 +191,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
   mkdirSync(originalLibrary);
   writeFileSync(originalSettings, android);
   let store = new Store(db);
+  let plugin = bindUnityTestPlugin(store);
   try {
     const workspace = store.addWorkspace({ path: project, name: "Unity" });
     const worktrees = new TaskPlanWorktrees(() => store, () => undefined, () => [], () => {});
@@ -242,15 +244,16 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     expect(queue.enqueue(first, firstInput, true)).toBe(runId);
     const { key, checkout } = queue.worktreeCheckouts()[0]!;
     expect(existsSync(checkout)).toBe(false);
-    const secondInput = { ...second, editor, method: "Fixture.Run", buildTarget: "win64" as const };
-    const secondId = queue.enqueue(second, secondInput, true);
-    expect(queue.enqueue(second, secondInput, true)).toBe(secondId);
+    const secondInput = { ...second, editor, method: "UnityTests.PlayMode.Fixture.Test.Run", buildTarget: "win64" as const };
+    const secondId = queue.enqueue(second, secondInput, true, 2, "visual");
+    expect(queue.enqueue(second, secondInput, true, 2, "visual")).toBe(secondId);
     expect(queue.worktreeCheckouts().find(row => row.key === key)?.busy).toBe(true);
     const waitOptions = { timeout: 15_000 };
     await vi.waitFor(() => expect(queue.view(first)?.current?.state).toBe("recording"), waitOptions);
     expect(queue.view(second)).toMatchObject({ occupant: { item: "QA-1" }, position: 1 });
     const [firstDir, a] = launches[0]!;
     expect(a.buildTarget).toBe("android");
+    expect(a.recipe).toMatchObject({ kind: "window", waitForCompletion: true });
     const asset = (file: string) => join(a.cwd, "Assets", "Included", file);
     expect(readFileSync(asset("QA-1.bin"))).toEqual(Buffer.from([0, 1, 255]));
     expect(readFileSync(asset("table.bytes"), "utf8")).toBe(tableOldCheckout);
@@ -268,13 +271,17 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     expect(launches).toHaveLength(1);
     expect(reviewRef(a.cwd)).toBe(first.commit);
     expect(queue.proof(first)).toBeUndefined();
+    await queue.stop();
+    await plugin.stop();
     store.close();
     store = new Store(db);
+    plugin = bindUnityTestPlugin(store);
     queue = launchQueue(store);
     queue.resume();
     expect(queue.view(second)?.position).toBe(1);
     expect(launches).toHaveLength(1);
-    saveStatus(firstDir, { state: "ready", video: true });
+    const videoEvidence = { nunitPassed: false, logVerified: false, video: true, completion: true, assertions: null };
+    saveStatus(firstDir, { state: "ready", video: true, evidence: videoEvidence });
     await vi.waitFor(() => {
       expect(queue.view(second)?.current?.state, queue.view(second)?.current?.message).toBe("recording");
       expect(launches).toHaveLength(2);
@@ -282,6 +289,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     const [secondDir, b] = launches[1]!;
     expect(a.cwd).toBe(b.cwd);
     expect(b.buildTarget).toBe("win64");
+    expect(b.recipe).toMatchObject({ kind: "sequence", waitForCompletion: false });
     expect(reviewRef(b.cwd)).toBe(second.commit);
     expect(existsSync(asset("after-first-run.txt"))).toBe(false);
     expect(existsSync(asset("QA-1.bin"))).toBe(false);
@@ -294,7 +302,8 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     writeFileSync(join(secondDir, "runtime.mp4"), "second recorder fixture");
     writeFileSync(join(secondDir, "tests.xml"), "<test-run />");
     writeFileSync(join(secondDir, "frame-index.tsv"), "index\tframe\n");
-    saveStatus(secondDir, { state: "ready", video: true });
+    saveStatus(secondDir, { state: "ready", video: true, evidence: { ...videoEvidence, nunitPassed: true,
+      assertions: { complete: true, count: 2, passed: true } } });
     await vi.waitFor(() => expect(queue.view(second)?.current?.state).toBe("ready"), waitOptions);
     const secondRun = queue.view(second)!.current!;
     await queue.reclaimStorage(Date.now(), () => false, () => {}, true);
@@ -326,7 +335,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     writeFileSync(join(thirdDir, "runtime.mp4"), "rework recorder fixture");
     writeFileSync(join(thirdDir, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":true,"observed":"Rendered the updated scene"}\nAMO_UNITY_RUN_COMPLETE\n');
     writeFileSync(join(b.cwd, "Assets", "uncommitted.txt"), "unexpected residue");
-    saveStatus(thirdDir, { state: "ready", video: true });
+    saveStatus(thirdDir, { state: "ready", video: true, evidence: videoEvidence });
     await vi.waitFor(() => expect(queue.view(rerun)?.current?.state).toBe("ready"), waitOptions);
     expect(await queue.botOutcome(rerun)).toMatchObject({ state: "ready", complete: true,
       checks: [{ index: 1, passed: true, observed: "Rendered the updated scene" }] });
@@ -388,6 +397,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
       message: expect.stringContaining("运行进程已中断") }), waitOptions);
     expect(queue.failedBotRun(unrelated.jobId, unrelated.taskId, recovered)).toBeUndefined();
   } finally {
+    await plugin.stop();
     store.close();
     removeTempDir(root);
   }
@@ -409,6 +419,7 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
   const fixture = { jobId: "job", taskId: "task", resultId: "result", item: "QA", path: repo, base: commit, commit };
   const args = { ...fixture, editor, buildTarget: "android" as const, method: "UnityTests.PlayMode.Fixture.Flow" };
   const store = new Store(join(data, "studio.db"));
+  const plugin = bindUnityTestPlugin(store);
   const launches: UnityLaunch[] = [];
   const ageJob = () => {
     const runs = JSON.parse(store.getKv("plane-unity.runs")!.value) as { started?: number }[];
@@ -432,6 +443,8 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
     queue.resume();
     expect(launches).toHaveLength(2);
   } finally {
+    await queue.stop();
+    await plugin.stop();
     store.close();
     removeTempDir(root);
   }
@@ -456,6 +469,7 @@ it.skipIf(process.platform !== "win32")("restores the same frozen commit and rem
   const candidate = { jobId: "job", taskId: "task", resultId: "result", item: "QA", path: repo, base: commit, commit };
   const input = { ...candidate, editor, method: "Fixture.Run" };
   const store = new Store(join(data, "studio.db"));
+  const plugin = bindUnityTestPlugin(store);
   const launches: { dir: string; cwd: string }[] = [];
   const fail = (dir: string) => writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "failed", message: "fixture" }));
   const queue = new SharedUnityReviews(() => store, () => true, () => {}, () => true, (dir) => {
@@ -492,6 +506,8 @@ it.skipIf(process.platform !== "win32")("restores the same frozen commit and rem
     expect(readFileSync(join(cwd, "Library", "cached"), "utf8")).toBe("reusable import cache");
     expect(readFileSync(join(repo, "Assets", "seed.txt"), "utf8")).toBe("original");
   } finally {
+    await queue.stop();
+    await plugin.stop();
     store.close();
     removeTempDir(root);
   }
@@ -523,15 +539,18 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
 it("leaves a saved order run untouched while only the local Unity service is installed", async () => {
   vi.useFakeTimers();
   const store = new Store(":memory:");
+  const plugin = bindUnityTestPlugin(store);
   try {
     const runs = JSON.stringify([{ key: "project", jobId: "order", id: "previous", state: "recording", taskId: "lead" }]);
     store.setKv(REVIEW_RUNS_KEY, runs);
     const { reviews } = new UnityVerification(store);
+    expect(reviews.pluginBusy()).toBe(true);
     reviews.resume();
     await vi.advanceTimersByTimeAsync(1600);
     expect(store.getKv(REVIEW_RUNS_KEY)?.value).toBe(runs);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
+    await plugin.stop();
     store.close();
     vi.useRealTimers();
   }
