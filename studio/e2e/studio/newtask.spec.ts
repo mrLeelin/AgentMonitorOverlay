@@ -1,4 +1,4 @@
-import { selectSettingsPage } from "../support/settings.js";
+import { selectSettingsPage, useWorkbenchSkin } from "../support/settings.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -35,6 +35,10 @@ test("新建任务可搜索分支，回车选择后再应用", async () => {
   });
   await page.getByTestId("column-todo").locator(".column-new").click();
   await expect(page.getByTestId("draft-start")).toHaveCount(0);
+  await expect(page.getByTestId("draft-worktree-open")).toHaveCount(0);
+  await page.getByRole("button", { name: "返回看板" }).click();
+  await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
+  await expect(page.getByTestId("draft-start")).toBeVisible();
   await pickDraftProject(page, workspace!.name);
   const scopeHint = page.getByTestId("scope-hint");
   await expect(scopeHint).toHaveText(`在 ${workspace!.name}（当前分支 · main） 里运行`);
@@ -258,7 +262,7 @@ test("creates a task from the blank task page and streams the first reply", asyn
   const drawer = page.getByTestId("model-drawer");
   const codex = drawer.getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true });
   const claude = drawer.getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude-b", exact: true });
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await useWorkbenchSkin(page, "dark");
   await modelButton.click();
   await expect(drawer).toBeVisible();
   await expect(page.getByTestId("model-tile")).toHaveCount(0);

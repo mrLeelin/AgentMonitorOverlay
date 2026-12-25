@@ -308,6 +308,7 @@ test("显示范围: 当前专题 / 当前项目 / 全部, remembered per task (2
   await expect.poll(() => names(marks)).toEqual(["drop.lua", "readme.md"]);
   // From the top bar on the board (no task, no topic): only 全部 can be chosen.
   await page.getByTestId("scope-all").click();
+  await expect(page.getByTestId("task-card").filter({ hasText: "任务甲" })).toBeVisible();
   await page.keyboard.press("Control+Shift+M");
   await expect(marks.getByTestId("marks-scope-topic")).toBeDisabled();
   await expect(marks.getByTestId("marks-scope-project")).toBeDisabled();

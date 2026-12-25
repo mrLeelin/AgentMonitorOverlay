@@ -45,14 +45,14 @@ test("sidebar projects, topics and sections reorder by dragging and retain their
   await expect(topicNames).toHaveText(expectedTopics);
 
   await projectsSection.locator(".nav-head").dragTo(topicsSection.locator(".nav-head"));
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
+  await expect(nav.locator('.nav-section-box:is([aria-label="项目"],[aria-label="专题"])').first()).toHaveAttribute("aria-label", "项目");
   await topicsSection.locator(".nav-head").dragTo(projectsSection.locator(".nav-head"));
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "专题");
+  await expect(nav.locator('.nav-section-box:is([aria-label="项目"],[aria-label="专题"])').first()).toHaveAttribute("aria-label", "专题");
   await projectsSection.locator(".nav-head").dragTo(topicsSection.locator(".nav-head"));
   await page.reload();
   await expect(projectNames).toHaveText(expectedProjects);
   await expect(topicNames).toHaveText(expectedTopics);
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
+  await expect(nav.locator('.nav-section-box:is([aria-label="项目"],[aria-label="专题"])').first()).toHaveAttribute("aria-label", "项目");
 
   // Saved order names ids, so renaming an entry leaves its place intact; new entries are appended.
   const renamed = projects.find((w) => w.name === expectedProjects[0])!;
@@ -70,7 +70,7 @@ test("sidebar projects, topics and sections reorder by dragging and retain their
   studio = undefined;
   studio = await launchStudio({ root, env: { AMO_STUDIO_PORT: port } });
   const reopened = studio.page.getByRole("navigation", { name: "范围", exact: true });
-  await expect(reopened.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
+  await expect(reopened.locator('.nav-section-box:is([aria-label="项目"],[aria-label="专题"])').first()).toHaveAttribute("aria-label", "项目");
   await expect(reopened.locator('[data-testid^="scope-ws-"] .name')).toHaveText(expectedProjects);
   await expect(reopened.locator('[data-testid^="scope-topic-"] .name')).toHaveText([...expectedTopics, "new topic"]);
 });

@@ -73,7 +73,7 @@ test("接续已有会话: pick a desktop app session on the new-task page, go on
   // The draft is filled in: the name, the project, the Claude subscription; where it goes on is said.
   const banner = page.getByTestId("draft-resume");
   await expect(banner).toContainText("每日巡检");
-  await expect(page.getByLabel("任务名")).toHaveValue("每日巡检");
+  await expect(page.getByRole("textbox", { name: "任务名", exact: true })).toHaveValue("每日巡检");
   await expectDraftProject(page, "alpha");
   await expect(page.getByTestId("draft-resume-where")).toContainText("brave-otter");
   await expect(page.getByTestId("draft-start")).toHaveText(/接续/);

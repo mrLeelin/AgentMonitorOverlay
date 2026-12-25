@@ -57,7 +57,7 @@ test("shows the current topic's linked projects from its title on the board and 
   const narrowBox = (await popup.boundingBox())!;
   expect(narrowBox.x + narrowBox.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
   await screenshot(app, "studio", "topic-projects-canvas-light-narrow", page);
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(popup).toBeHidden();
   await page.getByRole("button", { name: "看板", exact: true }).click();
 

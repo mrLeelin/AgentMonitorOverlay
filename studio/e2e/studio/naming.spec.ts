@@ -30,14 +30,14 @@ test("tasks and sessions are renamed in place; a task can be @-ed in a conversat
 
   // Rename the task and the session where their names are shown.
   await page.getByTestId("task-title").getByRole("button").click();
-  await page.getByLabel("任务名").fill("导入器失败重试");
-  await page.getByLabel("任务名").press("Enter");
+  await page.getByRole("textbox", { name: "任务名", exact: true }).fill("导入器失败重试");
+  await page.getByRole("textbox", { name: "任务名", exact: true }).press("Enter");
   await expect(page.getByTestId("task-title")).toHaveText("导入器失败重试");
   await page.getByTestId("thread-head").getByRole("button", { name: "先看看现状" }).click();
   await page.getByLabel("会话名").fill("摸底");
   await page.getByLabel("会话名").press("Enter");
-  // A task just made hides its session list; 会话 shows it.
-  await page.getByTestId("sessions-toggle").click();
+  const sessions = page.getByTestId("sessions-toggle");
+  if (await sessions.getAttribute("aria-pressed") !== "true") await sessions.click();
   await expect(page.getByTestId("session-row").first()).toContainText("摸底");
   const state = await studio.api<StateSnapshot>("GET", "/api/state");
   expect(state.tasks.find((t: Task) => t.title === "导入器失败重试")).toBeDefined();
@@ -66,14 +66,14 @@ test("a canvas group is removed from its title bar or with Delete; its cards sta
   const { task } = await studio.api<{ task: { id: string } }>("POST", "/api/tasks", { title: "整理导入流程", workspaceId: ws.id, topicId: topic.id });
   await studio.api("PUT", `/api/tasks/${task.id}/canvas`, { onCanvas: true }); // shown on the canvas (S11-A: not automatic)
   const canvas = () => studio!.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
-  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(1);
   const current = await canvas();
   await studio.api("PUT", `/api/topics/${topic.id}/canvas`, {
     ...current,
     groups: [
-      { id: "g1", title: "一组", workspaceId: null, rect: { x: 40, y: 40, w: 300, h: 200 } },
-      { id: "g2", title: "二组", workspaceId: null, rect: { x: 400, y: 40, w: 300, h: 200 } },
+      { id: "g1", title: "一组", workspaceId: null, rect: { x: 40, y: 160, w: 300, h: 200 } },
+      { id: "g2", title: "二组", workspaceId: null, rect: { x: 400, y: 160, w: 300, h: 200 } },
     ],
     nodes: current.nodes.map((n) => ({ ...n, groupId: "g1" })),
   });
@@ -88,6 +88,7 @@ test("a canvas group is removed from its title bar or with Delete; its cards sta
   // Select the other group by its title bar, then Delete.
   await page.locator('[data-group-id="g2"] .group-title').click();
   await page.keyboard.press("Delete");
+  await page.getByTestId("delete-group-confirm").getByTestId("confirm-action").click();
   await expect(page.getByTestId("canvas-group")).toHaveCount(0);
   await expect.poll(async () => (await canvas()).groups.length).toBe(0);
 });

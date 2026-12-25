@@ -180,10 +180,12 @@ test("an agent's view_open opens the pack; its tool row opens it again", async (
   const reopen = page.getByTestId("tool-open-pack");
   await expect(reopen).toBeVisible({ timeout: 30_000 });
   await screenshot(app, "stage-18", "S23-viewpack-reopen", page);
-  // The preview window shows another pack meanwhile; the tool row brings this one back into it.
-  await studio.api("POST", "/api/viewpacks", { workspaceId: ws.id, title: "别的", items: [{ kind: "file", path: "notes.md" }] });
-  await expect(win.getByTestId("viewpack-title")).toHaveText("别的");
-  await reopen.click();
-  await expect(win.getByTestId("viewpack-title")).toHaveText("给你看");
-  await expect(win.getByTestId("viewpack-entry")).toHaveCount(2);
+  // A pack without a session belongs to a different window. Reopening the tool must preserve it.
+  const other = await nextWindow(app, () => studio!.api("POST", "/api/viewpacks", { workspaceId: ws.id, title: "别的", items: [{ kind: "file", path: "notes.md" }] }));
+  await expect(other.getByTestId("viewpack-title")).toHaveText("别的");
+  await win.close();
+  const reopened = await nextWindow(app, () => reopen.click());
+  await expect(reopened.getByTestId("viewpack-title")).toHaveText("给你看");
+  await expect(reopened.getByTestId("viewpack-entry")).toHaveCount(2);
+  await expect(other.getByTestId("viewpack-title")).toHaveText("别的");
 });

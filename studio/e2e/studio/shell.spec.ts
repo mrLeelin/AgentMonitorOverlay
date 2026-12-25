@@ -13,7 +13,7 @@ test.afterEach(async () => {
 test("starts the Host, connects the UI and never takes focus", async () => {
   studio = await launchStudio({ mockModel: false });
   await expect(studio.page.getByTestId("host-status")).toHaveText("Host 运行中");
-  expect((await studio.api<{ profiles: Array<{ id: string }> }>("GET", "/api/state")).profiles.map((p) => p.id)).toEqual(["codex-default", "claude-glm", "claude-subscription", "dsh-deepseek"]);
+  expect((await studio.api<{ profiles: Array<{ id: string }> }>("GET", "/api/state")).profiles.map((p) => p.id).sort()).toEqual(["antigravity", "claude-glm", "claude-subscription", "codex-default", "dsh-deepseek", "pi"]);
   expect(await windowState(studio.app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
 
   const info = JSON.parse(readFileSync(join(studio.dataDir, "host.json"), "utf8")) as { url: string };
@@ -52,8 +52,11 @@ test("resize trace: each drag of a window is summarised in logs/resize-trace.log
   studio = await launchStudio({ env: { AMO_STUDIO_TRACE_RESIZE: "1" } });
   const { app, page, dataDir } = studio;
   await expect(page.getByTestId("host-status")).toBeVisible();
+  const beforeWidth = await page.evaluate(() => window.innerWidth);
   await app.evaluate(async ({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === "AMO Studio")!;
+    // A hidden Electron renderer can otherwise skip every frame during this test drag.
+    win.webContents.setBackgroundThrottling(false);
     const b = win.getBounds();
     for (let i = 1; i <= 12; i++) {
       win.setBounds({ ...b, width: b.width + i * 8, height: b.height + i * 5 });
@@ -62,5 +65,6 @@ test("resize trace: each drag of a window is summarised in logs/resize-trace.log
   });
   const log = join(dataDir, "logs", "resize-trace.log");
   await expect.poll(() => (existsSync(log) ? readFileSync(log, "utf8") : ""), { timeout: 10_000 }).toMatch(/ main burst \d+ms .* resize=\d+/);
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThan(beforeWidth);
   await expect.poll(() => readFileSync(log, "utf8"), { timeout: 10_000 }).toMatch(/ main page \{"where":.*"frames":\d+/);
 });

@@ -166,10 +166,12 @@ test("opens a web link inside a bold sentence in an agent reply", async () => {
   await expect(link.locator("svg:first-child")).toBeVisible();
   const file = reply.getByTestId("file-link");
   await expect(file).toBeVisible();
-  const color = await file.evaluate((el) => getComputedStyle(el).color);
+  const normalLink = reply.getByRole("link", { name: "飞书策划原稿" });
+  const color = await normalLink.evaluate(el => getComputedStyle(el).color);
+  await expect(link).toHaveAttribute("data-ref-kind", "url");
+  await expect(file).toHaveAttribute("data-ref-kind", "file");
   await expect(link).toHaveCSS("color", color);
-  await expect(reply.getByRole("link", { name: "飞书策划原稿" })).toHaveCSS("color", color);
-  await expect(link.locator("svg")).toHaveCSS("color", await file.locator("svg").evaluate((el) => getComputedStyle(el).color));
+  await expect(link.locator("svg")).toHaveCSS("color", await normalLink.locator("svg").evaluate(el => getComputedStyle(el).color));
   await expect(reply).not.toContainText("flow_id=");
   await screenshot(app, "studio", "chat-bold-web-link", page);
   await link.click();

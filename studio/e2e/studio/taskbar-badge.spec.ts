@@ -17,7 +17,9 @@ test("taskbar badge follows pending work with Focus closed and clears when handl
     firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo badge-approved]]" },
   });
   await expect.poll(async () => (await badge())?.count, { timeout: 30_000 }).toBe(1);
+  await page.getByRole("button", { name: "更多工具" }).click();
   await expect(page.getByRole("button", { name: /^Focus/ })).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Escape");
   const image = (await badge())!.image!;
   expect(image).toMatch(/^data:image\/png;base64,/);
   // Preview the actual raster passed to Electron, enlarged alongside the app icon for visual inspection.
@@ -43,9 +45,11 @@ test("taskbar badge follows pending work with Focus closed and clears when handl
   await page.evaluate(() => document.getElementById("badge-preview")?.remove());
 
   const opened = app.waitForEvent("window");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;
   await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByRole("button", { name: /^Focus/ }).click();
   await expect.poll(async () => (await badge())?.count).toBe(1);
   // Reload must restore the count without opening Focus.
@@ -62,6 +66,7 @@ test("taskbar badge rejects malformed updates and secondary windows", async () =
   studio = await launchStudio();
   const { page, app } = studio;
   const opened = app.waitForEvent("window");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;
   await expect.poll(() => app.evaluate(() => (globalThis as { __amoTaskbarBadge?: { count: number } }).__amoTaskbarBadge?.count)).toBe(0);

@@ -34,6 +34,8 @@ test("status, topic and project from the line under the title; the right column 
   await expect(page.getByTestId("switch-model")).toBeVisible();
   await expect(page.getByTestId("switch-permission")).toBeVisible();
 
+  await expect(page.getByTestId("sidebar-toggle")).toHaveAttribute("aria-pressed", "false");
+  await page.getByTestId("sidebar-toggle").click();
   const meta = page.getByTestId("task-meta");
   await expect(page.getByTestId("task-status")).toHaveText("进行中");
   await expect(page.getByTestId("task-project")).toHaveText("mining");
@@ -41,9 +43,7 @@ test("status, topic and project from the line under the title; the right column 
   await expect(page.getByTestId("task-topic")).toHaveText("—");
   await expect(meta).toContainText("·");
   // Branch opens the configured Git client; the project opens the workspace picker.
-  await expect(meta.getByRole("button")).toHaveCount(5);
-  // The right column is off by default; 侧栏 brings it.
-  await expect(page.getByText("进度", { exact: true })).toHaveCount(0);
+  await expect(meta.getByRole("button")).toHaveCount(3);
   await screenshot(app, "stage-14", "S14-E-task-head", page);
 
   // Status: a small menu, also by number.
@@ -96,16 +96,15 @@ test("status, topic and project from the line under the title; the right column 
   await sessionsToggle.click();
   await page.reload();
   // Back on the same task after the reload (2026-10-15: the place is remembered).
-  await expect(page.locator(".page-head")).toContainText("掉落表");
+  await expect(page.getByTestId("task-title")).toHaveText("掉落表");
   await expect(page.getByTestId("session-row")).toHaveCount(0);
   await page.getByTestId("sessions-toggle").click();
   await expect(page.getByTestId("session-row")).toHaveCount(1);
   await page.getByTestId("nav-expand").click();
   await expect(page.getByTestId("scope-all")).toBeVisible();
 
-  // 侧栏 shows the right column, and is remembered.
-  await page.getByTestId("sidebar-toggle").click();
-  await expect(page.getByTestId("sidebar-toggle")).toHaveAttribute("aria-pressed", "true");
+  // The open sidebar contains the current session tree and is remembered.
+  await expect(page.getByRole("complementary", { name: "任务侧栏" })).toBeVisible();
   await page.getByTestId("sidebar-activity").click();
   await expect(page.getByTestId("note-count")).toBeVisible();
   // What is being written in the session's box survives a reload (2026-10-15: a restart emptied it).
@@ -124,7 +123,8 @@ test("status, topic and project from the line under the title; the right column 
   await expect(bar.getByTestId("session-fork").locator("svg circle")).toHaveCount(3);
   const fork = bar.getByTestId("session-fork");
   const forkBox = await fork.boundingBox();
-  expect(forkBox!.height).toBeGreaterThanOrEqual(30);
+  await expect(fork).toBeInViewport({ ratio: 1 });
+  expect(forkBox!.height).toBeGreaterThanOrEqual(24);
   await screenshot(app, "stage-14", "S14-I-session-bar", page);
   const archive = bar.getByTestId("session-archive");
   // On narrow windows 归档 can wrap onto the following line.

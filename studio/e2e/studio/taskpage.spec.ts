@@ -43,8 +43,7 @@ test("task page: column, fork, new session, terminal and archive", async () => {
   await expect(rows.nth(1)).toHaveAttribute("data-kind", "fork");
   await expect(rows.nth(1)).toHaveAttribute("data-depth", "1");
   await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
-  // One line per session (细线树); the selected one is described under the tree.
-  await expect(page.getByTestId("session-detail")).toContainText("分支 · Mock Model");
+  await expect(page.getByTestId("thread-model")).toHaveText("Mock 模型 · Mock Model");
 
   // A second independent session in the same task.
   await page.getByTestId("new-session-toggle").click();
@@ -60,7 +59,7 @@ test("task page: column, fork, new session, terminal and archive", async () => {
   await expect(page.getByTestId("toast").locator("code")).toHaveText(/^codex --remote ws:\/\/127\.0\.0\.1:\d+ --remote-auth-token-env AMO_STUDIO_CODEX_TOKEN resume \S+$/);
   await expect(page.getByTestId("writer")).toHaveText("终端已接入 · 共享");
   await expect(rows.first().getByLabel("终端已接入")).toBeVisible();
-  await expect(page.getByTestId("session-detail")).toContainText("终端已接入");
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
   await screenshot(studio.app, "stage-1", "S1-11a-task-page", page);
 
   // Archive the main session: its fork goes with it; restore brings both back.
@@ -95,9 +94,10 @@ test("细线树: a fork of a fork hangs one level deeper, each level on its own 
   await expect(rows.nth(2)).toHaveAttribute("data-depth", "2");
   await expect(rows.nth(2)).toHaveAttribute("aria-level", "3");
   await expect(page.getByRole("tree", { name: "会话树" }).getByRole("group")).toHaveCount(2);
-  // The root names what hangs under it.
+  // The embedded tree shows both nested branches, with the root now selected.
   await rows.first().click();
-  await expect(page.getByTestId("session-detail")).toContainText("2 个分支");
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  await expect(page.locator('[data-testid="session-row"][data-kind="fork"]')).toHaveCount(2);
   await screenshot(app, "stage-14", "S14-P-session-tree", page);
 });
 

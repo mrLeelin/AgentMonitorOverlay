@@ -1,11 +1,11 @@
-import { selectSettingsPage } from "../support/settings.js";
+import { applyDefaultSkin, selectSettingsPage } from "../support/settings.js";
 import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ClaudeAccountsState, Session, Task, Workspace, Topic, StateSnapshot, StudioSettings } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// 设置: the theme (dark, light, or following the system; remembered, shared with Focus), the common space, and how the
+// 设置: the skin (dark or light, remembered and shared with Focus), the common space, and how the
 // Claude subscription signs in (the person's own Claude Code login; the token mode is gone since 2026-10-27).
 
 let studio: Studio | undefined;
@@ -28,9 +28,9 @@ test("light theme from the settings dialog, remembered and shared with Focus", a
   // Explicit dark first (the test machine's own theme must not decide the result).
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await dialog.getByRole("radio", { name: "深色" }).click();
+  await applyDefaultSkin(dialog, "dark");
   expect(await bg(page)).toBe("rgb(4, 4, 5)"); // workbench.css 的 --bg（2026-12-07 起）
-  await dialog.getByRole("radio", { name: "浅色" }).click();
+  await applyDefaultSkin(dialog, "light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await bg(page)).toBe("rgb(248, 249, 251)");
   await screenshot(app, "settings", "settings-dialog-light", page);
@@ -42,6 +42,7 @@ test("light theme from the settings dialog, remembered and shared with Focus", a
   await page.getByTestId("task-card").filter({ hasText: "导入重试" }).click();
   await expect(page.getByTestId("msg-agent").last().locator("table")).toBeVisible({ timeout: 60_000 });
   await screenshot(app, "settings", "task-light", page);
+  await page.getByRole("button", { name: "返回看板" }).click();
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(1);
   await screenshot(app, "settings", "canvas-light", page);
@@ -52,17 +53,15 @@ test("light theme from the settings dialog, remembered and shared with Focus", a
   const focus = await app.waitForEvent("window");
   await expect(focus.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "设置" }).click();
-  await dialog.getByRole("radio", { name: "深色" }).click();
+  await applyDefaultSkin(dialog, "dark");
   await expect(focus.locator("html")).toHaveAttribute("data-theme", "dark");
 
   // Remembered across a reload.
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "设置" }).click();
-  await dialog.getByRole("radio", { name: "跟随系统" }).click();
-  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  // Workbench dark/light follows the selected skin, including after an OS preference change.
   await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(() => bg(page)).toBe("rgb(248, 249, 251)");
+  await expect.poll(() => bg(page)).toBe("rgb(4, 4, 5)");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect.poll(() => bg(page)).toBe("rgb(4, 4, 5)");
 });
@@ -77,20 +76,20 @@ test("界面大小 zooms every window, Focus too (its window grows with it), and
   const focusSize = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("#focus"))?.getSize());
   expect(await focusSize()).toEqual([380, 560]);
 
-  await page.getByRole("button", { name: "设置" }).click();
-  const dialog = page.getByRole("dialog", { name: "设置" });
-  await dialog.getByRole("radio", { name: "较大 125%" }).click();
+  // Exercise the same Electron scale service from an isolated, unfocused window.
+  const setScale = (scale: number) => page.evaluate(value => (window as unknown as { amo: { uiScale: { set(scale: number): Promise<void> } } }).amo.uiScale.set(value), scale);
+  await setScale(1.1);
+  await expect.poll(() => dpr(page)).toBeCloseTo(1.1);
+  await setScale(1.25);
   await expect.poll(() => dpr(page)).toBe(1.25);
   await expect.poll(() => dpr(focus)).toBe(1.25);
   expect(await focusSize()).toEqual([475, 700]);
-  await expect(dialog.getByRole("radio", { name: "较大 125%" })).toHaveAttribute("aria-checked", "true");
   await screenshot(app, "stage-14", "S14-R-ui-scale", page);
 
   // Remembered: a reloaded page comes back at the same size.
   await page.reload();
   await expect.poll(() => dpr(page)).toBe(1.25);
-  await page.getByRole("button", { name: "设置" }).click();
-  await dialog.getByRole("radio", { name: "标准 100%" }).click();
+  await setScale(1);
   await expect.poll(() => dpr(page)).toBe(1);
   expect(await focusSize()).toEqual([380, 560]);
 });

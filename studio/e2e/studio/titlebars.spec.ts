@@ -33,7 +33,9 @@ type AmoWindow = {
 function captionHeight(app: ElectronApplication, kind: Kind) {
   return app.evaluate(({ BrowserWindow }, part) => {
     const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`#${part}`))!;
-    return win.getBounds().height - win.getContentBounds().height;
+    // Windows can extend a frameless client area below the outer bounds. Check for an actual
+    // top caption rather than treating that negative bottom inset as a system title bar.
+    return Math.max(0, win.getContentBounds().y - win.getBounds().y);
   }, kind);
 }
 

@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 const ALIASES: Record<string, string> = { 界面: "对话与快捷键", 模型: "模型与渠道", 统计: "用量统计", 功能: "功能开关" };
 const GROUPS: Record<string, string> = {
@@ -29,6 +29,14 @@ export async function selectSettingsPage(dialog: Locator, name: string): Promise
   }
   await expect(tab).toBeVisible();
   await tab.click();
+}
+
+export async function useWorkbenchSkin(page: Page, mode: "light" | "dark"): Promise<void> {
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  await applyDefaultSkin(dialog, mode);
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
 export async function applyDefaultSkin(dialog: Locator, mode: "light" | "dark"): Promise<void> {
