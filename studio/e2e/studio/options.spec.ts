@@ -286,8 +286,10 @@ test("设置 → 模型: hide a model from pickers, keep existing sessions and r
   await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
   await page.getByTestId("all-models").click();
   await expect(page.getByTestId("preset-chip").filter({ hasText: "原型号预设" })).toHaveCount(0);
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Mock Claude", exact: true }).click();
   const account = page.getByTestId("model-drawer").getByRole("group", { name: "Mock Claude", exact: true });
-  await expect(account.getByRole("button")).toHaveText([replacement]);
+  await expect(account.getByRole("button")).toHaveCount(1);
+  await expect(account.getByRole("button")).toHaveAccessibleName(replacement);
   await account.getByRole("button", { name: replacement, exact: true }).click();
   await page.getByLabel("第一句话").fill("after hiding");
   await page.getByTestId("draft-start").click();

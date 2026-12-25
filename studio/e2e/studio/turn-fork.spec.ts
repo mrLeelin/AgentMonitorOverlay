@@ -108,7 +108,8 @@ test("历史回复分支接口从指定轮次在当前目录或新工作树继�
   await studio.api("POST", `/api/sessions/${fork.id}/messages`, { text: "继续查看 `marker.txt`" });
   await expect(page.getByTestId("msg-agent")).toContainText("继续查看");
   await expect(page.getByTestId("msg-agent").getByTestId("file-link")).toHaveAttribute("data-path", join(cwd, "marker.txt"));
-  const sent = studio.mock!.requests.findLast((r) => r.lastUserText === "继续查看 `marker.txt`");
+  const sent = studio.mock!.requests.findLast((r) => r.lastUserText.includes("继续查看 `marker.txt`"));
+  expect(sent).toBeDefined();
   expect(JSON.stringify(sent?.body.input)).toContain("分支起点");
   expect(JSON.stringify(sent?.body.input)).not.toContain("原会话中的后续内容");
   const original = await studio.api<SessionItem[]>("GET", `/api/sessions/${source.id}/items`);

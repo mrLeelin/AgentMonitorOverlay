@@ -1,5 +1,7 @@
 .draft-worktree-btn { anchor-name: --draft-worktree; }
-.modal-backdrop.worktree-backdrop { display: block; padding: 0; }
+/* A backdrop filter on the parent confines fixed children to it, hiding the external button from anchor(). */
+.modal-backdrop.worktree-backdrop { display: block; padding: 0; backdrop-filter: none; }
+.worktree-backdrop::before { content: ""; position: absolute; inset: 0; pointer-events: none; backdrop-filter: blur(2px); }
 .modal.worktree-dialog {
   --worktree-width: min(394px, calc(100vw - 16px));
   /* The dialog is portaled into the backdrop, so use the viewport to reach the anchor in the scrollable draft. */

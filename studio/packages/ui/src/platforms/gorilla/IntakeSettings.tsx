@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { isCommon, manualAssignment, type BotAutoIntake, type GorillaRobotStatus, type IntakeAssignment, type IntakeCenter, type IntakeCenterView, type IntakeScope, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, type BoardReplySettings } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
+import { onHostEvent, onHostReconnect } from "../../host/events.js";
 import { BotAvatar } from "../../bots/BotAvatar.js";
 import { IconPlus } from "../../chat/icons.js";
 import { SettingSwitch } from "../../settings/SettingField.js";
@@ -233,6 +234,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   const revisionRef = useRef("");
   const savingRef = useRef(false);
   const queuedRef = useRef<IntakeCenter | null>(null);
+  const unsaved = useRef(false);
   const debounceRef = useRef<number | undefined>(undefined);
   const fadeRef = useRef<number | undefined>(undefined);
   const workspacesRef = useRef(workspaces);
@@ -240,31 +242,51 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; queuedRef.current = null; };
+    return () => {
+      mounted.current = false;
+      queuedRef.current = null;
+      window.clearTimeout(debounceRef.current);
+      window.clearTimeout(fadeRef.current);
+    };
   }, []);
 
   useEffect(() => {
     if (!active) return;
-    let live = true;
+    let live = true, reading = false, refreshAgain = false;
     async function refresh() {
+      if (!live) return;
+      if (reading) { refreshAgain = true; return; }
       if (savingRef.current || queuedRef.current || debounceRef.current !== undefined) return;
+      reading = true;
       try {
         const revision = revisionRef.current;
         const next = await call(link, "GET /api/team-board/intake-center");
-        if (!live || revision !== revisionRef.current || savingRef.current || debounceRef.current !== undefined) return;
+        if (!live || refreshAgain || revision !== revisionRef.current || savingRef.current || debounceRef.current !== undefined) return;
+        // An arriving ticket must not replace a rule the person is still correcting.
+        if (unsaved.current) {
+          if (revision === next.revision) setView(next);
+          return;
+        }
         revisionRef.current = next.revision;
         setView(next);
         setDraft(next.settings);
-      } catch (cause) { if (live) setError(teamBoardMessage(cause)); }
+      } catch (cause) { if (live && !refreshAgain) setError(teamBoardMessage(cause)); }
+      finally {
+        reading = false;
+        if (refreshAgain) { refreshAgain = false; void refresh(); }
+      }
     }
+    const offEvent = onHostEvent(event => { if (event.type === "gorilla.intake.changed") void refresh(); });
+    const offReconnect = onHostReconnect(() => void refresh());
     void refresh();
     void call(link, "GET /api/bots").then((list) => { if (live) setStudioBots(list); }, () => undefined);
-    const timer = window.setInterval(refresh, 5000);
+    // Poll as a fallback only. A slow response should not be discarded on every timer tick.
+    const timer = window.setInterval(() => { if (!reading) void refresh(); }, 5000);
     return () => {
       live = false;
+      offEvent();
+      offReconnect();
       window.clearInterval(timer);
-      window.clearTimeout(debounceRef.current);
-      window.clearTimeout(fadeRef.current);
     };
   }, [link, active]);
 
@@ -308,6 +330,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
       }
       // A newer keyword edit can still be waiting for its debounce when an earlier save returns.
       if (debounceRef.current !== undefined) return;
+      unsaved.current = false;
       setDraft(next.settings);
       setSaveState({ kind: "saved" });
       window.clearTimeout(fadeRef.current);
@@ -326,6 +349,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     setDraft((prev) => {
       const base = prev ?? view?.settings;
       if (!base) return prev;
+      unsaved.current = true;
       const next = updater(base);
       window.clearTimeout(debounceRef.current);
       if (immediate) {
@@ -352,7 +376,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
       const next = await call(link, "POST /api/team-board/intake-center/assign", {}, { id, revision: revisionRef.current, botId });
       revisionRef.current = next.revision;
       setView(next);
-      setDraft(next.settings);
+      if (!unsaved.current) setDraft(next.settings);
     } catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   }

@@ -197,6 +197,9 @@ test("the caller shows a live child above the composer while it is idle", async 
   await expect(composer).toHaveText("动画再快一点");
   await expect(row).toContainText("已回传", { timeout: 25_000 });
   await expect(progress).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId("delegation-summary-list")).toHaveCount(0);
+  await expect(composer).toHaveText("动画再快一点");
+  await expect(page.getByTestId("msg-agent").last()).toContainText("接入代码已完成", { timeout: 20_000 });
   await row.locator(".delegation-chevron").click();
   await expect(row.locator(".delegation-details")).toBeVisible();
   await expect(row.locator(".delegation-report")).toContainText("接入代码已完成");

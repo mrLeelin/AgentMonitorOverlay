@@ -1140,7 +1140,8 @@ ${d}` : restored));
       </div>
       {session && goal && (
         <div className="composer-dock" {...dropTarget}>
-          {delegations.summary && <DelegationDock key={session.id} summary={delegations.summary} profiles={profiles} onOpen={openFromTranscript} />}
+          {/* Different panels can be present at once. Reusing a key can leave a stale report after delivery. */}
+          {delegations.summary && <DelegationDock key={"delegation:" + session.id} summary={delegations.summary} profiles={profiles} onOpen={openFromTranscript} />}
           {planReview && !readOnly && (
             <PlanReviewBar
               link={link}
@@ -1162,9 +1163,9 @@ ${d}` : restored));
           <BackgroundTasks link={link} sessionId={session.id} items={items} readOnly={readOnly || isRemote} onError={(text) => onError?.(text)} />
           {!readOnly && !isRemote && <WakeBar link={link} session={session} />}
           {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}
-          {!archived && onDelivery && !readOnly && !blocked && <MessageQueue key={session.id} items={items} sessionId={session.id} link={link} remote={isRemote} onSend={id => deliver(id, "now")} onError={onError} />}
+          {!archived && onDelivery && !readOnly && !blocked && <MessageQueue key={"queue:" + session.id} items={items} sessionId={session.id} link={link} remote={isRemote} onSend={id => deliver(id, "now")} onError={onError} />}
           {composerNotice}
-          {!archived && !botChat && goal.goal && <SessionGoalBar key={session.id} control={goal} disabled={readOnly || !!blocked} />}
+          {!archived && !botChat && goal.goal && <SessionGoalBar key={"goal:" + session.id} control={goal} disabled={readOnly || !!blocked} />}
           {!archived && !botChat && generating && session.runtime === "codex" && <PersistentTimer items={items} effort={session.options.effort} />}
           {collaboration.card}
           {!archived && (

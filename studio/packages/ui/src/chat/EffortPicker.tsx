@@ -163,8 +163,10 @@ export function EffortPicker({ efforts: available, value, fallback, modelLabel, 
         </div><div className="effort-ticks">
           {Array.from({ length: max - min + 1 }, (_, i) => <i key={i} />)}
         </div></div>
-        <input ref={slider} type="range" min={min} max={max} step={1} value={index} disabled={disabled || saving}
+        {/* A native disabled toggle on every save drops keyboard focus. Keep the slider focused while the write settles. */}
+        <input ref={slider} type="range" min={min} max={max} step={1} value={index} disabled={disabled} aria-disabled={disabled || saving}
           aria-label="推理强度" aria-valuetext={labelOf(efforts[index] ?? null)} aria-busy={saving} title={ultraHint}
+          onKeyDown={e => { if (saving && /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) e.preventDefault(); }}
           onPointerDown={e => { if (saving) e.preventDefault(); else if (e.button === 0) { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); } }}
           onChange={e => { if (saving) return; const next = e.currentTarget.valueAsNumber; if (dragging.current) setPreview(next); else void commit(next); }}
           onPointerMove={e => {

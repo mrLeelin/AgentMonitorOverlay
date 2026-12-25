@@ -230,6 +230,7 @@
         { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
         { "label": "执行过程区分无匹配、查询退出码和失败", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
         { "label": "子会话进度汇总", "path": "studio/packages/ui/src/chat/DelegatedSessions.tsx", "anchor": "export function DelegationDock" },
+        { "label": "子会话回传、排队和目标的独立显示", "path": "studio/packages/ui/src/task/Thread.tsx", "anchor": "<DelegationDock key=" },
         { "label": "消息的派工组引用", "path": "studio/packages/protocol/src/routing.ts", "anchor": "export function sessionRoutingRef" }
       ],
       "related": ["runtime.common", "ui.chat", "studio.relays"],
@@ -932,6 +933,7 @@
         { "label": "待办首条消息的预览和发送", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "const startFromTask =" },
         { "label": "新建任务与对话共用的发送和换行按键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export function useTaskEnter" },
         { "label": "分支和工作树设置", "path": "studio/packages/ui/src/newtask/WorktreeDialog.tsx", "anchor": "export function WorktreeDialog" },
+        { "label": "工作树弹窗跟随分支入口", "path": "studio/packages/ui/src/newtask/worktree.css", "anchor": "position-anchor: --draft-worktree" },
         { "label": "Git 工作树创建", "path": "studio/packages/host/src/features/checkout/fork-worktree.ts", "anchor": "export async function createForkWorktree" },
         { "label": "普通任务启动前创建独立工作树，默认稀疏检出", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "worktree = await createForkWorktree" },
         { "label": "新建 Goal 校验与恢复", "path": "studio/packages/ui/src/newtask/goalStart.ts", "anchor": "export function draftGoalInput" },
