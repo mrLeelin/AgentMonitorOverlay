@@ -622,11 +622,9 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       ? suggestionItem
       : null;
   function acceptSuggestion(text: string) {
-    setDraft(text);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(text.length, text.length);
-    });
+    // The suggestion is offered only in an empty composer. Insert and move the caret together so a
+    // subsequent selection, command or session switch cannot be overwritten by a late focus callback.
+    input.current?.insert(text);
   }
 
   /** "要修改": text already typed goes at once; otherwise the composer collects it. */

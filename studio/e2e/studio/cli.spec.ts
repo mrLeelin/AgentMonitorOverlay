@@ -120,13 +120,35 @@ test("Claude: commands, a background command, retries, notices, images and sugge
   const suggestion = page.getByTestId("prompt-suggestion-ghost");
   await expect(suggestion).toContainText(MOCK_SUGGESTION, { timeout: 30_000 });
   await screenshot(app, "stage-12", "S12-E-suggestion", page);
-  await suggestion.getByTestId("prompt-suggestion-accept").click();
   const composer = page.getByLabel("输入消息");
+  for (const key of ["Tab", "ArrowRight"]) {
+    await composer.press(key);
+    await expect(composer).toHaveText(MOCK_SUGGESTION);
+    await expect(suggestion).toHaveCount(0);
+    await composer.press("Control+z");
+    await expect(composer).toHaveText("");
+    await expect(suggestion).toContainText(MOCK_SUGGESTION);
+  }
+  // Select the inserted text in the same frame. A delayed focus or caret change must not undo this edit.
+  await composer.evaluate((el, expected) => {
+    const observer = new MutationObserver(() => {
+      if (el.textContent !== expected) return;
+      observer.disconnect();
+      el.focus();
+      window.getSelection()!.selectAllChildren(el);
+    });
+    observer.observe(el, { childList: true, subtree: true, characterData: true });
+  }, MOCK_SUGGESTION);
+  await suggestion.getByTestId("prompt-suggestion-accept").click();
   await expect(composer).toHaveText(MOCK_SUGGESTION);
   await expect(suggestion).toHaveCount(0);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe(MOCK_SUGGESTION);
 
   // The / menu lists Claude Code's commands and skills (no /clear or /model: Studio keeps those).
-  await composer.fill("/");
+  await page.keyboard.press("/");
+  await expect(composer).toHaveText("/");
+  await expect(page.getByTestId("msg-user")).toHaveCount(2);
   const menu = page.getByTestId("slash-menu");
   await expect(menu.getByRole("option", { name: /^\/context/ })).toBeVisible({ timeout: 30_000 });
   await expect(menu.getByRole("option", { name: /^\/clear/ })).toHaveCount(0);

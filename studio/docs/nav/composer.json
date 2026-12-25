@@ -9,6 +9,7 @@
       "purpose": "新建任务、快速启动和普通任务会话可用 @派工组 为本条消息指定一个子会话派工组。新建任务和会话共用的行内资源编辑器：图片、文件、网址在光标处插入，支持整块删除、撤销和预览。「+」打开文件和文件夹、绘图、目标模式；确认绘图后将 PNG 走现有图片上传和插入流程。草稿存文本与资源标记；发送前转换为编号图片、文件引用与真实图片 id，消息气泡按编号原位显示。不要把仅用于编辑的资源标记传给模型。",
       "anchors": [
         { "label": "编辑器和选择区", "path": "studio/packages/ui/src/attach/ResourceInput.tsx", "anchor": "export function ResourceInput" },
+        { "label": "点击、Tab 或方向键填入下一句建议，支持立即替换和撤销", "path": "studio/packages/ui/src/task/Thread.tsx", "anchor": "function acceptSuggestion(text: string)" },
         { "label": "上传和粘贴接入", "path": "studio/packages/ui/src/attach/AttachmentInput.tsx", "anchor": "export function AttachmentInput" },
         { "label": "待办首次开启新会话、补充指令和首条消息", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function useTodoComposer" },
         { "label": "输入框添加菜单", "path": "studio/packages/ui/src/attach/ComposerAddMenu.tsx", "anchor": "export function ComposerAddMenu" },
