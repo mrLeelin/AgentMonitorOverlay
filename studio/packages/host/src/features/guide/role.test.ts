@@ -129,6 +129,7 @@ describe("role card (2026-10-17)", () => {
     for (const term of ["Figma", "隔离预览", "禁止在正式代码", "真实存档", "中断", "新增文件和差异", "测试资源引用", "强制覆盖", "固定值", "动态 UI", "两组不同输入", "正式绑定入口", "关闭重开", "列表复用", "独立子控件"]) expect(TEST_DATA_GUIDANCE).toContain(term);
     expect(guideText("collab")).toContain(TEST_DATA_GUIDANCE);
     expect(guideText("lead")).toContain(TEST_REVIEW_GUIDANCE);
+    for (const term of ["实际渲染截图", "GIF 或视频", "操作录屏", "修改前后对比", "先自己查看效果", "未验证项"]) expect(TEST_DATA_GUIDANCE).toContain(term);
     expect(botUnityInstruction(false)).toContain("第一次派执行卡");
     expect(botUnityInstruction(true)).toContain("开工时已建好");
     for (const leadTree of [true, false]) expect(botUnityInstruction(leadTree)).toContain(BOT_UNITY_SUBMISSION);
@@ -155,7 +156,7 @@ describe("role card (2026-10-17)", () => {
     const session = await start(task.id);
     const key = "role-stamp:" + session.id;
     const old = JSON.parse(store.getKv(key)!.value);
-    delete old.testIsolation;
+    old.testIsolation = 3;
     store.setKv(key, JSON.stringify(old));
     expect(roleUpdate(service, session.id).lines).toEqual([TEST_DATA_GUIDANCE]);
     expect(splitRoleUpdate(await send(session, "继续")).update).toContain(TEST_DATA_GUIDANCE);

@@ -154,7 +154,7 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
-    testIsolation: 3,
+    testIsolation: 4,
     editorWorkflow: guideStamp(host.store, f.sessionId),
     amoDelegation: true,
     leadRequest: 2,
