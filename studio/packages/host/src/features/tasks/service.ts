@@ -1251,7 +1251,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
     // attests that the first message came from the person, never a field on the request body.
     const personalFirst = fromPerson && original && !plane && (original.leadMode === "local" ? !original.managerTaskId : !original.lead && !executor && !original.botId);
     if (todoMention && (!personalFirst || (purpose && purpose !== "work"))) throw new HostError("bad_request", "当前会话不能代为派发机器人请求。");
-    const deferredFirst = !!owner.delegatedBy || personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
+    // A system-created lead can outlive its temporary start reservation before the provider is ready.
+    // Send via the registered read-only session so late delivery checks its current role, not the expired reservation.
+    const deferredFirst = original?.leadMode === "local" || !!owner.delegatedBy || personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
     const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {

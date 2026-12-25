@@ -37,7 +37,7 @@ describe("Claude leads with local files read-only", () => {
     const options = { signal: new AbortController().signal };
     expect(await hook(input, "tool-1", options)).toEqual({});
     lead = true;
-    expect(await hook(input, "tool-1", options)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(await hook(input, "tool-1", options)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: LEAD_READ_ONLY_REASON } });
     const review = leadReadOnlyHooks(() => lead, async () => "上级已通过计划").PreToolUse![0]!.hooks[0]!;
     expect(await review({ ...input, tool_name: "ExitPlanMode" }, "tool-1", options))
       .toMatchObject({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "上级已通过计划" } });
@@ -70,7 +70,10 @@ describe("Claude leads with local files read-only", () => {
       await untilIdle();
       expect(existsSync(forbidden)).toBe(false);
       expect(store.listItems(session.id).some((item) => item.type === "approval")).toBe(false);
-      expect(JSON.stringify(store.listItems(session.id))).toContain(LEAD_READ_ONLY_REASON);
+      const offered = mock.requests.find(req => req.tools.length && req.lastUserText.includes("forbidden.txt"))!.tools;
+      expect(offered).toContain("Read");
+      for (const name of ["Bash", "PowerShell", "Write", "Edit", "Agent", "ExitPlanMode"]) expect(offered).not.toContain(name);
+      expect(store.listItems(session.id).some(item => item.type === "tool" && item.name === "shell")).toBe(false);
       const readable = join(root, "readable.txt");
       writeFileSync(readable, "lead-read-proof", "utf8");
       await runtime.sendMessage(session.id, `[[read-image: ${readable}]]`);

@@ -570,7 +570,9 @@ export class ReleasePlans {
           dependsOn:i?[jobs[i-1]!]:[], completionCriteria:job?"按分工交付成果和验证证据。":role==="fix"?"逐项归因、验证、列出变更和未复现项。":"提供 Host 操作回执和实际核验结果。",
           description:"原任务 "+original.id+" · "+request.request.slice(0,1200),
           firstMessage:[request.request,"原任务 "+original.id+"。以 Host 记录的授权为准。禁止自行提交代码、推送、发布、改标签或另派任务。",
-            job?"只执行本步，交付后等待主控验收。"+job.instruction+handoff:role==="fix"?"仅修复下列文件，禁止提交。验证后提交交付。\n"+request.paths.join("\n"):this.instruction(run,role)].join("\n")
+            job?"只执行本步，交付后等待主控验收。"+job.instruction+handoff+
+              "\n完成本步后调用 AMO 的 task_submit_result，填 summary、verification 和 acceptanceChecks，核对回执中的 id。此工具把证据交给直属主控，项目文件只读时也可使用，不需要退出计划模式。确有阻塞请报告工具返回的具体原因。"
+              :role==="fix"?"仅修复下列文件，禁止提交。验证后提交交付。\n"+request.paths.join("\n"):this.instruction(run,role)].join("\n")
         };
       });
       await this.host.taskPlans.propose(run.managerSession,{summary:"协作 · "+original.title.slice(0,48),operationKey:"release-"+request.operation,tasks},{

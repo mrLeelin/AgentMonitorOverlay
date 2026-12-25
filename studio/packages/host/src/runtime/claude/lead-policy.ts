@@ -7,6 +7,8 @@ export const LEAD_READ_ONLY_REASON = "主控可以管理任务和画布；本地
 // before the CLI's approval rules, including already-approved shell commands and third-party MCP tools.
 const LEAD_READ_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUserQuestion", "ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool"]);
 
+export function leadReadTools(): string[] { return [...LEAD_READ_TOOLS]; }
+
 export function leadToolAllowed(toolName: string): boolean {
   // The AMO server checks a separate task/canvas management allowlist on every call, including cached tool handles.
   return LEAD_READ_TOOLS.has(toolName) || toolName.startsWith("mcp__amo__");

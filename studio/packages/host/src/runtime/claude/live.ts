@@ -38,6 +38,8 @@ export interface LiveInput {
 /** One running Claude Code process for a session, fed through a streaming input. */
 export interface Live {
   q: Query;
+  /** Built with a fixed native read-tool catalog for AMO management and review. */
+  readOnlyWorkflow?: boolean;
   /** Settles when the query has ended and its process is gone. */
   done: Promise<void>;
   push(input: LiveInput): void;

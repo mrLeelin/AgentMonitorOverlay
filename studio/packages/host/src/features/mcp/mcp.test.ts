@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,6 +75,42 @@ describe("the person's Claude Code config", () => {
 });
 
 describe("MCP 设置", () => {
+  it("keeps a retired local relay off without changing overrides, other endpoints, or local files", () => {
+    const set = (url: string) => {
+      const content = JSON.stringify({ mcpServers: { figmaMcpRelay: { type: "http", url }, other: { type: "http", url } } });
+      writeFileSync(configFile, content);
+      return content;
+    };
+    set("http://localhost:32131/mcp");
+    expect(names(service.mcp.state().entries).figmaMcpRelay).toBe(true);
+    const saved = set("http://127.0.0.1:32130/mcp");
+    const workspaceId = store.addWorkspace({ name: "Alpha", path: project }).id;
+    const state = service.mcp.state();
+    expect(names(state.entries)).toMatchObject({ figmaMcpRelay: false, other: true });
+    expect(state.entries.find(e => e.name === "figmaMcpRelay")?.note).toContain("figma-relay");
+    expect(service.mcp.launch({ workspaceId }, true).deny).toContain("figmaMcpRelay");
+    service.mcp.setProject(workspaceId, { choices: { figmaMcpRelay: true } });
+    expect(service.mcp.launch({ workspaceId }, true).deny).not.toContain("figmaMcpRelay");
+    expect(readFileSync(configFile, "utf8")).toBe(saved);
+  });
+
+  it("keeps the SDK connection distinct from third-party failures for a Claude lead", async () => {
+    const workspaceId = store.addWorkspace({ name: "Alpha", path: project }).id;
+    const lead = store.createTask({ title: "新主控", workspaceId, lead: true });
+    const session = store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "claude",
+      workspaceId, profileId: "p-claude", title: "主控", runtimeRef: "current", status: "idle", writer: "workbench", options: { permission: "plan" } });
+    service.mcp.noteStatus(session.id, [{ name: "figma", status: "failed", error: "old external failure" }]);
+    service.runtime.mcpStatus = async () => [{ name: "amo", status: "connected", source: "sdk" }];
+    expect(service.mcp.launch(session.id, true)).toEqual({ strict: true, explicit: {}, deny: [], enableJson: [] });
+    expect(await service.mcp.session(session.id)).toMatchObject({ amoOnly: true, amoStatus: { status: "connected" }, perSession: false, entries: [], live: true });
+    await expect(service.mcp.setSession(session.id, { choices: { figma: true } })).rejects.toThrow("只使用内置");
+    await expect(service.mcp.enableFor(session.id, "figma")).rejects.toThrow("只使用内置");
+    await expect(service.mcp.reconnect(session.id, "figma")).rejects.toThrow("只使用内置");
+    expect(service.mcp.state().entries.find(e => e.name === "figma")).toMatchObject({ on: true, status: { status: "failed" } });
+    service.runtime.mcpStatus = async () => { store.updateSession(session.id, { runtimeRef: "replacement" }); return [{ name: "amo", status: "connected", source: "sdk" }]; };
+    expect(await service.mcp.session(session.id)).not.toHaveProperty("amoStatus");
+  });
+
   it("lists the global level: Studio's, the person's user servers; amo-relay off by default, amo never", () => {
     const state = service.mcp.state();
     expect(state.loadLocal).toBe(true);

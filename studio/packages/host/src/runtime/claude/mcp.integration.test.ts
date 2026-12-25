@@ -178,6 +178,31 @@ describe("Claude sessions and MCP 设置", () => {
     }
   }, 60_000);
 
+  it("delivers a system-created local lead's first instruction once after Claude becomes ready", async () => {
+    service ??= new HostService(store, runtime, PROFILES);
+    plan = { explicit: { unrelated: stdio("unrelated") }, deny: [], enableJson: [], strict: false };
+    const topic = service.topics.createTopic({ title: "机器人接力协作" });
+    const text = "系统按要求建卡，等待下级交付，不重复派工。";
+    const lead = await service.tasks.createTask({ title: "只读协作主控", lead: true, leadMode: "local", leadWorktree: false,
+      topicId: topic.id, workspaceId: workspace.id, firstSession: { profileId: "claude-mock", text } });
+    const id = lead.session!.id;
+    await until(() => status(id) === "idle", "cold lead first reply", 20_000);
+    const items = store.listItems(id);
+    expect(items.filter(i => i.type === "user" && i.delivery === "unsent")).toEqual([]);
+    const messages = items.filter(i => i.type === "user");
+    expect(messages).toMatchObject([{ text: expect.stringContaining(text) }]);
+    expect(messages[0]).not.toMatchObject({ fromPerson: true });
+    expect(items.filter(i => i.type === "turn")).toMatchObject([{ state: "completed" }]);
+    expect(agentTexts(id)).toHaveLength(1);
+    expect(store.getSession(id)?.options.permission).toBe("plan");
+    expect(await names(id)).toEqual({ amo: "connected" });
+    expect(await service.mcp.session(id)).toMatchObject({ amoOnly: true, amoStatus: { status: "connected" }, entries: [] });
+    const request = mock.requests.find(r => r.tools.length && r.lastUserText.includes(text));
+    expect(request?.tools).toContain("Read");
+    for (const name of ["Write", "Edit", "Bash", "PowerShell", "Agent", "EnterPlanMode", "ExitPlanMode"]) expect(request!.tools).not.toContain(name);
+    expect(store.listSessions({ taskId: lead.task.id })).toHaveLength(1);
+  }, 45_000);
+
   it("lets a local Claude lead review an actual managed delivery without a duplicate SDK approval", async () => {
     service ??= new HostService(store, runtime, PROFILES);
     plan = { explicit: {}, deny: [], enableJson: [], strict: true };

@@ -43,8 +43,8 @@ import { ClaudeUsageTracker } from "./usage-tracker.js";
 import { ClaudeAccounts } from "./accounts.js";
 import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
-import { leadReadOnlyHooks, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
-import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { leadReadOnlyHooks, leadReadTools, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { claudeAmoOnly, isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
 import { ClaudeGoals } from "./goals.js";
@@ -694,7 +694,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (live) {
       try {
         await live.q.setModel(options.model ?? this.profile(session.profileId).model ?? undefined);
-        await live.q.setPermissionMode(claudePermissionMode(options.permission));
+        await live.q.setPermissionMode(live.readOnlyWorkflow ? "default" : claudePermissionMode(options.permission));
         await live.q.applyFlagSettings({ effortLevel: (options.effort as never) ?? null, fastMode: (options.fast as never) ?? null });
       } catch (err) {
         this.emit("log", `could not switch options of ${sessionId}: ${String(err)}`);
@@ -1000,11 +1000,19 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
     const executor = !session.botLeadTerm && this.sessionPolicy.taskExecutor(this.store, session.taskId);
     const isolated = bot || !!executor || !!taskExecutionPermission(this.store, session.taskId) || isManagedPeer(this.store, session);
+    const role = session.taskId ? this.store.getTask(session.taskId) : undefined;
+    const readOnly = this.readOnlyTask(session.id);
+    // SDK plan mode instructs Claude to write a plan and call ExitPlanMode. Both are forbidden
+    // for a lead. Give AMO-managed work only the native read tools and the existing role-scoped
+    // MCP catalog, retaining live checks on every call. A person's ordinary plan remains a plan.
+    const workflow = readOnly && !!(role?.lead || role?.managerTaskId && taskExecutionPermission(this.store, role.id) === "read-only");
+    const mode = workflow ? "default" : readOnly ? "plan" : claudePermissionMode(session.options.permission);
     const project = bot ? null : executor ? botProjectInstructions(cwd) : agentsMdInstructions(cwd);
     const withRole = !bot && !!this.options.roleInstructions;
     // Some CLIs resume with the transcript's original system append, so only stable guidance belongs here.
     const savedPrompt = this.sessionPolicy.botSessionPrompt(this.store, session.id);
     const systemAppend = [project, this.sessionPolicy.botTaskInstructions(this.store, session.taskId),
+      workflow ? "当前是 AMO 只读工作回合。只能使用已提供的读取工具和本角色允许的 AMO 工具。直接办理派工、核对或交付，不写计划文件，不切换权限，不调用终端。资料不足时通过 decision_request 提出具体问题。" : undefined,
       bot || executor || session.botLeadTerm ? this.sessionPolicy.withBotContextGuidance(savedPrompt) : savedPrompt,
       withRole ? this.options.amoInstructions?.() : undefined, withRole ? ROLE_CARD_GUIDANCE : undefined,
       bot ? missingWorkGuidance("claude", readExecutionPlanMode(this.store), savedPrompt) : undefined].filter(Boolean).join("\n\n");
@@ -1045,6 +1053,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
         wake?.();
       },
     );
+    live.readOnlyWorkflow = workflow;
     if (withRole) live.roleInput = new ClaudeRoleInput();
     live.q = query({
       prompt: input(),
@@ -1060,9 +1069,9 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
         // AGENTS.md when it has no CLAUDE.md.
         systemPrompt: { type: "preset", preset: "claude_code", ...(systemAppend ? { append: systemAppend } : {}), ...(withRole ? { snapshot: false } : {}) },
         ...(noChecklist ? { disallowedTools: ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"] } : {}),
-        permissionMode: this.readOnlyTask(session.id) ? "plan" : claudePermissionMode(session.options.permission),
+        permissionMode: mode,
         // Lets the person switch to 全部允许 mid-session; the mode itself stays what the session chose.
-        allowDangerouslySkipPermissions: !this.readOnlyTask(session.id),
+        allowDangerouslySkipPermissions: !readOnly,
         ...(session.options.model ? { model: session.options.model } : {}),
         ...(session.options.effort ? { effort: session.options.effort as never } : {}),
         includePartialMessages: true,
@@ -1104,7 +1113,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
             return reason ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } } : {};
           }] }] },
         ...this.mcpOptions(session.id, plan, live),
-        ...(isolated ? { ...(this.readOnlyTask(session.id) ? { tools: ["Read", "Glob", "Grep"] } : {}), plugins: [] } : {}),
+        ...(isolated ? { ...(readOnly ? { tools: ["Read", "Glob", "Grep"] } : {}), plugins: [] } : workflow ? { tools: leadReadTools() } : {}),
         // MCP 设置 (2026-11-04): in the person's own config dir the CLI loads their servers itself (OAuth, plugins and
         // its approvals as in a terminal); those turned off are denied to this process only (managedSettings is the
         // SDK's policy tier: nothing is written, unlike toggleMcpServer, which writes ~/.claude.json), .mcp.json ones
@@ -1128,7 +1137,6 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     }
     // With CLAUDE_CODE_SUBPROCESS_ENV_SCRUB the CLI starts in "default" whatever --permission-mode says (CLI 2.1.296,
     // checked in S12-B); switching once it runs works, so a session in another mode switches before its first message.
-    const mode = this.readOnlyTask(session.id) ? "plan" : claudePermissionMode(session.options.permission);
     if (mode !== "default") {
       live.ready = live.q.setPermissionMode(mode).catch((err: unknown) => {
         this.emit("log", `could not set the permission mode of ${session.id}: ${String(err)}`);
@@ -1338,8 +1346,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */
   private mcpPlan(sessionId: Id, home: ClaudeHome): McpLaunch {
     const session = this.requireSession(sessionId);
-    const taskId = session.taskId;
-    if (this.sessionPolicy.isBotTask(this.store, taskId) || this.sessionPolicy.taskExecutor(this.store, taskId) || taskExecutionPermission(this.store, taskId) || isManagedPeer(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
+    if (claudeAmoOnly(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
     const native = home.login === "local" && sameDir(home.dir, this.local.dir);
     return this.options.mcp?.launch(sessionId, native) ?? { explicit: {}, deny: [], enableJson: [], strict: home.login === "local" };
   }
@@ -1380,7 +1387,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (!live || live.finished) return null;
     const list = await withTimeout(live.q.mcpServerStatus(), 5_000);
     return list
-      .filter((x) => x.name !== AMO_MCP_NAME)
+      .filter((x) => x.name !== AMO_MCP_NAME || live.mcp?.amo && (!x.source || x.source === "sdk"))
       .map((x) => {
         const source = x.source ?? x.scope;
         return { name: x.name, status: x.status, ...(x.error ? { error: x.error } : {}), ...(source ? { source } : {}) };

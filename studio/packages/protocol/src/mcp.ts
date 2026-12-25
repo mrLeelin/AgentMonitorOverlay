@@ -113,6 +113,10 @@ export type McpApply = "now" | "next-message" | "after-turn" | "codex-restart" |
 export interface McpSessionState {
   sessionId: Id;
   runtime: string;
+  /** Managed Claude workflows have a fixed catalog. Never report another session's external status here. */
+  amoOnly?: boolean;
+  /** A live status reported for the SDK server, independent of optional third-party servers. */
+  amoStatus?: McpServerStatusSeen;
   loadLocal: boolean;
   entries: McpEntry[];
   /** Codex: per-session choices do not apply (its servers are fixed when its app-server starts). */

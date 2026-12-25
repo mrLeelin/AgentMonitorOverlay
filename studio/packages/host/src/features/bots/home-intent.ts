@@ -15,6 +15,8 @@ const taskId = /\btask-[\w-]+/iu;
 const existingCard = /(?:原|现有|已有)(?:任务|卡片|卡|工单)|(?:昨天|上次|之前|此前|刚才|那张|这张|上一张).{0,12}(?:任务|卡片|卡|工单)|\bexisting (?:task|card)\b/iu;
 const quotedText = /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'|`[^`]*`/gu;
 const leadVerb = /^(?:开(?:启|个)?主控(?:任务)?(?:来|完成)?|带队(?:来|完成)?|牵头(?:完成)?|统筹|拆分(?:任务|工作)|安排(?:分工|团队)|让[^，。；!?！？\n]{1,14}带队|lead\b|coordinate\b)/iu;
+const reviewSubject = /^\s*(?:只读)?(?:核对|检查|复核|审核|评审|验收|审查|排查|调查|审阅)/u;
+const noFileEdits = /(?:不要|禁止|不用|无需|不必)(?:改动|修改|改)(?:任何|项目|本地)?(?:文件|代码|源码)(?=$|[\s，,。！？!；;、])/gu;
 const requestedDeliverable = /^(?:请\s*)?(?:给我|帮我)\s*(?:一|两|三|几|[1-9]\d*)(?:个|套|份|版|张|篇)(?!\s*(?:建议|思路|想法|解释|意见))[^\s，。！？；;：:]+/u;
 const adviceOnly = /^[^，,。！？!；;\n]*(?:建议|思路|想法|意见)(?:吧|就好|即可)?[\s。.!！…]*$/u;
 const fullSystem = /^(?:(?:开发|实现|搭建|制作|设计|做)\s*(?:一套|一个)?\s*(?:完整的?|整套|一整套|从零)|从零(?:开始)?(?:开发|实现|搭建|制作|做)|(?:build|implement|create)\s+(?:(?:a|an|the)\s+)?(?:complete|full|end-to-end)\b)[^，,。；;\n]{0,38}(?:系统|平台|应用|\b(?:system|platform|app|application)\b)(?=$|[\s，,。；;！!、：:（(]|并(?:部署|上线|交付|验收))/iu;
@@ -44,7 +46,7 @@ export function targetHomeProject(projects: readonly Workspace[], text: string, 
 
 export function homeIntent(text: string, project?: Workspace): { kind: "chat" | "existing" | "execute" | "lead"; title?: string } {
   text = text.trim();
-  if (quotedStart.test(text) || question.test(text) || chatOnly.test(text) ||
+  if (quotedStart.test(text) || question.test(text) ||
       coordinatedMessage(text) || sessionRoutingMention(text) || splitFileRefItems(text).refs.length || splitAnnotationRefs(text).refs.length) return { kind: "chat" };
   let request = text.replace(requestLeadIn, "");
   if (project) {
@@ -59,6 +61,9 @@ export function homeIntent(text: string, project?: Workspace): { kind: "chat" | 
   if (quotedStart.test(request) || checkStatus.test(request)) return { kind: "chat" };
   const firstClause = request.split(clauseBreak, 1)[0]!.trim();
   const lead = leadVerb.exec(firstClause);
+  // "带队核对，不要改文件" still explicitly asks for a review. Keep the original limits in the handoff.
+  const intent = lead && reviewSubject.test(firstClause.slice(lead[0].length)) ? text.replace(noFileEdits, "") : text;
+  if (chatOnly.test(intent) || /(?:不要|不用|不必|别|禁止|无需|先不|暂不|不想|暂缓)\s*开(?:启|个)?主控/u.test(intent)) return { kind: "chat" };
   const work = workVerb.exec(firstClause);
   const action = lead ?? work;
   // Match the whole request so generating a file or carrying out a suggestion remains work.

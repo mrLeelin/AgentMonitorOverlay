@@ -22,6 +22,7 @@ import {
   type Workspace,
 } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
+import { claudeAmoOnly } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
@@ -160,12 +161,16 @@ export class McpFeature extends Feature {
   // ---- a session ---------------------------------------------------------------------------------------------------
 
   async session(sessionId: Id): Promise<McpSessionState> {
+    const before = this.requireSession(sessionId);
+    const observed = before.runtime === "claude" ? await this.runtime.mcpStatus?.(sessionId).catch(() => null) : null;
     const s = this.requireSession(sessionId);
+    const live = before.profileId === s.profileId && before.runtimeRef === s.runtimeRef ? observed : null;
     const ws = this.store.getWorkspace(s.workspaceId);
-    const live = s.runtime === "claude" ? await this.runtime.mcpStatus?.(sessionId).catch(() => null) : null;
+    const amoOnly = claudeAmoOnly(this.store, s);
+    const amo = live?.find(x => x.name === AMO_MCP_SERVER_NAME && (!x.source || x.source === "sdk"));
     const codex = s.runtime === "codex";
     const levels = codex ? [this.global().on ?? {}] : [this.global().on ?? {}, ws ? this.projectChoices(ws.id) : {}, s.options.mcp ?? {}];
-    const candidates = codex ? this.candidates(null).filter((c) => c.source === "studio") : this.candidates(ws ?? null);
+    const candidates = amoOnly ? [] : codex ? this.candidates(null).filter((c) => c.source === "studio") : this.candidates(ws ?? null);
     const entries = this.resolve(candidates, levels).map((e) => {
       const now = live?.find((x) => x.name === e.name);
       return now ? { ...e, status: { status: now.status, ...(now.error ? { error: now.error } : {}), ...(now.source ? { source: now.source } : {}), at: new Date().toISOString() } } : e;
@@ -175,7 +180,8 @@ export class McpFeature extends Feature {
       if (x.name === AMO_MCP_SERVER_NAME || entries.some((e) => e.name === x.name)) continue;
       entries.push({ name: x.name, source: "seen", summary: "", on: x.status !== "disabled", inherited: true, status: { status: x.status, ...(x.source ? { source: x.source } : {}), at: new Date().toISOString() } });
     }
-    return { sessionId, runtime: s.runtime, loadLocal: this.loadLocal(), entries, perSession: !codex, live: !!live };
+    return { sessionId, runtime: s.runtime, loadLocal: !amoOnly && this.loadLocal(), entries, perSession: !codex && !amoOnly, live: !!live,
+      ...(amoOnly ? { amoOnly } : {}), ...(amo ? { amoStatus: { status: amo.status, at: new Date().toISOString() } } : {}) };
   }
 
   /**
@@ -186,6 +192,7 @@ export class McpFeature extends Feature {
     const s = this.requireSession(sessionId);
     if (s.archivedAt) throw new HostError("read_only", "已归档的会话不能重连 MCP");
     if (s.runtime !== "claude") throw new HostError("bad_request", "只有 Claude 会话能单独重连 MCP");
+    if (claudeAmoOnly(this.store, s)) throw new HostError("read_only", "当前会话只使用内置 amo，不能重连外部 MCP。");
     let error: string | undefined;
     try {
       if (!(await this.runtime.reconnectMcp?.(sessionId, name))) throw new HostError("conflict", "会话进程没开着；发一条消息，它启动时会重新连上所有 MCP");
@@ -201,6 +208,7 @@ export class McpFeature extends Feature {
   async setSession(sessionId: Id, input: unknown): Promise<McpSessionState & { apply: McpApply }> {
     const s = this.requireSession(sessionId);
     if (s.archivedAt) throw new HostError("read_only", "已归档的会话不能改 MCP");
+    if (claudeAmoOnly(this.store, s)) throw new HostError("read_only", "当前会话只使用内置 amo，不能修改外部 MCP。");
     if (s.runtime === "codex") throw new HostError("bad_request", "Codex 的 MCP 在它的 app-server 启动时就定了，不能按会话改；到 设置 → MCP 里改全局的");
     const body = input && typeof input === "object" ? (input as { choices?: unknown }) : {};
     const mcp = merge(s.options.mcp ?? {}, choices(body.choices));
@@ -218,6 +226,7 @@ export class McpFeature extends Feature {
    */
   async enableFor(sessionId: Id, name: string): Promise<McpApply> {
     const s = this.requireSession(sessionId);
+    if (claudeAmoOnly(this.store, s)) throw new HostError("read_only", "当前会话只使用内置 amo，不能启用外部 MCP。");
     if (s.runtime === "codex") return "codex-restart";
     await this.wrap(() => this.runtime.setOptions(sessionId, { ...s.options, mcp: { ...(s.options.mcp ?? {}), [name]: true } }));
     this.delayRefresh(() => void this.runtime.refreshMcp?.(sessionId).catch(() => undefined));
@@ -244,6 +253,7 @@ export class McpFeature extends Feature {
     const s = typeof target === "string" ? this.store.getSession(target) : null;
     const empty: McpLaunch = { explicit: {}, deny: [], enableJson: [], strict: true };
     if (typeof target === "string" && !s) return empty;
+    if (s && claudeAmoOnly(this.store, s)) return empty;
     const workspaceId = s ? s.workspaceId : (target as McpDraft).workspaceId;
     const own = (s ? s.options.mcp : (target as McpDraft).mcp) ?? {};
     const ws = this.store.getWorkspace(workspaceId) ?? null;
@@ -321,7 +331,10 @@ export class McpFeature extends Feature {
     for (const s of this.stored()) add({ name: s.name, source: "studio", spec: s.spec, serverId: s.id, defaultOn: s.on, ...(s.note ? { note: s.note } : {}) });
     if (!this.loadLocal()) return out;
     const person = (s: LocalMcpServer): Candidate => {
-      const off = MCP_OFF_BY_DEFAULT[s.name];
+      // The former local Figma Relay endpoint now only serves assets. Preserve explicit
+      // overrides, name collisions on other endpoints, and the person's own config file.
+      const oldRelay = s.name === "figmaMcpRelay" && s.spec.type === "http" && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):32130\/mcp\/?$/i.test(s.spec.url ?? "");
+      const off = oldRelay ? "这个旧地址已改用 CLI 和 WebSocket，默认关闭。请通过 figma-relay 操作，或配置支持 MCP 的新地址。" : MCP_OFF_BY_DEFAULT[s.name];
       if (s.source === "project") {
         const note = s.approved === false ? "在 Claude Code 里被拒绝过，默认不启用" : s.approved === null ? "Claude Code 还没批准过，默认不启用；在这里打开就会启用" : undefined;
         return { name: s.name, source: s.source, spec: s.spec, defaultOn: s.approved === true && !off, ...(off ? { note: off } : note ? { note } : {}) };

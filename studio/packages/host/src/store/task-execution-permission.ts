@@ -1,5 +1,6 @@
 import { TASK_PLAN_EXECUTION_PERMISSIONS, type Id, type Session, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
 import type { Store } from "./store.js";
+import { TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 
 const executionPermissionKey = (taskId: Id) => `task.execution-permission:${taskId}`;
 const executionNetworkKey = (taskId: Id) => `task.execution-network:${taskId}`;
@@ -9,6 +10,14 @@ export function isManagedPeer(store: Store, session: Pick<Session, "taskId" | "s
   if (!session.taskId || !session.startedBy) return false;
   const task = store.getTask(session.taskId);
   return !!task?.managerTaskId && !task.lead;
+}
+
+/** The launcher and the session UI must agree about which Claude processes load external MCP servers. */
+export function claudeAmoOnly(store: Store, session: Pick<Session, "runtime" | "taskId" | "startedBy" | "botLeadTerm">): boolean {
+  if (session.runtime !== "claude" || !session.taskId) return false;
+  const task = store.getTask(session.taskId);
+  return !!(task?.lead || task?.botId || session.botLeadTerm || store.getKv(TASK_EXECUTOR_PREFIX + session.taskId) ||
+    taskExecutionPermission(store, session.taskId) || isManagedPeer(store, session));
 }
 
 export function taskExecutionPermission(store: Store, taskId: Id | null): TaskPlanExecutionPermission | undefined {

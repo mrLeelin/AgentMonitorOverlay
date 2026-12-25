@@ -122,6 +122,10 @@ it("sends the full managed lead card in Claude model input at launch, resume, fo
     expect(receipt?.context).toContain(card);
     expect(receipt?.context).toContain("【AMO 当前角色卡】");
     expect(system).toMatchObject({ type: "preset", preset: "claude_code", append: expect.stringContaining("PROJECT-LOCAL-CONSTRAINT") });
+    // Managed work must receive a read-only catalog without the CLI's plan-writing instructions.
+    expect(receipt?.options).toMatchObject({ permissionMode: "default", allowDangerouslySkipPermissions: false, strictMcpConfig: true,
+      tools: expect.arrayContaining(["Read", "Glob", "Grep"]), allowedTools: expect.arrayContaining(["mcp__amo__amo_whoami"]) });
+    for (const tool of ["Bash", "Write", "Edit", "Agent", "ExitPlanMode"]) expect(receipt?.options.tools).not.toContain(tool);
     return receipt!;
   };
   expect(stamp(session.id)).toBeUndefined();
@@ -136,7 +140,6 @@ it("sends the full managed lead card in Claude model input at launch, resume, fo
   const opening = requestHasCard(session.id, "long card opening");
   expect(opening.beforeResponse).toBeUndefined();
   expect(JSON.parse(stamp(session.id)!)).toMatchObject({ role: "lead", description: store.getTask(lead.id)?.description });
-  expect(opening.options).toMatchObject({ permissionMode: "plan", allowDangerouslySkipPermissions: false, allowedTools: expect.arrayContaining(["mcp__amo__amo_whoami"]) });
   expect(vi.mocked(sdk.createSdkMcpServer).mock.calls[0]?.[0]).toMatchObject({ alwaysLoad: true });
 
   const description = "恢复时读取这一版管理约束";
