@@ -15,7 +15,7 @@
     },
     "claude": {
       "limit": 300,
-      "used": 2
+      "used": 40
     },
     "dsh-dxx-ds": {
       "limit": 1000,
@@ -2127,6 +2127,196 @@
       "at": "2026-12-21T16:36:41.561Z",
       "provider": "gpt",
       "note": "User requested long-history real-code MCP benchmark 3/3 (long,child)"
+    },
+    {
+      "at": "2026-12-25T17:49:56.476Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:51:22.233Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:51:22.649Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:52:15.238Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:52:28.363Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:52:33.894Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:52:36.091Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:52:51.471Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:53:30.079Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:53:53.517Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:54:14.721Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T17:57:22.413Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:06:43.537Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:06:43.853Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:07:16.271Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:07:30.497Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:08:37.944Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:08:53.710Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:17:58.845Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:18:29.536Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:18:54.709Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:19:09.047Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:19:54.152Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:20:28.211Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:20:30.312Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:20:50.689Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:21:02.127Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:21:14.923Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:21:29.564Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:22:43.408Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:39:21.002Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:39:32.969Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:39:41.778Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:39:57.416Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:40:14.928Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:40:43.492Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:44:16.850Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
+    },
+    {
+      "at": "2026-12-25T18:44:16.853Z",
+      "provider": "claude",
+      "note": "主控与机器人真实协作诊断 01a2ad8a"
     }
   ]
 }
