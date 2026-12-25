@@ -8,7 +8,9 @@ import { inheritedClaudeEnv } from "./claude/config-dir.js";
 // MCP token) sets it again on top. The maintenance terminal drops these and more (features/maintenance).
 // A Studio started from Codex Desktop doesn't carry its package identity into Studio's own app-server.
 // Inheriting these flags would make an otherwise valid read-only shell try the Desktop package sandbox.
-const HOST_ONLY = /^(ELECTRON_RUN_AS_NODE|AMO_STUDIO_.*|CODEX_WINDOWS_REGISTERED_CORE|CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY)$/i;
+// Launchers can inject one-command Git credentials through indexed config. Filtering just *_KEY_* leaves
+// both the corresponding values and a broken GIT_CONFIG_COUNT in a child's shell.
+const HOST_ONLY = /^(ELECTRON_RUN_AS_NODE|AMO_STUDIO_.*|CODEX_WINDOWS_REGISTERED_CORE|CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY|GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS))$/i;
 
 export const hostOnlyEnv = (key: string): boolean => HOST_ONLY.test(key);
 

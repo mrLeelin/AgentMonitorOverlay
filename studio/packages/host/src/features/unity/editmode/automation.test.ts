@@ -125,6 +125,7 @@ it.runIf(process.platform === "win32")("requires a fresh compile confirmation an
   const after = createHash("sha256").update(readFileSync(join(project, path))).digest("hex");
   const compile = importCommands(project, attempt, receipt, [{path, after}]).replace("$watch = [System.Diagnostics.Stopwatch]::StartNew()", "$watch = [pscustomobject]@{Elapsed=@{TotalSeconds=33}; ElapsedMilliseconds=33000}");
   const script = `
+function Get-FileHash { throw 'optional Windows PowerShell module not installed' }
 function Invoke-FakePipeline {
   $global:LASTEXITCODE = 0
   if ($args[3] -eq 'editor') {

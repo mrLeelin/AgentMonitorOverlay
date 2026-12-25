@@ -1,8 +1,11 @@
+import { fileHashCommand } from "../../verification/powershell-hash.js";
+
 // Use a fixed recipe in the owning session, never a Host subprocess or a command supplied in an input sample.
 export function importCommands(project: string, attemptId: string, receipt: string, changes: { path: string; after: string; generatedGuid?: string }[], permit = "") {
   const config = JSON.stringify({ project, attemptId, receipt, changes });
   return String.raw`& {
   $ErrorActionPreference = 'Stop'
+  ${fileHashCommand}
   ${permit}
   $run = ConvertFrom-Json -InputObject @'
 ${config}
@@ -23,7 +26,7 @@ ${config}
   }
   foreach ($change in $run.changes) {
     $path = Join-Path $run.project $change.path
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $change.after) {
+    if ((Get-AmoFileHash -LiteralPath $path) -ne $change.after) {
       if (!$change.generatedGuid -or !$change.path.EndsWith('.meta')) { throw '本次写入与声明不符。' }
       $meta = @(Get-Content -LiteralPath $path -Encoding UTF8)
       if ($meta[0] -cne 'fileFormatVersion: 2' -or $meta[1] -cne ('guid: ' + $change.generatedGuid)) { throw '新增元数据标识已变化。' }

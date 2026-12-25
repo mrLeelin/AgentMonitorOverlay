@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
+import { fileHashCommand } from "./powershell-hash.js";
 
 const scalar = z.union([z.string().max(1000), z.boolean(), z.number().int().min(-2147483648).max(2147483647)]);
 export const logicPreview = z.object({
@@ -14,6 +15,7 @@ export function logicCommands(plan: z.infer<typeof logicPreview>) {
   const payload = JSON.stringify(plan).replace(/[\u0085\u2028\u2029]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return String.raw`& {
   $ErrorActionPreference = 'Stop'
+  ${fileHashCommand}
   $plan = ConvertFrom-Json -InputObject @'
 ${payload}
 '@
@@ -64,7 +66,7 @@ ${payload}
     [pscustomobject]@{ method=$case.method; input=$values; expected=$expected; actual=$actual; passed=[object]::Equals($expected,$actual) }
   }
   foreach ($name in $plan.sources) {
-    if ((Get-FileHash -LiteralPath $paths[$name] -Algorithm SHA256).Hash -cne $hashes[$name]) { throw '预检过程中源码变化，结果已失效。' }
+    if ((Get-AmoFileHash -LiteralPath $paths[$name]) -cne $hashes[$name]) { throw '预检过程中源码变化，结果已失效。' }
   }
   $ok = @($rows).Count -eq $plan.cases.Count -and @($rows).Count -gt 0 -and !(@($rows).passed -contains $false)
   ConvertTo-Json -Depth 6 -Compress -InputObject @{kind='dotnet-precheck'; unity=$false; passed=$ok; sources=$hashes; results=@($rows)}

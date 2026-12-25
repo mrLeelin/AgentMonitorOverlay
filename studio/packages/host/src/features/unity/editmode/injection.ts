@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HostError } from "../../../core/shared.js";
+import { fileHashCommand } from "../../verification/powershell-hash.js";
 import { assetFile, discoverTests, generatedMeta, type Change } from "./discovery.js";
 import { exchangeFolder } from "./exchange.js";
 
@@ -92,6 +93,7 @@ export function installCommands(injection: Injection, permit = "") {
   const config = JSON.stringify(injection);
   return String.raw`& {
   $ErrorActionPreference = 'Stop'
+  ${fileHashCommand}
   ${permit}
   $plan = ConvertFrom-Json -InputObject @'
 ${config}
@@ -108,7 +110,7 @@ ${config}
     $pending = foreach ($entry in $plan.files) {
       $path = Join-Path $plan.project $entry.path
       if ($entry.before) {
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entry.before) { throw '接续安装时已有文件发生变化。' }
+        if ((Get-AmoFileHash -LiteralPath $path) -ne $entry.before) { throw '接续安装时已有文件发生变化。' }
         continue
       }
       if (Test-Path -LiteralPath $path) { throw '同名文件冲突。' }

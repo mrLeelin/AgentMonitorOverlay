@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
-import { withoutHostEnv } from "./agent-env.js";
+import { hostOnlyEnv, withoutHostEnv } from "./agent-env.js";
 import { withConfigDir } from "./claude/config-dir.js";
+
+it("drops the launching process's transient Git authentication overrides as one group", () => {
+  const ephemeral = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "fixture",
+    Git_Config_Key_1: "http.extraHeader", Git_Config_Value_1: "fixture", GIT_CONFIG_PARAMETERS: "fixture" };
+  const keep = { GIT_CONFIG_GLOBAL: "global.cfg", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+  for (const key of Object.keys(ephemeral)) expect(hostOnlyEnv(key), key).toBe(true);
+  expect(withoutHostEnv({ ...ephemeral, ...keep })).toEqual(keep);
+});
 
 it.each([undefined, "fixture-original"])("inherits the Host Claude directory %s while an SDK read is suspended", async (original) => {
   const previous = process.env.CLAUDE_CONFIG_DIR;
