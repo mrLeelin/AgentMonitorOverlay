@@ -274,6 +274,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   private readonly channelIds = new WeakMap<AcpConnection, { id: string; declaredImages: boolean }>();
   private readonly live = new Map<Id, Live>();
   private readonly goalBridges = new WeakMap<AcpConnection, DshGoalBridge>();
+  private readonly catalogOwners = new WeakMap<AcpConnection, string>();
   private readonly goalMutations = new Map<Id, Promise<unknown>>();
   private readonly goalStops = new Map<Id, number>();
   /** Sessions whose process is being started or resumed. */
@@ -433,7 +434,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       input.beforeDispatch?.();
       amoMcp = this.amoMcpLaunch(token);
       const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
-      this.remember(created.configOptions, profile);
+      this.remember(conn, created.configOptions, profile);
       initialModel = selectedModel(created.configOptions);
       session = this.createSession({
         id: input.leadSessionId ?? input.chatSessionId,
@@ -641,24 +642,34 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     } finally { if (live.visionRequest === controller) live.visionRequest = undefined; }
   }
 
-  private readonly modelProbes = new Map<ModelProfile, Promise<unknown>>();
+  private readonly modelProbes = new Map<ModelProfile, { route: string; ready: Promise<unknown> }>();
 
   async choices(profileId: Id, refresh = false): Promise<ProfileChoices> {
     const profile = this.profile(profileId);
     const own = this.ownModels(profile);
     let config = refresh && !own ? null : this.cachedOptions(profile);
+    const base = { profileId, permissions: DSH_PERMISSIONS, defaultPermission: DSH_DEFAULT_PERMISSION };
+    // Older Hosts could cache the other sign-in's catalog when a probe finished after a switch.
+    if (config && !own) {
+      const models = this.modelsOf(profile, config);
+      if (models.length) return { ...base, models, source: "cli" };
+      config = null;
+    }
     if (!config) {
       // Asked on this profile's own sign-in (a third-party channel's key, or the built-in one's account or key).
+      const route = this.optionsKey(profile);
       let pending = this.modelProbes.get(profile);
-      if (!pending) {
-        pending = this.probe(profile).finally(() => this.modelProbes.delete(profile));
+      if (!pending || pending.route !== route) {
+        const ready = this.probe(profile).finally(() => {
+          if (this.modelProbes.get(profile)?.ready === ready) this.modelProbes.delete(profile);
+        });
+        pending = { route, ready };
         this.modelProbes.set(profile, pending);
       }
-      try { await pending; }
+      try { await pending.ready; }
       catch (err) { if (refresh && !own) throw this.explain(err); }
       config = this.cachedOptions(profile);
     }
-    const base = { profileId, permissions: DSH_PERMISSIONS, defaultPermission: DSH_DEFAULT_PERMISSION };
     // A channel with its own model names: those (the efforts are DSH's).
     if (own) return { ...base, models: channelModels(own, profile.model, config), source: "builtin" };
     return { ...base, models: config ? this.modelsOf(profile, config) : [], source: config ? "cli" : "builtin" };
@@ -832,7 +843,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       conn = this.spawn(probe, profile, "workspace-write", "check");
       const init = await this.initialize(conn);
       const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd: probe, mcpServers: [] }, 60_000);
-      this.remember(created.configOptions, profile);
+      this.remember(conn, created.configOptions, profile);
       await conn.request("session/close", { sessionId: created.sessionId }, 30_000).catch(() => undefined);
       return { protocolVersion: init.protocolVersion, models: created.configOptions ? this.modelsOf(profile, created.configOptions).length : 0 };
     } finally {
@@ -861,7 +872,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // A model of the other sign-in (picked before 设置 changed it) is not asked for: the agent starts on its default.
     const usable = model && this.routeAllowed(profile, model) ? model : undefined;
     let patch: string | null;
-    if (this.usesAccount(profile)) {
+    const catalogOwner = this.optionsKey(profile);
+    if (catalogOwner === DSH_ACCOUNT_OPTIONS_KEY) {
       // The DSH desktop app's DeepSeek account (2026-11-03): its credentials file, no key.
       const file = dshAccountFile(this.options.env ?? process.env);
       if (!dshAccountSignedIn(file)) throw Object.assign(new Error(ACCOUNT_SIGN_IN), { code: "bad_request" });
@@ -896,6 +908,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     const logFile = join(this.options.dir, "logs", `${label}.log`);
     rotateLog(logFile);
     const conn = new AcpConnection({ command, args, cwd, env, logFile }, (method, params) => this.onRequest(method, params));
+    this.catalogOwners.set(conn, catalogOwner);
     this.goalBridges.set(conn, goalBridge);
     const channel = profile && this.imageChannel(profile);
     if (channel) this.channelIds.set(conn, { id: visionId(channel), declaredImages: this.vision.cached(channel, (usable ?? profile?.model ?? "").replace(/^deepseek-official\//, "")) === true });
@@ -940,12 +953,12 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
         amoMcp = this.amoMcpLaunch(token);
         if (!session.runtimeRef) {
           const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
-          this.remember(created.configOptions, this.profile(session.profileId));
+          this.remember(conn, created.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(created.configOptions);
           active = this.updateSession(session.id, { runtimeRef: created.sessionId });
         } else {
           const resumed = await this.connectWithExtras(extra, servers => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
-          this.remember(resumed.configOptions, this.profile(session.profileId));
+          this.remember(conn, resumed.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(resumed.configOptions);
         }
       } catch (err) {
@@ -1481,12 +1494,12 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       const value = dshModelValue(opts.model, this.cachedOptions(profile));
       const r = await live.conn.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId: live.acpId, configId: DSH_MODEL_OPTION, value });
       live.applied.model = opts.model;
-      this.remember(r.configOptions, profile);
+      this.remember(live.conn, r.configOptions, profile);
     }
     if (opts.effort && opts.effort !== live.applied.effort) {
       const r = await live.conn.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId: live.acpId, configId: DSH_EFFORT_OPTION, value: opts.effort });
       live.applied.effort = opts.effort;
-      this.remember(r.configOptions, profile);
+      this.remember(live.conn, r.configOptions, profile);
     }
   }
 
@@ -1686,8 +1699,10 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   }
 
   /** Keeps what DSH offers, for the pickers; not from a channel with its own catalog (that is not DSH's own list). */
-  private remember(config: ConfigOption[] | undefined, profile: ModelProfile | null): void {
-    if (config?.length && !(profile && this.ownModels(profile))) this.store.setKv(this.optionsKey(profile), JSON.stringify(config));
+  private remember(conn: AcpConnection, config: ConfigOption[] | undefined, profile: ModelProfile | null): void {
+    // A running ACP process keeps the sign-in it started with, even when the person changes Settings.
+    const key = this.catalogOwners.get(conn);
+    if (key && config?.length && !(profile && this.ownModels(profile)) && key === this.optionsKey(profile)) this.store.setKv(key, JSON.stringify(config));
   }
 
   /** Where the options DSH offers are kept: on the desktop app's account they are other models than with a key. */
@@ -1697,7 +1712,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
 
   /** DSH's models on the profile's sign-in: the account's route on the account, the others with a key. */
   private modelsOf(profile: ModelProfile | null, config: readonly ConfigOption[]): ModelOption[] {
-    return dshModels(config).filter((m) => this.routeAllowed(profile, m.id));
+    const account = this.usesAccount(profile);
+    return dshModels(config).filter((m) => m.id.startsWith(`${DSH_ACCOUNT_PROVIDER}/`) === account);
   }
 
   /** The site's own model names of a channel profile, or null (DSH's built-in catalog). */

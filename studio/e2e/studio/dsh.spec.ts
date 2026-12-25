@@ -58,15 +58,20 @@ test("a DSH session: approval card, a message waits for the turn, no fork or ter
   await composer.fill("[[slow]]");
   await composer.press("Enter");
   await expect(page.getByRole("button", { name: "排队" })).toBeVisible({ timeout: 30_000 });
-  await expect(composer).toHaveAttribute("aria-placeholder", /这一轮结束后发给它/);
+  await expect(page.locator(".composer-hint")).toContainText("本轮结束后发出");
   await composer.fill("顺便看看测试");
   await page.getByRole("button", { name: "排队" }).click();
-  await expect(page.getByTestId("msg-user").filter({ hasText: "顺便看看测试" })).toBeVisible();
-  // 2026-11-04: it waits (等待送达), and 打断 sends it as the next turn instead of dropping it.
-  await expect(page.getByTestId("msg-delivery").last()).toHaveAttribute("data-delivery", "waiting");
+  const queued = page.getByTestId("queued-message").filter({ hasText: "顺便看看测试" });
+  await expect(queued).toBeVisible();
+  await expect(queued.getByTestId("send-now")).toBeEnabled();
   await screenshot(studio.app, "stage-17", "S17-dsh-queued", page);
   await page.getByRole("button", { name: "打断" }).click();
-  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-DSH: 顺便看看测试", { timeout: 30_000 });
+  // A person's stop pauses automatic delivery. The original row remains available for explicit resumption.
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();
+  await expect(queued).toBeVisible();
+  await queued.getByTestId("send-now").click();
+  await expect(page.getByTestId("msg-agent").last()).toContainText("顺便看看测试", { timeout: 30_000 });
+  await expect(queued).toHaveCount(0);
   await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("msg-delivery")).toHaveCount(0);
 });
@@ -84,18 +89,20 @@ test("a subagent DSH starts itself: a ▸ row with its status, its own session r
   const composer = page.getByLabel("输入消息");
   await composer.fill("顺便说一句");
   await composer.press("Enter");
-  await expect(page.getByTestId("msg-delivery").last()).toContainText("等子 agent 跑完后送到");
+  await expect(page.getByTestId("queued-message")).toContainText("顺便说一句");
   await screenshot(studio.app, "studio", "dsh-subagent-running", page);
   // Its own session: what it does, as it goes; it takes no messages of its own.
   await row.getByRole("button", { name: "查看" }).click();
   await expect(page.getByTestId("thread-head")).toContainText("数文件");
-  await expect(page.getByLabel("输入消息")).toHaveAttribute("placeholder", "子 agent 不能单独接收消息，请在父会话里继续。");
+  await expect(page.getByLabel("输入消息")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByLabel("输入消息")).toHaveAttribute("aria-placeholder", "子 agent 不能单独接收消息，请在父会话里继续。");
   await expect(page.getByTestId("msg-agent").filter({ hasText: "共 2 个文件" })).toBeVisible({ timeout: 30_000 });
   await screenshot(studio.app, "studio", "dsh-subagent-session", page);
   await page.getByTestId("nav-back").click();
   await expect(row.getByTestId("subagent-status")).toHaveText("✓ 已完成", { timeout: 30_000 });
   await expect(page.getByTestId("msg-agent").filter({ hasText: "SUB DONE" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-DSH: 顺便说一句", { timeout: 30_000 });
+  await expect(page.getByTestId("msg-agent").last()).toContainText("顺便说一句", { timeout: 30_000 });
+  await expect(page.getByTestId("queued-message")).toHaveCount(0);
   await expect(page.getByTestId("msg-delivery")).toHaveCount(0);
   await screenshot(studio.app, "studio", "dsh-subagent-done", page);
 });
@@ -134,7 +141,7 @@ test("a DSH goal going on by itself: each round a turn, the answers stay in sigh
   await expect(turns).toHaveCount(3);
   // The person's turn and round 1 are over and folded, their answers outside the fold.
   await expect(turns.nth(0)).toHaveAttribute("data-folded", "true");
-  await expect(turns.nth(0).getByTestId("msg-agent")).toContainText("MOCK-DSH: 一直做");
+  await expect(turns.nth(0).getByTestId("msg-agent")).toContainText(/MOCK-DSH: [\s\S]*一直做/);
   await expect(turns.nth(1)).toHaveAttribute("data-folded", "true");
   await expect(turns.nth(1).getByTestId("msg-agent")).toContainText("ROUND 1 DONE");
   await expect(page.getByRole("button", { name: "打断" })).toBeVisible();

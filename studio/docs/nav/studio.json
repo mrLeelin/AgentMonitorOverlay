@@ -717,6 +717,7 @@
       "purpose": "DeepSeek 可选 API 直连（只需 Key）或 DSH（桌面版、源码克隆）。直连由 Studio 管理历史、流式输出和工具，旧会话保持原 runtime；DSH 经 ACP 运行，原生子 agent 从日志读出，挂成子会话。",
       "anchors": [
         { "label": "DshRuntime", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "export abstract class DshRuntime" },
+        { "label": "按 ACP 进程的登录方式隔离模型列表和迟到响应", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "private readonly catalogOwners" },
         { "label": "图片能力探测、缓存和视觉助手", "path": "studio/packages/host/src/runtime/deepseek/vision.ts", "anchor": "export class DeepSeekVision" },
         { "label": "会话图片引用和工作目录限制", "path": "studio/packages/host/src/runtime/deepseek/vision-files.ts", "anchor": "export function visionFiles" },
         { "label": "DSH 的 view_image 工具", "path": "studio/packages/host/src/features/dsh/mcp.ts", "anchor": "export function dshTools" },

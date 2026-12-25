@@ -1018,6 +1018,45 @@ describe("DSH runtime", () => {
     expect(last).not.toMatch(/"sandbox"/);
   });
 
+  it("does not share an in-flight API key catalog with an account or overwrite its models on late reply", async () => {
+    const home = join(root, "dsh-account");
+    mkdirSync(home);
+    writeFileSync(join(home, ".credentials.yaml"), "version: 1\nrecords:\n  deepseek-account-platform/default:\n    kind: grant\n");
+    process.env.DSH_HOME = home;
+    const host = await boot();
+    const catalog = () => call<ProfileChoices>(host, "GET", "/api/profiles/dsh-deepseek/choices");
+    const keyModels = await catalog();
+    expect(keyModels.models.length).toBeGreaterThan(0);
+    const keyOptions = host.service.store.getKv("dsh:config-options")!.value;
+    let release!: () => void, arrived!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { arrived = resolve; });
+    const original = AcpConnection.prototype.request;
+    let probes = 0;
+    const request = vi.spyOn(AcpConnection.prototype, "request").mockImplementation(function (this: AcpConnection, method, params, timeout) {
+      const result = original.call(this, method, params, timeout);
+      if (method !== "session/new" || ++probes !== 1) return result;
+      return result.then(async reply => { arrived(); await wait; return reply; });
+    });
+    const late = call(host, "GET", "/api/profiles/dsh-deepseek/choices?refresh=1");
+    const expected = ["deepseek-account/deepseek-flash", "deepseek-account/deepseek-v4-pro"];
+    try {
+      await ready;
+      await call(host, "PUT", "/api/dsh", { auth: "account" });
+      const current = Promise.all([catalog(), catalog()]);
+      await vi.waitFor(() => expect(probes).toBe(2), { timeout: 4000 });
+      for (const reply of await current) expect(reply.models.map(m => m.id)).toEqual(expected);
+    } finally {
+      release();
+      await late;
+      request.mockRestore();
+    }
+    expect((await catalog()).models.map(m => m.id)).toEqual(expected);
+    // A previous Host may already have saved a key-only catalog into the account slot.
+    host.service.store.setKv("dsh:config-options:account", keyOptions);
+    expect((await catalog()).models.map(m => m.id)).toEqual(expected);
+  }, 30_000);
+
   it("signs in with the DSH desktop app's DeepSeek account when no key is saved: no key, the app's credentials file, the account's models (2026-11-03)", async () => {
     const appHome = join(root, "desktop-home");
     mkdirSync(appHome);
