@@ -86,8 +86,11 @@ test("answers Claude's questions in a popup over the conversation", async () => 
   await composer.press("Enter");
   await expect(card).toBeVisible({ timeout: 60_000 });
   // Keys: a digit picks that option (and moves on), Escape closes the card.
+  // The popup can already be visible while focus is still moving from the composer.
+  await expect(card.getByRole("radio").first()).toBeFocused();
   await page.keyboard.press("2");
   await expect(card.getByRole("heading")).toHaveText("重试时要记录哪些信息？");
+  await expect(card.getByRole("checkbox").first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
   await page.getByTestId("question-record").last().getByRole("button", { name: "回答" }).click();
