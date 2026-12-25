@@ -104,6 +104,10 @@ export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "wo
       const before = await staged();
       const edited = await files("diff", "--no-renames", "--name-only");
       if (edited.some(p => before.includes(p)) || before.some(p => !tracked.includes(p) && lstatSync(join(cwd, p), { throwIfNoEntry: false }))) {
+        // The shared order freezer reads the worker filesystem through its own index. Keep partial staging intact.
+        if (action === "stage" && workOrder(store, session.taskId)?.sharedCheckout && edited.every(p => tracked.includes(p)) && before.every(p => tracked.includes(p))) {
+          throw denied("已保留原暂存。共享工单冻结会读取工作区最新内容，无需重复暂存已跟踪文件。请核对暂存和未暂存差异，分开暂存其他新增文件，确认整份文件都属于本单后直接提交交付，并核对冻结版本。");
+        }
         throw denied("文件有部分暂存的改动，请先核对暂存区。");
       }
       if (action === "commit" && (before.length !== allowed.size || before.some(p => !allowed.has(p)))) throw denied("请先暂存清单中的所有文件。");

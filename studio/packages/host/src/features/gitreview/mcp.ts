@@ -3,11 +3,16 @@ import { fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mc
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { GitError, readSessionHistory } from "../repository/git.js";
 
+const historyRef = z.string().min(1).max(200).regex(/^[^\s\x00-\x1f:]+$/);
 const historyInput = z.strictObject({
-  operation: z.enum(["log", "show"]),
-  ref: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f:]+$/).optional(),
+  operation: z.enum(["log", "show", "diff", "find"]),
+  ref: historyRef.optional(),
+  toRef: historyRef.optional().describe("Only for diff. Omit for the working tree, or give the second local commit."),
   path: z.string().min(1).max(4096).optional(),
+  fileName: z.string().trim().min(1).max(255).optional().describe("For find only. An exact file name such as Foo.cs, without directory or wildcard. Search the committed tree, not the sparse checkout."),
   limit: z.number().int().min(1).max(100).optional(),
+  startLine: z.number().int().positive().optional().describe("For show with a file path, return an excerpt starting at this 1-based line. Use nextLine to continue with the same commit."),
+  findText: z.string().min(1).max(256).regex(/^[^\x00\r\n]+$/).optional().describe("For show with a file path, start at the first case-sensitive literal match at or after startLine, e.g. a method declaration."),
 });
 
 /** Git history for the calling session and the human's review UI. */
@@ -15,7 +20,7 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
   return [{
     name: "git_history",
     title: "只读 Git 历史",
-    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. operation=log lists commits from ref (default HEAD), optionally limited to a project-relative file or directory and a limit (default 20, max 100). operation=show reads a commit and its patch, or the committed text of a file if path is given. Use a local branch, tag, or commit hash as ref. Output is limited to 256 KiB per command. Requires a local project session.",
+    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. Use operation=find with ref and fileName to locate an exact file in the frozen project before show or diff. Optional path restricts find to a directory. operation=log lists commits from ref (default HEAD), optionally limited to a project-relative file or directory. operation=show reads a commit and its patch, or the committed text of a file if path is given. For long files supply findText or startLine to read an excerpt. limit sets the commit or excerpt line count (default 20, max 100). operation=diff requires ref (e.g. the previous frozen commit) and one project-relative file path. Compare against disk (including untracked or ignored files) or supply toRef for a second local commit. Returns status and unified text diff in output. No excerpt or limit for diff. Use local branches, tags or commit hashes. Each input file and Git or diff output is limited to 256 KiB. Requires a local project session.",
     inputSchema: historyInput.shape,
     readOnly: true,
     autoApprove: true,
@@ -27,7 +32,7 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
         return fail("需要有本地项目的有效 AMO 会话才能读取 Git 历史。");
       }
       const input = historyInput.safeParse(args);
-      if (!input.success) return fail("请提供有效的 Git 历史操作、引用、相对路径或条数。");
+      if (!input.success) return fail("请核对 Git 历史操作、引用、相对路径和条数。起始行从 1 开始，查找文本须为单行。");
       const cwd = session.cwd ?? workspace.path;
       try {
         if (task) service.taskPlans.worktrees.assertStartable(task.id, cwd, false);

@@ -1,7 +1,9 @@
+import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import {
   diffHunks,
   GIT_BRANCHES_MAX,
@@ -471,17 +473,143 @@ export async function readLog(dir: string, limit = GIT_LOG_MAX): Promise<GitLog>
   return { branch, head, commits: commits.slice(0, n), truncated: commits.length > n };
 }
 
-export async function readSessionHistory(dir: string, input: { operation: "log" | "show"; ref?: string; path?: string; limit?: number }) {
+const HISTORY_MAX_BYTES = 256 * 1024;
+type HistoryRun = (args: string[]) => Promise<string>;
+
+// Only an empty successful lookup means absent. Never turn a missing Git object, tree, link or gitlink into an addition.
+async function historyBlob(run: HistoryRun, commit: string, path: string) {
+  const entry = await run(["ls-tree", "-z", commit, "--", path]);
+  if (!entry) return null;
+  const match = /^100(?:644|755) blob ([0-9a-f]+)\t([^\0]+)\0$/.exec(entry);
+  if (!match || !isObjectId(match[1]) || match[2] !== path) throw new GitError("只能比较指定的单个普通文件。", "failed");
+  return run(["cat-file", "blob", match[1]]);
+}
+
+async function historyDiskFile(dir: string, path: string, run: HistoryRun) {
+  // A linked worktree can have a gitfile and separate administrative directories, even inside the project.
+  const dirs = (await run(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"])).trimEnd().split(/\r?\n/);
+  if (dirs.length !== 3 || !dirs.every(isAbsolute)) throw new GitError("无法确认工作树范围。", "failed");
+  const root = await realpath(dir);
+  const full = insidePath(root, path);
+  for (const admin of new Set(dirs.slice(1))) {
+    const rel = relative(await realpath(admin), full);
+    if (!rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))) throw new GitError("不能读取 Git 私有目录。", "failed");
+  }
+  let current = root;
+  for (const part of path.split("/")) {
+    current = resolve(current, part);
+    const info = await lstat(current, { bigint: true }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!info) {
+      // S/s may be intentionally absent from a sparse checkout. Also reject conflicts and ambiguous directory matches.
+      const index = await run(["ls-files", "-v", "--stage", "-z", "--", path]);
+      if (/^[Ss] /.test(index)) throw new GitError("文件标有 skip-worktree，磁盘缺失不能认定为删除。请用 toRef 比较提交。", "failed");
+      if (index && /^H 100(?:644|755) [0-9a-f]+ 0\t([^\0]+)\0$/.exec(index)?.[1] !== path) throw new GitError("无法从索引确认该文件已删除。", "failed");
+      return null;
+    }
+    if (info.isSymbolicLink() || await realpath(current) !== current) throw new GitError("不能比较链接、目录联接或别名路径。", "failed");
+    if (current !== full) {
+      if (!info.isDirectory()) throw new GitError("文件路径中的目录无效。", "failed");
+      continue;
+    }
+    if (!info.isFile() || info.nlink !== 1n) throw new GitError("只能比较单个普通文件，不能读取硬链接。", "failed");
+    if (info.size > HISTORY_MAX_BYTES) throw new GitError("文件超过 256 KiB。", "too-large");
+    const handle = await open(full, "r");
+    try {
+      const verify = async () => {
+        const file = await handle.stat({ bigint: true });
+        if (file.dev !== info.dev || file.ino !== info.ino || file.size !== info.size || file.ctimeNs !== info.ctimeNs || file.mtimeNs !== info.mtimeNs ||
+            file.nlink !== 1n || !file.isFile() || await realpath(full) !== full) throw new GitError("文件在比较期间发生变化，请重试。", "failed");
+      };
+      await verify();
+      const bytes = Buffer.alloc(Number(info.size));
+      if ((await handle.read(bytes, 0, bytes.length, 0)).bytesRead !== bytes.length) throw new GitError("文件读取不完整。", "failed");
+      await verify();
+      if (!isUtf8(bytes)) throw new GitError("只能比较 UTF-8 文本。", "failed");
+      return bytes.toString("utf8");
+    } finally { await handle.close(); }
+  }
+  throw new GitError("请指定文件。", "failed");
+}
+
+async function historyDiff(dir: string, path: string, ref: string, toRef: string | undefined, run: HistoryRun) {
+  if (/[*?"<>|]/.test(path) || path.split("/").some(part => /[. ]$|^(?:\.git|git~\d+)$|^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part))) {
+    throw new GitError("请指定项目内单个普通文件，不能使用 Git 私有路径、设备名或通配符。", "failed");
+  }
+  const resolveCommit = async (name: string) => {
+    const id = (await run(["rev-parse", "--verify", "--end-of-options", `${name}^{commit}`])).trim();
+    if (!isObjectId(id)) throw new GitError("无法解析指定的提交。", "failed");
+    return id;
+  };
+  const [commit, toCommit] = await Promise.all([resolveCommit(ref), toRef === undefined ? null : resolveCommit(toRef)]);
+  // Git diff against disk can run clean filters and omit ignored additions. Compare raw text in memory instead.
+  const [before, after] = await Promise.all([historyBlob(run, commit, path), toCommit ? historyBlob(run, toCommit, path) : historyDiskFile(dir, path, run)]);
+  if (before === null && after === null) throw new GitError("两边都没有此文件，请核对路径和提交。", "failed");
+  if (before?.includes("\0") || after?.includes("\0")) throw new GitError("不能比较二进制文件。", "failed");
+  const status = before === after ? "unchanged" : before === null ? "added" : after === null ? "deleted" : "modified";
+  const output = status === "unchanged" ? "" : createTwoFilesPatch(before === null ? "/dev/null" : "a/" + path, after === null ? "/dev/null" : "b/" + path,
+    before ?? "", after ?? "", undefined, undefined, { context: 3, headerOptions: FILE_HEADERS_ONLY, timeout: 250, maxEditLength: 4000 });
+  if (output === undefined || Buffer.byteLength(output) > HISTORY_MAX_BYTES) throw new GitError("差异计算超限或输出超过 256 KiB。", "too-large");
+  return { commit, toCommit, path, status, output };
+}
+
+export async function readSessionHistory(dir: string, input: { operation: "log" | "show" | "diff" | "find"; fileName?: string; ref?: string; toRef?: string; path?: string; limit?: number; startLine?: number; findText?: string }) {
   const { operation, ref = "HEAD", limit = 20 } = input;
   const path = input.path?.replaceAll("\\", "/");
+  if (input.fileName !== undefined && operation !== "find") throw new GitError("fileName 仅适用于 find。", "failed");
+  const excerpt = input.startLine !== undefined || input.findText !== undefined;
+  if (operation === "find" && (!input.fileName || input.fileName === "." || input.fileName === ".." ||
+      /[\\/\x00-\x1f:*?]/.test(input.fileName) || input.fileName.length > 255 || !Number.isInteger(limit) || limit < 1 || limit > 100))
+    throw new GitError("find 请提供完整文件名 fileName，不含目录或通配符。", "failed");
+  if (excerpt && (operation !== "show" || path === undefined)) throw new GitError("按行或文本定位时，请使用 show 并指定文件路径。", "failed");
   if (path !== undefined && (/[\x00-\x1f:]/.test(path) || path.split("/").some((part) => !part || part === "." || part === ".."))) {
     throw new GitError("请填写项目内的相对路径。", "failed");
   }
   // Ignore inherited repository/config overrides and prevent lazy fetching in partial clones.
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
-  const run = (args: string[]) => git(dir, ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args], 256 * 1024, 5_000, env);
+  const run = (args: string[]) => git(dir, ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args], HISTORY_MAX_BYTES, 5_000, env);
+  if (operation === "diff") {
+    if (!input.ref || !path || input.limit !== undefined) throw new GitError("diff 必须指定 ref 和单文件 path，不能使用 limit。", "failed");
+    try {
+      return await historyDiff(dir, path, ref, input.toRef, async args => {
+        // Do not forward repository diagnostics (including private paths) or compare lossy UTF-8 decodes.
+        const value = await run(args).catch(err => {
+          if (err instanceof GitError && err.kind === "too-large") throw new GitError("Git 输出超过 256 KiB。", "too-large");
+          throw new GitError("无法读取本地 Git 版本，请核对提交、文件和工作树。", "failed");
+        });
+        if (value.includes("\uFFFD")) throw new GitError("无法确认 Git 内容为有效 UTF-8 文本。", "failed");
+        return value;
+      });
+    } catch (err) {
+      if (err instanceof GitError) throw err;
+      throw new GitError("无法安全读取或比较指定文件。", "failed");
+    }
+  }
+  if (input.toRef !== undefined) throw new GitError("只有 diff 可以指定 toRef。", "failed");
   const commit = (await run(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
   if (!isObjectId(commit)) throw new GitError("无法解析指定的提交。", "failed");
+  if (operation === "find") {
+    const name = input.fileName!.toLowerCase();
+    // ls-tree is scoped to the session subdirectory and ignores sparsity. Do not
+    // shell-expand names or search other workspaces, untracked files or the model transcript.
+    const result = await git(dir, ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "ls-tree", "-rz", "--name-only", commit, "--", path ?? "."],
+      64 * 1024 * 1024, 10_000, env).catch(() => { throw new GitError("冻结版本文件清单无法读取或过大。可用 path 指定更小的项目内目录。", "failed"); });
+    const matches: string[] = [];
+    let offset = 0;
+    while (offset < result.length) {
+      const end = result.indexOf("\0", offset);
+      if (end < 0) throw new GitError("冻结版本文件清单不完整。", "failed");
+      const file = result.slice(offset, end);
+      offset = end + 1;
+      if (file.slice(file.lastIndexOf("/") + 1).toLowerCase() !== name || /[\x00-\x1f\uFFFD]/.test(file)) continue;
+      if (matches.length === limit || Buffer.byteLength(JSON.stringify([...matches, file])) > HISTORY_MAX_BYTES - 1024)
+        return { commit, matches, truncated: true };
+      matches.push(file);
+    }
+    return { commit, matches, truncated: false };
+  }
   if (operation === "log") {
     const prefix = path === undefined ? (await run(["rev-parse", "--show-prefix"])).trimEnd() : "";
     const scope = path === undefined ? (prefix ? ["."] : []) : [path];
@@ -491,8 +619,22 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
   }
   if (path !== undefined) {
     // Read the committed blob directly, without working-tree filters or symlink dereferencing.
-    const content = await run(["cat-file", "blob", `${commit}:./${path}`]);
+    const content = await run(["cat-file", "blob", `${commit}:./${path}`]).catch(error => {
+      if (error instanceof GitError && error.kind === "too-large") throw error;
+      throw new GitError("冻结版本中无法读取该文件。请先用 git_history 的 operation=find，ref 填本版提交，fileName 填文件名，再用返回的项目相对路径执行 show。", "failed");
+    });
     if (content.includes("\0")) throw new GitError("该文件包含二进制内容，无法作为文本返回。", "failed");
+    if (excerpt) {
+      // Keep the blob's line endings so adjacent excerpts reconstruct exactly the same text.
+      const lines = content ? content.split(/(?<=\n)/) : [];
+      const from = (input.startLine ?? 1) - 1;
+      if (from >= lines.length) throw new GitError(`起始行超出文件范围，该版本共 ${lines.length} 行。`, "failed");
+      const { findText } = input;
+      const index = findText === undefined ? from : lines.findIndex((line, i) => i >= from && line.includes(findText));
+      if (index < 0) throw new GitError("从指定行到文件末尾未找到匹配文本。请核对提交版本和原文，按大小写逐字查找。", "failed");
+      const endLine = Math.min(index + limit, lines.length);
+      return { commit, path, startLine: index + 1, endLine, totalLines: lines.length, nextLine: endLine < lines.length ? endLine + 1 : null, content: lines.slice(index, endLine).join("") };
+    }
     return { commit, path, content };
   }
   const output = await run(["show", "--format=medium", "--patch", "--relative", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-notes", "--submodule=short", commit, "--"]);
