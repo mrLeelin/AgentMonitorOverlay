@@ -11,6 +11,17 @@ const settled = async (sessionId: string) => {
   await expect.poll(async () => (await state()).sessions.find((s) => s.id === sessionId)?.status, { timeout: 60_000 }).toMatch(/idle|completed/);
 };
 
+// A session can already be visible as idle before its first work message reaches the provider.
+async function started(taskId: string) {
+  const find = async () => (await state()).sessions.find(s => s.taskId === taskId);
+  await expect.poll(find, { timeout: 60_000 }).toBeTruthy();
+  const row = (await find())!;
+  await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${row.id}/items`))
+    .find(item => item.type === "turn"), { timeout: 60_000 }).toMatchObject({ state: "completed" });
+  await settled(row.id);
+  return row;
+}
+
 test("reopening a prerequisite keeps old dependent evidence invalid until the revised dependent is accepted", async () => {
   test.setTimeout(180_000);
   studio = await launchStudio();
@@ -39,15 +50,6 @@ test("reopening a prerequisite keeps old dependent evidence invalid until the re
     await expect.poll(async () => (await state()).tasks.find((t) => t.title === title)?.id, { timeout: 60_000 }).toBeTruthy();
     await settled(targetLead.session.id);
     return (await state()).tasks.find((t) => t.title === title)!;
-  };
-  const started = async (taskId: string) => {
-    await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === taskId)?.id, { timeout: 60_000 }).toBeTruthy();
-    const row = (await state()).sessions.find((s) => s.taskId === taskId)!;
-    // The session is briefly idle between registration and dispatch of its first message.
-    await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${row.id}/items`))
-      .find(item => item.type === "turn"), { timeout: 60_000 }).toMatchObject({ state: "completed" });
-    await settled(row.id);
-    return row;
   };
   const initialA = await accept(sourceLead, await submit(a.task.id, a.session.id, "资源初版"));
   const b = await plan("依赖资源的集成", a.task.id), bSession = await started(b.id);
@@ -128,15 +130,9 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
     return studio!.api<TaskResult>("POST", `/api/tasks/${task.id}/workflow/submit`, { sessionId, summary: `${task.title}交付`, verification: "隔离验证依赖、当前归属、交付与验收链路。", acceptanceChecks: [{ criterion: "前置任务与归属", status: "verified", detail: "已核对前置记录。" }] });
   };
   const accept = (manager: { task: Task; session: Session }, result: TaskResult) => studio!.api<TaskResult>("POST", `/api/tasks/${manager.task.id}/workflow/review`, { sessionId: manager.session.id, resultId: result.id, accept: true, review: "已对照真实前置及验证证据，验收通过。" });
-  const started = async (task: Task) => {
-    await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === task.id)?.id, { timeout: 60_000 }).toBeTruthy();
-    const session = (await state()).sessions.find((s) => s.taskId === task.id)!;
-    await settled(session.id);
-    return session;
-  };
   const preResult = await submit(prerequisite.task, prerequisite.session.id);
   await accept(assetsLead, preResult);
-  const implementationSession = await started(implementation);
+  const implementationSession = await started(implementation.id);
   await expect(card.getByTestId("card-waiting")).toHaveCount(0);
   expect((await state()).sessions.some((s) => s.taskId === check.id)).toBe(false);
   const input = await studio.api<SessionItem[]>("GET", `/api/sessions/${implementationSession.id}/items`);
@@ -147,7 +143,7 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
   expect(implementationResult.prerequisiteResultIds).toEqual([preResult.id]);
   expect(implementationResult.contextMismatch).toBeUndefined();
   await accept(coordinator, implementationResult);
-  const checkSession = await started(check);
+  const checkSession = await started(check.id);
   const checkResult = await submit(check, checkSession.id);
   expect(checkResult.prerequisiteResultIds).toEqual([implementationResult.id]);
   await accept(coordinator, checkResult);

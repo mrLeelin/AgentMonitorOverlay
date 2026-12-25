@@ -232,7 +232,7 @@ test("a legacy commissioned bot submits one real mock delivery and follows the a
     await expect(waiting.getByTestId("focus-merged-reminder")).toContainText("提交交付时");
     await expect(focus.getByTestId("focus-bot-reminder")).toHaveCount(0);
     await screenshot(app, "studio", "bot-employee-focus", focus, "focus");
-    await waiting.getByRole("button").click();
+    await waiting.getByRole("button", { name: /背包联调.*待验收/ }).click();
     await expect.poll(() => studio.api("GET", "/api/bot-reminders")).toEqual([]);
     await expect(waiting).toHaveCount(1);
     await page.getByRole("button", { name: "验收交付", exact: true }).click({ timeout: 12000 });

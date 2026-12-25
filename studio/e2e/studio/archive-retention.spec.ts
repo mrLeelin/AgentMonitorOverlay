@@ -56,17 +56,16 @@ test("工单工作树回收独立于归档任务删除，可更改期限和关�
   await expect(settings.getByRole("button", { name: "回收设置", exact: true })).toHaveCount(0);
   await selectSettingsPage(settings, "工作树管理");
   await expect(task).toHaveCount(0);
-  const policy = page.getByRole("dialog", { name: "工单工作树自动回收", exact: true });
-  const worktree = policy.getByRole("combobox", { name: "归档后多久回收", exact: true });
-  const open = () => settings.getByRole("button", { name: "回收设置", exact: true }).click();
+  const policy = settings.getByTestId("worktree-reclaim-panel");
+  const worktree = policy.getByRole("combobox", { name: "工单归档后多久回收", exact: true });
+  const open = () => settings.getByRole("tab", { name: "回收设置", exact: true }).click();
   await open();
   await expect(worktree).toHaveValue("");
-  await expect(worktree.locator("option")).toHaveText(["关闭自动回收", "1 天后", "3 天后", "7 天后", "14 天后", "30 天后", "90 天后"]);
+  await expect(worktree.locator("option")).toHaveText(["关闭自动回收", "归档后 1 天", "归档后 3 天", "归档后 7 天", "归档后 14 天", "归档后 30 天", "归档后 90 天"]);
   for (const value of ["7", "14", ""]) {
     await worktree.selectOption(value);
-    await policy.getByRole("button", { name: "保存设置", exact: true }).click();
-    await expect(policy).toHaveCount(0);
     await expect.poll(async () => (await studio!.api<{ planeWorktreeRetentionDays: number | null }>("GET", "/api/settings")).planeWorktreeRetentionDays).toBe(value ? Number(value) : null);
+    await expect(worktree).toBeEnabled();
     await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await open();
@@ -74,16 +73,19 @@ test("工单工作树回收独立于归档任务删除，可更改期限和关�
     expect(await studio.api("GET", "/api/data/retention")).toEqual({ taskRetentionDays: 7 });
   }
   await worktree.selectOption("7");
+  await expect.poll(() => studio!.api("GET", "/api/settings")).toMatchObject({ planeWorktreeRetentionDays: 7 });
   await expect(worktree).toHaveValue("7");
+  await worktree.scrollIntoViewIfNeeded();
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "plane-worktree-retention-dark", page);
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await screenshot(app, "studio", "plane-worktree-retention-light", page);
-  await policy.getByRole("button", { name: "取消", exact: true }).click();
   await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.evaluate(() => { localStorage.setItem("amo.settings.size", JSON.stringify({ w: 640, h: 460 })); });
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await open();
-  await expect(worktree).toBeVisible();
+  await expect(worktree).toHaveValue("7");
+  await worktree.scrollIntoViewIfNeeded();
+  await expect(worktree).toBeInViewport();
   await screenshot(app, "studio", "plane-worktree-retention-small", page);
 });

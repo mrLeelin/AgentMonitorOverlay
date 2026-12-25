@@ -188,7 +188,9 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(page.getByText("已安排接力。",{exact:true})).toBeVisible({timeout:20000});
     await expect(page.getByRole("button",{name:/bot_collaborate.*失败/})).toHaveCount(0);
     await expect(card.getByText("确认协作")).toHaveCount(0);
-    await card.getByRole("button",{name:/展开协作详情/}).click();
+    // The avatar in the middle of the bar opens the Bot's station. Click the visible details label.
+    const expand=async()=>card.getByRole("button",{name:/展开协作详情/}).getByText("详情",{exact:true}).click();
+    await expand();
     await expect(card.getByRole("button",{name:"打开画布"})).toBeVisible({timeout:15000});
     await expect(card.getByRole("button",{name:"查看主控"})).toBeVisible({timeout:15000});
     await expect(card.getByRole("button",{name:"原任务"})).toHaveCount(0);
@@ -209,17 +211,17 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
     await screenshot(app,"studio","chat-collaboration-lead-clean",page);
     await openOrigin();
-    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await expand();
     await card.locator(".collaboration-step").first().locator("button.collaboration-badge").click();
     await expect(page.getByRole("textbox",{name:"输入消息"})).toBeVisible({timeout:15000});
     await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
     await screenshot(app,"studio","chat-collaboration-step-clean",page);
     await openOrigin();
-    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await expand();
     await card.getByRole("button",{name:"打开画布"}).click();
     await expect(page.getByTestId("canvas-viewport")).toBeVisible({timeout:15000});
     await openOrigin();
-    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await expand();
     await card.getByText("停止后续工作").click();
     await card.getByRole("button",{name:"确认停止"}).click();
     await expect(card).toContainText("已停止后续工作");

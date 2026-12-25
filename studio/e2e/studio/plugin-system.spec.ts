@@ -416,7 +416,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await close();
       await teamButton.click();
       await expect(teamButton).toHaveAttribute("aria-pressed", "true");
-      await expect(teamButton.locator("svg path")).toHaveAttribute("d", "M7 3v14m6-14v14");
+      await expect(teamButton.locator("svg.lucide-user-round-check")).toBeVisible();
       await expect(page.locator("#studio-team-board")).toBeVisible();
       await expect.poll(() => remote.polls.boardPage).toBeGreaterThan(0);
     });
