@@ -19,9 +19,11 @@ test.afterEach(async () => {
 });
 
 async function openTask(s: Studio, dir: string, text = "hello") {
+  // Start this attachment flow on a connected board. The initial snapshot gap has its own board-startup test.
+  await expect(s.page.getByTestId("host-status")).toHaveText("Host 运行中", { timeout: 15_000 });
   const ws = await s.api<Workspace>("POST", "/api/workspaces", { path: dir });
   const created = await s.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "附件", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text } });
-  await s.page.getByTestId("task-card").first().click();
+  await s.page.locator(`[data-testid="task-card"][data-task-id="${created.task.id}"]`).click();
   await expect(s.page.getByTestId("task-title")).toHaveText("附件");
   await expect(lastAgent(s.page)).toContainText(`MOCK: ${text}`, { timeout: 30_000 });
   return { ws, ...created };
