@@ -68,7 +68,7 @@
   background: light-dark(var(--chat-code-banner), transparent);
 }
 /* The message bubble uses --selected already, so text selection needs its own colour. */
-.studio-workbench .thread ::selection { background: light-dark(#c7d2fe, #374999); color: light-dark(#18181b, #ffffff); }
+.studio-workbench .thread ::selection { background: light-dark(#a5b4fc, #374999); color: light-dark(#18181b, #ffffff); }
 .studio-workbench .btn-primary { background: var(--action-fill); color: var(--on-primary); border-color: var(--action-fill); }
 .studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); border-color: var(--action-fill-hover); }
 .studio-workbench :is(.topbar, .column-head) { border-bottom-color: var(--border); }

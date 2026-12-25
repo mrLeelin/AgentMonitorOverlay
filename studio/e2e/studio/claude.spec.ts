@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { StateSnapshot, Workspace } from "@amo-studio/protocol";
+import type { SessionItem, StateSnapshot, Workspace } from "@amo-studio/protocol";
 import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -25,6 +25,7 @@ test("a Claude session: approve a command, queue a message, branch, follow a sub
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await pickDraftProject(page, "alpha");
   await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Mock Claude", exact: true }).click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude", exact: true }).click();
   await page.getByLabel("第一句话").fill("[[shell: mkdir e2e-claude-dir]]");
   await page.getByLabel("第一句话").press("Enter");
@@ -49,22 +50,23 @@ test("a Claude session: approve a command, queue a message, branch, follow a sub
   await expect(page.locator(".composer-hint")).toContainText("本轮结束后发出");
   await composer.fill("after the slow one");
   await page.getByRole("button", { name: "排队" }).click();
-  // 立即发送 (2026-11-02): the queued message says it waits, and its button makes the turn give way to it.
-  const waiting = page.getByTestId("msg-delivery");
-  await expect(waiting).toHaveAttribute("data-delivery", "held", { timeout: 10_000 });
-  await expect(waiting).toContainText("等这一轮结束后送进去");
+  // The queue moved above the composer. Verify the actual delivery state as well as its controls.
+  const waiting = page.getByTestId("queued-message");
+  await expect(waiting).toContainText("after the slow one");
+  const [main] = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions;
+  const queued = await studio.api<SessionItem[]>("GET", `/api/sessions/${main!.id}/items`);
+  expect(queued.filter(item => item.type === "user" && item.delivery === "held")).toMatchObject([{ text: "after the slow one" }]);
   await screenshot(studio.app, "send-now", "send-now-01-waiting", page);
   // The row shows the request was made and disables 立即发送 until the held message goes out.
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/send-now", async (route) => (await held, route.continue()));
   await waiting.getByTestId("send-now").click();
-  await expect(waiting).toContainText("正在送进去");
   await expect(waiting.getByTestId("send-now")).toBeDisabled();
   await screenshot(studio.app, "send-now", "send-now-01b-interrupting", page);
   release();
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: after the slow one", { timeout: 30_000 });
-  await expect(page.getByTestId("msg-delivery")).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
   await expect(page.getByRole("button", { name: "发送" })).toBeVisible();
   // Ctrl+Enter while it works sends at once as well; the slow reply is cut short.
   await composer.fill("[[slow]]");

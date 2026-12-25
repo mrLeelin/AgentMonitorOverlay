@@ -201,7 +201,9 @@ export function FilePreview({ link, file, line, endLine, column, diff, onClose, 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('.ctx-menu, .model-menu, .usage-panel, [role="dialog"], [role="listbox"]')) return;
+      // Session info and effort pickers stay mounted as native popovers while closed.
+      const overlays = document.querySelectorAll('.ctx-menu, .model-menu, .usage-panel, [role="dialog"], [role="listbox"]');
+      if (Array.from(overlays).some(overlay => overlay.getClientRects().length > 0)) return;
       const el = document.activeElement;
       if (el instanceof HTMLElement && el.matches("input, textarea, select, [contenteditable]") && !el.closest(".file-preview")) return;
       onClose();

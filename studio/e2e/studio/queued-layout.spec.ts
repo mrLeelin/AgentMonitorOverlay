@@ -92,6 +92,31 @@ test("排队消息显示在输入框上方", async () => {
     await page.getByLabel("输入消息").fill("这条应该最先送达");
     await page.getByRole("button", { name: "排队", exact: true }).click();
     await expect(queued).toHaveText(["编辑后的排队消息", "这条应该最先送达"]);
+    // A delayed refusal leaves both entries intact. Retrying must not require switching sessions.
+    const now = queued.first().getByTestId("send-now");
+    let release!: () => void;
+    const response = new Promise<void>(resolve => { release = resolve; });
+    let attempts = 0;
+    await page.route("**/send-now", async route => {
+      attempts++;
+      await response;
+      await route.fulfill({ status: 409, json: { error: { code: "conflict", message: "测试：当前会话暂时无法立即发送" } } });
+    }, { times: 1 });
+    await now.click();
+    try {
+      await expect.poll(() => attempts).toBe(1);
+      await expect(now).toBeDisabled();
+      await expect(now).toHaveAttribute("aria-busy", "true");
+      await expect(queued.last().getByTestId("send-now")).toBeDisabled();
+      await expect(handle(1)).toBeDisabled();
+      await expect(queued.first().getByRole("button", { name: "编辑消息" })).toBeDisabled();
+      await expect(queued.first().getByRole("button", { name: "删除排队消息" })).toBeDisabled();
+    } finally { release(); }
+    await expect(page.getByText("测试：当前会话暂时无法立即发送", { exact: true })).toBeVisible();
+    await expect(now).toBeEnabled();
+    await expect(queued.first().getByRole("button", { name: "编辑消息" })).toBeEnabled();
+    await expect(page.locator(".composer-hint")).not.toContainText("正在打断");
+    await expect(queued).toHaveText(["编辑后的排队消息", "这条应该最先送达"]);
     await handle(1).press("ArrowUp");
     await expect(queued).toHaveText(["这条应该最先送达", "编辑后的排队消息"]);
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });

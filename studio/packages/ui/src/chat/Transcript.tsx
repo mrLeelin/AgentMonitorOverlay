@@ -64,7 +64,7 @@ interface TranscriptProps {
   keepTurn?: string;
   earlier?: EarlierItems | undefined;
   /** 立即发送 a message still waiting, or 重新发送 one never read (2026-11-02); absent: no buttons (read only). */
-  onDelivery?(itemId: string, action: DeliveryAction): void;
+  onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean>;
   /**
    * 立即发送 was asked and the turn has not given way yet (2026-11-03, 问题 #16: the turn can take a while to stop, and
    * the row still read 「等待送达 · 立即发送」 as if the send had not gone): waiting messages say it is being interrupted.
@@ -93,7 +93,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   }, [onApprove, onJump, onDelivery]);
   const approve = useCallback<TranscriptProps["onApprove"]>((item, decision) => actions.current.onApprove(item, decision), []);
   const jump = useCallback<TranscriptProps["onJump"]>((id) => actions.current.onJump(id), []);
-  const deliver = useCallback((id: string, action: DeliveryAction) => actions.current.onDelivery?.(id, action), []);
+  const deliver = useCallback((id: string, action: DeliveryAction) => actions.current.onDelivery?.(id, action) ?? Promise.resolve(false), []);
   const deliveryAction = onDelivery ? deliver : undefined;
   const delivery = useMemo(() => ({ onDelivery: deliveryAction, givingWay, waitsForSubagents }), [deliveryAction, givingWay, waitsForSubagents]);
   const sessionRunning = session?.status === "running" || session?.status === "awaiting-approval" || session?.status === "awaiting-answer";
@@ -597,9 +597,9 @@ function DeliveryLine({ item, report = false }: { item: Extract<SessionItem, { t
           data-testid={waiting ? "send-now" : "resend"}
           disabled={asked}
           title={waiting ? "打断当前这一步，让模型马上读到这条" : "把这条消息再发一次"}
-          onClick={() => {
+          onClick={async () => {
             setAsked(true);
-            onDelivery(itemId, waiting ? "now" : "resend");
+            if (!await onDelivery(itemId, waiting ? "now" : "resend")) setAsked(false);
           }}
         >
           {waiting ? "立即发送" : asked ? "正在发送…" : "重新发送"}

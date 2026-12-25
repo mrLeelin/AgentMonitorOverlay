@@ -32,7 +32,7 @@ it("keeps the original instruction and puts additions before hidden references",
 
 it("binds queue text, image counts, order and actions to the current rows", () => {
   const render = (items: SessionItem[]) => renderToStaticMarkup(createElement(MessageQueue, {
-    items, link: { url: "", token: "" }, sessionId: "test", remote: false, onSend() {},
+    items, link: { url: "", token: "" }, sessionId: "test", remote: false, async onSend() { return true; },
   }));
   for (const [text, count, reverse] of [["首条", 1, false], ["已修改", 3, true]] as const) {
     const row = { type: "user", delivery: "held", fromPerson: true, afterTurn: true };

@@ -5,6 +5,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import type { OpenInApps, OpenInResult, Session, Task, Workspace } from "@amo-studio/protocol";
 import { defaultScript, DEMO_FILE, DEMO_FILE_TEXT } from "@amo-studio/testkit";
 import { launchStudio, screenshot, settlePaint, type Studio, confirmBookmarkNote } from "../support/studio.js";
+import { applyDefaultSkin } from "../support/settings.js";
 
 // S12-C: files in the conversation. Names in a reply, tool rows and file chips become links when the file exists. Stage
 // 13 (S13-A): a click opens the viewer window (查看器: one preview window, reused until 固定), Ctrl+click VS Code, a
@@ -201,7 +202,9 @@ test("explicit directory links in a reply open their folders in Explorer", async
   expect(viaMenu.asked).toEqual({ app: "explorer", path: sprite });
 
   await expect(reply.locator("code", { hasText: "Assets/Sprite" })).toBeVisible();
-  await expect(reply.getByTestId("file-link")).toHaveCount(2);
+  await expect(reply.getByTestId("file-link").filter({ hasText: "Assets/Sprite" })).toHaveAttribute("data-path", sprite);
+  await expect(reply.getByTestId("file-link")).toHaveCount(3);
+  await expect(reply.getByRole("link", { name: "不存在的目录" })).toHaveCount(0);
   expect(viewers(app)).toHaveLength(0);
   await screenshot(app, "studio", "chat-directory-links", page);
 });
@@ -379,7 +382,13 @@ test("names of existing files in a reply open the viewer, the quick look, VS Cod
   await expect(preview.getByTestId("mark-file")).toHaveText("已加书签");
   await expect(preview.getByTestId("mark-file")).toHaveAttribute("data-marked", "");
 
-  // Esc closes it; the right column comes back.
+  // The first Esc belongs to the visible popover. Once it is hidden, Esc closes the preview.
+  await page.getByTestId("thread-model").click();
+  const info = page.getByRole("dialog", { name: "会话信息", exact: true });
+  await expect(info).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(info).toHaveCount(0);
+  await expect(preview).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "任务侧栏" })).toBeVisible();
@@ -491,7 +500,11 @@ test("a finished turn lists the files it changed; each opens its diff, then the 
   await expect(review.getByTestId("review-file-head")).toContainText(DEMO_FILE);
   expect(app.windows().filter((w) => w.url().includes("#review"))).toHaveLength(1);
   // The explicit Git action continues to open the repository's current changes in its own window.
-  await page.getByTestId("msg-user").getByTestId("msg-file").click({ button: "right" });
+  const originalFile = page.getByTestId("msg-user").getByTestId("msg-file");
+  await originalFile.scrollIntoViewIfNeeded();
+  await settlePaint(page);
+  await originalFile.click({ button: "right" });
+  await expect(page.getByTestId("file-menu").getByRole("menuitem", { name: "查看未提交的改动" })).toBeEnabled();
   const gitReview = await nextWindow(app, () => page.keyboard.press("d"));
   await expect(gitReview.getByTestId("toast")).toHaveText(/这个文件没有未提交的改动/);
   await expect(gitReview.getByTestId("review-file-head")).toContainText("aaa-other.txt");
@@ -499,7 +512,7 @@ test("a finished turn lists the files it changed; each opens its diff, then the 
 
   // The dark theme, with the turn's diff open again.
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("dialog", { name: "设置" }).getByRole("radio", { name: "深色" }).click();
+  await applyDefaultSkin(page.getByRole("dialog", { name: "设置", exact: true }), "dark");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "设置" })).toHaveCount(0);
   await row.click();

@@ -31,6 +31,19 @@ export async function selectSettingsPage(dialog: Locator, name: string): Promise
   await tab.click();
 }
 
+export async function applyDefaultSkin(dialog: Locator, mode: "light" | "dark"): Promise<void> {
+  await selectSettingsPage(dialog, "外观皮肤");
+  const card = dialog.getByTestId(mode === "light" ? "skin-card-default-light" : "skin-card-default");
+  await card.click();
+  await expect(card).toHaveAttribute("aria-pressed", "true");
+  const save = dialog.getByTestId("skin-save");
+  if (await save.isEnabled()) {
+    await save.click();
+    await expect(dialog.getByTestId("skin-status")).toContainText("已应用");
+  }
+  await expect(dialog.page().locator("html")).toHaveAttribute("data-theme", mode);
+}
+
 export async function applySkinOption(dialog: Locator, current: string, next: string): Promise<void> {
   await selectSettingsPage(dialog, "外观皮肤");
   await dialog.getByRole("tab", { name: "形态进阶" }).click();

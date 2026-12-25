@@ -6,7 +6,7 @@ import type { Session, SessionItem, Task, Workspace } from "@amo-studio/protocol
 import { removeTempDir, startFakeAppServer, type FakeAppServer } from "@amo-studio/testkit";
 import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
-import { applySkinOption, selectSettingsPage } from "../support/settings.js";
+import { applyDefaultSkin, applySkinOption, selectSettingsPage } from "../support/settings.js";
 
 // Chat panel against the real Codex app-server and the mock model: approvals, steer, interrupt, subagents.
 
@@ -473,8 +473,8 @@ test("the chat runner can animate while Windows has animations off", async () =>
 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  await selectSettingsPage(dialog, "界面");
-  await expect(dialog.getByText("HDR 显示（scRGB）")).toBeVisible();
+  await selectSettingsPage(dialog, "外观皮肤");
+  await expect(dialog.getByLabel("HDR 显示（scRGB）")).toBeVisible();
   await expect(dialog.getByText(/工作状态小人|Focus 桌宠/)).toHaveCount(0);
   await screenshot(app, "studio", "interface-hdr", page);
   await applySkinOption(dialog, "小人：跟随系统", "小人：始终播放");
@@ -510,9 +510,11 @@ test("input settings keep follow-ups in separate Codex turns and allow Enter to 
   const followup = dialog.getByLabel("后续消息处理方式");
   await expect(followup).toHaveValue("queue");
   await enter.selectOption("newline-shift");
-  await dialog.getByRole("radio", { name: "深色", exact: true }).click();
+  await applyDefaultSkin(dialog, "dark");
+  await selectSettingsPage(dialog, "对话与快捷键");
   await screenshot(app, "studio", "input-settings-dark", page);
-  await dialog.getByRole("radio", { name: "浅色", exact: true }).click();
+  await applyDefaultSkin(dialog, "light");
+  await selectSettingsPage(dialog, "对话与快捷键");
   await screenshot(app, "studio", "input-settings-light", page);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -526,7 +528,7 @@ test("input settings keep follow-ups in separate Codex turns and allow Enter to 
   await input.fill("第二条跟进");
   await page.getByRole("button", { name: "排队", exact: true }).click();
   const items = () => studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
-  const pending = page.getByTestId("msg-delivery");
+  const pending = page.getByTestId("queued-message");
   await expect(pending).toHaveCount(2);
   const before = await items();
   expect(before.filter((item) => item.type === "user" && item.delivery === "held").map((item) => item.type === "user" && item.text)).toEqual([

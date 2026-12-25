@@ -1,8 +1,8 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
+import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
@@ -13,7 +13,9 @@ test("message and tool pictures open in a separate viewer while the conversation
   const { app, page } = studio;
   const dir = studio.workspace("图片窗口");
   const picture = join(dir, "参考图.png");
-  copyFileSync(join(studioRoot, "screenshots", "studio", "board-column-new-task.png"), picture);
+  // Use a real image from this isolated window so the test also runs on a clean checkout.
+  await page.getByRole("button", { name: "+ 新任务", exact: true }).waitFor();
+  await page.screenshot({ path: picture });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
   await studio.api("POST", "/api/tasks", { title: "对话图片窗口", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: "查看参考图" } });
   await page.getByTestId("task-card").filter({ hasText: "对话图片窗口" }).click();

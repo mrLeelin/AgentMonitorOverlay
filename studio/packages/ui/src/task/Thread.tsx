@@ -139,7 +139,7 @@ interface ThreadProps {
   onSend(text: string, attachments: string[], delivery: { now: boolean; afterTurn: boolean }): Promise<boolean>;
   onInterrupt(): void;
   /** 立即发送 a waiting message / 重新发送 one never read (the buttons under it). */
-  onDelivery?(itemId: string, action: DeliveryAction): void;
+  onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean>;
   /** Annotating in place (the bubble by the selection): resolve true once saved. */
   onSaveAnnotation(anchor: SelectionAnchor, note: string): Promise<boolean>;
   /** 书签 (2026-10-19) on the selection bar: the selected passage under the session's topic. */
@@ -568,14 +568,22 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     if (!generating) setHaltAsked(null);
   }, [generating]);
   const halting = generating && haltAsked && haltAsked.sessionId === session?.id ? haltAsked.kind : null;
-  const askHalt = (kind: "stop" | "now") => session && setHaltAsked((cur) => (cur?.sessionId === session.id && cur.kind === "stop" ? cur : { sessionId: session.id, kind }));
+  const askHalt = (kind: "stop" | "now") => {
+    if (!session) return;
+    const request = { sessionId: session.id, kind };
+    setHaltAsked(cur => cur?.sessionId === session.id && cur.kind === "stop" ? cur : request);
+    // A failed send cannot clear a newer request, especially after switching sessions.
+    return () => setHaltAsked(cur => cur === request ? null : cur);
+  };
   // Kept the same between keystrokes, as the Transcript is drawn again only when its props change (2026-10-20).
   const halt = useRef(askHalt);
   halt.current = askHalt;
   const deliver = useCallback(
-    (itemId: string, action: DeliveryAction) => {
-      if (action === "now") halt.current("now");
-      onDelivery?.(itemId, action);
+    async (itemId: string, action: DeliveryAction) => {
+      const undo = action === "now" ? halt.current("now") : undefined;
+      const ok = await onDelivery?.(itemId, action) ?? false;
+      if (!ok) undo?.();
+      return ok;
     },
     [onDelivery],
   );
@@ -829,7 +837,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     jumpToEnd();
     const givesWay = action === "now" && sendsNow;
     const afterTurn = !givesWay && !planReview && (action === "opposite" ? !queueAfterTurn : queueAfterTurn);
-    if (givesWay) askHalt("now");
+    const undoHalt = givesWay ? askHalt("now") : undefined;
     // 2026-11-05: a message sent right after 停止 never came back — no row, no error, the composer already empty. Slow:
     // the hint says it is on its way; given up on: its text comes back into the composer, saying why.
     const sid = session?.id ?? "";
@@ -860,7 +868,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       attach.release(sent);
     }
     else {
-      if (givesWay) setHaltAsked((cur) => (cur?.kind === "now" ? null : cur));
+      undoHalt?.();
       setDraft(restoreDraft);
       restoreRouting();
       attach.restore(sent);

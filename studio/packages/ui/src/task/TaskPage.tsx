@@ -629,13 +629,16 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     }
   }
   /** 立即发送 a waiting message, 重新发送 one never read (2026-11-02). */
-  const deliver = (itemId: string, action: DeliveryAction) => {
-    if (!session) return;
+  const deliver = async (itemId: string, action: DeliveryAction) => {
+    if (!session) return false;
     const id = session.id;
-    void run(async () => {
+    let delivered = false;
+    await run(async () => {
       if (action === "now") await call(link, "POST /api/sessions/:id/items/:itemId/send-now", { id, itemId });
       else await call(link, "POST /api/sessions/:id/items/:itemId/resend", { id, itemId });
+      delivered = true;
     });
+    return delivered;
   };
   const workdir = session ? session.cwd ?? sessionWorkspace?.path : undefined;
   const showError = (text: string) => setToast({ text, error: true });
