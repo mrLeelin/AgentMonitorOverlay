@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { relative } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
@@ -117,6 +118,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   /** Shutdown and transfer need the whole connection. A turn only depends on its own subscription. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
   private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], Map<Id, Promise<void>>>();
+  private nextRestoreCheck = Promise.resolve();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
   private readonly modelCache = new Map<Id, { at: number; models: ModelOption[] }>();
@@ -1745,7 +1747,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       pending.set(s.id, queue.run(s.id, async () => {
         if (this.detaching.started || !handle.client.isOpen) return;
         try {
-          if (this.sameBinding(s)) await this.resumeThread(handle, s);
+          if (this.sameBinding(s)) await this.resumeThread(handle, s, undefined, { background: true });
         } catch (err) {
           this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
         }
@@ -1756,11 +1758,18 @@ export abstract class CodexRuntime extends RuntimeBase {
     finally { this.restoringSessions.delete(handle.client); }
   }
 
-  private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"], { verifyLoadedPolicy = false, retryingTurnStart = false } = {}): Promise<boolean> {
+  private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"], { verifyLoadedPolicy = false, retryingTurnStart = false, background = false } = {}): Promise<boolean> {
     const { policyKey, ...config } = await this.resumeConfig(handle, session);
+    if (background) {
+      // Several channels can finish config/read together. Keep the network requests concurrent
+      // but let the Host serve inbox and desktop events between synchronous Git checks.
+      this.nextRestoreCheck = this.nextRestoreCheck.then(() => yieldTurn());
+      await this.nextRestoreCheck;
+      if (this.detaching.started || !handle.client.isOpen) return false;
+    }
     const turnEventsBefore = this.sessionState(session.id).turnEvents;
     const current = this.store.getSession(session.id);
-    if (!current || current.archivedAt || !current.runtimeRef || current.runtimeRef !== session.runtimeRef) return false;
+    if (!current || current.archivedAt || !current.runtimeRef || current.runtimeRef !== session.runtimeRef || current.profileId !== session.profileId) return false;
     const threadId = current.runtimeRef;
     const refresh = this.staleThreadPolicy(handle, current);
     // An automatic reattachment may resume an active Goal. If blocked, an eligible explicit action retries reattachment.

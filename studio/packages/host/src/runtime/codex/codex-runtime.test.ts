@@ -1307,6 +1307,25 @@ describe("CodexRuntime", () => {
       expect(fakeCalls("turn/start")).toHaveLength(5);
     });
 
+    it("gives the Host an event loop turn between cold checkout validations", async () => {
+      const rows = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+        runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "saved-" + i })));
+      await until(() => rows.every(row => idle(row.id)()));
+      const { next, cold } = coldHost();
+      const checked: string[] = [];
+      let outstanding = 0, peak = 0;
+      next.setExecutionValidation(id => {
+        checked.push(id);
+        peak = Math.max(peak, ++outstanding);
+        setImmediate(() => { outstanding--; });
+      });
+      await cold.ensure("p-ds");
+      await until(() => checked.length === rows.length);
+      await next.detachObservers();
+      expect(checked.sort()).toEqual(rows.map(row => row.id).sort());
+      expect(peak).toBe(1);
+    });
+
     it("writes nothing to a session switched to another channel while its goal was read after the resume", async () => {
       const s = await startBusy();
       store.updateSession(s.id, { status: "idle" });
