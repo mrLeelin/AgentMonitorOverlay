@@ -136,9 +136,16 @@ export class Store extends DocumentStore {
       this.db.exec("COMMIT");
       return out;
     } catch (err) {
-      this.db.exec("ROLLBACK");
-      this.cachedValues.clear();
-      this.cachedChars = 0;
+      // SQLite can already have aborted the transaction on SQLITE_FULL or an I/O error. Keep the real error
+      // and never let a provisional result or outbox row survive in the cache, even if rollback itself fails.
+      try {
+        if (this.db.isOpen && this.db.isTransaction) this.db.exec("ROLLBACK");
+      } catch (rollbackError) {
+        throw new AggregateError([err, rollbackError], "数据库写入和回滚均未完成，请核对磁盘空间和数据库状态。", { cause: err });
+      } finally {
+        this.cachedValues.clear();
+        this.cachedChars = 0;
+      }
       throw err;
     }
   }

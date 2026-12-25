@@ -32,6 +32,25 @@ function makeStore(path = ":memory:"): Store {
   return store;
 }
 
+it("discards provisional delivery data when SQLite rolls back automatically on a full database", () => {
+  const store = makeStore(), key = "task-results:full";
+  store.setKv(key, "old");
+  // Limit just this memory database to its existing pages. Do not consume space on the host disk.
+  const pages = Number(store.db.prepare("PRAGMA page_count").get()!.page_count);
+  store.db.exec("PRAGMA max_page_count=" + pages);
+  expect(() => store.transaction(() => {
+    store.setKv(key, "new");
+    expect(store.cachedKv(key)?.value).toBe("new");
+    store.setKv("large-write", "x".repeat(2 * 1024 * 1024));
+  })).toThrow(expect.objectContaining({ errcode: 13 }));
+  expect(store.db.isTransaction).toBe(false);
+  expect(store.getKv(key)?.value).toBe("old");
+  expect(store.cachedKv(key)?.value).toBe("old");
+  store.db.exec("PRAGMA max_page_count=" + (pages + 512));
+  store.transaction(() => store.setKv(key, "retry"));
+  expect(store.cachedKv(key)?.value).toBe("retry");
+});
+
 it("reuses the fixed task and session queries while observing writes, deletions and rollbacks", () => {
   const dbPath = tempDbPath(), store = makeStore(dbPath);
   const workspace = store.addWorkspace({ name: "项目", path: dirname(dbPath) });
