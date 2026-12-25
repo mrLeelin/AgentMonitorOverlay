@@ -1,6 +1,7 @@
 import { workOrder } from "../../store/work-order.js";
+import type { PreparedDiffs } from "../checkout/snapshot.js";
 import { enforceRequired } from "../botdata/task-brief.js";
-import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
+import type { HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { recheckFiles } from "./recheck-files.js";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
@@ -9,6 +10,7 @@ import { Feature, type FeatureHost } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, PENDING_DELIVERY_DECISION, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { recordResult } from "../../store/topic-memory.js";
+import { RESULTS_KEY, taskResults } from "../../store/task-results.js";
 import { newId, type Store } from "../../store/store.js";
 import { BOT_COMMISSION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
 import { assignmentOf, closeDispatchRound, dispatchHistory, observeDispatch, recordDispatch, taskDispatchRoute } from "../../store/task-dispatch-route.js";
@@ -25,8 +27,8 @@ import { WorkerWatch, type WatchSignal, type WorkTurn } from "./worker-watch.js"
 import { parseUnityPlan } from "../../core/unity-test-plan.js";
 import { checkPlayModeReport, checkPlayModeSource, type PlayModeReportPlan } from "./playmode.js";
 
-const RESULTS_KEY = "task-results:";
 const OUTBOX_KEY = "orchestration.outbox";
+const NOTICE_HISTORY_KEY = "orchestration.noticeHistory";
 const RECOVERY_KEY = "orchestration.commandRecovery";
 const WORKER_DECISION = "orchestration.workerDecision:";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
@@ -34,7 +36,7 @@ const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。"
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
 export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
-export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks", "overview", "full"] as const;
+export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks", "overview", "evidence", "worktrees", "full"] as const;
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
@@ -103,16 +105,16 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   currentTerm?: (taskId: Id) => BotLeadTerm | null;
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   projectBotLead?: (taskId: Id) => BotLeadTaskState | null;
-  verifyWorktrees?: ((task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined) & { prepared?: unknown };
-  prepareAcceptance?: (task: Task, result: TaskResult) => Promise<unknown>;
+  verifyWorktrees?: ((task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined) & { prepared?: PreparedDiffs };
+  prepareAcceptance?: (task: Task, result: TaskResult) => Promise<PreparedDiffs>;
   checkResourceRun?: (taskId: Id, sessionId: Id, provider: string | undefined, runId: string, binding?: NonNullable<TaskAcceptanceCheck["testEvidence"]>["binding"]) => NonNullable<NonNullable<TaskAcceptanceCheck["testEvidence"]>["verifiedRun"]>;
   currentTestVersion?: (project: string, provider?: string) => string | undefined;
   currentTestSnapshot?: (project: string) => { version: string; changedPaths: string[] } | undefined;
-  assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean, prepared?: unknown) => void;
-  captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence, prepared?: unknown) => TaskWorktreeEvidence;
+  assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean, prepared?: PreparedDiffs) => void;
+  captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence, prepared?: PreparedDiffs) => TaskWorktreeEvidence;
   refreshWorker?: (task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean) => Promise<void | "busy">;
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
-  assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[], prepared?: unknown) => void;
+  assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[], prepared?: PreparedDiffs) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
   verifiedChecks?: (taskId: Id, resultId: Id, documentId: Id) => Promise<TaskAcceptanceCheck[] | undefined>;
   /** Bot 持卡 step 5b (2026-12-11): a Bot's delivery was just accepted; its lessons go to the Bot's notes (features/bots). */
@@ -132,21 +134,24 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return { ...tree, descendants: tree.descendants.filter(current), direct: tree.direct.filter(current) };
   }
 
-  workflow(taskId: Id, view: "full" | "pending" | "local" = "full"): TaskWorkflow {
-    this.requireTask(taskId);
+  workflow(taskId: Id, view: "full" | "pending" | "local" | "current" = "full"): TaskWorkflow {
+    const owner = this.requireTask(taskId);
     const tasks = this.store.listTasks();
     const ids = new Set([taskId, ...this.deliveryTree(taskId, tasks).descendants.map((t) => t.id)]);
+    const currentRoot = view === "current" && !owner.managerTaskId ? this.results(taskId).filter(r => !r.managerTaskId) : undefined;
     const local = view === "local" ? {
       assignments: {} as NonNullable<TaskWorkflow["assignments"]>,
       dispatchHistory: {} as NonNullable<TaskWorkflow["dispatchHistory"]>,
     } : undefined;
     return {
       ...local,
+      ...(currentRoot && { rootResultCount: currentRoot.length }),
       rootTaskId: managementRoot(tasks, taskId, DELIVERY_TREE)?.id ?? null,
       results: [...ids].flatMap((id) => {
         const owner = this.store.getTask(id);
         if (!owner || !retainsDelivery(owner)) return [];
-        const results = this.results(id);
+        const results = id === taskId && currentRoot ? currentRoot : this.results(id);
+        if (view === "current") return results.slice(-1);
         if (local) {
           const original = assignmentOf(this.store, id);
           const history = dispatchHistory(this.store, id);
@@ -159,21 +164,30 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         return latest && !this.acceptedInTree(owner, latest, latest.id, tasks) ? [latest] : [];
       }),
       decisions: this.store.listDecisions({ state: "open" }).filter((d) => d.routedToTaskId === taskId),
-      // pending: only notices still on their way or failed (2026-11-17); the delivered history grew with every 主控 read.
-      deliveryNotices: this.notices().filter((n) => ids.has(n.sourceTaskId) || ids.has(n.targetTaskId)).map((n) => {
-        const row = this.store.getItem(n.messageId ?? n.id);
-        const state = n.expiredAt || row?.type === "user" && row.delivery === "expired" ? "expired" as const : row?.type === "user" ? row.delivery === "unsent" ? "failed" as const : row.delivery === "held" ? "waiting" as const : "delivered" as const : n.error ? "failed" as const : "waiting" as const;
-        return { id: n.id, taskId: n.targetTaskId, state, detail: state === "expired" || state === "failed" ? n.expiredReason || (row?.type === "user" ? row.deliveryReason : undefined) || n.error || "通知发送失败。" : state === "waiting" ? "等待目标会话空闲后发送。" : "已送入会话。", ...(n.replacesNoticeId ? { replacesNoticeId: n.replacesNoticeId } : {}) };
-      }).filter((n) => view !== "pending" || n.state === "waiting" || n.state === "failed"),
-      deliveryIssues: this.notices().filter((n) => (ids.has(n.sourceTaskId) || ids.has(n.targetTaskId)) && this.valid(n)).flatMap((n) => {
-        const row = this.store.getItem(n.messageId ?? n.id);
-        const unsent = row?.type === "user" && row.delivery === "unsent";
-        return unsent || (!row && n.error) ? [{ id: n.id, taskId: n.targetTaskId, detail: (row?.type === "user" ? row.deliveryReason : undefined) || n.error || "通知未送达，请进入目标任务的会话重新发送。" }] : [];
-      }),
+      ...this.workflowNotices(ids, view === "pending" || view === "current"),
     };
   }
 
-  results(taskId: Id): TaskResult[] { return JSON.parse(this.store.getKv(RESULTS_KEY + taskId)?.value ?? "[]") as TaskResult[]; }
+  private workflowNotices(ids: Set<Id>, pending: boolean) {
+    const deliveryNotices: NonNullable<TaskWorkflow["deliveryNotices"]> = [], deliveryIssues: TaskWorkflow["deliveryIssues"] = [];
+    for (const n of this.notices()) {
+      if (!ids.has(n.sourceTaskId) && !ids.has(n.targetTaskId)) continue;
+      // A producer tombstone is final, including after archival removes the original session item.
+      if (pending && (n.expiredAt || n.retiredAt)) continue;
+      const row = n.expiredAt || n.retiredAt ? undefined : this.store.getItem(n.messageId ?? n.id);
+      const state = n.expiredAt || row?.type === "user" && row.delivery === "expired" ? "expired" : n.retiredAt ? "delivered" :
+        row?.type === "user" ? row.delivery === "unsent" ? "failed" : row.delivery === "held" ? "waiting" : "delivered" : n.error ? "failed" : "waiting";
+      if (pending && state !== "waiting" && state !== "failed") continue;
+      const ref = { id: n.id, taskId: n.targetTaskId };
+      const reason = (row?.type === "user" ? row.deliveryReason : undefined) || n.error;
+      const detail = state === "expired" || state === "failed" ? n.expiredReason || reason || "通知发送失败。" : state === "waiting" ? "等待目标会话空闲后发送。" : "已送入会话。";
+      deliveryNotices.push({ ...ref, state, detail, ...(n.replacesNoticeId ? { replacesNoticeId: n.replacesNoticeId } : {}) });
+      if (state === "failed" && this.valid(n)) deliveryIssues.push({ ...ref, detail: reason || "通知未送达，请进入目标任务的会话重新发送。" });
+    }
+    return { deliveryNotices, deliveryIssues };
+  }
+
+  results(taskId: Id): TaskResult[] { return taskResults(this.store, taskId); }
 
   /** Compare only the explicit management tree. This never creates a turn or consumes a delivery notice. */
   leadDigest(session: Session) {
@@ -309,7 +323,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   /** Same readable scope as workflow; a result id never grants authority to accept or manage its owner. */
-  readResult(taskId: Id, resultId: Id, offset = 0, section?: typeof RESULT_SECTIONS[number], limit = 6000): TaskResultPage {
+  readResult(taskId: Id, resultId: Id, offset = 0, section?: typeof RESULT_SECTIONS[number], limit = section === "evidence" ? 24_000 : 6000): TaskResultPage {
     const task = this.requireTask(taskId);
     const tasks = this.store.listTasks();
     const resolvedId = resultId === "latest" ? this.results(task.id).at(-1)?.id : resultId;
@@ -320,7 +334,16 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const results = this.results(owner.id), result = results.find((r) => r.id === resolvedId);
       if (!result) continue;
       // Paging the complete JSON preserves every field, including review and requirement-resolution evidence.
-      const text = section === "overview"
+      const text = section === "evidence"
+        ? JSON.stringify({
+            id: result.id, taskId: result.taskId, summary: result.summary, verification: result.verification, acceptanceChecks: result.acceptanceChecks ?? [],
+            contextMismatch: result.contextMismatch, contextResolution: result.contextResolution, review: result.review, userReview: result.userReview,
+            worktrees: result.worktrees?.map(({ changedPaths, integrations, ...tree }) => ({
+              ...tree, changedCount: changedPaths?.length, integrationCount: integrations?.length,
+            })),
+          })
+        : section === "worktrees" ? JSON.stringify(result.worktrees ?? [])
+        : section === "overview"
         ? JSON.stringify({
             id: result.id, taskId: result.taskId, state: result.state, createdAt: result.createdAt, updatedAt: result.updatedAt,
             summary: result.summary, ...(result.review ? { review: result.review } : {}),
@@ -431,13 +454,56 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (latest && (previous?.id !== latest.id || latest.state !== previous.state || latest.review !== previous.review)) recordResult(this.store.db, latest);
     });
   }
-  private outbox?: { row: ReturnType<Store["getKv"]>; notices: Notice[] };
+  private history?: { row: ReturnType<Store["getKv"]>; records: Map<number, Notice> };
+  private outbox?: { row: ReturnType<Store["getKv"]>; history: Map<number, Notice>; notices: Notice[] };
+
+  // Final receipts are immutable, but their IDs still prevent replay and their order matters after rerouting.
+  // Record their original positions so one old, still-open question never pins all subsequent history to the write path.
+  private noticeHistory(): Map<number, Notice> {
+    const row = this.store.cachedKv(NOTICE_HISTORY_KEY);
+    if (!this.history || this.history.row !== row) {
+      const records = new Map<number, Notice>(JSON.parse(row?.value ?? "[]"));
+      this.history = { row, records };
+    }
+    return this.history.records;
+  }
+
   private notices(): readonly Notice[] {
-    const row = this.store.cachedKv(OUTBOX_KEY);
-    if (!this.outbox || this.outbox.row !== row) this.outbox = { row, notices: JSON.parse(row?.value ?? "[]") as Notice[] };
+    const row = this.store.cachedKv(OUTBOX_KEY), history = this.noticeHistory();
+    if (!this.outbox || this.outbox.row !== row || this.outbox.history !== history) {
+      const recent = JSON.parse(row?.value ?? "[]") as Notice[];
+      let next = 0;
+      const notices = history.size ? Array.from({ length: history.size + recent.length }, (_, index) => {
+        const archived = history.get(index);
+        if (archived?.retiredAt || archived?.expiredAt) return archived;
+        if (archived || !recent[next]) throw new HostError("conflict", "管理通知历史与待投递记录不一致，已保留原记录。");
+        return recent[next++]!;
+      }) : recent;
+      this.outbox = { row, history, notices };
+    }
     return this.outbox.notices;
   }
-  private saveNotices(notices: Notice[]): void { this.store.setKv(OUTBOX_KEY, JSON.stringify(notices)); }
+
+  private saveNotices(notices: Notice[]): void {
+    const history = this.noticeHistory();
+    const recent = notices.filter((n, index) => {
+      const archived = history.get(index);
+      if (archived && archived.id !== n.id) throw new HostError("conflict", "管理通知顺序已变化，请重新读取。");
+      return !archived;
+    });
+    const terminal = (n: Notice) => !!(n.expiredAt || n.retiredAt);
+    if (recent.filter(terminal).length < 64) {
+      this.store.setKv(OUTBOX_KEY, JSON.stringify(recent));
+      return;
+    }
+    // Compact in batches and commit both halves together, including when called from a delivery transaction.
+    const records: [number, Notice][] = [];
+    notices.forEach((n, index) => { if (terminal(n)) records.push([index, history.get(index) ?? n]); });
+    this.store.transaction(() => {
+      this.store.setKv(NOTICE_HISTORY_KEY, JSON.stringify(records));
+      this.store.setKv(OUTBOX_KEY, JSON.stringify(recent.filter(n => !terminal(n))));
+    });
+  }
 
   /** Run before inbox recovery: migrate only facts recoverable from durable producer records. */
   prepareInbox(): void {
@@ -453,7 +519,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (tokens.length && receipts.length === tokens.length && roots.length === 1) this.patchNotice(notice.id, { rootTaskId: roots[0] });
         else {
           const pending = !row || row.type === "user" && (row.delivery === "held" || row.delivery === "unsent");
-          const valid = this.valid(notice), root = managementRoot(this.store.listTasks(), notice.sourceTaskId)?.id;
+          const valid = this.valid(notice), root = managementRoot(id => this.store.getTask(id), notice.sourceTaskId)?.id;
           const currentText = valid && pending ? this.currentBusiness(notice) : null;
           this.store.transaction(() => {
             this.expireNotice(notice, `历史管理根缺少可核验依据，原通知永久终止。${notice.error ? `原发送记录：${notice.error}` : ""}`);
@@ -505,7 +571,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   private humanReviewable(task: Task): boolean {
     return !task.managerTaskId && (task.lead
-      ? managementRoot(this.store.listTasks(), task.id)?.id === task.id
+      ? managementRoot(id => this.store.getTask(id), task.id)?.id === task.id
       : isOrderWorker(this.store, task.id) || independentBotReview(task));
   }
 
@@ -516,7 +582,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (allowPlaneWorker && task && independentBotWork(task) && task.commissionedReviewDisabled && !isOrderWorker(this.store, task.id)) {
       throw new HostError("conflict", "这张任务已关闭交付与验收，请直接在对话中回复产出和验证情况。");
     }
-    if (!task || task.archivedAt || task.remote || session.archivedAt || session.kind === "sub" || session.writer === "archived" || (!managementRoot(this.store.listTasks(), task.id) && !(allowPlaneWorker && this.humanReviewable(task)))) throw new HostError("bad_request", "此操作需要有效管理树中的本地任务会话。");
+    if (!task || task.archivedAt || task.remote || session.archivedAt || session.kind === "sub" || session.writer === "archived" || (!managementRoot(id => this.store.getTask(id), task.id) && !(allowPlaneWorker && this.humanReviewable(task)))) throw new HostError("bad_request", "此操作需要有效管理树中的本地任务会话。");
     if (task.topicId) this.requireLiveTopic(task.topicId);
     return { session, task };
   }
@@ -576,8 +642,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return { resultIds: results.map((result) => result.id).sort(), acceptedAt: results.map((result) => result.updatedAt).sort().at(-1)! };
   }
 
-  private ready(task: Task, localLead = false): Id[] {
-    const { descendants, direct } = this.deliveryTree(task.id);
+  private ready(task: Task, localLead = false, { descendants, direct } = this.deliveryTree(task.id)): Id[] {
     const plane = descendants.length && workOrder(this.store, task.id);
     const shared = !!plane && plane.sharedCheckout;
     const included: Id[] = [];
@@ -878,21 +943,59 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return result;
   }
 
+  /** A submitted row is visible before the model finishes its last sentence. Wait only for that same turn,
+   * never for a second work round, human approval, or a background command. The receipt itself grants no authority. */
+  private async settleSubmission(manager: Session, child: Task, result: TaskResult): Promise<void> {
+    const author = this.store.getSession(result.sessionId);
+    if (!author || author.taskId !== child.id || author.status !== "running" || author.archivedAt) return;
+    const latestTurn = (id: Id) => this.store.findItems(id, "turn", {}, { newest: true, limit: 1 })[0];
+    const turn = latestTurn(author.id);
+    if (turn?.type !== "turn" || turn.state !== "running" || turn.startedAt > result.createdAt || keepsAcceptance(turn.messagePurpose ?? "work")) return;
+    const reviewerTurn = latestTurn(manager.id);
+    await this.host.trackWorkflow(() => new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(timer); this.host.off("event", observe); resolve(); };
+      const observe = (event: HostEvent) => {
+        if (event.type === "session.upserted" && (event.session.id === author.id || event.session.id === manager.id) && event.session.status !== "running") finish();
+        if (event.type === "task.upserted" && event.task.id === child.id &&
+          (event.task.archivedAt || event.task.managerTaskId !== child.managerTaskId || event.task.column !== "review")) finish();
+      };
+      const timer = setTimeout(finish, 2000);
+      this.host.on("event", observe);
+    }));
+    if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
+    const current = this.store.getSession(author.id), latest = latestTurn(author.id);
+    if (current && sessionMoving(current)) throw new HostError("conflict", "执行任务仍在工作，请等待交付通知再验收。");
+    if (!current || current.archivedAt || current.taskId !== child.id || latest?.id !== turn.id || latest.type !== "turn" || latest.state !== "completed" ||
+        current.status !== "idle" && current.status !== "completed") throw new HostError("conflict", "提交交付的回合已中断或变化，请重新核对。");
+    if (reviewerTurn?.type === "turn" && reviewerTurn.state === "running") {
+      const reviewing = latestTurn(manager.id);
+      if (reviewing?.type !== "turn" || reviewing.id !== reviewerTurn.id || reviewing.state !== "running")
+        throw new HostError("conflict", "主控验收回合已中断或变化，请重新核对。");
+    }
+  }
+
   async reviewAsync(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string): Promise<TaskResult> {
-    let prepared: unknown;
-    if (accept && this.prepareAcceptance) {
-      const { task: manager } = this.own(sessionId);
+    let prepared: PreparedDiffs | undefined;
+    if (accept) {
+      const { task: manager, session } = this.own(sessionId);
       const child = manager.lead ? this.store.listTasks().find((t) => t.managerTaskId === manager.id && !t.archivedAt && this.results(t.id).some((r) => r.id === resultId)) : undefined;
       const latest = child && this.results(child.id).at(-1);
       if (child && latest?.id === resultId && latest.state === "submitted") {
-        prepared = await this.prepareAcceptance(child, latest);
+        const term = this.managementSession(session, manager);
+        await this.settleSubmission(session, child, latest);
+        if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
+        this.managementSession(this.requireSession(sessionId), this.requireTask(manager.id), term ?? undefined);
+        const live = this.requireTask(child.id), current = this.results(child.id).at(-1);
+        if (live.archivedAt || live.managerTaskId !== manager.id || current?.id !== resultId)
+          throw new HostError("conflict", "交付或直属主控已变化，请重新核对。");
+        if (current.state === "submitted") prepared = await this.prepareAcceptance?.(live, current);
         if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
       }
     }
     return this.review(sessionId, resultId, accept, reviewIn, contextExplanation, prepared);
   }
 
-  review(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, prepared?: unknown): TaskResult {
+  review(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, prepared?: PreparedDiffs): TaskResult {
     const { task: manager, session } = this.own(sessionId);
     if (!manager.lead) throw new HostError("bad_request", "只有直属主控能够验收交付。");
     const term = this.managementSession(session, manager);
@@ -909,6 +1012,43 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         this.deliver();
       }
       throw error;
+    }
+  }
+
+  /** A receipt saves a second agent round trip. A later submit still checks the live tree in its own transaction. */
+  reviewReceipt(result: TaskResult) {
+    const header = resultHeader(result);
+    if (!result.managerTaskId || this.host.stopping || !this.store.db.isOpen) return header;
+    try {
+      const manager = this.requireTask(result.managerTaskId);
+      if (!manager.lead || manager.archivedAt || manager.remote) return header;
+      const filed = this.results(manager.id).at(-1);
+      if (manager.column === "review" && filed?.state === "submitted")
+        return { ...header, followUp: { readyForSummary: false, submittedResultId: filed.id } };
+      if (manager.column === "done") return { ...header, followUp: { readyForSummary: false, completed: true } };
+      const tasks = this.store.listTasks(), tree = this.deliveryTree(manager.id, tasks);
+      const scope = workOrder(this.store, manager.id);
+      let blocker: string | undefined;
+      try { this.ready(manager, !scope, tree); }
+      catch (error) {
+        if (!(error instanceof HostError)) throw error;
+        blocker = textPreview(error.message, 500);
+      }
+      const decisions = this.openDecisionsForTasks([manager, ...tree.descendants]).map(d => ({ id: d.id, taskId: d.taskId, routedToTaskId: d.routedToTaskId }));
+      const rows = tree.descendants.map(task => {
+        const latest = this.results(task.id).at(-1);
+        return { taskId: task.id, managerTaskId: task.managerTaskId, column: task.column, resultId: latest?.id, state: latest?.state,
+          acceptedCurrent: !!latest && this.acceptedInTree(task, latest, latest.id, tasks), prerequisiteResultIds: this.f.sharedContext.prerequisites(task.id) };
+      });
+      const pending = rows.filter(row => !row.acceptedCurrent), accepted = rows.filter(row => row.acceptedCurrent);
+      const readyForSummary = !blocker && !pending.length && !decisions.length;
+      const followUp = { readyForSummary, blocker, pending, accepted, decisions };
+      if (JSON.stringify(followUp).length > 10_000) return { ...header, followUp: { readyForSummary, blocker, pendingCount: pending.length, truncated: true } };
+      return { ...header, followUp };
+    } catch (error) {
+      // A read error after commit must not prompt the caller to retry a successful review.
+      this.log(`review receipt ${result.id}: ${String(error)}`);
+      return header;
     }
   }
 
@@ -986,7 +1126,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async reviewByUserAsync(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown): Promise<TaskResult> {
-    let prepared: unknown;
+    let prepared: PreparedDiffs | undefined;
     if (accept && this.prepareAcceptance) {
       const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
       if (task && latest?.id === resultId && latest.state === "submitted") {
@@ -998,7 +1138,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
-  reviewByUser(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, prepared?: unknown): TaskResult {
+  reviewByUser(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, prepared?: PreparedDiffs): TaskResult {
     this.host.assertPlatformAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt || task.remote || !this.humanReviewable(task)) throw new HostError("bad_request", "用户可验收总主控、机器人独立任务和独立工单。受管任务由直属主控验收。");
@@ -1013,7 +1153,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async assertUserAcceptanceAsync(taskId: Id, resultId: Id, callerSessionId?: Id): Promise<void> {
-    let prepared: unknown;
+    let prepared: PreparedDiffs | undefined;
     if (this.prepareAcceptance) {
       const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
       if (task && latest?.id === resultId && latest.state === "submitted") {
@@ -1029,7 +1169,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
    * to retry its bot Unity verification was refused because its own running turn counted as unfinished work). The
    * person's own checks pass none, so they still wait for the lead to be idle.
    */
-  assertUserAcceptance(taskId: Id, resultId: Id, callerSessionId?: Id, prepared?: unknown): void {
+  assertUserAcceptance(taskId: Id, resultId: Id, callerSessionId?: Id, prepared?: PreparedDiffs): void {
     const task = this.requireTask(taskId), latest = this.results(taskId).at(-1);
     if (task.archivedAt || task.remote || task.managerTaskId || !this.humanReviewable(task) || task.column !== "review" ||
         latest?.id !== resultId || latest.state !== "submitted" || latest.managerTaskId !== null) {
@@ -1046,7 +1186,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.f.sharedContext.assertAcceptable(task.id, latest);
   }
 
-  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: unknown): void {
+  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedDiffs): void {
     const versions = new Map<string, string | undefined>();
     const verify = (item: Task, latest: TaskResult | undefined) => {
       for (const row of latest?.acceptanceChecks ?? []) {
@@ -1092,7 +1232,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
   }
 
-  private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"], prepared?: unknown): TaskResult {
+  private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"], prepared?: PreparedDiffs): TaskResult {
     this.host.assertPlatformAvailable(child.id);
     const state = accept ? "accepted" : "returned";
     const reviewer = expectedManager ? "manager" : "user";
@@ -1100,7 +1240,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const next = this.host.transaction(() => {
       // Acceptance is based on the requirement and ownership read inside the write transaction.
       const current = this.requireTask(child.id), currentManager = expectedManager ? this.requireTask(expectedManager) : current, currentResults = this.results(child.id), currentLatest = currentResults.at(-1);
-      const reviewable = expectedManager ? currentManager.lead && !!managementRoot(this.store.listTasks(), current.id) : this.humanReviewable(current);
+      const reviewable = expectedManager ? currentManager.lead && !!managementRoot(id => this.store.getTask(id), current.id) : this.humanReviewable(current);
       if (current.archivedAt || current.remote || (current.managerTaskId ?? null) !== expectedManager || !reviewable || currentLatest?.id !== resultId || currentLatest.managerTaskId !== expectedManager) throw new HostError("conflict", "只能验收最新且归属仍有效的交付，请重新读取后验收。");
       if (current.topicId) this.requireLiveTopic(current.topicId);
       if (actor) {
@@ -1393,7 +1533,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.managementSession(session, task);
     const decision = this.store.getDecision(decisionId);
     const source = decision?.taskId ? this.store.getTask(decision.taskId) : undefined;
-    if (!task.lead || !decision || decision.routedToTaskId !== task.id || source?.managerTaskId !== task.id || !managementRoot(this.store.listTasks(), source.id)) throw new HostError("bad_request", "此问题不属于你当前管理的直属任务。");
+    if (!task.lead || !decision || decision.routedToTaskId !== task.id || source?.managerTaskId !== task.id || !managementRoot(id => this.store.getTask(id), source.id)) throw new HostError("bad_request", "此问题不属于你当前管理的直属任务。");
     if (decision.state !== "open") throw new HostError("conflict", "这条问题已经处理，请读取当前状态。");
     return this.f.collab.answerDecision(decisionId, requiredText(answer, "决定"));
   }
@@ -1426,8 +1566,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       AND json_extract(value, '$[#-1].recheck.stopped') IS NULL`);
     for (const row of pending.all(RESULTS_KEY, RESULTS_KEY + "\uffff")) this.waitingChecks.add(String(row.key).slice(RESULTS_KEY.length));
     this.invalidateWaitingChecks();
-    this.saveNotices(this.notices().map((n) => n.sent && !n.error && !this.store.getItem(n.messageId ?? n.id)
-      ? n.id.includes("-recheck-") ? { ...n, error: "复验通知缺少回执，请核对原会话后决定是否重试。" } : { ...n, sent: false } : n));
+    const notices = this.notices();
+    const recovered = notices.map(n => !n.expiredAt && !n.retiredAt && n.sent && !n.error && !this.store.getItem(n.messageId ?? n.id)
+      ? n.id.includes("-recheck-") ? { ...n, error: "复验通知缺少回执，请核对原会话后决定是否重试。" } : { ...n, sent: false } : n);
+    if (recovered.some((notice, i) => notice !== notices[i])) this.saveNotices(recovered);
     const tasks = this.store.listTasks();
     const owners = new Map(tasks.map((task) => [task.id, task.managerTaskId ?? null]));
     this.workerWatch.invalidated = turn => {
@@ -1890,7 +2032,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   private reportTurn(session: Session): void {
     if (!session.taskId || session.kind !== "main" || session.archivedAt || session.runtime === "remote" || !["idle", "completed", "error", "interrupted"].includes(session.status)) return;
     const task = this.store.getTask(session.taskId);
-    if (!task?.managerTaskId || !managementRoot(this.store.listTasks(), task.id)) return;
+    if (!task?.managerTaskId || !managementRoot(id => this.store.getTask(id), task.id)) return;
     // An assistant reports to its own executor. Waking the lead as well duplicates work and sends follow-ups to the wrong session.
     if (isManagedPeer(this.store, session)) return;
     if (task.lead && (task.leadMode === "local" || session.botLeadTerm || this.currentTerm?.(task.id)) && this.targetSession(task.id, { allowPaused: true })?.id !== session.id) return;
@@ -1900,14 +2042,15 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     // need the parent's attention; reporting this progress automatically creates empty polling turns.
     if (task.lead && turn.state === "completed") return;
     if (!task.lead && turn.state === "completed" && this.pendingPeer(session)) return;
-    // A worker with queued or in-flight work is not idle; waking its manager between turns only adds polling noise.
-    if (!task.lead && turn.state === "completed" && (this.f.sessions.inbox.isDispatching(session.id) || this.f.sessions.inbox.held(session.id).length > 0 || this.runtime.hasPendingDispatch?.(session.id))) return;
+    // A short reply can finish before the dispatch that started it returns. Only a real queued follow-up supersedes progress.
+    if (turn.state === "completed" && turn.messagePurpose !== "inquiry" && this.f.sessions.inbox.held(session.id).some(item =>
+      item.type === "user" && (item.messagePurpose === "work" || item.messagePurpose === "reopen"))) return;
     if (turn.state === "completed" && this.reportedDecision(task, turn)) return;
     // A question of the child's still waits for this manager: that decision is what it acts on, and a status repeating it
     // only woke the Free 主控 again (2026-11-17).
     if (turn.state === "completed" && this.store.listDecisions({ state: "open" }).some((d) => d.taskId === task.id && d.routedToTaskId === task.managerTaskId)) return;
     const latest = this.results(task.id).at(-1);
-    if (latest && (latest.createdAt >= turn.startedAt || latest.updatedAt >= turn.startedAt) && latest.state === "submitted") return;
+    if (turn.messagePurpose !== "inquiry" && latest && (latest.createdAt >= turn.startedAt || latest.updatedAt >= turn.startedAt) && latest.state === "submitted") return;
     if (turn.state === "completed" && this.notices().some((n) => !n.expiredAt && !n.retiredAt && !n.sent && n.direction === "up" && n.sourceTaskId === task.id && n.targetTaskId === task.managerTaskId && (n.resultId || n.decisionId))) return;
     const [last] = this.store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
     const agent = last?.type === "agent" && last.createdAt >= turn.startedAt ? last : null;
@@ -1939,7 +2082,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const notices = this.notices();
     if (notices.some((n) => n.id === notice.id)) return;
     const requiresTerm = notice.requiresTerm || !!this.currentTerm?.(notice.targetTaskId);
-    this.saveNotices([...notices, { ...notice, ...(requiresTerm ? { requiresTerm } : {}), rootTaskId: notice.rootTaskId ?? managementRoot(this.store.listTasks(), notice.sourceTaskId)?.id }]);
+    this.saveNotices([...notices, { ...notice, ...(requiresTerm ? { requiresTerm } : {}), rootTaskId: notice.rootTaskId ?? managementRoot(id => this.store.getTask(id), notice.sourceTaskId)?.id }]);
   }
 
   private valid(notice: Notice): boolean {
@@ -1947,7 +2090,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const source = this.store.getTask(notice.sourceTaskId), target = this.store.getTask(notice.targetTaskId);
     if (!source || !target || source.archivedAt || target.archivedAt || source.remote || target.remote || (source.topicId && this.store.getTopic(source.topicId)?.archivedAt)) return false;
     if (notice.direction !== "user-return" || notice.rootTaskId) {
-      const root = managementRoot(this.store.listTasks(), source.id);
+      const root = managementRoot(id => this.store.getTask(id), source.id);
       if (!root || notice.rootTaskId && root.id !== notice.rootTaskId) return false;
     }
     if (notice.direction === "user-return" ? source.id !== target.id || !this.humanReviewable(source) : notice.direction === "up" ? source.managerTaskId !== target.id : target.managerTaskId !== source.id) return false;
@@ -1965,9 +2108,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       // Also withdraw progress queued by an older Host, before inbox dispatch or manual retry.
       if (source.lead && turn?.type === "turn" && turn.state === "completed") return false;
       if (turn?.type === "turn" && turn.state === "completed" && this.reportedDecision(source, turn)) return false;
-      if (turn?.type !== "turn" || this.store.getSession(turn.sessionId)?.taskId !== source.id || (turn.state === "completed" && latest && (latest.createdAt >= turn.startedAt || latest.updatedAt >= turn.startedAt) && latest.state !== "returned")) return false;
+      if (turn?.type !== "turn" || this.store.getSession(turn.sessionId)?.taskId !== source.id) return false;
+      if (turn.state === "completed" && turn.messagePurpose !== "inquiry" && latest && (latest.createdAt >= turn.startedAt || latest.updatedAt >= turn.startedAt) && latest.state !== "returned") return false;
       // Expire older unsent/held turn-status notices once the same child has a newer turn-status notice queued.
-      if (!notice.id.startsWith("i-worker-watch-") && turn.state === "completed") {
+      if (!notice.id.startsWith("i-worker-watch-") && turn.state === "completed" && turn.messagePurpose !== "inquiry") {
         const list = this.notices();
         const myIndex = list.findIndex((n) => n.id === notice.id);
         if (myIndex >= 0 && list.slice(myIndex + 1).some((n) => !n.expiredAt && !n.retiredAt && n.direction === "up" && n.sourceTaskId === notice.sourceTaskId && n.targetTaskId === notice.targetTaskId && n.turnId && !n.id.startsWith("i-worker-watch-"))) return false;
@@ -2025,7 +2169,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const view = this.f.sharedContext.get(notice.targetTaskId);
         const tokens = [...row.text.matchAll(/^\[AMO_SHARED_CONTEXT:([^\]]+)\]\r?$/gm)].map((m) => m[1]);
         const historical = this.f.sharedContext.receipts(row.sessionId).find((r) => tokens.includes(r.requirementId));
-        const root = managementRoot(this.store.listTasks(), notice.sourceTaskId)?.id;
+        const root = managementRoot(id => this.store.getTask(id), notice.sourceTaskId)?.id;
         const replacement = view.validBinding && view.binding && !!historical && historical.rootTaskId === root && view.binding.rootTaskId === root && historical.requirementId !== view.binding.id;
         this.store.transaction(() => {
           this.expireNotice(notice, "共同需求绑定已升级或失效；旧通知终止，历史正文保持冻结。");
@@ -2056,7 +2200,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           ? this.notices().filter((n) => (!n.sent || (heldBatch && n.targetSessionId === target.id && (n.messageId ?? n.id) === messageId)) && !n.error && n.resultId && n.direction === "up" && n.targetTaskId === notice.targetTaskId && (!n.requiresTerm || term) && this.valid(n) && this.sameTarget(n) && !this.store.listSessions({ taskId: n.sourceTaskId }).some(sessionMoving))
           : [notice];
         // Outbox entries saved by an older Host can still contain a full report. Compose new inbox rows from the record.
-        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务提交了交付。用 task_workflow 查看待办，按需用 task_read_result({taskId,resultId,section:"overview"}) 或传 limit（最高 30000）核对证据。\n${batch.map((n) => `任务 ${n.sourceTaskId}，结果 ${n.resultId}`).join("\n")}`
+        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务提交了交付。可并行用 task_read_result({taskId,resultId,section:"evidence"}) 核对各版证据，逐份验收或退回。\n${batch.map((n) => `任务 ${n.sourceTaskId}，结果 ${n.resultId}`).join("\n")}`
           : saved.resultId || saved.decisionId ? this.currentBusiness(saved) : saved.text;
         if (!text) return;
         let replacesItemId = notice.replacesItemId;
@@ -2118,11 +2262,15 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   private rootHasPublishedContext(taskId: Id): boolean {
-    const root = managementRoot(this.store.listTasks(), taskId);
+    const root = managementRoot(id => this.store.getTask(id), taskId);
     return !!root && this.f.sharedContext.get(root.id).context?.currentVersion != null;
   }
 
-  private patchNotice(id: Id, patch: Partial<Notice>): void { this.saveNotices(this.notices().map((n) => n.id === id ? { ...n, ...patch } : n)); }
+  private patchNotice(id: Id, patch: Partial<Notice>): void {
+    const notices = this.notices(), current = notices.find(n => n.id === id);
+    if (!current || current.expiredAt || current.retiredAt || Object.entries(patch).every(([key, value]) => current[key as keyof Notice] === value)) return;
+    this.saveNotices(notices.map(n => n === current ? { ...n, ...patch } : n));
+  }
 }
 
 /** A Bot's lessons on submit: two optional texts, trimmed; both empty is no lessons. */
@@ -2177,7 +2325,7 @@ function submissionNotice(title: string, result: TaskResult, rootHasPublishedCon
   const failed = acceptanceChecks?.filter((c) => c.status === "failed").length ?? 0;
   const unverified = acceptanceChecks?.filter((c) => c.status === "unverified").length ?? 0;
   const context = result.contextBasis ? `v${result.contextBasis.version}` : rootHasPublishedContext ? "unbound" : undefined;
-  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0, ...(failed ? { failed } : {}), ...(unverified ? { unverified } : {}), ...(context ? { context } : {}) })}\n按完成条件用 task_read_result({taskId,resultId,section:"overview"}) 或传 limit（最高 30000）减少翻页，核对证据后用 task_review_result 验收或退回。`;
+  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0, ...(failed ? { failed } : {}), ...(unverified ? { unverified } : {}), ...(context ? { context } : {}) })}\n用 task_read_result({taskId,resultId,section:"evidence"}) 核对逐项证据和版本，再用 task_review_result 验收或退回。回执 followUp 列出剩余工作。`;
 }
 
 function recheckNoticeId(checkId: Id, target: Id) { return "i-" + checkId + "-recheck-" + target; }

@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
+import type { ModelProfile, Session, Task, TaskResult } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { startHostServer, type HostServer } from "../../http/server.js";
@@ -343,6 +343,23 @@ it("ties approval to the displayed set of authorized continuations across REST a
   expect((await accept(["rule-b"])).status).toBe(200);
   expect((await accept(["rule-b"])).status).toBe(200);
   expect(store.getTask(root.id)?.column).toBe("done");
+});
+
+it("serves only current deliveries for a live badge without losing history, version or stale evidence", async () => {
+  const first = submit();
+  service.orchestration.reviewByUser(root.id, first.id, false, "重新核对");
+  const revised = service.orchestration.submit(session.id, "修订版", "已复查", { acceptanceChecks: [{ criterion: "重查", status: "verified", detail: "入口已验证" }] });
+  http = await startHostServer({ service, token: "test-person-token", port: 0 });
+  const endpoint = `${http.url}/api/tasks/${root.id}/workflow`;
+  const headers = { authorization: "Bearer test-person-token" };
+  const current = await (await fetch(endpoint + "?view=current", { headers })).json();
+  expect(current).toMatchObject({ rootResultCount: 2, results: [{ id: revised.id }], rootReviewGate: { resultId: revised.id } });
+  expect(current).not.toHaveProperty("dispatchHistory");
+  expect(current).not.toHaveProperty("assignments");
+  const all = await (await fetch(endpoint, { headers })).json();
+  expect(all.results.map((r: TaskResult) => r.id)).toEqual([first.id, revised.id]);
+  expect(current.staleResultIds).toEqual(all.staleResultIds);
+  expect(current.results[0]).toEqual(all.results[1]);
 });
 
 it("serves a root page and chunked result through REST, and serializes two review clicks for that result", async () => {

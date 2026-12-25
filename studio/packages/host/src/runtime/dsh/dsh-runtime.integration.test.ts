@@ -208,7 +208,7 @@ describe("DSH runtime", () => {
   });
 
   it("reports transport delivery for the context after sending an ACP prompt", async () => {
-    const host = await boot({ port: 47991 });
+    const host = await boot();
     const received = vi.fn();
     host.service.runtime.on("message-delivered", received);
     const s = await start(host, "");

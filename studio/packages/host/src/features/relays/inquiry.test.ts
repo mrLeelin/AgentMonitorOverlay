@@ -63,10 +63,11 @@ it("wakes the manager once for the actual inquiry reply and never for its succes
   expect(service.collab.readMailFromSession(manager.id).some((m) => m.text.includes("传话已放进"))).toBe(true);
   const managerStarts = () => servers.fakes.get("test")!.calls.filter((c) => c.method === "turn/start" && (c.params as { threadId?: string }).threadId === manager.runtimeRef);
   expect(managerStarts().filter((c) => JSON.stringify(c.params).includes("传话已放进"))).toHaveLength(0);
-  // Native turn boundaries have whole-second precision; this new answer must follow the earlier acceptance.
-  await new Promise((resolve) => setTimeout(resolve, 1100));
+  // A read-only reply is still due when the acceptance and its inquiry share a native timestamp.
+  const dispatching = vi.spyOn(service.sessions.inbox, "isDispatching").mockImplementation(id => id === worker.id);
   await service.sessions.inbox.sendNow(worker.id, `i-relay-${relay.id}`);
   await vi.waitFor(() => expect(managerStarts().filter((c) => JSON.stringify(c.params).includes("只读原文答复"))).toHaveLength(1));
+  dispatching.mockRestore();
   await vi.waitFor(() => expect(store.getSession(manager.id)?.status).toBe("idle"));
   expect(managerStarts().filter((c) => JSON.stringify(c.params).includes("只读原文答复"))).toHaveLength(1);
   expect(managerStarts().filter((c) => /传话已送到|传话已放进/.test(JSON.stringify(c.params)))).toHaveLength(0);

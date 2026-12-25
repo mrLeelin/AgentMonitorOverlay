@@ -1,5 +1,6 @@
 import { workOrder } from "../../store/work-order.js";
-import { RELAY_TEXT_MAX, type Id, type Relay, type Session, type SessionItem, type Task, type TaskResult } from "@amo-studio/protocol";
+import { RELAY_TEXT_MAX, type Id, type Relay, type Session, type SessionItem, type Task } from "@amo-studio/protocol";
+import { taskResults } from "../../store/task-results.js";
 import { newId } from "../../store/store.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -121,8 +122,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
     // A root lead with a pending submitted candidate must not send work/reopen to descendants (2026-12-04):
     // moving a done worker back to doing revokes the root submission and cancels queued shared Unity runs.
     if (purpose !== "inquiry" && facts.role === "lead" && facts.task && !facts.task.managerTaskId && facts.task.column === "review") {
-      const raw = this.store.getKv(`task-results:${facts.task.id}`)?.value;
-      const latest = raw ? (JSON.parse(raw) as TaskResult[]).at(-1) : undefined;
+      const latest = taskResults(this.store, facts.task.id).at(-1);
       if (latest?.state === "submitted") {
         const scope = workOrder(this.store, facts.task.id);
         const sharedUnity = !!scope && scope.sharedCheckout;

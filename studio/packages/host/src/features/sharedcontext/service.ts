@@ -1,5 +1,6 @@
 import { managementRoot, projectTaskContextHint, retainsDelivery, type BotLeadTerm, type BotLeadTermRef, type ContextApplyInput, type ContextBasis, type ContextReceipt, type ContextResolution, type ContextSaveInput, type ContextSubmissionInput, type Id, type Session, type SharedContext, type SharedContextView, type Task, type TaskContextBinding, type TaskResult } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
+import { taskResults } from "../../store/task-results.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
 import { HostError } from "../../core/shared.js";
@@ -30,7 +31,7 @@ export class SharedContextFeature extends Feature {
 
   private read<T>(key: string, fallback: T): T { return JSON.parse(this.store.getKv(key)?.value ?? JSON.stringify(fallback)) as T; }
   private saveValue(key: string, value: unknown): void { this.store.setKv(key, JSON.stringify(value)); }
-  private root(taskId: Id): Id | null { return managementRoot(this.store.listTasks(), taskId)?.id ?? null; }
+  private root(taskId: Id): Id | null { return managementRoot(id => this.store.getTask(id), taskId)?.id ?? null; }
   private managementPath(taskId: Id): Id[] {
     const path: Id[] = [], seen = new Set<Id>();
     let task = this.store.getTask(taskId);
@@ -368,7 +369,7 @@ export class SharedContextFeature extends Feature {
     if (freeze) this.setPrerequisites(taskId, resultIds);
     else if (this.prerequisites(taskId).some((id) => !resultIds.includes(id))) throw new HostError("conflict", "启动时的前置交付依据已失效，请由主控安排重新开始并核对前置结果。");
   }
-  private results(taskId: Id): TaskResult[] { return this.read<TaskResult[]>("task-results:" + taskId, []); }
+  private results(taskId: Id): TaskResult[] { return taskResults(this.store, taskId); }
 
   private prerequisiteEvaluation(): PrerequisiteEvaluation {
     let taskRows: Task[] | undefined;

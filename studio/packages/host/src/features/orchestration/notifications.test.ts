@@ -29,6 +29,40 @@ afterEach(async () => {
   removeTempDir(folder);
 });
 
+it("keeps retired notifications off the write path, with stable order, replay protection and atomic recovery", async () => {
+  const root = task("主控", true), child = task("执行", false, root.id);
+  const owner = session(root), worker = session(child);
+  const key = "orchestration.outbox", at = new Date().toISOString();
+  const history = Array.from({ length: 160 }, (_, i) => ({
+    id: "old-" + i, sourceTaskId: child.id, targetTaskId: root.id, rootTaskId: root.id, targetSessionId: i === 7 ? undefined : owner.id,
+    text: "旧原文" + i, direction: "up", ...(i === 7 ? { error: "未送达" } : i % 2 ? { retiredAt: at, sent: true } : { expiredAt: at, expiredReason: "已失效" }),
+  }));
+  const original = JSON.stringify(history);
+  store.setKv(key, original);
+  const submit = () => service.orchestration.submit(worker.id, "实现", "检查", { acceptanceChecks: [{ criterion: "有效", status: "verified", detail: "实测通过" }] });
+  expect(() => store.transaction(() => {
+    submit();
+    expect(store.getKv(key)?.value).not.toContain("旧原文159");
+    throw new Error("rollback");
+  })).toThrow("rollback");
+  expect(store.getKv(key)?.value).toBe(original);
+  const result = submit();
+  const rebuilt = host().orchestration;
+  const rows = rebuilt.workflow(root.id).deliveryNotices!;
+  expect(rows.map(r => r.id)).toEqual([...history.map(row => row.id), "i-" + result.id + "-submit"]);
+  expect(rows[0]).toMatchObject({ state: "expired", detail: "已失效" });
+  expect(rows[1]?.state).toBe("delivered");
+  expect(store.getKv(key)?.value).not.toContain("旧原文159");
+  expect(rebuilt.pendingForAgent(root.id).deliveryIssues).toEqual([{ id: "old-7", taskId: root.id, detail: "未送达" }]);
+  expect(() => rebuilt.validateMessage({ id: "old-1", sessionId: owner.id })).toThrow(/管理通知/);
+  await expect(rebuilt.retry(root.id, "old-1")).rejects.toThrow(/已过期/);
+  const saves = vi.spyOn(store, "setKv");
+  const other = task("复核", false, root.id);
+  service.orchestration.submit(session(other).id, "复核", "核对", { acceptanceChecks: [{ criterion: "有效", status: "verified", detail: "确认" }] });
+  expect(saves.mock.calls.some(([, value]) => value.includes("旧原文159"))).toBe(false);
+  expect(rebuilt.workflow(root.id).deliveryNotices).toHaveLength(history.length + 2);
+});
+
 it("reuses unchanged outbox history and observes replacements and rollbacks", () => {
   const key = "orchestration.outbox", row = { id: "expired", targetSessionId: "s", expiredAt: "past" };
   store.setKv(key, JSON.stringify([row]));

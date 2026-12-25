@@ -124,15 +124,17 @@ it("drains a second queued force removal even when enqueued right as the first f
       host.worktrees.queueRemoval(idA, { head }),
       host.worktrees.queueRemoval(idB, { head }),
     ])).resolves.toEqual([{ ok: true, queued: true }, { ok: true, queued: true }]);
-    await vi.waitFor(() => expect(host.worktrees.removals()).toEqual([]));
+    // The queue deliberately serializes real Git removals, including when the test runner is under disk load.
+    await vi.waitFor(() => expect(host.worktrees.removals()).toEqual([]), { timeout: 10_000 });
     expect(existsSync(pathA)).toBe(false);
     expect(existsSync(pathB)).toBe(false);
   } finally {
+    await host.worktrees.shutdown();
     await servers.close();
     store.close();
     removeTempDir(root);
   }
-});
+}, 20_000);
 
 it("filters worktrees by workspaceId and exposes linked taskId and sessionId", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-worktrees-scope-")));

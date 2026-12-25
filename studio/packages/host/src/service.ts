@@ -445,10 +445,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : this.integrations.snapshot(path)?.version;
     this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path);
     this.orchestration.prepareAcceptance = (task, result) => this.taskPlans.worktrees.prepareAcceptance(task, result);
-    this.orchestration.assertPlaneEvidence = (worktrees, exact, prepared) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact, prepared as never);
-    this.orchestration.captureSharedPlaneDelivery = (row, prepared) => this.taskPlans.worktrees.captureSharedDelivery(row, prepared as never);
+    this.orchestration.assertPlaneEvidence = (worktrees, exact, prepared) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact, prepared);
+    this.orchestration.captureSharedPlaneDelivery = (row, prepared) => this.taskPlans.worktrees.captureSharedDelivery(row, prepared);
     this.orchestration.refreshWorker = (...args) => this.botLeads.holders.refreshWorker(...args);
-    this.orchestration.assertLeadTreeEvidence = (task, worktrees, prepared) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees, prepared as never);
+    this.orchestration.assertLeadTreeEvidence = (task, worktrees, prepared) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees, prepared);
     this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);
     this.orchestration.lessonsAccepted = (task, result) => this.bots.acceptedLessons(task, result);
     this.orchestration.deliveryFiled = (task, result) => this.outcomes.captureDelivery(task, result);

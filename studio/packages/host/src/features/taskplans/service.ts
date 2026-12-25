@@ -459,7 +459,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     }
     for (const t of kept) {
       if (manager && returnedToCaller) this.checkProjectScope(manager, t.workspaceId);
-      if (t.lead && !manager) throw new HostError("bad_request", "二级主控须由现任主控派工。");
+      if (t.lead && !manager) {
+        // Only an existing topic proposal can carry this legacy root. New proposals and converted workers are rejected above.
+        const source = this.store.getSession(plan.fromSessionId);
+        if (returnedToCaller || !topicId || !source || source.topicId !== topicId || source.taskId || source.archivedAt || source.runtime === "remote" ||
+            !plan.tasks.some(original => original.key === t.key && original.lead))
+          throw new HostError("bad_request", "二级主控须由现任主控派工。");
+        if (!t.leadBotId) throw new HostError("bad_request", "请先为旧专题提案中的主控选择负责机器人。");
+      }
       if (t.leadBotId && !this.appointPlannedLead) throw new HostError("conflict", "当前无法任命中控机器人。");
       if (t.lead && !t.leadBotId) {
         if (!t.profileId) throw new HostError("bad_request", "请选择二级主控的模型渠道。");
@@ -576,7 +583,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         for (const t of kept) {
           if (!t.profileId || t.leadBotId) continue;
           const taskId = made.find((m) => m.key === t.key)!.task.id;
-          pending[taskId] = { taskId, planId: plan.id, managerTaskId: manager?.id ?? null, rootTaskId: managementRoot(this.store.listTasks(), taskId)?.id ?? null, dependsOn: t.dependsOn.map(taskIdFor), profileId: t.profileId, text: this.startInstruction(this.requireTask(taskId)), ...(t.lead ? { localLead: true } : {}), ...(t.options ? { options: t.options } : {}) };
+          pending[taskId] = { taskId, planId: plan.id, managerTaskId: manager?.id ?? null, rootTaskId: managementRoot(id => this.store.getTask(id), taskId)?.id ?? null, dependsOn: t.dependsOn.map(taskIdFor), profileId: t.profileId, text: this.startInstruction(this.requireTask(taskId)), ...(t.lead ? { localLead: true } : {}), ...(t.options ? { options: t.options } : {}) };
         }
         this.store.setKv(STARTS_KEY, JSON.stringify(pending));
       }
@@ -750,7 +757,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (entry.managerTaskId) {
       const manager = this.store.getTask(entry.managerTaskId);
       if (!manager?.lead || manager.archivedAt || manager.topicId !== task.topicId) return false;
-      const root = managementRoot(this.store.listTasks(), task.id);
+      const root = managementRoot(id => this.store.getTask(id), task.id);
       if (!root || (entry.rootTaskId !== undefined && root.id !== entry.rootTaskId)) return false;
     }
     const binding = this.f.sharedContext.binding(task.id);

@@ -11,6 +11,10 @@
       { "label": "新旧派工共享并发上限，同卡串行重查", "path": "studio/packages/host/src/core/dispatch-queue.ts", "anchor": "export class DispatchQueue" },
       { "label": "机器人接手、任命和任务升级", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "private async advance():" },
       { "label": "工单冻结和固定版本前等待工作树核对", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function prepareReviewCommit" },
+      { "label": "普通子会话、本地主控和机器人主控的同工作量对照", "path": "studio/packages/host/src/features/orchestration/lead-roundtrip.test.ts", "anchor": "AMO_LEAD_BENCHMARK" },
+      { "label": "交付历史缓存和证据副本", "path": "studio/packages/host/src/store/task-results.ts", "anchor": "export function taskResults" },
+      { "label": "管理通知按原顺序读取已结束的历史", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private noticeHistory(" },
+      { "label": "验收后的剩余工作和待决问题", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "reviewReceipt(result:" },
       { "label": "按交付版本查看原始派工、退回和重试", "path": "studio/packages/ui/src/task/AssignmentHistory.tsx", "anchor": "export function AssignmentHistory" },
       { "label": "按交付 ID 固定派工历史", "path": "studio/packages/host/src/store/task-dispatch-route.ts", "anchor": "export function closeDispatchRound" },
       { "label": "确认所见版本与未通过的条件", "path": "studio/packages/ui/src/task/rootDeliveryReviewState.ts", "anchor": "export function rootAcceptanceBlockers" },
@@ -40,6 +44,6 @@
       { "label": "业务提醒路由", "path": "studio/packages/ui/src/focus/managedAttention.ts", "anchor": "export function decisionNeedsPerson" }
     ],
     "related": ["studio.leadManagement", "studio.topics", "studio.sessions", "studio.canvas"],
-    "next": ["studio/plans/done/task-delivery.md", "studio/plans/lead-review-recheck.md", "studio/plans/done/managed-workflow.md", "studio/packages/host/src/features/orchestration/user-review.test.ts", "studio/e2e/studio/user-review.spec.ts", "studio/e2e/studio/root-completion.spec.ts"]
+    "next": ["studio/plans/done/lead-turn-performance.md", "studio/plans/done/task-delivery.md", "studio/plans/lead-review-recheck.md", "studio/plans/done/managed-workflow.md", "studio/packages/host/src/features/orchestration/user-review.test.ts", "studio/e2e/studio/user-review.spec.ts", "studio/e2e/studio/root-completion.spec.ts"]
   }]
 }

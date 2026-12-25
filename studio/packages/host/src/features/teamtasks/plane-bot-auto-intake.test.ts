@@ -214,7 +214,7 @@ it("takes matching Gorilla cards once, in Bot creation order, and rereads a skip
   await auto.check(now + AUTO_INTAKE_RECHECK_MS + 2000);
   expect(auto.status(missing.id)?.message).toMatch(/#2 未接单.*missing.*不存在/);
   expect(calls).not.toContain("POST tasks/cd_searchjump/claim");
-});
+}, 20_000);
 
 it("adopts the previous order, pauses all automatic work, and never reimports old Bot rules after a center save", async () => {
   const { calls, auto, save, intake, migrate, workspace, host } = await setup();

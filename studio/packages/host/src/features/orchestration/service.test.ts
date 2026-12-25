@@ -52,6 +52,126 @@ function setTerms(terms: Map<string, BotLeadTerm>): void {
 
 const summaryInputs = { waitingFor: () => [], waitingForWorktree: () => [] };
 
+describe("lead workflow hot path", () => {
+  it("keeps result edits and nested evidence isolated from the next read", () => {
+    const child = task("检查", false, task("主控", true).id);
+    const record = { id: "proof", taskId: child.id, state: "submitted", acceptanceChecks: [{ criterion: "检查入口", status: "failed", detail: "未通过" }] };
+    store.setKv("task-results:" + child.id, JSON.stringify([record]));
+    const first = service.orchestration.results(child.id);
+    first[0]!.state = "accepted";
+    first[0]!.acceptanceChecks![0]!.status = "verified";
+    first.pop();
+    expect(service.orchestration.results(child.id)).toEqual([record]);
+  });
+
+  it("validates a live notice through its parent chain without scanning unrelated tasks and detects a transfer", () => {
+    const top = task("总主控", true), lead = task("中控", true, top.id), child = task("执行", false, lead.id);
+    const manager = store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test",
+      workspaceId, title: "中控", status: "idle", writer: "workbench", runtimeRef: null });
+    const notice = { id: "notice", sourceTaskId: child.id, targetTaskId: lead.id, rootTaskId: top.id,
+      targetSessionId: manager.id, direction: "up", text: "复核" };
+    store.setKv("orchestration.outbox", JSON.stringify([notice]));
+    const all = vi.spyOn(store, "listTasks");
+    const validate = () => service.orchestration.validateMessage({ id: notice.id, sessionId: notice.targetSessionId });
+    expect(validate).not.toThrow();
+    expect(all).not.toHaveBeenCalled();
+    store.updateTask(lead.id, { managerTaskId: null });
+    expect(validate).toThrow(/归属/);
+    store.updateTask(lead.id, { managerTaskId: top.id });
+    store.updateTask(top.id, { managerTaskId: lead.id });
+    expect(validate).toThrow(/归属/);
+  });
+
+  it("resolves a result-only MCP read for a pinned prerequisite, without broadening an explicit task", async () => {
+    delivery();
+    const root = task("主控", true), first = task("前置", false, root.id), second = task("检查", false, root.id);
+    const worker = session(first), checker = session(second);
+    const result = service.orchestration.submit(worker.id, "完成", "证据", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "实测" }] });
+    const read = amoToolsFor(service, { sessionId: checker.id }).find(t => t.name === "task_read_result")!;
+    expect((await read.run({ resultId: result.id })).isError).toBe(true);
+    service.orchestration.review(session(root).id, result.id, true, "通过");
+    service.sharedContext.setPrerequisites(second.id, [result.id]);
+    expect(JSON.parse((await read.run({ resultId: result.id })).content[0]!.text).result.taskId).toBe(first.id);
+    expect(JSON.parse((await read.run({ taskId: first.id })).content[0]!.text).result.id).toBe(result.id);
+    expect((await read.run({ taskId: second.id, resultId: result.id })).isError).toBe(true);
+    expect((await read.run({ resultId: "latest" })).isError).toBe(true);
+    expect((await read.run({})).isError).toBe(true);
+    store.updateTask(second.id, { managerTaskId: null, topicId: null });
+    expect((await read.run({ resultId: result.id })).isError).toBe(true);
+  });
+
+  it("reads the full evidence without paging through path lists and leaves the original accessible", async () => {
+    const send = delivery();
+    const root = task("主控", true), manager = session(root), child = task("执行", false, root.id), worker = session(child);
+    const changedPaths = Array.from({ length: 700 }, (_, i) => `Assets/Folder/VeryLongFileName${i}.cs`);
+    const verification = "逐项核对".repeat(2300) + "验证结尾";
+    const checks = Array.from({ length: 10 }, (_, i) => ({ criterion: "条件" + i, status: "verified" as const, detail: "实测".repeat(410) + i }));
+    service.orchestration.verifyWorktrees = () => [{ taskId: child.id, sessionId: worker.id, cwd: folder, baseCommit: "base", headCommit: "head", changeDigest: "v1", changedPaths }];
+    const result = service.orchestration.submit(worker.id, "已完成", verification, { acceptanceChecks: checks });
+    const read = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_read_result")!;
+    const args = { taskId: child.id, resultId: result.id };
+    const evidence = JSON.parse((await read.run({ ...args, section: "evidence" })).content[0]!.text);
+    expect(evidence).toMatchObject({ latest: true, acceptedCurrent: false, nextOffset: null });
+    expect(JSON.parse(evidence.text)).toMatchObject({ summary: result.summary, verification, acceptanceChecks: checks,
+      worktrees: [{ changeDigest: "v1", changedCount: 700, baseCommit: "base", headCommit: "head" }] });
+    expect(evidence.text).not.toContain("VeryLongFileName");
+    const trees = JSON.parse((await read.run({ ...args, section: "worktrees", limit: 30000 })).content[0]!.text);
+    expect(JSON.parse(trees.text)[0].changedPaths).toEqual(changedPaths);
+    const page = JSON.parse((await read.run({ ...args, section: "evidence", limit: 260 })).content[0]!.text);
+    expect(page.nextOffset).toBe(260);
+    expect(send.mock.calls[0]?.[1]).toContain('section:"evidence"');
+  });
+
+  it("returns live outstanding work with a review receipt and only invites a summary after the last acceptance", async () => {
+    delivery();
+    const root = task("主控", true), manager = session(root);
+    const a = task("执行一", false, root.id), b = task("执行二", false, root.id);
+    const submit = (owner: Task) => service.orchestration.submit(session(owner).id, "完成", "证据", {
+      acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "已验证" }],
+    });
+    const r1 = submit(a), r2 = submit(b);
+    const review = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_review_result")!;
+    const accept = async (resultId: string) => JSON.parse((await review.run({ resultId, accept: true, review: "核对通过" })).content[0]!.text);
+    expect(await accept(r1.id)).toMatchObject({ id: r1.id, state: "accepted", followUp: { readyForSummary: false,
+      pending: [{ taskId: b.id, resultId: r2.id, state: "submitted" }] } });
+    expect(await accept(r2.id)).toMatchObject({ id: r2.id, followUp: { readyForSummary: true, pending: [] } });
+    expect(service.orchestration.results(root.id)).toHaveLength(0);
+    const filed = service.orchestration.submit(manager.id, "总交付", "通过", { acceptanceChecks: [{ criterion: "全部完成", status: "verified", detail: "复核完成" }] });
+    expect(await accept(r2.id)).toMatchObject({ followUp: { readyForSummary: false, submittedResultId: filed.id } });
+    service.tasks.updateTask(a.id, { column: "doing" });
+    expect(await accept(r2.id)).toMatchObject({ followUp: { readyForSummary: false, pending: [{ taskId: a.id }] } });
+  });
+
+  it("skips terminal transport rows in pending and summary, and reloads deliveries only after a real change", () => {
+    const api = service.orchestration;
+    const root = task("主控", true), child = task("执行", false, root.id);
+    const key = "task-results:" + child.id, at = new Date().toISOString();
+    const result = { taskId: child.id, id: "result-1", state: "submitted", summary: "初版", verification: "核对", createdAt: at, updatedAt: at, managerTaskId: root.id };
+    store.setKv(key, JSON.stringify([result]));
+    store.setKv("orchestration.outbox", JSON.stringify(Array.from({ length: 60 }, (_, i) => ({
+      id: "archived-" + i, sourceTaskId: child.id, targetTaskId: root.id, direction: "up", text: "历史",
+      ...(i % 2 ? { retiredAt: at, sent: true } : { expiredAt: at }),
+    }))));
+    const reads = vi.spyOn(store, "getKv"), messages = vi.spyOn(store, "getItem");
+    expect(api.pendingForAgent(root.id).results[0]?.preview).toBe("初版");
+    expect(api.workflowSummary(root.id, {}).deliveryNotices).toEqual([]);
+    expect(api.readResult(child.id, result.id).latest).toBe(true);
+    expect(messages.mock.calls.filter(([id]) => id.startsWith("archived-"))).toHaveLength(0);
+    expect(reads.mock.calls.filter(([name]) => name === key)).toHaveLength(1);
+    expect(api.workflow(root.id).deliveryNotices).toHaveLength(60);
+    expect(() => store.transaction(() => {
+      store.setKv(key, JSON.stringify([{ ...result, summary: "撤回" }]));
+      expect(api.results(child.id)[0]?.summary).toBe("撤回");
+      throw new Error("rollback");
+    })).toThrow("rollback");
+    expect(api.results(child.id)[0]?.summary).toBe("初版");
+    store.setKv(key, JSON.stringify([{ ...result, summary: "重交", id: "result-2" }]));
+    expect(api.pendingForAgent(root.id).results[0]?.preview).toBe("重交");
+    store.deleteKv(key);
+    expect(api.results(child.id)).toEqual([]);
+  });
+});
+
 describe("test fixture evidence", () => {
   const check = { criterion: "奖励跟随输入变化", status: "verified" as const, detail: "复用同一个格子" };
   const evidence = { isolation: "只向测试实例注入内存数据", diffReview: "核对新增夹具和正式展示差异，无临时覆盖" };
@@ -997,6 +1117,33 @@ describe("managed delivery workflow", () => {
     const next = service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: revised });
     expect(next.id).not.toBe(result.id);
     expect(service.orchestration.results(child.id).map((version) => version.acceptanceChecks)).toEqual([checks, revised]);
+  });
+
+  it.each(["completed", "interrupted", "transferred", "busy"])("handles a review arriving during the submitting turn (%s)", async outcome => {
+    delivery();
+    const top = task("总主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
+    const at = new Date().toISOString();
+    store.updateSession(worker.id, { status: "running" });
+    const turn = store.appendItem({ id: "finishing", turnId: "turn", type: "turn", state: "running", sessionId: worker.id, startedAt: at, createdAt: at });
+    const result = service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "实测" }] });
+    const before = service.listenerCount("event");
+    const review = service.orchestration.reviewAsync(manager.id, result.id, true, "验收通过");
+    const observed = review.then(value => value.state, error => String(error));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(service.orchestration.results(child.id).at(-1)?.state).toBe("submitted");
+    if (outcome !== "busy") {
+      if (outcome === "transferred") store.updateTask(child.id, { managerTaskId: task("新主控", true).id });
+      if (turn.type !== "turn") throw new Error("missing turn");
+      const interrupted = outcome === "interrupted";
+      store.replaceItem({ ...turn, state: interrupted ? "interrupted" : "completed", endedAt: new Date().toISOString() });
+      service.publish({ type: "session.upserted", session: store.updateSession(worker.id, { status: interrupted ? "interrupted" : "idle" }) });
+    }
+    if (outcome === "completed") expect(await observed).toBe("accepted");
+    else {
+      expect(await observed).toMatch(/仍在工作|归属|直属|中断|变化/);
+      expect(service.orchestration.results(child.id).at(-1)?.state).not.toBe("accepted");
+    }
+    expect(service.listenerCount("event")).toBe(before);
   });
 
   it("waits for the worker turn before notifying or accepting, and invalidates ancestors when accepted work restarts", async () => {

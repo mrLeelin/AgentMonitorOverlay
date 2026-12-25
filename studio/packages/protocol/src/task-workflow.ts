@@ -5,8 +5,9 @@ import type { TaskWorktreeEvidence, WorktreeIntegrationRequirement } from "./wor
 import { retainsDelivery } from "./task-management.js";
 
 /** The valid top-level lead of a management tree; layout and links never grant ownership. */
-export function managementRoot(tasks: readonly Task[], taskId: Id, { includeCompletedArchives = false } = {}): Task | null {
-  const byId = new Map(tasks.map((task) => [task.id, task]));
+export function managementRoot(tasks: readonly Task[] | ((id: Id) => Task | undefined), taskId: Id, { includeCompletedArchives = false } = {}): Task | null {
+  // A single live check only needs its chain of managers. Snapshot callers still validate against their own rows.
+  const byId = typeof tasks === "function" ? { get: tasks } : new Map(tasks.map((task) => [task.id, task]));
   let current = byId.get(taskId);
   const seen = new Set<Id>();
   while (current) {
@@ -164,11 +165,13 @@ export interface DispatchHistory {
 }
 
 export interface TaskWorkflow {
+  /** The live task badge requests only the current result per card, retaining the root version number. */
+  rootResultCount?: number;
   dispatchHistory?: Record<Id, DispatchHistory>;
   /** Local review only, one accepted instruction per card, shared by its revisions. */
   assignments?: Record<Id, string>;
   rootReviewGate?: { resultId: Id; blockers: string[]; nextTasks?: Array<{ taskId: Id; title: string }>; continuationIds?: Id[] };
-  /** Only populated by the full local workflow endpoint. A stale report still belongs in history. */
+  /** Only populated by the local workflow endpoint. A stale report still belongs in history. */
   staleResultIds?: Id[];
   rootTaskId: Id | null;
   results: TaskResult[];

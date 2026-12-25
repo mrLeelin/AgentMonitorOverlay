@@ -550,7 +550,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
       if (validSource && this.f.sharedContext.validateMessage(sessionId, item.id)) continue;
       const view = session.taskId ? this.f.sharedContext.get(session.taskId) : null;
       const old = this.f.sharedContext.receipts(sessionId).find((r) => token.includes(r.requirementId));
-      const root = session.taskId ? managementRoot(this.store.listTasks(), session.taskId)?.id : undefined;
+      const root = session.taskId ? managementRoot(id => this.store.getTask(id), session.taskId)?.id : undefined;
       // Legacy receipt rows can be recognised by their persisted producer, never by guessing message intent.
       const replace = (!!item.relayFromSessionId || automatic) && validSource && view?.validBinding && view.binding && !!old && old.rootTaskId === root && view.binding.rootTaskId === root && old.requirementId !== view.binding.id;
       this.store.transaction(() => {

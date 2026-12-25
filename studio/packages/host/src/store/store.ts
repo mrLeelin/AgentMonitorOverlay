@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { timeSync } from "../core/stalls.js";
 import { collectSubtreeIds, sessionRoutingMention, ENDED_STATUSES, pruneLinks, readExecutionPlan, recordedFileEdits, type CanvasDoc, type HostEvent, type Id, type Session, type SessionItem, type SessionOptions, type Task, type TaskColumn, type TaskRemote, type Topic, type Workspace } from "@amo-studio/protocol";
 import { enqueueItem } from "./topic-memory.js";
@@ -104,7 +104,19 @@ export class Store extends DocumentStore {
   }
 
   close(): void {
+    this.readStatements.clear();
     this.db.close();
+  }
+
+  // Task and session projections have several joins. Reuse only fixed SQL on this connection, always re-read rows.
+  private readonly readStatements = new Map<string, StatementSync>();
+  private fixedRead(sql: string): StatementSync {
+    let statement = this.readStatements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.readStatements.set(sql, statement);
+    }
+    return statement;
   }
 
   private timestamp(): string {
@@ -126,6 +138,7 @@ export class Store extends DocumentStore {
     } catch (err) {
       this.db.exec("ROLLBACK");
       this.cachedValues.clear();
+      this.cachedChars = 0;
       throw err;
     }
   }
@@ -188,17 +201,17 @@ export class Store extends DocumentStore {
   }
 
   getWorkspace(id: Id): Workspace | undefined {
-    const r = this.db.prepare(`${WORKSPACE_SELECT} WHERE w.id = ?`).get(id) as Row | undefined;
+    const r = this.fixedRead(`${WORKSPACE_SELECT} WHERE w.id = ?`).get(id) as Row | undefined;
     return r && toWorkspace(r);
   }
 
   findWorkspaceByPath(path: string): Workspace | undefined {
-    const r = this.db.prepare(`${WORKSPACE_SELECT} WHERE w.path = ?`).get(path) as Row | undefined;
+    const r = this.fixedRead(`${WORKSPACE_SELECT} WHERE w.path = ?`).get(path) as Row | undefined;
     return r && toWorkspace(r);
   }
 
   listWorkspaces(): Workspace[] {
-    return (this.db.prepare(`${WORKSPACE_SELECT} ORDER BY w.created_at, w.id`).all() as Row[]).map(toWorkspace);
+    return (this.fixedRead(`${WORKSPACE_SELECT} ORDER BY w.created_at, w.id`).all() as Row[]).map(toWorkspace);
   }
 
   /** 编辑项目: its name in Studio (the folder keeps its own) and its note. */
@@ -251,7 +264,7 @@ export class Store extends DocumentStore {
   }
 
   getTask(id: Id): Task | undefined {
-    const r = this.db.prepare(`${TASK_SELECT} WHERE t.id = ?`).get(id) as Row | undefined;
+    const r = this.fixedRead(`${TASK_SELECT} WHERE t.id = ?`).get(id) as Row | undefined;
     if (!r) return undefined;
     const task = toTask(r);
     const rg = this.getKv(`task.routing-group:${id}`)?.value;
@@ -259,7 +272,7 @@ export class Store extends DocumentStore {
   }
 
   listTasks(): Task[] {
-    const rows = (this.db.prepare(`${TASK_SELECT} ORDER BY t.created_at, t.id`).all() as Row[]).map(toTask);
+    const rows = (this.fixedRead(`${TASK_SELECT} ORDER BY t.created_at, t.id`).all() as Row[]).map(toTask);
     const kvRows = this.listKv("task.routing-group:");
     if (!kvRows.length) return rows;
     const map = new Map<string, string>();
@@ -313,7 +326,7 @@ export class Store extends DocumentStore {
   }
 
   getTopic(id: Id): Topic | undefined {
-    const r = this.db.prepare("SELECT * FROM topics WHERE id = ?").get(id) as Row | undefined;
+    const r = this.fixedRead("SELECT * FROM topics WHERE id = ?").get(id) as Row | undefined;
     return r && toTopic(r);
   }
 
@@ -347,29 +360,29 @@ export class Store extends DocumentStore {
   }
 
   getSession(id: Id): Session | undefined {
-    const r = this.db.prepare(`${SESSION_SELECT} WHERE sessions.id = ?`).get(id) as Row | undefined;
+    const r = this.fixedRead(`${SESSION_SELECT} WHERE sessions.id = ?`).get(id) as Row | undefined;
     return r && toSession(r);
   }
 
   findSessionByRuntimeRef(runtime: Session["runtime"], runtimeRef: string): Session | undefined {
-    const r = this.db.prepare(`${SESSION_SELECT} WHERE sessions.runtime = ? AND sessions.runtime_ref = ?`).get(runtime, runtimeRef) as Row | undefined;
+    const r = this.fixedRead(`${SESSION_SELECT} WHERE sessions.runtime = ? AND sessions.runtime_ref = ?`).get(runtime, runtimeRef) as Row | undefined;
     return r && toSession(r);
   }
 
   /** Read the sessions of a page of work cards without a database round trip for each card. */
   sessionsForTasks(ids: readonly Id[]): Session[] {
     if (!ids.length) return [];
-    const rows = this.db.prepare(`${SESSION_SELECT} WHERE sessions.task_id IN (SELECT value FROM json_each(?)) AND sessions.archived_at IS NULL ORDER BY sessions.updated_at DESC, sessions.id`).all(JSON.stringify(ids)) as Row[];
+    const rows = this.fixedRead(`${SESSION_SELECT} WHERE sessions.task_id IN (SELECT value FROM json_each(?)) AND sessions.archived_at IS NULL ORDER BY sessions.updated_at DESC, sessions.id`).all(JSON.stringify(ids)) as Row[];
     return rows.map(toSession);
   }
 
   /** All sessions, or one owner's (a task's or a topic's). */
   listSessions(filter: { taskId?: Id; topicId?: Id } = {}): Session[] {
     const rows = filter.taskId
-      ? this.db.prepare(`${SESSION_SELECT} WHERE sessions.task_id = ? ORDER BY sessions.created_at, sessions.id`).all(filter.taskId)
+      ? this.fixedRead(`${SESSION_SELECT} WHERE sessions.task_id = ? ORDER BY sessions.created_at, sessions.id`).all(filter.taskId)
       : filter.topicId
-        ? this.db.prepare(`${SESSION_SELECT} WHERE sessions.topic_id = ? ORDER BY sessions.created_at, sessions.id`).all(filter.topicId)
-        : this.db.prepare(`${SESSION_SELECT} ORDER BY sessions.created_at, sessions.id`).all();
+        ? this.fixedRead(`${SESSION_SELECT} WHERE sessions.topic_id = ? ORDER BY sessions.created_at, sessions.id`).all(filter.topicId)
+        : this.fixedRead(`${SESSION_SELECT} ORDER BY sessions.created_at, sessions.id`).all();
     return (rows as Row[]).map(toSession);
   }
 
@@ -658,7 +671,7 @@ export class Store extends DocumentStore {
   }
 
   getItem(id: Id): SessionItem | undefined {
-    const r = this.db.prepare("SELECT * FROM items WHERE id = ?").get(id) as Row | undefined;
+    const r = this.fixedRead("SELECT * FROM items WHERE id = ?").get(id) as Row | undefined;
     return r && toItem(r);
   }
 
@@ -889,22 +902,37 @@ export class Store extends DocumentStore {
   // Only opt in large, frequently read records. Local writes invalidate synchronously,
   // including reads inside a failed transaction. data_version covers other connections.
   private readonly cachedValues = new Map<string, { version: number; row: ReturnType<Store["getKv"]> }>();
+  private cachedChars = 0;
+  private evictKv(key: string) {
+    this.cachedChars -= this.cachedValues.get(key)?.row?.value.length ?? 0;
+    this.cachedValues.delete(key);
+  }
   cachedKv(key: string) {
-    const version = (this.db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+    const version = (this.fixedRead("PRAGMA data_version").get() as { data_version: number }).data_version;
     const cached = this.cachedValues.get(key);
-    if (cached?.version === version) return cached.row;
+    if (cached?.version === version) {
+      this.cachedValues.delete(key);
+      this.cachedValues.set(key, cached);
+      return cached.row;
+    }
     const row = this.getKv(key);
+    if (cached) this.evictKv(key);
+    // Keep a hot management tree resident, not every workspace's delivery history. Allow one oversized record.
+    const size = row?.value.length ?? 0;
+    while (this.cachedValues.size && (this.cachedValues.size >= 256 || this.cachedChars + size > 12 * 1024 * 1024))
+      this.evictKv(this.cachedValues.keys().next().value!);
     this.cachedValues.set(key, { version, row });
+    this.cachedChars += size;
     return row;
   }
 
   getKv(key: string): { value: string; updatedAt: string } | undefined {
-    const r = this.db.prepare("SELECT value, updated_at FROM kv WHERE key = ?").get(key) as Row | undefined;
+    const r = this.fixedRead("SELECT value, updated_at FROM kv WHERE key = ?").get(key) as Row | undefined;
     return r && { value: str(r.value), updatedAt: str(r.updated_at) };
   }
 
   listKv(prefix: string): { key: string; value: string; updatedAt: string }[] {
-    return (this.db.prepare("SELECT key, value, updated_at FROM kv WHERE key >= ? AND key < ? ORDER BY key")
+    return (this.fixedRead("SELECT key, value, updated_at FROM kv WHERE key >= ? AND key < ? ORDER BY key")
       .all(prefix, prefix + "\uffff") as Row[]).map((row) => ({ key: str(row.key), value: str(row.value), updatedAt: str(row.updated_at) }));
   }
 
@@ -913,12 +941,12 @@ export class Store extends DocumentStore {
     this.db
       .prepare("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .run(key, value, updatedAt);
-    this.cachedValues.delete(key);
+    this.evictKv(key);
     return { value, updatedAt };
   }
 
   deleteKv(key: string): void {
     this.db.prepare("DELETE FROM kv WHERE key = ?").run(key);
-    this.cachedValues.delete(key);
+    this.evictKv(key);
   }
 }

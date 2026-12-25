@@ -53,7 +53,7 @@ export function usesLeadTree(store: Store, rootId: Id): boolean {
 function rootWith(store: Store, taskId: Id, wanted: (value: LeadTreePolicy | null) => boolean): Task | null {
   const task = store.getTask(taskId);
   if (!task || (!task.lead && !task.managerTaskId)) return null;
-  const root = managementRoot(store.listTasks(), taskId);
+  const root = managementRoot(id => store.getTask(id), taskId);
   return root && wanted(policy(store, root.id)) ? root : null;
 }
 

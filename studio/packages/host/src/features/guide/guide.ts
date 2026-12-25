@@ -17,8 +17,8 @@ export const WORKFLOW_READING_GUIDE = `- 派工首条消息写本轮目标、文
 - 接单时从原单和用户已确认的要求列出可观察的完成条件（含关键工程规范与复用检查），派工时写入相应任务的 completionCriteria。task_submit_result 必须提供非空的 acceptanceChecks，逐项写明实测证据、失败表现、未测原因或需要人操作的步骤和预期结果；直属主控不能放行 0 条验收检查或仍含 failed 项的交付。验证失败、交付退回或工具异常时，优先通过 task_review_result 退回、task_message 续派或在工具恢复后于原会话继续，不随手新建修复卡或补丁卡顶替；确需换卡时须明确移交并同步处理旧卡依赖与收口。
 - 按风险安排评审。小改动先核对已有证据。跨模块状态、权限、存档或用户仍能复现的问题，优先复用原检查卡独立只读复核，给出初始状态、操作顺序、预期、实际和对照。需写入的实测交有权限的执行卡。未复现不等于误报，缺口用 unverified 或 needs-human 并带到总交付。检查结果中 recheck 未停止时，修复验收后由系统通知原检查卡一次，不要重复退回或另派。复验时逐项沿用原失败条件，引用新版前置结果，核对实际版本后提交。无独立检查员时注明自检。
 - ${TEST_REVIEW_GUIDANCE}
-- task_workflow 默认列出待办。按 resultId 用 task_read_result 查看证据或退回意见，按 decisionId 用 task_workflow 读取问题背景，按 itemId 用 task_read_reply 读取回复。较长的接任资料用启动消息里的 handoffId 调用 task_get。长交付支持按字段和 nextOffset 分页。
-- 最终用 view:"summary" 核对全树的 column、acceptedCurrent、实际前置和待决问题。需要完整历史时显式用 view:"full"。
+- 收到交付，按通知的 taskId 和 resultId 用 task_read_result 的 section:"evidence" 核对逐项证据和版本，nextOffset 非空时续读。按需用 worktrees 查完整路径、review 查退回意见。可并行读取独立交付。task_workflow 默认列出待办，传 decisionId 读取问题背景。按 itemId 用 task_read_reply 读取回复，接任资料用 handoffId 调用 task_get。
+- task_review_result 回执 followUp 已核对下辖的 column、acceptedCurrent、前置和待决问题。readyForSummary 为真时核实总目标后提交汇总。回执缺失、truncated 或状态变化时用 task_workflow 的 view:"summary" 复查全树，完整历史用 view:"full"。仅等待已派工作的，结束本轮等通知，无需轮询。
 - 短报告区分直接观察、上游 resultId 引用、源码结论和未测项；逐层汇总保留引用与新增验证，不复制上游全文。summary 的 sessions.createdAt 是会话记录创建时间，waitingForTaskIds 是查询时等待状态，均不证明独立调度来源或历史启动时刻。`;
 
 const GUIDE: Record<GuideSection, string> = {
@@ -103,7 +103,7 @@ ${WORKFLOW_READING_GUIDE}
   files: `# 文件和项目
 
 - project_context：项目的说明、路径、git 分支等。
-- git_history：只读查看当前会话工作树的 Git 历史。稀疏目录缺文件或路径已变时，用 operation=find、ref 和 fileName（完整名）或 nameContains（文件名片段）定位，path 可限定子目录；跨文件查关键字用 operation=grep、ref 和 findText（字面匹配，无匹配返回空数组）。operation=log 列提交，show 看提交补丁、目录清单或 path 指定的文件；长文件用 findText 或 startLine 定位，limit 默认 20 行、show 最多 400 行，用 commit 和 nextLine 续读。diff 要指定单文件 path 和 ref，另填 toRef 比较两份提交，省略 toRef 时才与磁盘比较。复核冻结候选请填两份提交号。
+- git_history：只读查看当前会话工作树的 Git 历史。稀疏目录缺文件或路径已变时，用 operation=find、ref 和 fileName（完整名）或 nameContains（文件名片段）定位，path 可限定子目录；跨文件查关键字用 operation=grep、ref 和 findText（字面匹配，无匹配返回空数组）。operation=log 列提交，show 看提交补丁、目录清单或 path 指定的文件；长文件用 findText 或 startLine 定位，matched=false 表示本版该范围内无字面匹配，limit 默认 20 行、show 最多 400 行，用 commit 和 nextLine 续读。diff 要指定单文件 path 和 ref，另填 toRef 比较两份提交，省略 toRef 时才与磁盘比较。复核冻结候选请填两份提交号。
 - list_file_marks：人加到书签里的重要文件（带说明和行号范围）；专门的文档在项目里时，人会把它加到书签。
 - view_open：给人看东西（查看包）：一次调用里放进要看的所有条目，左边列表、右边预览。kind: file 看文件现状，用 highlights 标出重点行并写明为什么；kind: git 看改动（source: working 未提交 / base / commit / range），files 是要人重点看的文件（列在最上面，其余改动列在下面照样能看），highlights 标出改动文件里的重点行（每条带 path，行号按新版本）；kind: proposal 给出你建议但还没做的改动（path + 改后的完整内容），显示成对比，磁盘上不改。不要一个文件调一次；几秒内再调会加进同一个窗口。人写的批注由人复制后贴回来（通常贴给你），不会自动回到对话。
 - review_open：让人审阅文件。mode: file 加 file 打开磁盘上的当前文件，可带 line / endLine 定位行号；mode: changes（默认）看 Git 改动，可带 file 选中文件，base 对比指定 ref，commit / range 看提交范围（只读）。默认当前项目；人写的批注由人复制后贴回来，不会自动回到对话。保存修改后再调一次就会重新读取；不代表人已审阅或批准。

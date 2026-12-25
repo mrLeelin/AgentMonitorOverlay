@@ -18,8 +18,8 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const input = obj(body);
       return service.orchestration.setCommissionedReview(params.id!, input.enabled, input.pendingResultId);
     }),
-    route("GET /api/tasks/:id/workflow", async ({ params }) => {
-      const workflow = service.orchestration.workflow(params.id!, "local");
+    route("GET /api/tasks/:id/workflow", async ({ params, query }) => {
+      const workflow = service.orchestration.workflow(params.id!, query.get("view") === "current" ? "current" : "local");
       const staleResultIds = service.sharedContext.staleDeliveries(workflow.results);
       const results = await Promise.all(workflow.results.map(async (result) => {
         const report = result.planeBotVerification;

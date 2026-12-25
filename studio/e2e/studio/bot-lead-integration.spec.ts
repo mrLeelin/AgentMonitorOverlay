@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { expect, test } from "@playwright/test";
 import type { BotLeadOperationReceipt, Session, Topic } from "@amo-studio/protocol";
+import { defaultScript } from "@amo-studio/testkit";
 import { capture, createBot, evidence, firstSession, items, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
 import { seedCanvasPerformance } from "../support/canvas-performance.js";
 import { launchStudio } from "../support/studio.js";
@@ -62,7 +63,11 @@ test("keeps managed dependencies navigable by keyboard in both themes on a narro
 });
 
 test("keeps one Bot's dispatches, decisions and reviews separate after resetting its main chat", async ({}, info) => {
-  const studio = await launchStudio();
+  // Keep the submitting turn active briefly after its MCP receipt, as happens while a real worker finishes a reply.
+  const studio = await launchStudio({ mockScript: request => {
+    const reply = defaultScript(request);
+    return request.afterToolOutput && request.lastUserText.includes("task_submit_result") && reply.kind === "text" ? { ...reply, waitMs: 1200 } : reply;
+  } });
   try {
     const workspace = await project(studio, "shared-bot-scopes");
     const bot = await createBot(studio, workspace, "两专题共用机器人");

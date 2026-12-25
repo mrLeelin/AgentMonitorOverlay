@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyCanvas, type CanvasDoc, type Session, type SessionGoal, type SessionItem } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { MIGRATIONS } from "./migrations.js";
@@ -31,6 +31,36 @@ function makeStore(path = ":memory:"): Store {
   open.push(store);
   return store;
 }
+
+it("reuses the fixed task and session queries while observing writes, deletions and rollbacks", () => {
+  const dbPath = tempDbPath(), store = makeStore(dbPath);
+  const workspace = store.addWorkspace({ name: "项目", path: dirname(dbPath) });
+  const task = store.createTask({ workspaceId: workspace.id, title: "准备" });
+  const spy = vi.spyOn(store.db, "prepare");
+  try {
+    for (let i = 0; i < 12; i++) {
+      expect(store.getTask(task.id)?.title).toBe("准备");
+      expect(store.listSessions({ taskId: task.id })).toEqual([]);
+    }
+    expect(spy.mock.calls.filter(([sql]) => sql.includes("WHERE t.id = ?")).length).toBeLessThanOrEqual(1);
+    expect(spy.mock.calls.filter(([sql]) => sql.includes("WHERE sessions.task_id = ?")).length).toBeLessThanOrEqual(1);
+    store.updateTask(task.id, { title: "新标题" });
+    expect(store.getTask(task.id)?.title).toBe("新标题");
+    const other = makeStore(dbPath);
+    const key = "task-results:" + task.id;
+    expect(store.cachedKv(key)).toBeUndefined();
+    other.setKv(key, "first");
+    expect(store.cachedKv(key)?.value).toBe("first");
+    expect(() => store.transaction(() => {
+      store.setKv(key, "discarded");
+      expect(store.cachedKv(key)?.value).toBe("discarded");
+      throw new Error("rollback");
+    })).toThrow("rollback");
+    expect(store.cachedKv(key)?.value).toBe("first");
+    other.deleteKv(key);
+    expect(store.cachedKv(key)).toBeUndefined();
+  } finally { spy.mockRestore(); }
+});
 
 function removeBotReplyAttentionSchema(store: Store): void {
   // These fixtures replay migrations 62 and 63. Keeping the v63 table would add effort twice.

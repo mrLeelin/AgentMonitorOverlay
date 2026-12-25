@@ -52,7 +52,7 @@ export class PlanReviews {
     }
     if (!task) return;
     if (task.managerTaskId) {
-      if (!managementRoot(store.listTasks(), task.id) || this.teamSession(task.id) !== source) conflict();
+      if (!managementRoot(id => store.getTask(id), task.id) || this.teamSession(task.id) !== source) conflict();
       const target = this.teamSession(task.managerTaskId);
       if (!target || this.active(target).taskId !== task.managerTaskId) conflict();
       return target;

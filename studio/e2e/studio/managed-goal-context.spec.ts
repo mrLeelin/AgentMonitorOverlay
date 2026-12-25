@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { defaultClaudeScript, defaultScript } from "@amo-studio/testkit";
 import type { Session, SessionGoalState, SessionItem, SharedContext, SharedContextView, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, type Studio } from "../support/studio.js";
 
@@ -14,7 +15,13 @@ test.afterEach(async () => {
 
 for (const profileId of ["codex-mock", "claude-mock", "dsh-mock"]) {
   test(`${profileId}: a managed Goal receives the full frozen requirement before autonomous work`, async () => {
-    studio = await launchStudio({ dsh: profileId === "dsh-mock" });
+    // A frozen reference alone is not a read receipt. Make the mock agent perform the same MCP read as a real worker.
+    const read = "[[mcp: context_get {}]]";
+    studio = await launchStudio({
+      dsh: profileId === "dsh-mock",
+      mockScript: request => defaultScript(request.lastUserText.includes("【Goal 启动前核对】") ? { ...request, lastUserText: read } : request),
+      claudeMockScript: request => defaultClaudeScript(request.lastUserText.includes("【Goal 启动前核对】") ? { ...request, lastUserText: read } : request),
+    });
     const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
     const settled = async (id: string) => {
       await expect.poll(async () => (await state()).sessions.find((s) => s.id === id)?.status, { timeout: 60_000 }).toMatch(/idle|completed/);
@@ -40,7 +47,7 @@ for (const profileId of ["codex-mock", "claude-mock", "dsh-mock"]) {
       await expect(studio.api("PUT", path, { objective, status: "active" })).rejects.toThrow(/只读|共同需求/);
       expect((await state()).sessions.find((s) => s.id === session.id)?.goal?.status).not.toBe("active");
       expect((await context()).receipts.some((r) => r.sessionId === session.id && r.deliveredAt)).toBe(false);
-      await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "先读取完整需求，核对后等待原生目标开启。" });
+      await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: read });
       await settled(session.id);
     }
     const result = await studio.api<SessionGoalState>("PUT", path, { objective, status: "active" });
@@ -49,7 +56,7 @@ for (const profileId of ["codex-mock", "claude-mock", "dsh-mock"]) {
     expect(receipts.some((r) => r.deliveredAt && r.version === 1)).toBe(true);
     expect(receipts.some((r) => r.adoptedAt)).toBe(false);
     const items = await studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
-    expect(items.some((i) => i.type === "user" && i.text.includes(body))).toBe(true);
+    expect(items.some((i) => i.type === "tool" && i.name.endsWith("context_get") && i.status === "completed" && i.detail?.includes(body))).toBe(true);
     if (profileId !== "dsh-mock") expect(items.some((i) => i.type === "turn" && i.messagePurpose === "inquiry" && i.state === "completed")).toBe(true);
   });
 }

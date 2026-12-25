@@ -64,7 +64,7 @@ export class CollabFeature extends Feature<"sessions"> {
   /** Where a managed task's mail to its direct manager goes in: the session left for, else the manager's latest main one. */
   managerSessionFor(mail: MailMessage): Session | undefined {
     const task = mail.fromTaskId ? this.store.getTask(mail.fromTaskId) : undefined;
-    if (!task?.managerTaskId || !managementRoot(this.store.listTasks(), task.id)) return undefined;
+    if (!task?.managerTaskId || !managementRoot(id => this.store.getTask(id), task.id)) return undefined;
     const live = (s: Session) => s.kind === "main" && !s.archivedAt && s.runtime !== "remote" && s.writer !== "archived" && s.writer !== "terminal-handoff";
     if (mail.to.kind === "session") {
       const to = this.store.getSession(mail.to.sessionId);
@@ -120,7 +120,7 @@ export class CollabFeature extends Feature<"sessions"> {
     const audience = audienceIn ?? "local";
     const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, ...(detail ? { detail } : {}), audience, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null };
     const task = s.taskId ? this.store.getTask(s.taskId) : undefined;
-    if (task?.managerTaskId && managementRoot(this.store.listTasks(), task.id)) d.routedToTaskId = task.managerTaskId;
+    if (task?.managerTaskId && managementRoot(id => this.store.getTask(id), task.id)) d.routedToTaskId = task.managerTaskId;
     if (audience === "plane-requester") {
       if (!this.canAskPlaneRequester?.(d)) throw new HostError("read_only", "只有手动接单的现任工单总主控可以向原单发起人提问。");
       d.planeDelivery = { state: "pending" };

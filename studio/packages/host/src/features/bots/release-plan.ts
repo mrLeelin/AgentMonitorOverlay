@@ -620,7 +620,8 @@ export class ReleasePlans {
       this.scheduled=false;
       const changed=this.changed;
       this.changed=new Set();
-      if (this.host.stopping) return;
+      // A synchronous host teardown can close SQLite before the queued collaboration scan runs.
+      if (this.host.stopping || !this.store.db.isOpen) return;
       for (const run of this.all()) {
         if (!changed.has("*") && ![run.original,run.managerId,...Object.values(run.cards)].some(id=>id && changed.has(id))) continue;
         if (run.queued && !run.stopped && !run.error) {

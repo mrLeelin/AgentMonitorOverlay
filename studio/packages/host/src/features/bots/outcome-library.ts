@@ -103,7 +103,7 @@ export class OutcomeLibrary {
     const fingerprint = canCache ? JSON.stringify([
       project.path, task.title, task.updatedAt, botSig, scopeSig, itemStats,
       this.store.getKv("outcomes:" + task.id)?.updatedAt ?? "",
-      this.store.getKv("task-results:" + task.id)?.updatedAt ?? "",
+      this.store.cachedKv("task-results:" + task.id)?.updatedAt ?? "",
       this.store.getKv(CONCLUSIONS + task.id)?.updatedAt ?? "",
       this.store.getKv("taskplans.worktree:" + task.id)?.updatedAt ?? "",
       scope.otherRoots,

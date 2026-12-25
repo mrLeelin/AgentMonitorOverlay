@@ -139,6 +139,25 @@ describe("task plans (拆任务提案)", () => {
     expect(workflow.dispatchHistory?.[taskId]?.rounds[workflow.results[0]!.id]?.events).toMatchObject([{ kind: "resend", sessionId: session!.id }]);
   });
 
+  it("accepts a legacy topic lead only after the person selects a live Bot, preserving its paused task and scope", async () => {
+    const source = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
+    const bot = service.bots.save({ name: "专题负责人", purpose: "验收旧提案", memory: "", workspaceId: alpha.id, profileId: "p-ds", enabled: true });
+    const plan = { id: "legacy-lead", topicId: topic.id, fromTaskId: null, fromSessionId: source.id, state: "open" as const,
+      createdAt: new Date().toISOString(), decidedAt: null, summary: "旧提案", tasks: [{ key: "lead", title: "旧任务", lead: true, dependsOn: [], workspaceId: alpha.id, firstMessage: "保留原话" }] };
+    store.putTaskPlan(plan);
+    await expect(service.taskPlans.accept(plan.id, { run: true })).rejects.toThrow(/机器人/);
+    await expect(service.taskPlans.accept(plan.id, { tasks: [{ key: "lead", leadBotId: "missing" }], run: true })).rejects.toThrow();
+    expect(store.getTaskPlan(plan.id)?.state).toBe("open");
+    const input = { tasks: [{ key: "lead", leadBotId: bot.id }], run: false };
+    const accepted = await service.taskPlans.accept(plan.id, input);
+    const id = accepted.created![0]!.taskId;
+    expect(await service.taskPlans.accept(plan.id, input)).toEqual(accepted);
+    expect(store.getTask(id)).toMatchObject({ lead: true, managerTaskId: null, topicId: topic.id, column: "todo", firstMessage: "保留原话" });
+    expect(service.botLeads.currentTerm(id)).toMatchObject({ botId: bot.id, runState: "paused" });
+    expect(store.listSessions({ taskId: id })).toEqual([]);
+    expect(service.canvases.canvas(topic.id).nodes.filter(n => n.kind === "task" && n.taskId === id)).toHaveLength(1);
+  });
+
   it("keeps new standalone lead creation out of a topic session's proposal", async () => {
     const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
     await expect(service.taskPlans.propose(session.id, { summary: "专题提案", tasks: [{ title: "新主控", lead: true }] })).rejects.toThrow(/新建任务页/);
