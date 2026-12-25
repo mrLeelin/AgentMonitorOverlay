@@ -5,14 +5,16 @@ import { GitError, readSessionHistory } from "../repository/git.js";
 
 const historyRef = z.string().min(1).max(200).regex(/^[^\s\x00-\x1f:]+$/);
 const historyInput = z.strictObject({
-  operation: z.enum(["log", "show", "diff", "find"]),
+  operation: z.enum(["log", "show", "diff", "find", "grep"]),
   ref: historyRef.optional(),
   toRef: historyRef.optional().describe("Only for diff. Omit for the working tree, or give the second local commit."),
   path: z.string().min(1).max(4096).optional(),
   fileName: z.string().trim().min(1).max(255).optional().describe("For find only. An exact file name such as Foo.cs, without directory or wildcard. Search the committed tree, not the sparse checkout."),
-  limit: z.number().int().min(1).max(100).optional(),
+  nameContains: z.string().trim().min(1).max(255).optional().describe("For find only (instead of fileName). Case-insensitive substring of the file name (e.g. \".asmdef\" or \"Analytics\"), without directory or wildcard."),
+  ignoreCase: z.boolean().optional().describe("For grep only. Case-insensitive literal search."),
+  limit: z.number().int().min(1).max(400).optional(),
   startLine: z.number().int().positive().optional().describe("For show with a file path, return an excerpt starting at this 1-based line. Use nextLine to continue with the same commit."),
-  findText: z.string().min(1).max(256).regex(/^[^\x00\r\n]+$/).optional().describe("For show with a file path, start at the first case-sensitive literal match at or after startLine, e.g. a method declaration."),
+  findText: z.string().min(1).max(256).regex(/^[^\x00\r\n]+$/).optional().describe("For show (first literal match at or after startLine) or grep (literal search across committed files under ref/path; returns matches: [] when absent)."),
 });
 
 /** Git history for the calling session and the human's review UI. */
@@ -20,7 +22,7 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
   return [{
     name: "git_history",
     title: "只读 Git 历史",
-    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. Use operation=find with ref and fileName to locate an exact file in the frozen project before show or diff. Optional path restricts find to a directory. operation=log lists commits from ref (default HEAD), optionally limited to a project-relative file or directory. operation=show reads a commit and its patch, or the committed text of a file if path is given. For long files supply findText or startLine to read an excerpt. limit sets the commit or excerpt line count (default 20, max 100). operation=diff requires ref (e.g. the previous frozen commit) and one project-relative file path. Compare against disk (including untracked or ignored files) or supply toRef for a second local commit. Returns status and unified text diff in output. No excerpt or limit for diff. Use local branches, tags or commit hashes. Each input file and Git or diff output is limited to 256 KiB. Requires a local project session.",
+    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. Use operation=find with ref and fileName (exact) or nameContains (substring) to locate files in the frozen project before show or diff; optional path restricts find to a directory. Use operation=grep with ref (default HEAD), findText (literal string) and optional path/ignoreCase to search across committed text files (returns matches: [] when not found, never errors on 0 matches). operation=log lists commits from ref (default HEAD). operation=show reads a commit patch, a directory listing if path is a directory, or a committed text file; for long files supply findText or startLine (limit default 20, max 400 for show, max 100 for log/find/grep). operation=diff requires ref and one project-relative file path (compare against disk or supply toRef). Each input file and Git or diff output is limited to 256 KiB. Requires a local project session.",
     inputSchema: historyInput.shape,
     readOnly: true,
     autoApprove: true,

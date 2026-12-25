@@ -555,15 +555,30 @@ async function historyDiff(dir: string, path: string, ref: string, toRef: string
   return { commit, toCommit, path, status, output };
 }
 
-export async function readSessionHistory(dir: string, input: { operation: "log" | "show" | "diff" | "find"; fileName?: string; ref?: string; toRef?: string; path?: string; limit?: number; startLine?: number; findText?: string }) {
-  const { operation, ref = "HEAD", limit = 20 } = input;
-  const path = input.path?.replaceAll("\\", "/");
+export async function readSessionHistory(dir: string, input: { operation: "log" | "show" | "diff" | "find" | "grep"; fileName?: string; nameContains?: string; ignoreCase?: boolean; ref?: string; toRef?: string; path?: string; limit?: number; startLine?: number; findText?: string }) {
+  const { operation, ref = "HEAD" } = input;
+  const limit = input.limit ?? (operation === "grep" ? 40 : 20);
+  const path = input.path?.replaceAll("\\", "/").replace(/\/+$/, "");
   if (input.fileName !== undefined && operation !== "find") throw new GitError("fileName 仅适用于 find。", "failed");
+  if (input.nameContains !== undefined && operation !== "find") throw new GitError("nameContains 仅适用于 find。", "failed");
+  if (input.ignoreCase !== undefined && operation !== "grep") throw new GitError("ignoreCase 仅适用于 grep。", "failed");
   const excerpt = input.startLine !== undefined || input.findText !== undefined;
-  if (operation === "find" && (!input.fileName || input.fileName === "." || input.fileName === ".." ||
-      /[\\/\x00-\x1f:*?]/.test(input.fileName) || input.fileName.length > 255 || !Number.isInteger(limit) || limit < 1 || limit > 100))
-    throw new GitError("find 请提供完整文件名 fileName，不含目录或通配符。", "failed");
-  if (excerpt && (operation !== "show" || path === undefined)) throw new GitError("按行或文本定位时，请使用 show 并指定文件路径。", "failed");
+  const maxLimit = operation === "show" ? 400 : 100;
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+    throw new GitError(`limit 须为 1 到 ${maxLimit} 的整数。`, "failed");
+  }
+  if (operation === "find") {
+    const query = input.fileName ?? input.nameContains;
+    if (!query || (input.fileName !== undefined && input.nameContains !== undefined) || query === "." || query === ".." ||
+        /[\\/\x00-\x1f:*?]/.test(query) || query.length > 255) {
+      throw new GitError("find 请提供完整文件名 fileName 或文件名片段 nameContains（二选一，不含目录或通配符）。", "failed");
+    }
+  }
+  if (operation === "grep") {
+    if (!input.findText || input.startLine !== undefined) throw new GitError("grep 需要提供单行查找文本 findText，不支持 startLine。", "failed");
+  } else if (excerpt && (operation !== "show" || path === undefined)) {
+    throw new GitError("按行或文本定位时，请使用 show 并指定文件路径。", "failed");
+  }
   if (path !== undefined && (/[\x00-\x1f:]/.test(path) || path.split("/").some((part) => !part || part === "." || part === ".."))) {
     throw new GitError("请填写项目内的相对路径。", "failed");
   }
@@ -591,7 +606,8 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
   const commit = (await run(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
   if (!isObjectId(commit)) throw new GitError("无法解析指定的提交。", "failed");
   if (operation === "find") {
-    const name = input.fileName!.toLowerCase();
+    const exact = input.fileName?.toLowerCase();
+    const partial = input.nameContains?.toLowerCase();
     // ls-tree is scoped to the session subdirectory and ignores sparsity. Do not
     // shell-expand names or search other workspaces, untracked files or the model transcript.
     const result = await git(dir, ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "ls-tree", "-rz", "--name-only", commit, "--", path ?? "."],
@@ -603,12 +619,59 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
       if (end < 0) throw new GitError("冻结版本文件清单不完整。", "failed");
       const file = result.slice(offset, end);
       offset = end + 1;
-      if (file.slice(file.lastIndexOf("/") + 1).toLowerCase() !== name || /[\x00-\x1f\uFFFD]/.test(file)) continue;
+      const base = file.slice(file.lastIndexOf("/") + 1).toLowerCase();
+      const matched = exact !== undefined ? base === exact : base.includes(partial!);
+      if (!matched || /[\x00-\x1f\uFFFD]/.test(file)) continue;
       if (matches.length === limit || Buffer.byteLength(JSON.stringify([...matches, file])) > HISTORY_MAX_BYTES - 1024)
         return { commit, matches, truncated: true };
       matches.push(file);
     }
     return { commit, matches, truncated: false };
+  }
+  if (operation === "grep") {
+    const grepArgs = [
+      "--literal-pathspecs", "-c", "core.quotepath=off", "-c", "color.ui=never",
+      "--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false",
+      "grep", "-n", "-F", "-I", "-z", "--no-color",
+      ...(input.ignoreCase ? ["-i"] : []),
+      "-e", input.findText!, commit, "--", path ?? ".",
+    ];
+    const output = await new Promise<string>((done, fail) => {
+      execFile("git", grepArgs, { cwd: dir, maxBuffer: 8 * 1024 * 1024, timeout: 10_000, windowsHide: true, encoding: "utf8", env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
+        (err, stdout, stderr) => {
+          if (!err) return done(stdout);
+          const e = err as { killed?: boolean; code?: number | string };
+          if (e.code === 1 && !String(stderr || "").trim()) return done("");
+          if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return done(stdout);
+          if (e.killed) return fail(new GitError("冻结版本检索超时，请用 path 缩小目录范围。", "timeout"));
+          return fail(new GitError("冻结版本检索失败，请核对提交和路径。", "failed"));
+        });
+    });
+    const matches: Array<{ path: string; line: number; text: string }> = [];
+    let truncated = false;
+    let bytes = 0;
+    const prefix = `${commit}:`;
+    for (const rawLine of output.split(/\r?\n/)) {
+      if (!rawLine) continue;
+      const firstNull = rawLine.indexOf("\0");
+      if (firstNull < 0) continue;
+      const secondNull = rawLine.indexOf("\0", firstNull + 1);
+      if (secondNull < 0) continue;
+      const rawPath = rawLine.slice(0, firstNull);
+      const file = rawPath.startsWith(prefix) ? rawPath.slice(prefix.length) : rawPath;
+      const line = Number(rawLine.slice(firstNull + 1, secondNull));
+      const text = rawLine.slice(secondNull + 1, secondNull + 401);
+      if (!Number.isInteger(line) || /[\x00-\x1f\uFFFD]/.test(file)) continue;
+      const entry = { path: file, line, text };
+      const size = Buffer.byteLength(JSON.stringify(entry)) + 2;
+      if (matches.length >= limit || bytes + size > HISTORY_MAX_BYTES - 1024) {
+        truncated = true;
+        break;
+      }
+      matches.push(entry);
+      bytes += size;
+    }
+    return { commit, matches, truncated };
   }
   if (operation === "log") {
     const prefix = path === undefined ? (await run(["rev-parse", "--show-prefix"])).trimEnd() : "";
@@ -619,10 +682,20 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
   }
   if (path !== undefined) {
     // Read the committed blob directly, without working-tree filters or symlink dereferencing.
-    const content = await run(["cat-file", "blob", `${commit}:./${path}`]).catch(error => {
+    let content: string;
+    try {
+      content = await run(["cat-file", "blob", `${commit}:./${path}`]);
+    } catch (error) {
       if (error instanceof GitError && error.kind === "too-large") throw error;
-      throw new GitError("冻结版本中无法读取该文件。请先用 git_history 的 operation=find，ref 填本版提交，fileName 填文件名，再用返回的项目相对路径执行 show。", "failed");
-    });
+      // If the caller passed a directory path (common during read-only exploration), list its entries instead of failing.
+      const kind = await run(["cat-file", "-t", `${commit}:./${path}`]).then(v => v.trim(), () => "");
+      if (kind === "tree" && !excerpt) {
+        const listed = await run(["ls-tree", "-z", "--name-only", `${commit}:./${path}`]).catch(() => "");
+        const all = listed.split("\0").filter(Boolean);
+        return { commit, path, kind: "tree" as const, entries: all.slice(0, limit), truncated: all.length > limit };
+      }
+      throw new GitError("冻结版本中无法读取该文件。请先用 git_history 的 operation=find，ref 填本版提交，fileName 或 nameContains 定位文件，再用返回的项目相对路径执行 show。", "failed");
+    }
     if (content.includes("\0")) throw new GitError("该文件包含二进制内容，无法作为文本返回。", "failed");
     if (excerpt) {
       // Keep the blob's line endings so adjacent excerpts reconstruct exactly the same text.
