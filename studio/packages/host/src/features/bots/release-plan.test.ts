@@ -576,3 +576,57 @@ it("enforces acceptance and limits a general sequence to the requested work",asy
   expect(git).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();
 },30000);
+
+it("keeps a plain origin task in doing while its collaboration advances and moves it to review when blocked, stopped or ready for review",async()=>{
+  const {host,plan,project,store,idle,request}=await setup();
+  host.tasks.reviewSettleMs=20;
+  const {task:origin,session}=await host.tasks.createTask({
+    workspaceId:project.id,title:"建议能否采纳",firstSession:{profileId:"work-mock",text:"先评估建议"}
+  });
+  const originSession=session!.id;
+  await idle(origin.id);
+  await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});
+
+  // Launching collaboration from a settled review task moves it back to doing and keeps it in doing while steps run.
+  store.appendItem({id:randomUUID(),sessionId:originSession,type:"user",text:"请 @修复员 先诊断再交给 @提交员 复核",fromPerson:true,createdAt:new Date().toISOString()});
+  const jobs=[{bot:"修复员",instruction:"诊断"},{bot:"提交员",instruction:"复核"}];
+  await plan.propose(originSession,{jobs});
+  const run=(await plan.command(originSession,{action:"status"}))!;
+  const [first,second]=run.stages.map(s=>s.taskId) as [string,string];
+  expect(store.getTask(origin.id)?.column).toBe("doing");
+  expect(plan.hasPendingWork(origin.id)).toBe(true);
+  await new Promise(resolve=>setTimeout(resolve,80));
+  expect(store.getTask(origin.id)?.column).toBe("doing");
+
+  // Step error unblocks settlement so the origin task enters review; resuming returns it to doing.
+  const manager=await idle(run.managerId!);
+  await host.taskPlans.startReady();
+  const firstSession=await idle(first);
+  host.publish({type:"session.upserted",session:store.updateSession(firstSession,{status:"error"})});
+  await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});
+  host.publish({type:"session.upserted",session:store.updateSession(firstSession,{status:"idle"})});
+  await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("doing"),{timeout:4000});
+
+  // Accepting steps keeps origin in doing until the root lead actually submits final delivery for user review.
+  const checks={acceptanceChecks:[{criterion:"核对",status:"verified" as const,detail:"通过"}]};
+  const s1=host.orchestration.submit(firstSession,"完成诊断","已核对",checks);
+  host.orchestration.review(manager,s1.id,true,"通过");
+  await host.taskPlans.startReady();
+  const secondSession=await idle(second);
+  const s2=host.orchestration.submit(secondSession,"完成复核","已核对",checks);
+  host.orchestration.review(manager,s2.id,true,"通过");
+  await idle(run.managerId!);
+  await new Promise(resolve=>setTimeout(resolve,80));
+  expect(store.getTask(origin.id)?.column).toBe("doing");
+
+  host.orchestration.submit(manager,"最终交付","已全部复核",checks);
+  await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});
+
+  // Stopping a freshly launched collaboration also settles the origin task back to review.
+  const op2=randomUUID();
+  await plan.command(originSession,{action:"chat",operation:op2,text:"@修复员 先检查文件，然后 @提交员 复核结果",
+    members:{fix:"",git:"",publish:"",job0:request.members.fix,job1:request.members.git}});
+  expect(store.getTask(origin.id)?.column).toBe("doing");
+  await plan.command(originSession,{action:"stop",operation:op2});
+  await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});
+},30000);

@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleCheck, CirclePause, CircleStop, Clock3, Hourglass, LoaderCircle, X } from "lucide-react";
-import { collaborationStatus, type StepTone } from "./collaborationStatus.js";
+import { collaborationLinks, collaborationStatus, isCollaborationOrigin, type StepTone } from "./collaborationStatus.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { type ReleaseDelegationRoutes, type ReleaseProgress, type Session } from "@amo-studio/protocol";
 import { call } from "../host/client.js";
@@ -15,7 +15,8 @@ export function useChatCollaboration(directory:LeadDirectory|undefined,session:S
   const version=useRef(0);
   const link=directory?.link, id=session?.id;
   const [scope,setScope]=useState(id);
-  const progress=scope===id && !row?.preview?row:null;
+  const currentTask=session?.taskId ? directory?.tasks.find(t=>t.id===session.taskId) : undefined;
+  const progress=scope===id && isCollaborationOrigin(row,session,currentTask)?row:null;
   const settledItem=session?.status==="idle"?lastItem:undefined;
   const polling=progress && !progress.stopped && (!progress.stages.length || progress.stages.some(s=>s.status!=="已验收"));
   const interval=polling ? progress.queued || !progress.stages.length ? 700 : 2500 : 0;
@@ -50,15 +51,15 @@ export function useChatCollaboration(directory:LeadDirectory|undefined,session:S
     const {operation,stopped}=progress;
     if (!stopped && /^(停止|取消|恢复)协作[。！!]?$/.test(text)) return {action:text.startsWith("恢复")?"retry":"stop",operation};
   }
-  return {send,command,busy,card:progress && directory && session && <CollaborationProgress key={progress.operation} row={progress} directory={directory} source={session.id===progress.source}
+  return {send,command,busy,card:progress && directory && session && <CollaborationProgress key={progress.operation} row={progress} directory={directory} session={session}
     busy={busy} act={text=>{const cmd=command(text);if (cmd) void send(cmd);}}/>};
 }
 
 const icons={queued:Clock3,waiting:Hourglass,running:LoaderCircle,review:CirclePause,done:CircleCheck,blocked:CircleAlert,stopped:CircleStop};
 const publicationTone:Record<string,StepTone>={waiting:"waiting",uploading:"review",preview:"done",promoting:"review",published:"done"};
 
-function CollaborationProgress({row,directory,busy,act,source}:{source:boolean;row:ReleaseProgress;directory:LeadDirectory;busy:boolean;act:(text:string)=>void}) {
-  const {bots,onTask}=directory;
+function CollaborationProgress({row,directory,busy,act,session}:{session:Session;row:ReleaseProgress;directory:LeadDirectory;busy:boolean;act:(text:string)=>void}) {
+  const {bots,tasks,topics,onTask,onCanvas}=directory;
   const {request:r,stopped}=row;
   const panelId=useId();
   const panel=useRef<HTMLDivElement>(null);
@@ -81,6 +82,7 @@ function CollaborationProgress({row,directory,busy,act,source}:{source:boolean;r
     return ()=>observer.disconnect();
   },[open]);
   const {steps,current,count,complete,tone,label,error,canRetry}=collaborationStatus(row);
+  const {canvasTopicId,showManager,showOriginal}=collaborationLinks(row,session,tasks,topics);
   const Icon=icons[tone];
   const first=Math.max(0,current);
   const active=steps[first], next=steps[first+1];
@@ -90,11 +92,16 @@ function CollaborationProgress({row,directory,busy,act,source}:{source:boolean;r
   function member(role:typeof steps[number]["role"],size:number) {
     const bot=bots.find(b=>b.id===r.members[role]);
     const name=bot?.name??"成员不可用";
-    return <span className="bot-identity" title={name}><BotAvatar name={name} avatar={bot?.avatar} size={size}/><span>{name}</span></span>;
+    return <span className="bot-identity" title={name}><BotAvatar botId={bot?.id} name={name} avatar={bot?.avatar} size={size}/><span>{name}</span></span>;
   }
   function navigate(taskId:string,sessionId?:string) {
     panel.current?.hidePopover();
     onTask(taskId,sessionId);
+  }
+  function openCanvas() {
+    if (!canvasTopicId || !row.managerId) return;
+    panel.current?.hidePopover();
+    onCanvas(canvasTopicId,row.managerId);
   }
   return <section className="chat-collaboration" aria-label="协作进度" data-tone={tone}>
     <div className="collaboration-pill">
@@ -122,8 +129,9 @@ function CollaborationProgress({row,directory,busy,act,source}:{source:boolean;r
           <span>{stepText && stepText+" · "}已验收 {count}/{steps.length}</span>
         </div>
         {!!r.jobs?.length && <button type="button" className="link-btn" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"收起指令":"展开指令"}</button>}
-        {row.managerId && <button type="button" className="link-btn" onClick={()=>navigate(row.managerId!)}>查看主控</button>}
-        {!source && <button type="button" className="link-btn" onClick={()=>navigate(row.original,row.source)}>原任务</button>}
+        {canvasTopicId && row.managerId && <button type="button" className="link-btn" onClick={openCanvas}>打开画布</button>}
+        {showManager && <button type="button" className="link-btn" onClick={()=>navigate(row.managerId!)}>查看主控</button>}
+        {showOriginal && <button type="button" className="link-btn" onClick={()=>navigate(row.original,row.source)}>原任务</button>}
         <button type="button" className="link-btn" aria-label="关闭协作详情" onClick={()=>panel.current?.hidePopover()}><X size={14}/></button>
       </header>
       {meter}

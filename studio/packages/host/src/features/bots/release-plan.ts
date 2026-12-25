@@ -3,7 +3,7 @@ import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { collaborationRoles, directCollaboration, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
+import { collaborationRoles, directCollaboration, managementRoot, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -76,6 +76,7 @@ type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases
 export class ReleasePlans {
   private active = new Set<string>();
   private scheduled = false;
+  private originPending = new Map<string, boolean>();
   get keepsHostAlive() { return this.active.size>0 || this.resuming.size>0; }
   private resuming = new Set<string>();
   constructor(private host:Host, private ops = {releaseCheckout, snapshot, executeGit, executeRelease}) {}
@@ -89,7 +90,61 @@ export class ReleasePlans {
       rows[i] = run;
     }
     this.store.setKv(key, JSON.stringify(rows));
+    this.syncOrigin(run.original);
     if (run.error || run.cardScope && !run.started) this.schedule(run.original);
+  }
+  /** Keep the originating task in 进行中 while its collaboration is actively advancing (2026-12-25). */
+  hasPendingWork(taskId:string):boolean {
+    return this.all().some(run=>run.original===taskId && this.isRunPending(run));
+  }
+  private isRunPending(run:Run):boolean {
+    if (run.stopped || run.error) return false;
+    const origin=this.store.getTask(run.original);
+    if (!origin || origin.archivedAt || origin.remote || origin.botId || origin.holderSwitch || origin.managerTaskId || workOrder(this.store,run.original) || isolatedOrderOwner(this.store,run.original)) return false;
+    if (run.queued) return true;
+    if (!run.managerId || !Object.keys(run.cards).length) return true;
+    const manager=this.store.getTask(run.managerId);
+    if (!manager?.lead || manager.archivedAt || manager.remote || manager.workspaceId!==run.workspaceId || manager.topicId!==run.topic || !run.managerSession) return false;
+    if (!manager.managerTaskId && manager.column!=="done" && this.store.listDecisions({state:"open"}).some(d=>
+      d.sessionId===run.managerSession && d.taskId===run.managerId && !d.routedToTaskId && d.audience!=="plane-requester" && d.createdAt>=run.authorizedAt
+    )) return false;
+    const needsPerson=(s:ReturnType<Host["store"]["getSession"]>)=>!!s && (
+      s.status==="error" || s.status==="interrupted" || s.status==="awaiting-approval" || s.status==="awaiting-answer" || s.status==="awaiting-review"
+    );
+    if (needsPerson(this.store.getSession(run.managerSession))) return false;
+    const accepted:TaskResult[]=[];
+    for (const role of collaborationRoles(run.request)) {
+      const cardId=run.cards[role];
+      if (!cardId) return false;
+      const card=this.store.getTask(cardId), result=this.host.orchestration.results(cardId).at(-1);
+      if (card?.column==="done" && card.managerTaskId===run.managerId && result?.state==="accepted" && result.reviewedBy==="manager" && result.managerTaskId===run.managerId) {
+        accepted.push(result);
+        continue;
+      }
+      try { this.valid(run); } catch { return false; }
+      if (this.host.taskPlans.pendingStartError(cardId)) return false;
+      const cardSession=this.store.listSessions({taskId:cardId}).find(s=>s.kind==="main" && !s.archivedAt);
+      if (run.started===role && cardSession?.status!=="running") return false;
+      if (result?.state==="submitted" && result.acceptanceChecks?.some(c=>c.status==="failed")) return false;
+      if (result?.state!=="submitted" && needsPerson(cardSession)) return false;
+      return true;
+    }
+    const root=manager.managerTaskId ? managementRoot(this.store.listTasks(),run.managerId) : manager;
+    if (!root || root.workspaceId!==run.workspaceId || root.column==="done") return false;
+    const final=this.host.orchestration.results(root.id).at(-1);
+    const linked=!!final && !final.managerTaskId && accepted.every(r=>final.includedResultIds?.includes(r.id));
+    if (linked && (final.state==="accepted" && final.reviewedBy==="user" && root.column==="review" || final.state==="submitted" && root.column==="review")) return false;
+    return true;
+  }
+  private syncOrigin(taskId:string) {
+    const pending=this.hasPendingWork(taskId);
+    const prev=this.originPending.get(taskId);
+    this.originPending.set(taskId,pending);
+    if (pending && prev===false) {
+      const origin=this.store.getTask(taskId);
+      if (origin && !origin.botId && !origin.archivedAt && !origin.remote && origin.column==="review" && !this.closedSource(origin))
+        this.host.tasks.updateTask(origin.id,{column:"doing"});
+    } else if (!pending && prev!==false) this.host.tasks.onPendingWorkSettled(taskId);
   }
   private memberState(workspaceId:string, request:ReleaseRequest) {
     const w = this.store.getWorkspace(workspaceId);
@@ -391,6 +446,7 @@ export class ReleasePlans {
         if (this.active.has(related.repository || related.cwd)) throw fail("操作仍在进行中，请等待实际回执。");
         const failed = related.started;
         related.error=undefined;
+        if (source.column==="review" && !source.botId && !this.closedSource(source)) this.host.tasks.updateTask(source.id,{column:"doing"});
         this.save(related);
         await this.host.taskPlans.startReady();
         if (failed && related.cards[failed]) {
@@ -484,7 +540,7 @@ export class ReleasePlans {
       const session = this.store.getSession(run.source);
       if (!original || !session || this.closedSource(original) || session.archivedAt || original.archivedAt || (original.botId ? this.host.bots.bot(original.botId).workspaceId : original.workspaceId)!==workspaceId || session.status==="running" ||
         this.memberState(workspaceId,request)!==run.members || !request.jobs && this.ops.snapshot(run)) throw fail("来源、工作树或权限已变化，请核对当前分工。");
-      if (original.column==="review" && (run.reused || original.lead)) this.host.tasks.updateTask(original.id,{column:"doing"});
+      if (original.column==="review" && !original.botId) this.host.tasks.updateTask(original.id,{column:"doing"});
       if (!run.topic) {
         run.topic = this.host.topics.createTopic({title:"协作 · "+original.title.slice(0,45),workspaceIds:[workspaceId]}).id;
         this.save(run);
@@ -575,6 +631,7 @@ export class ReleasePlans {
           if (!run.started || run.error || !this.active.has(run.repository || run.cwd)) reportCollaboration(this.host,run,()=>this.valid(run));
         }
         catch (error) { this.host.log("协作回报未送达 "+run.request.operation+" "+reason(error)); }
+        this.syncOrigin(run.original);
         if (!run.stopped && !run.error && run.reused && run.cards.publish && !run.releasedBasis &&
             (!run.resumed || this.host.orchestration.results(run.cards.git!).at(-1)?.id!==run.resumed)) void this.resume(run).catch(e=>{
           const live=this.all().find(r=>r.request.operation===run.request.operation);

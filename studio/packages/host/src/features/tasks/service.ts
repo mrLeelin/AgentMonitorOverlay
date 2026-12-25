@@ -52,6 +52,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   readonly resourceQueues: import("../../core/resource-endpoint.js").ResourceEndpoint[] = [];
   pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
+  hasPendingCollaboration: (taskId: Id) => boolean = () => false;
 
   deliveryMode(task: Task, term = task.lead ? new BotLeadStore(this.store).currentTerm(task.id) : null) {
     if (task.remote || task.archivedAt || task.managerTaskId || (!task.lead && !independentBotReview(task))) return;
@@ -252,7 +253,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
           if (last?.type === "turn" && last.state !== "completed") return;
         }
         if (this.resourceQueues.some(queue => queue.holdsTask(taskId))) return;
-        if (this.hasStartingSession(taskId) || this.store.listSessions({ taskId }).some(sessionMoving) || hasPendingBotReply(this.store, taskId) || this.hasPendingManagedWork(taskId) || this.planeRootNeedsDelivery(taskId)) return;
+        if (this.hasStartingSession(taskId) || this.store.listSessions({ taskId }).some(sessionMoving) || hasPendingBotReply(this.store, taskId) || this.hasPendingCollaboration(taskId) || this.hasPendingManagedWork(taskId) || this.planeRootNeedsDelivery(taskId)) return;
         this.updateTask(taskId, { column: "review" });
       } catch {
         // The Host is closing (its database already is).

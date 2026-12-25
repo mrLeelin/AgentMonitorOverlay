@@ -74,6 +74,9 @@ test("已有主控验收后 Git 持卡机器人仅在无远端的测试仓库提
     await expect(card.locator(".collaboration-step").first()).toHaveAttribute("data-tone","done");
     await expect(card.getByText("核对并恢复")).toHaveCount(0);
     await card.getByRole("button",{name:/展开协作详情/}).click();
+    await expect(card.getByRole("button",{name:"打开画布"})).toBeVisible();
+    await expect(card.getByRole("button",{name:"查看主控"})).toHaveCount(0);
+    await expect(card.getByRole("button",{name:"原任务"})).toHaveCount(0);
     await card.getByText("原要求与授权记录").click();
     await expect(card).toContainText(status.sha!);
     await screenshot(app,"studio","release-local-commit",page);

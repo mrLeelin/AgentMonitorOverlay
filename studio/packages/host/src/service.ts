@@ -325,6 +325,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.lifecycle.onStop(() => this.tasks.stopColumns());
     this.lifecycle.onStop(this.config.watchClaudeAccounts());
     this.tasks.latestDelivery = (id) => this.orchestration.results(id).at(-1);
+    this.tasks.hasPendingCollaboration = (id) => this.releasePlans.hasPendingWork(id);
     for (const module of this.hooks) module.register();
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);

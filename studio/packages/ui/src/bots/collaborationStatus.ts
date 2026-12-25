@@ -1,7 +1,25 @@
-import type { ReleaseProgress } from "@amo-studio/protocol";
+import type { ReleaseProgress, Session, Task, Topic } from "@amo-studio/protocol";
 import { collaborationRoles } from "@amo-studio/protocol";
 
 export type StepTone = "queued" | "waiting" | "running" | "review" | "done" | "blocked" | "stopped";
+
+/**
+ * Only the originating conversation shows the collaboration strip above the composer (2026-12-25):
+ * once inside the spawned topic, lead and step cards belong to the normal lead/canvas workflow.
+ */
+export function isCollaborationOrigin(row:ReleaseProgress|null|undefined, session:Pick<Session,"id"|"taskId">|undefined, task:Pick<Task,"botId">|undefined) {
+  return !!row && !row.preview && !!session && (row.source===session.id || !task?.botId && row.original===session.taskId);
+}
+
+export function collaborationLinks(row:ReleaseProgress, session:Pick<Session,"id"|"taskId">, tasks:readonly Pick<Task,"id"|"topicId">[], topics:readonly Pick<Topic,"id"|"archivedAt">[]) {
+  const manager = row.managerId ? tasks.find(t=>t.id===row.managerId) : undefined;
+  const canvasTopicId = manager?.topicId && topics.some(t=>t.id===manager.topicId && !t.archivedAt) ? manager.topicId : undefined;
+  return {
+    canvasTopicId,
+    showManager: !!row.managerId && row.managerId!==session.taskId,
+    showOriginal: session.id!==row.source,
+  };
+}
 export function stepState(status:string):{tone:StepTone;label:string;detail?:string} {
   switch(status) {
     case "已验收": return {tone:"done",label:status};

@@ -99,7 +99,8 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
     expect(await page.locator(".composer-card").boundingBox()).toEqual(inputBefore);
     const pill=await card.locator(".collaboration-pill").boundingBox();
     const drawer=await card.getByRole("dialog",{name:"协作详情"}).boundingBox();
-    expect(drawer!.x).toBeCloseTo(pill!.x,0);
+    expect(pill!.x+pill!.width/2).toBeCloseTo(inputBefore!.x+inputBefore!.width/2,0);
+    expect(drawer!.x+drawer!.width/2).toBeCloseTo(pill!.x+pill!.width/2,0);
     expect(drawer!.y+drawer!.height).toBeCloseTo(pill!.y-8,0);
     const instructions=card.locator(".collaboration-work > span");
     await expect(instructions).toHaveText(jobs.map(job=>job.instruction));
@@ -188,13 +189,37 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(page.getByRole("button",{name:/bot_collaborate.*失败/})).toHaveCount(0);
     await expect(card.getByText("确认协作")).toHaveCount(0);
     await card.getByRole("button",{name:/展开协作详情/}).click();
-    await expect(card.getByText("查看主控")).toBeVisible({timeout:15000});
+    await expect(card.getByRole("button",{name:"打开画布"})).toBeVisible({timeout:15000});
+    await expect(card.getByRole("button",{name:"查看主控"})).toBeVisible({timeout:15000});
+    await expect(card.getByRole("button",{name:"原任务"})).toHaveCount(0);
     await expect(card).toContainText("等待上一步验收");
     await expect(card.locator(".collaboration-step")).toHaveCount(2);
     await expect(card.locator("[aria-current=step]")).toContainText("公司Codex");
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 0/2");
     await expect(card.locator(".collaboration-step").last()).toHaveAttribute("data-tone","waiting");
     await screenshot(app,"studio","chat-collaboration-progress",page);
+    const openOrigin=async()=>{
+      await page.getByTestId("scope-ws-"+ws.name).click();
+      await page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`).click();
+      await expect(card).toBeVisible({timeout:15000});
+    };
+    // Derived lead and step cards belong to the normal lead/canvas flow and do not show the origin bar.
+    await card.getByRole("button",{name:"查看主控"}).click();
+    await expect(page.getByRole("textbox",{name:"输入消息"})).toBeVisible({timeout:15000});
+    await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
+    await screenshot(app,"studio","chat-collaboration-lead-clean",page);
+    await openOrigin();
+    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await card.locator(".collaboration-step").first().locator("button.collaboration-badge").click();
+    await expect(page.getByRole("textbox",{name:"输入消息"})).toBeVisible({timeout:15000});
+    await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
+    await screenshot(app,"studio","chat-collaboration-step-clean",page);
+    await openOrigin();
+    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await card.getByRole("button",{name:"打开画布"}).click();
+    await expect(page.getByTestId("canvas-viewport")).toBeVisible({timeout:15000});
+    await openOrigin();
+    await card.getByRole("button",{name:/展开协作详情/}).click();
     await card.getByText("停止后续工作").click();
     await card.getByRole("button",{name:"确认停止"}).click();
     await expect(card).toContainText("已停止后续工作");
