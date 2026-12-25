@@ -2,7 +2,7 @@ import { PerformanceObserver } from "node:perf_hooks";
 
 // Labels come only from registered routes/tools and fixed operation names. Never record
 // a request URL, arguments, SQL, command line, session contents or exception text.
-type Operation = "SQLite transaction" | "SQLite history" | "broadcast" | "spawn codex" | "GC" | `HTTP ${string}` | `MCP ${string}`;
+type Operation = "SQLite transaction" | "SQLite history" | "Git checkout check" | "Git delivery diff" | "Git test snapshot" | "broadcast" | "spawn codex" | "GC" | `HTTP ${string}` | `MCP ${string}`;
 const tickMs = 100;
 
 export class StallWindow {

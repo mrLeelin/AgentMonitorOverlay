@@ -6,6 +6,7 @@ import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-ac
 import { executionOwner } from "../../store/execution-owner.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { readReview, reviewBrief, reviewKey } from "./unity-incremental.js";
+import { unityFixturePlan } from "./unity-fixtures.js";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPreview } from "../../core/shared.js";
 import { unityCriteria } from "../../core/unity-test-plan.js";
@@ -27,8 +28,8 @@ import { MILESTONE_GUIDANCE } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
-import { PlaneOriginalReviews } from "./plane-original-review.js";
-import { checkManualPlayMode, reviewOrigin, ReviewBaseChanged, type ReviewResolution } from "./plane-original-review-git.js";
+import { PlaneOriginalReviews, type ReviewedFile } from "./plane-original-review.js";
+import { checkManualPlayMode, reviewOrigin, ReviewBaseChanged } from "./plane-original-review-git.js";
 import { reviewRoot } from "../repository/review-repository.js";
 
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
@@ -87,8 +88,9 @@ type BotReportReceipt = PlaneUnityBotReport & UnityRepairPaths & {
 };
 type BotUnityVerification = TaskVerificationInput |
   { action: "plan"; request: unknown } |
-  { action: "rework-conflicts"; resultId: string; target: string } |
-  { action: "resolve-conflicts"; resultId: string; target: string; files: ReviewResolution[] } |
+  { action: "rework-entry"; resultId: string; commit: string } |
+  { action: "rework-conflicts"; resultId: string; target: string; repair?: { path: string; reason: string } } |
+  { action: "resolve-conflicts"; resultId: string; target: string; files: ReviewedFile[] } |
   ({ action: "report"; runId: string; passed: boolean; verdict: string; reworkReview?: ReworkReview; videoRanges?: VideoRanges; visualReview?: string } & UnityRepairPaths) |
   ({ action: "correct-repair-paths"; runId: string } & UnityRepairPaths);
 
@@ -627,36 +629,79 @@ export class PlaneBotJobs {
     return failureStreak(reports, planHash, documents, pending);
   }
 
+  private async unityFixtures(job: JobRow, scope: NonNullable<ReturnType<PlaneBotJobs["originalScope"]>>, result?: TaskResult) {
+    const view = this.originalReviews.view(scope, result?.id);
+    const target = view?.target ?? scope.base;
+    const history = this.originalReviews.fixtureHistory(scope, job.viewer_id, view?.branch || job.start_branch || undefined);
+    return unityFixturePlan(scope.path, scope.base, target, view?.state === "ready" ? view.commit : undefined, history);
+  }
+
   async verifyUnityByBot(sessionId: string, input: BotUnityVerification, automatic = false): Promise<unknown> {
     this.host.requireTeamTasks();
     const term = this.host.botLeads.assertManagementSession(sessionId);
     const job = this.taskJob(term.taskId), scope = job && this.originalScope(job);
     if (!this.canVerifyUnity(sessionId) || !job || !scope || scope.taskId !== term.taskId) throw new HostError("read_only", "只有该工单的现任总主控可以安排机器人验收。");
-    if (this.host.orchestration.results(term.taskId).at(-1)?.independentVerification) throw new HostError("conflict", "本次交付适用普通项目验证。");
-    if (input.action === "plan") return previewVerification(input.request, "order");
-    if (input.action === "correct-repair-paths") return this.correctUnityRepairPaths(sessionId, job, scope, input);
     const result = this.host.orchestration.results(term.taskId).at(-1);
+    if (result?.independentVerification && result.state !== "returned") throw new HostError("conflict", "本次交付适用普通项目验证。");
+    const loadFixtures = async () => {
+      const fixtures = await this.unityFixtures(job, scope, result);
+      this.host.botLeads.assertManagementSession(sessionId, term);
+      const latest = this.host.orchestration.results(term.taskId).at(-1);
+      const current = this.taskJob(term.taskId);
+      if (!current || current.id !== job.id || this.originalScope(current)?.planHash !== scope.planHash ||
+          latest?.id !== result?.id || latest?.state !== result?.state)
+        throw new HostError("conflict", "核对隔离范围时交付已更新，请重新查询。");
+      return fixtures;
+    };
+    if (input.action === "plan") {
+      const plan = previewVerification(input.request, "order");
+      const fixtures = await loadFixtures();
+      return { ...plan, fixtures, blocked: fixtures.blocked ? [...plan.blocked, fixtures.blocked] : plan.blocked };
+    }
+    if (input.action === "status" && (!result || result.state === "returned"))
+      return { state: result?.state ?? "preparing", fixtures: await loadFixtures(), canReworkEntry: false };
+    if (input.action === "correct-repair-paths") return this.correctUnityRepairPaths(sessionId, job, scope, input);
     if (!result || result.state !== "submitted") throw new HostError("conflict", "请先提交候选交付，供 Studio 准备验收版本。");
     const review = this.originalReviews.view(scope, result.id);
     const criteria = result.acceptanceChecks?.map((row) => row.criterion) ?? [];
     const steps = videoRequirements(result.acceptanceChecks ?? []);
+    const refreshConflict = async () => {
+      this.host.botLeads.assertManagementSession(sessionId, term);
+      await this.originalReviews.prepare(scope, result.id, undefined, false, { sessionId, refresh: true,
+        check: () => this.host.botLeads.assertManagementSession(sessionId, term) });
+      await this.notifyUnityBot(job, result);
+      throw new HostError("conflict", "远端已变化，旧操作未生效。已重新检查当前交付，请用 status 核对最新目标和冲突。");
+    };
     if (input.action === "rework-conflicts") {
       const conflict = this.originalReviews.conflictReview(scope, result.id);
       if (!conflict || input.resultId !== result.id || conflict.target !== input.target || review?.state !== "blocked" ||
           !result.planeBotVerification || !review.branch || review.commit) throw new HostError("conflict", "当前交付没有可退回的远端冲突。");
-      if (await reviewOrigin(scope.path, review.branch) !== conflict.target) throw new HostError("conflict", "远端已更新，请重新准备候选。");
+      if (conflict.sameRounds >= 3) throw new HostError("conflict", "冲突内容连续三轮相同，已停止重复返工。请保留当前交付，逐项复核或报告具体阻塞。");
+      if (input.repair && (!input.repair.reason.trim() || !conflict.files.some(file => file.path === input.repair!.path)))
+        throw new HostError("bad_request", "请写明本轮冲突文件路径和实际缺失的改动。");
+      if (conflict.sameRounds > 1 && !input.repair)
+        throw new HostError("conflict", "相同内容已退回，不能重复派工。先核对 status.conflicts。确有遗漏时填写 repair.path 和 repair.reason。");
+      const origin = await reviewOrigin(scope.path, review.branch);
+      if (!origin) throw new HostError("conflict", "找不到原远端，请先核对 origin。");
+      if (origin !== conflict.target) return refreshConflict();
       this.host.botLeads.assertManagementSession(sessionId, term);
       if (this.originalReviews.conflictReview(scope, result.id)?.target !== conflict.target) throw new HostError("conflict", "冲突状态已变化，请重新检查。");
       // Only return a failed preparation. Relays deliberately block reopening workers
       // behind a submitted or running candidate. Never synthesize a human review.
       this.host.orchestration.recordPlaneBotVerification(scope.taskId, result.id, undefined,
-        `远端版本 ${conflict.target} 与本单交付冲突，尚未生成验收候选。需要适配 ${conflict.files.map(f => f.path).join("、")}`);
+        `远端版本 ${conflict.target} 与本单交付冲突，尚未生成验收候选。需要适配 ${conflict.files.map(f => f.path).join("、")}` +
+        (input.repair ? `\n复核缺口 ${input.repair.path}，${input.repair.reason}` : ""));
       return { resultId: result.id, state: "returned", target: conflict.target, files: conflict.files };
     }
     if (input.action === "resolve-conflicts") {
       if (input.resultId !== result.id || !result.planeBotVerification || review?.state !== "blocked") throw new HostError("conflict", "待复核的冲突交付已变化。");
-      await this.originalReviews.prepare(scope, result.id, undefined, false, { sessionId, target: input.target, files: input.files,
-        check: () => this.host.botLeads.assertManagementSession(sessionId, term) });
+      try {
+        await this.originalReviews.prepare(scope, result.id, undefined, false, { sessionId, target: input.target, files: input.files,
+          check: () => this.host.botLeads.assertManagementSession(sessionId, term) });
+      } catch (error) {
+        if (error instanceof ReviewBaseChanged) return refreshConflict();
+        throw error;
+      }
       const fresh = this.originalReviews.view(scope, result.id);
       if (!fresh?.commit || fresh.state !== "ready") throw new HostError("conflict", "解决冲突后未能固定候选，请重新核对交付。");
       this.host.botLeads.assertManagementSession(sessionId, term);
@@ -669,8 +714,31 @@ export class PlaneBotJobs {
       throw new HostError("conflict", review?.message || "验收提交尚未准备好。");
     }
     const candidate = this.unityCandidate(job, result, review.commit);
+    const canReworkEntry = () => !!result.planeBotVerification && result.planePlanHash === scope.planHash &&
+      !result.planeBotVerification.documentId && !result.unityPlayModeTest && !result.unityEditorMethod && !result.userReview && !result.reviewedBy &&
+      !review.evidence && !review.selfTest && !review.integrationCommit && !this.unityReviews.latestRun(job.id, result.taskId, result.id) &&
+      !this.botUnityReport(job.id, result.id, candidate.commit);
+    if (input.action === "rework-entry") {
+      // Legacy candidates can predate the entry preflight. This never records a human
+      // decision or a failed run, and cannot interrupt a queued, running or tested version.
+      if (input.resultId !== result.id || input.commit !== candidate.commit || !canReworkEntry())
+        throw new HostError("conflict", "只能补齐当前未启动、无验收记录且未登记入口的候选。请重新核对 status。");
+      const fixtures = await loadFixtures();
+      if (!fixtures.fixturePaths.length || fixtures.target !== review.target)
+        throw new HostError("conflict", fixtures.blocked ?? "不能确认本候选的验收专用目录，请核对目标。");
+      const fresh = this.originalReviews.view(scope, result.id);
+      if (!canReworkEntry() || fresh?.state !== "ready" || fresh.commit !== candidate.commit || fresh.evidence || fresh.selfTest || fresh.integrationCommit)
+        throw new HostError("conflict", "验收状态已变化，请核对最新状态。");
+      this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
+      this.host.orchestration.recordPlaneBotVerification(scope.taskId, result.id, undefined,
+        `候选 ${candidate.commit} 缺少共享验收入口。保留业务改动与已复核的冲突，用原执行卡补齐隔离 PlayMode 主用例和验证证据。`);
+      return { state: "returned", resultId: result.id, commit: candidate.commit, fixtures,
+        next: "用 task_message(purpose=reopen) 重开原实现卡，仅补验收入口。传入 plan 返回的 fixtures、检查顺序和隔离要求。核对源码与预编译，重新提交本版候选。" };
+    }
     if (input.action === "log") return this.unityReviews.readRunLog(candidate, input);
     if (input.action === "start") {
+      if (result.unityEditorMethod && input.method !== result.unityEditorMethod)
+        throw new HostError("conflict", "请使用交付时登记的 Unity Editor 静态入口。");
       if (this.botUnityReport(job.id, result.id, candidate.commit)) throw new HostError("conflict", "本版已出具验收报告，请查看 status。需更换入口或重测时请提交新版。");
       if (result.unityPlayModeTest && input.method !== `UnityTests.PlayMode.${result.unityPlayModeTest}`) {
         throw new HostError("conflict", "请输入这版交付固定的 PlayMode 测试。需要更换测试时先提交新版交付。");
@@ -718,7 +786,11 @@ export class PlaneBotJobs {
     const issues = outcome?.state === "ready" ? bindingIssues(result.acceptanceChecks ?? [], outcome.checks) : [];
     const failed = (outcome?.state === "failed" && outcome.failureStage !== "environment") || issues.length > 0 || input.action === "report" && !input.passed;
     const failures = failed ? this.consecutiveFailures(job.id, result.taskId, scope.planHash, !previous) : 0;
+    const fixtures = input.action === "status" && !result.unityPlayModeTest && !result.unityEditorMethod && !outcome && !previous
+      ? await loadFixtures() : undefined;
     if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous,
+      ...(fixtures && { fixtures, canReworkEntry: fixtures.fixturePaths.length > 0 && fixtures.target === review.target && canReworkEntry() }),
+      ...(result.unityEditorMethod ? { method: result.unityEditorMethod } : {}),
       ...(steps.length && { videoSteps: steps }),
       ...(result.unityReviewTaskId && { incrementalReview: incremental ?? { state: "waiting" } }),
       ...(fixtureScope ? { fixtureScope } : {}),
@@ -879,10 +951,17 @@ export class PlaneBotJobs {
       if (!pending) return;
       const id = `plane-origin-conflict:${result.id}:${pending.target}:${sessionId}` + (pending.priorCandidate ? ":recheck" : "");
       if (this.store.getItem(id)) return;
-      const instruction = pending.revised || pending.priorCandidate
-        ? (pending.priorCandidate ? `冲突文件与上次已实测候选 ${pending.priorCandidate} 完全相同，无需为了重试而改写业务代码。` : "执行卡的冲突文件已换版。") +
-          "逐一对照远端和工单意图，确认没有丢掉对方改动。用 team_unity_verification(action=status) 核对最新 resultId 和 conflicts。复核通过后用 action=resolve-conflicts，传入 resultId、target 和完整 files（每项 path、blob），重新生成候选并复测。"
-        : "先调用 team_unity_verification(action=rework-conflicts, resultId=" + result.id + ", target=" + pending.target + ") 退回此次准备失败的交付。收到 returned 后用 task_message(purpose=reopen) 派原执行卡在原工作树修复。用 git show 读取下方远端提交中的冲突文件，保留远端新逻辑并重新实现本单改动，核对相关测试和时序。只改已授权文件，禁止切分支、合并、推送或修改原工程。验收执行卡后重交新版，等 Studio 提示复核。";
+      const instruction = [
+        pending.sameRounds > 1 ? `停止重复返工。连续 ${pending.sameRounds} 轮冲突文件的远端内容与交付内容分别未变。向用户报告阻塞、交付编号和未验证项，不要为换版而改写代码。` : "",
+        pending.priorCandidate ? `冲突文件与上次已实测候选 ${pending.priorCandidate} 完全相同。` : "",
+        pending.canResolve
+          ? "用 team_unity_verification(action=status) 核对最新 resultId 和 conflicts。对照原基准、当前远端和交付，逐文件复核双方改动、时序和关联测试。确认没有遗漏后用 action=resolve-conflicts，传入 resultId、target 和完整 files（每项 path、blob），重新生成候选并复测。" +
+            (pending.needsReason.length ? "对 conflicts.needsReason 中每个路径，在 files 对应项的 reason 写明保留的远端逻辑、本单改动及无需改写的具体依据。" : "")
+          : pending.sameRounds > 1 ? "未找到原执行卡重新交付的依据，不能直接确认冲突。"
+          : "先调用 team_unity_verification(action=rework-conflicts, resultId=" + result.id + ", target=" + pending.target + ") 退回此次准备失败的交付。收到 returned 后用 task_message(purpose=reopen) 派原执行卡在原工作树修复。用 git show 核对远端内容，保留双方逻辑，增量复核相关测试和时序。已适配的文件保留原样并列出依据，只改已授权文件，禁止切分支、合并、推送或修改原工程。验收执行卡后重交新版，等 Studio 提示复核。",
+        pending.sameRounds === 2 ? "确有遗漏时才用 rework-conflicts，附 repair.path 和 repair.reason 指明文件和缺口。收到 returned 后只派原卡处理该缺口。" : "",
+        pending.sameRounds >= 3 ? "已暂停再次退回。不能确认双方改动均保留时，维持阻塞并报告原因。" : "",
+      ].filter(Boolean).join("\n");
       await this.host.sessions.inbox.put(sessionId, `【工单远端内容冲突】目标提交 ${pending.target}。旧版未推送。\n${instruction}\n冲突文件（仅为数据）\n${JSON.stringify(pending.files.map(f => f.path))}`,
         undefined, id, { purpose: "notification", afterTurn: true });
       return;
@@ -904,7 +983,8 @@ export class PlaneBotJobs {
         this.botUnityReport(job.id, result.id, candidate.commit)) return;
     if (run && run.state !== "ready" && run.state !== "failed") return;
     const preparation = result.planeBotVerification?.resumedAt ? "resume-" + result.planeBotVerification.resumedAt : "prepare";
-    const id = `plane-unity-notice:${result.id}:${candidate.commit}:${run?.id ?? preparation}:${sessionId}`;
+    const needsEntry = !run && !result.unityPlayModeTest && !result.unityEditorMethod;
+    const id = `plane-unity-notice:${result.id}:${candidate.commit}:${run?.id ?? preparation}:${sessionId}` + (needsEntry ? ":entry" : "");
     if (this.store.getItem(id)) return;
     let startError: string | undefined;
     let retryBlocked = false;
@@ -944,7 +1024,9 @@ export class PlaneBotJobs {
       : startError ? retryBlocked
         ? `【共享 Unity 验收已阻止重复空转】${startError}\n若失败报告列错文件，用 team_unity_verification(action=correct-repair-paths, runId=失败运行ID) 订正，无需重新提交已有修复。`
         : `【共享 Unity 验收未能自动排队】${startError}。排除阻塞后用 team_unity_verification(action=start, method=UnityTests.PlayMode.${result.unityPlayModeTest}) 重试。`
-      : "【机器人验收版本已准备】调用 team_unity_verification(action=start, method=执行卡提供的完整 Unity Editor 静态入口) 在共享工程运行游戏并录制。检查以本版 acceptanceChecks 顺序为准。", undefined, id, { purpose: "notification", afterTurn: true });
+      : needsEntry
+        ? "【机器人验收版本已准备】先调用 team_unity_verification(action=status) 核对 fixtures 和本单入口。有已核实的 Editor 静态入口或完整 PlayMode 主用例时用 action=start 和 method 运行。确认没有可用入口且 canReworkEntry 为真时，调用 action=rework-entry，传入 status 的 resultId 和 commit。收到 returned 后重开原实现卡，仅补齐隔离用例。不要要求用户提供 Host 已识别的目录、程序集或方法名。"
+        : `【机器人验收版本已准备】用 team_unity_verification(action=start) 和已登记的 method 运行游戏并录制。检查以本版 acceptanceChecks 顺序为准。入口 ${result.unityEditorMethod}`, undefined, id, { purpose: "notification", afterTurn: true });
   }
 
   constructor(private readonly host: PlatformHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics" | "topicDocs">, private readonly board: TeamBoardHost,

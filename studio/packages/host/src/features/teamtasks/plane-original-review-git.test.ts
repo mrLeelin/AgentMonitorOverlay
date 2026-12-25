@@ -8,7 +8,8 @@ import { testTreeSnapshot } from "../checkout/snapshot.js";
 import { unityEditorPresent } from "../checkout/occupancy.js";
 import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
-import { checkManualPlayMode, fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { unityFixturePlan } from "./unity-fixtures.js";
+import { checkManualPlayMode, fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, switchReview, integrationCommit, unchangedConflictPaths } from "./plane-original-review-git.js";
 
 const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, unitySnapshotInputs)?.version;
 const scratch: string[] = [];
@@ -209,6 +210,67 @@ it.each([false, true])("publishes on top of newer origin only with identical del
   await publish();
   expect(reviewRef(origin, "refs/heads/dev")).toBe(tip);
 }, 20000);
+
+it("compares literal repository paths at both origin commits from inside a project subdirectory", async () => {
+  const { repo, record, git } = fixture();
+  mkdirSync(join(repo, "project"));
+  const name = "project/冲突 [1].cs";
+  const before = record(name, "keep this\n");
+  const after = record("release.md", "different upstream\n");
+  const blob = git("rev-parse", "HEAD:release.md");
+  const files = [name, "release.md", "missing.cs"].map(path => ({ path, blob }));
+  const cwd = join(repo, "project");
+  expect(await unchangedConflictPaths(cwd, before, after, files)).toEqual(new Set([name]));
+  git("update-index", "--chmod=+x", "--", name);
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "mode change");
+  expect(await unchangedConflictPaths(cwd, before, git("rev-parse", "HEAD"), files)).toEqual(new Set());
+}, 20_000);
+
+it("re-freezes an already adapted worker file after an unrelated origin advance only with a lead explanation", async () => {
+  const { repo, worker, git, baseCommit, record } = fixture();
+  const scope = { id: "ticket", taskId: "root", planHash: "approved", path: repo, base: baseCommit };
+  const origin = join(repo, ".git", "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
+  record("release.md", "Remote change\n");
+  git("push", "-q", "origin", "dev");
+  writeFileSync(join(worker, "release.md"), "Remote change and worker change\n");
+  const blob = git("hash-object", join(worker, "release.md"));
+  const tree = { taskId: "writer", sessionId: "test", cwd: worker, baseCommit, changeDigest: "proof", changedPaths: ["release.md", "asset.bin"] };
+  const first = { id: "first", taskId: "root", state: "submitted", planePlanHash: scope.planHash, planeBotVerification: {},
+    worktrees: [tree], planeWorkerResultIds: ["first-worker"] };
+  const second = { ...first, id: "second", planeWorkerResultIds: ["new-worker"] };
+  const results = [first];
+  let saved = "";
+  const host = {
+    stopping: true,
+    store: { db: { isOpen: true }, listTasks: () => [{ id: "root", lead: true }, { id: "writer", managerTaskId: "root" }],
+      getKv: (key: string) => key === "task.execution-permission:writer" ? { value: "workspace-write" } : saved ? { value: saved } : undefined,
+      setKv: (_: string, value: string) => { saved = value; } },
+    orchestration: { results: (id: string) => id === "root" ? results : [{ ...second, id: "new-worker", taskId: "writer", state: "accepted" }],
+      assertUserAcceptance() {} },
+  };
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+  await reviews.prepare(scope, first.id, "dev");
+  expect(reviews.conflictReview(scope, first.id)?.canResolve).toBe(false);
+  first.state = "returned";
+  const target = record("unrelated.md", "keep upstream\n");
+  git("push", "-q", "origin", "dev");
+  results.push(second);
+  await reviews.prepare(scope, second.id, undefined, true);
+  expect(reviews.conflictReview(scope, second.id)).toMatchObject({ target, sameRounds: 2, needsReason: ["release.md"], canResolve: true });
+  const confirmation = { sessionId: "lead", target, files: [{ path: "release.md", blob }], check() {} };
+  await expect(reviews.prepare(scope, second.id, undefined, false, confirmation)).rejects.toThrow("reason");
+  await reviews.prepare(scope, second.id, undefined, false, { ...confirmation,
+    files: [{ path: "release.md", blob, reason: "保留 Remote change，在同一行追加 worker change" }] });
+  const ready = reviews.view(scope, second.id)!;
+  expect(ready.state).toBe("ready");
+  expect(ready.evidence).toBeUndefined();
+  expect(git("rev-parse", ready.commit + "^")).toBe(target);
+  expect(git("show", ready.commit + ":release.md")).toBe("Remote change and worker change");
+  expect(git("show", ready.commit + ":unrelated.md")).toBe("keep upstream");
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(target);
+}, 45_000);
 
 it("scopes conflict review to the exact revised blob, then freezes only that worker's changes on origin", async () => {
   const { repo, worker, baseCommit, git, record } = fixture();
@@ -616,6 +678,36 @@ it("includes ignored fixtures in a nested project and protects its live editor",
   expect(unityEditorPresent(repo, true)).toBe(true);
   expect(testTreeVersion(repo)).toBe(after);
 });
+
+it("discovers approved fixture paths and only suggests assemblies from the selected project and immutable references", async () => {
+  const { repo, record, write, git } = fixture();
+  const dir = "Game/Assets/Client/Tests";
+  for (const folder of ["Game/Packages", "Game/ProjectSettings", dir, "Server/Tests", ".amo"])
+    mkdirSync(join(repo, folder), { recursive: true });
+  write("Game/Assets/Main.asset", "asset");
+  write("Game/Packages/manifest.json", "{}");
+  write("Game/ProjectSettings/ProjectVersion.txt", "version");
+  git("add", "--", "Game");
+  const base = record(".gitignore", dir + "/\n");
+  const source = dir + "/Client.Tests.asmdef";
+  write(source, JSON.stringify({ name: "Historical.Tests" }));
+  write("Server/Tests/Other.asmdef", JSON.stringify({ name: "Other.Tests" }));
+  git("add", "-f", "--", source, "Server/Tests/Other.asmdef");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "old isolated tests");
+  const old = git("rev-parse", "HEAD");
+  write(source, JSON.stringify({ name: "Local.Untrusted" }));
+  const plan = await unityFixturePlan(repo, base, base, undefined, [old]);
+  expect(plan).toMatchObject({ target: base, source: "gitignore", projectDirectory: "Game", fixturePaths: [dir] });
+  expect(plan.assemblies).toEqual([{ path: source, name: "Historical.Tests", source: "history", commit: old }]);
+  expect((await unityFixturePlan(repo, base, base, old)).assemblies).toEqual([{ path: source, name: "Historical.Tests", source: "candidate", commit: old }]);
+  expect((await unityFixturePlan(repo, old, old, undefined, [old])).fixturePaths).toEqual([]);
+  const manifest = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir, "Server/Tests"] }));
+  expect(await unityFixturePlan(repo, manifest, manifest)).toMatchObject({ source: "manifest", fixturePaths: [dir] });
+  const changed = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: ["Game/Assets/Isolated"] }));
+  expect(await unityFixturePlan(repo, manifest, changed)).toMatchObject({ fixturePaths: [], blocked: expect.stringContaining("变化") });
+  const invalid = record(".amo/acceptance.json", "{");
+  expect(await unityFixturePlan(repo, invalid, invalid)).toMatchObject({ fixturePaths: [], blocked: expect.stringContaining("fixturePaths") });
+}, 30_000);
 
 it("requires a scoped policy for a shared candidate, never for an ordinary unconfigured repository", () => {
   const { repo, baseCommit, git, record, write } = fixture();

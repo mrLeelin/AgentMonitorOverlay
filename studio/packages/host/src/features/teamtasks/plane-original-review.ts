@@ -3,21 +3,28 @@ import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, switchReview, integrationCommit, unchangedConflictPaths } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
 import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
 type Scope = { id: string; taskId: string; path: string; planHash: string; base: string; botId?: string; workspaceId?: string; plan?: string };
-type ConflictReview = { target: string; files: ReviewResolution[]; original: ReviewResolution[]; confirmedBy?: string };
-type ConfirmConflict = { sessionId: string; target: string; files: ReviewResolution[]; check: () => void };
+export type ReviewedFile = ReviewResolution & { reason?: string };
+type ConflictReview = {
+  target: string; files: ReviewResolution[]; original: ReviewResolution[]; confirmedBy?: string; evidence?: ReviewedFile[];
+  rechecked?: string[]; sameRounds?: number;
+};
+type ConflictAction = { sessionId: string; check: () => void } & ({ target: string; files: ReviewedFile[] } | { refresh: true });
 type SavedReview = PlaneOriginalReview & { freezeMs?: number; scope: Scope; fixtures?: string[]; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean; localTip?: string; conflicts?: ConflictReview };
 const branchRef = (name: string) => `refs/heads/${name}`;
 const candidateRef = (scope: Scope, resultId: string, target: string) =>
   `refs/amo/plane-review/${scope.id}/${createHash("sha256").update(JSON.stringify([resultId, target])).digest("hex")}`;
 const expectedLocal = (review: SavedReview) => review.localTip ?? review.target;
+const retryablePreparation = (message?: string) => message?.includes("执行任务仍在工作") ||
+  message?.startsWith("请先验收直属任务并处理下辖未就绪工作") || message?.includes("fatal: pathspec");
 const onBranch = (path: string, name?: string) => !!name && reviewBranch(path) === branchRef(name);
 function failure(error: unknown): string {
   if (error instanceof HostError) return error.message;
@@ -25,6 +32,20 @@ function failure(error: unknown): string {
   return `无法操作本地 Git 仓库。请检查工作树和磁盘后重试。${detail ? `\n${detail.slice(0, 600)}` : ""}`;
 }
 const changedPaths = (result: TaskResult) => [...new Set(result.worktrees?.flatMap((tree) => tree.changedPaths ?? []))];
+
+async function nextConflict(path: string, target: string, files: ReviewResolution[], resultId: string,
+  prior: ConflictReview | undefined, priorId: string | undefined, checked: Set<string>): Promise<ConflictReview> {
+  if (!prior) return { target, files, original: files };
+  const stable = await unchangedConflictPaths(path, prior.target, target, files);
+  const original = files.map(file => stable.has(file.path) ? prior.original.find(old => old.path === file.path) ?? file : file);
+  const same = files.length === prior.files.length && files.every(file => stable.has(file.path) &&
+    prior.files.some(old => old.path === file.path && old.blob === file.blob));
+  const sameRounds = same ? (prior.sameRounds ?? 1) + Number(resultId !== priorId) : 1;
+  const rechecked = files.filter(file => stable.has(file.path) && prior.files.some(old => old.path === file.path &&
+    old.blob === file.blob && (checked.has(file.path) || (resultId === priorId && prior.rechecked?.includes(file.path)))));
+  return { target, files, original, sameRounds, rechecked: rechecked.map(file => file.path) };
+}
+
 function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
   const layout = resolveUnityLayout(scope.path, scope.base, target);
   const files = changedPaths(result);
@@ -105,6 +126,24 @@ export class PlaneOriginalReviews {
   private read(id: string): SavedReview | undefined {
     const row = this.host.store.getKv(REVIEW_KEY + id);
     return row ? JSON.parse(row.value) as SavedReview : undefined;
+  }
+
+  fixtureHistory(scope: Scope, viewer: string, branch?: string): string[] {
+    if (!scope.workspaceId || !branch) return [];
+    const orders = this.host.store.db.prepare(`SELECT id, root_task_id, approved_plan_hash, sent_result_id FROM plane_bot_jobs
+      WHERE viewer_id = ? AND workspace_id = ? AND planned_project_path = ? AND start_branch = ?
+      AND id <> ? AND sent_result_id IS NOT NULL AND root_task_id IS NOT NULL ORDER BY rowid DESC LIMIT 12`)
+      .all(viewer, scope.workspaceId, scope.path, branch, scope.id) as Array<{ id: string; root_task_id: string; approved_plan_hash: string; sent_result_id: string }>;
+    const commits: string[] = [];
+    for (const job of orders) {
+      const record = this.read(job.root_task_id);
+      if (record?.state === "integrated" && record.commit && record.fixtures?.length && record.branch === branch &&
+          record.scope.id === job.id && record.scope.taskId === job.root_task_id && record.scope.workspaceId === scope.workspaceId &&
+          record.scope.path === scope.path && record.scope.planHash === job.approved_plan_hash && record.resultId === job.sent_result_id)
+        commits.push(record.commit);
+      if (commits.length === 3) break;
+    }
+    return commits;
   }
 
   private save(review: SavedReview, notify = true): void {
@@ -205,12 +244,38 @@ export class PlaneOriginalReviews {
     return result;
   }
 
+  // The shared checkout may be attributed to a read-only reviewer. Require a fresh
+  // accepted delivery from a writing card on this exact tree, not just a new lead id.
+  private recheckedPaths(result: TaskResult, priorId: string | undefined): Set<string> {
+    const checked = new Set<string>();
+    if (!priorId || priorId === result.id || result.worktrees?.length !== 1) return checked;
+    const previous = this.host.orchestration.results(result.taskId).at(-2);
+    if (previous?.id !== priorId || previous.state !== "returned" || previous.reviewedBy || previous.userReview ||
+        previous.planePlanHash !== result.planePlanHash || !previous.planeBotVerification || previous.planeBotVerification.documentId ||
+        !previous.planeWorkerResultIds?.length) return checked;
+    const tree = result.worktrees[0]!;
+    const fresh = new Set(result.planeWorkerResultIds?.filter(id => !previous.planeWorkerResultIds!.includes(id)));
+    if (!fresh.size) return checked;
+    for (const worker of taskManagement(this.host.store.listTasks(), result.taskId).descendants) {
+      if (worker.lead || taskExecutionPermission(this.host.store, worker.id) !== "workspace-write") continue;
+      const delivery = this.host.orchestration.results(worker.id).at(-1);
+      if (delivery?.state !== "accepted" || !fresh.has(delivery.id) || delivery.planePlanHash !== result.planePlanHash) continue;
+      for (const evidence of delivery.worktrees ?? []) {
+        if (evidence.baseCommit === tree.baseCommit && evidence.cwd === tree.cwd && evidence.changeDigest === tree.changeDigest)
+          for (const file of evidence.changedPaths ?? []) checked.add(file);
+      }
+    }
+    return checked;
+  }
+
   conflictReview(scope: Scope, resultId: string) {
     const row = this.read(scope.taskId);
     if (!row?.conflicts || row.scope.planHash !== scope.planHash || row.scope.id !== scope.id || row.resultId !== resultId ||
         row.scope.base !== scope.base || row.scope.path !== scope.path || row.integration || row.state !== "blocked" || row.target !== row.conflicts.target) return;
     const { files, target, original } = row.conflicts;
-    const revised = files.every(file => original.some(prev => prev.path === file.path && prev.blob !== file.blob));
+    const unchanged = files.filter(file => !original.some(prev => prev.path === file.path && prev.blob !== file.blob)).map(file => file.path);
+    const revised = !unchanged.length;
+    const sameRounds = row.conflicts.sameRounds ?? 1;
     // Older Hosts discarded the lead's resolution on the next test-only repair. A prior
     // run for the identical source permits a fresh explicit review, never auto-approval.
     if (!revised && files.length) {
@@ -220,20 +285,21 @@ export class PlaneOriginalReviews {
         const frozen = reviewRef(scope.path, candidateRef(scope, previous.id, target));
         if (frozen && reviewRef(scope.path, frozen + "^") === target) {
           const entries = reviewGit(reviewRoot(scope.path), ["--literal-pathspecs", "ls-tree", "-z", frozen, "--", ...files.map(f => f.path)]).split("\0");
-          if (files.every(f => entries.includes("100644 blob " + f.blob + "\t" + f.path))) return { files, target, revised, priorCandidate: frozen };
+          if (files.every(f => entries.includes("100644 blob " + f.blob + "\t" + f.path))) return { files, target, revised, priorCandidate: frozen, sameRounds, canResolve: true, needsReason: [] };
         }
       }
     }
-    return { files, target, revised };
+    const canResolve = unchanged.every(path => row.conflicts!.rechecked?.includes(path));
+    return { files, target, revised, sameRounds, canResolve, needsReason: canResolve ? unchanged : [] };
   }
 
-  prepare(scope: Scope, resultId: string, branch?: string, automatic = false, confirmation?: ConfirmConflict): Promise<void> {
+  prepare(scope: Scope, resultId: string, branch?: string, automatic = false, action?: ConflictAction): Promise<void> {
     const running = this.preparing.get(scope.id);
-    const key = automatic && !confirmation ? JSON.stringify([scope.taskId, scope.planHash, scope.path, scope.base, resultId, branch]) : undefined;
+    const key = automatic && !action ? JSON.stringify([scope.taskId, scope.planHash, scope.path, scope.base, resultId, branch]) : undefined;
     if (running && key && running.key === key) return running.operation;
     // Coalesce identical automatic requests only. A later delivery still gets its own
     // version checks, including when preparation of a superseded candidate rejected.
-    const prepare = () => this.prepareVersion(scope, resultId, branch, automatic, confirmation);
+    const prepare = () => this.prepareVersion(scope, resultId, branch, automatic, action);
     const operation = (running ? running.operation.then(prepare, prepare) : prepare()).finally(() => {
       if (this.preparing.get(scope.id)?.operation === operation) this.preparing.delete(scope.id);
     });
@@ -241,7 +307,7 @@ export class PlaneOriginalReviews {
     return operation;
   }
 
-  private async prepareVersion(scope: Scope, resultId: string, branch?: string, automatic = false, confirmation?: ConfirmConflict): Promise<void> {
+  private async prepareVersion(scope: Scope, resultId: string, branch?: string, automatic = false, action?: ConflictAction): Promise<void> {
     const start = performance.now();
     const result = this.latest(scope, resultId);
     let saved = this.read(scope.taskId);
@@ -256,17 +322,21 @@ export class PlaneOriginalReviews {
       reviewRef(scope.path, branchRef(saved.branch)) === (saved.integrationCommit ?? saved.commit);
     if (saved?.integration && (!recover || this.pushing.has(scope.taskId) || branch && branch !== saved.branch)) throw conflict("请先恢复上一次接入操作。");
     if (saved && onBranch(scope.path, saved.checkout)) return;
+    const confirmation = action && "files" in action ? action : undefined;
     if (confirmation) {
       const pending = this.conflictReview(scope, resultId);
-      if (!pending || (!pending.revised && !pending.priorCandidate) || pending.target !== confirmation.target || pending.files.length !== confirmation.files.length ||
+      if (!pending || !pending.canResolve || pending.target !== confirmation.target || pending.files.length !== confirmation.files.length ||
           !pending.files.every(file => confirmation.files.some(row => row.path === file.path && row.blob === file.blob))) {
         throw conflict("请先让原执行卡按远端版本修复并重新交付，再逐项核对最新冲突文件和内容标识。");
       }
-      confirmation.check();
+      if (pending.needsReason.some(path => !confirmation.files.find(file => file.path === path)?.reason?.trim())) {
+        throw conflict("请在每个未改写文件的 reason 中说明保留了哪些远端逻辑、工单改动和核对依据。");
+      }
     }
+    action?.check();
     const assertEvidence = () => {
-      confirmation?.check();
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, confirmation?.sessionId);
+      action?.check();
+      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
     };
     const selected = branch || saved?.branch || "";
     if (automatic && !selected) return;
@@ -276,10 +346,8 @@ export class PlaneOriginalReviews {
     const local = selected ? reviewRef(scope.path, branchRef(selected)) : null;
     // Ready checks can be blocked either by the lead itself or a descendant still settling.
     // Re-evaluate only transient states on settlement. A conflict or failed assertion still needs review.
-    const retryable = saved?.message?.includes("执行任务仍在工作") || saved?.message?.startsWith("请先验收直属任务并处理下辖未就绪工作") ||
-      saved?.message?.includes("fatal: pathspec");
     if (automatic && saved?.resultId === resultId && saved.branch === selected && expectedLocal(saved) === local &&
-        !recover && saved.state !== "stale" && (saved.commit || !retryable)) {
+        !recover && saved.state !== "stale" && (saved.commit || !retryablePreparation(saved.message))) {
       if (saved.commit && !eligibleEvidence(saved) && !saved.selfTest) this.launchSelfTest(scope, saved, result);
       return;
     }
@@ -289,7 +357,8 @@ export class PlaneOriginalReviews {
     try {
       if (!local) throw conflict("读不到目标开发分支，请确认分支并重试。");
       const remote = await reviewOrigin(scope.path, selected);
-      if (confirmation && remote !== confirmation.target) throw conflict("冲突复核期间远端已变化，请重新准备并核对。");
+      if (action && !remote) throw conflict("冲突复核期间找不到原远端，请先核对 origin。");
+      if (confirmation && remote !== confirmation.target) throw new ReviewBaseChanged(selected);
       if (recover && !remote) throw conflict("无法恢复接入，请先核对原有的 origin。");
       const target = remote ?? local;
       if (saved?.resultId === resultId && saved.branch === selected && saved.target === target &&
@@ -314,17 +383,19 @@ export class PlaneOriginalReviews {
       // Retrying a failed PlayMode fixture often leaves the reviewed production fix untouched.
       // The merger checks the complete conflict set, regular file modes and exact blob ids again.
       // A prior resolution can never stand in for fresh runtime evidence on the new candidate.
-      const prior = remote && result.planeBotVerification && inputs.length === 1 && saved?.conflicts?.target === remote &&
-        saved.scope.id === scope.id && saved.scope.path === scope.path && saved.scope.base === scope.base && saved.branch === selected
+      const prior = remote && result.planeBotVerification && inputs.length === 1 && saved?.conflicts &&
+        saved.scope.id === scope.id && saved.scope.taskId === scope.taskId && saved.scope.path === scope.path && saved.scope.base === scope.base && saved.branch === selected
         ? saved.conflicts : undefined;
-      const confirmed = confirmation && prior ? { ...prior, confirmedBy: confirmation.sessionId } : prior?.confirmedBy ? prior : undefined;
+      // Preserve comparisons across unrelated origin commits, never a decision or a test receipt.
+      const exact = prior?.target === target ? prior : undefined;
+      const confirmed = confirmation && exact ? { ...exact, confirmedBy: confirmation.sessionId, evidence: confirmation.files } : exact?.confirmedBy ? exact : undefined;
       try {
         next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, assertEvidence, next.fixtures, !!remote, confirmed?.files);
       } catch (error) {
         if (remote && result.planeBotVerification && inputs.length === 1 && error instanceof ReviewMergeConflict &&
             error.files.length && error.files.every(file => inputs[0]!.changedPaths?.includes(file.path))) {
-          const original = prior?.original ?? [];
-          next.conflicts = { target, files: error.files, original: error.files.map(file => original.find(prev => prev.path === file.path) ?? file) };
+          next.conflicts = await nextConflict(scope.path, target, error.files, result.id, prior, saved?.resultId,
+            this.recheckedPaths(result, prior && saved?.resultId));
         }
         throw error;
       }
@@ -342,9 +413,16 @@ export class PlaneOriginalReviews {
         next.previousSelfTests = saved.previousSelfTests;
       }
     } catch (error) {
-      if (confirmation) throw error;
+      if (confirmation || (action && !next.conflicts)) throw error;
       delete next.commit;
       next.message = failure(error);
+      const rounds = next.conflicts?.sameRounds ?? 1;
+      if (next.conflicts && rounds > 1) {
+        next.message = `连续 ${rounds} 轮冲突文件的远端内容和交付内容均未变化，已暂停重复返工。尚未生成验收候选，等待主控逐项复核。涉及文件 ${next.conflicts.files.map(file => file.path).join("、")}`;
+      }
+      // A submission can arrive while the lead is still closing its turn. Keep the
+      // prior comparison until settlement retries the pending result.
+      if (automatic && saved?.conflicts && saved.resultId !== resultId && retryablePreparation(next.message)) return;
     }
     if (!this.host.store.db.isOpen) return;
     const current = this.read(scope.taskId);

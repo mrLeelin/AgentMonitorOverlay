@@ -1,8 +1,30 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { TaskResult } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
-import { readReview, reviewKey } from "./unity-incremental.js";
+import * as history from "../repository/git.js";
+import { readReview, reviewBrief, reviewKey } from "./unity-incremental.js";
+
+it("narrows a repeat review to the frozen delta without treating an unavailable base as unchanged", async () => {
+  const delta = vi.spyOn(history, "git").mockResolvedValueOnce("updated.cs\0").mockResolvedValueOnce("").mockRejectedValueOnce(new Error("missing"));
+  const result = { id: "current", summary: "本轮", worktrees: [{ changedPaths: ["updated.cs", "earlier.cs"] }] } as TaskResult;
+  const prior = { id: "prior", summary: "原审查依据" } as TaskResult;
+  const brief = () => reviewBrief("isolated", result, "current", "base", prior, "原断言未通过");
+  try {
+    const changed = await brief();
+    expect(changed).toContain("updated.cs");
+    expect(changed).not.toContain("earlier.cs");
+    expect(changed).toContain("不要重读附件");
+    const same = await brief();
+    expect(same).toContain("文件无变化");
+    expect(same).toContain("原断言未通过");
+    expect(same).toContain("AMO_REVIEW_BLOCK current");
+    const missing = await brief();
+    expect(missing).toContain("完整改动清单");
+    expect(missing).toContain("earlier.cs");
+    expect(missing).not.toContain("文件无变化");
+  } finally { delta.mockRestore(); }
+});
 
 it("only accepts a completed read-only reply from the requested inquiry, session and exact frozen commit", () => {
   const store = new Store(":memory:");

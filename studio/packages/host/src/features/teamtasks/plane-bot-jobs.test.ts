@@ -590,6 +590,17 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       host.publish({ type: "session.upserted", session: store.getSession(lead.id)! });
       expect(recoveries()).toHaveLength(1);
       expect(host.orchestration.results(rootTaskId)).toEqual([]);
+      const tools = amoToolsFor(host, { sessionId: lead.id });
+      const plan = await tools.find(t => t.name === "team_unity_verification")!.run({ action: "plan", checks: ["source"] });
+      expect(JSON.parse(plan.content[0]!.text)).toMatchObject({ launches: 0, fixtures: { target: base, source: "gitignore",
+        fixturePaths: ["JellybeanUnity/Assets/MagicWarrior/Tests"] } });
+      const submit = tools.find(t => t.name === "task_submit_result")!;
+      const incomplete = { summary: "只有静态结论", verification: "已检查源码", acceptanceChecks: [{ criterion: "核对实现", status: "verified", detail: "静态检查通过" }] };
+      const missing = await submit.run(incomplete);
+      expect(missing.isError).toBe(true);
+      expect(missing.content[0]?.text).toContain("team_unity_verification");
+      expect((await submit.run({ ...incomplete, unityPlayModeTest: "Fixture.Tests.Absent" })).content[0]?.text).toContain("playModeFile");
+      expect(host.orchestration.results(rootTaskId)).toEqual([]);
     }
     const acceptanceChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified" as const, detail: "等待共享项目运行" }];
     if (unityPlayModeTest) {
@@ -1000,6 +1011,10 @@ it.skipIf(process.platform !== "win32")("lets the current lead return only an ex
     state: "submitted", createdAt: now, updatedAt: now, planePlanHash: scope.planHash, planeBotVerification: {} } satisfies TaskResult]));
   store.setKv("plane-bot.original-review:" + root, JSON.stringify({ scope, resultId, branch: "main", target, state: "blocked",
     conflicts: { target, files, original: files }, message: "目标文件冲突" }));
+  const tool = amoToolsFor(host, { sessionId: lead.id }).find(t => t.name === "team_unity_verification")!;
+  expect((await tool.run({ action: "resolve-conflicts", resultId, target })).content[0]?.text).toContain("完整 files");
+  expect((await tool.run({ action: "resolve-conflicts", resultId, target, files: [{ ...files[0], reason: "尚未返工" }] })).content[0]?.text).toContain("先让原执行卡");
+  expect((await tool.run({ action: "rework-conflicts", resultId, target, repair: { path: "other.cs", reason: "范围不符" } })).content[0]?.text).toContain("路径");
   const rework = () => jobs.verifyUnityByBot(lead.id, { action: "rework-conflicts", resultId, target });
   expect(await rework()).toMatchObject({ state: "returned", target, files });
   const returned = host.orchestration.results(root).at(-1);
@@ -1683,6 +1698,7 @@ it.each(["read-only", "workspace-write"] as const)("routes one stalled work turn
   await vi.waitFor(() => expect(notices()).toHaveLength(1), waitOptions);
   if (permission === "read-only") {
     expect(notices()[0]).toMatchObject({ text: expect.stringContaining("只读任务不会自动中断或接管") });
+    expect(notices()[0]).toMatchObject({ text: expect.stringContaining("增量复核") });
     expect(host.orchestration.workerWatch.status(worker.id)?.readOnly).toBe(true);
   }
   expect(store.getSession(worker.id)?.status).toBe("running");
@@ -3736,6 +3752,79 @@ it("lets a re-approved job's new lead session dispatch in the new version's tree
   expect(dispatched.created).toHaveLength(1);
   await host.botLeads.flush();
 }, 60_000);
+
+it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy missing entry on the original worker without resetting business changes", async () => {
+  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+  const path = "Client/Assets/Feature.cs", dir = "Client/Assets/Example/Tests";
+  for (const folder of ["Client/Assets", "Client/Packages", "Client/ProjectSettings"]) mkdirSync(join(repo, folder), { recursive: true });
+  writeFileSync(join(repo, path), "class Original {}");
+  writeFileSync(join(repo, ".gitignore"), dir + "/\n");
+  writeFileSync(join(repo, "Client/Packages/manifest.json"), "{}");
+  writeFileSync(join(repo, "Client/ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+  git("add", "--", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "legacy order");
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("隔离回合完成") }));
+  const job = await jobs.intake(itemId, { ...request, useWorktree: true });
+  const root = job.rootTaskId!;
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(root)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    expect(store.findItems(session!.id, "turn")).toContainEqual(expect.objectContaining({ state: "completed" }));
+    return session!;
+  }, waitOptions);
+  const proposal = await proposeAsLead(host, store, lead.id, { summary: "验证补测", tasks: [{
+    title: "实现", permission: "workspace-write", firstMessage: "补齐实现",
+    execution: { kind: "worktree", baseCommit: job.baseCommit!, sparsePaths: [path] },
+  }] });
+  const id = proposal.created![0]!.taskId;
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: id })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const business = "class Feature {}";
+  writeFileSync(join(worker.cwd!, path), business);
+  const checks = [{ criterion: "核对事件", status: "verified" as const, detail: "已核对源码" }];
+  const deliver = () => {
+    const leaf = host.orchestration.submit(worker.id, "实现", "源码核对", { acceptanceChecks: checks });
+    host.orchestration.review(lead.id, leaf.id, true, "已核对");
+  };
+  deliver();
+  const old = await vi.waitFor(() => host.orchestration.submit(lead.id, "旧版交付", "旧版没有入口", { acceptanceChecks: checks }), waitOptions);
+  const tools = amoToolsFor(host, { sessionId: lead.id });
+  const verification = tools.find(t => t.name === "team_unity_verification")!;
+  const status = await vi.waitFor(async () => {
+    const reply = await verification.run({ action: "status" });
+    const row = JSON.parse(reply.content[0]!.text);
+    expect(row).toMatchObject({ canReworkEntry: true, resultId: old.id, fixtures: { fixturePaths: [dir] } });
+    return row;
+  }, waitOptions);
+  const retry = await verification.run({ action: "rework-entry", resultId: old.id, commit: status.commit });
+  expect(retry.isError, retry.content[0]?.text).not.toBe(true);
+  expect(host.orchestration.results(root).at(-1)).toMatchObject({ id: old.id, state: "returned" });
+  expect(host.orchestration.results(root).at(-1)?.reviewedBy).toBeUndefined();
+  const reopen = await tools.find(t => t.name === "task_message")!.run({ purpose: "reopen", taskId: id, text: "补齐隔离测试" });
+  expect(reopen.isError, reopen.content[0]?.text).not.toBe(true);
+  await vi.waitFor(() => {
+    expect(store.getTask(id)?.column).toBe("doing");
+    expect(store.getSession(worker.id)?.status).toBe("idle");
+    expect(store.findItems(worker.id, "user").some(row => row.type === "user" && row.text.includes("补齐隔离测试"))).toBe(true);
+  }, waitOptions);
+  expect(readFileSync(join(worker.cwd!, path), "utf8")).toBe(business);
+  const playModeFile = dir + "/Probe.cs";
+  mkdirSync(join(worker.cwd!, dir), { recursive: true });
+  writeFileSync(join(worker.cwd!, playModeFile), "namespace Client; class Probe { public void Test() {} }");
+  gitAt(worker.cwd!, "add", "--sparse", "-f", "--", playModeFile);
+  deliver();
+  vi.spyOn(host.unity!.reviews, "botEditor").mockImplementation(() => { throw new HostError("conflict", "本测试不启动 Editor"); });
+  const submit = tools.find(t => t.name === "task_submit_result")!;
+  const fresh = await submit.run({ summary: "补测", verification: "已复核", acceptanceChecks: checks,
+    unityPlayModeTest: "Client.Probe.Test", playModeFile, playModeCheckCount: 1 });
+  expect(fresh.isError, fresh.content[0]?.text).not.toBe(true);
+  expect(host.orchestration.results(root).at(-1)).toMatchObject({ state: "submitted", unityPlayModeTest: "Client.Probe.Test", unityTestSource: playModeFile });
+  expect(git("show", "HEAD:" + path)).toBe("class Original {}");
+  expect(git("status", "--porcelain")).toBe("");
+}, 90_000);
 
 it.skipIf(process.platform !== "win32")("keeps a frozen service-only delivery in a mixed repository on the ordinary review path", async () => {
   const { host, jobs, request, repo, git, store, servers, root, close } = prepare(undefined, undefined, false);

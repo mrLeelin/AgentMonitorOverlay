@@ -13,7 +13,9 @@ export async function reviewBrief(cwd: string, result: TaskResult, commit: strin
   let delta = "上次版本不可读，核对本次完整改动清单。" + JSON.stringify(lists);
   try {
     const files = (await git(cwd, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, commit, "--"], 512 * 1024, 8000)).split("\0").filter(Boolean);
-    delta = `相对 ${base} 变更 ${files.length} 个文件。` + JSON.stringify(files);
+    delta = files.length
+      ? `相对 ${base} 变更 ${files.length} 个文件。已有结论仍适用时引用原审查编号，只追查变更及关联影响，不要重读附件或扫描全树。` + JSON.stringify(files)
+      : `相对 ${base} 文件无变化。对照原审查和前一轮失败项，核实未覆盖条件、隔离和本版证据。不要重读附件或将相同文件视为验证通过。`;
   } catch { /* A reclaimed baseline must not look like an empty delta. */ }
   const clip = (s: string, n: number) => s.length <= n ? s : s.slice(0, n) + "（已截断，按提交核对完整内容）";
   return [

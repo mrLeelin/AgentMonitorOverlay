@@ -31,7 +31,7 @@ const WORKER_DECISION = "orchestration.workerDecision:";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; playModeFile?: string; playModeMethod?: string };
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
@@ -602,7 +602,23 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
   }
 
-  submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput): TaskResult {
+  async submitAsync(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input: SubmissionInput,
+    prepare: (task: Task, session: Session) => Promise<OrchestrationFeature["verifyWorktrees"]>): Promise<TaskResult> {
+    this.host.assertPlatformAvailable(null, sessionId);
+    const { session, task } = this.own(sessionId, true);
+    this.managementSession(session, task);
+    if (task.managerTaskId && !task.lead && executionOwner(this.store, task.id)?.id !== sessionId)
+      throw new HostError("read_only", "只有当前执行主会话可以交付本卡，请把结论交给它统一整合。");
+    const latest = this.results(task.id).at(-1);
+    const verify = await prepare(task, session);
+    if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
+    const current = this.results(task.id).at(-1);
+    if (verify && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
+      throw new HostError("conflict", "计算差异期间交付记录已变化，请核对最新交付。");
+    return this.submit(sessionId, summaryIn, verificationIn, input, verify, "agent");
+  }
+
+  submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput, verify = this.verifyWorktrees, sourceKind: "manual" | "agent" = "manual"): TaskResult {
     this.host.assertPlatformAvailable(null, sessionId);
     const { session, task } = this.own(sessionId, true);
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
@@ -632,6 +648,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (row.detail.length > 4000) throw new HostError("bad_request", "核对说明和实测回执合计最多 4000 字符。");
     }
     const unityPlayModeTest = input?.unityPlayModeTest;
+    const unityEditorMethod = input?.unityEditorMethod;
     const unityRequireFramework = input?.unityRequireFramework;
     if (unityRequireFramework !== undefined && (!unityPlayModeTest || unityRequireFramework !== true))
       throw new HostError("bad_request", "要求加载公共框架时必须提供已有的 PlayMode 入口。");
@@ -658,7 +675,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       enforceRequired(current, acceptanceChecks, false);
       const included = this.ready(current, localLead);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
-      const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
+      const checkedWorktrees = verify?.(current, source, input?.worktrees);
       const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.planHash, !!plane.usesWorktree) : undefined;
       const sharedRoot = plane && current.id === plane.rootTaskId && plane.sharedTree;
       const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
@@ -668,12 +685,22 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !plane.sharedTree);
       const children = current.lead ? this.deliveryTree(current.id).direct.map(child => this.results(child.id).at(-1)!) : [];
       const hasCandidate = !!plane && plane.sharedCheckout;
-      const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !acceptanceChecks.some(row => row.deferTo) &&
+      const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !unityEditorMethod && !acceptanceChecks.some(row => row.deferTo) &&
         !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
         this.verification.independent(plane.projectPath, plane.baseCommit, snapshot.changedPaths);
       const sharedRuntime = hasCandidate && !independent;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
       const botVerification = !!workerIds && sharedRuntime;
+      if (unityEditorMethod !== undefined) {
+        if (!botVerification || unityPlayModeTest || !unityEditorMethod || typeof unityEditorMethod !== "string" ||
+            unityEditorMethod.length > 250 || unityEditorMethod.startsWith("UnityTests.PlayMode.") || !/^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/.test(unityEditorMethod))
+          throw new HostError("bad_request", "仅共享 Unity 工单总主控可指定已核实的 Editor 静态入口，不能同时指定 PlayMode。");
+      }
+      // The old manual submission path can still select an Editor entry after freezing.
+      // An agent must prepare one before its submission closes the implementation cards.
+      const requireEntry = sourceKind === "agent" && botVerification;
+      if (requireEntry && !unityPlayModeTest && !unityEditorMethod)
+        throw new HostError("bad_request", "尚未提交。共享 Unity 工单即使仅填静态检查，也要先核实运行入口。用 team_unity_verification(action=plan) 读取 fixtures。缺少用例时重开原实现卡在批准目录内补齐，提交 unityPlayModeTest、playModeFile 和 playModeCheckCount。已有可录像的 Editor 静态入口才填 unityEditorMethod。技术准备由机器人完成。");
       const unityReviewTaskId = input?.unityReviewTaskId;
       if (unityReviewTaskId !== undefined) {
         const check = typeof unityReviewTaskId === "string" && unityReviewTaskId && this.store.getTask(unityReviewTaskId);
@@ -693,7 +720,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
         throw new HostError("conflict", "仍有未通过的完成条件，请先修复并验证，再提交总交付。");
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
-      if (hasCandidate && (!current.lead || botVerification) && (acceptanceChecks.some(row => row.deferTo) || input?.playModeFile || input?.playModeMethod || input?.playModePreview || input?.playModeCheckCount !== undefined)) {
+      if (hasCandidate && (!current.lead || botVerification) && (requireEntry && unityPlayModeTest || acceptanceChecks.some(row => row.deferTo) || input?.playModeFile || input?.playModeMethod || input?.playModePreview || input?.playModeCheckCount !== undefined)) {
         const note = checkPlayModeSource(botVerification ? snapshot?.cwd : checkedWorktrees?.find(row => row.taskId === current.id)?.cwd,
           input?.playModeFile, botVerification ? unityPlayModeTest : input?.playModeMethod);
         checkPlayModeReport(acceptanceChecks, input ?? {}, botVerification);
@@ -714,7 +741,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
@@ -733,7 +760,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const model = source.options.model ?? this.profiles.find((profile) => profile.id === source.profileId)?.model ?? null;
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityEditorMethod && { unityEditorMethod }), ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       if (previous?.recheck?.targetResultId && !previous.recheck.stopped) {
         const targetResultId = previous.recheck.targetResultId;
         const problems = previous.acceptanceChecks?.filter(c => c.status === "failed") ?? [];
@@ -1506,7 +1533,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const id = `i-turn-reminder-worker-${key}`;
       if (!this.store.getItem(id)) {
         const item = this.store.appendItem({ type: "notice", level: "info", id, sessionId: session.id, createdAt: new Date().toISOString(),
-          message: readOnly ? `${reason}。保持只读，列出新增证据、结论和未验证项。` +
+          message: readOnly ? `${reason}。保持只读，按已核对的版本做增量复核。引用仍有效的证据，仅补查变更、关联影响和未覆盖项，不重复通读附件或全树。依据不足时列出缺口。` +
             (turn.messagePurpose === "inquiry" ? "按复核询问原格式结束回复，不重新提交交付。" : "检查完成时用 task_submit_result 交付。")
             : `${reason}。说明新发现和下一项具体产物。若验证仍在进行请保留现场，遇到阻塞时说明已尝试的办法。` });
         this.publish({ type: "item.appended", item });
@@ -1515,7 +1542,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       return true;
     }
     const stats = noticeData({ taskId: task.id, sessionId: session.id, turnId: turn.id, calls, compactions, returnedId, evidence });
-    const action = readOnly ? "只读任务不会自动中断或接管。核对新增证据，有进展时保留原卡，必要时限定问题范围。"
+    const action = readOnly ? "只读任务不会自动中断或接管。核对新增证据，有进展时保留原卡。若重复检索，要求原卡引用仍有效的版本和依据，按变更、关联影响及未覆盖条件做增量复核，列出阻塞和未测项。"
       : "请核对原需求、交付缺口、最新差异和验证结果。查询重复、耗时和次数都不能证明空转。有进展就保留原卡。"
         + (workOrder(this.store, task.id)?.sharedCheckout
           ? "先用 task_worker_review(action=inspect, taskId) 获取当前依据。确认调查在原地重复时，说明具体证据与接手计划，再用同一 reviewId 明确决定是否中断。"

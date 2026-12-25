@@ -10,11 +10,14 @@ import { reworkReview, videoRanges } from "./unity-rework.js";
 const objectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const ticketVerification = verification.extend({
   ...previewFields, additionalTests: additionalTests.optional(),
-  action: z.enum([...verification.shape.action.options, "plan", "rework-conflicts", "resolve-conflicts"]).describe("Use plan for offline C# logic or an independent PlayMode batch. Submit the returned test names via task_submit_result. Never downgrade a formal order."),
+  action: z.enum([...verification.shape.action.options, "plan", "rework-conflicts", "resolve-conflicts", "rework-entry"]).describe("Use plan before dispatch to identify approved fixture directories and reference assemblies. For a legacy candidate with no runnable entry, use rework-entry only when status.canReworkEntry is true. Never downgrade a formal order."),
+  commit: objectId.optional().describe("Exact frozen candidate from status for rework-entry. Only the current lead can return a never-started candidate to add a missing test."),
   resultId: z.string().max(150).optional(),
   target: objectId.optional().describe("Exact origin commit from status.conflicts. Use rework-conflicts with resultId to return a blocked preparation before reopening the worker, resolve-conflicts after reviewing the revised files."),
-  files: z.array(z.object({ path: z.string().min(1).max(1024), blob: objectId }).strict()).min(1).max(32).optional()
-    .describe("After rework only. Confirm all reviewed path/blob pairs returned by status for this result and target. The candidate must pass verification again."),
+  files: z.array(z.object({ path: z.string().min(1).max(1024), blob: objectId, reason: z.string().trim().min(1).max(1500).optional() }).strict()).min(1).max(32).optional()
+    .describe("Only if status.conflicts.canResolve. Confirm every path/blob pair for this result and target. For each needsReason path explain how the origin and delivery changes are preserved in reason. Retest the new candidate."),
+  repair: z.object({ path: z.string().min(1).max(1024), reason: z.string().trim().min(1).max(1500) }).strict().optional()
+    .describe("For rework-conflicts on a repeated conflict only after identifying a specific missing change in that file."),
   reworkReview: reworkReview.optional(),
   videoRanges: videoRanges.optional(),
   visualReview: z.string().trim().min(1).max(2000).optional().describe("If outcome.visualAudit flags bright or blank frames or a step lacks motion, inspect those frames. Explain intentional visuals with frame indices. Return broken or missing UI."),
@@ -51,10 +54,16 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
         const input = parsed.data;
         if (input.action === "plan") return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "plan", request: args });
         if (input.logic || input.checks || input.additionalTests) throw new HostError("bad_request", "预检参数仅用于 plan，合批方法须随正式交付冻结。");
-        if (input.action === "rework-conflicts" && input.target && input.resultId) {
-          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: input.action, resultId: input.resultId, target: input.target });
+        if (input.action === "rework-entry") {
+          if (!input.resultId || !input.commit) throw new HostError("bad_request", "请从 status 核对当前 resultId 和 commit 后再申请补齐入口。");
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: input.action, resultId: input.resultId, commit: input.commit });
         }
-        if (input.action === "resolve-conflicts" && input.target && input.resultId && input.files) {
+        if (input.action === "rework-conflicts") {
+          if (!input.target || !input.resultId) throw new HostError("bad_request", "请从 status 读取当前 resultId 和 conflicts.target 后再退回。");
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: input.action, resultId: input.resultId, target: input.target, repair: input.repair });
+        }
+        if (input.action === "resolve-conflicts") {
+          if (!input.target || !input.resultId || !input.files) throw new HostError("bad_request", "请从 status 核对当前 resultId、conflicts.target 和完整 files，逐项复核后再确认。");
           return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: input.action, resultId: input.resultId, target: input.target, files: input.files });
         }
         if (input.action === "status") return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "status" });
@@ -63,6 +72,7 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
             action: "log", runId: input.runId, file: input.file, offset: input.offset, limit: input.limit, tail: input.tail, query: input.query,
           });
         }
+        if (input.action === "start" && !input.method) throw new HostError("bad_request", "启动需填写 Unity 入口 method。先查 status 和 plan 的 fixtures；缺少入口时按 canReworkEntry 提示补齐，不能空参重试。");
         if (input.action === "start" && input.method) return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "start", method: input.method, seconds: input.seconds, buildTarget: input.buildTarget });
         if (input.action === "correct-repair-paths" && input.runId) {
           return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "correct-repair-paths", runId: input.runId, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths });

@@ -86,6 +86,8 @@ export interface TaskResult {
   acceptanceChecks?: TaskAcceptanceCheck[];
   /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
   unityPlayModeTest?: string;
+  /** Existing Editor entry explicitly chosen instead of the automatic PlayMode runner. */
+  unityEditorMethod?: string;
   unityAdditionalTests?: string[];
   unityRequireFramework?: true;
   unityTestSource?: string;

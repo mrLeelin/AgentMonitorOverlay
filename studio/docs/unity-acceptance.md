@@ -85,6 +85,23 @@
 4. 主控收到结束通知后查 `status`，逐项核对 `resultId`、完整 `commit`、最新 `runId`、NUnit、断言和画面。要求独立增量复核时，先确认其通过。用 `action=report` 提交结论，附必要的帧段、复核说明或返工路径。
 5. `ready` 表示运行产物可核对。主控报告通过后还需人工终验。接入前对照正式差异与完整验收版，按 Host 的 `fixtureFiles` 核对验收专用文件和配对元数据，检查正式资源没有引用夹具。禁止用全局忽略规则掩盖缺失文件。目标分支前进或分叉时重核基线，不能把无关提交一起推送。
 
+### 机器人如何准备验收入口
+
+总主控派工前先调 `team_unity_verification(action=plan)`。尚未提交时也能用 `status` 查看 `fixtures`。将 `fixturePaths`、`assemblies`、检查顺序和隔离要求交给原实现卡。缺少方法名时，规划不会启动 Unity，主控应先查找或安排实现本单的测试。
+
+- `fixtures.target` 是核对目录的提交。目录按 Git 根目录列出。优先采用该提交的 `.amo/acceptance.json`。没有清单时，仅在目标版本明确忽略唯一的项目测试目录且目录及配对元数据均未跟踪时，沿用旧工程规则。目录无法核实时检查 `fixtures.blocked`，不得自行猜测。
+- `assemblies` 先查当前候选或目标。缺少可用程序集时，再查同一账号、工作区、登记路径及分支已接入的近期验收版本。标为 `history` 的文件仅供按给出的提交与路径只读核对。确认当前工程依赖和 GUID 后，在专用目录内补齐本单用例和必要的测试程序集。不得把旧用例当作本单验证。
+- 机器人汇总共享工单时必须提前登记 `unityPlayModeTest`、`playModeFile` 和 `playModeCheckCount`，静态检查也计入输出数量。有经核实能按要求运行和录制的旧 Editor 静态入口时可改填 `unityEditorMethod`，启动时使用同一方法。普通项目的独立交付沿用原有验证流程。
+- 旧候选缺少可用入口时先读 `status`。仅当 `canReworkEntry` 为真，现任总主控可用 `action=rework-entry` 并传入最新 `resultId` 与 `commit`。收到 `returned` 后用 `task_message(purpose=reopen)` 重开原实现卡补测，保留业务成果与仍然有效的冲突复核。重提后以新候选实测，仍由用户终验。已经排队、运行或有报告时，查原运行记录，不重复退回。
+
+### 远端冲突怎么复核
+
+候选冻结前提示冲突时，总主控先查 `team_unity_verification(action=status)` 的 `resultId` 和 `conflicts`。首次冲突用 `rework-conflicts` 指定本轮 `resultId` 和 `target`，收到 `returned` 后让原执行卡核对双方改动、修复并交付。远端有新提交时，Host 按路径、文件类型和内容核对冲突文件，仅保留仍适用的比较基准。旧目标的确认和实测不能代替新一轮复核。
+
+连续两轮冲突文件的远端内容和交付内容分别相同，Host 会暂停重复返工。核对原基准、最新远端、执行卡的修复证据和相关测试。仅在发现具体遗漏时才再次退回，填写 `repair.path` 和 `repair.reason`。连续第三轮相同时保留交付，不能确认的部分报告阻塞，不再派发同一返工。
+
+当 `conflicts.canResolve` 为真且逐项复核通过，调用 `resolve-conflicts`，传最新 `resultId`、`target` 和完整 `files`。每个文件都要包含 `path`、`blob`。对 `conflicts.needsReason` 列出的路径，在相应文件的 `reason` 说明保留了哪些远端逻辑、本单改动及无需再改写的依据。复核中目标变化时重新读状态。候选生成后仍须按本版执行实测和人工终验。
+
 ## 怎么看等待和预检
 
 原工程工具的 `waitingMs` 是当前等待总时长，`waitMs` 按最后一次可观察到的状态分段。其他卡占用为 `occupied`，预留或前方等候为 `reserved`，检查中为 `checking`，播放或暂停为 `playing`，编译中为 `compiling`，可申请为 `claimable`，已通知领取为 `offered`。缺失按 `unknown`。检查期间状态可能变化，领取前仍要复核。参数冲突时先明确要验证的是已有文件还是带清单的改动。

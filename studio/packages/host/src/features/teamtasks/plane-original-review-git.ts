@@ -1,4 +1,5 @@
 import { gitConfig, gitEnv, repository, reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
+import { git } from "../repository/git.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -181,6 +182,10 @@ function migratingFixtures(root: string, target: string, project: string): strin
 // Only the frozen target defines what may be omitted. Shared verification specifies its actual project,
 // including the empty prefix for an engine project occupying the repository root.
 export function fixturePaths(cwd: string, target: string, sharedProject?: string, changes: readonly string[] = []): string[] {
+  return fixturePolicy(cwd, target, sharedProject, changes).fixturePaths;
+}
+
+export function fixturePolicy(cwd: string, target: string, sharedProject?: string, changes: readonly string[] = []) {
   const root = reviewRoot(cwd);
   const prefix = relative(root, realpathSync.native(cwd)).split(sep).join("/");
   if (prefix && !literalDirectory(prefix)) throw conflict("登记目录不在目标仓库中。");
@@ -204,8 +209,9 @@ export function fixturePaths(cwd: string, target: string, sharedProject?: string
   const scoped = dirs.filter(dir => (!prefix || dir.startsWith(prefix + "/")) && (!sharedProject || dir.startsWith(sharedProject + "/")));
   if (sharedProject !== undefined && !scoped.length) throw conflict("目标版本未确认本工程的验收专用目录。请在 .amo/acceptance.json 的 fixturePaths 声明后重新准备。");
   // Mixed deliveries can also include declared fixtures of a sibling service.
-  return [...scoped, ...dirs.filter(dir => !scoped.includes(dir) && (!prefix || dir.startsWith(prefix + "/")) &&
+  const fixturePaths = [...scoped, ...dirs.filter(dir => !scoped.includes(dir) && (!prefix || dir.startsWith(prefix + "/")) &&
     changes.some(file => isFixtureFile(file, [dir])))];
+  return { fixturePaths, source: entry ? "manifest" as const : "gitignore" as const };
 }
 
 export const isFixtureFile = (path: string, dirs: readonly string[]) =>
@@ -360,6 +366,26 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
 }
 
 export type ReviewResolution = { path: string; blob: string };
+
+// Compare only regular files at the two exact origin commits. A missing object, rename
+// or mode change must not make an old repair eligible for a new conflict.
+export async function unchangedConflictPaths(cwd: string, before: string, after: string, files: ReviewResolution[]) {
+  const same = new Set<string>();
+  if (before === after) return new Set(files.map(file => file.path));
+  for (const batch of pathBatches(files.map(file => file.path))) {
+    const entries = (ref: string) => git(cwd, ["ls-tree", "--full-tree", "-z", ref, "--", ...batch]);
+    try {
+      const [left, right] = await Promise.all([entries(before), entries(after)]);
+      const previous = new Set(left.split("\0"));
+      for (const entry of right.split("\0")) {
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        if (/^100644 blob (?:[a-f0-9]{40}|[a-f0-9]{64})\t/.test(entry) && batch.includes(path) && previous.has(entry)) same.add(path);
+      }
+    } catch { /* No proof for this batch. Require a new repair against the current target. */ }
+  }
+  return same;
+}
+
 export class ReviewMergeConflict extends HostError {
   constructor(readonly files: ReviewResolution[], names: string[]) {
     super("conflict", `工作树交付与目标版本合并时发生冲突${names.length ? "：" + names.slice(0, 12).join("、") : ""}。需要在执行卡核对双方修改并复测。`);

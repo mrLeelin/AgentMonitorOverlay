@@ -61,6 +61,8 @@
       { "label": "执行卡重复调查的证据和提醒", "path": "studio/packages/host/src/features/orchestration/worker-watch.ts", "anchor": "export class WorkerWatch" },
       { "label": "执行回合安全停止和已排队换人", "path": "studio/packages/host/src/features/botleads/holder.ts", "anchor": "async refreshWorker(" },
       { "label": "手动指定 PlayMode 时核对冻结候选", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function checkManualPlayMode(" },
+      { "label": "派工前核对隔离目录与同项目历史测试程序集", "path": "studio/packages/host/src/features/teamtasks/unity-fixtures.ts", "anchor": "export async function unityFixturePlan(" },
+      { "label": "未启动候选缺少入口时由原主控补测", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "const canReworkEntry = " },
       { "label": "测试夹具的交付范围和正式接入说明", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "fixtureScope(scope:" },
       { "label": "同计划连续失败复核", "path": "studio/packages/host/src/features/teamtasks/unity-rework.ts", "anchor": "export function reworkInstruction(" },
       { "label": "冻结后并行只读复核与版本回执", "path": "studio/packages/host/src/features/teamtasks/unity-incremental.ts", "anchor": "export function readReview(" },

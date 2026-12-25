@@ -298,7 +298,14 @@ it("records what a card changed in the shared tree, and the person accepts the t
     writeFileSync(join(source.cwd!, "feature.txt"), "done");
     // Listing the row itself records the same changes as leaving it to the Host.
     const listed = source === sources[0] ? { worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: source.cwd!, baseCommit: base }] } : undefined;
-    const result = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], ...(listed) });
+    const trees = service.taskPlans.worktrees;
+    const expected = trees.verifyDelivery(store.getTask(source.taskId!)!, source, listed?.worktrees);
+    let ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 10);
+    const result = await service.orchestration.submitAsync(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], ...(listed) },
+      (task, session) => trees.prepareDelivery(task, session)).finally(() => clearInterval(timer));
+    expect(ticks).toBeGreaterThan(0);
+    expect(result.worktrees).toEqual(expected);
     expect(result.worktrees).toEqual([expect.objectContaining({ cwd: source.cwd, changedPaths: ["feature.txt"], workingTreeDirty: true, changeDigest: expect.any(String) })]);
     service.orchestration.review(leadSession.id, result.id, true, "验收通过");
   }
@@ -633,7 +640,9 @@ it("reads a card's commit itself, and leaves the lead's session on a frozen tree
   await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
   writeFileSync(join(tree.cwd, "a.txt"), "a");
   git(tree.cwd, "add", "a.txt");
+  const beforeCommit = await service.taskPlans.worktrees.prepareDelivery(store.getTask(source.taskId!)!, source);
   git(tree.cwd, "commit", "-q", "-m", "c2");
+  expect(() => beforeCommit!(store.getTask(source.taskId!)!, source, undefined)).toThrow(/计算差异期间工作树或提交已变化/);
   const head = git(tree.cwd, "rev-parse", "HEAD");
   // The card names the base as its commit; the row records the tree's actual commit beside its files.
   const result = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: tree.cwd, baseCommit: base, headCommit: base }] });

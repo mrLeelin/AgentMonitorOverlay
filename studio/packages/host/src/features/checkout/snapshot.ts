@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import type { TaskWorktreeTarget, TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { timeSync } from "../../core/stalls.js";
 
 export function localGit(cwd: string, ...args: string[]): string | null {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5000, maxBuffer: 32_768, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }).trim();
+    return timeSync("Git checkout check", () => execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5000, maxBuffer: 32_768, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }).trim());
   } catch {
     return null;
   }
@@ -288,12 +289,16 @@ function exclusions(paths: string[]) {
 }
 
 export function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", exclude: string[] = []): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
+  const root = localGit(target.cwd, "rev-parse", "--show-toplevel");
+  if (!root) throw new HostError("conflict", "无法定位执行工作树。");
+  return timeSync("Git delivery diff", () => changesAtRoot(target, kind, exclude, root));
+}
+
+function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: string[], root: string) {
   const { cwd, baseCommit } = target;
   const frozen = kind === "topic-frozen";
   // A frozen tree sees its submodules whatever the repository's ignore settings say.
   const submodules = frozen ? ["--ignore-submodules=none"] : [];
-  const root = localGit(cwd, "rev-parse", "--show-toplevel");
-  if (!root) throw new HostError("conflict", "无法定位执行工作树。");
   const omit = exclusions(exclude);
   const except = exclude.map(file => (process.platform === "win32" ? ":(top,exclude,literal,icase)" : ":(top,exclude,literal)") + file);
   const untracked = listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ...except));
@@ -324,16 +329,16 @@ export function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "pl
 
 /** Only for a scoped delivery or explicit reuse. Queue status and board refreshes never scan a checkout. */
 export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo: string, tracked: (glob: string) => string[]) => string[], allowed: string[] = []): { version: string; changedPaths: string[] } | undefined {
-  const head = localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}");
-  if (!head) return;
   try {
     // Only a delivery or explicit reuse pays for checking nested and ignored inputs.
     const root = realpathSync.native(cwd);
-    const repo = realpathSync.native(localGit(root, "rev-parse", "--show-toplevel")!);
+    const paths = localGit(root, "rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}")?.split(/\r?\n/);
+    if (paths?.length !== 2 || !paths[0] || !paths[1]) return;
+    const repo = realpathSync.native(paths[0]), head = paths[1];
     // Exclude only the predeclared working files while comparing the preparation baseline. The index,
     // hidden changes and the final tested version are always complete.
     const exclude = allowed.map(file => relative(repo, join(root, file)).replaceAll("\\", "/"));
-    const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude);
+    const snapshot = timeSync("Git test snapshot", () => changesAtRoot({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude, repo));
     const inputs = extraInputs?.(root, repo, glob => listPaths(gitSnapshot(root, "ls-files", "-z", "--", glob))) ?? [];
     const ignored = inputs.length ? listPaths(gitSnapshot(root, "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...inputs)) : [];
     const digest = createHash("sha256").update(snapshot.changeDigest!);
