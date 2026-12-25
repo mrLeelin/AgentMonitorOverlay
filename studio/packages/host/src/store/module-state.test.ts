@@ -7,8 +7,19 @@ let store: Store;
 beforeEach(() => { store = new Store(":memory:"); });
 afterEach(() => store.close());
 
+it("leaves module keys to their owners when purging matching task, session and workspace ids", () => {
+  const prefixes = KV_KEYS.filter(key => key.scope === "module").map(key => key.key);
+  expect(prefixes).toEqual(["external.plugin:", "internal.plugin:", "module.state:", "plan-review:"]);
+  const id = "same-id";
+  for (const prefix of prefixes) store.setKv(prefix + id, prefix);
+  const scoped = ["visual.task:", "lead-digest:", "visual.project:"];
+  for (const prefix of scoped) store.setKv(prefix + id, prefix);
+  store.purge({ taskIds: [id], sessionIds: [id], workspaceIds: [id], topicIds: [] });
+  for (const prefix of scoped) expect(store.getKv(prefix + id)).toBeUndefined();
+  for (const prefix of prefixes) expect(store.getKv(prefix + id)?.value).toBe(prefix);
+});
+
 it("keeps documents with their module, outside task and session cleanup", () => {
-  expect(KV_KEYS.filter(key => key.scope === "module").map(key => key.key)).toEqual(["internal.plugin:", "module.state:"]);
   for (const scope of ["task", "session", "workspace"] as const) expect(kvPrefixes(scope)).not.toContain("module.state:");
   expect(openModuleState(store, "plain")).toBeUndefined();
   expect(store.listKv("module.state:")).toEqual([]);
