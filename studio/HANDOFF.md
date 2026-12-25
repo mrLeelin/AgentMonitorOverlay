@@ -27,6 +27,10 @@
 
 ## 还开着的事
 
+- [Unity 验收手册](docs/unity-acceptance.md)和[优化路线图](plans/unity-acceptance-roadmap.md)已覆盖原工程等待分段、领取提醒和个人及团队占树前预检。待核对真实 Editor 恢复、冷热耗时和失败拦截，跨卡编译复用暂缓。
+
+- [Unity 验收插件公共测试框架](plans/unity-acceptance-plugin.md)待在已授权且具备已有加载入口的共享验收环境确认真实 Editor 加载、域重载、无焦点输入、正式包隔离与冷暖耗时。禁止向工程写入框架。独立 Mono 测试和历史录像重核不代表真实注入。
+
 - [原项目 EditMode 自动验证](plans/unity-editmode-automation.md)待在授权的真实 Unity 工程核对首次安装、导入、打包排除和中断恢复，并对仅换数据、改资源、改 C# 三类场景分别计时。模拟 Pipeline 耗时不能当作实际提速。
 
 - [主控与执行卡协作](plans/done/managed-execution.md)的通用资源排队与按需加载工具、任务树与机器人分项验收、混合仓库和验收专用目录隔离、原项目 EditMode 回执复用和中断核查、占用提醒及耗时统计、同卡只读助手、交付回报检查、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及主控读写权限设置待空闲时由人重启后试用。EditMode 脚本仅做模拟验证，未启动游戏，尚未完成同条件提速对照。

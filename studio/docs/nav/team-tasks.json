@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.teamTasks",
     "label": "猩球办公团队看板与 Bot 工单",
-    "aliases": ["团队任务", "创建本地待办", "猩球办公", "Gorilla", "猩球机器人聊天", "猩球群聊", "群聊监听", "会话唤醒", "gorilla_group_watch", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_people_find", "gorilla_dm_send", "猩球私聊", "机器人互聊", "群聊讨论", "开工总文档", "讨论整理", "项目看板", "提单", "团队收件箱", "原单", "接单", "多工单", "工单排队", "验收", "Unity 验收", "PlayMode", "独立客户端", "Plane", "工作区选择", "交给 Bot", "自动接单", "读取评论", "回复人", "合并回复", "自动接单规则", "Studio 接单", "内部分配", "待分配", "接单中心", "智能分配", "调度机器人"],
+    "aliases": ["团队任务", "创建本地待办", "猩球办公", "Gorilla", "猩球机器人聊天", "猩球群聊", "群聊监听", "会话唤醒", "gorilla_group_watch", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_people_find", "gorilla_dm_send", "猩球私聊", "机器人互聊", "群聊讨论", "开工总文档", "讨论整理", "项目看板", "提单", "团队收件箱", "原单", "接单", "多工单", "工单排队", "验收", "Unity 验收", "PlayMode", "验收夹具", "防空转", "工单接管", "执行复核", "task_worker_review", "独立客户端", "Plane", "工作区选择", "交给 Bot", "自动接单", "读取评论", "回复人", "合并回复", "自动接单规则", "Studio 接单", "内部分配", "待分配", "接单中心", "智能分配", "调度机器人"],
     "category": "host",
     "purpose": "Studio 左栏团队任务内嵌猩球办公原页。右键「创建本地待办」后点击项目或专题，任务会话用 team_task_get 按看板登录权限只读查看原单和附件，不派工或回写。也可经标准 Bot 工单向导接单、带队与回写验收。",
     "steps": ["从团队任务登录猩球办公，使用原页拖动任务、打开详情或指派负责人。内嵌页跟随 Studio 的实际明暗主题。", "在「设置 → 平台接入 → 猩球办公 → 团队任务」显示或隐藏看板入口、连接或更换钥匙。机器人聊天在同页单独配对和设权。", "右键待办卡片选择「交给 AMO Bot」，按单选择接单机器人、本地 Git 项目与是否开启独立工作树，进入标准 Bot 工单流程。在「Studio 接单」按看板、关键词和提单人确定接单范围及本地项目和分支。「内部分配」可指定主控、按标题分工、智能分配或手动派单。"],
@@ -57,13 +57,28 @@
       { "label": "原目录工单的专题文件 Review", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "reviewFiles(taskId:" },
       { "label": "原工程验收版本、试跑与接入", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "export class PlaneOriginalReviews" },
       { "label": "共享 Unity 验收排队与录像证据", "path": "studio/packages/host/src/features/unity/shared-review.ts", "anchor": "export class SharedUnityReviews" },
+      { "label": "直属主控核对执行进展与交接决定", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "workerReview(sessionId:" },
+      { "label": "执行卡重复调查的证据和提醒", "path": "studio/packages/host/src/features/orchestration/worker-watch.ts", "anchor": "export class WorkerWatch" },
+      { "label": "执行回合安全停止和已排队换人", "path": "studio/packages/host/src/features/botleads/holder.ts", "anchor": "async refreshWorker(" },
+      { "label": "手动指定 PlayMode 时核对冻结候选", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function checkManualPlayMode(" },
+      { "label": "测试夹具的交付范围和正式接入说明", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "fixtureScope(scope:" },
+      { "label": "同计划连续失败复核", "path": "studio/packages/host/src/features/teamtasks/unity-rework.ts", "anchor": "export function reworkInstruction(" },
+      { "label": "冻结后并行只读复核与版本回执", "path": "studio/packages/host/src/features/teamtasks/unity-incremental.ts", "anchor": "export function readReview(" },
+      { "label": "逐项录像步骤与本轮帧范围", "path": "studio/packages/host/src/features/teamtasks/unity-rework.ts", "anchor": "export function videoDocument(" },
       { "label": "正式接入时分离临时测试，保留完整验收提交", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function integrationCommit(" },
       { "label": "目标分支空闲时跨分支接入，保护当前工作区", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function integrateReview(" },
+      { "label": "独立工单开工、冻结和接入前核对远端目标，只读取提交对象", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function reviewOrigin(" },
+      { "label": "远端内容冲突时由主控退回、复核新版并复测", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "conflictReview(scope:" },
       { "label": "工单回归先推送并核实远端提交，再通过和回写", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function pushReview(" },
       { "label": "共享验证入口、候选顺序与回执提示", "path": "studio/packages/host/src/features/orchestration/playmode.ts", "anchor": "export function assertPlayModeEntry(" },
       { "label": "Unity 人工最终验收前核对本版机器人报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "assertSharedUnityAcceptance(" },
       { "label": "总主控排队运行、读取实测并生成验收文档", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityByBot(" },
       { "label": "普通任务核对候选提交、复用验收树并读取本任务证据", "path": "studio/packages/host/src/features/unity/task-review.ts", "anchor": "async verifyUnityForTask(" },
+      { "label": "个人和团队批量 PlayMode 用例、同工作区共享证据条件", "path": "studio/packages/host/src/core/unity-test-plan.ts", "anchor": "export function parseUnityPlan(" },
+      { "label": "同一代码树实测证据的核对和隔离复用", "path": "studio/packages/host/src/features/unity/shared-reuse.ts", "anchor": "export class UnityReuseCache" },
+      { "label": "公共测试库版本与加载回执", "path": "studio/packages/host/src/features/unity/acceptance-kit.ts", "anchor": "export function prepareKit(" },
+      { "label": "个人与团队占树前预检冻结测试入口和程序集", "path": "studio/packages/host/src/features/unity/frozen-test.ts", "anchor": "export async function preflightFrozenTest(" },
+      { "label": "验收成片逐帧复核", "path": "studio/packages/host/src/features/unity/visual-review.ts", "anchor": "export async function inspectVideo(" },
       { "label": "PlayMode 候选自动排队", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async notifyUnityBot(" },
       { "label": "回查 Unity 断言、帧和耗时", "path": "studio/scripts/review-unity-evidence.mjs", "anchor": "async function main()" },
       { "label": "Unity 失败日志诊断与主控只读分页读取", "path": "studio/packages/host/src/features/unity/diagnostics.ts", "anchor": "export async function readUnityFailureDiagnostics(" },
@@ -81,6 +96,6 @@
       { "label": "Studio 团队任务入口", "path": "studio/packages/ui/src/modules/teamPlatform.tsx", "anchor": "export const teamBoardView" }
     ],
     "related": ["studio.tasks"],
-    "next": ["studio/plans/gorilla-chat-connector.md", "studio/plans/gorilla-board-team-tasks.md", "studio/plans/plane-original-project-review.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
+    "next": ["studio/plans/gorilla-chat-connector.md", "studio/plans/gorilla-board-team-tasks.md", "studio/plans/plane-original-project-review.md", "studio/docs/unity-acceptance.md", "studio/plans/unity-acceptance-roadmap.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
   }]
 }

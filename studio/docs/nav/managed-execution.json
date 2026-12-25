@@ -29,12 +29,15 @@
       { "label": "原单索引", "path": "studio/packages/host/src/features/teamtasks/dispatch-facts.ts", "anchor": "export function workerItemIndex" },
       { "label": "Host 注册独占资源", "path": "studio/packages/host/src/service.ts", "anchor": "registerResourceQueue(queue:" },
       { "label": "原项目资源申请资格", "path": "studio/packages/host/src/features/verification/resource-caller.ts", "anchor": "export function resourceCaller(" },
-      { "label": "排队、唤醒与交还", "path": "studio/packages/host/src/features/verification/resource-queue.ts", "anchor": "export abstract class ResourceQueue" },
+      { "label": "排队、等待原因分段、回合内提醒、唤醒与交还", "path": "studio/packages/host/src/features/verification/resource-queue.ts", "anchor": "export abstract class ResourceQueue" },
       { "label": "按工具隔离测试回执", "path": "studio/packages/host/src/features/verification/resource-receipts.ts", "anchor": "export class ResourceReceipts" },
       { "label": "按任务注册验证指引", "path": "studio/packages/host/src/core/verification-guides.ts", "anchor": "export function registerGuide(" },
       { "label": "本地编辑器工程定位", "path": "studio/packages/host/src/features/unityproject/unity-project.ts", "anchor": "export function unityRoots(" },
       { "label": "冻结交付的独立目录判定", "path": "studio/packages/host/src/features/unityproject/unity-layout.ts", "anchor": "export function independentChanges(" },
       { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/unity/editmode/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
+      { "label": "原工程播放避让及空闲探测", "path": "studio/packages/host/src/features/unity/editmode/editor-idle.ts", "anchor": "export async function probeEditor(" },
+      { "label": "个人与工单验收分流", "path": "studio/packages/host/src/features/verification/unity-input.ts", "anchor": "export function previewVerification(" },
+      { "label": "纯逻辑批量预检", "path": "studio/packages/host/src/features/verification/logic-preview.ts", "anchor": "export function logicCommands(" },
       { "label": "编辑器排队与跨工程资源冲突", "path": "studio/packages/host/src/features/unity/editmode/editor-resources.ts", "anchor": "export function editorConflicts" },
       { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/unity/editmode/unity-editmode.ts", "anchor": "export function editModeCommands" },
       { "label": "自动选择测试程序集", "path": "studio/packages/host/src/features/unity/editmode/discovery.ts", "anchor": "export function discoverTests(" },
@@ -53,6 +56,6 @@
       { "label": "只读耗时对照", "path": "studio/scripts/compare-managed-tasks.mjs", "anchor": "export function compare(" }
     ],
     "related": ["studio.managedWorkflow", "studio.sessions"],
-    "next": ["studio/plans/unity-editmode-automation.md", "studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
+    "next": ["studio/docs/unity-acceptance.md", "studio/plans/unity-acceptance-roadmap.md", "studio/plans/unity-editmode-automation.md", "studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
   }]
 }
