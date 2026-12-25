@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { PlatformHost } from "../../platform-host.js";
-import { HostError } from "../../core/shared.js";
+import { HostError, PENDING_DELIVERY_DECISION } from "../../core/shared.js";
+import { git } from "../repository/git.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
 import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, switchReview, integrationCommit, unchangedConflictPaths } from "./plane-original-review-git.js";
@@ -15,7 +16,7 @@ type Scope = { id: string; taskId: string; path: string; planHash: string; base:
 export type ReviewedFile = ReviewResolution & { reason?: string };
 type ConflictReview = {
   target: string; files: ReviewResolution[]; original: ReviewResolution[]; confirmedBy?: string; evidence?: ReviewedFile[];
-  rechecked?: string[]; sameRounds?: number;
+  rechecked?: string[]; sameRounds?: number; recoveredAfterDecision?: true;
 };
 type ConflictAction = { sessionId: string; check: () => void } & ({ target: string; files: ReviewedFile[] } | { refresh: true });
 type SavedReview = PlaneOriginalReview & { freezeMs?: number; scope: Scope; fixtures?: string[]; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean; localTip?: string; conflicts?: ConflictReview };
@@ -23,7 +24,7 @@ const branchRef = (name: string) => `refs/heads/${name}`;
 const candidateRef = (scope: Scope, resultId: string, target: string) =>
   `refs/amo/plane-review/${scope.id}/${createHash("sha256").update(JSON.stringify([resultId, target])).digest("hex")}`;
 const expectedLocal = (review: SavedReview) => review.localTip ?? review.target;
-const retryablePreparation = (message?: string) => message?.includes("执行任务仍在工作") ||
+const retryablePreparation = (message?: string) => message === PENDING_DELIVERY_DECISION || message?.includes("执行任务仍在工作") ||
   message?.startsWith("请先验收直属任务并处理下辖未就绪工作") || message?.includes("fatal: pathspec");
 const onBranch = (path: string, name?: string) => !!name && reviewBranch(path) === branchRef(name);
 function failure(error: unknown): string {
@@ -32,6 +33,16 @@ function failure(error: unknown): string {
   return `无法操作本地 Git 仓库。请检查工作树和磁盘后重试。${detail ? `\n${detail.slice(0, 600)}` : ""}`;
 }
 const changedPaths = (result: TaskResult) => [...new Set(result.worktrees?.flatMap((tree) => tree.changedPaths ?? []))];
+
+// A lead can answer a human review by clarifying scope without replacing any worker
+// delivery. Do not infer this from the review text or merely from a new lead result id.
+function sameWorkerSnapshot(previous: TaskResult, current: TaskResult) {
+  const ids = previous.planeWorkerResultIds, next = current.planeWorkerResultIds;
+  if (!ids?.length || next?.length !== ids.length || new Set(next).size !== ids.length || !next.every(id => ids.includes(id))) return false;
+  const before = previous.worktrees?.[0], after = current.worktrees?.[0];
+  return previous.worktrees?.length === 1 && current.worktrees?.length === 1 && !!before?.changeDigest &&
+    after?.changeDigest === before.changeDigest && before.baseCommit === after.baseCommit && before.cwd === after.cwd;
+}
 
 async function nextConflict(path: string, target: string, files: ReviewResolution[], resultId: string,
   prior: ConflictReview | undefined, priorId: string | undefined, checked: Set<string>): Promise<ConflictReview> {
@@ -43,7 +54,26 @@ async function nextConflict(path: string, target: string, files: ReviewResolutio
   const sameRounds = same ? (prior.sameRounds ?? 1) + Number(resultId !== priorId) : 1;
   const rechecked = files.filter(file => stable.has(file.path) && prior.files.some(old => old.path === file.path &&
     old.blob === file.blob && (checked.has(file.path) || (resultId === priorId && prior.rechecked?.includes(file.path)))));
-  return { target, files, original, sameRounds, rechecked: rechecked.map(file => file.path) };
+  return { target, files, original, sameRounds, rechecked: rechecked.map(file => file.path),
+    ...(resultId === priorId && prior.target === target && prior.recoveredAfterDecision && { recoveredAfterDecision: true }) };
+}
+
+// Older Hosts could overwrite the review record while waiting for an answer. Only a
+// private candidate pinned for this job and result can establish a prior comparison.
+// Never carry over approval, a run or a report. Require the lead to review every file.
+async function recoveredComparison(scope: Scope, resultId: string, target: string, files: ReviewResolution[]) {
+  const refs = await git(scope.path, ["for-each-ref", "--count=64", "--sort=-creatordate",
+    "--format=%(refname)%09%(objectname)%09%(parent)", "refs/amo/plane-review/" + scope.id + "/"]).catch(() => "");
+  for (const row of refs.split(/\r?\n/)) {
+    const [ref, commit, parent] = row.split("\t");
+    if (!parent || !commit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(parent) || ref !== candidateRef(scope, resultId, parent)) continue;
+    const stable = await unchangedConflictPaths(scope.path, parent, target, files);
+    if (!files.every(file => stable.has(file.path))) continue;
+    const entries = await git(scope.path, ["ls-tree", "--full-tree", "-z", commit, "--", ...files.map(file => file.path)]).catch(() => "");
+    const blobs = new Set(entries.split("\0"));
+    if (files.every(file => blobs.has("100644 blob " + file.blob + "\t" + file.path))) return files.map(file => file.path);
+  }
+  return [];
 }
 
 function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
@@ -101,7 +131,8 @@ export class PlaneOriginalReviews {
   private readonly preparing = new Map<string, { key?: string; operation: Promise<void> }>();
 
   constructor(private readonly host: PlatformHost<"orchestration">, private readonly changed: (id: string) => void, private readonly selfTests?: PlaneOriginalSelfTest,
-    private readonly unityProof?: (scope: Scope, resultId: string, commit: string) => PlaneReviewEvidence | undefined) {}
+    private readonly unityProof?: (scope: Scope, resultId: string, commit: string) => PlaneReviewEvidence | undefined,
+    private readonly reportedCandidate?: (scope: Scope, result: TaskResult, files: ReviewResolution[]) => string | undefined) {}
 
   private evidence(review: SavedReview) {
     return eligibleEvidence(review) ?? (review.commit ? this.unityProof?.(review.scope, review.resultId, review.commit) : undefined);
@@ -270,27 +301,79 @@ export class PlaneOriginalReviews {
 
   conflictReview(scope: Scope, resultId: string) {
     const row = this.read(scope.taskId);
-    if (!row?.conflicts || row.scope.planHash !== scope.planHash || row.scope.id !== scope.id || row.resultId !== resultId ||
+    if (!row?.conflicts || row.scope.taskId !== scope.taskId || row.scope.planHash !== scope.planHash || row.scope.id !== scope.id || row.resultId !== resultId ||
         row.scope.base !== scope.base || row.scope.path !== scope.path || row.integration || row.state !== "blocked" || row.target !== row.conflicts.target) return;
-    const { files, target, original } = row.conflicts;
+    const { files, target, original, recoveredAfterDecision } = row.conflicts;
     const unchanged = files.filter(file => !original.some(prev => prev.path === file.path && prev.blob !== file.blob)).map(file => file.path);
     const revised = !unchanged.length;
     const sameRounds = row.conflicts.sameRounds ?? 1;
-    // Older Hosts discarded the lead's resolution on the next test-only repair. A prior
-    // run for the identical source permits a fresh explicit review, never auto-approval.
+    // Never skip a human return to pick an older failed run. If origin moved while a
+    // reported submission was awaiting final review, its own run takes precedence.
     if (!revised && files.length) {
-      const previous = this.host.orchestration.results(scope.taskId).findLast(r => r.id !== resultId && r.planePlanHash === scope.planHash &&
-        r.state === "returned" && r.planeBotVerification?.documentId && !r.reviewedBy && !r.userReview);
-      if (previous && files.every(f => previous.worktrees?.some(t => t.baseCommit === scope.base && t.changedPaths?.includes(f.path)))) {
-        const frozen = reviewRef(scope.path, candidateRef(scope, previous.id, target));
-        if (frozen && reviewRef(scope.path, frozen + "^") === target) {
-          const entries = reviewGit(reviewRoot(scope.path), ["--literal-pathspecs", "ls-tree", "-z", frozen, "--", ...files.map(f => f.path)]).split("\0");
-          if (files.every(f => entries.includes("100644 blob " + f.blob + "\t" + f.path))) return { files, target, revised, priorCandidate: frozen, sameRounds, canResolve: true, needsReason: [] };
+      const results = this.host.orchestration.results(scope.taskId);
+      const latest = results.at(-1);
+      if (latest?.id !== resultId || latest.state !== "submitted" || latest.planePlanHash !== scope.planHash) return;
+      const source = latest.planeBotVerification?.documentId ? latest : results.at(-2);
+      if (source?.planeBotVerification?.documentId && source.planePlanHash === scope.planHash && !source.withdrawn && !source.reopened &&
+          (source === latest || source.state === "returned") &&
+          files.every(f => source.worktrees?.some(t => t.baseCommit === scope.base && t.changedPaths?.includes(f.path)))) {
+        const automaticReturn = source !== latest && !source.reviewedBy && !source.userReview;
+        if (automaticReturn) {
+          // Legacy test-only repairs on the exact same target predate stored run receipts.
+          const frozen = reviewRef(scope.path, candidateRef(scope, source.id, target));
+          if (frozen && this.cachedParent(scope.path, frozen) === target) {
+            const entries = this.cachedLsTree(reviewRoot(scope.path), frozen, files.map(f => f.path));
+            if (files.every(f => entries.includes("100644 blob " + f.blob + "\t" + f.path))) return { files, target, revised, recoveredAfterDecision, priorCandidate: frozen, sameRounds, canResolve: true, needsReason: [] };
+          }
         }
+        const comparable = source === latest || automaticReturn || sameWorkerSnapshot(source, latest);
+        const tested = comparable && this.reportedCandidate?.(scope, source, files);
+        if (tested && this.matchesReportedCandidate(scope, source.id, tested, target, files))
+          return { files, target, revised, recoveredAfterDecision, priorCandidate: tested, sameRounds, canResolve: true,
+            needsReason: files.map(file => file.path) };
       }
     }
     const canResolve = unchanged.every(path => row.conflicts!.rechecked?.includes(path));
-    return { files, target, revised, sameRounds, canResolve, needsReason: canResolve ? unchanged : [] };
+    return { files, target, revised, recoveredAfterDecision, sameRounds, canResolve, needsReason: canResolve ? unchanged : [] };
+  }
+
+  private readonly parentCache = new Map<string, string>();
+  private readonly lsTreeCache = new Map<string, readonly string[]>();
+
+  private cachedParent(cwd: string, sha: string): string | null {
+    const key = `${cwd}\0${sha}`;
+    const hit = this.parentCache.get(key);
+    if (hit) return hit;
+    const parent = reviewRef(cwd, sha + "^");
+    if (parent) {
+      if (this.parentCache.size >= 256) this.parentCache.delete(this.parentCache.keys().next().value!);
+      this.parentCache.set(key, parent);
+    }
+    return parent;
+  }
+
+  private cachedLsTree(root: string, sha: string, paths: readonly string[]): readonly string[] {
+    if (!paths.length) return [];
+    const key = `${root}\0${sha}\0${paths.join("\0")}`;
+    const hit = this.lsTreeCache.get(key);
+    if (hit) return hit;
+    const entries = reviewGit(root, ["--literal-pathspecs", "ls-tree", "-z", sha, "--", ...paths]).split("\0");
+    if (this.lsTreeCache.size >= 256) this.lsTreeCache.delete(this.lsTreeCache.keys().next().value!);
+    this.lsTreeCache.set(key, entries);
+    return entries;
+  }
+
+  private matchesReportedCandidate(scope: Scope, resultId: string, tested: string, target: string, files: ReviewResolution[]) {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tested)) return false;
+    const parent = this.cachedParent(scope.path, tested);
+    if (!parent || reviewRef(scope.path, candidateRef(scope, resultId, parent)) !== tested) return false;
+    try {
+      const root = reviewRoot(scope.path), paths = files.map(file => file.path);
+      const entries = (ref: string) => new Set(this.cachedLsTree(root, ref, paths));
+      const frozen = entries(tested), before = entries(parent), now = parent === target ? before : entries(target);
+      const identical = new Set([...before].filter(row => row.startsWith("100644 blob ") && now.has(row)).map(row => row.slice(row.indexOf("\t") + 1)));
+      return files.every(file => identical.has(file.path) && frozen.has("100644 blob " + file.blob + "\t" + file.path));
+    } catch { return false; }
   }
 
   prepare(scope: Scope, resultId: string, branch?: string, automatic = false, action?: ConflictAction): Promise<void> {
@@ -338,6 +421,11 @@ export class PlaneOriginalReviews {
       action?.check();
       this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
     };
+    const assertEvidenceAsync = async () => {
+      action?.check();
+      if (this.host.orchestration.assertUserAcceptanceAsync) await this.host.orchestration.assertUserAcceptanceAsync(scope.taskId, resultId, action?.sessionId);
+      else this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
+    };
     const selected = branch || saved?.branch || "";
     if (automatic && !selected) return;
     if (selected.startsWith("-") || selected.startsWith("amo/review/") || selected.length > 255 || /[\x00-\x20~^:?*\[\\]/.test(selected)) {
@@ -368,7 +456,7 @@ export class PlaneOriginalReviews {
         next.localTip = local;
         next.preserveLocal = true;
       }
-      assertEvidence();
+      await assertEvidenceAsync();
       const changed = result.worktrees?.filter((tree) => tree.changedPaths?.length) ?? [];
       const trees = changed.length ? changed : result.worktrees ?? [];
       const primary = trees.length === 1 ? trees[0] : trees.find((tree) => trees.every((other) => tree === other ||
@@ -383,12 +471,13 @@ export class PlaneOriginalReviews {
       // Retrying a failed PlayMode fixture often leaves the reviewed production fix untouched.
       // The merger checks the complete conflict set, regular file modes and exact blob ids again.
       // A prior resolution can never stand in for fresh runtime evidence on the new candidate.
-      const prior = remote && result.planeBotVerification && inputs.length === 1 && saved?.conflicts &&
-        saved.scope.id === scope.id && saved.scope.taskId === scope.taskId && saved.scope.path === scope.path && saved.scope.base === scope.base && saved.branch === selected
-        ? saved.conflicts : undefined;
+      const sameScope = saved && saved.scope.id === scope.id && saved.scope.taskId === scope.taskId &&
+        saved.scope.path === scope.path && saved.scope.base === scope.base && saved.branch === selected;
+      const prior = remote && result.planeBotVerification && inputs.length === 1 && sameScope ? saved?.conflicts : undefined;
       // Preserve comparisons across unrelated origin commits, never a decision or a test receipt.
       const exact = prior?.target === target ? prior : undefined;
-      const confirmed = confirmation && exact ? { ...exact, confirmedBy: confirmation.sessionId, evidence: confirmation.files } : exact?.confirmedBy ? exact : undefined;
+      const returnedByUser = exact?.confirmedBy && saved?.resultId !== resultId && this.host.orchestration.results(scope.taskId).at(-2)?.userReview;
+      const confirmed = confirmation && exact ? { ...exact, confirmedBy: confirmation.sessionId, evidence: confirmation.files } : exact?.confirmedBy && !returnedByUser ? exact : undefined;
       try {
         next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, assertEvidence, next.fixtures, !!remote, confirmed?.files);
       } catch (error) {
@@ -396,11 +485,15 @@ export class PlaneOriginalReviews {
             error.files.length && error.files.every(file => inputs[0]!.changedPaths?.includes(file.path))) {
           next.conflicts = await nextConflict(scope.path, target, error.files, result.id, prior, saved?.resultId,
             this.recheckedPaths(result, prior && saved?.resultId));
+          if (sameScope && !prior && saved?.resultId === result.id && saved.state === "blocked" && saved.message === PENDING_DELIVERY_DECISION) {
+            next.conflicts.rechecked = await recoveredComparison(scope, result.id, target, error.files);
+            next.conflicts.recoveredAfterDecision = true;
+          }
         }
         throw error;
       }
       if (result.independentVerification) needsCandidate(scope, result, next.commit);
-      assertEvidence();
+      await assertEvidenceAsync();
       if (confirmed) next.conflicts = confirmed;
       next.deliveryPaths = changedPaths(result);
       next.freezeMs = Math.round(performance.now() - start);
@@ -420,9 +513,12 @@ export class PlaneOriginalReviews {
       if (next.conflicts && rounds > 1) {
         next.message = `连续 ${rounds} 轮冲突文件的远端内容和交付内容均未变化，已暂停重复返工。尚未生成验收候选，等待主控逐项复核。涉及文件 ${next.conflicts.files.map(file => file.path).join("、")}`;
       }
-      // A submission can arrive while the lead is still closing its turn. Keep the
-      // prior comparison until settlement retries the pending result.
-      if (automatic && saved?.conflicts && saved.resultId !== resultId && retryablePreparation(next.message)) return;
+      // A decision can arrive after the initial check. Keep the previous candidate
+      // and its file comparisons intact until the entire management tree settles.
+      if (saved && (saved.commit || saved.conflicts || saved.message === PENDING_DELIVERY_DECISION) && retryablePreparation(next.message)) {
+        if (automatic) return;
+        throw error;
+      }
     }
     if (!this.host.store.db.isOpen) return;
     const current = this.read(scope.taskId);

@@ -1,4 +1,3 @@
-import { assignmentOf } from "../../store/task-dispatch-route.js";
 import type { HostService } from "../../service.js";
 import type { SubmissionInput } from "./service.js";
 import { HostError } from "../../core/shared.js";
@@ -20,7 +19,7 @@ export function orchestrationRoutes(service: HostService): Route[] {
       return service.orchestration.setCommissionedReview(params.id!, input.enabled, input.pendingResultId);
     }),
     route("GET /api/tasks/:id/workflow", async ({ params }) => {
-      const workflow = service.orchestration.workflow(params.id!);
+      const workflow = service.orchestration.workflow(params.id!, "local");
       const staleResultIds = service.sharedContext.staleDeliveries(workflow.results);
       const results = await Promise.all(workflow.results.map(async (result) => {
         const report = result.planeBotVerification;
@@ -28,12 +27,7 @@ export function orchestrationRoutes(service: HostService): Route[] {
         const checks = await service.orchestration.verifiedChecks?.(result.taskId, result.id, report.documentId);
         return checks ? { ...result, planeBotVerification: { ...report, acceptanceChecks: checks } } : result;
       }));
-      const assignments: Record<string, string> = {};
-      for (const id of new Set(results.map(result => result.taskId))) {
-        const original = assignmentOf(service.store, id);
-        if (original) assignments[id] = original;
-      }
-      return { ...workflow, assignments, results, staleResultIds, rootReviewGate: service.orchestration.rootReviewGate(params.id!) };
+      return { ...workflow, results, staleResultIds, rootReviewGate: service.orchestration.rootReviewGate(params.id!) };
     }),
     route("GET /api/tasks/:id/workflow/summary", ({ params, query }) => service.orchestration.workflowSummaryPage(params.id!, { parentTaskId: query.get("parentTaskId") ?? undefined, cursor: query.get("cursor") ?? undefined, limit: optionalInteger(query, "limit") }, {
       waitingFor: (id) => service.taskPlans.waitingFor(id).map((task) => task.id),
@@ -51,11 +45,11 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const input = obj(body);
       if (typeof input.accept !== "boolean") throw new HostError("bad_request", "accept 必须是布尔值。");
       if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。");
-      return service.orchestration.reviewByUser(params.id!, String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined, undefined, input.continuationIds);
+      return service.orchestration.reviewByUserAsync(params.id!, String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined, undefined, input.continuationIds);
     }),
     route("POST /api/tasks/:id/workflow/retry-notice", async ({ params, body }) => { await service.orchestration.retry(params.id!, String(obj(body).noticeId ?? "")); return { ok: true }; }),
     route("POST /api/tasks/:id/workflow/submit", ({ params, body }) => { const input = obj(body); return service.orchestration.submit(own(params.id!, input), input.summary, input.verification, input as SubmissionInput); }),
-    route("POST /api/tasks/:id/workflow/review", ({ params, body }) => { const input = obj(body); if (typeof input.accept !== "boolean") throw new HostError("bad_request", "accept 必须是布尔值。"); if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。"); return service.orchestration.review(own(params.id!, input), String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined); }),
+    route("POST /api/tasks/:id/workflow/review", ({ params, body }) => { const input = obj(body); if (typeof input.accept !== "boolean") throw new HostError("bad_request", "accept 必须是布尔值。"); if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。"); return service.orchestration.reviewAsync(own(params.id!, input), String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined); }),
   ];
 }
 

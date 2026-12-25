@@ -1,3 +1,4 @@
+import { assignmentOf, recordDispatch } from "../../store/task-dispatch-route.js";
 import { PendingWork } from "../../core/lifecycle.js";
 import type { Id, RecoveryIssue, RecoveryRecord, RecoverySnapshot, Session, SessionItem, Task, TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
@@ -248,6 +249,8 @@ export class TaskRecoveryCenter {
     this.host.transaction(() => {
       if (kind === "command") this.source.cancel(row.id);
       this.record(record, row.attempts + 1);
+      if (row.purpose === "work" && assignmentOf(this.store, taskId))
+        recordDispatch(this.store, taskId, { id: record.id, kind: "retry", sessionId, at: record.at, attempt: row.attempts + 1 });
     });
     const text = kind === "review" || kind === "command"
       ? "【任务恢复中心】请用 task_workflow 核对直属卡、用户最新指示和当前工作树。检查阻塞和待验收项，按原授权继续处理。未确认环境恢复，不得自动通过验收或重复派工。"

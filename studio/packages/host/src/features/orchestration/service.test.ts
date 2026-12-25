@@ -14,6 +14,7 @@ import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { roleCard } from "../guide/role.js";
 import { guideText, WORKFLOW_READING_GUIDE } from "../guide/guide.js";
 import { queueMessagePurpose } from "../../runtime/message-purpose.js";
+import { saveAssignment } from "../../store/task-dispatch-route.js";
 import { saveTaskExecutor } from "../botdata/data.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership } from "../../store/task-ownership.js";
@@ -212,6 +213,40 @@ describe("managed execution with read-only assistants", () => {
     service.orchestration.review(manager.id, result.id, false, "重新核对");
     expect(submit().id).not.toBe(result.id);
   });
+});
+
+it("ties each local dispatch to its delivery and submitting turn without exposing the prompt through agent views", () => {
+  delivery();
+  const api = service.orchestration, lead = task("主控", true), manager = session(lead);
+  const child = task("执行", false, lead.id), worker = session(child);
+  const submit = (summary: string) => api.submit(worker.id, summary, "证据", { acceptanceChecks: [{ criterion: "检查", status: "verified", detail: "通过" }] });
+  const holder = (name: string) => {
+    const bot = service.bots.save({ name, purpose: name, profileId: "test", enabled: true, workspaceId, memory: "" });
+    saveTaskExecutor(store, child.id, service.tasks.botExecutor(bot.id, "lead"));
+  };
+  saveAssignment(store, child.id, "派工原文");
+  holder("首轮");
+  const first = submit("初稿");
+  expect(submit("初稿").id).toBe(first.id);
+  api.review(manager.id, first.id, false, "补充验证");
+  holder("复查");
+  const at = new Date().toISOString();
+  store.putRelay({ id: "additional", fromSessionId: manager.id, fromTaskId: lead.id, toTaskId: child.id, text: "仅检查布局", purpose: "work", state: "delivered", createdAt: at, decidedAt: at });
+  const item = store.appendItem({ type: "user", sessionId: worker.id, id: "i-relay-additional", text: "注入上下文", relayFromSessionId: manager.id, messagePurpose: "work", createdAt: at });
+  service.publish({ type: "item.updated", item });
+  const turn = store.appendItem({ type: "turn", id: "turn-2", sessionId: worker.id, turnId: "second", state: "running", createdAt: at, startedAt: at, retry: { attempt: 2, reason: "临时失败" }, request: { channel: "测试", profileId: "test", model: "actual", effort: "high" } });
+  service.publish({ type: "item.updated", item: turn });
+  expect(api.workflow(lead.id, "local").dispatchHistory?.[child.id]?.pending).toHaveLength(2);
+  const second = submit("复核");
+  expect(api.workflow(lead.id)).not.toHaveProperty("dispatchHistory");
+  const local = api.workflow(lead.id, "local");
+  expect(local.assignments?.[child.id]).toBe("派工原文");
+  expect(local.results).toMatchObject([{ id: first.id, review: "补充验证", model: "test-model", effort: null }, { id: second.id, model: "actual", effort: "high" }]);
+  expect(local.dispatchHistory?.[child.id]).toMatchObject({ pending: [], rounds: {
+    [first.id]: { bot: { name: "首轮" }, events: [] },
+    [second.id]: { bot: { name: "复查" }, events: [{ kind: "work", text: "仅检查布局" }, { kind: "retry", attempt: 2 }] },
+  } });
+  expect(JSON.stringify(local)).not.toContain("注入上下文");
 });
 
 function recheckFixture() {

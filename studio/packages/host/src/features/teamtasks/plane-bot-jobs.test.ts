@@ -3799,7 +3799,43 @@ it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy m
     expect(row).toMatchObject({ canReworkEntry: true, resultId: old.id, fixtures: { fixturePaths: [dir] } });
     return row;
   }, waitOptions);
-  const retry = await verification.run({ action: "rework-entry", resultId: old.id, commit: status.commit });
+  // Legacy Hosts persisted a blocked review over a valid candidate when a question
+  // was still open on restart. Answering it must trigger preparation without another submit.
+  const key = "plane-bot.original-review:" + root;
+  const { scope, branch, target } = JSON.parse(store.getKv(key)!.value);
+  const decision = host.collab.requestDecisionFromSession(lead.id, "验收范围待确认", ["按原计划"]);
+  store.setKv(key, JSON.stringify({ scope, resultId: old.id, branch, target, state: "blocked",
+    message: "本任务或下辖还有未处理的业务问题，请先解决再交付。" }));
+  const held = JSON.parse((await verification.run({ action: "status" })).content[0]!.text);
+  expect(held).toMatchObject({ state: "blocked", canReworkEntry: false, pendingDecisions: [{ id: decision.id, taskId: root }] });
+  expect((await verification.run({ action: "rework-entry", resultId: old.id, commit: status.commit })).isError).toBe(true);
+  expect(host.orchestration.results(root).at(-1)?.state).toBe("submitted");
+  const childQuestion = { ...decision, id: "dec-worker-open", sessionId: worker.id, taskId: id, routedToTaskId: root };
+  store.putDecision(childQuestion);
+  host.collab.answerDecision(decision.id, "按原计划");
+  const childHeld = JSON.parse((await verification.run({ action: "status" })).content[0]!.text);
+  expect(childHeld).toMatchObject({ state: "blocked", pendingDecisions: [{ id: childQuestion.id, taskId: id }] });
+  const withdrawn = { ...childQuestion, state: "withdrawn" as const };
+  store.putDecision(withdrawn);
+  host.publish({ type: "decision.upserted", decision: withdrawn });
+  const restored = await vi.waitFor(() => {
+    const row = JSON.parse(store.getKv(key)!.value);
+    expect(row).toMatchObject({ resultId: old.id, state: "ready", commit: expect.any(String) });
+    expect(store.getSession(lead.id)?.status).toBe("idle");
+    return row;
+  }, waitOptions);
+  expect(JSON.parse((await verification.run({ action: "status" })).content[0]!.text)).toMatchObject({ canReworkEntry: true, commit: restored.commit });
+  // A later Host can start with only the stale review row and no live decision event.
+  store.setKv(key, JSON.stringify({ scope, resultId: old.id, branch, target, state: "blocked",
+    message: "本任务或下辖还有未处理的业务问题，请先解决再交付。" }));
+  jobs["resumeJobs"](true);
+  const recovered = await vi.waitFor(() => {
+    const row = JSON.parse(store.getKv(key)!.value);
+    expect(row).toMatchObject({ state: "ready", resultId: old.id, commit: expect.any(String) });
+    expect(store.getSession(lead.id)?.status).toBe("idle");
+    return row;
+  }, waitOptions);
+  const retry = await verification.run({ action: "rework-entry", resultId: old.id, commit: recovered.commit });
   expect(retry.isError, retry.content[0]?.text).not.toBe(true);
   expect(host.orchestration.results(root).at(-1)).toMatchObject({ id: old.id, state: "returned" });
   expect(host.orchestration.results(root).at(-1)?.reviewedBy).toBeUndefined();

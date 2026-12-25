@@ -66,6 +66,9 @@ export function sessionOptions(v: unknown): SessionOptions {
 
 // Application layer behind the Host API. HTTP handlers stay thin and call into this.
 
+// Also persisted by older Hosts in blocked candidate records.
+export const PENDING_DELIVERY_DECISION = "本任务或下辖还有未处理的业务问题，请先解决再交付。";
+
 export class HostError extends Error {
   constructor(readonly code: HostErrorCode, message: string, readonly details?: HostErrorDetails) {
     super(message);
@@ -95,9 +98,10 @@ export function textPreview(text: string, limit = 180): string {
   return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "").trimEnd() + "…";
 }
 
-export function textPage(text: string, offset = 0) {
+export function textPage(text: string, offset = 0, limit = 6000) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) throw new HostError("bad_request", "读取位置无效。");
-  const end = Math.min(offset + 6000, text.length);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 30_000) throw new HostError("bad_request", "每页长度须在 1 到 30000 字符之间。");
+  const end = Math.min(offset + limit, text.length);
   return { text: text.slice(offset, end), length: text.length, nextOffset: end < text.length ? end : null };
 }
 

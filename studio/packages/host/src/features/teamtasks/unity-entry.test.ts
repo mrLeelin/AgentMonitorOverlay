@@ -16,7 +16,7 @@ function fixture() {
   const store = { getTask: () => ({}), getSession: () => ({ taskId: "root" }) };
   const host = { store, requireTeamTasks() {}, teamTasksEnabled: () => true,
     botLeads: { assertManagementSession: () => term },
-    orchestration: { results: () => [result], recordPlaneBotVerification: record } };
+    orchestration: { deliveryDecisions: () => [], results: () => [result], recordPlaneBotVerification: record } };
   const fixtures = { target, fixturePaths: ["Client/Assets/Spec/Tests"], assemblies: [], source: "gitignore" };
   const jobs = Object.assign(Object.create(PlaneBotJobs.prototype), {
     host, originalScope: () => scope, taskJob: () => ({ id: "job", item_data: "{}" }), canVerifyUnity: () => true,
@@ -54,6 +54,18 @@ it("cannot return a candidate when the directory is unknown or a run starts duri
     return f.fixtures;
   };
   expect((await f.send()).isError).toBe(true);
+  expect(f.record).not.toHaveBeenCalled();
+});
+
+it("reports a stale decision block as pending recovery and refuses to use the superseded commit", async () => {
+  const f = fixture();
+  Object.assign(f.review, { state: "blocked", commit: undefined, message: "本任务或下辖还有未处理的业务问题，请先解决再交付。" });
+  const schedule = f.jobs.scheduleOriginalReview = vi.fn();
+  const status = JSON.parse((await f.tool.run({ action: "status" })).content[0]!.text);
+  expect(status).toMatchObject({ state: "pending", resultId: "current", canReworkEntry: false });
+  expect(status.message).toContain("待决已清空");
+  expect(schedule).toHaveBeenCalledTimes(1);
+  expect((await f.send()).content[0]!.text).toContain("最新候选");
   expect(f.record).not.toHaveBeenCalled();
 });
 
@@ -98,4 +110,61 @@ it("only offers the reported integrated version of the same project and branch a
     expect(references()).toEqual([]);
     Object.assign(review, original);
   }
+});
+
+it("binds an upstream conflict comparison to the previous run, its failure report and repair scope", () => {
+  const f = fixture();
+  f.result.state = "returned";
+  const run = { id: "run", resultId: f.result.id, state: "failed", commit: f.commit };
+  const report = { runId: run.id, docId: "failed", passed: false, planHash: "plan", repairPaths: ["Tests/Probe.cs"] };
+  Object.defineProperty(f.jobs, "verification", { value: { reviews: { latestRun: f.latestRun } } });
+  f.latestRun.mockReturnValue(run);
+  f.result.planeBotVerification.documentId = report.docId;
+  f.jobs.botUnityReport = vi.fn(() => report);
+  const compare = () => f.jobs.reportedCandidate("job", "root", f.result, [{ path: "A.cs" }]);
+  expect(compare()).toBe(f.commit);
+  expect(f.latestRun).toHaveBeenCalledWith("job", "root", f.result.id);
+  expect(f.jobs.botUnityReport).toHaveBeenCalledWith("job", f.result.id, run.commit);
+  for (const override of [{ runId: "old" }, { docId: "other" }, { planHash: "old" }, { passed: true },
+    { repairPaths: [] }, { repairPaths: ["A.cs"] }, { repairPathCorrections: [{ repairPaths: ["A.cs"] }] }]) {
+    f.jobs.botUnityReport.mockReturnValueOnce({ ...report, ...override });
+    expect(compare()).toBeUndefined();
+  }
+  f.jobs.botUnityReport.mockReturnValueOnce(undefined);
+  expect(compare()).toBeUndefined();
+  for (const override of [{ failureStage: "environment" }, { state: "queued" }, { state: "playing" }]) {
+    f.latestRun.mockReturnValueOnce({ ...run, ...override });
+    expect(compare()).toBeUndefined();
+  }
+});
+
+it("only offers an intact passing run for a human return or a rebase of its own submission", () => {
+  const f = fixture();
+  const run = { id: "run", resultId: f.result.id, state: "ready", commit: f.commit, video: true };
+  const report = { runId: run.id, docId: "verified", passed: true, planHash: "plan" };
+  const proof = vi.fn<() => unknown>(() => ({ tested: "recorded" }));
+  Object.defineProperty(f.jobs, "verification", { value: { reviews: { latestRun: f.latestRun, proof } } });
+  f.latestRun.mockReturnValue(run);
+  f.jobs.botUnityReport = vi.fn(() => report);
+  const returned = { ...f.result, planeBotVerification: { documentId: report.docId }, state: "returned",
+    reviewedBy: "user", userReview: { state: "returned", review: "复查交付范围" } };
+  const compare = (changes = {}) => f.jobs.reportedCandidate("job", "root", { ...returned, ...changes }, [{ path: "A.cs" }]);
+  expect(compare()).toBe(f.commit);
+  expect(proof).toHaveBeenCalledWith({ jobId: "job", taskId: "root", resultId: f.result.id, commit: f.commit });
+  expect(compare({ state: "submitted", reviewedBy: undefined, userReview: undefined })).toBe(f.commit);
+  for (const change of [{ state: "accepted" }, { userReview: undefined }, { reviewedBy: "manager" }, { reviewedBy: undefined },
+    { userReview: { state: "accepted" } }, { withdrawn: true }, { reopened: true }, { managerTaskId: "other" }, { taskId: "other" }])
+    expect(compare(change)).toBeUndefined();
+  for (const change of [{ state: "failed" }, { state: "opening" }, { resultId: "other" }, { failureStage: "environment" }]) {
+    f.latestRun.mockReturnValueOnce({ ...run, ...change });
+    expect(compare()).toBeUndefined();
+  }
+  for (const change of [{ runId: "old" }, { docId: "other" }, { planHash: "old" }, { passed: false, repairPaths: ["Tests/Probe.cs"] }]) {
+    f.jobs.botUnityReport.mockReturnValueOnce({ ...report, ...change });
+    expect(compare()).toBeUndefined();
+  }
+  proof.mockReturnValueOnce(undefined);
+  expect(compare()).toBeUndefined();
+  f.jobs.botUnityReport.mockReturnValueOnce(undefined);
+  expect(compare()).toBeUndefined();
 });

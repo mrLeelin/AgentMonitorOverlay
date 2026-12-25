@@ -1,3 +1,4 @@
+import { assignmentOf, recordDispatch } from "../../store/task-dispatch-route.js";
 import { PendingWork } from "../../core/lifecycle.js";
 import { inTurn, managementRoot, splitAnnotationRefs, splitFileRefItems, splitRoleUpdate, type DecisionRequest, type DelegationReport, type Id, type MessageImage, type MessagePurpose, type Session, type SessionItem } from "@amo-studio/protocol";
 import { newId, type SessionItemInput } from "../../store/store.js";
@@ -219,7 +220,12 @@ export class SessionInbox extends Feature<"sharedContext"> {
     this.checkSource(item);
     if (this.dispatchingItems.has(itemId)) throw new HostError("conflict", "这条消息正在发送，请稍后再试。");
     this.dispatchingItems.add(itemId);
-    try { return await this.dispatch(sessionId, item); }
+    try {
+      const taskId = this.store.getSession(sessionId)?.taskId;
+      if (item.delivery === "unsent" && taskId && (item.messagePurpose === "work" || item.messagePurpose === "reopen") && assignmentOf(this.store, taskId))
+        recordDispatch(this.store, taskId, { id: newId("resend"), sessionId, kind: "resend", at: new Date().toISOString() });
+      return await this.dispatch(sessionId, item);
+    }
     finally { this.dispatchingItems.delete(itemId); }
   }
 

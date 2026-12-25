@@ -270,7 +270,148 @@ it("re-freezes an already adapted worker file after an unrelated origin advance 
   expect(git("show", ready.commit + ":release.md")).toBe("Remote change and worker change");
   expect(git("show", ready.commit + ":unrelated.md")).toBe("keep upstream");
   expect(reviewRef(origin, "refs/heads/dev")).toBe(target);
-}, 45_000);
+  // Reproduce an older Host losing the saved conflict row before a decision was answered.
+  const recover = async (tip: string) => {
+    saved = JSON.stringify({ scope, resultId: second.id, branch: "dev", target: tip, state: "blocked",
+      message: "本任务或下辖还有未处理的业务问题，请先解决再交付。" });
+    await reviews.prepare(scope, second.id, undefined, true);
+    return reviews.conflictReview(scope, second.id);
+  };
+  const newer = record("unrelated.md", "later upstream\n");
+  git("push", "-q", "origin", "dev");
+  // The previous version actually ran. A fixture-only repair plus unrelated
+  // upstream progress must still allow an explicit review after a Host restart.
+  const beforeRetry = saved;
+  const retry = { ...second, id: "fixture-retry", planeWorkerResultIds: ["fixed-fixture"] };
+  Object.assign(second, { state: "returned", planeBotVerification: { documentId: "failed-test" } });
+  results.push(retry);
+  writeFileSync(join(worker, "asset.bin"), "fixture repair");
+  const tested = vi.fn(() => ready.commit);
+  const resumed = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {}, undefined, undefined, tested);
+  await resumed.prepare(scope, retry.id, undefined, true);
+  const blocked = saved;
+  const pending = resumed.conflictReview(scope, retry.id);
+  expect(pending).toMatchObject({ sameRounds: 3, target: newer, priorCandidate: ready.commit, canResolve: true, needsReason: ["release.md"] });
+  expect(resumed.view(scope, retry.id)?.commit).toBeUndefined();
+  tested.mockReturnValueOnce(undefined);
+  expect(resumed.conflictReview(scope, retry.id)?.canResolve).toBe(false);
+  tested.mockReturnValueOnce(target);
+  expect(resumed.conflictReview(scope, retry.id)?.canResolve).toBe(false);
+  await expect(resumed.prepare(scope, retry.id, undefined, false, { ...confirmation, target: newer })).rejects.toThrow("reason");
+  await resumed.prepare(scope, retry.id, undefined, false, { ...confirmation, target: newer,
+    files: [{ path: "release.md", blob, reason: "保留原逻辑和已确认改动，本轮只修验收用例" }] });
+  const refreshed = resumed.view(scope, retry.id)!;
+  expect(refreshed.state).toBe("ready");
+  expect(refreshed.evidence).toBeUndefined();
+  expect(git("rev-parse", refreshed.commit + "^")).toBe(newer);
+  expect(git("show", refreshed.commit + ":asset.bin")).toBe("fixture repair");
+  expect(git("show", refreshed.commit + ":unrelated.md")).toBe("later upstream");
+  const against = (tip: string, testedBlob: string) => {
+    const row = JSON.parse(blocked);
+    row.conflicts.files[0].blob = row.conflicts.original[0].blob = testedBlob;
+    row.target = row.conflicts.target = tip;
+    saved = JSON.stringify(row);
+    return resumed.conflictReview(scope, retry.id);
+  };
+  expect(against(newer, git("rev-parse", newer + ":release.md"))?.canResolve).toBe(false);
+  results.pop();
+  Object.assign(second, { state: "submitted", planeBotVerification: {} });
+  saved = beforeRetry;
+  expect(await recover(newer)).toMatchObject({ target: newer, canResolve: true, needsReason: ["release.md"] });
+  expect(reviews.view(scope, second.id)?.commit).toBeUndefined();
+  await expect(reviews.prepare(scope, second.id, undefined, false, { ...confirmation, target: newer })).rejects.toThrow("reason");
+  writeFileSync(join(worker, "release.md"), "Unreviewed replacement\n");
+  expect(await recover(newer)).toMatchObject({ canResolve: false });
+  writeFileSync(join(worker, "release.md"), "Remote change and worker change\n");
+  const changed = record("release.md", "new remote logic\n");
+  git("push", "-q", "origin", "dev");
+  expect(await recover(changed)).toMatchObject({ target: changed, canResolve: false });
+  Object.assign(second, { state: "returned", planeBotVerification: { documentId: "failed-test" } });
+  results.push(retry);
+  expect(against(changed, blob)?.canResolve).toBe(false);
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(changed);
+}, 60_000);
+
+it("uses the returned passing candidate as a comparison, never as approval, even if origin moves again", async () => {
+  const { repo, worker, git, baseCommit, record } = fixture();
+  const scope = { id: "ticket", taskId: "root", planHash: "plan", path: repo, base: baseCommit };
+  const origin = join(repo, ".git", "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
+  const target = record("release.md", "upstream\n");
+  git("push", "-q", "origin", "dev");
+  writeFileSync(join(worker, "release.md"), "upstream with worker result\n");
+  const tree = { taskId: "writer", sessionId: "session", cwd: worker, baseCommit, changeDigest: "digest", changedPaths: ["release.md", "asset.bin"] };
+  const first = { id: "first", taskId: "root", state: "submitted", planePlanHash: scope.planHash, planeBotVerification: {},
+    worktrees: [tree], planeWorkerResultIds: ["writer", "reader"] };
+  const results = [first];
+  let saved = "";
+  const host = { stopping: true, store: { db: { isOpen: true }, getKv: () => saved ? { value: saved } : undefined,
+    setKv: (_: string, value: string) => { saved = value; } },
+    orchestration: { results: () => results, assertUserAcceptance() {} } };
+  const compared = vi.fn<(_scope: unknown, result: { id: string }) => string | undefined>();
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {}, undefined, undefined, compared);
+  await reviews.prepare(scope, first.id, "dev");
+  const initial = JSON.parse(saved);
+  // Start from an earlier lead-confirmed conflict, as persisted by the previous Host.
+  initial.conflicts.rechecked = ["release.md"];
+  saved = JSON.stringify(initial);
+  const files = [{ path: "release.md", blob: git("hash-object", join(worker, "release.md")), reason: "已核对两侧" }];
+  const confirm = (id: string, tip: string) => reviews.prepare(scope, id, undefined, false, { sessionId: "lead", target: tip, files, check() {} });
+  await confirm(first.id, target);
+  const old = reviews.view(scope, first.id)!.commit!;
+  const pinned = git("for-each-ref", "--format=%(refname)", "refs/amo/plane-review/ticket/");
+  expect(reviewRef(repo, pinned)).toBe(old);
+  const current = { ...first, id: "next", planeWorkerResultIds: ["reader", "writer"] };
+  Object.assign(first, { state: "returned", reviewedBy: "user", userReview: { state: "returned", review: "核对改动范围" },
+    planeBotVerification: { documentId: "report" } });
+  results.push(current);
+  compared.mockImplementation((_, result) => result.id === first.id ? old : undefined);
+  const pending = () => reviews.conflictReview(scope, current.id);
+  await reviews.prepare(scope, current.id, undefined, true);
+  expect(pending()).toMatchObject({ target, canResolve: true, priorCandidate: old, needsReason: ["release.md"] });
+  expect(reviews.view(scope, current.id)?.commit).toBeUndefined();
+  const advance = (text: string) => {
+    const tip = record("other.md", text);
+    git("push", "-q", "origin", "dev");
+    return tip;
+  };
+  const moved = advance("new unrelated upstream\n");
+  await expect(confirm(current.id, target)).rejects.toThrow();
+  await reviews.prepare(scope, current.id, undefined, true);
+  expect(pending()).toMatchObject({ target: moved, canResolve: true, priorCandidate: old, needsReason: ["release.md"] });
+  for (const change of [{ changeDigest: "different" }, { baseCommit: moved }, { cwd: repo }]) {
+    current.worktrees = [{ ...tree, ...change }];
+    expect(pending()?.canResolve).toBe(false);
+  }
+  current.worktrees = [tree];
+  current.planeWorkerResultIds = ["writer", "other"];
+  expect(pending()?.canResolve).toBe(false);
+  current.planeWorkerResultIds = first.planeWorkerResultIds;
+  git("update-ref", pinned, moved, old);
+  expect(pending()?.canResolve).toBe(false);
+  git("update-ref", pinned, old, moved);
+  await confirm(current.id, moved);
+  const next = reviews.view(scope, current.id)!;
+  expect(next.state).toBe("ready");
+  expect(next.evidence).toBeUndefined();
+  expect(git("rev-parse", next.commit + "^")).toBe(moved);
+  expect(git("show", next.commit + ":other.md")).toBe("new unrelated upstream");
+  expect(git("show", next.commit + ":release.md")).toBe("upstream with worker result");
+  expect(git("rev-parse", next.commit + ":release.md")).toBe(files[0]!.blob);
+  // The reported version can itself become stale while waiting for final acceptance.
+  current.planeBotVerification = { documentId: "new-report" };
+  const later = advance("another change\n");
+  await reviews.prepare(scope, current.id, undefined, true);
+  expect(pending()?.canResolve).toBe(false);
+  compared.mockImplementation((_, result) => result.id === current.id ? next.commit : undefined);
+  expect(pending()).toMatchObject({ target: later, canResolve: true, priorCandidate: next.commit, needsReason: ["release.md"] });
+  const changed = record("release.md", "upstream changed here\n");
+  git("push", "-q", "origin", "dev");
+  await reviews.prepare(scope, current.id, undefined, true);
+  expect(pending()).toMatchObject({ target: changed, canResolve: false });
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(changed);
+}, 60_000);
 
 it("scopes conflict review to the exact revised blob, then freezes only that worker's changes on origin", async () => {
   const { repo, worker, baseCommit, git, record } = fixture();

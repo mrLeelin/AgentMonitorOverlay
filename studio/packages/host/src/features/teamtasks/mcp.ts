@@ -50,7 +50,10 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
       autoApprove: true,
       run: (args: Record<string, unknown>) => run(() => {
         const parsed = ticketVerification.safeParse(args);
-        if (!parsed.success) throw new HostError("bad_request", "验收操作参数无效。");
+        if (!parsed.success) {
+          const detail = parsed.error.issues.slice(0, 4).map(i => `${i.path.join(".") || "args"}: ${i.message}`).join("；");
+          throw new HostError("bad_request", `验收操作参数无效（${detail}）。`);
+        }
         const input = parsed.data;
         if (input.action === "plan") return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "plan", request: args });
         if (input.logic || input.checks || input.additionalTests) throw new HostError("bad_request", "预检参数仅用于 plan，合批方法须随正式交付冻结。");
@@ -91,12 +94,26 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
       readOnly: true,
       autoApprove: true,
       run: (args) => run(async (taskId) => {
-        const { planHash, section, fileId, ...query } = get.parse(args);
+        // Normalize nested { section: "attachment", attachment: { fileId } } that models sometimes emit.
+        const raw = args && typeof args === "object" ? { ...(args as Record<string, unknown>) } : {};
+        if (raw.section === "attachment" && raw.fileId === undefined && raw.attachment && typeof raw.attachment === "object" && !Array.isArray(raw.attachment)) {
+          const nested = (raw.attachment as Record<string, unknown>).fileId;
+          if (typeof nested === "string") {
+            raw.fileId = nested;
+            delete raw.attachment;
+          }
+        }
+        const parsed = get.safeParse(raw);
+        if (!parsed.success) {
+          const detail = parsed.error.issues.slice(0, 4).map(i => `${i.path.join(".") || "args"}: ${i.message}`).join("；");
+          throw new HostError("bad_request", `读取原单参数无效（${detail}）。请直接传顶层字段，例如 { section: "attachment", fileId: "..." }。`);
+        }
+        const { planHash, section, fileId, ...query } = parsed.data;
         if (section === "approved-plan") {
           return service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
         }
         if (section === "attachment") {
-          if (!fileId) throw new HostError("bad_request", "请填写原单附件列表返回的 fileId。");
+          if (!fileId) throw new HostError("bad_request", "请填写原单附件列表返回的顶层 fileId（不要嵌套在 attachment 对象里）。");
           return service.teamTasks.board.attachment(taskId, fileId);
         }
         return service.teamTasks.board.context(taskId, { section, ...query });

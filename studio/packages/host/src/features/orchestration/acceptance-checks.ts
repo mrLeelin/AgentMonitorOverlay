@@ -36,22 +36,23 @@ export const checksForTool = (shared: boolean, editor: boolean) => shared ? acce
 export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): TaskAcceptanceCheck[] {
   const parsed = acceptanceChecksSchema.safeParse(input);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0]!;
-    throw new HostError("bad_request", `完成条件格式有误（${["acceptanceChecks", ...issue.path].join(".")}）：${issue.message}`);
+    const messages = [...new Set(parsed.error.issues.slice(0, 6).map(issue => `完成条件格式有误（${["acceptanceChecks", ...issue.path].join(".")}）：${issue.message}`))];
+    throw new HostError("bad_request", messages.join("\n"));
   }
   const dynamic = scope === "dynamic-ui";
+  const errors: string[] = [];
   if (scope && !parsed.data.some(row => dynamic ? row.testEvidence?.binding : row.testEvidence)) {
-    throw new HostError("bad_request", `本卡要求 ${scope} 验证，请在对应的 acceptanceChecks 条目填写 testEvidence.isolation、diffReview${scope === "dynamic-ui" ? " 和 binding（正式入口 entry 与实测 samples）" : ""}。未实测时注明原因并标为 unverified。`);
+    errors.push(`本卡要求 ${scope} 验证，请在对应的 acceptanceChecks 条目填写 testEvidence.isolation、diffReview${scope === "dynamic-ui" ? " 和 binding（正式入口 entry 与实测 samples）" : ""}。未实测时注明原因并标为 unverified。`);
   }
   // Preserve the original criteria and ordering used by shared acceptance. The existing detail field
   // carries the evidence through review, exports and older clients without adding synthetic checks.
-  return parsed.data.map((check, index) => {
+  const rows = parsed.data.map((check, index) => {
     const evidence = check.testEvidence;
-    if (evidence?.receipt && evidence.editModeRunId) throw new HostError("bad_request", "每项验证只能引用一份测试回执。");
-    if (check.deferTo && check.status !== "unverified") throw new HostError("bad_request", "只有未验证的运行项可留待共享验收。");
-    if (check.nonBindingReason && evidence?.binding) throw new HostError("bad_request", "动态绑定证据不能同时声明为非绑定项。");
+    if (evidence?.receipt && evidence.editModeRunId) errors.push("每项验证只能引用一份测试回执。");
+    if (check.deferTo && check.status !== "unverified") errors.push("只有未验证的运行项可留待共享验收。");
+    if (check.nonBindingReason && evidence?.binding) errors.push("动态绑定证据不能同时声明为非绑定项。");
     if (dynamic && (check.status === "verified" || check.deferTo) && !evidence?.binding && !check.nonBindingReason) {
-      throw new HostError("bad_request", `第 ${index + 1} 项须单独提供正式入口与绑定样本。固定设计或无关检查请填写 nonBindingReason。`);
+      errors.push(`第 ${index + 1} 项须单独提供正式入口与绑定样本。固定设计或无关检查请填写 nonBindingReason。`);
     }
     const lines = check.nonBindingReason ? ["非绑定项依据　" + check.nonBindingReason] : [];
     if (check.deferTo) lines.push("待正式验证　随共享候选运行");
@@ -59,10 +60,10 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
     if (evidence?.binding) {
       const { entry, samples, sameDisplayReason } = evidence.binding;
       if (check.status === "verified" && (new Set(samples.map(s => s.input)).size < 2 || (!sameDisplayReason && new Set(samples.map(s => s.display)).size < 2))) {
-        throw new HostError("bad_request", `第 ${index + 1} 项动态绑定须提供至少两组不同输入及随之变化的实际显示值。显示未变化请标为 failed，未测请标为 unverified。`);
+        errors.push(`第 ${index + 1} 项动态绑定须提供至少两组不同输入及随之变化的实际显示值。显示未变化请标为 failed，未测请标为 unverified。`);
       }
       if (check.status === "verified" && samples.some(s => !s.expected || s.expected !== s.display)) {
-        throw new HostError("bad_request", `第 ${index + 1} 项须提供每组完整预期显示 expected，实际 display 与预期不符请标为 failed。`);
+        errors.push(`第 ${index + 1} 项须提供每组完整预期显示 expected，实际 display 与预期不符请标为 failed。`);
       }
       lines.push("正式绑定入口　" + entry, ...(sameDisplayReason ? ["相同显示依据　" + sameDisplayReason] : []),
         ...samples.map(s => `输入 ${s.input}${s.expected ? " → 预期 " + s.expected : ""} → 实际显示 ${s.display}`));
@@ -71,9 +72,11 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
     const appendix = "\n\n" + lines.join("\n\n");
     // A read-back row can also contain the Host's version note after this appendix.
     const detail = check.detail.includes(appendix) ? check.detail : check.detail + appendix;
-    if (detail.length > 4000) throw new HostError("bad_request", `第 ${index + 1} 项的核对说明和测试证据合计最多 4000 字符。`);
+    if (detail.length > 4000) errors.push(`第 ${index + 1} 项的核对说明和测试证据合计最多 4000 字符。`);
     return { ...check, detail };
   });
+  if (errors.length) throw new HostError("bad_request", [...new Set(errors)].join("\n"));
+  return rows;
 }
 
 // Never append synthetic rows: the order is the contract with the shared runner. Match each
@@ -119,14 +122,16 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
 }
 
 export function assertReviewChecks(checks: TaskAcceptanceCheck[], scope: TaskTestScope | undefined, shared: boolean): void {
-  if (checks.some(row => row.status === "failed")) throw new HostError("conflict", "交付仍有未通过的 failed 检查项，不能验收通过，请先修复并复测。");
+  const errors: string[] = [];
+  if (checks.some(row => row.status === "failed")) errors.push("交付仍有未通过的 failed 检查项，不能验收通过，请先修复并复测。");
   for (const row of checks) {
-    if (row.deferTo && (!shared || row.status !== "unverified")) throw new HostError("conflict", "待正式验证项缺少对应的共享验收阶段。");
+    if (row.deferTo && (!shared || row.status !== "unverified")) errors.push("待正式验证项缺少对应的共享验收阶段。");
     const separateHumanCheck = row.status === "needs-human" && row.nonBindingReason && !row.testEvidence;
     if ((scope || row.testEvidence) && row.status !== "verified" && !row.deferTo && !separateHumanCheck) {
-      throw new HostError("conflict", "测试项尚未通过，请补证或为确需共享运行的未测项填写 deferTo=shared：" + row.criterion);
+      errors.push("测试项尚未通过，请补证或为确需共享运行的未测项填写 deferTo=shared：" + row.criterion);
     }
   }
+  if (errors.length) throw new HostError("conflict", [...new Set(errors)].join("\n"));
 }
 
 /** The frozen row determines the entry and expected convergence policy, never the log alone. */

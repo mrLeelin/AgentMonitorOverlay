@@ -149,7 +149,22 @@ export function reopenedCompletion(result: TaskResult): boolean {
     !!(result.userReview?.state === "accepted" || result.manuallyCompletedAt) && !!(result.reopened || result.review === REOPENED_DELIVERY);
 }
 
+/** Only projected by the local workflow endpoint. The text comes from the original relay, never the injected prompt. */
+export interface DispatchEvent {
+  id: Id;
+  kind: "work" | "reopen" | "retry" | "resend" | "notice";
+  at: Timestamp;
+  sessionId?: Id;
+  text?: string;
+  attempt?: number;
+}
+export interface DispatchHistory {
+  pending: DispatchEvent[];
+  rounds: Record<Id, { events: DispatchEvent[]; bot?: { name: string; avatar?: string | null } }>;
+}
+
 export interface TaskWorkflow {
+  dispatchHistory?: Record<Id, DispatchHistory>;
   /** Local review only, one accepted instruction per card, shared by its revisions. */
   assignments?: Record<Id, string>;
   rootReviewGate?: { resultId: Id; blockers: string[]; nextTasks?: Array<{ taskId: Id; title: string }>; continuationIds?: Id[] };

@@ -134,6 +134,9 @@ describe("task plans (拆任务提案)", () => {
     const result = await submit.run({ summary: "沿用原会话交付", verification: "原派工消息仅送达一次", acceptanceChecks: [{ criterion: "原会话交付", status: "verified", detail: "原派工消息仅送达一次" }] });
     expect(result.isError).toBeUndefined();
     expect(service.orchestration.results(taskId)).toMatchObject([{ sessionId: session!.id, state: "submitted" }]);
+    const workflow = service.orchestration.workflow(taskId, "local");
+    expect(workflow.assignments?.[taskId]).toBe("原始派工内容");
+    expect(workflow.dispatchHistory?.[taskId]?.rounds[workflow.results[0]!.id]?.events).toMatchObject([{ kind: "resend", sessionId: session!.id }]);
   });
 
   it("keeps new standalone lead creation out of a topic session's proposal", async () => {
