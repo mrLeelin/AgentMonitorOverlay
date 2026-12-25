@@ -21,7 +21,7 @@ export function DecisionDetail({ detail }: { detail?: string }) {
   );
 }
 
-export function decisionAudienceLabel(decision: DecisionRequest): string {
+export function decisionAudienceLabel(decision: Pick<DecisionRequest, "audience" | "planeDelivery">): string {
   if (decision.audience !== "plane-requester") return "需要你在 Studio 决定";
   if (decision.planeDelivery?.state === "posted") return !decision.planeDelivery.confirmed && decision.planeDelivery.sentAt
     ? "正在核对猩球原单上的提问评论" : decision.planeDelivery.allowAllReplies ? "等待猩球原单上的任一成员回复" : "等待被 @ 的人在猩球原单回复";
@@ -46,21 +46,17 @@ export function useOpenDecisions(link: HostLink) {
  * One question from an agent: pick an option or write an answer. The answer goes back to the asking session as mail,
  * or as a message once its turn is over (collab/service.ts deliverAnswer, 2026-11-05).
  * Options are whole rows that wrap (agents write long ones). The workbench uses DecisionPrompt below instead.
- * `onWriteElsewhere`: the Focus window cannot take keyboard focus, so instead of a text field it
- * offers to answer in the workbench.
  */
 export function DecisionCard({
   link,
   decision,
   sessionTitle,
   className = "decision-card",
-  onWriteElsewhere,
 }: {
   link: HostLink;
   decision: DecisionRequest;
   sessionTitle?: string;
   className?: string;
-  onWriteElsewhere?: () => void;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -97,11 +93,6 @@ export function DecisionCard({
           ))}
         </div>
       )}
-      {onWriteElsewhere ? (
-        <button type="button" className="focus-btn" onClick={onWriteElsewhere}>
-          在工作台回答
-        </button>
-      ) : (
       <form
         className="decision-answer"
         onSubmit={(e) => {
@@ -114,7 +105,6 @@ export function DecisionCard({
           回答
         </button>
       </form>
-      )}
       {error && (
         <span className="form-error" role="alert">
           {error}

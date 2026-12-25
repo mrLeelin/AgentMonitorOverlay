@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
+import { type DecisionRequest, type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { botChatName, unreadBotHomes, useBots } from "../bots/roster.js";
 import { useHostState } from "../host/useHostState.js";
@@ -9,7 +9,7 @@ import { jumpToGorilla } from "../platforms/gorilla/navigation.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
 import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
-import { DecisionCard, decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
+import { decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotArchiveReason, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
@@ -59,6 +59,16 @@ export { needsMe } from "./managedAttention.js";
 
 const NO_LINK = { url: "", token: "" };
 const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--primary)" };
+
+/** Compact summary for a pending decision row in Focus (2026-12-25: no expanded decision form in Focus). */
+export function focusDecisionSummary(decision: Pick<DecisionRequest, "question" | "audience" | "planeDelivery">): {
+  sub: string;
+  tooltip: string;
+} {
+  const question = decision.question.replace(/\s+/g, " ").trim();
+  const sub = decision.audience === "plane-requester" ? [decisionAudienceLabel(decision), question].filter(Boolean).join(" · ") : question || "等你决定";
+  return { sub, tooltip: question ? `${question}（在工作台回答）` : "在工作台回答" };
+}
 
 export function FocusApp() {
   const host = useHostState();
@@ -394,12 +404,13 @@ export function FocusApp() {
     else void window.amo?.openInWorkbench?.(focusCanvasTarget(item.task.topicId, item.task.id, { resultId: item.resultId }));
   };
   const goToDecision = (decision: (typeof asks)[number]) => {
-    const task = state.tasks.find((item) => item.id === decision.taskId);
+    const taskId = decision.taskId ?? state.sessions.find((item) => item.id === decision.sessionId)?.taskId;
+    const task = taskId ? state.tasks.find((item) => item.id === taskId) : undefined;
     if (task?.botLead?.kind === "appointed" && task.topicId) {
       reminders.seen(task.id);
       void window.amo?.openInWorkbench?.(focusCanvasTarget(task.topicId, task.id, { decisionId: decision.id }));
     }
-    else goToDeal(decision.sessionId, decision.taskId);
+    else goToDeal(decision.sessionId, taskId);
   };
 
   // These rows have different actions and status labels, but share the same Bot identity across sources.
@@ -658,17 +669,41 @@ export function FocusApp() {
   for (const d of asks) {
     const s = state.sessions.find((x) => x.id === d.sessionId)!;
     const task = tasks.get(d.taskId ?? s.taskId ?? "");
-    const meta = metaOf(d.id, task, d.createdAt);
-    const row = <div key={d.id} className="focus-entry open" data-tone="att" data-testid="focus-decision">
-      {meta && <div className="focus-card-meta-bar" title={meta}>{meta}</div>}
-      <DecisionCard
-        link={link}
-        decision={d}
-        sessionTitle={`${title(s)} · ${s.title || "会话"}`}
-        className="focus-detail focus-decision"
-        onWriteElsewhere={() => goToDecision(d)}
-      />
-    </div>;
+    const chat = botChat(s);
+    const botId = task && botIdForTask(task.id);
+    const bot = botId ? botsById.get(botId) : undefined;
+    const botName = bot?.name ?? leadTerm(botRoot(task?.id))?.name ?? task?.holderBot?.name;
+    const botAvatar = bot?.avatar ?? leadTerm(botRoot(task?.id))?.avatar ?? task?.holderBot?.avatar;
+    const avatar = chat?.avatar ?? (botId ? <BotAvatar botId={botId} name={botName ?? "Bot"} avatar={botAvatar} size={28} /> : undefined);
+    const rowTitle = chat?.title ?? title(s);
+    const { sub, tooltip } = focusDecisionSummary(d);
+    const meta = metaOf(d.id, task, undefined);
+    // 2026-12-25: Focus keeps pending decisions compact like other rows and opens the workbench to answer.
+    const row = (
+      <div key={d.id} className="focus-entry" data-tone="att" data-testid="focus-decision">
+        <button type="button" className="focus-row" title={tooltip} onClick={() => goToDecision(d)}>
+          {avatar ? (
+            <span className="focus-avatar-wrap">
+              {avatar}
+              <span className="focus-avatar-badge att" aria-hidden="true" />
+            </span>
+          ) : (
+            <StatusAnchor tone="att" />
+          )}
+          <span className="focus-row-text">
+            <span className="focus-row-head">
+              <span className="focus-title">{rowTitle}</span>
+              <span className="focus-row-right">
+                <StatusWord tone="att" word="决定" />
+                <span className="focus-time">{relativeTime(d.createdAt)}</span>
+              </span>
+            </span>
+            <span className="focus-sub">{sub}</span>
+            {meta && <span className="focus-meta" title={meta}>{meta}</span>}
+          </span>
+        </button>
+      </div>
+    );
     grouped(d.id, task, "待决定", row);
   }
   for (const s of shown) {

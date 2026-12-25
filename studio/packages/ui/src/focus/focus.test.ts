@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionItem, StateSnapshot } from "@amo-studio/protocol";
 import { exampleItems, exampleSessions, exampleTasks, exampleWorkspaces } from "@amo-studio/testkit";
-import { isToReview, latestSnippet, needsMe, summary } from "./FocusApp.js";
+import { focusDecisionSummary, isToReview, latestSnippet, needsMe, summary } from "./FocusApp.js";
 
 describe("Focus", () => {
   it("lists live sessions waiting for approval or review, newest first", () => {
@@ -59,5 +59,20 @@ describe("Focus", () => {
     expect(summary(2, 3)).toBe("2 件事 · 3 个完成待审核");
     expect(summary(1, 0)).toBe("1 件事");
     expect(summary(0, 1)).toBe("1 个完成待审核");
+  });
+
+  it("formats compact decision summaries for Focus rows", () => {
+    expect(focusDecisionSummary({ question: "  第一行\n第二行  ", audience: "local" })).toEqual({
+      sub: "第一行 第二行",
+      tooltip: "第一行 第二行（在工作台回答）",
+    });
+    expect(focusDecisionSummary({ question: "是否继续复验？", audience: "plane-requester", planeDelivery: { state: "posted", confirmed: true, allowAllReplies: true } })).toEqual({
+      sub: "等待猩球原单上的任一成员回复 · 是否继续复验？",
+      tooltip: "是否继续复验？（在工作台回答）",
+    });
+    expect(focusDecisionSummary({ question: "   ", audience: "local" })).toEqual({
+      sub: "等你决定",
+      tooltip: "在工作台回答",
+    });
   });
 });

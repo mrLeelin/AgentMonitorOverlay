@@ -22,7 +22,7 @@ test("agents ask for decisions; the person answers on the task page and in Focus
   // A Codex session asks; the person picks an option on the task page.
   const a = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "掉落表拆分",
-    scope,
+    workspaceId: ws.id,
     firstSession: {
       profileId: "codex-mock",
       text: '[[mcp: decision_request {"question":"按关卡拆还是按怪物拆？","options":["按关卡","按怪物","两者都拆：先按关卡拆成 12 张表，再在每张表里按怪物分组，旧的总表保留到下个版本再删"],"detail":"**现状**\\n- `Drop.xlsx` 共 3 万行，按关卡查要扫全表\\n- 怪物 ID 跨关卡复用 40%"}]]',
@@ -61,7 +61,7 @@ test("agents ask for decisions; the person answers on the task page and in Focus
   await expect(page.getByTestId("mail-card")).toHaveCount(0);
   await screenshot(app, "studio", "decision-late-answer", page);
 
-  // A Claude session asks without options. Focus cannot take keyboard focus, so it sends the person to the workbench.
+  // Focus keeps pending decisions as compact rows (no expanded options/evidence card) and opens the workbench to answer.
   await studio.api("POST", "/api/tasks", {
     title: "配置键统一",
     scope,
@@ -69,37 +69,72 @@ test("agents ask for decisions; the person answers on the task page and in Focus
   });
   await expect.poll(async () => (await open()).length, { timeout: 60_000 }).toBe(1);
   const opened = app.waitForEvent("window");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;
-  await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
+  await expect(focus.getByTestId("focus-needs")).toHaveText(/需要你 [12]/);
   const ask = focus.getByTestId("focus-decision");
-  await expect(ask).toContainText("旧键名保留多久？");
+  await expect(ask.locator(".focus-title")).toHaveText("配置键统一");
+  await expect(ask.locator(".focus-sub")).toHaveText("旧键名保留多久？");
+  await expect(ask.getByTestId("focus-status-word")).toHaveText("决定");
+  await expect(ask.locator(".focus-meta")).toHaveText("公共");
+  await expect(ask.getByTestId("decision-card")).toHaveCount(0);
+  await expect(ask).not.toContainText("AMO MCP");
+  await expect(ask).not.toContainText("背景与证据");
+  expect((await ask.boundingBox())!.height).toBeLessThan(110);
   await screenshot(app, "stage-5", "S5-04-focus-decision", focus, "focus");
   await expect(ask.getByLabel("决定")).toHaveCount(0);
-  await ask.getByRole("button", { name: "在工作台回答" }).click();
+  await ask.getByRole("button").click();
   await expect(page.getByTestId("task-title")).toHaveText("配置键统一");
   const there = page.getByTestId("question-card");
   await there.getByPlaceholder("写下你的答案，回车继续，Shift+回车换行").fill("保留到下个版本");
   await there.getByRole("button", { name: "提交", exact: true }).click();
-  // That turn had ended: the answer goes in as a message, the session takes it up and replies, and Focus says so
+  // That turn had ended: the answer goes in as a message, the session takes it up and replies, and Focus lists it to review
   // (2026-11-05; before, the answer waited in the mailbox and nothing happened).
-  const answered = focus.getByTestId("focus-entry");
-  await expect(answered).toContainText("针对你的问题「旧键名保留多久？」，我的决定：保留到下个版本", { timeout: 30_000 });
+  await expect(page.getByTestId("thread")).toContainText("针对你的问题「旧键名保留多久？」，我的决定：保留到下个版本", { timeout: 30_000 });
   await expect(focus.getByTestId("focus-decision")).toHaveCount(0);
+  const answered = focus.getByTestId("focus-entry");
+  await expect(answered).toContainText("配置键统一", { timeout: 30_000 });
+  await expect(answered).toContainText("完成待审核");
   await answered.getByRole("button", { name: "我知道了" }).click();
   await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理");
   expect(await open()).toEqual([]);
 
-  // With options, Focus answers in place, like an approval.
-  await studio.api("POST", `/api/sessions/${a.session.id}/messages`, { text: '[[mcp: decision_request {"question":"要不要先备份旧表？","options":["要","不要"]}]]' });
-  await expect(focus.getByTestId("focus-decision")).toContainText("要不要先备份旧表？", { timeout: 60_000 });
+  // Decisions with options and evidence also stay compact in Focus; clicking opens the workbench popup to answer.
+  await studio.api("POST", `/api/sessions/${a.session.id}/messages`, { text: '[[mcp: decision_request {"question":"要不要先备份旧表？","options":["要","不要"],"detail":"**核对**\\n- 涉及 3 张旧表"}]]' });
+  const secondAsk = focus.getByTestId("focus-decision");
+  await expect(secondAsk.locator(".focus-sub")).toHaveText("要不要先备份旧表？", { timeout: 60_000 });
+  await expect(secondAsk.locator(".focus-title")).toHaveText("掉落表拆分");
+  await expect(secondAsk.getByTestId("focus-status-word")).toHaveText("决定");
+  await expect(secondAsk.locator(".focus-meta")).toHaveText("alpha");
+  await expect(secondAsk.getByTestId("decision-card")).toHaveCount(0);
+  await expect(secondAsk.getByRole("button", { name: "要", exact: true })).toHaveCount(0);
+  await expect(secondAsk).not.toContainText("背景与证据");
+  expect((await secondAsk.boundingBox())!.height).toBeLessThan(110);
   // That session's turn ends once it has asked, while the workbench shows another task: Focus lists it as 「完成待审核」
-  // (2026-10-15). Waited for before answering: the entry coming moves the panel's buttons (Focus grows upwards).
+  // (2026-10-15).
   const replied = focus.getByTestId("focus-entry");
   await expect(replied).toHaveCount(1, { timeout: 60_000 });
   await expect(replied).toContainText("掉落表拆分");
   await expect(replied).toContainText("完成待审核");
-  await focus.getByTestId("focus-decision").getByRole("button", { name: "要", exact: true }).click();
+  await focus.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "studio", "focus-decision-compact-dark", focus, "focus");
+  await focus.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await screenshot(app, "studio", "focus-decision-compact-light", focus, "focus");
+  await focus.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  // Reloading Focus keeps the compact decision card and its bound task/question/meta.
+  await focus.reload();
+  await expect(secondAsk.locator(".focus-title")).toHaveText("掉落表拆分");
+  await expect(secondAsk.locator(".focus-sub")).toHaveText("要不要先备份旧表？");
+  await expect(secondAsk.getByTestId("focus-status-word")).toHaveText("决定");
+  await expect(secondAsk.locator(".focus-meta")).toHaveText("alpha");
+  await expect(secondAsk.getByTestId("decision-card")).toHaveCount(0);
+  await secondAsk.getByRole("button").click();
+  await expect(page.getByTestId("task-title")).toHaveText("掉落表拆分");
+  const secondPopup = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(secondPopup).toContainText("要不要先备份旧表？");
+  await secondPopup.getByRole("radio", { name: "要", exact: true }).click();
+  await secondPopup.getByRole("button", { name: "提交", exact: true }).click();
   await expect(focus.getByTestId("focus-decision")).toHaveCount(0);
   expect(await open()).toEqual([]);
 });

@@ -34,7 +34,6 @@
 /* Right column: decisions of the task's other sessions, one line each. */
 .decision-elsewhere { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 10px; border-radius: var(--r-l); border: 1px solid var(--attention-border); background: var(--attention-bg); }
 .decision-elsewhere-q { font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.focus-decision { padding-top: 10px; }
 
 /* Task progress and board hints (S5-06) */
 .note-card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
