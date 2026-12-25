@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { reopenedCompletion, type ModelPrefs } from "@amo-studio/protocol";
 import { botWorkLoads, independentBotReview, inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type BotTopicProposal, type Id, type Session, type SessionOptions, type Task, type TaskHolderView, TASK_PLAN_EXECUTION_PERMISSIONS } from "@amo-studio/protocol";
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
-import { forEachDispatch } from "../../core/dispatch-queue.js";
+import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { leadRequestMessage } from "../../core/lead-request.js";
 import { applyModelPrefs, fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
@@ -42,8 +42,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
   private get legacy(): LegacyLeadTrees { return new LegacyLeadTrees(this.host); }
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
-  private flushing: Promise<void> | null = null;
-  private dirty = false;
+  private readonly starts = new DispatchQueue();
   private readonly operations = new PendingWork();
   private readonly retrying = new Set<Id>();
   private readonly availability = new Map<Id, string>();
@@ -410,7 +409,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         this.publish({ type: "bots.changed" });
         return result;
       });
-      this.schedule();
+      this.schedule(true);
       return receipt;
     }
 
@@ -436,7 +435,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         this.changed(task.id);
         return result;
       });
-      this.schedule();
+      this.schedule(true);
       return receipt;
     }
 
@@ -471,7 +470,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       this.publish({ type: "bots.changed" });
       return this.records.operation(operationId)!.receipt!;
     });
-    this.schedule();
+    this.schedule(true);
     return receipt;
   }
 
@@ -576,15 +575,10 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     return this.operations.drain();
   }
 
-  /** Cold recovery and in-process dispatch share a single consumer. */
+  /** Recovery and live events serialize on the card, including a change of owner during startup. */
   flush(): Promise<void> {
     if (this.stopped || !this.store.db.isOpen) return Promise.resolve();
-    if (this.flushing) { this.dirty = true; return this.flushing; }
-    this.flushing = this.operations.track(() => this.advance()).finally(() => {
-      this.flushing = null;
-      if (this.dirty) { this.dirty = false; this.schedule(); }
-    });
-    return this.flushing;
+    return this.operations.track(() => this.advance());
   }
 
   /** A lead runs in its project, or read-only in the tree it owns (总主控的共享执行树, 2026-12-02); nowhere else. */
@@ -684,53 +678,62 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
   }
 
   private async advance(): Promise<void> {
-    const localQueue = this.f.tasks.leadPromotion.localQueue();
-    if (localQueue.length) await forEachDispatch(localQueue, async (entry) => {
-      if (this.host.platformUnavailable(entry.taskId)) return;
-      if (this.stopped) return;
-      try { await this.advanceLocalUpgrade(entry); }
-      catch (error) {
+    const local = new Set(this.f.tasks.leadPromotion.localQueue().map(row => row.taskId));
+    const upgrades = new Set(this.records.upgrades().flatMap(row => row.taskId ? [row.taskId] : []));
+    const holders = new Set(this.holders.pendingTaskIds());
+    const ids = new Set([...local, ...upgrades, ...this.records.currentTerms().map(term => term.taskId), ...holders]);
+    await Promise.all([...ids].map(id => this.starts.run(id, async () => {
+      if (this.stopped || !this.store.db.isOpen || this.host.platformUnavailable(id)) return;
+      try {
+        if (local.has(id)) await this.advanceLocal(id);
+        if (!this.stopped && upgrades.has(id)) await this.advanceHandoff(id);
         if (this.stopped) return;
-        const current = this.f.tasks.leadPromotion.pendingLocal(entry.taskId);
-        if (current?.local.messageId !== entry.local.messageId) return;
-        const reason = error instanceof Error ? error.message : String(error);
-        this.f.tasks.leadPromotion.save({ ...current, state: "failed", error: reason });
-        this.publish({ type: "task.upserted", task: this.requireTask(entry.taskId) });
-        this.localUpgradeNotice(entry.sourceSessionId, `主控升级未完成：${reason}`, "warning");
-      }
-    });
-    for (const entry of this.records.upgrades()) {
+        const term = this.currentTerm(id);
+        if (term) await this.advanceTerm(term);
+        if (!this.stopped && holders.has(id)) await this.holders.advanceTask(id);
+      } catch (error) { this.log(`bot lead ${id}: ${String(error)}`); }
+    })));
+  }
+
+  private async advanceLocal(id: Id): Promise<void> {
+    const entry = this.f.tasks.leadPromotion.pendingLocal(id);
+    if (!entry) return;
+    try { await this.advanceLocalUpgrade(entry); }
+    catch (error) {
       if (this.stopped) return;
-      if (entry.upgrade?.lastError || this.host.platformUnavailable(entry.taskId)) continue;
-      const reason = this.snapshotUnavailable(entry.upgrade!.botId, entry.upgrade!.snapshot);
+      const current = this.f.tasks.leadPromotion.pendingLocal(id);
+      if (current?.local.messageId !== entry.local.messageId) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      this.f.tasks.leadPromotion.save({ ...current, state: "failed", error: reason });
+      this.publish({ type: "task.upserted", task: this.requireTask(id) });
+      this.localUpgradeNotice(entry.sourceSessionId, `主控升级未完成：${reason}`, "warning");
+    }
+  }
+
+  private async advanceHandoff(id: Id): Promise<void> {
+    const entry = this.records.pendingUpgrade(id);
+    if (entry?.upgrade && !entry.upgrade.lastError) {
+      const reason = this.snapshotUnavailable(entry.upgrade.botId, entry.upgrade.snapshot);
       if (reason !== this.handoffAvailability.get(entry.id)) {
         if (reason) this.handoffAvailability.set(entry.id, reason);
         else this.handoffAvailability.delete(entry.id);
-        this.changed(entry.taskId!);
+        this.changed(id);
       }
-      if (reason) continue;
+      if (reason) return;
       try { await this.advanceUpgrade(entry); }
       catch (error) {
         if (this.stopped) return;
-        const current = this.records.pendingUpgrade(entry.taskId!);
+        const current = this.records.pendingUpgrade(id);
         if (current?.id === entry.id && current.upgrade) {
           const message = error instanceof Error ? error.message : String(error);
           this.records.setUpgrade(entry.id, { ...current.upgrade, lastError: message });
-          const session = this.store.listSessions({ taskId: entry.taskId! }).filter((s) => !s.archivedAt).at(-1);
+          const session = this.store.listSessions({ taskId: id }).filter((s) => !s.archivedAt).at(-1);
           if (session) this.publish({ type: "item.appended", item: this.store.appendItem({ id: newId("i"), sessionId: session.id, createdAt: new Date().toISOString(),
             type: "notice", level: "warning", message: `主控交接暂停：${message}。可以取消这次交接后重新申请。` }) });
-          this.changed(entry.taskId!);
+          this.changed(id);
         }
       }
     }
-    if (this.stopped) return;
-    await forEachDispatch(this.records.currentTerms(), async (entry) => {
-      try {
-        const term = this.currentTerm(entry.taskId);
-        if (term && matchesLeadTerm(term, entry)) await this.advanceTerm(term);
-      } catch (error) { this.log(`bot lead ${entry.taskId}: ${String(error)}`); }
-    });
-    if (!this.stopped) await this.holders.advance();
   }
 
   private async advanceLocalUpgrade(entry: LocalPromotion): Promise<void> {
@@ -1472,12 +1475,14 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     this.publish({ type: "task.upserted", task: this.requireTask(taskId) });
   }
 
-  private schedule(): void {
-    if (this.stopped || this.timer) return;
+  private schedule(appointment = false): void {
+    if (this.stopped || this.timer && !appointment) return;
+    // Send committed appointments on the next tick. Keep the debounce for ordinary board and settings events.
+    if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.flush().catch((error: unknown) => this.log(`bot leads recovery: ${String(error)}`));
-    }, 30);
+    }, appointment ? 0 : 30);
     this.timer.unref();
   }
 }

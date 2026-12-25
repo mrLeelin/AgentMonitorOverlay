@@ -4,7 +4,7 @@ import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-stu
 import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { plannedModel } from "../../store/rows.js";
-import { forEachDispatch } from "../../core/dispatch-queue.js";
+import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving, textPreview } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
@@ -43,9 +43,9 @@ const START_HELD = "派工启动期间管理权限或前置交付已变化，开
  * Tasks and dependencies are created before any session, and dependent work waits for accepted prerequisites.
  */
 export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" | "sessions" | "tasks" | "topics" | "orchestration" | "sharedContext"> {
-  private starting: Promise<void> | null = null;
+  private readonly starts = new DispatchQueue();
   private startScheduled: NodeJS.Immediate | undefined;
-  get keepsHostAlive(): boolean { return !!this.starting || !!this.startScheduled; }
+  get keepsHostAlive(): boolean { return this.starts.busy || !!this.startScheduled; }
   private stopped = false;
   currentTerm?: (taskId: Id) => BotLeadTerm | null;
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
@@ -119,7 +119,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   stop(): Promise<void> | undefined {
     this.stopped = true;
     this.clearScheduledStart();
-    return this.starting ?? undefined;
+    return this.starts.busy ? this.starts.drain() : undefined;
   }
 
   private clearScheduledStart(): void {
@@ -588,7 +588,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       // Paths this dispatch added to the job's sparse tree: prepare applies them (and every card's start retries a failure).
       if (manager && sparseAdded.length) await this.worktrees.prepare(manager.id).catch((error: unknown) => this.log(`worktree paths for ${manager.id}: ${String(error)}`));
       // Ready leads and workers prepare their own checkout in their respective start queues.
-      if (run) await this.startReady();
+      if (run) await this.startTasks(made.map(m => m.task.id));
       else for (const { task } of made) {
         if (this.stopped) return;
         await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
@@ -782,20 +782,23 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (JSON.stringify(results) !== JSON.stringify(expected.map((result) => result.id))) throw new HostError("conflict", START_HELD);
   }
 
-  /** One scan at a time owns the persisted entries. Within a scan, different tasks can start together. */
+  /** An explicit full scan waits for all current work. Accepting a plan waits only for the cards it created. */
   startReady(): Promise<void> {
     this.clearScheduledStart();
-    // Enqueue rather than reuse the current promise: acceptance may persist new entries while an earlier
-    // event's empty scan is finishing, and its caller must await a scan that can see those entries.
-    const running = (this.starting ?? Promise.resolve()).then(async () => {
-      if (this.stopped) return;
-      await forEachDispatch(Object.values(this.pending()), (entry) => this.startPending(entry).catch((error: unknown) => {
-        this.log(`task plan start ${entry.taskId}: ${String(error)}`);
-      }));
-    }).catch((error: unknown) => this.log(`task plan starts: ${String(error)}`));
-    this.starting = running;
-    void running.finally(() => { if (this.starting === running) this.starting = null; });
-    return running;
+    if (this.stopped || !this.store.db.isOpen) return this.starts.drain();
+    try { return this.startTasks(Object.keys(this.pending())); }
+    catch (error) { this.log(`task plan starts: ${String(error)}`); return Promise.resolve(); }
+  }
+
+  private async startTasks(ids: Id[]): Promise<void> {
+    if (this.stopped || !this.store.db.isOpen) return;
+    await Promise.all(ids.map(id => this.starts.run(id, async () => {
+      if (this.stopped || !this.store.db.isOpen) return;
+      try {
+        const entry = this.pending()[id];
+        if (entry) await this.startPending(entry);
+      } catch (error) { this.log(`task plan start ${id}: ${String(error)}`); }
+    })));
   }
 
   private async startPending(queued: PendingStart): Promise<void> {

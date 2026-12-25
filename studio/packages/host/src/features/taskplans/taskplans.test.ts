@@ -949,6 +949,40 @@ describe("task plans (拆任务提案)", () => {
     await vi.waitFor(() => expect(logs.some((line) => line.startsWith("[task-dispatch] ") && line.includes('"stage":"first-work-turn"') && line.includes(ids[0]!))).toBe(true));
   });
 
+  it("dispatches a later plan while an earlier checkout is blocked, without duplicate starts", async () => {
+    let release!: () => void, enter!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const prepare = service.taskPlans.worktrees.prepare.bind(service.taskPlans.worktrees);
+    const starts = vi.spyOn(service.runtime, "startSession");
+    const calls: string[] = [];
+    vi.spyOn(service.taskPlans.worktrees, "prepare").mockImplementation(async (id, beforeAllocate) => {
+      // The session factory revalidates a prepared tree with beforeAllocate, independently of the initial dispatch.
+      if (!beforeAllocate) calls.push(id);
+      if (store.getTask(id)?.title === "先派") { enter(); await gate; }
+      return prepare(id, beforeAllocate);
+    });
+    const dispatch = async (title: string) => (await service.taskPlans.propose(leadSession.id, {
+      summary: title, operationKey: title, tasks: [{ title, firstMessage: title, permission: "read-only" }],
+    }, { deferStart: true })).created![0]!.taskId;
+    const first = await dispatch("先派");
+    try {
+      await entered;
+      const next = await dispatch("后派");
+      const scans = Array.from({ length: 6 }, () => service.taskPlans.startReady());
+      await vi.waitFor(() => expect(store.listSessions({ taskId: next })).toHaveLength(1));
+      expect(store.listSessions({ taskId: first })).toHaveLength(0);
+      release();
+      await Promise.all(scans);
+      expect(store.listSessions({ taskId: first })).toHaveLength(1);
+      expect(calls.filter(id => id === first || id === next)).toEqual([first, next]);
+      expect(starts.mock.calls.map(([input]) => input.taskId)).toEqual([next, first]);
+    } finally {
+      release();
+      await service.taskPlans.startReady();
+    }
+  });
+
   it("starts the other ready cards while the first card is waiting for its runtime", async () => {
     let release!: () => void, enter!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });

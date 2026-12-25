@@ -643,6 +643,32 @@ it("starts a middle lead with the accepted prerequisite delivery after it stops 
   expect(host.sharedContext.prerequisites(middle!)).toEqual([result.id]);
 });
 
+it("starts a newly appointed Bot during another lead's slow checkout and preserves each launch receipt", async () => {
+  let release!: () => void, enter!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const first = host.botLeads.appoint(newRoot("slow-root"));
+  const prepare = host.taskPlans.worktrees.prepareLead.bind(host.taskPlans.worktrees);
+  const spy = vi.spyOn(host.taskPlans.worktrees, "prepareLead").mockImplementation(async id => {
+    if (id === first.taskId) { enter(); await gate; }
+    return prepare(id);
+  });
+  const slow = host.botLeads.flush();
+  try {
+    await entered;
+    const next = host.botLeads.appoint({ ...newRoot("next-root"), title: "另一任务", botId: makeBot("第二位主控").id });
+    const scans = Array.from({ length: 4 }, () => host.botLeads.flush());
+    await vi.waitFor(() => expect(host.botLeads.currentTerm(next.taskId)?.sessionId).toBeTruthy());
+    expect(host.botLeads.currentTerm(first.taskId)?.sessionId).toBeNull();
+    release();
+    await Promise.all([slow, ...scans]);
+    for (const receipt of [first, next]) {
+      expect(spy.mock.calls.filter(([id]) => id === receipt.taskId)).toHaveLength(1);
+      expect(store.listSessions({ taskId: receipt.taskId })).toHaveLength(1);
+    }
+  } finally { release(); await slow; }
+});
+
 it("starts independent middle leads while another middle lead waits for checkout", async () => {
   const accepted = host.botLeads.appoint(newRoot());
   await settled("appoint");

@@ -271,22 +271,26 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
   }
 
   /** Cold recovery and event-driven progress: called from the lead handover's flush. */
+  pendingTaskIds(): Id[] { return pendingHolderSwitches(this.store).map(row => row.taskId); }
+
   async advance(): Promise<void> {
-    for (const record of pendingHolderSwitches(this.store)) {
+    for (const id of this.pendingTaskIds()) await this.advanceTask(id);
+  }
+
+  async advanceTask(id: Id): Promise<void> {
+    if (this.deps.stopped()) return;
+    const record = holderSwitch(this.store, id), pending = record?.pending;
+    if (!pending || this.refreshing.has(id) || pending.state === "failed" || this.host.platformUnavailable(id) || pending.gorilla && !pluginEnabled(this.store, "chat")) return;
+    try {
+      if (pending.stoppingTurn) throw new HostError("conflict", "未确认旧回合停止，请核对原会话后重试换人。");
+      if (pending.state === "waiting") await this.switchWhenIdle(record);
+      else await this.startNewHolder(record);
+    } catch (error) {
       if (this.deps.stopped()) return;
-      const pending = record.pending!;
-      if (this.refreshing.has(record.taskId) || pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !pluginEnabled(this.store, "chat")) continue;
-      try {
-        if (pending.stoppingTurn) throw new HostError("conflict", "未确认旧回合停止，请核对原会话后重试换人。");
-        if (pending.state === "waiting") await this.switchWhenIdle(record);
-        else await this.startNewHolder(record);
-      } catch (error) {
-        if (this.deps.stopped()) return;
-        const current = holderSwitch(this.store, record.taskId);
-        if (current?.pending?.operationId !== pending.operationId) continue;
-        saveHolderSwitch(this.store, { ...current, pending: { ...current.pending, state: "failed", error: error instanceof Error ? error.message : String(error) } });
-        this.changed(record.taskId);
-      }
+      const current = holderSwitch(this.store, id);
+      if (current?.pending?.operationId !== pending.operationId) return;
+      saveHolderSwitch(this.store, { ...current, pending: { ...current.pending, state: "failed", error: error instanceof Error ? error.message : String(error) } });
+      this.changed(id);
     }
   }
 
