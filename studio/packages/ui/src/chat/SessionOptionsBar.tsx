@@ -497,7 +497,7 @@ export function SessionOptionsBar({
             title="这个会话用哪些 MCP（Studio 自带的 amo 一直都在）"
             data-testid="switch-mcp"
           >
-            <span>MCP{mcp.state ? ` ${mcpOn}` : ""}</span>
+            <span>MCP{mcp.state?.amoOnly ? " · amo" : mcp.state ? ` ${mcpOn}` : ""}</span>
           </button>
         )}
         </>}

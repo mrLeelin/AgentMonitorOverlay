@@ -27,6 +27,9 @@ const STATUS: Record<string, { mark: string; text: string }> = {
 /** A server's last known status, as a mark and words (never only a colour). */
 export function McpStatus({ status }: { status?: McpServerStatusSeen | undefined }) {
   if (!status) return null;
+  if (status.status === "failed" && status.error?.includes("UPGRADE_REQUIRED") && /CLI\/WebSocket/i.test(status.error)) {
+    return <span className="mcp-status mcp-status-failed" data-testid="mcp-status" title="此 HTTP 地址只提供资源，控制接口使用 CLI 或 WebSocket。请配置服务支持的 MCP 地址或 stdio 命令。">! 接口不兼容</span>;
+  }
   const s = STATUS[status.status] ?? { mark: "○", text: status.status };
   const hint =
     status.status === "needs-auth"

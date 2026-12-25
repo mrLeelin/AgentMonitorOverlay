@@ -12,6 +12,28 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("a Claude lead shows its live built-in MCP without the project's optional servers", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("lead-mcp") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "主控工具边界", workspaceIds: [ws.id] });
+  await studio.api("POST", "/api/mcp/servers", { name: "optional-tool", spec: { type: "stdio", command: "optional-absent-fixture" }, on: false });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "核对当前任务", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", leadWorktree: false,
+    firstSession: { profileId: "claude-mock", text: "[[mcp: task_get {}]]" },
+  });
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
+  await expect.poll(() => studio!.api("GET", `/api/sessions/${session.id}/mcp`)).toMatchObject({
+    live: true, amoOnly: true, perSession: false, entries: [], amoStatus: { status: "connected" },
+  });
+  await page.getByTestId("switch-mcp").click();
+  await expect(page.getByTestId("mcp-built-in")).toContainText("已连接");
+  await expect(page.getByTestId("mcp-tray")).not.toContainText("optional-tool");
+  await expect(page.getByTestId("mcp-tray").getByRole("checkbox")).toHaveCount(0);
+  await screenshot(app, "studio", "lead-mcp-built-in", page);
+});
+
 test("Codex and Claude sessions read the canvas through the AMO MCP", async () => {
   studio = await launchStudio();
   const { page } = studio;

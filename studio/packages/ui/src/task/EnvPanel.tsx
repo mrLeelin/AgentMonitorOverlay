@@ -224,7 +224,7 @@ function McpBlock({ link, session, refreshKey }: { link: HostLink; session: Sess
     refresh();
   }, [refreshKey, refresh]);
   // 重连（2026-11-18，Claude）：只让正在运行的进程重新连这一个，不改任何设置文件。
-  const canReconnect = session.runtime === "claude" && !session.archivedAt;
+  const canReconnect = session.runtime === "claude" && !session.archivedAt && !state?.amoOnly;
   async function reconnect(name: string) {
     setReconnecting(name);
     setNote(null);
@@ -243,7 +243,9 @@ function McpBlock({ link, session, refreshKey }: { link: HostLink; session: Sess
     <div className="env-block" data-testid="env-mcp">
       <h3 className="env-sub">MCP</h3>
       {!state && <div className="env-note">正在读取…</div>}
-      {state && !on.length && <div className="env-note">仅启用 Studio 内置的 amo。</div>}
+      {state?.amoStatus && <div className="env-mcp" data-testid="env-mcp-amo"><span className="env-mcp-name">内置 amo</span><McpStatus status={state.amoStatus} /></div>}
+      {state?.amoOnly && <div className="env-note">本会话不加载外部 MCP。</div>}
+      {state && !state.amoOnly && !state.amoStatus && !on.length && <div className="env-note">没有启用外部 MCP。</div>}
       {on.map((e) => (
         <div key={e.name} className="env-mcp-item">
           <div className="env-mcp" data-testid={`env-mcp-${e.name}`}>

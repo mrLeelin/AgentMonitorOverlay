@@ -1,22 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { McpApply, McpSessionState, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { EntryLine, openMcpSettings, useMcpChanges } from "./shared.js";
+import { EntryLine, McpStatus, openMcpSettings, useMcpChanges } from "./shared.js";
 
 // The composer's 「MCP」 (2026-11-04, plans/done/mcp.md): which MCP servers this session has, ticked on or off for it alone;
 // the rest follow its project and 设置 → MCP. A new session of the same task starts with the same choices.
 
 /** The session's MCP, kept up to date; `refresh` reads the running process's statuses again (Claude). */
 export function useSessionMcp(link: HostLink, session: Session) {
-  const [state, setState] = useState<McpSessionState | null>(null);
+  const [snapshot, update] = useState<McpSessionState | null>(null);
+  const current = useRef(session.id), revision = useRef(0);
+  current.current = session.id;
+  const state = snapshot?.sessionId === session.id && snapshot.runtime === session.runtime ? snapshot : null;
+  const setState = useCallback((next: McpSessionState) => {
+    if (next.sessionId !== current.current) return;
+    revision.current++;
+    update(next);
+  }, []);
   const own = JSON.stringify(session.options.mcp ?? {});
   const refresh = useCallback(() => {
+    const request = ++revision.current;
     if (session.runtime === "remote") return;
     call(link, "GET /api/sessions/:id/mcp", { id: session.id })
-      .then(setState)
+      .then(next => { if (request === revision.current) setState(next); })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when the session's own choices change
-  }, [link, session.id, session.runtime, own]);
+  }, [link, session.id, session.runtime, session.profileId, own, setState]);
   useEffect(refresh, [refresh]);
   useMcpChanges(refresh);
   return { state, setState, refresh };
@@ -63,11 +72,12 @@ export function SessionMcpTray({ link, session, state, onState, disabled }: { li
     <>
       <div className="tray-h">
         MCP
-        <span className="tray-note">{state?.perSession === false ? "Codex 的 MCP 在它启动时就定了，这里只能看；它自己 config.toml 里的不在这里列" : "只改这个会话；同一任务新开的会话会沿用"}</span>
+        <span className="tray-note">{state?.amoOnly ? "本会话只加载内置 amo，外部 MCP 设置保持不变。" : state?.perSession === false ? "Codex 的 MCP 在它启动时就定了，这里只能看；它自己 config.toml 里的不在这里列" : "只改这个会话；同一任务新开的会话会沿用"}</span>
       </div>
       <div className="mcp-tray-list" data-testid="mcp-tray">
         {!state && <span className="tray-note">正在读取…</span>}
-        {state && entries.length === 0 && <span className="tray-note">没有可用的 MCP（Studio 自带的 amo 一直都在）。</span>}
+        {state?.amoStatus && <div className="mcp-entry" data-testid="mcp-built-in">内置 amo <McpStatus status={state.amoStatus} /></div>}
+        {state && !state.amoStatus && entries.length === 0 && <span className="tray-note">{state.amoOnly ? "当前未收到内置 amo 的连接状态。" : "没有配置外部 MCP。"}</span>}
         {entries.map((e) =>
           state?.perSession === false ? (
             <EntryLine key={e.name} entry={e} />
