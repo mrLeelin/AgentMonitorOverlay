@@ -89,17 +89,32 @@ export async function launchStudio(
       ...options.env,
     },
   });
-  const page = await app.firstWindow();
-  await page.waitForLoadState("domcontentloaded");
-  await page.evaluate(
-    ({ view, sidebar }) => {
-      localStorage.setItem("amo.transcriptView", view);
-      window.dispatchEvent(new CustomEvent("amo:transcript-view", { detail: view }));
-      // The task page's right column is off for people by default; most specs work in it, so it starts on here.
-      localStorage.setItem("amo.taskSidebar", sidebar ? "1" : "0");
-    },
-    { view: options.transcriptView ?? "verbose", sidebar: options.taskSidebar ?? true },
-  );
+  const close: Studio["close"] = async ({ keepData = false } = {}) => {
+    try { await app.close(); }
+    finally {
+      await Promise.all([mock?.close(), claudeMock?.close()]);
+      if (!keepData) removeTempDir(root);
+    }
+  };
+  let page: Page;
+  try {
+    page = await app.firstWindow();
+    // Electron can expose the initial about:blank after its own DOMContentLoaded, before Studio has an origin.
+    await page.waitForURL(/^https?:\/\//, { waitUntil: "domcontentloaded" });
+    await page.evaluate(
+      ({ view, sidebar }) => {
+        localStorage.setItem("amo.transcriptView", view);
+        window.dispatchEvent(new CustomEvent("amo:transcript-view", { detail: view }));
+        // The task page's right column is off for people by default; most specs work in it, so it starts on here.
+        localStorage.setItem("amo.taskSidebar", sidebar ? "1" : "0");
+      },
+      { view: options.transcriptView ?? "verbose", sidebar: options.taskSidebar ?? true },
+    );
+  } catch (error) {
+    // The caller cannot close an instance it never received. Keep any supplied data for its owner.
+    await close({ keepData: !!options.root || !!options.portable }).catch(() => {});
+    throw error;
+  }
 
   async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
     const info = JSON.parse(readFileSync(join(dataDir, "host.json"), "utf8")) as { url: string };
@@ -128,12 +143,7 @@ export async function launchStudio(
       return dir;
     },
     api,
-    close: async ({ keepData = false } = {}) => {
-      await app.close();
-      await mock?.close();
-      await claudeMock?.close();
-      if (!keepData) removeTempDir(root);
-    },
+    close,
   };
 }
 
