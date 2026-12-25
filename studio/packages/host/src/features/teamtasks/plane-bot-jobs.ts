@@ -358,10 +358,20 @@ export class PlaneBotJobs {
 
   /** Manual and scheduled removal must preserve the same Plane delivery and restoration evidence. */
   worktreeReclamation(rootId: string) {
+    const job = this.reclamationCandidate(rootId);
+    return job?.eligible() ? job : undefined;
+  }
+
+  // Inventory needs a live eligibility verdict. The minute sweep only needs one if a checkout
+  // actually qualifies for removal. Probing every archived branch synchronously stalls dispatch.
+  private reclamationCandidate(rootId: string, scheduledAt?: number) {
     if (this.host.platformUnavailable(rootId)) return;
     const topicId = this.store.getTask(rootId)?.topicId;
     const topic = topicId ? this.store.getTopic(topicId) : undefined;
     if (!topicId || !topic?.archivedAt) return;
+    const days = planeWorktreeRetentionDays(this.store), archivedAt = Date.parse(topic.archivedAt);
+    const deadline = days === null || !Number.isFinite(archivedAt) ? null : archivedAt + days * 86_400_000;
+    if (scheduledAt !== undefined && (deadline === null || scheduledAt < deadline)) return;
     const job = this.archivedExecution(rootId, topicId);
     if (!job || !this.archivedRoots(topicId).some((root) => root.rootId === rootId)) return;
     const { scope, result } = job;
@@ -374,9 +384,8 @@ export class PlaneBotJobs {
       return current?.result.id === result.id && current.scope.plan_hash === scope.plan_hash &&
         this.originalReviews.containsIntegratedDelivery(integration, result.id);
     };
-    if (!this.originalReviews.integratedDelivery(integration, result.id) || !eligible()) return;
-    const days = planeWorktreeRetentionDays(this.store), archivedAt = Date.parse(topic.archivedAt);
-    return { scope, result, eligible, reclaimAt: days === null || !Number.isFinite(archivedAt) ? null : new Date(archivedAt + days * 86_400_000).toISOString() };
+    if (!this.originalReviews.integratedDelivery(integration, result.id)) return;
+    return { scope, result, eligible, reclaimAt: deadline === null ? null : new Date(deadline).toISOString() };
   }
 
   /** Keep the proof and restore path available independently of the general archived-task deletion delay. */
@@ -401,14 +410,14 @@ export class PlaneBotJobs {
       .all() as Array<{ id: string; rootId: string; topicId: string }>;
     for (const { id, rootId, topicId } of candidates) {
       if (stopping()) break;
-      if (this.host.platformUnavailable(rootId)) continue;
-      const job = this.worktreeReclamation(rootId);
+      const job = this.reclamationCandidate(rootId, at);
       if (!job || job.scope.job_id !== id) continue;
       const { scope, result } = job;
       const eligible = () => {
+        if (stopping() || this.host.platformUnavailable(rootId)) return false;
         const days = planeWorktreeRetentionDays(this.store);
         const archivedAt = Date.parse(this.store.getTopic(topicId)?.archivedAt ?? "");
-        return !stopping() && days !== null && Number.isFinite(archivedAt) && at - archivedAt >= days * 86_400_000 && job.eligible();
+        return days !== null && Number.isFinite(archivedAt) && at - archivedAt >= days * 86_400_000 && job.eligible();
       };
       try {
         await this.reclaimExecution(scope, result, eligible);

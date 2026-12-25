@@ -265,8 +265,11 @@ export class TaskPlanWorktrees {
     let failure: unknown;
     for (const { key, spec, row } of this.planeExecutionTrees(scope, result)) {
       if (onlyKey && onlyKey !== key) continue;
+      // The recorded delivery cannot change in place. Check it before asking Git about the current branch.
+      const head = row.headCommit;
+      if (!head || !isObjectId(head) || !row.changeDigest || row.workingTreeDirty) continue;
       if (spec.reclamation?.removed || this.opening.has(key) || this.reclaiming.has(key) || !stillEligible()) continue;
-      const reclaim = this.reclaimPlaneTree(scope, key, spec, row, result.id, stillEligible);
+      const reclaim = this.reclaimPlaneTree(scope, key, spec, head, result.id, stillEligible);
       this.reclaiming.set(key, reclaim);
       try { await reclaim; }
       catch (error) { failure ??= error; }
@@ -276,10 +279,9 @@ export class TaskPlanWorktrees {
     if (onlyKey && !this.read(onlyKey)?.reclamation?.removed) throw new HostError("conflict", "工作树不符合回收条件，请刷新后检查交付、占用和 Git 状态。");
   }
 
-  private async reclaimPlaneTree(scope: WorkOrder, key: Id, spec: WorktreeSpec, row: TaskWorktreeEvidence, resultId: Id, stillEligible: () => boolean): Promise<void> {
+  private async reclaimPlaneTree(scope: WorkOrder, key: Id, spec: WorktreeSpec, head: string, resultId: Id, stillEligible: () => boolean): Promise<void> {
     const paths = this.reclamationPaths(scope, spec);
-    const head = row.headCommit;
-    if (!paths || !head || !isObjectId(head) || !row.changeDigest || row.workingTreeDirty) return;
+    if (!paths) return;
     const { workspace, directory, checkout, cwd } = paths;
     const prior = spec.reclamation;
     if (prior && (prior.head !== head || prior.resultId !== resultId)) return;

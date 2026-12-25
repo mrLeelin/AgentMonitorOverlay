@@ -20,6 +20,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
 import { leadPatchScope } from "../taskfiles/lead-patch-scope.js";
 import { originalItemFacts, originalItemIndex, workerItemIndex } from "./dispatch-facts.js";
+import { PlaneOriginalReviews } from "./plane-original-review.js";
 
 const project = "pj_fixture";
 const itemId = "cd_fixtureone";
@@ -3127,14 +3128,31 @@ it("reclaims after the selected archive deadline, preserves delivery history and
   const archived = await archive();
   expect(host.data.cleanupExpiredTasks(archived + 8 * RECLAIM_DAY)).toContain(unrelated.id);
   expect(store.getTask(rootId)?.archivedAt).toBeTruthy();
+  const ancestry = vi.spyOn(PlaneOriginalReviews.prototype, "containsIntegratedDelivery");
   await host.retention.run(archived + 14 * RECLAIM_DAY - 1);
+  expect(ancestry).not.toHaveBeenCalled();
   expect(existsSync(cwd)).toBe(true);
   host.config.updateSettings({ planeWorktreeRetentionDays: null });
   await host.retention.run(archived + 14 * RECLAIM_DAY);
   expect(existsSync(cwd)).toBe(true);
   host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
+  // Frozen dirty submissions and missing checkout evidence cannot be reclaimed, even if the branch is integrated.
+  const historyKey = "task-results:" + rootId, history = store.getKv(historyKey)!.value;
+  const saved = JSON.parse(history) as TaskResult[];
+  expect(saved.at(-1)?.worktrees?.length).toBeGreaterThan(0);
+  for (const worktrees of [[], saved.at(-1)!.worktrees!.map(row => ({ ...row, workingTreeDirty: true }))]) {
+    store.setKv(historyKey, JSON.stringify([...saved.slice(0, -1), { ...saved.at(-1)!, worktrees }]));
+    await host.retention.run(archived + 7 * RECLAIM_DAY);
+    expect(ancestry).not.toHaveBeenCalled();
+    expect(existsSync(cwd)).toBe(true);
+  }
+  store.setKv(historyKey, history);
   await Promise.all([host.retention.run(archived + 7 * RECLAIM_DAY), host.retention.run(archived + 7 * RECLAIM_DAY)]);
+  expect(ancestry).toHaveBeenCalled();
   expect(existsSync(cwd)).toBe(false);
+  ancestry.mockClear();
+  await host.retention.run(archived + 8 * RECLAIM_DAY);
+  expect(ancestry).not.toHaveBeenCalled();
   expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
   expect(git("rev-parse", "HEAD")).toBe(commit);
   expect(git("show", `${commit}:registered-project/fixture.txt`)).toBe("approved change");
