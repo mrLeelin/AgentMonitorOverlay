@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- 独立交互原型。?variant=A/B/C 对比同一段会话里的协作入口。只用示例数据。 -->
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AMO · 会话工具栏与协作进度原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101215;color:#e4e8ee;font:14px/1.65 "Microsoft YaHei UI",sans-serif;--dim:#98a1b0;--line:#333840;--accent:#8cbcff}button,textarea{font:inherit;color:inherit;background:none;border:none}button{cursor:pointer;border-radius:7px;padding:3px 7px}button:hover{background:#ffffff0e;color:white}button:focus-visible,summary:focus-visible{outline:2px solid var(--accent)}header,.row,.dock,summary,nav,.tools{display:flex;align-items:center;gap:8px}header{border-bottom:1px solid #282c32;padding:10px 18px;font-size:12px;color:var(--dim);flex-wrap:wrap}header b{color:white;font-size:14px}header small{margin-left:auto}main{width:min(90%,900px);margin:20px auto 112px}.dock{border:1px solid var(--line);border-radius:18px;padding:3px 10px;background:#1d2025;color:#dce1ea;font-size:12px;min-height:31px}.tools{flex-wrap:wrap}.tools .dock:last-child{margin-left:auto}i{font-style:normal;color:var(--dim)}.tools b{font-weight:500;color:#edbf77}.message{background:#262b33;border-radius:16px;padding:8px 16px;width:fit-content;max-width:85%;margin:clamp(28px,8vh,80px) 0 32px auto}.meta{color:var(--dim);font-size:12px}p{margin:10px 0 18px}.box{margin-top:22px;padding:12px 16px;border:1px solid #46545b;border-radius:16px;background:#191c20}.box textarea{width:100%;resize:none;outline:none}.box b{margin-left:auto;background:#77dacc;color:#101215;width:25px;height:25px;text-align:center;border-radius:50%}
+summary{list-style:none;cursor:pointer;font-size:12px;width:fit-content;color:var(--dim);max-width:100%;flex-wrap:wrap}summary::-webkit-details-marker{display:none}summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 3px 0 4px}details[open]>summary::after{transform:rotate(225deg);margin-top:3px}strong{color:var(--accent);font-weight:500}.bot{display:inline-flex;gap:5px;align-items:center;color:#e1e6ed}.part{border-left:1px solid #3d434b;padding-left:10px}.dot{width:10px;height:10px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;vertical-align:-1px;margin-right:5px}
+#A summary{padding:5px 10px;border-radius:18px;border:1px solid #343c46;background:#1a1e24;gap:10px}#B{border-left:2px solid var(--accent);padding:0 0 0 10px}#B summary{display:grid;grid-template-columns:auto auto auto;gap:3px 12px}#B .second{grid-column:1/3}#B summary:after{grid-column:3;grid-row:1/3}#C{position:relative}#inbox{margin-left:auto}#inbox:not(:empty)+b{margin-left:0}#C .panel{position:absolute;right:0;z-index:1;box-shadow:0 14px 48px #0009;width:min(510px,88vw)}.panel{max-width:540px;margin-top:8px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:#191c21;font-size:12px}.panel .row{padding:5px 0;flex-wrap:wrap}.panel .row>i{margin-left:auto}.panel footer{border-top:1px solid var(--line);padding-top:6px;margin-top:4px;color:var(--dim)}
+nav{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:6px;background:#eef2f7;color:#293245;border-radius:18px;box-shadow:0 10px 38px #0008;font-size:13px;white-space:nowrap;z-index:2}nav button:hover{background:#dae0ea;color:#223}nav button[aria-pressed=true]{background:#27364b;color:#fff}nav button{padding:6px 10px;border-radius:12px}@media(max-width:580px){nav{gap:0;font-size:11px}nav button{padding:5px}.wide{display:none}.tools .dock:last-child{margin-left:0}}
+.bot-avatar { display: inline-grid; flex: none; place-items: center; overflow: hidden; border-radius: 50%; background: hsl(var(--avatar-hue) 39% 87%); color: hsl(var(--avatar-hue) 51% 22%); font-weight: 700; line-height: 1; vertical-align: middle; }
+.bot-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bot-avatar-face { width: 78%; height: 78%; background: currentColor; mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%203v3M3%2012v3m18-3v3%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%227%22%20width%3D%2214%22%20height%3D%2213%22%20rx%3D%224%22%2F%3E%3Cpath%20d%3D%22M9%2012v1m6-1v1m-5%203q2%201.5%204%200%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat; }
+</style>
+<header><b>AMO Studio</b>　 /　任务　 /　启动异常排查 <small>交互原型 · 示例数据</small></header>
+<main>
+<div class="tools"><span class="dock">#34　启动异常排查 <i>·</i> <span aria-hidden="true">◈</span> 示例模型 <i>思考 高</i></span><span class="dock"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="4" r="2"/><path d="M4 5v6m8-5q0 4-8 4"/></svg> fix/startup <b>Diff 3</b></span><span class="dock wide">追踪　 分支　 归档　 ···</span></div>
+<div class="message">定位启动失败的原因，修复后再独立复核。</div>
+<div class="meta">已完成　·　用时 37 秒</div>
+<p>已复现配置缺失时的启动异常。修复和复核已安排，第一步正在执行。</p>
+<div id="progress"></div>
+<div class="box"><textarea rows="2" placeholder="继续输入消息…" aria-label="示例输入框"></textarea><div class="row meta" style="flex-wrap:wrap">＋　 ◈ 示例模型　 思考 高 <div id="inbox"></div><b>↑</b></div></div>
+</main>
+<nav aria-label="原型方案"><button aria-label="上一个">←</button><button>A　单行进度</button><button>B　双行接力</button><button>C　输入栏</button><button aria-label="下一个">→</button></nav>
+<script>
+const bot=['<span class="bot"><span class="bot-avatar" aria-hidden="true" style="width:18px;height:18px;--avatar-hue:237"><span class="bot-avatar-face"></span></span>排查员</span>','<span class="bot"><span class="bot-avatar" aria-hidden="true" style="width:18px;height:18px;--avatar-hue:357"><span class="bot-avatar-face"></span></span>复核员</span>'];
+const state='<strong><span class="dot"></span>正在执行</strong>';
+const variants=[
+ state+bot[0]+'<span class="part">第 1 步</span>已验收 0/2',
+ bot[0]+state+'<span class="second">'+bot[1]+'　等待上一步验收</span>',
+ '<strong>协作 0/2</strong>'];
+const controls=[...document.querySelectorAll('nav button')];let index=0;
+function render(n){
+ index=(n+3)%3;const key="ABC"[index];
+ for(const id of ["progress","inbox"])document.getElementById(id).replaceChildren();
+ const mount=document.getElementById(index===2?"inbox":"progress");
+ mount.innerHTML='<details id="'+key+'"><summary>'+variants[index]+'</summary><div class="panel"><div class="row">'+bot[0]+' 修复配置缺失时的启动异常 <i>可写项目</i>'+state+'</div><div class="row">'+bot[1]+' 核对修复并验证重启 <i>只读</i> 等待验收</div><footer>第 1 步　·　已验收 0/2　·　原要求与授权记录</footer></div></details>';
+ controls.slice(1,4).forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+}
+function change(n){render(n);const url=new URL(location.href);url.searchParams.set("variant","ABC"[index]);try{history.replaceState(null,"",url)}catch{location.href=url}}
+controls.forEach((b,i)=>b.onclick=()=>change(i===0?index-1:i===4?index+1:i-1));
+document.onkeydown=e=>{if(e.target.closest('textarea,input,[contenteditable]'))return;if(['ArrowLeft','ArrowRight'].includes(e.key))change(index+(e.key==="ArrowLeft"?-1:1))};
+render(Math.max(0,["A","B","C"].indexOf(new URL(location.href).searchParams.get("variant"))));
+</script></html>
