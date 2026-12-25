@@ -169,9 +169,11 @@ it.skipIf(process.platform !== "win32")("requires a passing NUnit case for the e
     writeResult(method + "Other", "Passed");
     await expect(verifySequenceResults(path, method)).rejects.toThrow();
     writeResult(method, "Failed");
-    await expect(verifySequenceResults(path, method)).rejects.toThrow();
+    await expect(verifySequenceResults(path, method)).rejects.toThrow(/未证实指定 PlayMode/);
     writeResult(method, "Passed", "EditMode");
     await expect(verifySequenceResults(path, method)).rejects.toThrow();
+    writeFileSync(path, "<test-run>");
+    await expect(verifySequenceResults(path, method)).rejects.toThrow(/XML 格式无效/);
   } finally { removeTempDir(dir); }
 });
 
@@ -394,6 +396,28 @@ it("keeps each interrupted recovery attempt and leaves ambiguous ignored files a
     expect(readFileSync(join(project, "LogData", "notes.txt"), "utf8")).toBe("local notes");
     expect(existsSync(join(project, "empty"))).toBe(true);
   } finally { removeTempDir(dir); }
+});
+
+it("retains diagnostic frames on a verifier failure without reporting a candidate failure or accepting the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-checker-error-"));
+  const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
+    await started(process.pid);
+    writeFileSync(join(dir, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"complete"}\nAMO_UNITY_RUN_COMPLETE\n');
+  });
+  const nunit = vi.spyOn(sequence, "verifySequenceResults").mockRejectedValue(new sequence.NUnitInspectionError("核验进程不可用"));
+  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
+  const cleanup = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
+  try {
+    writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method, expectedChecks: 1 })));
+    await runUnityReviewProcess(dir);
+    const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    expect(status).toMatchObject({ state: "failed", failureStage: "environment", video: true, evidence: { nunitPassed: false, completion: false } });
+    expect(status.message).toContain("核验进程不可用");
+    expect(encode).toHaveBeenCalledOnce();
+  } finally {
+    cleanup.mockRestore(); encode.mockRestore(); nunit.mockRestore(); editor.mockRestore();
+    removeTempDir(dir);
+  }
 });
 
 it.each([true, false])("classifies an archive failure without masking the PlayMode outcome (passed: %s)", async (passed) => {

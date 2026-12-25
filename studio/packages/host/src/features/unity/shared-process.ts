@@ -10,7 +10,7 @@ import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@a
 import type { UnityRecipe, UnityRunEvidence } from "../../plugins/unity.js";
 import { UNITY_COMPLETE, UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
 import { readUnityFailureDiagnostics, UnityBuildFailure } from "./diagnostics.js";
-import { encodeSequence, runSequenceEditor, sequenceEditorArgs, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./shared-sequence.js";
+import { encodeSequence, NUnitInspectionError, runSequenceEditor, sequenceEditorArgs, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./shared-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
@@ -221,13 +221,16 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       }
     }
   } catch (error) {
-    if (error instanceof UnityBuildFailure || error instanceof KitError || (error instanceof Error && ["Unity PlayMode 测试超时。", "Unity 编译超时。"].includes(error.message))) failureStage = "environment";
+    if (error instanceof UnityBuildFailure || error instanceof KitError || error instanceof NUnitInspectionError || (error instanceof Error && ["Unity PlayMode 测试超时。", "Unity 编译超时。"].includes(error.message))) failureStage = "environment";
     message = error instanceof Error ? error.message.slice(0, 1200) : "无法运行 Unity 或录制窗口。";
     if (sequenceStarted && !sequenceEncoding && spec.recipe?.kind === "sequence") {
       const outcome = await readUnityChecks(log, true).catch(() => undefined);
-      if (outcome?.complete && outcome.checks.some((row) => !row.passed)) {
+      // Keep the recording for diagnosis even when the verifier could not start. The run stays failed.
+      const inspectFailed = error instanceof NUnitInspectionError;
+      if (outcome?.complete && (outcome.checks.some((row) => !row.passed) ||
+          inspectFailed && outcome.checks.length > 0 && outcome.checks.length === spec.expectedChecks)) {
         try {
-          await write({ state: "recording", message: "本轮断言未通过，正在编码诊断录像。" });
+          await write({ state: "recording", message: inspectFailed ? "NUnit 核验未完成，正在保存诊断录像。" : "本轮断言未通过，正在编码诊断录像。" });
           await encodeSequence(dir);
           videosaved = true;
         } catch (error) {

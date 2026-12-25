@@ -126,6 +126,9 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   }
 }
 
+/** A checker failure cannot prove a defect in the candidate or authorize an automatic return. */
+export class NUnitInspectionError extends Error {}
+
 /** Both the primary and additional names are NUnit fullnames without the launch selector. */
 export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false): Promise<void> {
   const names = playModeNames(test, additionalTests);
@@ -140,7 +143,7 @@ $reader = [System.Xml.XmlReader]::Create($env:AMO_NUNIT_RESULT_PATH, $settings)
 try {
   $xml = New-Object System.Xml.XmlDocument
   $xml.XmlResolver = $null
-  $xml.Load($reader)
+  try { $xml.Load($reader) } catch [System.Xml.XmlException] { exit 9 }
   $root = $xml.DocumentElement
   $expected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($name in $env:AMO_NUNIT_TEST_NAME.Split(';')) { if (!$expected.Add($name)) { exit 2 } }
@@ -204,7 +207,11 @@ try {
     if (code === 3) throw new Error("批量画面验收的 tests.xml 须由主方法的 output 单独提供与 Editor 日志一致的 READY、CHECK、COMPLETE。无法记录方法输出时请只运行主方法。");
     const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 PlayMode 平台记录"]]).get(code ?? 0);
     if (issue) throw new Error("本轮 tests.xml " + issue + "，预期 " + names.join(";"));
-    throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
+    if (code === 9) throw new Error("本轮 tests.xml 的 XML 格式无效或包含不允许的外部定义，请核对 NUnit 原始文件。");
+    if (code === 2) throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
+    const reason = (error as { killed?: boolean }).killed ? "检查超时" :
+      typeof code === "number" ? `检查进程退出码 ${code}` : "检查进程未能正常启动或结束";
+    throw new NUnitInspectionError(`NUnit 核验程序未能完成（${reason}）。请保留候选和原始证据，核对本机 PowerShell 与文件访问后复测同一版本。`);
   }
 }
 

@@ -364,6 +364,10 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     expect(launches).toHaveLength(1);
     const videoEvidence = { nunitPassed: false, logVerified: false, video: true, completion: true, assertions: null };
     saveStatus(firstDir, { state: "ready", video: true, evidence: videoEvidence });
+    // Finishing the recovered checkout, preparing the next candidate and observing its recorder
+    // are separate transitions. A slow Git cleanup should not consume the recorder's polling budget.
+    await vi.waitFor(() => expect(queue.view(first)?.current?.state, queue.view(first)?.current?.message).toBe("ready"), waitOptions);
+    await vi.waitFor(() => expect(launches).toHaveLength(2), waitOptions);
     await vi.waitFor(() => {
       expect(queue.view(second)?.current?.state, queue.view(second)?.current?.message).toBe("recording");
       expect(launches).toHaveLength(2);

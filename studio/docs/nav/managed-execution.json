@@ -16,6 +16,8 @@
     "anchors": [
       { "label": "执行会话隔离启动器的临时 Git 配置", "path": "studio/packages/host/src/runtime/agent-env.ts", "anchor": "export function withoutHostEnv" },
       { "label": "验收脚本在两种 PowerShell 环境下核对文件", "path": "studio/packages/host/src/features/verification/powershell-hash.ts", "anchor": "export const fileHashCommand" },
+      { "label": "区分 NUnit 核验环境异常和用例失败", "path": "studio/packages/host/src/features/unity/shared-sequence.ts", "anchor": "export class NUnitInspectionError" },
+      { "label": "协作主控首条指令的发送时机", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "const deferredFirst =" },
       { "label": "受管协作入口", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async startPeer(" },
       { "label": "负责人选择", "path": "studio/packages/host/src/store/execution-owner.ts", "anchor": "export function executionOwner" },
       { "label": "回报送达和交付版本", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private pendingPeer(" },
