@@ -35,9 +35,12 @@ import {
   dshAccountFile,
   dshAccountSignedIn,
   readDshAuth,
+  readDshDesktopPath,
+  readDshSource,
   resolveDsh,
   type DshPermissionMode,
 } from "./install.js";
+import { prepareDshDesktop } from "@amo-studio/locate";
 
 /** Starting a DeepSeek session that has no way to sign in (设置 → 模型 → DeepSeek). */
 const ACCOUNT_SIGN_IN = "DSH 桌面版还没有登录 DeepSeek 账号：打开 DeepSeek Harness 桌面版登录，或者在 设置 → 模型 → DeepSeek 里改用 API Key";
@@ -638,21 +641,21 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     } finally { if (live.visionRequest === controller) live.visionRequest = undefined; }
   }
 
+  private readonly modelProbes = new Map<ModelProfile, Promise<unknown>>();
+
   async choices(profileId: Id, refresh = false): Promise<ProfileChoices> {
     const profile = this.profile(profileId);
     const own = this.ownModels(profile);
     let config = refresh && !own ? null : this.cachedOptions(profile);
     if (!config) {
       // Asked on this profile's own sign-in (a third-party channel's key, or the built-in one's account or key).
-      if (refresh && !own) {
-        try {
-          await this.probe(profile);
-        } catch (err) {
-          throw this.explain(err);
-        }
-      } else {
-        await this.probe(profile).catch(() => undefined);
+      let pending = this.modelProbes.get(profile);
+      if (!pending) {
+        pending = this.probe(profile).finally(() => this.modelProbes.delete(profile));
+        this.modelProbes.set(profile, pending);
       }
+      try { await pending; }
+      catch (err) { if (refresh && !own) throw this.explain(err); }
       config = this.cachedOptions(profile);
     }
     const base = { profileId, permissions: DSH_PERMISSIONS, defaultPermission: DSH_DEFAULT_PERMISSION };
@@ -818,6 +821,10 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
 
   /** Starts DSH for `profile` (null: the built-in one) and opens a session, no model call; keeps the models it offers. */
   private async probe(profile: ModelProfile | null): Promise<{ protocolVersion: number; models: number }> {
+    if (!this.options.agent && readDshSource(this.store) !== "clone") {
+      await prepareDshDesktop(this.options.env ?? process.env, readDshDesktopPath(this.store));
+      if (this.closing) throw new Error("Host 正在关闭。");
+    }
     const probe = join(this.options.dir, "probe");
     mkdirSync(probe, { recursive: true });
     let conn: AcpConnection | null = null;
@@ -875,7 +882,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       command = this.options.agent.command;
       args = [...this.options.agent.args];
     } else {
-      const launch = resolveDsh(this.store, env);
+      const launch = resolveDsh(this.store, env, false);
       if ("error" in launch) throw Object.assign(new Error(launch.error), { code: "bad_request" });
       command = launch.command;
       args = [...launch.args, ...DSH_ACP_ARGS];

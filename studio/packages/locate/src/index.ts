@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -89,24 +89,43 @@ let registered: { at: number; dirs: string[] } | null = null;
  * the one place here that starts a program, so it is asked only when the usual folder has no app, and kept a minute.
  * AMO_STUDIO_DSH_REGISTRY=0 leaves it out (the tests' pretend machines).
  */
-export function dshRegisteredDirs(env: Env = process.env): string[] {
-  if (process.platform !== "win32" || env.AMO_STUDIO_DSH_REGISTRY === "0") return [];
-  if (registered && Date.now() - registered.at < REGISTRY_FRESH_MS) return registered.dirs;
+function registryCommand() {
   const script =
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
     `Get-ItemProperty ${UNINSTALL_KEYS.map((k) => `'${k}'`).join(", ")} -ErrorAction SilentlyContinue | ` +
     "Where-Object { $_.DisplayName -like 'DeepSeek Harness*' } | " +
     "ForEach-Object { if ($_.InstallLocation) { $_.InstallLocation } elseif ($_.DisplayIcon) { Split-Path (($_.DisplayIcon -replace ',\\d+$', '') -replace '\"', '') } }";
-  let dirs: string[] = [];
+  const shell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return { shell, args: ["-NoProfile", "-NonInteractive", "-Command", script] };
+}
+
+function rememberDirs(out: string) {
+  registered = { at: Date.now(), dirs: [...new Set(out.split(/\r?\n/).map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean))] };
+  return registered.dirs;
+}
+
+export function dshRegisteredDirs(env: Env = process.env): string[] {
+  if (process.platform !== "win32" || env.AMO_STUDIO_DSH_REGISTRY === "0") return [];
+  if (registered && Date.now() - registered.at < REGISTRY_FRESH_MS) return registered.dirs;
+  const { shell, args } = registryCommand();
   try {
-    const shell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const out = execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] });
-    dirs = [...new Set(out.split(/\r?\n/).map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean))];
-  } catch {
-    dirs = [];
-  }
-  registered = { at: Date.now(), dirs };
-  return dirs;
+    return rememberDirs(execFileSync(shell, args, { encoding: "utf8", windowsHide: true, timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch { return rememberDirs(""); }
+}
+
+let checking: Promise<void> | undefined;
+/** Resolve a cold registry fallback before the synchronous launch path, sharing simultaneous probes. */
+export async function prepareDshDesktop(env: Env, chosen: string | null) {
+  if (process.platform !== "win32" || env.AMO_STUDIO_DSH_REGISTRY === "0" || env.AMO_STUDIO_DSH_DESKTOP !== undefined ||
+      registered && Date.now() - registered.at < REGISTRY_FRESH_MS || locateDshDesktop(env, chosen, () => [])) return;
+  const { shell, args } = registryCommand();
+  const prior = registered;
+  return checking ??= new Promise<void>(resolve => {
+    execFile(shell, args, { encoding: "utf8", windowsHide: true, timeout: 10_000 }, (error, stdout) => {
+      if (prior === registered) rememberDirs(error ? "" : stdout);
+      resolve();
+    });
+  }).finally(() => { checking = undefined; });
 }
 
 /** The desktop app found, and where: AMO_STUDIO_DSH_DESKTOP, the folder the person chose, the usual one, or the registry's. */

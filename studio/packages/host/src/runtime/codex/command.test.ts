@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { npmNativeCommand } from "./command.js";
+import { npmNativeCommand, resolveCodexCommandAsync } from "./command.js";
 
 let root: string | undefined;
 afterEach(() => {
@@ -23,6 +23,12 @@ function fakeInstall(nested: boolean): string {
 }
 
 describe("npmNativeCommand", () => {
+  it("shares cold npm discovery and still honors explicit paths", async () => {
+    const [first, second] = await Promise.all([resolveCodexCommandAsync({}), resolveCodexCommandAsync({})]);
+    expect(first).toBe(second);
+    await expect(resolveCodexCommandAsync({ AMO_STUDIO_CODEX: "custom.exe" })).resolves.toEqual({ command: "custom.exe", prefixArgs: [], env: {}, source: "env" });
+    await expect(resolveCodexCommandAsync({ AMO_STUDIO_CODEX: "local.js" })).resolves.toMatchObject({ command: process.execPath, prefixArgs: ["local.js"], source: "env" });
+  });
   it("runs the platform binary of the npm package directly, with the env its launcher script sets", () => {
     const exe = fakeInstall(false);
     const cmd = npmNativeCommand(root!, "win32-x64")!;

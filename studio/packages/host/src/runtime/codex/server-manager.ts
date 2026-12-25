@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { timeSync } from "../../core/stalls.js";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
@@ -11,7 +11,7 @@ import type { CredentialReader } from "../credentials.js";
 import { withoutHostEnv } from "../agent-env.js";
 import { lowerAgentPriority } from "../priority.js";
 import { codexServerSpec, profileGone, type CodexProviderDef } from "../profiles.js";
-import { resolveCodexCommand, type CodexCommand } from "./command.js";
+import { resolveCodexCommandAsync, type CodexCommand } from "./command.js";
 import { CodexRpcClient } from "./rpc-client.js";
 import { prepareDxxCatalog } from "./dxx-catalog.js";
 import { networkEnv } from "../network.js";
@@ -144,7 +144,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
     const child = entry.child;
     entry.child = null;
     if (child) await killTree(child, null);
-    else if (entry.pid && isOurServer(entry.pid, this.tokenFile(entry.profileId))) await killTree(null, entry.pid);
+    else if (entry.pid) await stopOwnedServer(entry.pid, this.tokenFile(entry.profileId));
     await entry.starting?.catch(() => undefined);
     entry.pid = null;
     // The launcher may exit before codex.exe releases the socket; wait until nothing listens any more.
@@ -230,7 +230,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       }
       signal.throwIfAborted();
       // Only kill a leftover pid when its command line proves it is our server (pids get reused).
-      if (entry.pid && isOurServer(entry.pid, this.tokenFile(entry.profileId))) await killTree(null, entry.pid);
+      if (entry.pid) await stopOwnedServer(entry.pid, this.tokenFile(entry.profileId), signal);
       entry.pid = null;
     }
     for (let attempt = 1; ; attempt++) {
@@ -282,7 +282,8 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
   private async spawnServer(entry: Entry, signal: AbortSignal): Promise<void> {
     const profile = this.options.profiles.find((p) => p.id === entry.profileId)!;
     const spec = codexServerSpec(profile, this.options.profiles, this.options.credentials, { providers: this.options.providers, mcp: this.options.mcp?.() ?? null, extraMcp: this.extraMcp() });
-    const cmd = this.options.codexCommand ?? resolveCodexCommand();
+    const cmd = this.options.codexCommand ?? await resolveCodexCommandAsync();
+    signal.throwIfAborted();
     if (spec.useDxxCatalog || spec.codexOverrides?.length) {
       try {
         const catalog = await prepareDxxCatalog(cmd, this.options.dataDir, withoutWindowsApps({ ...withoutHostEnv(process.env), ...cmd.env, ...this.options.env }), signal, spec.codexOverrides, !!spec.useDxxCatalog);
@@ -482,17 +483,22 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
   }
 }
 
-/** True when `pid` is alive and its command line references our token file, i.e. it is a server we started. */
-function isOurServer(pid: number, tokenFile: string): boolean {
-  if (process.platform !== "win32") return false;
+/** Check ownership asynchronously before stopping a leftover server. */
+async function stopOwnedServer(pid: number, tokenFile: string, signal?: AbortSignal): Promise<void> {
+  if (process.platform !== "win32") return;
   try {
     // On stdin, not as an encoded command (10-28: an antivirus took encoded PowerShell in Studio for a trojan). UTF-8 out,
     // so a token file under a folder with a Chinese name still matches.
     const script = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); (Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine\n`;
-    const commandLine = execFileSync("powershell", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], { encoding: "utf8", windowsHide: true, input: script, stdio: ["pipe", "pipe", "ignore"] });
-    return commandLine.includes("app-server") && commandLine.toLowerCase().includes(tokenFile.toLowerCase());
+    const commandLine = await new Promise<string>((resolve) => {
+      const child = execFile("powershell", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], { encoding: "utf8", windowsHide: true, timeout: 10000, signal },
+        (error, stdout) => resolve(error ? "" : stdout));
+      child.stdin?.on("error", () => resolve(""));
+      child.stdin?.end(script);
+    });
+    if (!signal?.aborted && commandLine.includes("app-server") && commandLine.toLowerCase().includes(tokenFile.toLowerCase())) await killTree(null, pid);
   } catch {
-    return false;
+    // An unverifiable PID must never be killed.
   }
 }
 
@@ -542,7 +548,10 @@ async function killTree(child: ChildProcess | null, pid: number | null): Promise
   const target = child?.pid ?? pid;
   if (!target) return;
   if (child && (child.exitCode !== null || child.signalCode !== null)) return;
-  killTreeSync(target);
+  if (process.platform === "win32") {
+    await new Promise<void>(resolve => execFile("taskkill", ["/pid", String(target), "/T", "/F"], { windowsHide: true, timeout: 10000 }, () => resolve()));
+  } else killTreeSync(target);
+  if (child && (child.exitCode !== null || child.signalCode !== null)) return;
   if (!child) return;
   await new Promise<void>((resolve) => {
     const done = () => {

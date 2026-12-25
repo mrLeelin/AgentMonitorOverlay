@@ -88,7 +88,7 @@ export interface DshInstall {
 }
 
 /** What is in the folder: is it a DSH clone, is it built, which version and commit. Null when it is not a clone. */
-export function describeDsh(path: string): DshInstall | null {
+export function describeDsh(path: string, metadata = true): DshInstall | null {
   const pkg = join(path, ...DSH_CLI_PACKAGE);
   if (!existsSync(pkg)) return null;
   let version: string | null = null;
@@ -99,7 +99,7 @@ export function describeDsh(path: string): DshInstall | null {
   }
   let commit: string | null = null;
   let commitDate: string | null = null;
-  try {
+  if (metadata) try {
     const out = execFileSync("git", ["-C", path, "log", "-1", "--format=%h %cs"], { encoding: "utf8", windowsHide: true, timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
     [commit = null, commitDate = null] = out.split(" ") as [string?, string?];
   } catch {
@@ -231,12 +231,14 @@ export interface DshLaunch {
 }
 
 /** What DeepSeek · DSH sessions run on, or why they cannot. */
-export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): DshLaunch | { error: string } {
+export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env, metadata = true): DshLaunch | { error: string } {
   // Existing DSH sessions and third-party DSH channels still need their original engine after selecting API direct.
   const source = readDshSource(kv) === "clone" ? "clone" : "auto";
   if (source === "auto") {
-    const desktop = findDesktopDsh(env, readDshDesktopPath(kv));
-    if (desktop) return { kind: "desktop", path: desktop.dir, command: desktop.exe, args: [...DESKTOP_ARGS, desktop.cli], env: { ELECTRON_RUN_AS_NODE: "1" }, version: desktop.version, commit: null };
+    // Model pickers and launches only need the executable. Version probes belong to explicit checks.
+    const chosen = readDshDesktopPath(kv);
+    const desktop = metadata ? findDesktopDsh(env, chosen) : locateDshDesktop(env, chosen);
+    if (desktop) return { kind: "desktop", path: desktop.dir, command: desktop.exe, args: [...DESKTOP_ARGS, desktop.cli], env: { ELECTRON_RUN_AS_NODE: "1" }, version: "version" in desktop && typeof desktop.version === "string" ? desktop.version : null, commit: null };
   }
   const path = readDshPath(kv);
   if (!path) {
@@ -247,7 +249,7 @@ export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): D
           : "还没有设置 DSH 源码位置（设置 → 模型 → DeepSeek Harness）",
     };
   }
-  const install = describeDsh(path);
+  const install = describeDsh(path, metadata);
   if (!install) return { error: `${path} 不是 DSH 源码克隆（没有 apps/cli）` };
   if (!install.built) return { error: `DSH 还没有构建：在 ${path} 运行 pnpm install 和 pnpm run build:artifacts` };
   const node = resolveNode(env);
@@ -257,7 +259,7 @@ export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): D
 
 /** Why sessions cannot run on DSH right now, or null when they can. */
 export function dshUnavailable(kv: KvStore, env: NodeJS.ProcessEnv = process.env): string | null {
-  const launch = resolveDsh(kv, env);
+  const launch = resolveDsh(kv, env, false);
   return "error" in launch ? launch.error : null;
 }
 

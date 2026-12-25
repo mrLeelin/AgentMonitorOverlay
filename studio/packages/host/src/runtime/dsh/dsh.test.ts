@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DshRuntime } from "../../host-runtimes.js";
+import { Store } from "../../store/store.js";
+import { StaticCredentialReader } from "../credentials.js";
 import type { DshStatus, ModelProfile, StateSnapshot } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { startHost, type RunningHost } from "../../host-process.js";
@@ -84,6 +87,20 @@ describe("DSH clone setting", () => {
     removeTempDir(root);
     if (desktopBefore === undefined) delete process.env.AMO_STUDIO_DSH_DESKTOP;
     else process.env.AMO_STUDIO_DSH_DESKTOP = desktopBefore;
+  });
+
+  it("shares concurrent profile probes and lets the next refresh retry after a failure", async () => {
+    const store = new Store(":memory:");
+    const profile: ModelProfile = { id: "dsh-deepseek", label: "DSH", runtime: "dsh", provider: "deepseek-official", model: null };
+    const runtime = new DshRuntime({ store, profiles: [profile], credentials: new StaticCredentialReader({}), dir: root });
+    try {
+      const probe = vi.spyOn(runtime as unknown as { probe(): Promise<unknown> }, "probe").mockRejectedValue(new Error("offline"));
+      const responses = await Promise.allSettled([runtime.choices(profile.id), runtime.choices(profile.id, true)]);
+      expect(responses.map(r => r.status)).toEqual(["fulfilled", "rejected"]);
+      expect(probe).toHaveBeenCalledTimes(1);
+      await runtime.choices(profile.id);
+      expect(probe).toHaveBeenCalledTimes(2);
+    } finally { await runtime.closeAll(); store.close(); }
   });
 
   it("keeps the DSH profile out of the pickers until a built clone is set; reads its version", async () => {

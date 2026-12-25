@@ -1,4 +1,4 @@
-import { execFileSync, execSync } from "node:child_process";
+import { exec, execFileSync, execSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
@@ -64,7 +64,23 @@ export function resolveCodexCommand(env: NodeJS.ProcessEnv = process.env): Codex
   const explicit = env.AMO_STUDIO_CODEX;
   if (explicit) return explicit.endsWith(".js") ? nodeRunner(explicit, "env") : { command: explicit, prefixArgs: [], env: {}, source: "env" };
   if (cached) return cached;
-  const root = npmGlobalRoot();
+  return fromGlobalRoot(npmGlobalRoot());
+}
+
+let locating: Promise<CodexCommand> | undefined;
+
+/** Cold starts across profiles share one npm lookup without blocking unrelated Host requests. */
+export async function resolveCodexCommandAsync(env: NodeJS.ProcessEnv = process.env): Promise<CodexCommand> {
+  if (env.AMO_STUDIO_CODEX || cached) return resolveCodexCommand(env);
+  return locating ??= new Promise<CodexCommand>((resolve, reject) => {
+    exec("npm root -g", { encoding: "utf8", windowsHide: true, timeout: 15000 }, (error, stdout) => {
+      try { resolve(cached ?? fromGlobalRoot(error ? null : stdout.trim())); }
+      catch (err) { reject(err); }
+    });
+  }).finally(() => { locating = undefined; });
+}
+
+function fromGlobalRoot(root: string | null): CodexCommand {
   const script = root ? join(root, "@openai", "codex", "bin", "codex.js") : null;
   const native = root && script && existsSync(script) ? npmNativeCommand(root) : null;
   cached = native ?? (script && existsSync(script) ? nodeRunner(script, "npm-global") : { command: "codex", prefixArgs: [], env: {}, source: "path" });
