@@ -574,14 +574,15 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!again || personsMessage(this.store.getItem(again))) this.asks.closeAsync(sessionId);
     const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     let row = again;
-    if (st.activeTurnId) {
+    const steerTurn = st.activeTurnId;
+    if (steerTurn) {
       delete st.failover;
       // Studio's row from the start; Codex echoes the id back with the message once it read it (events.ts).
       const clientId = randomUUID();
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: st.activeTurnId }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
@@ -590,7 +591,10 @@ export abstract class CodexRuntime extends RuntimeBase {
         await this.verifyDeliveryTools(handle, this.requireSession(sessionId), session.runtimeRef!, options.purpose ?? "work");
         this.assertCurrentMessage(sessionId, row, options.confirmedEarly);
         options.beforeDispatch?.();
-        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: st.activeTurnId, input, clientUserMessageId: clientId });
+        // turn/completed can land during MCP verification. afterTurn is queued behind this send and owns any
+        // unread row, including the distinction between a person's follow-up and a paused inbox message.
+        if (st.activeTurnId !== steerTurn || st.sent.get(clientId) !== entry) return { mode: "start" };
+        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: steerTurn, input, clientUserMessageId: clientId });
         // An async question answered while its turn still runs: the session runs again (unless something else waits).
         if (this.store.getSession(sessionId)?.status === "awaiting-answer") this.asks.afterAnswer(sessionId);
         if (options.now) await this.sendNow(sessionId, row);
@@ -598,6 +602,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       } catch (err) {
         // The turn ended meanwhile and afterTurn took the message on to the next turn: it is on its way.
         if (st.sent.get(clientId) !== entry) return { mode: "start" };
+        if (!st.activeTurnId && err instanceof RpcError && /expectedTurnId does not match the active turn/i.test(err.message)) return { mode: "start" };
         st.sent.delete(clientId);
         // The turn ended as the message went out (its turn/completed not handled yet): it starts the next turn instead
         // of failing (2026-10-21: "turn/steer: no active turn to steer").

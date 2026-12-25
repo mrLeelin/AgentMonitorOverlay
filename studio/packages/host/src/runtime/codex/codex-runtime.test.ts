@@ -961,6 +961,32 @@ describe("CodexRuntime", () => {
     expect(servers.fakes.get("p-ds")!.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef });
   });
 
+  it("delivers once when the active turn ends during the managed MCP preflight, without steering a null turn", async () => {
+    const manager = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: manager.id });
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[busy: 350]]", firstMessagePurpose: "inquiry" });
+    await until(() => session(s.id).status === "running");
+    const handle = await servers.ensure("p-ds"), request = handle.client.request.bind(handle.client);
+    const methods: string[] = [];
+    vi.spyOn(handle.client, "request").mockImplementation((async (method: string, params: never) => {
+      methods.push(method);
+      if (method === "mcpServerStatus/list") {
+        await until(idle(s.id), "prior turn completed while checking tools");
+        return { data: [{ name: "amo", runtimeStatus: "ready", tools: { task_get: { name: "task_get" }, task_submit_result: { name: "task_submit_result" } } }] };
+      }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    const message = "请核对修订版";
+    expect(await runtime.sendMessage(s.id, message, [], { purpose: "work", fromPerson: true })).toEqual({ mode: "start" });
+    await until(() => lastAgent(s.id)?.markdown === "FAKE: " + message && idle(s.id)(), "single follow-up");
+    expect(methods).toContain("mcpServerStatus/list");
+    expect(methods).not.toContain("turn/steer");
+    expect(methods.filter(method => method === "turn/start")).toHaveLength(1);
+    const sent = items(s.id).filter(item => item.type === "user" && item.text === message);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("delivery", "unsent");
+  });
+
   it("blocks steering a work turn when AMO MCP is disabled and surfaces its status", async () => {
     const manager = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
     store.updateTask(taskId, { managerTaskId: manager.id });

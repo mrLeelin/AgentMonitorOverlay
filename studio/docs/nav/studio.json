@@ -680,7 +680,7 @@
     {
       "id": "runtime.codex",
       "label": "Codex runtime（codex app-server）",
-      "aliases": ["Codex", "CodexRuntime", "app-server", "CodexServerManager", "gen:codex", "codex 协议类型", "输出速度", "测速", "tok/s", "token/s", "首字等待", "Fast 继承", "本轮计时"],
+      "aliases": ["Codex", "CodexRuntime", "app-server", "CodexServerManager", "gen:codex", "codex 协议类型", "输出速度", "测速", "tok/s", "token/s", "首字等待", "Fast 继承", "本轮计时", "turn/steer", "追加消息"],
       "category": "runtime",
       "purpose": "Codex 会话：Studio 起用户装的 codex 的 app-server，走 JSON-RPC；协议类型从本机 codex 生成（protocol 包 `npm run gen:codex`）；每条命令都问（不开沙箱）。",
       "steps": [
@@ -688,6 +688,8 @@
       ],
       "anchors": [
         { "label": "CodexRuntime", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "export abstract class CodexRuntime" },
+        { "label": "追加前复查原回合与消息归属", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "const steerTurn = st.activeTurnId" },
+        { "label": "回合结束后接续未读消息", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private async afterGoalTurn(" },
         { "label": "app-server 进程", "path": "studio/packages/host/src/runtime/codex/server-manager.ts", "anchor": "export class CodexServerManager" },
         { "label": "事件转会话行", "path": "studio/packages/host/src/runtime/codex/events.ts" },
         { "label": "输出采样和重叠等待计时", "path": "studio/packages/host/src/runtime/codex/turn-clock.ts", "anchor": "export class CodexTurnClock" },
