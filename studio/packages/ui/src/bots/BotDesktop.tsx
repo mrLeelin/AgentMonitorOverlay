@@ -138,7 +138,7 @@ function videoFile(file: File) {
   return file.type.startsWith("video/") || /\.(mov|webm|mp4|mkv|avi|m4v|flv|wmv|mpeg|mpg|ogv|m2ts|3gp)$/i.test(file.name);
 }
 
-function DesktopDraft({ bot, link, live, desktop, state, files }: { bot: StudioBot; link: HostLink; live: boolean; desktop?: boolean; state?: StateSnapshot; files?: File[] }) {
+export function DesktopDraft({ bot, link, live, desktop, state, files, initialText }: { bot: StudioBot; link: HostLink; live: boolean; desktop?: boolean; state?: StateSnapshot; files?: File[]; initialText?: string }) {
   const attach = useAttachments(link);
   const enabled = useLab();
   const [outside,setOutside] = useState<OutsideDrop>();
@@ -196,7 +196,7 @@ function DesktopDraft({ bot, link, live, desktop, state, files }: { bot: StudioB
     });
     return () => { active = false; };
   }, [files, accept]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialText ?? "");
   const [sending, setSending] = useState(false);
   const [assignment, setAssignment] = useState<ReturnType<typeof resourceMessage>>();
   const [saved, setSaved] = useState<{ text: string; attachments: ComposerAttachments }>();
@@ -356,7 +356,7 @@ function DesktopDraft({ bot, link, live, desktop, state, files }: { bot: StudioB
           if (!canStore || preparing.current || inFlight.current) return;
           setSaved({ text: draft, attachments: attach.take() }); setDraft(""); setError("");
         }}>暂存草稿</button>
-        <button type="button" className="btn-ghost" disabled={!canSend || !state} onClick={preview}>交办任务</button>
+        {!initialText && <button type="button" className="btn-ghost" disabled={!canSend || !state} onClick={preview}>交办任务</button>}
         <button type="button" className="btn-primary" disabled={!canSend} onClick={() => void send()}>{sending ? "正在发送…" : processing ? "正在准备素材…" : "发送到新聊天"}</button>
       </div>
       <small className="settings-hint">发送只打开新聊天。交办会先预览，确认后才开工。</small>

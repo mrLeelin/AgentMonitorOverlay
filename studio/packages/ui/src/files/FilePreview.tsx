@@ -10,6 +10,7 @@ import { formatBytes } from "../lib/bytes.js";
 import { diffRows, type DiffRow } from "./changes.js";
 import { useVsCode } from "./FileLinks.js";
 import { fileName, folderOf } from "./paths.js";
+const VideoNote = lazy(() => import("./VideoNote.js"));
 import { openViewer } from "../viewer/open.js";
 import { ImageZoom } from "../viewer/ImageZoom.js";
 import { readStored, writeStored } from "../lib/stored.js";
@@ -131,7 +132,7 @@ export function FileContent({
   }
   if (videoActive !== undefined && isVideo(file.path)) {
     const src = `${rawFileUrl(link, file)}&v=${encodeURIComponent(reload)}`;
-    return <VideoPreview key={src} src={src} name={fileName(file.path)} active={videoActive} />;
+    return <VideoPreview key={src} link={link} src={src} name={fileName(file.path)} active={videoActive} />;
   }
   if (loaded.state === "loading") return <div className="fp-empty">读取中…</div>;
   if (loaded.state === "error")
@@ -153,7 +154,7 @@ export function FileContent({
   return <CodeView key={`${loaded.file.path}#${reload}`} text={loaded.file.text} path={file.path} line={line} endLine={endLine} />;
 }
 
-function VideoPreview({ src, name, active }: { src: string; name: string; active: boolean }) {
+function VideoPreview({ link, src, name, active }: { link: HostLink; src: string; name: string; active: boolean }) {
   const player = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -171,7 +172,8 @@ function VideoPreview({ src, name, active }: { src: string; name: string; active
   }, [active]);
   return (
     <div className="fp-video">
-      <video ref={player} controls preload={active ? "metadata" : "none"} hidden={failed} aria-label={name} data-testid="file-preview-video" onError={() => setFailed(true)} />
+      <video ref={player} crossOrigin="anonymous" controls preload={active ? "metadata" : "none"} hidden={failed} aria-label={name} data-testid="file-preview-video" onError={() => setFailed(true)} />
+      {!failed && active && <Suspense fallback={null}><VideoNote link={link} player={player} name={name} /></Suspense>}
       {failed && <div className="fp-empty" role="alert">无法播放这个视频。文件可能已移动、损坏，或使用了查看器不支持的编码。</div>}
     </div>
   );

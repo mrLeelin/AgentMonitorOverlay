@@ -69,7 +69,14 @@ a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-u
 .fp-row.marked { background: var(--attention-bg); }
 .fp-row.marked .fp-gutter { color: var(--attention); background: var(--attention-bg); box-shadow: inset 2px 0 var(--attention); }
 
-.fp-video { flex: 1; min-height: 0; display: flex; padding: 16px; }
+.fp-video { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px; }
+.fp-video > video { min-height: 0; flex: 1; }
+.fp-video-note { display: flex; align-items: center; gap: 12px; padding-top: 12px; }
+.fp-video-note input { flex: 1; min-width: 60px; }
+.fp-video-note small { color: var(--muted); }
+.fp-video-bots { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; overflow: auto; }
+.modal.bot-action.fp-video-picker { min-height: 0; }
+.fp-video-bots button { display: inline-flex; align-items: center; gap: 6px; }
 .fp-video > video { width: 100%; height: 100%; object-fit: contain; background: #111; border-radius: 6px; }
 .fp-md { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 24px; background: var(--panel); font-size: var(--fs-sm); line-height: var(--lh); }
 /* 2026-10-19: a rendered file keeps the source view's colours (code.css), so links, code and headings stand out. */
