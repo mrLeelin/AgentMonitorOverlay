@@ -888,6 +888,8 @@
       "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。Bot 主聊天有未读回复时，顶栏显示未读数量，对应机器人标注「有新回复」，可点击打开聊天。点击顶栏「需要你」在工作台打开第一个待处理项；右键打开 Focus 设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
+        { "label": "运行中的子任务先按直属主控折叠，再按顶层任务区分机器人和普通任务", "path": "studio/packages/ui/src/focus/workingTasks.ts", "anchor": "export function groupWorkingTasks" },
+        { "label": "主控卡从冻结的来源记录打开发起会话", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "const leadOrigin =" },
         { "label": "机器人任务、专题和会话提醒按任务合并，不增加待处理计数", "path": "studio/packages/ui/src/focus/botReminders.ts", "anchor": "export function useBotReminders" },
         { "label": "只读可见项目的未读任务提醒", "path": "studio/packages/host/src/features/bots/work.ts", "anchor": "reminders(): BotReminder[]" },
         { "label": "Focus 与任务栏按检查事件和正式交付版本去重", "path": "studio/packages/ui/src/focus/checkAttention.tsx", "anchor": "export function checkGroups" },

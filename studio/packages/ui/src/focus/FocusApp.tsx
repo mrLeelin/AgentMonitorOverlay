@@ -483,6 +483,7 @@ export function FocusApp() {
   }
   const workingRow = (s: Session, managed = false, leadRole?: string, managedToggle?: ReactNode) => {
     const chat = botChat(s);
+    const holder = managed ? taskOf(s)?.holderBot : undefined;
     const queue = queueBySession.get(s.id);
     return <WorkingEntry
       key={s.id}
@@ -491,8 +492,8 @@ export function FocusApp() {
       leadRole={leadRole}
       managed={managed}
       managedToggle={managedToggle}
-      avatar={chat?.avatar}
-      brief={chat ? undefined : brief(s)}
+      avatar={chat?.avatar ?? (holder && <BotAvatar name={holder.name} avatar={holder.avatar} size={24} />)}
+      brief={chat ? undefined : holder?.name ?? brief(s)}
       subs={runningSubs(s.id, workingSubs)}
       subsOpen={subsOpen.has(s.id)}
       onToggleSubs={toggleSubs(s)}
@@ -501,25 +502,32 @@ export function FocusApp() {
       goTo={goTo}
     />;
   };
-  const localWorking: Session[] = [];
-  for (const s of working) {
-    const botId = botIdForTask(s.taskId);
-    if (botId) addBotRow(botId, workingRow(s));
-    else localWorking.push(s);
-  }
+  // Fold first so a Bot holding a step cannot pull it out of an idle lead's tree.
   const pinnedTaskIds = new Set(pinned.flatMap((s) => s.taskId ? [s.taskId] : []));
-  const workingTasks = groupWorkingTasks(localWorking, tasks, pinnedTaskIds, (task) => {
-    // Explicit management only, and no lead card for a task another device or the Bot section is watching.
-    const manager = task.managerTaskId && roots.get(task.id) ? tasks.get(task.managerTaskId) : undefined;
-    if (manager && !botIdForTask(manager.id)) return manager;
-  });
+  const workingTasks = groupWorkingTasks(working, tasks, pinnedTaskIds, (task) =>
+    task.managerTaskId && roots.get(task.id) ? tasks.get(task.managerTaskId) : undefined);
+  const leadOrigin = (task: Task) => {
+    const origin = task.originBrief;
+    if (!origin || origin.workspaceId !== task.workspaceId || origin.taskId === task.id) return;
+    const source = tasks.get(origin.taskId);
+    if (!source || source.archivedAt || source.remote) return;
+    const session = state.sessions.find(s => s.id === origin.sessionId && s.taskId === source.id && !s.archivedAt);
+    if (!session || session.workspaceId !== origin.workspaceId) return;
+    const chat = botChat(session);
+    const label = chat?.title ?? title(session);
+    return (
+      <button type="button" className="focus-row focus-origin" title={`打开发起会话 · ${label}`} onClick={() => goTo(session.id, source.id)}>
+        <span>发起任务</span>{chat?.avatar}<span className="focus-sub">{label}</span>
+      </button>
+    );
+  };
   const leadRole = (task: Task) => task.managerTaskId ? "主控" : "总主控";
   const renderLead = (task: Task, branch?: WorkingLead, header?: (toggle: ReactNode) => ReactNode, tone: Tone = "run") => {
     const managed = branch?.managed ?? [];
     const managedCount = new Set(managed.map((item) => "task" in item ? item.task.id : item.taskId)).size;
     const [main, ...otherSessions] = branch?.sessions ?? [];
     return (
-      <LeadCard key={task.id} task={task} managedCount={managedCount} tone={tone} header={header ?? (main && ((toggle) => <>
+      <LeadCard key={task.id} task={task} origin={leadOrigin(task)} managedCount={managedCount} tone={tone} header={header ?? (main && ((toggle) => <>
         {workingRow(main, false, leadRole(task), toggle)}
         {otherSessions.map((s) => workingRow(s, true))}
       </>))}>
@@ -528,7 +536,12 @@ export function FocusApp() {
     );
   };
   const renderWorking = (item: WorkingItem, managed = false) => "task" in item ? renderLead(item.task, item) : workingRow(item, managed);
-  const regularWorking = workingTasks.items.map((item) => renderWorking(item));
+  const regularWorking: ReactNode[] = [];
+  for (const item of workingTasks.items) {
+    const botId = botIdForTask("task" in item ? item.task.id : item.taskId);
+    if (botId) addBotRow(botId, renderWorking(item));
+    else regularWorking.push(renderWorking(item));
+  }
   const groups: Record<"异常" | "待决定" | "待验收", ReactNode[]> = { 异常: [], 待决定: [], 待验收: [] };
   const GROUP_TONE: Record<keyof typeof groups, string> = { 异常: "bad", 待决定: "att", 待验收: "done" };
   const metaOf = (key: string, task: Task | undefined, at?: string) => {

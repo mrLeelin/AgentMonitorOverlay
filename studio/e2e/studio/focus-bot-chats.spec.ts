@@ -153,9 +153,11 @@ test("Focus shows avatars for concurrent Bot chats and opens the selected conver
   const homeText = "帮我核对发布说明";
   const otherText = "整理本周的回归用例";
   const studio = await launchStudio({
-    mockScript: (request) => [homeText, otherText].includes(request.lastUserText)
-      ? { kind: "text", text: `已处理：${request.lastUserText}`, waitMs: 15_000 }
-      : defaultScript(request),
+    mockScript: (request) => {
+      // The Host can append a role reminder after the first message in the home chat.
+      const message = [homeText, otherText].find(text => request.lastUserText.startsWith(text));
+      return message ? { kind: "text", text: `已处理：${message}`, waitMs: 15_000 } : defaultScript(request);
+    },
   });
   try {
     const { page, app, api } = studio;

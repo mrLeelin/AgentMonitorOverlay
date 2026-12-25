@@ -63,9 +63,10 @@ export function LeadHeading({ title, role, status, tone = "run" }: { title: stri
   );
 }
 
-export function LeadCard({ task, header, managedCount, tone = "run", children }: {
+export function LeadCard({ task, header, origin, managedCount, tone = "run", children }: {
   task: Task;
   header?: ((toggle: ReactNode) => ReactNode) | undefined;
+  origin?: ReactNode;
   managedCount: number;
   tone?: Tone;
   children?: ReactNode;
@@ -92,6 +93,7 @@ export function LeadCard({ task, header, managedCount, tone = "run", children }:
           {toggle && <span className="focus-row-controls">{toggle}</span>}
         </div>
       )}
+      {origin}
       {managedCount > 0 && (
         <div id={managedId} className="focus-managed" hidden={!expanded}>
           {expanded && children}
@@ -215,7 +217,7 @@ function Row({
                   {!badge && <span className="focus-time">{updated}</span>}
                 </span>
               </span>
-              {!managed && line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
+              {(!managed || avatar) && line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
             </span>
           </>}
         </button>

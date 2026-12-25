@@ -532,6 +532,11 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 }
 .focus-lead > .focus-entry, .focus-managed > :is(.focus-entry, .focus-lead) { background: transparent; border: 0; border-radius: 0; overflow: visible; box-shadow: none; }
 .focus-lead-row { min-height: 48px; gap: 10px; padding: 9px 10px; border-radius: 0; align-items: center; }
+.focus-origin { align-items: center; gap: 7px; padding: 6px 10px; border-top: 1px solid var(--border); color: var(--text-dim); font: 400 11.5px var(--font-ui); }
+.focus-origin > :first-child { flex: none; }
+.focus-lead .focus-origin .focus-sub { color: var(--primary); }
+.focus-origin:hover .focus-sub { text-decoration: underline; }
+.focus-origin:has(+ .focus-managed:not([hidden])) { margin-bottom: 4px; }
 .focus-lead-row .focus-title { font-family: var(--font-ui); font-size: 13px; font-weight: 600; line-height: 1.35; }
 .focus-lead-icon {
   position: relative;
