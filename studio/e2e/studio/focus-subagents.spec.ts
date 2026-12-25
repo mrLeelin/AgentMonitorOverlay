@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Task, Workspace } from "@amo-studio/protocol";
+import type { Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 2026-10-21: a Claude session that ended its turn while its background subagents still run is 进行中, not 完成待审核
@@ -23,6 +23,69 @@ async function openFocus(s: Studio): Promise<Page> {
   await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理", { timeout: 30_000 });
   return focus;
 }
+
+test("Focus keeps nested duty sessions visible through idle starters", async () => {
+  studio = await launchStudio();
+  const { api, app, page } = studio;
+  const { task } = await api<{ task: Task }>("POST", "/api/tasks", { title: "跟踪团队工单进度" });
+  const create = async (title: string) => {
+    const session = await api<Session>("POST", `/api/tasks/${task.id}/sessions`, { profileId: "codex-mock" });
+    await api("PATCH", `/api/sessions/${session.id}`, { title });
+    return session.id;
+  };
+  const root = await create(task.title);
+  const sibling = await create("复查工单状态");
+  const previous = await create("上一次值守");
+  const nested = await create("跟踪工单至验收结束");
+  const state = await api<StateSnapshot>("GET", "/api/state");
+  state.sessions = state.sessions.map(s => s.taskId !== task.id ? s : s.id === root ? { ...s, status: "idle" }
+    : { ...s, startedBy: s.id === nested ? previous : root, status: s.id === nested ? "running" : "idle" });
+  await app.context().route("**/api/state", route => route.fulfill({ json: state }));
+  const focus = await openFocus(studio);
+  await focus.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  const running = focus.getByTestId("focus-running");
+  const working = focus.getByTestId("focus-working-entry");
+  const toggle = focus.getByTestId("focus-subs-toggle");
+  const rows = focus.getByTestId("focus-sub-row");
+  await expect(running).toHaveText("运行中 1");
+  await expect(working.locator(".focus-title")).toHaveText(task.title);
+  await expect(working.getByTestId("focus-status-word")).toHaveText("等待");
+  await expect(toggle).toHaveText("▸ 1");
+  await screenshot(app, "studio", "focus-duty-collapsed", focus, "focus");
+  await toggle.click();
+  await expect(rows.locator(".focus-sub-name")).toHaveText(["跟踪工单至验收结束"]);
+  await expect(rows.getByLabel("委派会话")).toHaveCount(1);
+  await screenshot(app, "studio", "focus-duty-expanded", focus, "focus");
+  await working.getByTestId("focus-pin").click();
+  const pinned = focus.getByTestId("focus-pinned");
+  await expect(pinned).toContainText(task.title);
+  await expect(working).toHaveCount(0);
+
+  state.sessions = state.sessions.map(s => s.id === sibling ? { ...s, status: "running" } : s);
+  await focus.reload();
+  await expect(running).toHaveText("运行中 1");
+  await expect(pinned.locator(".focus-title")).toHaveText(task.title);
+  await expect(pinned.getByTestId("focus-status-word")).toHaveText("等待");
+  await expect(toggle).toHaveText("▾ 2");
+  await expect(rows.locator(".focus-sub-name")).toHaveText(["复查工单状态", "跟踪工单至验收结束"]);
+  await expect(rows.getByLabel("委派会话")).toHaveCount(2);
+  await screenshot(app, "studio", "focus-duty-pinned", focus, "focus");
+  const closed = focus.waitForEvent("close");
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
+  await page.getByRole("button", { name: /^Focus/ }).click();
+  await closed;
+  const reopened = await openFocus(studio);
+  await expect(reopened.getByTestId("focus-pinned").getByTestId("focus-subs-toggle")).toHaveText("▾ 2");
+  await reopened.getByTestId("focus-pin").click();
+  await expect(reopened.getByTestId("focus-working-entry")).toHaveCount(1);
+  await reopened.getByTestId("focus-sub-row").filter({ hasText: "跟踪工单至验收结束" }).click();
+  await expect(page.getByTestId("task-title")).toHaveText(task.title);
+  await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText("跟踪工单至验收结束");
+  state.sessions = state.sessions.map(s => s.taskId === task.id ? { ...s, status: "idle" } : s);
+  await reopened.reload();
+  await expect(reopened.getByTestId("focus-running")).toHaveText("· 运行中 0");
+  await expect(reopened.getByTestId("focus-working-entry")).toHaveCount(0);
+});
 
 test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once they end; a pinned task stays on top, open", async () => {
   studio = await launchStudio();

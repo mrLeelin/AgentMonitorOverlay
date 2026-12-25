@@ -123,9 +123,21 @@ export function subsByParent(sessions: readonly Session[]): Map<string, Session[
   return by;
 }
 
-/** A session's subagents still running. */
+/** Focus folds all delegated levels into one row. A duty run can start the next run and then go idle. */
 export function runningSubs(id: string, subs: ReadonlyMap<string, readonly Session[]>): Session[] {
-  return (subs.get(id) ?? []).filter((s) => s.status === "running");
+  if (!subs.has(id)) return [];
+  const running: Session[] = [];
+  const seen = new Set([id]);
+  const queue = [id];
+  for (const parent of queue) {
+    for (const child of subs.get(parent) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      if (child.status === "running") running.push(child);
+      if (subs.has(child.id)) queue.push(child.id);
+    }
+  }
+  return running;
 }
 
 /** When the session or one of its subagents last ended a turn. */

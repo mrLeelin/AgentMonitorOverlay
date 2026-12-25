@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@amo-studio/protocol";
 import { exampleSessions } from "@amo-studio/testkit";
-import { awaitsPerson, hangsUnderOf, interruptedSince, markSeen, readSeen, subsByParent, unseenSessions, withGrants } from "./sessionSeen.js";
+import { awaitsPerson, hangsUnderOf, interruptedSince, markSeen, readSeen, runningSubs, subsByParent, unseenSessions, withGrants } from "./sessionSeen.js";
 
 function memory(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -9,6 +9,27 @@ function memory(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, st
 }
 
 const at = (id: string, status: Session["status"], updatedAt: string, extra: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id, status, updatedAt, archivedAt: null, kind: "main", ...extra });
+
+describe("running sessions in Focus", () => {
+  it("finds nested duty runs through idle starters, preserving direct children and excluding archived runs", () => {
+    const now = "2026-12-25T08:00:00Z";
+    const root = at("root", "idle", now);
+    const previous = at("previous", "idle", now, { startedBy: root.id });
+    const nested = at("nested", "running", now, { startedBy: previous.id });
+    const sub = at("agent", "running", now, { kind: "sub", parentId: nested.id });
+    const direct = at("direct", "running", now, { startedBy: root.id });
+    const gone = at("gone", "running", now, { startedBy: previous.id, archivedAt: now });
+    expect(runningSubs(root.id, subsByParent([nested, sub, root, previous, gone]))).toEqual([nested, sub]);
+    expect(runningSubs(root.id, subsByParent([direct, previous, root, nested]))).toEqual([direct, nested]);
+    expect(runningSubs(root.id, subsByParent([root, { ...previous, archivedAt: now }, nested]))).toEqual([]);
+  });
+
+  it("does not repeat the starting session if a parent link loops", () => {
+    const a = at("a", "running", "", { startedBy: "b" });
+    const b = at("b", "running", "", { startedBy: "a" });
+    expect(runningSubs(a.id, subsByParent([a, b]))).toEqual([b]);
+  });
+});
 
 describe("sessions the person has not looked at", () => {
   it("counts a collaboration notice independently of the model turn and clears it when seen", () => {
