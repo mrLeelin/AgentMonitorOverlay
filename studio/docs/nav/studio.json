@@ -384,6 +384,8 @@
       "purpose": "设置 → MCP、项目对话框、会话上的开关：Studio 自己的、用户 Claude Code 里的（~/.claude.json、项目 .mcp.json）MCP 服务，各会话开哪些；启动 runtime 时带上。",
       "anchors": [
         { "label": "McpFeature", "path": "studio/packages/host/src/features/mcp/service.ts", "anchor": "export class McpFeature" },
+        { "label": "Claude 仅加载内置 amo 的会话范围", "path": "studio/packages/host/src/store/task-execution-permission.ts", "anchor": "export function claudeAmoOnly" },
+        { "label": "内置服务状态和会话切换", "path": "studio/packages/ui/src/mcp/SessionMcp.tsx", "anchor": "export function useSessionMcp" },
         { "label": "读用户自己的配置", "path": "studio/packages/host/src/features/mcp/local.ts", "anchor": "export function userServers" },
         { "label": "启动时带上", "path": "studio/packages/host/src/runtime/mcp-launch.ts" },
         { "label": "设置页", "path": "studio/packages/ui/src/settings/McpPage.tsx" }
@@ -401,6 +403,7 @@
         { "label": "git 读取", "path": "studio/packages/host/src/features/repository/git.ts", "anchor": "export async function readStatus" },
         { "label": "只读会话查提交和源码片段", "path": "studio/packages/host/src/features/repository/git.ts", "anchor": "export async function readSessionHistory" },
         { "label": "Git 历史工具和会话范围", "path": "studio/packages/host/src/features/gitreview/mcp.ts", "anchor": "export function gitReviewTools" },
+        { "label": "Git 历史默认操作和版本参数", "path": "studio/packages/host/src/features/gitreview/mcp.ts", "anchor": "const historyInput =" },
         { "label": "共用本地 Git Review", "path": "studio/packages/host/src/features/gitreview/local.ts", "anchor": "export class LocalGitReview" },
         { "label": "GitReviewFeature", "path": "studio/packages/host/src/features/gitreview/service.ts" },
         { "label": "片段归属与预演前后核对", "path": "studio/packages/host/src/features/gitreview/rehearsal.ts", "anchor": "export async function rehearse" },

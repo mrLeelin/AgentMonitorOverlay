@@ -867,6 +867,9 @@ export class TaskPlanWorktrees {
       const taskId = row?.taskId, source = typeof taskId === "string" ? this.store.getTask(taskId) : undefined;
       const submittedBy = typeof row?.sessionId === "string" ? this.store.getSession(row.sessionId) : undefined;
       const spec = source ? this.spec(source.id) : null;
+      if (source && !spec && (source.id === task.id || task.lead && isManagedBy(this.store.listTasks(), source.id, task.id, { includeCompletedArchives: true }))) {
+        throw new HostError("conflict", `任务 ${source.id} 没有分配 AMO 工作树。请省略 worktrees 中该卡的记录，在 verification 说明项目目录和核对版本。已有交付可用 task_read_result 的 worktrees 分段查询。`);
+      }
       if (!source || !submittedBy || submittedBy.taskId !== source.id || !spec?.ready || typeof row.cwd !== "string" || row.baseCommit !== spec.baseCommit) throw new HostError("conflict", "工作树证据与实际任务、会话或批准基准不匹配。");
       const target = this.assertCheckout(source, spec);
       if (!submittedBy.cwd || !samePath(row.cwd, target.cwd) || !samePath(submittedBy.cwd, target.cwd)) throw new HostError("conflict", "工作树证据与实际执行目录不匹配。");

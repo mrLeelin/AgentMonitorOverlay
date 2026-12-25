@@ -5,9 +5,12 @@ import { GitError, readSessionHistory } from "../repository/git.js";
 
 const historyRef = z.string().min(1).max(200).regex(/^[^\s\x00-\x1f:]+$/);
 const historyInput = z.strictObject({
-  operation: z.enum(["log", "show", "diff", "find", "grep"]),
+  operation: z.enum(["log", "show", "diff", "find", "grep"]).optional().describe("Defaults to log. Specify show to read a file at a commit."),
   ref: historyRef.optional(),
   toRef: historyRef.optional().describe("Only for diff. Omit for the working tree, or give the second local commit."),
+  // SDK schema parsing drops undeclared arguments before run(). A discarded commit can show HEAD as old evidence.
+  commit: historyRef.optional().describe("Alias for ref outside diff. For diff, use base and commit together instead of ref and toRef."),
+  base: historyRef.optional().describe("Only for diff with commit. Never mix these aliases with ref or toRef."),
   path: z.string().min(1).max(4096).optional(),
   fileName: z.string().trim().min(1).max(255).optional().describe("For find only. An exact file name such as Foo.cs, without directory or wildcard. Search the committed tree, not the sparse checkout."),
   nameContains: z.string().trim().min(1).max(255).optional().describe("For find only (instead of fileName). Case-insensitive substring of the file name (e.g. \".asmdef\" or \"Analytics\"), without directory or wildcard."),
@@ -35,10 +38,22 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
       }
       const input = historyInput.safeParse(args);
       if (!input.success) return fail("请核对 Git 历史操作、引用、相对路径和条数。起始行从 1 开始，查找文本须为单行。");
+      const { operation = "log", base, commit, ...query } = input.data;
+      if (base !== undefined || commit !== undefined) {
+        if (query.ref !== undefined || query.toRef !== undefined) return fail("请只使用一组版本字段，避免混用 ref/toRef 和 base/commit。");
+        if (operation === "diff") {
+          if (!base || !commit) return fail("比较两个版本请同时提供 base 和 commit。要与工作区比较，请只使用 ref。");
+          query.ref = base;
+          query.toRef = commit;
+        } else {
+          if (base !== undefined) return fail("base 只用于 diff。读取指定版本请填写 ref。");
+          query.ref = commit;
+        }
+      }
       const cwd = session.cwd ?? workspace.path;
       try {
         if (task) service.taskPlans.worktrees.assertStartable(task.id, cwd, false);
-        return json(await readSessionHistory(cwd, input.data));
+        return json(await readSessionHistory(cwd, { ...query, operation }));
       } catch (err) {
         if (err instanceof GitError || err instanceof HostError) return fail(err.message);
         throw err;

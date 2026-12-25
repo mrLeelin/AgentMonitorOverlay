@@ -1189,14 +1189,17 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedDiffs): void {
     const versions = new Map<string, string | undefined>();
     const verify = (item: Task, latest: TaskResult | undefined) => {
-      for (const row of latest?.acceptanceChecks ?? []) {
+      if (!latest) return;
+      for (const row of latest.acceptanceChecks ?? []) {
         const provider = row.testEvidence?.receipt?.provider;
         const receipt = row.testEvidence?.verifiedRun ?? row.testEvidence?.editMode ?? row.testEvidence?.source;
         if (!receipt) continue;
         const path = "project" in receipt ? receipt.project : latest?.worktrees?.find(tree => tree.taskId === item.id)?.cwd ?? this.store.getWorkspace(item.workspaceId)?.path;
         const key = JSON.stringify([provider, path]);
         if (path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
-        if (!path || versions.get(key) !== receipt.version) throw new HostError("conflict", "实测后工程或夹具已变化，请退回复测：" + item.title);
+        const version = versions.get(key);
+        if (!path || !version) throw new HostError("conflict", `无法读取「${item.title}」当前工程或夹具版本。已保留交付 ${latest.id}，请先核对工作树和验证环境，恢复后再验收。`);
+        if (version !== receipt.version) throw new HostError("conflict", `实测后工程或夹具已变化，请退回复测：${item.title}。交付 ${latest.id}，实测版本 ${textPreview(receipt.version, 160)}，当前版本 ${textPreview(version, 160)}。请核对同一工作树的变动，在原卡补验。`);
       }
     };
     verify(task, result);
@@ -2305,7 +2308,8 @@ export function resultHeader(result: TaskResult): TaskResultHeader {
   if (reopenedCompletion(result)) result = { ...result, reopened: true };
   const { summary, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, planeBotVerification, ...metadata } = result;
   const { acceptanceChecks: _verifiedChecks, ...report } = planeBotVerification ?? {};
-  return { ...metadata, ...(planeBotVerification ? { planeBotVerification: report } : {}), ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
+  const source = _acceptanceChecks?.find(row => row.testEvidence?.source)?.testEvidence?.source;
+  return { ...metadata, ...(source ? { testSource: { version: source.version, changedCount: source.changedCount } } : {}), ...(planeBotVerification ? { planeBotVerification: report } : {}), ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
 }
 
 function summaryOffset(rootTaskId: Id, cursor: string | undefined, revision: string, length: number): number {

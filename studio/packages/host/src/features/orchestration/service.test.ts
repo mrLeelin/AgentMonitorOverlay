@@ -190,10 +190,14 @@ describe("test fixture evidence", () => {
     api.currentTestVersion = path => { expect(path).toBe(cwd); return version; };
     const result = api.submit(worker.id, "已实测", "检查", { testScope: "dynamic-ui", acceptanceChecks: [{ ...check, testEvidence: binding([first, second]) }] });
     expect(result.acceptanceChecks?.[0]?.testEvidence?.source).toEqual({ version, changedCount: 1, changedPaths: ["Panel.cs"] });
+    expect(api.readResult(child.id, result.id, 0, "summary").result.testSource).toEqual({ version, changedCount: 1 });
     expect(api.review(manager.id, result.id, true, "通过").state).toBe("accepted");
     const root = api.submit(manager.id, "汇总", "逐项核对", { acceptanceChecks: [check] });
     version = "head/sibling-edit";
-    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/复测/);
+    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/复测.*head\/first.*head\/sibling-edit/);
+    api.currentTestVersion = () => undefined;
+    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/无法读取.*已保留交付/);
+    expect(api.results(lead.id).at(-1)).toMatchObject({ id: root.id, state: "submitted" });
   });
 
   it("blocks missing evidence, repeated inputs and a forced display, then delivers the two observations in place", async () => {

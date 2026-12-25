@@ -32,6 +32,7 @@
       { "label": "用户归档执行卡并保留已验收交付", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "archiveTaskByUser(taskId:" },
       { "label": "用户归档专题及其任务和会话", "path": "studio/packages/host/src/features/topics/service.ts", "anchor": "async archiveTopic(" },
       { "label": "精简全树核对与完整交付分页", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "workflowSummary(taskId:" },
+      { "label": "按回执编号锁定交付并连续读取证据", "path": "studio/packages/host/src/features/orchestration/mcp.ts", "anchor": "const requested = args.resultId ?? args.id" },
       { "label": "实际角色注入的调用约定", "path": "studio/packages/host/src/features/guide/guide.ts", "anchor": "export const WORKFLOW_READING_GUIDE" },
       { "label": "用户最终验收入口", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "reviewByUser(taskId:" },
       { "label": "历史独立委托的兼容接口", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "setCommissionedReview(taskId:" },

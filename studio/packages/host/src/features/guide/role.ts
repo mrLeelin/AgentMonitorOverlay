@@ -139,7 +139,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
       else {
         lines.push("- " + MANAGED_COLLAB_GUIDANCE, "- " + MILESTONE_GUIDANCE);
-        lines.push("- 先用本卡资料与已核实的同版本证据，仅对缺失、冲突或已变化的部分补查。交付摘要区分直接观察、上游 resultId、源码结论和未测项。复核时用 task_read_result 按需读取。");
+        lines.push("- 先用本卡资料与已核实的同版本证据，仅对缺失、冲突或已变化的部分补查。交付摘要区分直接观察、上游 resultId、源码结论和未测项。复核时用 task_read_result 按需读取。系统会登记分配的工作树。项目原目录省略 worktrees，不要用 current 或短提交号代填。");
       }
     }
     if (!f.task.lead) {

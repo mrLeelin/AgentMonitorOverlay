@@ -102,6 +102,19 @@ describe("task plans (拆任务提案)", () => {
     return session;
   }
 
+  it.each(["isolated", "dynamic-ui"])("hands the worker its exact %s evidence fields before the first submission", async testScope => {
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "独立核对", tasks: [{ title: "核对", firstMessage: "核对输入", testScope, permission: "read-only" }] });
+    const taskId = plan.created![0]!.taskId;
+    const [session] = store.listSessions({ taskId });
+    const first = store.findItems(session!.id, "user", {})[0];
+    expect(first).toMatchObject({ text: expect.stringContaining("testEvidence.isolation") });
+    expect(first).toMatchObject({ text: expect.stringContaining("testEvidence.diffReview") });
+    if (testScope === "dynamic-ui") expect(first).toMatchObject({ text: expect.stringContaining("input、expected、display") });
+    expect(() => service.taskPlans.worktrees.verifyDelivery(store.getTask(taskId)!, session!, [
+      { taskId, sessionId: "current", cwd: alpha.path, baseCommit: "abc1234" },
+    ])).toThrow(/没有分配 AMO 工作树.*省略 worktrees/);
+  });
+
   it("holds a worker without its delivery tools, then resends the original assignment in the same session", async () => {
     vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 1 });
     service.taskPlans.startupContext = () => "批准计划指引";

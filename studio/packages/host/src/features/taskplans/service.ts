@@ -882,7 +882,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const index = !task.lead && entry.rootTaskId && this.host.teamTasksEnabled() ? this.workerItemIndex?.(taskId, entry.rootTaskId) ?? "" : "";
       // A channel without a native role card must also see the evidence requirement before starting.
       const scope = taskOwnership(this.store, taskId)?.testScope;
-      const assignment = [entry.text, scope && `本卡 testScope=${scope}，在对应的验收项附 testEvidence。具体要求见 amo_whoami。`, index].filter(Boolean).join("\n\n");
+      const evidence = scope && `本卡 testScope=${scope}。调用 task_submit_result 时，在对应的 acceptanceChecks 条目内填写 testEvidence.isolation（如何隔离数据）和 testEvidence.diffReview（实际核对的文件和结论），只读复核也需要。` +
+        (scope === "dynamic-ui" ? "动态项另填 testEvidence.binding.entry 与 samples，每组包含 input、expected、display。非绑定项填 nonBindingReason。" : "") +
+        "未实测的部分标为 unverified，说明原因。工作树由系统登记，项目原目录不要填 worktrees。具体要求见 amo_whoami。";
+      const assignment = [entry.text, evidence, index].filter(Boolean).join("\n\n");
       const text = this.withPrerequisiteDeliveries(taskId, assignment, results);
       dispatchText = text;
       dispatchSessionId = prior?.id;

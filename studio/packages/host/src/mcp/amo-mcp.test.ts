@@ -192,6 +192,7 @@ describe("AMO MCP", () => {
     try {
       const ref = "dev";
       expect((await call(client, "git_history", { operation: "log", limit: 1 })).data).toMatchObject({ commits: [{ subject: "base source" }], truncated: false });
+      expect((await call(client, "git_history", { path: "source.txt", limit: 1 })).data).toMatchObject({ commits: [{ subject: "base source" }] });
       const file = await call(client, "git_history", { operation: "show", ref, path: "source.txt" });
       expect(file.data).toMatchObject({ commit: git("rev-parse", ref).trim(), path: "source.txt", content: "committed source\n" });
       const find = { operation: "find", fileName: "reward.cs", ref };
@@ -284,6 +285,12 @@ describe("AMO MCP", () => {
     const diff = (path: string, args = {}) => call(client, "git_history", { operation: "diff", ref, path, ...args });
     try {
       const disk = await diff("Source.cs");
+      const frozen = await call(client, "git_history", { operation: "show", path: "Source.cs", commit: ref });
+      expect(frozen.data).toMatchObject({ commit: ref, content: lines + "old\n" });
+      expect((await call(client, "git_history", { operation: "diff", path: "Source.cs", base: ref, commit: toRef })).data).toMatchObject({ commit: ref, toCommit: toRef, status: "modified" });
+      for (const invalid of [{ operation: "show", ref, commit: toRef }, { operation: "diff", ref, base: toRef }, { operation: "diff", commit: toRef }, { operation: "log", base: ref }]) {
+        expect((await call(client, "git_history", { path: "Source.cs", ...invalid })).isError).toBe(true);
+      }
       expect(disk.data, disk.content[0]?.text).toMatchObject({ commit: ref, toCommit: null, path: "Source.cs", status: "modified" });
       expect(disk.data.output).toContain("@@ -1198,4 +1198,4 @@");
       expect(disk.data.output).toContain("-old\n+磁盘\n");
@@ -631,6 +638,15 @@ describe("AMO MCP", () => {
       const last = await call(client, "task_read_result", { taskId: manager.id, resultId: result.id, offset: first.data.nextOffset });
       expect(last.data.nextOffset).toBeNull();
       expect(JSON.parse(first.data.text + last.data.text)).toEqual(result);
+      // The transport strips unknown fields. The id returned in a receipt must never become
+      // an implicit request for whichever delivery happens to be latest on the next page.
+      const alias = await call(client, "task_read_result", { taskId: manager.id, id: result.id, offset: first.data.nextOffset });
+      expect(alias.data).toEqual(last.data);
+      expect((await call(client, "task_read_result", { taskId: child.id, id: "result-missing" })).isError).toBe(true);
+      expect((await call(client, "task_read_result", { taskId: child.id, id: "result-other", resultId: result.id })).isError).toBe(true);
+      expect((await call(client, "task_read_result", { taskId: child.id, offset: first.data.nextOffset })).isError).toBe(true);
+      expect((await call(client, "task_read_result", { taskId: child.id, resultId: "latest", offset: first.data.nextOffset })).isError).toBe(true);
+      expect((await call(client, "task_read_result", { taskId: child.id, offset: 0 })).data.result.id).toBe(result.id);
       expect((await call(client, "task_read_result", { taskId: manager.id, resultId: result.id, offset: -1 })).isError).toBe(true);
     } finally {
       await client.close();

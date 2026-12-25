@@ -183,6 +183,8 @@ export interface TaskWorkflow {
 
 export interface TaskResultHeader extends Omit<TaskResult, "summary" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
   userReview?: Omit<NonNullable<TaskResult["userReview"]>, "review">;
+  /** Host-recorded worktree version for scoped local checks. The full evidence retains the paths. */
+  testSource?: { version: string; changedCount: number };
   hasContextMismatch: boolean;
   hasContextResolution: boolean;
   textLengths: { summary: number; verification: number; review: number; userReview: number };
