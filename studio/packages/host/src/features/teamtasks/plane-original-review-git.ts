@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { literalDirectory } from "../unityproject/unity-project.js";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import type { TaskWorktreeEvidence } from "@amo-studio/protocol";
+import { UNITY_PLAYMODE_TEST_NAME, type TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
@@ -32,32 +32,77 @@ async function asyncGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): P
   return stdout;
 }
 
+/** Older and manually selected entries have no source preflight at submission. Inspect
+ * the actual frozen tree: an ignored file on disk is not a runnable test in that commit. */
+export async function checkManualPlayMode(cwd: string, commit: string, method: string) {
+  const prefix = "UnityTests.PlayMode.";
+  if (!method.startsWith(prefix)) return;
+  const name = method.slice(prefix.length), parts = name.split(".");
+  if (name.length > 230 || !UNITY_PLAYMODE_TEST_NAME.test(name)) throw conflict("请提供完整的 PlayMode 测试名。");
+  try {
+    await asyncGit(cwd, ["grep", "--threads=1", "-Il", "-F", "-w", "--all-match", "-e", parts.at(-2)!, "-e", parts.at(-1)!, commit, "--", "*.cs"]);
+  } catch (error) {
+    if ((error as { code?: number }).code === 1)
+      throw conflict(`冻结版本中未找到 PlayMode 测试类和方法 ${name}。请保留验收专用测试和 .meta，重新提交含完整测试入口的候选。Studio 正式接入时会剔除已确认的验收专用改动。`);
+    throw conflict("无法读取冻结版本核对 PlayMode 测试，请检查本地 Git 和验收版本后再试。");
+  }
+}
 
-/** Publish exactly the reviewed change. Never push HEAD or an unreviewed local branch history. */
-export async function pushReview(cwd: string, branch: string, target: string, landing: string, check: () => void, manualHead?: string): Promise<string> {
+
+/** No origin is valid for a local project. A missing branch or unavailable configured origin is not a local project. */
+export async function reviewOrigin(cwd: string, branch: string): Promise<string | null> {
   const ref = `refs/heads/${branch}`;
   const remote = `origin/${branch}`;
-  const opts = { cwd, encoding: "utf8" as const, windowsHide: true, timeout: 120_000, env: gitEnv({ GCM_INTERACTIVE: "never" }) };
-  const remoteHead = async () => {
-    const output = await asyncGit(cwd, ["ls-remote", "--exit-code", "--heads", "origin", ref], opts.env);
-    const [sha, name] = output.trim().split("\t");
-    if (name !== ref || !sha || !/^[a-f0-9]{40,64}$/.test(sha)) throw conflict(`无法核对 ${remote}，工单未回写。`);
-    return sha;
-  };
+  const env = { GCM_INTERACTIVE: "never" };
   try {
+    if (!(await asyncGit(cwd, ["remote"])).trim().split(/\r?\n/).includes("origin")) return null;
+    await asyncGit(cwd, ["check-ref-format", ref]);
     const urls = (await asyncGit(cwd, ["remote", "get-url", "--push", "--all", "origin"])).trim().split(/\r?\n/);
     if (urls.length !== 1 || urls[0] !== (await asyncGit(cwd, ["remote", "get-url", "origin"])).trim()) {
       throw conflict("origin 的拉取和推送地址不一致，请核对后重试。工单未回写。");
     }
-    const head = await remoteHead();
+    const output = await asyncGit(cwd, ["ls-remote", "--heads", "origin", ref], env);
+    const [sha, name] = output.trim().split("\t");
+    if (!sha || name !== ref || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw conflict(`找不到 ${remote}，无法确认推送目标，不会自动创建分支。`);
+    // Fetch objects only. Never update a local branch, FETCH_HEAD or a user's remote-tracking refs.
+    if (reviewRef(cwd, sha) !== sha) {
+      await asyncGit(cwd, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin", ref], env);
+      if (reviewRef(cwd, sha) !== sha) throw conflict(`${remote} 已变化，无法固定远端版本，请重试。`);
+    }
+    return sha;
+  } catch (error) {
+    if (error instanceof HostError) throw error;
+    throw conflict(`无法核对 ${remote}，请检查网络和读取权限。工单未回写。`);
+  }
+}
+
+export class ReviewBaseChanged extends HostError {
+  constructor(branch: string) {
+    super("conflict", `origin/${branch} 已变化，旧版未推送。正在按远端最新版本重新准备验收，原有提交和本地修改保留。`);
+  }
+}
+
+/** Publish exactly the reviewed change. The local checkout may move only after verifying the destination. */
+export async function pushReview(cwd: string, branch: string, target: string, landing: string, check: () => void, manualHead?: string,
+  beforeLanding?: () => void): Promise<string> {
+  const ref = `refs/heads/${branch}`, remote = `origin/${branch}`;
+  const opts = { cwd, encoding: "utf8" as const, windowsHide: true, timeout: 120_000, env: gitEnv({ GCM_INTERACTIVE: "never" }) };
+  try {
+    const head = await reviewOrigin(cwd, branch);
+    if (!head) throw conflict("没有配置 origin，无法推送。已保留本地分支。");
     if (manualHead) {
       if (head !== manualHead) throw conflict("请先推送已手动合并的开发分支，再核对并继续。");
       return head;
     }
-    if (head === landing) return landing;
+    if (head === landing) { beforeLanding?.(); return landing; }
     let tip = landing;
     if (head !== target) {
-      await asyncGit(cwd, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", ref], opts.env);
+      if (beforeLanding) {
+        const landed = await asyncGit(cwd, ["merge-base", "--is-ancestor", landing, head]).then(() => true, () => false);
+        if (!landed) throw new ReviewBaseChanged(branch);
+        beforeLanding();
+        return landing;
+      }
       const contains = async (ancestor: string) => (await asyncGit(cwd, ["merge-base", ancestor, head])).trim() === ancestor;
       if (await contains(landing)) return landing;
       if (!await contains(target)) throw conflict(`${remote} 缺少本地基线提交，已阻止推送其他改动。请核对分支后重试。`);
@@ -70,10 +115,12 @@ export async function pushReview(cwd: string, branch: string, target: string, la
       tip = (await asyncGit(cwd, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
         "commit-tree", tree, "-p", head, "-p", landing, "-m", `Merge reviewed delivery into ${branch}`])).trim();
     }
+    beforeLanding?.();
     check();
     // Keep pre-push hooks (including Git LFS). A concurrent update must reject this normal push.
     await run("git", ["-c", "push.followTags=false", "push", "--no-force", "--recurse-submodules=no", "origin", `${tip}:${ref}`], opts);
-    if (await remoteHead() !== tip) throw conflict(`推送后 ${remote} 又有变化，请核对并重试。工单未回写。`);
+    const confirmed = await reviewOrigin(cwd, branch).catch(() => null);
+    if (confirmed !== tip) throw conflict(`已发送推送，但未能在 ${remote} 确认提交 ${tip.slice(0, 10)}。继续接入时将先核对远端，工单未回写。`);
     return tip;
   } catch (error) {
     if (error instanceof HostError) throw error;
@@ -96,6 +143,23 @@ export async function cloneReviewCandidate(project: string, dir: string, candida
 }
 
 function paths(value: string): string[] { return value.split("\0").filter(Boolean); }
+
+// Leave room for executable/config arguments and quoting on Windows. Each batch is
+// still a list of literal leaves, never a directory containing unrelated Unity caches.
+function* pathBatches(values: Iterable<string>, extra = 0) {
+  let batch: string[] = [], length = 0;
+  for (const value of values) {
+    const size = value.length + extra + 3;
+    if (batch.length && length + size > 12000) {
+      yield batch;
+      batch = [];
+      length = 0;
+    }
+    batch.push(value);
+    length += size;
+  }
+  if (batch.length) yield batch;
+}
 
 const fixtureManifest = ".amo/acceptance.json";
 
@@ -245,11 +309,13 @@ function commit(cwd: string, tree: string, parent: string, text: string): Promis
   return asyncGit(cwd, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", parent, "-m", text]).then((value) => value.trim());
 }
 
-async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: () => void, dirs: string[]): Promise<string> {
+async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: () => void, dirs: string[], remote: boolean): Promise<string> {
   if (!relative(root, worker) || relative(repository(root, "--git-common-dir"), repository(worker, "--git-common-dir"))) {
     throw conflict("交付没有来自这个项目的独立工作树，请退回并补交集成工作树。");
   }
-  try { await asyncGit(root, ["merge-base", "--is-ancestor", evidence.baseCommit, target]); }
+  // A verified remote may lack local-only commits. Use the approved base for the three-way diff
+  // and the remote as the sole parent. Never transplant onto an unrelated history.
+  try { if (evidence.baseCommit !== target) await asyncGit(root, ["merge-base", ...(remote ? [] : ["--is-ancestor"]), evidence.baseCommit, target]); }
   catch { throw conflict("开发分支已改写历史，找不到开工基准。请确认目标分支后重新安排交付。"); }
   assertEvidence();
   // Copy the final filesystem through a private index. The worker's index and original checkout stay in use.
@@ -261,10 +327,26 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
   const dirty = [...new Set([...paths(edited), ...paths(untracked)])];
   checkIgnoredAdditions(worker, evidence.baseCommit, undefined, dirs);
   await asyncGit(worker, ["read-tree", "HEAD"], index);
+  // A later sparse-checkout reapply can evict even a staged addition. Git still counts
+  // its staged blob in the worker's diff. Only reuse an absent, stage-zero skip-worktree
+  // entry. Ordinary deletions and partially staged files must follow the filesystem.
+  const hidden = new Map<string, string>();
+  const absent = dirty.filter(file => !lstatSync(join(worker, file), { throwIfNoEntry: false }));
+  for (const batch of pathBatches(absent)) {
+    const requested = new Set(batch);
+    const entries = await asyncGit(worker, ["--literal-pathspecs", "ls-files", "-t", "--stage", "-z", "--", ...batch]);
+    for (const entry of paths(entries)) {
+      const match = /^S (100644|100755|120000) ([a-f0-9]{40,64}) 0\t([^\0]+)$/.exec(entry);
+      if (match && requested.has(match[3]!)) hidden.set(match[3]!, [match[1], match[2], match[3]].join(","));
+    }
+  }
+  for (const batch of pathBatches(hidden.values(), "--cacheinfo ".length)) {
+    await asyncGit(worker, ["update-index", "--add", ...batch.flatMap(spec => ["--cacheinfo", spec])], index);
+  }
   // An absent out-of-cone file is still part of HEAD. Only stage actual changes in the private index.
   for (const force of [false, true]) {
     // Explicitly staged ignored fixtures appear in diff HEAD, but the private index starts clean.
-    const selected = dirty.filter((file) => isFixtureFile(file, dirs) === force);
+    const selected = dirty.filter((file) => !hidden.has(file) && isFixtureFile(file, dirs) === force);
     if (!selected.length) continue;
     const file = join(scratch, "files");
     await writeFile(file, selected.join("\0") + "\0");
@@ -274,38 +356,85 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
   const frozenPaths = paths(await asyncGit(worker, ["diff", "--no-renames", "--name-only", "-z", evidence.baseCommit, tree, "--"])).sort();
   if (JSON.stringify(frozenPaths) !== JSON.stringify([...evidence.changedPaths ?? []].sort())) throw conflict("冻结文件与交付清单不一致，请退回后重新提交。");
   assertEvidence();
-  return commit(worker, tree, evidence.baseCommit, "AMO Plane delivery snapshot");
+  return tree;
 }
 
-async function mergeDelivery(sandbox: string, base: string, left: string, snapshot: string): Promise<string> {
+export type ReviewResolution = { path: string; blob: string };
+export class ReviewMergeConflict extends HostError {
+  constructor(readonly files: ReviewResolution[], names: string[]) {
+    super("conflict", `工作树交付与目标版本合并时发生冲突${names.length ? "：" + names.slice(0, 12).join("、") : ""}。需要在执行卡核对双方修改并复测。`);
+  }
+}
+
+async function mergeDelivery(sandbox: string, base: string, left: string, snapshot: string, resolutions?: ReviewResolution[]): Promise<string> {
   let merged: string;
   try {
-    merged = (await asyncGit(sandbox, ["merge-tree", "--write-tree", `--merge-base=${base}`, left, snapshot])).split(/\r?\n/, 1)[0]!;
+    merged = (await asyncGit(sandbox, ["merge-tree", "--write-tree", "-z", "--no-messages", `--merge-base=${base}`, left, snapshot])).split("\0", 1)[0]!;
   } catch (error) {
     const details = error as { code?: number; stdout?: string; stderr?: string };
     if (details.code !== 1) throw conflict(`Git 无法准备验收版本。请检查 Git 版本与本地仓库后重试。${details.stderr?.slice(0, 500) ?? ""}`);
-    const files = [...(details.stdout ?? "").matchAll(/^[0-7]+ [a-f0-9]+ [123]\t(.+)$/gm)].map((match) => match[1]!.trim());
-    throw conflict(`工作树交付与目标版本合并时发生冲突${files.length ? `：${[...new Set(files)].slice(0, 12).join("、")}` : ""}。请退回修改，让 Bot 适配当前版本。`);
+    const [, ...entries] = paths(details.stdout ?? "");
+    const stages = entries.map(line => /^([0-7]+) ([a-f0-9]{40,64}) ([123])\t(.+)$/u.exec(line));
+    const names = [...new Set(stages.flatMap(row => row ? [row[4]!] : []))];
+    // Only a regular file modified on both sides can be resolved by the lead. Never choose
+    // a side implicitly for rename/delete conflicts, mode changes, submodules or symlinks.
+    const files: ReviewResolution[] = [];
+    for (const path of names) {
+      const rows = stages.filter(row => row?.[4] === path);
+      if (rows.map(row => row![3]).join("") !== "123" || !rows.every(row => row![1] === "100644")) continue;
+      const blob = rows[2]![2]!;
+      if ((await asyncGit(sandbox, ["rev-parse", "--verify", snapshot + ":" + path])).trim() === blob) files.push({ path, blob });
+    }
+    if (!files.length || files.length > 32 || files.length !== names.length || stages.length !== 3 * files.length) throw new ReviewMergeConflict([], names);
+    if (!resolutions || resolutions.length !== files.length || !files.every(f => resolutions.some(r => r.path === f.path && r.blob === f.blob))) {
+      throw new ReviewMergeConflict(files, names);
+    }
+    // Treat only the acknowledged files as based on this exact origin. Re-run the full
+    // merge so no conflict markers from the failed merge or unacknowledged paths survive.
+    const index = { GIT_INDEX_FILE: join(sandbox, "resolved-base") };
+    await asyncGit(sandbox, ["read-tree", base], index);
+    for (const path of names) {
+      const remoteBlob = (await asyncGit(sandbox, ["rev-parse", "--verify", left + ":" + path])).trim();
+      await asyncGit(sandbox, ["update-index", "--add", "--cacheinfo", "100644", remoteBlob, path], index);
+    }
+    const tree = (await asyncGit(sandbox, ["write-tree"], index)).trim();
+    const resolvedBase = await commit(sandbox, tree, base, "AMO reviewed conflict base");
+    return mergeDelivery(sandbox, resolvedBase, left, snapshot);
   }
   return merged;
 }
 
-export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: () => void, dirs = fixturePaths(cwd, target)): Promise<string> {
+export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: () => void, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[]): Promise<string> {
   const inputs = "cwd" in evidence ? [evidence] : evidence;
   if (!inputs.length) throw conflict("找不到可接入的工作树交付。");
   const root = repository(cwd, "--show-toplevel"), scratch = mkdtempSync(join(tmpdir(), "amo-plane-review-"));
   try {
+    const single = inputs.length === 1 && inputs[0];
+    if (single && single.baseCommit === target && !resolutions?.length) {
+      // No upstream delta to merge. snapshotDelivery has verified common object storage,
+      // exact paths and delivery ownership. Pin only under AMO's private namespace.
+      if (!pin.startsWith("refs/amo/")) throw conflict("验收版本只能固定在 AMO 专用引用下。");
+      const tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
+      const candidate = single.changedPaths?.length ? await commit(root, tree, target, "AMO Plane original project review") : target;
+      assertEvidence();
+      await asyncGit(root, ["update-ref", "--no-deref", pin, candidate]);
+      return candidate;
+    }
     const sandbox = join(scratch, "merge.git");
     await asyncGit(scratch, ["clone", "--bare", "--shared", "--local", "--", root, sandbox]);
     let candidate = target, tree = (await asyncGit(sandbox, ["rev-parse", `${target}^{tree}`])).trim();
     for (const [i, row] of inputs.entries()) {
-      const snapshot = await snapshotDelivery(root, repository(row.cwd, "--show-toplevel"), row, target, scratch, `index-${i}`, assertEvidence, dirs);
-      const merged = await mergeDelivery(sandbox, row.baseCommit, candidate, snapshot);
+      const frozen = await snapshotDelivery(root, repository(row.cwd, "--show-toplevel"), row, target, scratch, `index-${i}`, assertEvidence, dirs, remote);
+      const snapshot = await commit(sandbox, frozen, row.baseCommit, "AMO Plane delivery snapshot");
+      const merged = await mergeDelivery(sandbox, row.baseCommit, candidate, snapshot, remote && inputs.length === 1 ? resolutions : undefined);
       if (merged === tree) continue;
       // Every delivery has the approved base and the result must fast-forward from the target.
       candidate = await commit(sandbox, merged, target, "AMO Plane original project review");
       tree = merged;
     }
+    const declared = new Set(inputs.flatMap(row => row.changedPaths ?? []));
+    const extra = paths(await asyncGit(sandbox, ["diff", "--no-renames", "--name-only", "-z", target, candidate, "--"])).find(file => !declared.has(file));
+    if (extra) throw conflict(`合入目标版本后会改动交付清单外的文件：${extra}。请退回重新核对。`);
     assertEvidence();
     await asyncGit(root, ["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", sandbox, `${candidate}:${pin}`]);
     return candidate;
@@ -325,7 +454,8 @@ export function localReviewEdits(cwd: string, from: string, to: string, delivery
   // A changed leaf can replace an ignored directory, but listing its parent would also walk sibling Unity caches.
   const protectedPaths = [...new Set([...delta, ...delivery])];
   const literal = (file: string) => `:(top,literal${process.platform === "win32" ? ",icase" : ""})${file}`;
-  const ignored = protectedPaths.flatMap((file) => {
+  const specs = new Set<string>();
+  for (const file of protectedPaths) {
     const segments = file.split("/");
     let blocker: string | undefined;
     for (let i = 1; i < segments.length; i++) {
@@ -334,8 +464,14 @@ export function localReviewEdits(cwd: string, from: string, to: string, delivery
       if (!stat) break;
       if (!stat.isDirectory()) { blocker = parent; break; }
     }
-    return paths(reviewGit(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", literal(file), ...(blocker ? [literal(blocker)] : [])]));
-  });
+    specs.add(literal(file));
+    if (blocker) specs.add(literal(blocker));
+  }
+  // Batch only the protected leaves, never their common directory (it can contain Library).
+  const ignored: string[] = [];
+  for (const batch of pathBatches(specs)) {
+    ignored.push(...paths(reviewGit(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...batch])));
+  }
   const normalize = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
   const overlaps = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
   const normalized = protectedPaths.map(normalize);

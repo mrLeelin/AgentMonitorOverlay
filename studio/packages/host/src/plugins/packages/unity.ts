@@ -13,7 +13,8 @@ const plugin: InternalPlugin<"unity.planRun" | "unity.assessRun"> = {
       if (kind === "compile") args.push("-quit");
       if (method === "playmode") args.push("-runTests", "-testPlatform", "PlayMode", "-testFilter", "$test", "-testResults", "$results");
       if (kind === "window") args.push("-executeMethod", "$method");
-      return { ok: true, recipe: { kind, args, waitForCompletion: kind === "window" && automated } };
+      return { ok: true, recipe: { kind, args, waitForCompletion: kind === "window" && automated,
+        ...(method === "playmode" && automated && { framework: "1.0.0" as const }) } };
     },
     "unity.assessRun"({ kind, waitForCompletion, evidence, expectedChecks, runnerFailed }) {
       if (runnerFailed) return { ready: false, reason: "runner" };

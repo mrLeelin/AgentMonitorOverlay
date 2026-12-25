@@ -8,12 +8,14 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@amo-studio/protocol";
 import type { UnityRecipe, UnityRunEvidence } from "../../plugins/unity.js";
+import { UNITY_COMPLETE, UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
 import { readUnityFailureDiagnostics, UnityBuildFailure } from "./diagnostics.js";
 import { encodeSequence, runSequenceEditor, sequenceEditorArgs, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./shared-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
+import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
-export type UnityLaunch = { recipe: UnityRecipe; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
-export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence };
+export type UnityLaunch = { recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number };
+export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence };
 const exec = promisify(execFile);
 const shell = (code: string) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], { windowsHide: true, timeout: 8000 });
 const pid = (child: ChildProcess) => child.pid ?? 0;
@@ -24,9 +26,6 @@ const mainWindow = async (editor: ChildProcess) => {
   return /^[1-9]\d*$/.test(hwnd) ? hwnd : "";
 };
 
-const UNITY_COMPLETE = "AMO_UNITY_RUN_COMPLETE";
-const UNITY_CHECK = "AMO_UNITY_CHECK ";
-const UNITY_READY = "AMO_UNITY_RUN_READY";
 
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
@@ -50,31 +49,12 @@ export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> 
   return timings;
 }
 
-export async function readUnityChecks(path: string, ordered = false) {
-  const rows = new Map<number, { index: number; passed: boolean; observed: string }>();
-  let ready = false, complete = false, invalid = false;
+export async function readUnityChecks(path: string, ordered = false, expected?: number) {
+  const reader = new UnityCheckReader(ordered);
   const stream = createReadStream(path, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
-  for await (const line of lines) {
-    const marker = line.trim();
-    if (marker === UNITY_READY) {
-      if (ordered && (ready || complete)) invalid = true;
-      ready = true;
-    }
-    if (marker === UNITY_COMPLETE) {
-      if (ordered && (!ready || complete || !rows.size)) invalid = true;
-      complete = true;
-    }
-    if (!line.startsWith(UNITY_CHECK)) continue;
-    try {
-      const row = JSON.parse(line.slice(UNITY_CHECK.length)) as { index: number; passed: boolean; observed: string };
-      if (complete || ordered && (!ready || row.index !== rows.size + 1) || !Number.isInteger(row.index) || row.index < 1 || row.index > 100 || rows.has(row.index) ||
-          typeof row.passed !== "boolean" || typeof row.observed !== "string" || !row.observed.trim() || row.observed.length > 1800) {
-        invalid = true;
-      } else rows.set(row.index, { index: row.index, passed: row.passed, observed: row.observed });
-    } catch { invalid = true; }
-  }
-  return { complete: complete && !invalid, checks: [...rows.values()].sort((a, b) => a.index - b.index) };
+  for await (const line of lines) reader.line(line);
+  return reader.result(expected);
 }
 
 export function readyLog(path: string, expected = UNITY_READY): () => Promise<boolean> {
@@ -155,13 +135,18 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
   let sequenceStarted = false;
   const evidence: UnityRunEvidence = { nunitPassed: false, logVerified: false, video: false, completion: false, assertions: null };
   let sequenceEncoding = false;
-  let editorMs: number | undefined;
+  let editorMs: number | undefined, encodingMs: number | undefined, kitLoaded: boolean | undefined, visualAudit: PlaneUnityRun["visualAudit"];
   try {
     const test = sequenceTestName(spec.method);
     if (spec.mode && (spec.mode === "compile" ? !!spec.method : !test)) throw new Error("Unity 验证模式与测试方法不匹配。");
     const recipe = spec.recipe;
     if (!recipe) throw new Error("本轮缺少已授权的 Unity 执行方案，请重新排队。");
     const batch = recipe.kind === "compile" || recipe.kind === "test" || recipe.kind === "sequence";
+    if (spec.requireFramework && !spec.kit) throw new KitError("本轮缺少必需的公共测试框架。");
+    if (spec.kit) {
+      if (!test || !batch || !spec.runId || !spec.automated || !recipe.framework) throw new KitError("公共框架只允许用于已登记的自动 PlayMode Test。");
+      await verifyKit(spec.kit).catch(() => { throw new KitError("公共框架内容与本轮启动记录不一致。"); });
+    }
     if (batch) {
       const started = Date.now();
       try {
@@ -171,8 +156,9 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
         });
       } finally { if (sequenceStarted) editorMs = Date.now() - started; }
       if (test) {
-        await verifySequenceResults(join(dir, "tests.xml"), test);
+        await verifySequenceResults(join(dir, "tests.xml"), test, spec.additionalTests, recipe.kind === "sequence");
         evidence.nunitPassed = true;
+        if (spec.kit) kitLoaded = await kitReceipt(dir, spec.kit, spec.runId!, spec.commit, test, !!spec.requireFramework);
       }
       if (recipe.kind !== "sequence") {
         if (!(await stat(log)).size) throw new Error("本轮没有可核对的 Editor 日志。");
@@ -180,17 +166,18 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
         if (diagnostics?.category === "compile" || diagnostics?.category === "environment") throw new Error(diagnostics.summary);
         evidence.logVerified = true;
       } else {
-        const outcome = await readUnityChecks(log, true);
+        const outcome = await readUnityChecks(log, true, spec.expectedChecks);
         evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.every(row => row.passed) };
         if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
-          throw new Error(`本轮记录了 ${outcome.checks.length} 项断言，候选交付固定了 ${spec.expectedChecks} 项。`);
+          throw new Error(`本轮记录了 ${outcome.checks.length} 项断言，候选交付固定了 ${spec.expectedChecks} 项。${outcome.protocolError ?? ""}`);
         }
         if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row) => !row.passed)) {
-          throw new Error("本轮 Editor 日志缺少完整且通过的逐项实测回执。");
+          throw new Error(outcome.protocolError ?? "本轮 Editor 日志缺少完整且通过的逐项实测回执。");
         }
         sequenceEncoding = true;
         await write({ state: "recording", message: "正在将本轮 Unity 渲染的连续画面编码为验收录像。" });
-        await encodeSequence(dir);
+        const encodingAt = Date.now();
+        try { await encodeSequence(dir, audit => { visualAudit = audit; }); } finally { encodingMs = Date.now() - encodingAt; }
         videosaved = true;
       }
     } else {
@@ -234,7 +221,7 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       }
     }
   } catch (error) {
-    if (error instanceof UnityBuildFailure || (error instanceof Error && ["Unity PlayMode 测试超时。", "Unity 编译超时。"].includes(error.message))) failureStage = "environment";
+    if (error instanceof UnityBuildFailure || error instanceof KitError || (error instanceof Error && ["Unity PlayMode 测试超时。", "Unity 编译超时。"].includes(error.message))) failureStage = "environment";
     message = error instanceof Error ? error.message.slice(0, 1200) : "无法运行 Unity 或录制窗口。";
     if (sequenceStarted && !sequenceEncoding && spec.recipe?.kind === "sequence") {
       const outcome = await readUnityChecks(log, true).catch(() => undefined);
@@ -287,10 +274,10 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       }
     }
   }
-  const timings = sequenceStarted ? { editorMs, ...await readUnityTimings(dir) } : undefined;
+  const timings = sequenceStarted ? { editorMs, encodingMs, ...await readUnityTimings(dir) } : undefined;
   evidence.video = videosaved;
   // The state describes runner completion for existing diagnostics readers. Host publishes the verdict after plugin assessment.
-  await write({ state: (videosaved || evidence.logVerified) && !message ? "ready" : "failed", evidence,
+  await write({ state: (videosaved || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit,
     ...(videosaved ? { video: true } : {}), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
 }
 

@@ -57,7 +57,7 @@ export async function expireUnityRun(root: string, run: UnityReviewRun, now: num
   if (!failed && (!days || !run.video)) return;
   const cutoff = now - (failed ? 7 : days) * day;
   if (typeof run.finishedAt === "number" && run.finishedAt > cutoff) return;
-  const dir = join(root, run.key, "runs", run.id);
+  const dir = join(root, run.key, "runs", run.reusedFrom ? run.id + ".evidence" : run.id);
   if (!await directory(dir)) return;
   const status = join(dir, "status.json"), saved = await lstat(status).catch(() => null);
   if (!saved?.isFile() || Math.max(saved.mtimeMs, run.started ?? 0, run.finishedAt ?? 0) > cutoff) return;

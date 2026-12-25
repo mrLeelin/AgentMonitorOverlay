@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync, readFileSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { missingPath, readyToRemove } from "./snapshot.js";
 import { join } from "node:path";
-import { childDirectories, markerDirectories, markerGlob, unityRoots } from "../unityproject/unity-project.js";
+import { childDirectories, editorInstance, markerDirectories, markerGlob, unityRoots } from "../unityproject/unity-project.js";
 
 /** Managed trees must be detached. Direct worktrees may have a branch. Check the original Editor path in both. */
 export function checkoutFree(checkout: string, head: string, editorPath: string, detached = true) {
@@ -22,13 +22,5 @@ export function unityEditorPresent(cwd: string, removing: boolean | string[] = f
 }
 
 function editorAt(cwd: string): boolean {
-  if (!missingPath(join(cwd, "Temp", "UnityLockfile"))) return true;
-  const instance = join(cwd, "Library", "EditorInstance.json");
-  if (missingPath(instance)) return false;
-  let pid: unknown;
-  try { pid = JSON.parse(readFileSync(instance, "utf8")).process_id; }
-  catch { return true; }
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) return true;
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  return !missingPath(join(cwd, "Temp", "UnityLockfile")) || editorInstance(cwd) !== undefined;
 }

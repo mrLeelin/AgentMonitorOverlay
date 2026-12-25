@@ -67,6 +67,60 @@ it("only quits immediately for compilation and always passes a specific filter f
   }
 });
 
+const extra = "Game.Tests.Inventory";
+it.each(["visual", "test"] as const)("uses one filter for a %s batch and rejects unsafe selections", mode => {
+  const launch = fixtureLaunch({ cwd: "project", commit: "fixture", mode, automated: true, method: "UnityTests.PlayMode." + method });
+  const args = (additionalTests: string[]) => sequence.sequenceEditorArgs("run", { ...launch, additionalTests }, launch.cwd, method);
+  const batch = args([extra, extra + "Other"]);
+  expect(batch.filter(value => value === "-testFilter")).toHaveLength(1);
+  expect(batch[batch.indexOf("-testFilter") + 1]).toBe([method, extra, extra + "Other"].join(";"));
+  for (const invalid of [[method], [extra, extra], ["UnityTests.PlayMode." + extra], ["Bad"], [extra + ";Other.Test"]]) {
+    expect(() => args(invalid)).toThrow();
+  }
+  expect(() => sequence.sequenceEditorArgs("run", fixtureLaunch({ cwd: "project", commit: "fixture", mode: "compile", additionalTests: [extra] }), "project")).toThrow();
+});
+
+it.skipIf(process.platform !== "win32")("checks exact unordered PlayMode batch membership and execution against the XML", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-nunit-batch-"));
+  try {
+    const path = join(dir, "tests.xml");
+    const row = (name: string) => `<test-case name="SimpleName" classname="Game.Tests" fullname="${name}" result="Passed"/>`;
+    const xml = `<test-run result="Passed" total="2" passed="2" skipped="0"><test-suite result="Passed"><properties><property name="platform" value="PlayMode"/></properties>${row(extra)}${row(method)}<output><![CDATA[${row(extra)}]]></output></test-suite></test-run>`;
+    const check = (body: string) => {
+      writeFileSync(path, body);
+      return verifySequenceResults(path, method, [extra]);
+    };
+    await check(xml);
+    const log = "AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {}\nAMO_UNITY_RUN_COMPLETE";
+    const output = (name: string) => row(name).replace("/>", "><output><![CDATA[" + log + "]]></output></test-case>");
+    writeFileSync(join(dir, "editor.log"), log);
+    const visual = async (body: string) => {
+      writeFileSync(path, body);
+      await verifySequenceResults(path, method, [extra], true);
+    };
+    const correct = xml.replace(row(method), output(method));
+    await visual(correct);
+    await expect(visual(xml.replace(row(extra), output(extra)))).rejects.toThrow(/主方法/);
+    await expect(visual(correct.replace(row(extra), output(extra)))).rejects.toThrow(/主方法/);
+    await expect(visual(correct.replace("CHECK {}", "CHECK {1}"))).rejects.toThrow(/主方法/);
+    // The Editor reader trims the two boundary markers. Three matching CHECKs alone
+    // must not allow another case to supply either boundary.
+    const checks = [1, 2, 3].map(index => "AMO_UNITY_CHECK " + JSON.stringify({ index, passed: true, observed: "ok" })).join("\n");
+    const paddedLog = " AMO_UNITY_RUN_READY\n" + checks + "\n AMO_UNITY_RUN_COMPLETE";
+    writeFileSync(join(dir, "editor.log"), paddedLog);
+    expect((await readUnityChecks(join(dir, "editor.log"), true, 3)).complete).toBe(true);
+    const split = correct.replace(log, checks).replace(row(extra), output(extra).replace(log, " AMO_UNITY_RUN_READY\n AMO_UNITY_RUN_COMPLETE"));
+    await expect(visual(split)).rejects.toThrow(/主方法/);
+    await visual(correct.replace(log, paddedLog));
+    for (const invalid of [xml.replace(extra, method), xml.replace(extra, extra.toLowerCase()), xml.replace(row(extra), ""),
+      xml.replace(row(extra), row(extra) + row(extra + "Other")), xml.replace('skipped="0"', 'skipped="1"'),
+      xml.replace(row(extra), row(extra).replace("Passed", "Failed")), xml.replace(row(extra), row(extra).replace("Passed", "Skipped")),
+      xml.replace(row(extra), row(extra).replace("/>", ' executed="False"/>')), xml.replace("PlayMode", "EditMode")]) {
+      await expect(check(invalid)).rejects.toThrow(/tests.xml/);
+    }
+  } finally { removeTempDir(dir); }
+}, 30000);
+
 it("recognizes the explicit PlayMode selector without changing a normal Editor entry point", () => {
   expect(sequenceTestName("UnityTests.PlayMode." + method)).toBe(method);
   expect(sequenceTestName("MagicWarrior.Editor.StealResultCoinVerification.Run")).toBeUndefined();
@@ -87,6 +141,15 @@ it("requires one ordered PlayMode assertion sequence from ready to complete", as
     const row = (index: number) => `AMO_UNITY_CHECK ${JSON.stringify({ index, passed: true, observed: "画面实际读值" })}`;
     const inspect = (markers: string[]) => { writeFileSync(path, markers.join("\n")); return readUnityChecks(path, true); };
     await expect(inspect([ready, row(1), row(2), complete])).resolves.toMatchObject({ complete: true });
+    const sizes = [213, 1836, 1943, 456, 385, 4105];
+    writeFileSync(path, [ready, ...sizes.map((size, i) => row(i + 1).replace("画面实际读值", "字".repeat(size))), complete].join("\n"));
+    const failed = await readUnityChecks(path, true, 7);
+    expect(failed.checks.map(c => c.index)).toEqual([1]);
+    expect(failed.complete).toBe(false);
+    expect(failed.protocolError).toMatch(/CHECK 2 .*1836.*CHECK 3 .*1943.*CHECK 6 .*4105.*缺少 CHECK 7/);
+    expect(failed.protocolError).not.toContain("顺序错误");
+    await inspect([ready, ...sizes.map((_, i) => row(i + 1)), row(7), complete]);
+    expect((await readUnityChecks(path, true, 7)).complete).toBe(true);
     for (const markers of [[row(1), complete], [ready, row(2), row(1), complete], [ready, row(1), complete, complete], [ready, row(1), ready, complete]]) {
       await expect(inspect(markers)).resolves.toMatchObject({ complete: false });
     }
@@ -98,9 +161,11 @@ it.skipIf(process.platform !== "win32")("requires a passing NUnit case for the e
   try {
     const path = join(dir, "tests.xml");
     const writeResult = (name: string, result: string, platform = "PlayMode") => writeFileSync(path,
-      `<test-run result="${result}" total="1" passed="${result === "Passed" ? 1 : 0}" failed="${result === "Failed" ? 1 : 0}"><test-suite result="${result}"><properties><property name="platform" value="${platform}"/></properties><test-case fullname="${name}" result="${result}" /></test-suite></test-run>`);
+      `<test-run result="${result}" total="1" passed="${result === "Passed" ? 1 : 0}" failed="${result === "Failed" ? 1 : 0}"><test-suite result="${result}"><properties><property name="platform" value="${platform}"/></properties><test-case name="Run" classname="Game.Tests" fullname="${name}" result="${result}" /></test-suite></test-run>`);
     writeResult(method, "Passed");
     await verifySequenceResults(path, method);
+    writeFileSync(path, '<test-run testcasecount="0" result="Passed" total="0" passed="0" failed="0"><test-suite result="Passed"><properties><property name="platform" value="PlayMode"/></properties></test-suite></test-run>');
+    await expect(verifySequenceResults(path, method)).rejects.toThrow(/tests.xml 未执行任何用例/);
     writeResult(method + "Other", "Passed");
     await expect(verifySequenceResults(path, method)).rejects.toThrow();
     writeResult(method, "Failed");
@@ -358,9 +423,10 @@ it.each([true, false])("classifies an archive failure without masking the PlayMo
   }
 });
 
-it.each(["compile", "test", "visual", "compile-error"] as const)("keeps the evidence requirements separate for %s", async (scenario) => {
+it.each(["compile", "test", "visual", "compile-error", "test-batch", "visual-batch"] as const)("keeps the evidence requirements separate for %s", async (scenario) => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-mode-"));
-  const mode = scenario === "compile-error" ? "compile" : scenario;
+  const mode = scenario === "compile-error" ? "compile" : scenario === "test-batch" ? "test" : scenario === "visual-batch" ? "visual" : scenario;
+  const additionalTests = scenario.endsWith("-batch") ? [extra] : undefined;
   const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
     await started(process.pid);
     writeFileSync(join(dir, "editor.log"), scenario === "compile-error" ? "Assets/Test.cs(1,2): error CS1002: ; expected" : "Batchmode quit successfully invoked - shutting down!");
@@ -370,13 +436,17 @@ it.each(["compile", "test", "visual", "compile-error"] as const)("keeps the evid
   const archive = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
   const restore = vi.spyOn(generatedOutput, "restoreTrackedEditorModifications").mockResolvedValue([]);
   try {
-    writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, mode, automated: true, commit: "fixture", method: mode === "compile" ? undefined : "UnityTests.PlayMode." + method })));
+    writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, mode, additionalTests, automated: true, commit: "fixture", method: mode === "compile" ? undefined : "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(dir);
     const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
     expect(status.state).toBe(scenario === "compile-error" || mode === "visual" ? "failed" : "ready");
     expect(status.video).toBeUndefined();
     expect(editor.mock.calls[0]?.[2]).toBe(mode === "compile" ? undefined : method);
     expect(nunit).toHaveBeenCalledTimes(mode === "compile" ? 0 : 1);
+    if (additionalTests) {
+      expect(editor).toHaveBeenCalledOnce();
+      expect(nunit).toHaveBeenCalledWith(join(dir, "tests.xml"), method, additionalTests, mode === "visual");
+    }
     expect(encode).not.toHaveBeenCalled();
     expect(restore).toHaveBeenCalledOnce();
     if (scenario === "compile-error") expect(status.message).toContain("CS1002");

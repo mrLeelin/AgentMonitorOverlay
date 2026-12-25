@@ -103,7 +103,7 @@ ${WORKFLOW_READING_GUIDE}
   files: `# 文件和项目
 
 - project_context：项目的说明、路径、git 分支等。
-- git_history：只读查看当前会话工作树的 Git 历史。operation=log 列提交，operation=show 看提交补丁，带 path 时读取该提交里的文件。ref 可填本地分支、标签或提交号，默认 HEAD。只读任务也可直接使用。
+- git_history：只读查看当前会话工作树的 Git 历史。稀疏目录缺文件或路径已变时，用 operation=find、ref 和 fileName 在冻结版本按文件名定位，path 可限定子目录。operation=log 列提交，show 看提交补丁或 path 指定的文件。长文件用 findText 或 startLine 定位，limit 默认 20 行、最多 100 行，用 commit 和 nextLine 续读。diff 要指定单文件 path 和 ref，另填 toRef 比较两份提交，省略 toRef 时才与磁盘比较。复核冻结候选请填两份提交号。
 - list_file_marks：人加到书签里的重要文件（带说明和行号范围）；专门的文档在项目里时，人会把它加到书签。
 - view_open：给人看东西（查看包）：一次调用里放进要看的所有条目，左边列表、右边预览。kind: file 看文件现状，用 highlights 标出重点行并写明为什么；kind: git 看改动（source: working 未提交 / base / commit / range），files 是要人重点看的文件（列在最上面，其余改动列在下面照样能看），highlights 标出改动文件里的重点行（每条带 path，行号按新版本）；kind: proposal 给出你建议但还没做的改动（path + 改后的完整内容），显示成对比，磁盘上不改。不要一个文件调一次；几秒内再调会加进同一个窗口。人写的批注由人复制后贴回来（通常贴给你），不会自动回到对话。
 - review_open：让人审阅文件。mode: file 加 file 打开磁盘上的当前文件，可带 line / endLine 定位行号；mode: changes（默认）看 Git 改动，可带 file 选中文件，base 对比指定 ref，commit / range 看提交范围（只读）。默认当前项目；人写的批注由人复制后贴回来，不会自动回到对话。保存修改后再调一次就会重新读取；不代表人已审阅或批准。

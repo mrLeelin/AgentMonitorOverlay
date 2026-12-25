@@ -20,6 +20,7 @@ const checkRow = z.object({
   criterion: z.string().trim().min(1, "完成条件不能为空。").max(1000, "每条完成条件最多 1000 字符。"),
   status: z.enum(["verified", "failed", "unverified", "needs-human"]),
   deferTo: z.enum(["shared", "shared-unity"]).optional().describe("Only for unverified runtime checks awaiting shared candidate acceptance. Preserve the exact criterion through summary."),
+  videoStep: z.string().trim().min(1).max(160).optional().describe("For a multi-step PlayMode interaction, name the visible action and expected change on each relevant row. A passing report must identify that step's frame range in the frozen recording."),
   nonBindingReason: evidenceText.optional().describe("On mixed dynamic-ui tasks explain why a specific check concerns static design or another non-binding condition."),
   detail: z.string().trim().min(1, "请写明验证证据、失败表现、未验证原因或需要人工执行的动作。").max(4000, "每条核对说明最多 4000 字符。"),
   testEvidence: testEvidence.optional().describe("On the relevant check include isolation and diffReview for test or preview data. Include binding for dynamic UI. Required for cards with testScope. Keep fixed design assets out of the samples."),
@@ -27,9 +28,9 @@ const checkRow = z.object({
 export const acceptanceChecksSchema = z.array(checkRow).min(1, "请至少提供一条逐项验收检查（acceptanceChecks）。").max(100, "每份交付最多包含 100 条完成条件。");
 
 // Keep old submissions readable without advertising a tool's private fields to unrelated sessions.
-const ordinaryRow = checkRow.omit({ deferTo: true }).extend({ testEvidence: testEvidence.omit({ editModeRunId: true }).optional() });
+const ordinaryRow = checkRow.omit({ deferTo: true, videoStep: true }).extend({ testEvidence: testEvidence.omit({ editModeRunId: true }).optional() });
 const ordinaryChecks = z.array(ordinaryRow).min(1).max(100);
-const editorChecks = z.array(checkRow.omit({ deferTo: true })).min(1).max(100);
+const editorChecks = z.array(checkRow.omit({ deferTo: true, videoStep: true })).min(1).max(100);
 export const checksForTool = (shared: boolean, editor: boolean) => shared ? acceptanceChecksSchema : editor ? editorChecks : ordinaryChecks;
 
 export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): TaskAcceptanceCheck[] {
@@ -78,7 +79,7 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
 // Never append synthetic rows: the order is the contract with the shared runner. Match each
 // pending check to one existing row, then bind its provenance ourselves, ignoring caller-supplied ids.
 export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: TaskResult[], shared: boolean): void {
-  if (!shared && checks.some(row => row.deferTo)) throw new HostError("bad_request", "本卡没有共享验收候选，不能挂起到该阶段。");
+  if (!shared && checks.some(row => row.deferTo || row.videoStep)) throw new HostError("bad_request", "本卡没有共享验收候选，不能挂起到该阶段。");
   for (const source of children) {
     let previous = -1;
     for (const [index, origin] of (source.acceptanceChecks ?? []).entries()) {
@@ -87,6 +88,10 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
       const match = matches[0];
       if (!shared || matches.length !== 1 || !match || match.status !== "unverified") {
         throw new HostError("conflict", "请在汇总中原样保留一条待正式验证项，不能提前标为通过：" + origin.criterion);
+      }
+      if (origin.videoStep) {
+        if (match.videoStep && match.videoStep !== origin.videoStep) throw new HostError("conflict", "录像步骤已变化，请保留执行卡的操作与预期：" + origin.videoStep);
+        match.videoStep = origin.videoStep;
       }
       const position = checks.indexOf(match);
       if (position <= previous) throw new HostError("conflict", "请保留执行卡待验证项的顺序，并为不同检查填写可区分的完成条件。");
@@ -104,6 +109,8 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
       if (origin.testEvidence?.binding || !match.testEvidence) match.testEvidence = origin.testEvidence;
     }
   }
+  if (checks.some(row => row.videoStep && (!row.deferTo || row.status !== "unverified")))
+    throw new HostError("bad_request", "录像步骤须标为 unverified 并随共享验收运行（deferTo=shared）。");
   // Keep the visible summary consistent with the frozen evidence on a read-back or identical retry.
   for (const [index, row] of checks.entries()) {
     if (!row.deferredFrom) continue;

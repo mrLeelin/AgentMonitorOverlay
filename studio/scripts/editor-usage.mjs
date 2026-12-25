@@ -72,12 +72,26 @@ export function summarizeEditors(records) {
     const success = durations(completed, r => r.acquiredAt, r => r.endedAt);
     const phase = (from, to) => median(durations(completed, from, to));
     const claimed = rows.filter(r => r.acquiredAt != null);
+    // Compare disjoint waiting intervals. Legacy releases without observations
+    // stay unknown instead of being charged to another card's Editor use.
+    const waitByReasonMs = { occupied: 0, reserved: 0, checking: 0, playing: 0, compiling: 0, claimable: 0, offered: 0, unknown: 0 };
+    for (const r of claimed) {
+      const elapsed = r.acquiredAt - r.queuedAt;
+      if (!Number.isFinite(elapsed) || elapsed <= 0) continue;
+      const parts = Object.entries(r.waitMs ?? {});
+      const valid = parts.every(([k,v]) => Object.hasOwn(waitByReasonMs, k) && Number.isFinite(v) && v >= 0);
+      const known = valid ? parts.reduce((n, [,v]) => n + v, 0) : 0;
+      if (!valid || known > elapsed) { waitByReasonMs.unknown += elapsed; continue; }
+      for (const [k,v] of parts) waitByReasonMs[k] += v;
+      waitByReasonMs.unknown += elapsed - known;
+    }
     const count = reason => rows.filter(r => r.endReason === reason).length;
     return {
       provider: rows[0].provider, resourceId: rows[0].resourceId,
       attempts: rows.length, legacyPairs: rows.filter(r => r.legacy).length, holds: held.length,
       repeatHolds: claimed.length - new Set(claimed.map(r => r.taskId)).size,
       waits: wait.length, totalWaitMs: total(wait), medianWaitMs: median(wait), medianWakeToClaimMs: median(wake),
+      waitByReasonMs, maxWaitMs: wait.at(-1) ?? null, p90WaitMs: wait[Math.ceil(wait.length * 0.9) - 1] ?? null,
       successfulRuns: success.length, medianSuccessfulHeldMs: median(success), maxSuccessfulHeldMs: success.at(-1) ?? null,
       medianBaselineMs: phase(r => r.acquiredAt, r => r.timings?.preparedAt),
       medianPreparationMs: phase(r => r.timings?.preparedAt, r => r.timings?.boundAt - (r.timings?.compileMs ?? 0)),

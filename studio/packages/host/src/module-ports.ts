@@ -58,7 +58,9 @@ export const factoryGrants = Object.freeze({
     const options = Object.freeze({ credentials: platformCredentials(host.options.credentials) });
     return extend(host, {
       chat: extend(host, { runtime, options }, ...common, "data"),
-      orders: extend(host, { runtime, options: Object.freeze({}) }, ...common, "attachments", "topicDocs", "orchestration"),
+      orders: extend(host, { runtime, options: Object.freeze({}),
+        reviewInquiry: (from: string, taskId: string, text: string) => host.relays.send(from, { taskId, text, purpose: "inquiry" }).id,
+      }, ...common, "attachments", "topicDocs", "orchestration"),
       verification: verification?.(),
     }, "store", "platformUnavailable", "botLeads", "data", "topics", "orchestration", "taskPlans", "worktrees", "collab");
   },

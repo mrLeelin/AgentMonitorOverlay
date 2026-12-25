@@ -43,6 +43,7 @@ export function create(host: ModuleFactoryHost<"teamPlatform">) {
   const chat = new GorillaFeature(host.chat);
   const orders = new TeamTasksFeature(host.orders, chat.board, verification);
   const jobs = orders.planeBots;
+  jobs.reviewInquiry = host.orders.reviewInquiry;
   const orderActive = () => pluginEnabled(host.store, "orders");
   const chatActive = () => pluginEnabled(host.store, "chat");
   let workflows = false, connected = false;
@@ -98,7 +99,7 @@ export function create(host: ModuleFactoryHost<"teamPlatform">) {
     },
     maintain(lifecycle: ModuleLifecycle) { lifecycle.start("board-poller", () => { if (orderActive()) orders.poller.start(); }); },
     prepare(lifecycle: ModuleLifecycle) {
-      lifecycle.onStop(() => jobs.stopRecoveryRetries());
+      lifecycle.onStop(() => jobs.shutdownReviews());
       host.collab.canAskPlaneRequester = decision => orderActive() && orders.planeQuestions.canAskRequester(decision);
     },
     resume() {

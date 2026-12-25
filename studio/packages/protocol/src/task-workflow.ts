@@ -30,6 +30,8 @@ export interface TaskAcceptanceCheck {
   detail: string;
   /** Only a shared candidate can resolve this pending runtime check. Sources are assigned by Host. */
   deferTo?: "shared" | "shared-unity";
+  /** A visual step in a shared recording. The lead must cite this run's sampled frames. */
+  videoStep?: string;
   deferredFrom?: { resultId: Id; index: number }[];
   nonBindingReason?: string;
   /** Retained for re-submission. The detail also presents these observations to existing reviewers. */
@@ -84,6 +86,10 @@ export interface TaskResult {
   acceptanceChecks?: TaskAcceptanceCheck[];
   /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
   unityPlayModeTest?: string;
+  unityAdditionalTests?: string[];
+  unityRequireFramework?: true;
+  unityTestSource?: string;
+  unityReuse?: import("./team-board.js").UnityReuse;
   /** Host froze a complete delivery outside the nested editor project. Older results retain their original route. */
   independentVerification?: true;
   /** Captured by the Host from the actual submitting session. */
@@ -107,6 +113,8 @@ export interface TaskResult {
   lessons?: TaskResultLessons;
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
+  /** Accepted read-only worker to cross-check the frozen candidate while PlayMode runs. */
+  unityReviewTaskId?: Id;
   planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[]; resumedAt?: Timestamp };
   contextBasis?: ContextBasis;
   prerequisiteResultIds?: Id[];

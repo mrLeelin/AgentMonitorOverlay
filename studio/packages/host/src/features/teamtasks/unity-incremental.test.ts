@@ -1,0 +1,46 @@
+import { expect, it } from "vitest";
+import type { TaskResult } from "@amo-studio/protocol";
+import { Store } from "../../store/store.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { readReview, reviewKey } from "./unity-incremental.js";
+
+it("only accepts a completed read-only reply from the requested inquiry, session and exact frozen commit", () => {
+  const store = new Store(":memory:");
+  try {
+    const workspaceId = store.addWorkspace({ name: "隔离复核", path: process.cwd() }).id;
+    const taskId = store.createTask({ title: "主控", workspaceId, lead: true }).id;
+    const reviewerId = store.createTask({ title: "复核", workspaceId, managerTaskId: taskId, column: "done" }).id;
+    const session = (taskId: string) => store.createSession({ taskId, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", workspaceId, title: "隔离会话", status: "idle", writer: "workbench", runtimeRef: null }).id;
+    const leadId = session(taskId), sessionId = session(reviewerId);
+    setTaskExecutionPermission(store, reviewerId, "read-only");
+    const result = { taskId, id: "delivery", unityReviewTaskId: reviewerId } as TaskResult;
+    const commit = "a".repeat(40), relayId = "read-change", createdAt = new Date().toISOString();
+    const review = () => readReview(store, result, commit);
+    store.setKv(reviewKey(result, commit), JSON.stringify({ reviewerId, leadId, sessionId, relayId }));
+    const relay = { id: relayId, text: "核对", fromTaskId: taskId, fromSessionId: leadId, toTaskId: reviewerId, purpose: "inquiry" as const,
+      sessionId, createdAt, decidedAt: createdAt };
+    store.putRelay({ ...relay, state: "pending" });
+    expect(review()?.state).toBe("waiting");
+    store.putRelay({ ...relay, state: "delivered" });
+    const common = { sessionId, createdAt, messagePurpose: "inquiry" as const };
+    store.appendItem({ ...common, id: "i-relay-" + relayId, type: "user", relayFromSessionId: leadId, text: "核对" });
+    const turn = store.appendItem({ ...common, type: "turn", state: "running", id: "check", turnId: "first", startedAt: createdAt });
+    const answer = store.appendItem({ ...common, id: "verdict", type: "agent", streaming: false, markdown: "结果\nAMO_REVIEW_PASS " + commit });
+    if (turn.type !== "turn" || answer.type !== "agent") throw new Error("fixture");
+    expect(review()?.state).toBe("waiting");
+    store.replaceItem({ ...turn, state: "completed" });
+    expect(review()).toMatchObject({ state: "passed", itemId: answer.id });
+    expect(readReview(store, result, "b".repeat(40))).toBeUndefined();
+    for (const invalid of ["通过", "AMO_REVIEW_PASS " + commit, "结果\nAMO_REVIEW_PASS " + "b".repeat(40),
+      "结果\nAMO_REVIEW_BLOCK " + commit + "\nAMO_REVIEW_PASS " + commit]) {
+      store.replaceItem({ ...answer, markdown: invalid });
+      expect(review()?.state).toBe("failed");
+    }
+    store.replaceItem({ ...answer, markdown: "漏测重开\nAMO_REVIEW_BLOCK " + commit });
+    store.appendItem({ ...common, type: "turn", state: "completed", id: "another", turnId: "second", startedAt: createdAt });
+    store.appendItem({ ...common, id: "other", type: "agent", streaming: false, markdown: "无关回复\nAMO_REVIEW_PASS " + commit });
+    expect(review()).toMatchObject({ state: "blocked", summary: "漏测重开" });
+    setTaskExecutionPermission(store, reviewerId, "workspace-write");
+    expect(review()?.state).toBe("failed");
+  } finally { store.close(); }
+});

@@ -4,15 +4,20 @@ import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalRev
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, switchReview, integrationCommit } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
 import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
 type Scope = { id: string; taskId: string; path: string; planHash: string; base: string; botId?: string; workspaceId?: string; plan?: string };
-type SavedReview = PlaneOriginalReview & { scope: Scope; fixtures?: string[]; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean };
+type ConflictReview = { target: string; files: ReviewResolution[]; original: ReviewResolution[]; confirmedBy?: string };
+type ConfirmConflict = { sessionId: string; target: string; files: ReviewResolution[]; check: () => void };
+type SavedReview = PlaneOriginalReview & { freezeMs?: number; scope: Scope; fixtures?: string[]; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean; localTip?: string; conflicts?: ConflictReview };
 const branchRef = (name: string) => `refs/heads/${name}`;
+const candidateRef = (scope: Scope, resultId: string, target: string) =>
+  `refs/amo/plane-review/${scope.id}/${createHash("sha256").update(JSON.stringify([resultId, target])).digest("hex")}`;
+const expectedLocal = (review: SavedReview) => review.localTip ?? review.target;
 const onBranch = (path: string, name?: string) => !!name && reviewBranch(path) === branchRef(name);
 function failure(error: unknown): string {
   if (error instanceof HostError) return error.message;
@@ -49,8 +54,8 @@ function automaticEvidence(review: SavedReview): PlaneReviewEvidence | undefined
     test?.state === "passed" && test.verification?.specId === spec.id && test.verification.commit === spec.commit ? test.evidence : undefined;
 }
 const eligibleEvidence = (review: SavedReview) => manualEvidence(review) ?? automaticEvidence(review);
-const integrationText = (commit: string, evidence: PlaneReviewEvidence) =>
-  `通过并接入本地提交 ${commit}\n环境：${evidence.environment}\n已测：${evidence.tested}\n未测：${evidence.untested || "无记录"}`;
+const integrationText = (commit: string, evidence: PlaneReviewEvidence, preserveLocal?: boolean) =>
+  `${preserveLocal ? "仅推送远端业务提交" : "通过并接入本地提交"} ${commit}\n环境：${evidence.environment}\n已测：${evidence.tested}\n未测：${evidence.untested || "无记录"}`;
 
 export class PlaneOriginalReviews {
   private readonly pushing = new Set<string>();
@@ -59,7 +64,7 @@ export class PlaneOriginalReviews {
   get busy(): boolean { return !!(this.pushing.size || this.preparing.size || this.launchingTests.size); }
 
   async drain(): Promise<void> {
-    await Promise.allSettled(this.preparing.values());
+    await Promise.allSettled([...this.preparing.values()].map(row => row.operation));
     await Promise.allSettled(this.launchingTests);
   }
 
@@ -72,7 +77,7 @@ export class PlaneOriginalReviews {
     const saved = this.read(taskId);
     return saved?.resultId === resultId ? saved.pushedCommit : undefined;
   }
-  private readonly preparing = new Map<string, Promise<void>>();
+  private readonly preparing = new Map<string, { key?: string; operation: Promise<void> }>();
 
   constructor(private readonly host: PlatformHost<"orchestration">, private readonly changed: (id: string) => void, private readonly selfTests?: PlaneOriginalSelfTest,
     private readonly unityProof?: (scope: Scope, resultId: string, commit: string) => PlaneReviewEvidence | undefined) {}
@@ -86,10 +91,15 @@ export class PlaneOriginalReviews {
     this.latest(scope, resultId);
     const review = this.read(scope.taskId);
     if (!review?.commit || !review.target || review.resultId !== resultId || review.commit !== commit || review.scope.planHash !== scope.planHash ||
-        review.integration || reviewRef(scope.path, branchRef(review.branch)) !== review.target) {
+        review.integration || reviewRef(scope.path, branchRef(review.branch)) !== expectedLocal(review)) {
       throw conflict("工单或目标分支已换版，请先准备最新验收提交。");
     }
     this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, callerSessionId);
+  }
+
+  freezeDuration(taskId: string, resultId: string, commit: string) {
+    const row = this.read(taskId);
+    return row?.resultId === resultId && row.commit === commit ? row.freezeMs : undefined;
   }
 
   private read(id: string): SavedReview | undefined {
@@ -113,6 +123,27 @@ export class PlaneOriginalReviews {
     if (saved?.state !== "integrated" || saved.integration || saved.resultId !== resultId || saved.scope.id !== scope.id ||
         saved.scope.planHash !== scope.planHash || saved.scope.path !== scope.path || !saved.branch || !saved.commit) return;
     return { branch: saved.branch, commit: saved.integrationCommit ?? saved.commit };
+  }
+
+  /** Preview the same path filter as integrate, bound to the frozen review rather than the live index. */
+  private fixtureFiles(saved: SavedReview) {
+    if (!saved.fixtures?.length || !saved.commit) return [];
+    // Older integrations replaced deliveryPaths with the filtered paths. Use the matching
+    // frozen delivery for those entries, never the current checkout or a newer submission.
+    const result = saved.integrationCommit && this.host.orchestration.results(saved.scope.taskId)
+      .find(r => r.id === saved.resultId && r.planePlanHash === saved.scope.planHash);
+    const paths = result ? changedPaths(result) : saved.deliveryPaths ?? [];
+    return paths.filter(file => isFixtureFile(file, saved.fixtures!));
+  }
+
+  fixtureScope(scope: Scope, resultId: string, commit: string) {
+    const saved = this.read(scope.taskId);
+    if (!saved?.fixtures?.length || !saved.deliveryPaths || saved.scope.id !== scope.id || saved.scope.planHash !== scope.planHash ||
+        saved.resultId !== resultId || saved.commit !== commit || saved.state !== "ready") return;
+    const fixtures = this.fixtureFiles(saved).length;
+    if (!fixtures) return;
+    const business = saved.deliveryPaths.filter(file => !isFixtureFile(file, saved.fixtures!)).length;
+    return `本次交付有 ${fixtures} 个验收专用文件，另有 ${business} 个文件。Studio 正式接入时会排除验收专用文件的改动，保留完整验收版本供复查。接入前仍会检查生产引用和目标分支。`;
   }
 
   containsIntegratedDelivery(scope: { id: string; taskId: string; planHash: string; path: string }, resultId: string): boolean {
@@ -148,7 +179,11 @@ export class PlaneOriginalReviews {
       if (latest) return { resultId: latest, branch: "", target: null, state: "pending", message: "请选择开发分支，准备验收版本。" };
       return;
     }
-    const { scope: _, fixtures: _fixtures, checkout, integration, requiresCheckout, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
+    const { scope: _, fixtures: _fixtures, localTip: _tip, conflicts: _conflicts, checkout, integration, requiresCheckout, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
+    if (latest === saved.resultId && saved.scope.id === scope.id) {
+      const fixtures = this.fixtureFiles(saved);
+      if (fixtures.length) view.fixtureFiles = fixtures;
+    }
     view.evidence = this.evidence(saved);
     view.evidenceSource = view.evidence ? manualEvidence(saved) ? "manual" : automaticEvidence(saved) ? "automatic" : "unity" : undefined;
     if (view.selfTest?.state === "passed" && !automaticEvidence(saved)) {
@@ -158,7 +193,7 @@ export class PlaneOriginalReviews {
     const canReturn = onBranch(scope.path, checkout);
     if (latest !== view.resultId && !canReturn && !integration) return latest ? { resultId: latest, branch: view.branch, target: null, state: "pending" } : undefined;
     if (integration) return { ...view, canReturn, state: "integrating", needsCheckoutConfirmation: view.integrationCommit && !requiresCheckout ? reviewRef(scope.path, branchRef(view.branch)) !== view.integrationCommit : !onBranch(scope.path, view.branch) || reviewRef(scope.path) !== (view.integrationCommit ?? view.commit) };
-    if (view.target && view.state !== "integrated" && reviewRef(scope.path, branchRef(view.branch)) !== view.target) {
+    if (view.target && view.state !== "integrated" && reviewRef(scope.path, branchRef(view.branch)) !== expectedLocal(saved)) {
       return { ...view, canReturn, state: "stale", message: "开发分支已前进。旧证据仍可查看，请准备最新版本并复测。" };
     }
     return { ...view, canReturn, state: canReturn ? "testing" : view.state === "testing" ? "ready" : view.state };
@@ -170,65 +205,151 @@ export class PlaneOriginalReviews {
     return result;
   }
 
-  prepare(scope: Scope, resultId: string, branch?: string, automatic = false): Promise<void> {
+  conflictReview(scope: Scope, resultId: string) {
+    const row = this.read(scope.taskId);
+    if (!row?.conflicts || row.scope.planHash !== scope.planHash || row.scope.id !== scope.id || row.resultId !== resultId ||
+        row.scope.base !== scope.base || row.scope.path !== scope.path || row.integration || row.state !== "blocked" || row.target !== row.conflicts.target) return;
+    const { files, target, original } = row.conflicts;
+    const revised = files.every(file => original.some(prev => prev.path === file.path && prev.blob !== file.blob));
+    // Older Hosts discarded the lead's resolution on the next test-only repair. A prior
+    // run for the identical source permits a fresh explicit review, never auto-approval.
+    if (!revised && files.length) {
+      const previous = this.host.orchestration.results(scope.taskId).findLast(r => r.id !== resultId && r.planePlanHash === scope.planHash &&
+        r.state === "returned" && r.planeBotVerification?.documentId && !r.reviewedBy && !r.userReview);
+      if (previous && files.every(f => previous.worktrees?.some(t => t.baseCommit === scope.base && t.changedPaths?.includes(f.path)))) {
+        const frozen = reviewRef(scope.path, candidateRef(scope, previous.id, target));
+        if (frozen && reviewRef(scope.path, frozen + "^") === target) {
+          const entries = reviewGit(reviewRoot(scope.path), ["--literal-pathspecs", "ls-tree", "-z", frozen, "--", ...files.map(f => f.path)]).split("\0");
+          if (files.every(f => entries.includes("100644 blob " + f.blob + "\t" + f.path))) return { files, target, revised, priorCandidate: frozen };
+        }
+      }
+    }
+    return { files, target, revised };
+  }
+
+  prepare(scope: Scope, resultId: string, branch?: string, automatic = false, confirmation?: ConfirmConflict): Promise<void> {
     const running = this.preparing.get(scope.id);
-    if (running) return automatic ? running : running.then(() => this.prepare(scope, resultId, branch));
-    const operation = this.prepareVersion(scope, resultId, branch, automatic).finally(() => this.preparing.delete(scope.id));
-    this.preparing.set(scope.id, operation);
+    const key = automatic && !confirmation ? JSON.stringify([scope.taskId, scope.planHash, scope.path, scope.base, resultId, branch]) : undefined;
+    if (running && key && running.key === key) return running.operation;
+    // Coalesce identical automatic requests only. A later delivery still gets its own
+    // version checks, including when preparation of a superseded candidate rejected.
+    const prepare = () => this.prepareVersion(scope, resultId, branch, automatic, confirmation);
+    const operation = (running ? running.operation.then(prepare, prepare) : prepare()).finally(() => {
+      if (this.preparing.get(scope.id)?.operation === operation) this.preparing.delete(scope.id);
+    });
+    this.preparing.set(scope.id, { key, operation });
     return operation;
   }
 
-  private async prepareVersion(scope: Scope, resultId: string, branch?: string, automatic = false): Promise<void> {
+  private async prepareVersion(scope: Scope, resultId: string, branch?: string, automatic = false, confirmation?: ConfirmConflict): Promise<void> {
+    const start = performance.now();
     const result = this.latest(scope, resultId);
     let saved = this.read(scope.taskId);
     if (saved?.scope.planHash !== scope.planHash) {
       if (automatic) return;
       saved = undefined;
     }
-    if (saved?.integration) throw conflict("请先恢复上一次接入操作。");
+    // Older Hosts landed locally before discovering a divergent origin. Rebuild only on a
+    // definite pre-push rejection, never on an ambiguous transport error or confirmed push.
+    const recover = !!saved?.integration && !saved.pushedCommit && saved.resultId === resultId &&
+      !saved.checkout && !saved.requiresCheckout && saved.message?.includes("缺少本地基线提交") &&
+      reviewRef(scope.path, branchRef(saved.branch)) === (saved.integrationCommit ?? saved.commit);
+    if (saved?.integration && (!recover || this.pushing.has(scope.taskId) || branch && branch !== saved.branch)) throw conflict("请先恢复上一次接入操作。");
     if (saved && onBranch(scope.path, saved.checkout)) return;
+    if (confirmation) {
+      const pending = this.conflictReview(scope, resultId);
+      if (!pending || (!pending.revised && !pending.priorCandidate) || pending.target !== confirmation.target || pending.files.length !== confirmation.files.length ||
+          !pending.files.every(file => confirmation.files.some(row => row.path === file.path && row.blob === file.blob))) {
+        throw conflict("请先让原执行卡按远端版本修复并重新交付，再逐项核对最新冲突文件和内容标识。");
+      }
+      confirmation.check();
+    }
+    const assertEvidence = () => {
+      confirmation?.check();
+      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, confirmation?.sessionId);
+    };
     const selected = branch || saved?.branch || "";
     if (automatic && !selected) return;
     if (selected.startsWith("-") || selected.startsWith("amo/review/") || selected.length > 255 || /[\x00-\x20~^:?*\[\\]/.test(selected)) {
       throw new HostError("bad_request", "请输入此仓库中已存在的本地开发分支名。");
     }
-    const target = selected ? reviewRef(scope.path, branchRef(selected)) : null;
-    if (saved?.resultId === resultId && saved.target === target && (saved.commit || automatic && !saved.message?.includes("执行任务仍在工作"))) {
+    const local = selected ? reviewRef(scope.path, branchRef(selected)) : null;
+    // Ready checks can be blocked either by the lead itself or a descendant still settling.
+    // Re-evaluate only transient states on settlement. A conflict or failed assertion still needs review.
+    const retryable = saved?.message?.includes("执行任务仍在工作") || saved?.message?.startsWith("请先验收直属任务并处理下辖未就绪工作") ||
+      saved?.message?.includes("fatal: pathspec");
+    if (automatic && saved?.resultId === resultId && saved.branch === selected && expectedLocal(saved) === local &&
+        !recover && saved.state !== "stale" && (saved.commit || !retryable)) {
       if (saved.commit && !eligibleEvidence(saved) && !saved.selfTest) this.launchSelfTest(scope, saved, result);
       return;
     }
-    const oldEvidence = saved?.evidence ?? saved?.selfTest?.evidence;
+    const oldEvidence = saved && (this.evidence(saved) ?? saved.selfTest?.evidence);
     const previous = saved?.commit && oldEvidence ? [...saved.previous ?? [], { resultId: saved.resultId, commit: saved.commit, evidence: oldEvidence, selfTest: saved.selfTest }] : saved?.previous;
-    const next: SavedReview = { scope, resultId, target, branch: selected, state: "blocked", previous };
+    const next: SavedReview = { scope, resultId, target: local, branch: selected, state: "blocked", previous };
     try {
-      if (!target) throw conflict("读不到目标开发分支，请确认分支并重试。");
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
+      if (!local) throw conflict("读不到目标开发分支，请确认分支并重试。");
+      const remote = await reviewOrigin(scope.path, selected);
+      if (confirmation && remote !== confirmation.target) throw conflict("冲突复核期间远端已变化，请重新准备并核对。");
+      if (recover && !remote) throw conflict("无法恢复接入，请先核对原有的 origin。");
+      const target = remote ?? local;
+      if (saved?.resultId === resultId && saved.branch === selected && saved.target === target &&
+          expectedLocal(saved) === local && saved.commit && !recover && saved.state !== "stale") return;
+      next.target = target;
+      if (local !== target) {
+        next.localTip = local;
+        next.preserveLocal = true;
+      }
+      assertEvidence();
       const changed = result.worktrees?.filter((tree) => tree.changedPaths?.length) ?? [];
       const trees = changed.length ? changed : result.worktrees ?? [];
       const primary = trees.length === 1 ? trees[0] : trees.find((tree) => trees.every((other) => tree === other ||
         tree.integrations?.some((receipt) => receipt.prerequisiteTaskId === other.taskId && receipt.prerequisiteResultId === other.resultId)));
       const inputs = primary ? [primary] : trees;
       if (!inputs.length || inputs.some((tree) => !tree.changeDigest || tree.baseCommit !== scope.base)) throw conflict("缺少使用批准基准的工作树交付，请退回补交。");
-      const ref = `refs/amo/plane-review/${scope.id}/${createHash("sha256").update(JSON.stringify([resultId, target])).digest("hex")}`;
+      const ref = candidateRef(scope, resultId, target);
       next.fixtures = deliveryPolicy(scope, target, result);
-      next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, () => this.host.orchestration.assertUserAcceptance(scope.taskId, resultId), next.fixtures);
+      if (remote && target !== scope.base && JSON.stringify(next.fixtures) !== JSON.stringify(deliveryPolicy(scope, scope.base, result))) {
+        throw conflict("远端的验收专用目录已变化，已保留交付，请先核对测试文件范围。");
+      }
+      // Retrying a failed PlayMode fixture often leaves the reviewed production fix untouched.
+      // The merger checks the complete conflict set, regular file modes and exact blob ids again.
+      // A prior resolution can never stand in for fresh runtime evidence on the new candidate.
+      const prior = remote && result.planeBotVerification && inputs.length === 1 && saved?.conflicts?.target === remote &&
+        saved.scope.id === scope.id && saved.scope.path === scope.path && saved.scope.base === scope.base && saved.branch === selected
+        ? saved.conflicts : undefined;
+      const confirmed = confirmation && prior ? { ...prior, confirmedBy: confirmation.sessionId } : prior?.confirmedBy ? prior : undefined;
+      try {
+        next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, assertEvidence, next.fixtures, !!remote, confirmed?.files);
+      } catch (error) {
+        if (remote && result.planeBotVerification && inputs.length === 1 && error instanceof ReviewMergeConflict &&
+            error.files.length && error.files.every(file => inputs[0]!.changedPaths?.includes(file.path))) {
+          const original = prior?.original ?? [];
+          next.conflicts = { target, files: error.files, original: error.files.map(file => original.find(prev => prev.path === file.path) ?? file) };
+        }
+        throw error;
+      }
       if (result.independentVerification) needsCandidate(scope, result, next.commit);
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
+      assertEvidence();
+      if (confirmed) next.conflicts = confirmed;
       next.deliveryPaths = changedPaths(result);
+      next.freezeMs = Math.round(performance.now() - start);
       next.state = "ready";
-      next.message = next.commit === target ? "当前开发分支已包含交付改动。" : "验收版本已准备。";
+      next.message = next.preserveLocal ? `已按 origin/${selected} 准备验收。本地分支与远端不同，推送只包含本单业务改动，保留当前本地分支和文件。`
+        : next.commit === target ? "当前开发分支已包含交付改动。" : "验收版本已准备。";
       if (saved?.resultId === resultId && saved.commit === next.commit && automaticEvidence(saved)) {
         next.testSpec = saved.testSpec;
         next.selfTest = saved.selfTest;
         next.previousSelfTests = saved.previousSelfTests;
       }
     } catch (error) {
+      if (confirmation) throw error;
       delete next.commit;
       next.message = failure(error);
     }
     if (!this.host.store.db.isOpen) return;
     const current = this.read(scope.taskId);
     if (current?.scope.planHash && current.scope.planHash !== scope.planHash && current.scope.planHash !== saved?.scope.planHash) return;
+    if (current?.integration !== saved?.integration || current?.pushedCommit !== saved?.pushedCommit) return;
     const latest = this.host.orchestration.results(scope.taskId).at(-1);
     if (latest?.id === resultId && latest.state === "submitted") {
       this.save(next);
@@ -237,6 +358,7 @@ export class PlaneOriginalReviews {
   }
 
   private launchSelfTest(scope: Scope, review: SavedReview, result: TaskResult): void {
+    if (this.host.stopping) return;
     const pending = this.runSelfTest(scope, review, result).catch((error: unknown) => {
       if (this.host.store.db.isOpen) this.host.log(`工单自测启动失败：${String(error)}`);
     }).finally(() => { this.launchingTests.delete(pending); });
@@ -266,9 +388,10 @@ export class PlaneOriginalReviews {
       if (row?.testAttempt === attempt && row.commit === commit) return row;
     };
     const current = () => {
+      if (this.host.stopping) throw conflict("工作台正在关闭，已停止启动自测。");
       this.latest(scope, result.id);
       const head = reviewRef(path, branchRef(review.branch));
-      if (!live() || head !== review.target && !(review.integration && head === commit)) throw conflict("开发分支或交付已更新，请准备新版后自测。");
+      if (!live() || head !== expectedLocal(review) && !(review.integration && head === commit)) throw conflict("开发分支或交付已更新，请准备新版后自测。");
     };
     try {
       const session = await this.selfTests.start({ taskId, botId, workspaceId, path, commit, result, plan: plan ?? "" }, (testTaskId) => {
@@ -282,6 +405,12 @@ export class PlaneOriginalReviews {
       }
     } catch (error) {
       const row = live();
+      // No task was linked, so the next Host can prepare this candidate once.
+      // Never retry an already linked session as a new test on restart.
+      if (row && this.host.stopping && !row.selfTest?.taskId) {
+        this.save({ ...row, selfTest: undefined, testAttempt: undefined }, false);
+        return;
+      }
       if (row) this.save({ ...row, selfTest: { ...row.selfTest, state: "blocked", message: `自测启动受阻。 ${error instanceof Error ? error.message : "请检查隔离目录和模型渠道。"}` } });
     }
   }
@@ -340,7 +469,7 @@ export class PlaneOriginalReviews {
       const head = reviewRef(scope.path, branchRef(saved.branch));
       const latest = this.host.orchestration.results(scope.taskId).at(-1);
       const landing = saved.integrationCommit ?? saved.commit;
-      const stale = latest?.id !== saved.resultId || (head !== landing && head !== saved.pushedCommit && head !== saved.target);
+      const stale = latest?.id !== saved.resultId || (head !== landing && head !== saved.pushedCommit && head !== expectedLocal(saved));
       this.save({ ...saved, ...(stale ? { integration: undefined, state: "stale" } : {}), message: head === landing ? acceptanceFailure(error) : failure(error) });
     }
   }
@@ -353,13 +482,17 @@ export class PlaneOriginalReviews {
     if (!landing || result?.id !== resultId || result.planePlanHash !== review.scope.planHash ||
         (result.state !== "submitted" && result.state !== "accepted")) throw conflict("交付已变化，请刷新后核对。");
     const head = reviewRef(path, branchRef(branch));
-    if (head !== pushedCommit && head !== landing) throw conflict("开发分支已变化，请核对已推送版本。");
-    if (head !== pushedCommit) integrateReview(path, branch, landing, pushedCommit, undefined, [], true);
-    const message = `已推送到 origin/${branch}，提交 ${pushedCommit}。`;
+    if (review.preserveLocal) {
+      if (!review.localTip || head !== review.localTip || pushedCommit !== landing) throw conflict("本地或已推送版本已变化，请核对后继续。");
+    } else {
+      if (head !== pushedCommit && head !== landing) throw conflict("开发分支已变化，请核对已推送版本。");
+      if (head !== pushedCommit) integrateReview(path, branch, landing, pushedCommit, undefined, [], true);
+    }
+    const message = `已推送到 origin/${branch}，提交 ${pushedCommit}。` + (review.preserveLocal ? "本地分支与工作区保持原样。" : "");
     if (result.state === "submitted") {
       const evidence = this.evidence(review);
       if (!evidence) throw conflict(needsEvidence);
-      this.host.orchestration.reviewByUser(taskId, resultId, true, message + "\n" + integrationText(landing, evidence));
+      this.host.orchestration.reviewByUser(taskId, resultId, true, message + "\n" + integrationText(landing, evidence, review.preserveLocal));
     }
     this.save({ ...review, integration: undefined, state: "integrated", message });
   }
@@ -375,8 +508,12 @@ export class PlaneOriginalReviews {
       const current = this.read(id);
       if (current?.integration && current.resultId === review.resultId) {
         const landed = reviewRef(review.scope.path, branchRef(review.branch)) === (review.integrationCommit ?? review.commit);
-        this.save({ ...current, ...(!landed && !current.pushedCommit ? { integration: undefined } : {}),
-          message: current.pushedCommit ? `已推送 ${current.pushedCommit}，请继续完成验收。` : landed ? acceptanceFailure(error) : failure(error) });
+        if (error instanceof ReviewBaseChanged && !current.pushedCommit && !onBranch(review.scope.path, current.checkout)) {
+          this.save({ ...current, integration: undefined, state: "stale", message: error.message });
+        } else {
+          this.save({ ...current, ...(!landed && !current.pushedCommit && !current.preserveLocal ? { integration: undefined } : {}),
+            message: current.pushedCommit ? `已推送 ${current.pushedCommit}，请继续完成验收。` : landed ? acceptanceFailure(error) : failure(error) });
+        }
       }
       throw error;
     } finally { this.pushing.delete(id); }
@@ -395,26 +532,32 @@ export class PlaneOriginalReviews {
     const independent = !!review.integrationCommit && !review.checkout && !review.requiresCheckout;
     const delivery = review.deliveryPaths ?? changedPaths(result);
     const local = reviewRef(path, branchRef(branch));
-    const manualHead = local && local !== target && local !== landing ? local : undefined;
+    const manualHead = !review.preserveLocal && local && local !== target && local !== landing ? local : undefined;
+    if (review.preserveLocal && (!review.localTip || review.checkout || local !== review.localTip)) throw conflict("本地分支已变化，请重新准备验收。");
+    const expected = review.preserveLocal ? review.localTip : manualHead ?? landing;
     if (manualHead) {
       // A person may have resolved the conflict and pushed it outside Studio. Only reconcile, never push their other commits.
       try { reviewGit(path, ["merge-base", "--is-ancestor", landing, manualHead]); }
       catch { throw conflict("开发分支已变化且不包含验收提交，请重新准备并复测。"); }
-    } else if (local === landing && (target !== landing || result.state === "accepted")) {
-      if (!independent || onBranch(path, branch)) localReviewEdits(path, target, landing, delivery);
-      if (!independent && !onBranch(path, branch)) this.back(review);
-    } else {
-      this.host.orchestration.assertUserAcceptance(taskId, resultId);
-      integrateReview(path, branch, target, landing, review.checkout, delivery, independent, commit);
     }
-    const expected = manualHead ?? landing;
-    if (!independent && (!onBranch(path, branch) || reviewRef(path) !== expected)) throw conflict("本地开发分支与业务版本不匹配，请核对后重试。");
+    const beforeLanding = () => {
+      this.host.orchestration.assertUserAcceptance(taskId, resultId);
+      if (this.read(taskId)?.integration !== integration || reviewRef(path, branchRef(branch)) !== local) throw conflict("核对远端期间，开发分支或交付已变化。");
+      if (review.preserveLocal) return;
+      this.protectOtherCheckouts(review);
+      if (local === landing && (target !== landing || result.state === "accepted")) {
+        if (!independent || onBranch(path, branch)) localReviewEdits(path, target, landing, delivery);
+        if (!independent && !onBranch(path, branch)) this.back(review);
+      } else {
+        integrateReview(path, branch, target, landing, review.checkout, delivery, independent, commit);
+      }
+      if (!independent && (!onBranch(path, branch) || reviewRef(path) !== expected)) throw conflict("本地开发分支与业务版本不匹配，请核对后重试。");
+    };
     const check = () => {
       this.host.orchestration.assertUserAcceptance(taskId, resultId);
       if (this.read(taskId)?.integration !== integration || reviewRef(path, branchRef(branch)) !== expected) throw conflict("开发分支或交付已变化，请核对后重试。");
     };
-    check();
-    const pushedCommit = await pushReview(path, branch, target, landing, check, manualHead);
+    const pushedCommit = await pushReview(path, branch, target, landing, check, manualHead, beforeLanding);
     check();
     const confirmed = { ...review, pushedCommit };
     this.save(confirmed, false);
@@ -448,6 +591,9 @@ export class PlaneOriginalReviews {
     }
     const { path } = scope, { branch, checkout, commit, target, resultId } = review;
     if (input.action === "integrate" && review.state === "integrated") return;
+    if (input.action === "integrate" && (!!review.preserveLocal !== (input.preserveLocal === true) || review.state === "stale")) {
+      throw conflict("接入方式或远端版本已变化，请刷新并核对本次推送范围。");
+    }
     if (input.action === "integrate" && review.integration) return this.finish(review);
     const needsRecoveryEvidence = !!review.integration && !this.evidence(review) && (input.action === "evidence" || input.action === "self-test");
     if (review.integration && !needsRecoveryEvidence) throw conflict("请先恢复上一次接入操作。");
@@ -455,7 +601,7 @@ export class PlaneOriginalReviews {
     const result = this.latest(scope, resultId);
     const deliveryPaths = review.deliveryPaths ?? changedPaths(result);
     const head = reviewRef(path, branchRef(branch));
-    if (head !== target && !(needsRecoveryEvidence && head === (review.integrationCommit ?? commit))) throw conflict("开发分支已前进，请准备最新版本并复测。");
+    if (head !== expectedLocal(review) && !(needsRecoveryEvidence && head === (review.integrationCommit ?? commit))) throw conflict("开发分支已前进，请准备最新版本并复测。");
     if (input.action === "self-test") {
       if (needsCandidate(scope, result, commit)) throw conflict("请用工单卡片中的「共享 Unity 验收」运行这版交付。");
       this.launchSelfTest(scope, review, result);
@@ -472,6 +618,7 @@ export class PlaneOriginalReviews {
       const localEdits = localReviewEdits(path, target, commit, deliveryPaths);
       this.save({ ...review, localEdits, evidence: { environment: evidence.environment, tested: evidence.tested, untested: evidence.untested, artifacts: evidence.artifacts } });
     } else if (input.action === "switch") {
+      if (review.preserveLocal) throw conflict("这版基于远端分支，请使用隔离验收，保留当前工程。");
       this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
       const next = `amo/review/${scope.id}/${commit}`;
       localReviewEdits(path, target, commit, deliveryPaths);
@@ -489,7 +636,7 @@ export class PlaneOriginalReviews {
       const dirs = deliveryPolicy(scope, target, result);
       if (review.fixtures && JSON.stringify(review.fixtures) !== JSON.stringify(dirs)) throw conflict("验收目录规则已变化，请重新准备验收版本。");
       const landing = integrationCommit(path, target, commit, dirs);
-      const pending = { ...review, integration: integrationText(landing, evidence),
+      const pending = { ...review, integration: integrationText(landing, evidence, review.preserveLocal),
         ...(sharedUnity || landing !== commit ? { integrationCommit: landing, requiresCheckout: !sharedUnity, deliveryPaths: deliveryPaths.filter((file) => !isFixtureFile(file, dirs)) } : {}) };
       this.save(pending);
       await this.finish(pending);

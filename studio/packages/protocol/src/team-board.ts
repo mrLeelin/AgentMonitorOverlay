@@ -41,24 +41,40 @@ export type PlaneReviewSelfTest = {
 export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64: "Windows", osxuniversal: "macOS", linux64: "Linux", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "UWP", visionos: "visionOS" } as const;
 export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
 export type PlaneUnityEvidenceFile = "nunit" | "frame-index" | "observations";
-export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; checkoutMs?: number; editorMs?: number; importMs?: number; testMs?: number };
+export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number };
 export type TaskUnityMode = "compile" | "test" | "visual";
+export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[] };
+/** Both tasks opt in only for deterministic, offline fixtures with shareable evidence. */
+export type UnityReuse = { sampleVersion: string; environment: string };
+export type UnityCriterion = { criterion: string; entry?: string; sameDisplayReason?: string; videoStep?: string; nonBindingReason?: string };
+export type UnityTestPlan = { additionalTests?: string[]; reuse?: UnityReuse; criteria?: UnityCriterion[]; requireFramework?: true };
 export type PlaneUnityRun = {
+  visualAudit?: UnityVisualAudit;
+  framework?: { version: string; id: string; loaded: boolean; required: boolean };
+  additionalTests?: string[];
+  reusedFrom?: { runId: string; commit: string };
   mode?: TaskUnityMode;
   id: string; resultId: string; commit: string; item: string; state: "queued" | "preparing" | "opening" | "recording" | "playing" | "ready" | "failed";
   seconds: number; method?: string; editor: string; buildTarget?: PlaneUnityBuildTarget; project?: string; video?: true; awaitingRecord?: true; message?: string;
   failureStage?: "environment" | "candidate";
+  waitReason?: "preflight" | "checkout" | "externalEditor";
+  position?: number;
+  sourcePreflight?: "undeclared" | "checked";
   evidenceFiles?: PlaneUnityEvidenceFile[];
   timings?: PlaneUnityTimings;
 };
 export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
-export type PlaneUnityReviewInput = { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };
+export type PlaneUnityReviewInput = UnityTestPlan & { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };
 export type PlaneOriginalReview = {
   resultId: string; branch: string; target: string | null; commit?: string;
   state: "pending" | "blocked" | "ready" | "testing" | "stale" | "integrating" | "integrated";
   message?: string; canReturn?: boolean; needsCheckoutConfirmation?: boolean; localEdits?: string[]; evidence?: PlaneReviewEvidence;
   /** Local business commit. The full candidate remains the identity of the Unity recording and report. */
   integrationCommit?: string;
+  /** Frozen repository-relative changes excluded from the business delivery by the target's fixture policy. */
+  fixtureFiles?: string[];
+  /** Approval publishes only the reviewed delta on origin. The local development branch stays untouched. */
+  preserveLocal?: boolean;
   evidenceSource?: "manual" | "automatic" | "unity";
   unity?: PlaneUnityReview;
   selfTest?: PlaneReviewSelfTest;
@@ -68,12 +84,18 @@ export type PlaneOriginalReview = {
 export type PlaneOriginalReviewAction = { resultId: string } & (
   | { action: "prepare"; branch?: string }
   | { action: "evidence"; commit: string; evidence: PlaneReviewEvidence }
-  | { action: "switch" | "back" | "integrate" | "self-test"; commit: string }
+  | { action: "switch" | "back" | "self-test"; commit: string }
+  | { action: "integrate"; commit: string; preserveLocal?: boolean }
   | { action: "return"; commit?: string; text: string }
 );
 export type PlaneBotCheck = { resultId: string; status: BotRequest["status"]; opinion?: string; error?: string; taskId: string | null; sessionId: string | null };
 export type PlaneBotOriginalArchiveReason = "done" | "cancelled" | "original-archived" | "original-missing";
 export type PlaneBotArchiveReason = "requester-confirmed" | PlaneBotOriginalArchiveReason;
+export type PlaneWorkerActivity = {
+  taskId: string; title: string; stage: "observe" | "reminded" | "reviewed" | "switching" | "blocked" | "waiting";
+  /** Counts in the current observation window, reset when an edit is observed. */
+  since?: number; calls?: number; compactions?: number; readOnly?: boolean;
+};
 export type PlaneBotJob = {
   jobId?: string; botId: string; workspaceId: string; itemId: string; botTaskId: string | null; botSessionId: string | null;
   state: "planning" | "awaiting-approval" | "queued" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed" | "archived";
@@ -93,6 +115,7 @@ export type PlaneBotJob = {
   awaitingRequester?: boolean;
   unityEnvironment?: { runId: string; message: string };
   unityFailure?: { runId: string; message: string };
+  activity?: { startedAt: string; workers: PlaneWorkerActivity[]; consecutiveFailures: number };
   archiveReason?: PlaneBotArchiveReason;
   /** Native prompts from these managed tasks are answered in the receiving Bot's work item. */
   requestTaskIds?: string[];

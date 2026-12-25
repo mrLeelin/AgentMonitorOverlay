@@ -1,6 +1,19 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { compare } from "./compare-managed-tasks.mjs";
+import { summarizeEditors } from "./editor-usage.mjs";
+
+it("accounts for every millisecond, keeping unmeasured and inconsistent legacy waits unknown", () => {
+  const [lane] = summarizeEditors([
+    { queuedAt: 0, acquiredAt: 119293, waitMs: { occupied: 56144, claimable: 63149 } },
+    { queuedAt: 0, acquiredAt: 193309, waitMs: { occupied: 86933 } },
+    { queuedAt: 1, acquiredAt: 10 },
+    { queuedAt: 0, acquiredAt: 50, waitMs: { playing: 64 } },
+  ]);
+  expect(lane.waitByReasonMs).toMatchObject({ occupied: 143077, claimable: 63149, unknown: 106435, playing: 0 });
+  expect(Object.values(lane.waitByReasonMs).reduce((a,b) => a + b, 0)).toBe(lane.totalWaitMs);
+  expect(lane.maxWaitMs).toBe(193309);
+});
 
 const at = (ms) => new Date(ms).toISOString();
 let db;

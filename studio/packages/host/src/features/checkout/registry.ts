@@ -78,7 +78,7 @@ export const PLAIN_SPARSE_RULE = [
   "工作树约束：当前目录是稀疏开发树，只在这里按需读写、构建和验证。不得关闭稀疏检出或切到其他工作树。缺文件先查 Git，只追加本次需要的路径。",
   ...SHARED_WORKTREE_INSTRUCTIONS.split("\n").slice(1),
 ].join("\n");
-const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 Unity Test Framework 单个 PlayMode 用例，可用离线模拟数据。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
+const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。用 action=plan 按 checks 规划验证。无 Unity 依赖的纯逻辑可用 logic 指定已审查的相对源码和静态方法用例，在分配目录独立运行返回的 PowerShell，仅作预检。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 PlayMode 测试，独立用例在 additionalTests 合批。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
 const MANAGED_VERIFICATION = "工单共享稀疏树按 execution.sparsePaths 声明所需文件，执行卡用 task_worktree_add_paths 按需追加。共享 Unity 验收由工单主控安排，保留工单的断言和录像要求。";
 
 // The rule as sessions before 2026-12-08's session_switch_worktree line were given it: a switch must still find and

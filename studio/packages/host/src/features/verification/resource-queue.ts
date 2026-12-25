@@ -7,7 +7,7 @@ import { HostError } from "../../core/shared.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { resourceCaller } from "./resource-caller.js";
-import { editorResourceId, recordEditorUsage, type EditorUsage } from "./editor-usage.js";
+import { editorResourceId, recordEditorUsage, type EditorUsage, type WaitReason, type WaitBreakdown } from "./editor-usage.js";
 import { ResourceReceipts } from "./resource-receipts.js";
 import type { Receipt, ResourceEndpoint, ResourcePolicy } from "../../core/resource-endpoint.js";
 
@@ -39,10 +39,26 @@ export type QueueTicket = {
   sessionId: Id; taskId?: Id; attemptId?: string; assignment: string; project: string; acquired: boolean; turnId?: Id;
   offeredAt?: number; messageId?: Id; since?: number; failure?: ResourceQueueEntry["failure"];
   queuedAt?: number; notifiedAt?: number;
+  waitReason?: WaitReason; waitSince?: number; waitMs?: WaitBreakdown; readyAt?: number; remindedTurn?: Id; wasBlocked?: boolean;
 };
 
+function elapsedWait(t: QueueTicket, at: number): WaitBreakdown {
+  const reason = t.waitReason ?? "unknown", from = t.waitSince ?? t.since ?? at;
+  return { ...t.waitMs, [reason]: (t.waitMs?.[reason] ?? 0) + Math.max(0, at - from) };
+}
+
+function transition(t: QueueTicket, reason: WaitReason, now: number) {
+  if (t.waitReason === reason) return;
+  t.waitMs = elapsedWait(t, now);
+  t.waitReason = reason;
+  t.waitSince = now;
+  if (["occupied", "reserved", "playing", "compiling"].includes(reason)) t.wasBlocked = true;
+  if (reason === "offered" || reason === "claimable") t.readyAt ??= now;
+}
+
 type Ticket<P> = QueueTicket & P;
-type Reminder<P> = { ticket: Ticket<P>; message: string; active: boolean };
+type Conflicts<P> = (a: Ticket<P>, b: { project: string }) => boolean;
+type Reminder<P> = { ticket: Ticket<P>; message: string; active: boolean; currentTurn?: Id };
 type Close = { ticket: QueueTicket; action: "release" | "cancel" };
 
 // All mutations for a provider use the same Host queue, including compatibility entry points.
@@ -69,8 +85,21 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected abstract prepare(options: Options, previous?: Ticket<P>): P;
   protected grant(_holder: Ticket<P>): void {}
+  // An external user can occupy a resource without an AMO ticket. Do not offer or
+  // reserve it for a sleeping session until the provider has observed readiness.
+  protected deferred(_ticket: Ticket<P>): { note: string; checking?: boolean; reason?: WaitReason } | undefined { return; }
+  protected readyReminder(_ticket: Ticket<P>): string | undefined { return; }
+  protected pendingAttempt(id: string): boolean {
+    return !this.stopped && !this.paused && this.host.store.db.isOpen &&
+      this.tickets().some(t => t.attemptId === id && !t.acquired && !t.failure && this.eligible(t));
+  }
+  protected rejectPending(id: string, reason: string) {
+    if (!this.pendingAttempt(id)) return;
+    const previous = this.tickets();
+    this.reconcile(previous, this.current(previous).map(t => t.attemptId === id ? this.failed(t, reason) : t));
+  }
   // Rebuild for each scheduling decision. A provider may discover shared inputs across distinct resources.
-  protected conflicts(): (a: Ticket<P>, b: { project: string }) => boolean {
+  protected conflicts(): Conflicts<P> {
     return (a, b) => a.project === b.project;
   }
   protected released(_holder: Ticket<P>): Receipt | undefined { return; }
@@ -157,7 +186,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     return this.deliveries.drain();
   }
 
-  private schedule(): void {
+  protected schedule(): void {
     if (this.stopped || this.paused || this.pending) return;
     this.pending = true;
     queueMicrotask(() => {
@@ -246,6 +275,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     this.reconcile(rows, [...queue.filter(t => t !== failed), {
       ...failed, taskId: ctx.task.id, attemptId: randomUUID(), failure: undefined, acquired: false, since: Date.now(),
+      waitReason: undefined, waitSince: undefined, waitMs: undefined, readyAt: undefined, remindedTurn: undefined, wasBlocked: undefined,
     }]);
   }
 
@@ -255,10 +285,25 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     if (!row || row.acquired || this.expired(row) || !this.eligible(row)) throw new HostError("conflict", "资源排队已取消或过期，请按需重新申请。");
   }
 
-  private waitingCount(holder: Ticket<P>, rows: Ticket<P>[]): number {
+  // A direct claim must respect the same ready waiters as a wake, including other
+  // projects sharing a resource. A busy or already blocked waiter reserves nothing.
+  private reservations(rows: Ticket<P>[], conflicts: Conflicts<P>, before?: Ticket<P>) {
+    const seen = rows.filter(t => t.acquired || t.messageId), notify: Ticket<P>[] = [];
+    const waiting = new Set<string>();
+    for (const row of rows) {
+      if (row === before) break;
+      if (row.failure || row.acquired || row.messageId || inTurn(this.host.store.getSession(row.sessionId)!.status)) continue;
+      if (waiting.has(row.project) || seen.some(t => conflicts(t, row))) continue;
+      if (this.deferred(row)) { waiting.add(row.project); continue; }
+      seen.push(row);
+      notify.push(row);
+    }
+    return { seen, notify };
+  }
+
+  private waitingCount(holder: Ticket<P>, rows: Ticket<P>[], conflicts: Conflicts<P>): number {
     // A busy waiter may be ahead of us. Count distinct other cards on this resource.
     const taskId = (t: Ticket<P>) => t.taskId ?? this.host.store.getSession(t.sessionId)?.taskId;
-    const conflicts = this.conflicts();
     const waiting = new Set(rows.filter(t => !t.failure && !t.acquired && t.sessionId !== holder.sessionId && conflicts(holder, t)).map(taskId));
     waiting.delete(taskId(holder));
     return waiting.size;
@@ -294,36 +339,46 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       else Object.assign(existing, prepared);
     }
     const lane = queue.filter(t => !t.failure && t.project === project);
-    // A busy waiter may keep working without blocking the first ready worker.
-    const first = lane.find(t => t.acquired || t.messageId) ?? lane.find(t => t.sessionId === sessionId || !inTurn(store.getSession(t.sessionId)!.status));
+    const ticket = lane.find(t => t.sessionId === sessionId);
     const conflicts = this.conflicts();
-    const target = { project };
-    const blocked = queue.some(t => !t.failure && t.project !== project && (t.acquired || t.messageId) && conflicts(t, target));
-    if (action === "acquire" && !blocked && first?.sessionId === sessionId && !first.acquired) {
-      const grant = { ...first, taskId: context.task.id, attemptId: first.attemptId ?? randomUUID(), acquired: true, since: now,
-        messageId: undefined, offeredAt: undefined, queuedAt: existing?.since, notifiedAt: first.offeredAt,
+    const blocker = !ticket?.acquired && this.reservations(queue, conflicts, ticket).seen.find(t => t !== ticket && conflicts(t, ticket ?? { project }));
+    const wait = action === "acquire" && !blocker && ticket && !ticket.acquired ? this.deferred(ticket) : undefined;
+    if (wait && !wait.checking && ticket?.messageId) {
+      // Playback may have resumed between notification and the actual claim.
+      queue[queue.indexOf(ticket)] = { ...ticket, messageId: undefined, offeredAt: undefined };
+    }
+    if (action === "acquire" && !blocker && !wait && ticket && !ticket.acquired) {
+      const grant = { ...ticket, taskId: context.task.id, attemptId: ticket.attemptId ?? randomUUID(), acquired: true, since: now,
+        waitMs: existing ? elapsedWait(ticket, now) : undefined, waitReason: undefined, waitSince: undefined,
+        messageId: undefined, offeredAt: undefined, queuedAt: existing?.since, notifiedAt: ticket.offeredAt,
         turnId: this.policy.lifetime === "turn" ? store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id : undefined };
-      queue[queue.indexOf(first)] = grant;
+      queue[queue.indexOf(ticket)] = grant;
       this.grant(grant);
     }
     const holder = queue.find(t => t.sessionId === sessionId && t.project === project && t.acquired);
     if (holder) {
       // Inputs can change while two editors are held. Never block cleanup or a result report.
-      if (blocked && ["acquire", "begin", "retest"].includes(action) &&
+      if (["acquire", "begin", "retest"].includes(action) &&
           queue.some(t => t !== holder && t.acquired && conflicts(t, holder)))
         throw new HostError("conflict", "占用期间工程资源发生重叠或无法核实。请安全恢复并交还，再重新申请。");
       const interrupted = !!this.policy.recoveryKey && (this.recovery().includes(editorResourceId(project)) ||
         rows.some(t => t.acquired && t.project === project && t.attemptId !== holder.attemptId));
       let reported: Reminder<P> | undefined;
-      const reply = use(holder, this.waitingCount(holder, queue), interrupted, message => { reported = { ticket: holder, active: false, message }; });
+      const reply = use(holder, this.waitingCount(holder, queue, conflicts), interrupted, message => { reported = { ticket: holder, active: false, message }; });
       this.reconcile(rows, queue, undefined, reported);
       return { state: "acquired" as const, project, ...reply };
     }
     this.reconcile(rows, queue);
     const position = lane.findIndex(t => t.sessionId === sessionId) + 1;
-    if (!position) return { state: blocked || lane.length ? "busy" as const : "available" as const, project };
-    if (blocked) return { state: "queued" as const, project, position, note: "其他工程正在使用或已预留可能重叠的资源。请等待通知后重新申请。" };
-    return { state: "queued" as const, project, position, note: this.policy.queued ?? "收到通知后重新申请，取得使用权后方可操作。" };
+    if (!position) return { state: blocker ? "busy" as const : "available" as const, project };
+    const pending = queue.find(t => t.project === project && t.sessionId === sessionId)!;
+    const reason = pending.waitReason;
+    const ready = reason === "claimable" || reason === "offered";
+    const note = ready ? "当前可重新申请，请立即用 acquire 核实。只有 acquired 才可操作。"
+      : blocker && blocker.project !== project ? "其他工程正在使用或已预留可能重叠的资源。请等待通知后重新申请。"
+      : wait?.note ?? this.policy.queued ?? "收到通知后重新申请，取得使用权后方可操作。";
+    return { state: "queued" as const, project, position, note, waitReason: reason, canClaim: ready,
+      waitingMs: Math.max(0, now - (pending.since ?? now)), waitMs: elapsedWait(pending, now) };
   }
 
   private ended(previous: Ticket<P>[], rows: Ticket<P>[], closed?: Close): EditorUsage[] {
@@ -342,18 +397,19 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       ended.push({
         provider: this.provider, resourceId: editorResourceId(old.project), sessionId: old.sessionId, taskId,
         queuedAt: old.acquired ? old.queuedAt : old.since, offeredAt: old.notifiedAt ?? old.offeredAt,
+        readyAt: old.readyAt, waitMs: old.acquired ? old.waitMs : elapsedWait(old, Date.now()),
         acquiredAt: old.acquired ? old.since : undefined, ...this.usage(old), endedAt: Date.now(), endReason,
       });
     }
     return ended;
   }
 
-  private reminders(rows: Ticket<P>[]): Reminder<P>[] {
+  private reminders(rows: Ticket<P>[], conflicts: Conflicts<P>): Reminder<P>[] {
     const reminders: Reminder<P>[] = [];
     const now = Date.now();
     for (const t of rows) {
       if (!t.acquired) continue;
-      const message = this.reminder(t, this.waitingCount(t, rows), now);
+      const message = this.reminder(t, this.waitingCount(t, rows, conflicts), now);
       if (message) reminders.push({ ticket: t, active: true, message });
     }
     return reminders;
@@ -362,17 +418,37 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: Close, reported?: Reminder<P>): void {
     const { store } = this.host;
     const conflicts = this.conflicts();
-    const seen = rows.filter(t => t.acquired || t.messageId), notify: Ticket<P>[] = [];
-    for (const row of rows) {
-      if (row.failure || seen.some(t => conflicts(t, row))) continue;
-      // A queued worker may still be doing unrelated work. Its two minutes to claim begin when it can receive the message.
-      if (inTurn(store.getSession(row.sessionId)!.status)) continue;
-      seen.push(row);
+    const { notify, seen } = this.reservations(rows, conflicts);
+    for (const row of notify) {
       row.offeredAt = Date.now();
       row.messageId = this.wakePrefix + randomUUID();
-      notify.push(row);
     }
-    const reminders = this.reminders(rows);
+    const reminders = this.reminders(rows, conflicts);
+    // In-turn workers may be doing other work. Let the first eligible worker
+    // know it can claim, without reserving the resource or starting a new turn.
+    const heads = new Set<string>();
+    const now = Date.now();
+    for (const row of rows) {
+      if (row.failure || row.acquired) continue;
+      if (row.messageId) { transition(row, "offered", now); continue; }
+      const holder = seen.find(t => conflicts(t, row));
+      if (holder || heads.has(row.project)) {
+        transition(row, holder?.acquired ? "occupied" : "reserved", now);
+        continue;
+      }
+      heads.add(row.project);
+      const active = inTurn(store.getSession(row.sessionId)!.status);
+      const hint = active && this.readyReminder(row);
+      if (active && !hint) { transition(row, "unknown", now); continue; }
+      const pending = this.deferred(row);
+      if (pending) { transition(row, pending.reason ?? "checking", now); continue; }
+      transition(row, "claimable", now);
+      if (!hint || !row.wasBlocked) continue;
+      const turn = store.findItems(row.sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0];
+      if (!turn || row.remindedTurn === turn.id || keepsAcceptance(currentMessagePurpose(store, row.sessionId))) continue;
+      row.remindedTurn = turn.id;
+      reminders.push({ ticket: row, message: hint, active: true, currentTurn: turn.id });
+    }
     if (reported) reminders.push(reported);
     const next = JSON.stringify(rows);
     if (next !== (store.getKv(this.policy.queueKey)?.value ?? "[]")) {
@@ -391,8 +467,8 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
         if (rows.length) store.setKv(this.policy.queueKey, next);
         else store.deleteKv(this.policy.queueKey);
         recordEditorUsage(store, ended);
-        return reminders.map(({ ticket, message, active }) => ({
-          turnId: active ? ticket.turnId : undefined,
+        return reminders.map(({ ticket, message, active, currentTurn }) => ({
+          turnId: active ? currentTurn ?? ticket.turnId : undefined,
           item: store.appendItem({
             id: "i-turn-reminder-" + randomUUID(), sessionId: ticket.sessionId, type: "notice",
             level: active ? "warning" : "info", createdAt: new Date().toISOString(), message,

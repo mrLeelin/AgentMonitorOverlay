@@ -12,20 +12,26 @@ import { newId, type Store } from "../../store/store.js";
 import { BOT_COMMISSION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
 import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { executionOwner } from "../../store/execution-owner.js";
-import { isManagedPeer } from "../../store/task-execution-permission.js";
+import { leadFingerprint } from "../../store/bot-leads.js";
+import { holderSwitch } from "../../store/holder-switch.js";
+import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { inOrderWorktree, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks } from "./acceptance-checks.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
+import { WorkerWatch, type WatchSignal, type WorkTurn } from "./worker-watch.js";
+import { parseUnityPlan } from "../../core/unity-test-plan.js";
+import { checkPlayModeReport, checkPlayModeSource, type PlayModeReportPlan } from "./playmode.js";
 
 const RESULTS_KEY = "task-results:";
 const OUTBOX_KEY = "orchestration.outbox";
 const RECOVERY_KEY = "orchestration.commandRecovery";
+const WORKER_DECISION = "orchestration.workerDecision:";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest"> & { lessons?: unknown; testScope?: unknown };
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
@@ -36,6 +42,12 @@ function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
   return left.length === right.length && left.every((id, i) => id === right[i]);
 }
 
+type WorkerOperation = { id: Id; type: "tool" | "compaction"; kind?: string };
+type WorkerReview = {
+  id: Id; taskId: Id; managerId: Id; lead: Id; turn: WorkTurn; cycle: number; termId: Id; planHash: string;
+  digest: string; lastSeq: number; leadSeq: number; switchId?: Id; decision?: { reason: string; summary: string };
+  waitingFor?: WorkerOperation[];
+};
 type ReviewNotice = { id: string; message: string; text: string };
 export interface DeliveryVerification {
   assertEntry(entry: unknown, hasChecks: boolean): void;
@@ -96,6 +108,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   currentTestSnapshot?: (project: string) => { version: string; changedPaths: string[] } | undefined;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence) => TaskWorktreeEvidence;
+  refreshWorker?: (task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean) => Promise<void | "busy">;
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
   assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[]) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
@@ -594,7 +607,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const { session, task } = this.own(sessionId, true);
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
     const term = this.managementSession(session, task);
-    const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
+    const summary = requiredText(summaryIn, "交付摘要");
+    let verification = requiredText(verificationIn, "验证证据");
     const ownership = taskOwnership(this.store, task.id);
     const requested = parseTestScope(input?.testScope);
     if (requested && ownership?.testScope && requested !== ownership.testScope) throw new HostError("conflict", "本卡已有测试范围，交付时不能替换。");
@@ -618,8 +632,12 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (row.detail.length > 4000) throw new HostError("bad_request", "核对说明和实测回执合计最多 4000 字符。");
     }
     const unityPlayModeTest = input?.unityPlayModeTest;
+    const unityRequireFramework = input?.unityRequireFramework;
+    if (unityRequireFramework !== undefined && (!unityPlayModeTest || unityRequireFramework !== true))
+      throw new HostError("bad_request", "要求加载公共框架时必须提供已有的 PlayMode 入口。");
     const lessons = parseLessons(input?.lessons);
     this.verification.assertEntry(unityPlayModeTest, acceptanceChecks.length > 0);
+    const { methods: unityAdditionalTests, reuse: unityReuse } = parseUnityPlan(unityPlayModeTest, input?.unityAdditionalTests, input?.unityReuse);
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -656,11 +674,31 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const sharedRuntime = hasCandidate && !independent;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
       const botVerification = !!workerIds && sharedRuntime;
+      const unityReviewTaskId = input?.unityReviewTaskId;
+      if (unityReviewTaskId !== undefined) {
+        const check = typeof unityReviewTaskId === "string" && unityReviewTaskId && this.store.getTask(unityReviewTaskId);
+        if (!botVerification || !unityPlayModeTest || !check || check.archivedAt || check.managerTaskId !== current.id || check.lead ||
+            taskExecutionPermission(this.store, check.id) !== "read-only" || !executionOwner(this.store, check.id) ||
+            !children.some(child => child.taskId === check.id && child.reviewedBy === "manager" && workerIds.includes(child.id)) ||
+            !children.some(child => child.taskId !== check.id && taskExecutionPermission(this.store, child.taskId) === "workspace-write")) {
+          throw new HostError("bad_request", "并行复核需要共享 PlayMode 候选、已验收的直属实现卡和另一张已验收的直属只读卡。");
+        }
+      }
       // Missing shared evidence is checked first. Ordinary deliveries keep their own validation errors first.
       if (botVerification) this.verification.assertScope(unityPlayModeTest, true, acceptanceChecks.some(check => !!check.deferTo));
+      if (hasCandidate && !current.lead) {
+        enforceRequired(current, acceptanceChecks, true, true);
+        assertReviewChecks(acceptanceChecks, ownership?.testScope ?? requested, true);
+      }
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
         throw new HostError("conflict", "仍有未通过的完成条件，请先修复并验证，再提交总交付。");
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
+      if (hasCandidate && (!current.lead || botVerification) && (acceptanceChecks.some(row => row.deferTo) || input?.playModeFile || input?.playModeMethod || input?.playModePreview || input?.playModeCheckCount !== undefined)) {
+        const note = checkPlayModeSource(botVerification ? snapshot?.cwd : checkedWorktrees?.find(row => row.taskId === current.id)?.cwd,
+          input?.playModeFile, botVerification ? unityPlayModeTest : input?.playModeMethod);
+        checkPlayModeReport(acceptanceChecks, input ?? {}, botVerification);
+        if (!verification.endsWith(note)) verification = requiredText(verification + "\n" + note, "验证证据（含源码预检）");
+      }
       // A shared candidate has its own frozen run. For other scoped deliveries, pin the
       // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
       const scopedRow = acceptanceChecks.find(row => row.testEvidence && row.status === "verified");
@@ -676,7 +714,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
@@ -695,7 +733,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const model = source.options.model ?? this.profiles.find((profile) => profile.id === source.profileId)?.model ?? null;
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       if (previous?.recheck?.targetResultId && !previous.recheck.stopped) {
         const targetResultId = previous.recheck.targetResultId;
         const problems = previous.acceptanceChecks?.filter(c => c.status === "failed") ?? [];
@@ -723,6 +761,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         next.recheckOf = { checkId: previous.id, targetResultId };
       }
       if (localLead) next.includedResultIds = included;
+      if (unityReviewTaskId) next.unityReviewTaskId = unityReviewTaskId;
       if (assistantReportIds.length) next.assistantReportIds = assistantReportIds;
       next.effort = source.options.effort ?? null;
       if (participatingBots.length) {
@@ -1235,7 +1274,21 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.invalidateWaitingChecks();
     this.saveNotices(this.notices().map((n) => n.sent && !n.error && !this.store.getItem(n.messageId ?? n.id)
       ? n.id.includes("-recheck-") ? { ...n, error: "复验通知缺少回执，请核对原会话后决定是否重试。" } : { ...n, sent: false } : n));
-    const owners = new Map(this.store.listTasks().map((task) => [task.id, task.managerTaskId ?? null]));
+    const tasks = this.store.listTasks();
+    const owners = new Map(tasks.map((task) => [task.id, task.managerTaskId ?? null]));
+    this.workerWatch.invalidated = turn => {
+      const basis = this.watchBasis.get(turn.sessionId);
+      if (!basis || basis.turn.id !== turn.id) return;
+      this.watchBasis.delete(turn.sessionId);
+      if (basis.decision && !this.refreshingTurns.has(turn.id)) this.reportWorkerReview(basis, "进展、指令或回合已变化，原决定失效，未申请中断。");
+    };
+    // A runtime handover retains live turns without replaying item.appended. Start a
+    // fresh observation window, never infer a stall from time spent on the old host.
+    for (const task of tasks) if (task.managerTaskId && !task.lead && !task.archivedAt &&
+        (task.column === "doing" || task.column === "done" && taskExecutionPermission(this.store, task.id) === "read-only" && this.isReviewInquiry(task))) {
+      const owner = executionOwner(this.store, task.id);
+      if (owner) this.attachWorker(owner);
+    }
     this.host.observe((event) => {
       if (this.waitingChecks.size && ["task.upserted", "workspace.upserted", "workspace.removed", "bots.changed", "settings.updated",
         "canvas.updated", "topic.upserted", "bot-lead.changed", "data.purged"].includes(event.type)) this.invalidateWaitingChecks();
@@ -1249,6 +1302,12 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (event.type === "task.upserted") {
         const managerId = event.task.managerTaskId ?? null, previousManagerId = owners.get(event.task.id);
+        if (managerId && !event.task.lead && event.task.column === "doing") {
+          const owner = executionOwner(this.store, event.task.id);
+          const sw = event.task.holderSwitch;
+          if (owner && this.workerWatch.status(owner.id)) this.workerWatch.requestSwitch(owner.id,
+            sw?.by === "lead" && sw.state === "waiting" && sw.to ? sw.operationId : undefined);
+        }
         owners.set(event.task.id, managerId);
         this.reconcileDecisions();
         const results = this.results(event.task.id), latest = results.at(-1);
@@ -1269,11 +1328,32 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (previousManagerId !== undefined && previousManagerId !== managerId) this.reopenAncestors(previousManagerId, managerId);
         this.deliver();
       }
-      if (event.type === "session.upserted") { this.reportTurn(event.session); this.deliver(); }
-      if (event.type === "item.appended" || event.type === "item.updated") this.observeRecovery(event.item);
+      if (event.type === "session.upserted") {
+        this.attachWorker(event.session);
+        this.workerWatch.retry(event.session.id);
+        if (event.session.status === "running" && this.watchBasis.get(event.session.id)?.waitingFor?.length)
+          this.resumeWorkerReview(event.session.id);
+        this.reportTurn(event.session);
+        this.deliver();
+      }
+      if (event.type === "item.appended" || event.type === "item.updated") {
+        this.observeRecovery(event.item);
+        if (event.type === "item.appended" && event.item.type === "turn" && event.item.state === "running") this.watchWorker(event.item);
+        else {
+          this.workerWatch.observe(event.item);
+          const item = event.item;
+          if (item.type === "tool" || item.type === "compaction") {
+            const running = item.type === "tool" ? item.status === "running" : item.state === "running";
+            if (!running || event.type === "item.appended" && this.watchBasis.get(item.sessionId)?.waitingFor?.length)
+              this.resumeWorkerReview(item.sessionId);
+          }
+        }
+      }
       if (event.type === "item.updated" && event.item.type === "user") this.deliver();
       if (event.type === "bot-lead.changed" || event.type === "bots.changed" || event.type === "settings.updated" || event.type === "topic.upserted") this.deliver();
       if (event.type === "data.purged") {
+        for (const id of event.sessionIds) this.workerWatch.clear(id);
+        for (const id of event.sessionIds) this.watchBasis.delete(id);
         this.recovery.purge(event.taskIds, event.sessionIds);
         this.store.setKv(RECOVERY_KEY, JSON.stringify(this.recoveries().filter(w => !event.taskIds.includes(w.workerId) && !event.taskIds.includes(w.managerId) && !event.sessionIds.includes(w.sessionId))));
         for (const id of event.taskIds) { owners.delete(id); this.summaryChanges.delete(id); }
@@ -1281,6 +1361,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     });
     // Only explicit pending work resumes; installation never replays historical session completions.
     this.recovery.start();
+    this.recoverWorkerDecisions();
     this.reconcileDecisions();
     this.deliver();
   }
@@ -1345,6 +1426,283 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return { waiting: !!reason, workerId };
   }
 
+  private attachWorker(session: Session) {
+    if (session.status !== "running" || session.archivedAt || session.kind !== "main" || session.parentId ||
+        !session.taskId || session.botLeadTerm || this.workerWatch.status(session.id)) return;
+    const turn = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 })[0];
+    if (turn?.type === "turn" && turn.state === "running" && !this.refreshingTurns.has(turn.id)) this.watchWorker(turn, true);
+  }
+
+  private isReviewInquiry(task: Task) {
+    if (!task.managerTaskId || task.column !== "done") return false;
+    const root = this.results(task.managerTaskId).at(-1);
+    return root?.state === "submitted" && root.unityReviewTaskId === task.id && !root.planeBotVerification?.documentId;
+  }
+
+  private watchWorker(turn: WorkTurn, retained = false) {
+    if (turn.messagePurpose === "notification" || this.workerWatch.watching(turn)) return;
+    const session = this.store.getSession(turn.sessionId);
+    if (!session?.taskId || session.kind !== "main" || session.parentId) return;
+    const task = this.store.getTask(session.taskId);
+    if (!task?.managerTaskId || task.lead || task.archivedAt) return;
+    if (turn.messagePurpose === "inquiry" ? !this.isReviewInquiry(task) || taskExecutionPermission(this.store, task.id) !== "read-only" : task.column !== "doing") return;
+    const order = workOrder(this.store, task.id);
+    const permission = taskExecutionPermission(this.store, task.id);
+    if (!order?.approved || !permission || executionOwner(this.store, task.id)?.id !== session.id) return;
+    if (permission === "read-only") { this.workerWatch.start(turn, undefined, true); return; }
+    if (permission !== "workspace-write") return;
+    if (retained || task.holderSwitch) {
+      this.workerWatch.start(turn);
+      const sw = task.holderSwitch;
+      if (sw?.by === "lead" && sw.state === "waiting" && sw.to) this.workerWatch.requestSwitch(session.id, sw.operationId);
+      return;
+    }
+    const last = this.results(task.id).at(-1);
+    this.workerWatch.start(turn, last?.state === "returned" && last.managerTaskId === task.managerTaskId && last.planePlanHash === order.planHash ? last.id : undefined);
+  }
+
+  private readonly watchBasis = new Map<Id, WorkerReview>();
+  private readonly refreshingTurns = new Set<Id>();
+  readonly workerWatch = new WorkerWatch(signal => {
+    try { return this.reviewWorker(signal); }
+    catch (error) { this.log(`worker watch: ${String(error)}`); return false; }
+  });
+
+  private workerSnapshot(task: Task, session: Session, lead: Id) {
+    const order = workOrder(this.store, task.id);
+    if (!session.cwd || !order?.sharedCheckout || !order.hasMember(task.id)) return;
+    const snapshot = this.captureSharedPlaneDelivery?.({ taskId: task.id, sessionId: session.id, cwd: session.cwd, baseCommit: order.baseCommit });
+    if (!snapshot?.changeDigest || !snapshot.headCommit) return;
+    const holder = holderSwitch(this.store, task.id);
+    const digest = leadFingerprint([snapshot.headCommit, snapshot.changeDigest, task.workspaceId, task.managerTaskId,
+      session.id, session.cwd, session.runtimeRef, session.profileId, session.options, taskExecutionNetworkAccess(this.store, task.id),
+      holder?.generation, holder?.pending?.requestedAt, holder?.pending?.botId,
+      this.f.sessions.inbox.pauseVersion(session.id), this.f.sessions.inbox.pauseVersion(lead)]);
+    return { digest, snapshot };
+  }
+
+  private superseded(review: WorkerReview): boolean {
+    return !!this.store.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND seq > ? AND type IN ('user', 'turn', 'approval', 'question', 'background') LIMIT 1")
+      .get(review.turn.sessionId, review.lastSeq) ||
+      !!this.store.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND seq > ? AND type = 'user' AND json_extract(body,'$.fromPerson') = 1 LIMIT 1")
+        .get(review.lead, review.leadSeq);
+  }
+
+  private reviewWorker({ turn, stage, reason, cycle, calls, compactions, returnedId, evidence }: WatchSignal) {
+    if (this.host.stopping || !this.store.db.isOpen) return false;
+    const session = this.store.getSession(turn.sessionId);
+    const task = session?.taskId && this.store.getTask(session.taskId);
+    if (!session || !task || !task.managerTaskId || !this.activeWorker(task, turn) ||
+        this.f.sessions.inbox.isPaused(session.id) || this.f.sessions.isInterrupting(session.id) || session.writer !== "workbench" ||
+        this.runtime.exclusiveTurn?.(session.id) || this.store.findItems(session.id, "background", { state: "running" }, { limit: 1 }).length ||
+        this.f.tasks.resourceQueues.some(q => q.holdsTask(task.id) || q.entries().some(e => e.sessionId === session.id && e.state !== "failed"))) return false;
+    const actual = this.store.getItem(turn.id);
+    if (actual?.type !== "turn" || actual.state !== "running" || actual.retry) return false;
+    const readOnly = taskExecutionPermission(this.store, task.id) === "read-only";
+    const key = `${turn.id}-${cycle}-${task.holderSwitch?.operationId ?? evidence?.current ?? "work"}`;
+    // Some runtimes cannot receive an in-turn reminder. Send the observation to the
+    // manager directly instead of marking a notice the worker cannot see as delivered.
+    if (stage === "remind" && this.f.sessions.inbox.joinsRunningTurn(session) && this.f.sessions.inbox.canAutoDispatch(session.id)) {
+      const id = `i-turn-reminder-worker-${key}`;
+      if (!this.store.getItem(id)) {
+        const item = this.store.appendItem({ type: "notice", level: "info", id, sessionId: session.id, createdAt: new Date().toISOString(),
+          message: readOnly ? `${reason}。保持只读，列出新增证据、结论和未验证项。` +
+            (turn.messagePurpose === "inquiry" ? "按复核询问原格式结束回复，不重新提交交付。" : "检查完成时用 task_submit_result 交付。")
+            : `${reason}。说明新发现和下一项具体产物。若验证仍在进行请保留现场，遇到阻塞时说明已尝试的办法。` });
+        this.publish({ type: "item.appended", item });
+        this.f.sessions.inbox.remindCurrentTurn(item, turn.id);
+      }
+      return true;
+    }
+    const stats = noticeData({ taskId: task.id, sessionId: session.id, turnId: turn.id, calls, compactions, returnedId, evidence });
+    const action = readOnly ? "只读任务不会自动中断或接管。核对新增证据，有进展时保留原卡，必要时限定问题范围。"
+      : "请核对原需求、交付缺口、最新差异和验证结果。查询重复、耗时和次数都不能证明空转。有进展就保留原卡。"
+        + (workOrder(this.store, task.id)?.sharedCheckout
+          ? "先用 task_worker_review(action=inspect, taskId) 获取当前依据。确认调查在原地重复时，说明具体证据与接手计划，再用同一 reviewId 明确决定是否中断。"
+            + (task.holderSwitch ? "换人仍在排队。如需在安全节点交给已指定的 Bot，用 action=switch。普通换人会等本轮结束。" : "如需原模型新上下文接手，用 action=refresh。")
+          : "可用 task_message 收拢目标，或用 task_bots 核对可用人选。");
+    this.queue({ id: `i-worker-watch-${key}`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id,
+      text: `【团队工单执行复核】${reason}。\n${stats}\n${action}` });
+    this.deliver();
+    return "reviewed" as const;
+  }
+
+  // Delivery of a notification is not consent. A direct lead inspects the current checkout,
+  // then binds its decision to that exact turn, appointment, plan, term and progress cycle.
+  workerReview(sessionId: Id, workerId: Id, action: string, reviewId?: Id, reason?: string, summary?: string) {
+    const { session: caller, task: manager } = this.own(sessionId);
+    const term = this.managementSession(caller, manager);
+    const task = this.requireTask(workerId);
+    if (!term || !manager.lead || task.managerTaskId !== manager.id || this.targetSession(manager.id)?.id !== sessionId)
+      throw new HostError("read_only", "仅现任直属主控可复核执行回合。");
+    this.host.assertPlatformAvailable(workerId);
+    const worker = executionOwner(this.store, workerId), order = workOrder(this.store, workerId);
+    const current = worker && this.workerWatch.current(worker.id);
+    if (!worker || !current || current.readOnly || !order?.approved || !order.sharedCheckout || !order.hasMember(workerId) ||
+        taskExecutionPermission(this.store, workerId) !== "workspace-write" || !this.activeWorker(task, current.turn) ||
+        this.f.sessions.inbox.isPaused(worker.id) || this.f.sessions.isInterrupting(worker.id) || !this.refreshWorker)
+      throw new HostError("conflict", "仅可复核仍在执行的共享工单写入回合，暂停、只读或已有待决事项时保留原卡。");
+    const { turn, cycle } = current;
+    const prior = this.watchBasis.get(worker.id);
+    if (this.refreshingTurns.has(turn.id)) throw new HostError("conflict", "交接已在执行，请等原卡回执。");
+    const inspected = this.workerSnapshot(task, worker, sessionId);
+    if (!inspected) throw new HostError("conflict", "无法核对工作树内容，保留原卡。");
+    const { digest, snapshot } = inspected;
+    const switchId = task.holderSwitch?.operationId;
+    const refreshed = !switchId && holderSwitch(this.store, workerId)?.done === `refresh-${workerId}-${order.planHash}`;
+    if (prior && (prior.turn.id !== turn.id || prior.cycle !== cycle || prior.lead !== sessionId || prior.termId !== term.termId ||
+        prior.planHash !== order.planHash || prior.digest !== digest || prior.switchId !== switchId || this.superseded(prior))) {
+      this.watchBasis.delete(worker.id);
+      if (prior.decision) this.reportWorkerReview(prior, "复核后工作树、任务归属或接手人已变化，原决定失效。");
+    }
+    if (action === "inspect") {
+      if (prior?.decision && this.watchBasis.get(worker.id) === prior) return this.workerWaitingReceipt(prior, this.workerOperations(turn));
+      const id = randomUUID();
+      const lastSeq = this.store.listLastItems(worker.id, 1)[0]?.seq ?? turn.seq;
+      const leadSeq = this.store.listLastItems(sessionId, 1)[0]?.seq ?? 0;
+      this.watchBasis.set(worker.id, { id, taskId: workerId, turn, cycle, managerId: manager.id, lead: sessionId, termId: term.termId, planHash: order.planHash, digest, lastSeq, leadSeq, switchId });
+      const latest = this.results(workerId).at(-1);
+      return { state: "inspected", reviewId: id, taskId: workerId, sessionId: worker.id, turnId: turn.id, switchId,
+        next: switchId ? "switch" : refreshed ? "continue" : "refresh", activity: this.workerWatch.status(worker.id),
+        headCommit: snapshot.headCommit, changedPaths: snapshot.changedPaths?.slice(0, 50), totalChanged: snapshot.changedPaths?.length,
+        appointment: task.holderSwitch && { botId: task.holderSwitch.to?.id, reason: task.holderSwitch.reason },
+        recentTools: this.store.findItems(worker.id, "tool", {}, { newest: true, limit: 8 })
+          .flatMap(item => item.type === "tool" && item.seq > turn.seq ? [{ id: item.id, kind: item.kind, status: item.status }] : []),
+        lastResult: latest && { id: latest.id, state: latest.state, review: latest.review?.slice(0, 1200) },
+        message: refreshed ? "此计划已换过执行上下文。保留原回合，必要时用 task_bots 核对接手人后另行安排。" :
+          "用 task_git 核对当前差异和任务要求。继续执行用 continue，确认需要中断时提供证据和接手计划。未发出的回复可能丢失，已落盘改动保留。" };
+    }
+    if (!prior || prior.id !== reviewId || this.watchBasis.get(worker.id) !== prior)
+      throw new HostError("conflict", "原复核已失效，请用 inspect 重新核对工作树、回合和接手人。");
+    if (action === "continue") {
+      this.workerWatch.progress(worker.id);
+      return { state: "continued", message: "保留原回合。已有普通换人请求仍等本轮结束，撤销换人请用 task_holder_set(cancel=true)。" };
+    }
+    if (refreshed) throw new HostError("conflict", "本计划已换过执行上下文，请核对已有工作后继续或另行安排接手人。");
+    if (action !== (switchId ? "switch" : "refresh") || !reason?.trim() || !summary?.trim())
+      throw new HostError("bad_request", "请按复核结果选择正确的接手方式，写明具体证据和接手计划。");
+    if (prior.decision && (prior.decision.reason !== reason.trim() || prior.decision.summary !== summary.trim()))
+      throw new HostError("conflict", "已有不同的交接决定。请先用 continue 取消原决定，再核对新计划。");
+    if (!prior.decision) {
+      // Persist only an invalidation receipt. No replayable authority, model text or checkout paths.
+      this.store.setKv(WORKER_DECISION + prior.id, JSON.stringify({ taskId: workerId, managerId: manager.id, turnId: turn.id, switchId }));
+      prior.decision = { reason: reason.trim(), summary: summary.trim() };
+    }
+    this.resumeWorkerReview(worker.id);
+    if (this.refreshingTurns.has(turn.id)) return { state: "checking", reviewId, message: "已记录决定，交接结果将另行回报。不要重复派工。" };
+    if (this.watchBasis.get(worker.id) !== prior) throw new HostError("conflict", "原复核已失效，请重新核对原回合和改动。");
+    return this.workerWaitingReceipt(prior, prior.waitingFor ?? []);
+  }
+
+  private workerOperations(turn: WorkTurn): WorkerOperation[] {
+    // Only read this turn's operation metadata. Tool inputs and output stay in the worker session.
+    return this.store.db.prepare(`SELECT id, type, json_extract(body, '$.kind') AS kind FROM items
+      WHERE session_id = ? AND seq > ? AND ((type = 'tool' AND json_extract(body, '$.status') = 'running')
+      OR (type = 'compaction' AND json_extract(body, '$.state') = 'running')) ORDER BY seq`)
+      .all(turn.sessionId, turn.seq).map(row => row.type === "tool"
+        ? { id: String(row.id), type: "tool", kind: typeof row.kind === "string" ? row.kind : undefined }
+        : { id: String(row.id), type: "compaction" });
+  }
+
+  private workerWaitingReceipt(basis: WorkerReview, waitingFor: WorkerOperation[]) {
+    return { state: "waiting", reviewId: basis.id, waitingFor, message: waitingFor.length
+      ? "等待所列工具或压缩结束后重新核对。不会超时强停。可用同一 reviewId 调用 continue 撤销中断决定。"
+      : "操作已结束，交接尚未开始。可用同一 reviewId 和原决定重新核对，或用 continue 撤销中断决定。" };
+  }
+
+  private recoverWorkerDecisions() {
+    for (const row of this.store.listKv(WORKER_DECISION)) {
+      let pending: { taskId: Id; managerId: Id; turnId: Id; switchId?: Id };
+      try { pending = JSON.parse(row.value); } catch { this.store.deleteKv(row.key); continue; }
+      const id = row.key.slice(WORKER_DECISION.length);
+      const task = pending?.taskId && this.store.getTask(pending.taskId);
+      if (task && !task.archivedAt && task.managerTaskId === pending.managerId && task.column === "doing") {
+        this.queue({ id: `i-worker-refresh-${id}`, sourceTaskId: task.id, targetTaskId: pending.managerId, direction: "up",
+          text: `【团队工单接手】工作台已重启，原中断授权失效。先核对原卡、当前会话和换人回执。仍在运行时重新复核，不重复派工。\n${noticeData({ taskId: task.id, turnId: pending.turnId, reviewId: id, switchId: pending.switchId })}` });
+      }
+      this.store.deleteKv(row.key);
+    }
+  }
+
+  private reportWorkerReview(basis: WorkerReview, message: string) {
+    if (this.host.stopping || !this.store.db.isOpen) return;
+    if (this.currentTerm?.(basis.managerId)?.termId !== basis.termId) {
+      this.store.deleteKv(WORKER_DECISION + basis.id);
+      return;
+    }
+    this.queue({ id: `i-worker-refresh-${basis.id}`, sourceTaskId: basis.taskId, targetTaskId: basis.managerId, direction: "up",
+      text: `【团队工单接手】${message}\n${noticeData({ taskId: basis.taskId, reviewId: basis.id, turnId: basis.turn.id })}` });
+    this.store.deleteKv(WORKER_DECISION + basis.id);
+    this.deliver();
+  }
+
+  private resumeWorkerReview(sessionId: Id) {
+    const basis = this.watchBasis.get(sessionId);
+    if (!basis?.decision || this.refreshingTurns.has(basis.turn.id) || this.host.stopping || !this.store.db.isOpen) return;
+    const { turn, decision } = basis;
+    const previous = basis.waitingFor;
+    const running = this.workerOperations(turn);
+    basis.waitingFor = running;
+    // A session update can be the only signal after a committed tool completion. Replay the
+    // settled item through the same idempotent progress check before using any pending decision.
+    for (const op of previous ?? []) {
+      if (running.some(row => row.id === op.id)) continue;
+      const item = this.store.getItem(op.id);
+      if (!item || item.sessionId !== sessionId || item.seq <= turn.seq || item.type !== op.type) {
+        this.workerWatch.progress(sessionId);
+        return;
+      }
+      this.workerWatch.observe(item);
+      if (this.watchBasis.get(sessionId) !== basis || this.refreshingTurns.has(turn.id)) return;
+    }
+    if (running.length) return;
+    const task = this.store.getTask(basis.taskId), session = this.store.getSession(sessionId);
+    const refresh = this.refreshWorker;
+    if (!task || !session || !refresh || !this.workerWatch.watching(turn, basis.cycle) || !this.activeWorker(task, turn) ||
+        this.targetSession(basis.managerId)?.id !== basis.lead || task.holderSwitch?.operationId !== basis.switchId) {
+      this.watchBasis.delete(sessionId);
+      this.reportWorkerReview(basis, "复核条件已变化，原决定失效。请核对原卡，未申请中断。");
+      return;
+    }
+    const unchanged = (before: boolean) => (!before || this.watchBasis.get(sessionId) === basis && this.workerWatch.watching(turn, basis.cycle)) &&
+      this.targetSession(basis.managerId)?.id === basis.lead &&
+      !this.superseded(basis) && this.workerSnapshot(task, session, basis.lead)?.digest === basis.digest;
+    const summary = [`继续原工单「${task.title}」。保留已有修改和验收要求，先核对任务和当前差异。`,
+      `主控复核依据\n${decision.reason}`, `接手计划\n${decision.summary}`].join("\n");
+    this.refreshingTurns.add(turn.id);
+    void this.host.trackWorkflow(async () => {
+      let busy = false;
+      try {
+        const result = await refresh(task, session, turn.id, basis.termId, basis.planHash, summary, unchanged);
+        if (result === "busy") { busy = true; return; }
+        this.reportWorkerReview(basis, "原回合已确认停止，接手会话启动已排队。请核对原卡回执，避免重复派工。");
+      } catch (error) {
+        if (!this.host.stopping && this.store.db.isOpen) {
+          const latest = this.store.getItem(turn.id);
+          const hint = latest?.type === "turn" && latest.state === "completed" ? "原回合已自然结束，请核对交付和排队换人状态。"
+            : latest?.type === "turn" && latest.state === "interrupted" ? "原回合已停止，先核对原卡和改动。若换人失败，取消失败请求后再用 task_message 继续原卡或另行换人。"
+            : "核对原回合和在途操作后再决定。";
+          this.reportWorkerReview(basis, `未能安全接手，${hint}\n${String(error)}`);
+        }
+      } finally {
+        this.refreshingTurns.delete(turn.id);
+        if (!busy && this.watchBasis.get(sessionId) === basis) this.watchBasis.delete(sessionId);
+        if (busy && this.watchBasis.get(sessionId) === basis) this.resumeWorkerReview(sessionId);
+        else if (busy) this.reportWorkerReview(basis, "在途操作已使原复核失效，未申请中断。");
+      }
+    }).catch(error => this.log(`worker refresh: ${String(error)}`));
+  }
+
+  private activeWorker(task: Task, turn: Extract<SessionItem, { type: "turn" }>) {
+    const owner = executionOwner(this.store, task.id);
+    const pending = task.holderSwitch;
+    return (task.column === "doing" || turn.messagePurpose === "inquiry" && this.isReviewInquiry(task) && taskExecutionPermission(this.store, task.id) === "read-only") && !task.archivedAt && !task.lead &&
+      (!pending || pending.by === "lead" && pending.state === "waiting" && !!pending.to) &&
+      owner?.id === turn.sessionId && owner.status === "running" && !!taskExecutionPermission(this.store, task.id) && workOrder(this.store, task.id)?.approved &&
+      this.store.findItems(owner.id, "turn", {}, { newest: true, limit: 1 })[0]?.id === turn.id &&
+      !this.store.listDecisions({ state: "open" }).some(d => d.taskId === task.id);
+  }
+
   private observeRecovery(item: SessionItem): void {
     const human = item.type === "user" && item.fromPerson;
     if (!human && !(item.type === "tool" && item.kind === "command" && item.status === "completed" && item.exitCode === 0)) return;
@@ -1382,7 +1740,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (isManagedPeer(this.store, session)) return;
     if (task.lead && (task.leadMode === "local" || session.botLeadTerm || this.currentTerm?.(task.id)) && this.targetSession(task.id, { allowPaused: true })?.id !== session.id) return;
     const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
-    if (turn?.type !== "turn" || turn.state === "running") return;
+    if (turn?.type !== "turn" || turn.state === "running" || this.refreshingTurns.has(turn.id)) return;
     // Coordinators routinely finish a turn to wait for their children. Only explicit deliveries/questions
     // need the parent's attention; reporting this progress automatically creates empty polling turns.
     if (task.lead && turn.state === "completed") return;
@@ -1445,6 +1803,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
     if (notice.turnId) {
       const turn = this.store.getItem(notice.turnId), latest = this.results(source.id).at(-1);
+      if (notice.id.startsWith("i-worker-watch-") && (turn?.type !== "turn" || turn.state !== "running" || !this.activeWorker(source, turn))) return false;
       // Also withdraw progress queued by an older Host, before inbox dispatch or manual retry.
       if (source.lead && turn?.type === "turn" && turn.state === "completed") return false;
       if (turn?.type === "turn" && turn.state === "completed" && this.reportedDecision(source, turn)) return false;
@@ -1666,7 +2025,9 @@ function returnNotice(result: TaskResult): string {
   }
   const review = result.review ?? "";
   const preview = textPreview(review);
-  return `【${result.managerTaskId ? "直属主控" : "用户"}退回交付】\n${noticeData({ resultId: result.id, taskId: result.taskId, review: preview })}\n${preview === review ? "" : '请用 task_read_result({taskId,resultId,section:"review"}) 读取全部修改要求。'}修改和验证后重新 task_submit_result。`;
+  const scope = result.reviewedBy === "user" && result.planeBotVerification?.documentId
+    ? "\n若退回涉及测试文件，先核对验收报告中的正式接入范围和目标版本的验收专用目录。Studio 正式接入会保留目标分支上这些目录及其 Unity 目录元数据的原状。仅要求正式提交排除测试时，保留验收夹具和运行证据，避免删文件后失去复测入口。" : "";
+  return `【${result.managerTaskId ? "直属主控" : "用户"}退回交付】\n${noticeData({ resultId: result.id, taskId: result.taskId, review: preview })}\n${preview === review ? "" : '请用 task_read_result({taskId,resultId,section:"review"}) 读取全部修改要求。'}修改和验证后重新 task_submit_result。${scope}`;
 }
 
 function decisionNotice(decision: DecisionRequest): string {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { inside, projectInputs } from "../../unityproject/unity-project.js";
+import { editorInstance, inside, projectInputs } from "../../unityproject/unity-project.js";
 
 // Only compare physical inputs and editor state. Two games can live under one repository.
 export function editorResources(project: string): string[] | null {
@@ -45,16 +45,25 @@ export function editorResources(project: string): string[] | null {
   } catch { return null; }
 }
 
+// The project path is still exclusive when no Editor is open. A live instance
+// is an additional identity, never permission to bypass a project or input lock.
+export function editorLocks(project: string) {
+  return { heldPaths: editorResources(project), heldPid: editorInstance(project) };
+}
+
 export function editorConflicts() {
-  const cache = new Map<string, string[] | null>();
+  const cache = new Map<string, ReturnType<typeof editorLocks>>();
   function current(project: string) {
-    if (!cache.has(project)) cache.set(project, editorResources(project));
-    return cache.get(project);
+    if (!cache.has(project)) cache.set(project, editorLocks(project));
+    return cache.get(project)!;
   }
-  type Target = { project: string; heldPaths?: string[] | null };
+  type Target = { project: string } & Partial<ReturnType<typeof editorLocks>>;
   return (a: Target, b: Target) => {
     if (a.project === b.project) return true;
-    const left = current(a.project), right = current(b.project);
+    const { heldPaths: left, heldPid: leftPid } = current(a.project);
+    const { heldPaths: right, heldPid: rightPid } = current(b.project);
+    if ([leftPid, a.heldPid, rightPid, b.heldPid].includes(null)) return true;
+    if ([leftPid, a.heldPid].some(pid => pid !== undefined && (pid === rightPid || pid === b.heldPid))) return true;
     if (!left || !right || a.heldPaths === null || b.heldPaths === null) return true;
     const other = [...new Set([...right, ...(b.heldPaths ?? [])])];
     return [...new Set([...left, ...(a.heldPaths ?? [])])].some(x => other.some(y => inside(x, y) || inside(y, x)));

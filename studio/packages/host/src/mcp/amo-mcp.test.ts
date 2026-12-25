@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -121,7 +121,7 @@ describe("AMO MCP", () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_whoami", "board_list", "bot_ask", "bot_collaborate", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "gorilla_dm_send", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_group_watch", "gorilla_people_find", "handoff_submit", "list_file_marks",
-      "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "plan_review", "project_context", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_routes", "session_send", "session_start", "session_switch_worktree", "session_tree", "task_bots", "task_command_recovery", "task_decision_answer", "task_describe", "task_get", "task_holder_set", "task_lead_bots", "task_management", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_plan_models", "task_plan_propose", "task_read_reply", "task_read_result", "task_review_result", "task_set_lead", "task_submit_result", "task_update", "task_workflow", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_save", "topic_memory_search", "view_open",
+      "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "plan_review", "project_context", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_routes", "session_send", "session_start", "session_switch_worktree", "session_tree", "task_bots", "task_command_recovery", "task_decision_answer", "task_describe", "task_get", "task_holder_set", "task_lead_bots", "task_management", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_plan_models", "task_plan_propose", "task_read_reply", "task_read_result", "task_review_result", "task_set_lead", "task_submit_result", "task_update", "task_worker_review", "task_workflow", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_save", "topic_memory_search", "view_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_whoami", "board_list", "canvas_read", "context_get", "duty_list", "git_history", "gorilla_group_inbox", "gorilla_group_members", "gorilla_people_find", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_routes", "session_tree", "task_bots", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_search",
@@ -167,6 +167,13 @@ describe("AMO MCP", () => {
     git("config", "core.autocrlf", "false");
     git("config", "diff.external", "this-diff-program-must-not-run");
     writeFileSync(join(cwd, "source.txt"), "committed source\n");
+    for (const path of ["Alpha", "新版"]) {
+      mkdirSync(join(cwd, path));
+      writeFileSync(join(cwd, path, "Reward.cs"), "class Reward {}");
+    }
+    writeFileSync(join(repo, "Reward.cs"), "not in project");
+    const longFile = "unrelated source line\r\n".repeat(1200) + "void Load()\r\n关闭\r\nvoid Load()";
+    writeFileSync(join(cwd, "long.cs"), longFile);
     writeFileSync(join(repo, "outside.txt"), "outside project\n");
     git("add", ".");
     git("commit", "-qm", "base source");
@@ -174,6 +181,8 @@ describe("AMO MCP", () => {
     writeFileSync(join(repo, "outside.txt"), "outside change\n");
     git("commit", "-qam", "outside only");
     writeFileSync(join(cwd, "source.txt"), "working copy only\n");
+    writeFileSync(join(cwd, "long.cs"), "different working copy\n");
+    unlinkSync(join(cwd, "新版", "Reward.cs"));
 
     const task = store.createTask({ title: "只读历史验证", workspaceId: importTask.workspaceId, managerTaskId: importTask.id });
     setTaskExecutionPermission(store, task.id, "read-only");
@@ -185,6 +194,23 @@ describe("AMO MCP", () => {
       expect((await call(client, "git_history", { operation: "log", limit: 1 })).data).toMatchObject({ commits: [{ subject: "base source" }], truncated: false });
       const file = await call(client, "git_history", { operation: "show", ref, path: "source.txt" });
       expect(file.data).toMatchObject({ commit: git("rev-parse", ref).trim(), path: "source.txt", content: "committed source\n" });
+      const find = { operation: "find", fileName: "reward.cs", ref };
+      expect((await call(client, "git_history", find)).data).toEqual({ commit: file.data.commit, matches: ["Alpha/Reward.cs", "新版/Reward.cs"], truncated: false });
+      expect((await call(client, "git_history", { ...find, limit: 1 })).data).toMatchObject({ matches: ["Alpha/Reward.cs"], truncated: true });
+      expect((await call(client, "git_history", { ...find, path: "新版" })).data).toMatchObject({ matches: ["新版/Reward.cs"], truncated: false });
+      expect((await call(client, "git_history", { ...find, fileName: "outside.txt" })).data).toMatchObject({ matches: [] });
+      for (const args of [{ path: ".." }, { fileName: "../Reward.cs" }, { fileName: "*" }, { toRef: "main" }, { fileName: undefined }])
+        expect((await call(client, "git_history", { ...find, ...args })).isError).toBe(true);
+      const show = { operation: "show", ref, path: "long.cs" };
+      const block = (await call(client, "git_history", { ...show, findText: "Load()", limit: 2 })).data;
+      expect(block).toMatchObject({ commit: file.data.commit, path: "long.cs", startLine: 1201, endLine: 1202, totalLines: 1203, nextLine: 1203, content: "void Load()\r\n关闭\r\n" });
+      expect((await call(client, "git_history", { ...show, startLine: block.nextLine })).data).toMatchObject({ startLine: 1203, endLine: 1203, nextLine: null, content: "void Load()" });
+      expect((await call(client, "git_history", { ...show, startLine: 1202, findText: "Load()" })).data.startLine).toBe(1203);
+      expect((await call(client, "git_history", { ...show, findText: "Load.*" })).isError).toBe(true);
+      expect((await call(client, "git_history", { ...show, startLine: 1204 })).isError).toBe(true);
+      expect((await call(client, "git_history", { ...show, startLine: 0 })).isError).toBe(true);
+      expect((await call(client, "git_history", { operation: "log", findText: "Load" })).isError).toBe(true);
+      expect((await call(client, "git_history", { operation: "show", startLine: 1 })).isError).toBe(true);
       const patch = (await call(client, "git_history", { operation: "show", ref })).data.output;
       expect(patch).toContain("+committed source");
       expect(patch).not.toContain("outside project");
@@ -196,7 +222,96 @@ describe("AMO MCP", () => {
       await anonymous.close();
       await service.tasks.archiveTask(task.id);
     }
-  });
+  }, 20_000);
+
+  it("compares one frozen file with disk or another commit through read-only git_history", async () => {
+    const repo = join(root, "history-diff");
+    const cwd = join(repo, "project");
+    const admin = join(cwd, "private-admin");
+    mkdirSync(join(cwd, "Test"), { recursive: true });
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))), GIT_CONFIG_GLOBAL: join(root, "empty-config"), GIT_CONFIG_NOSYSTEM: "1" };
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=AMO", "-c", "user.email=amo@test.invalid", ...args], { cwd: repo, encoding: "utf8", windowsHide: true, env });
+    git("init", "-q", "-b", "main", "--separate-git-dir=" + admin);
+    const write = (path: string, value: string | Buffer) => writeFileSync(join(cwd, path), value);
+    const lines = "unrelated\n".repeat(1200);
+    write("Source.cs", lines + "old\n");
+    write("gone.cs", "removed\n");
+    write("sparse.cs", "hidden\n");
+    write("large.cs", "x".repeat(256 * 1024 + 1));
+    write("binary.cs", "binary\0blob");
+    write("Test/file.cs", "tracked\n");
+    write("../outside.cs", "outside secret\n");
+    git("add", "project/*.cs", ":!project/private-admin", "outside.cs");
+    git("update-index", "--add", "--cacheinfo", "120000," + git("rev-parse", ":project/gone.cs").trim() + ",project/symlink.cs");
+    git("commit", "-qm", "frozen");
+    const ref = git("rev-parse", "HEAD").trim();
+    write("Source.cs", lines + "next commit\n");
+    write("added.cs", "new\n");
+    git("add", "project/Source.cs", "project/added.cs");
+    git("rm", "-q", "project/gone.cs");
+    git("commit", "-qm", "next");
+    const toRef = git("rev-parse", "HEAD").trim();
+    git("update-index", "--skip-worktree", "project/sparse.cs");
+    git("update-index", "--assume-unchanged", "project/Source.cs");
+    unlinkSync(join(cwd, "sparse.cs"));
+    write("Source.cs", lines + "磁盘\n");
+    write(".gitignore", "Test/ignored.cs\n");
+    write("Test/ignored.cs", "ignored test\n");
+    write("new.cs", "untracked\n");
+    write("empty.cs", "");
+    write("invalid.cs", Buffer.from([0xff]));
+    write("big.cs", "界".repeat(90_000));
+    write("overflow.cs", "x".repeat(256 * 1024));
+    write(".gitattributes", "*.cs diff=probe filter=probe\n");
+    for (const key of ["diff.external", "diff.probe.textconv", "filter.probe.clean", "filter.probe.smudge"]) git("config", key, "touch ran-external; exit 1");
+    git("config", "filter.probe.required", "true");
+    symlinkSync(repo, join(cwd, "escape"), "junction");
+    symlinkSync(admin, join(cwd, "alias"), "junction");
+    linkSync(join(repo, "outside.cs"), join(cwd, "hard.cs"));
+    const index = readFileSync(join(admin, "index"));
+    const task = store.createTask({ title: "只读增量复核", workspaceId: importTask.workspaceId, managerTaskId: importTask.id });
+    setTaskExecutionPermission(store, task.id, "read-only");
+    const session = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "claude", profileId: "p-claude", workspaceId: task.workspaceId, cwd, title: "", status: "idle", writer: "workbench", runtimeRef: null, options: { permission: "plan" } });
+    const client = await connect(MCP_TOKEN, identities.tokenFor(session.id));
+    const anonymous = await connect(MCP_TOKEN);
+    const diff = (path: string, args = {}) => call(client, "git_history", { operation: "diff", ref, path, ...args });
+    try {
+      const disk = await diff("Source.cs");
+      expect(disk.data, disk.content[0]?.text).toMatchObject({ commit: ref, toCommit: null, path: "Source.cs", status: "modified" });
+      expect(disk.data.output).toContain("@@ -1198,4 +1198,4 @@");
+      expect(disk.data.output).toContain("-old\n+磁盘\n");
+      expect(disk.data.output.length).toBeLessThan(200);
+      expect((await diff("Source.cs", { toRef: "main" })).data).toMatchObject({ commit: ref, toCommit: toRef, status: "modified", output: expect.stringContaining("-old\n+next commit\n") });
+      expect((await diff("Test/file.cs")).data).toMatchObject({ status: "unchanged", output: "" });
+      expect((await diff("Test\\ignored.cs")).data).toMatchObject({ path: "Test/ignored.cs", status: "added", output: expect.stringContaining("+ignored test") });
+      expect((await diff("new.cs")).data).toMatchObject({ status: "added", output: expect.stringContaining("+untracked") });
+      expect((await diff("empty.cs")).data).toMatchObject({ status: "added", output: expect.stringContaining("--- /dev/null") });
+      expect((await diff("added.cs", { toRef })).data).toMatchObject({ status: "added", output: expect.stringContaining("+new") });
+      for (const args of [{}, { toRef }]) expect((await diff("gone.cs", args)).data).toMatchObject({ status: "deleted", output: expect.stringContaining("-removed") });
+      expect((await diff("sparse.cs")).content[0]?.text).toContain("skip-worktree");
+      expect((await diff("sparse.cs", { toRef })).data).toMatchObject({ status: "unchanged", output: "" });
+      expect((await call(anonymous, "git_history", { operation: "diff", path: "Source.cs", ref })).isError).toBe(true);
+      for (const args of [{ ref: undefined }, { path: undefined }, { limit: 1 }, { startLine: 1 }, { findText: "old" }, { operation: "show", toRef }, { toRef: "--output=escape" }, { ref: "missing" }]) {
+        expect((await diff("Source.cs", args)).isError, JSON.stringify(args)).toBe(true);
+      }
+      for (const path of ["../outside.cs", "..\\outside.cs", "C:/outside.cs", "/outside.cs", "Source.cs:stream", "Test", "*.cs", ".", ".git/config", "Test/.GiT./config",
+        "git~1/config", "private-admin/config", "escape/outside.cs", "alias/config", "hard.cs", "symlink.cs", "absent.cs", "large.cs", "binary.cs", "invalid.cs", "big.cs", "overflow.cs"]) {
+        const result = await diff(path);
+        expect(result.isError, path).toBe(true);
+        expect(result.content[0]?.text).not.toMatch(/outside secret|amo@test|private-admin/);
+      }
+      expect((await diff("Test", { toRef })).isError).toBe(true);
+      expect((await diff("symlink.cs", { toRef })).isError).toBe(true);
+      expect(git("rev-parse", "HEAD").trim()).toBe(toRef);
+      expect(readFileSync(join(admin, "index"))).toEqual(index);
+      expect(readFileSync(join(cwd, "Source.cs"), "utf8")).toBe(lines + "磁盘\n");
+      for (const dir of [cwd, repo]) expect(existsSync(join(dir, "ran-external"))).toBe(false);
+    } finally {
+      await client.close();
+      await anonymous.close();
+      await service.tasks.archiveTask(task.id);
+    }
+  }, 30_000);
 
   it("checks Bot home chat and the latest direct task reference before reading a local task", async () => {
     const bot = service.bots.save({ name: "任务查询机器人", purpose: "按任务编号查进度", profileId: "p-ds", memory: "", enabled: true, workspaceId: importTask.workspaceId });

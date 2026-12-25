@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { evidencePath } from "./exchange.js";
+import * as idle from "./editor-idle.js";
 import { queueHost, ResourceQueue, type QueueTicket } from "../../verification/resource-queue.js";
 import type { Run } from "../../verification/resource-receipts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ModelProfile, SessionStatus } from "@amo-studio/protocol";
@@ -92,6 +94,15 @@ function acquireScoped(sessionId: string) {
   return grant.editMode;
 }
 
+it("falls through to normal acquisition on a receipt miss and never double-queues an existing owner", () => {
+  const a = worker(), slots = host.editorSlots;
+  slots.version = () => "unchanged";
+  const acquire = () => slots.request(a.id, "acquire", undefined, { ...scoped, preferReuse: true });
+  expect(acquire()).toMatchObject({ state: "acquired" });
+  expect(acquire()).toMatchObject({ state: "acquired" });
+  expect(slots.entries()).toHaveLength(1);
+});
+
 it("reuses only a released, matching pass and invalidates it even on an unversioned rerun", () => {
   const a = worker(), b = worker(), slots = host.editorSlots;
   slots.version = () => "head/tree";
@@ -106,6 +117,9 @@ it("reuses only a released, matching pass and invalidates it even on an unversio
   expect(reuse().state).toBe("miss");
   slots.request(a.id, "release");
   expect(reuse()).toMatchObject({ state: "reused", runId, samples, version: "head/tree" });
+  expect(slots.request(a.id, "acquire", undefined, { ...scoped, preferReuse: true })).toMatchObject({ state: "reused", runId, samples });
+  expect(() => slots.request(a.id, "acquire", undefined, { ...scoped, preferReuse: true, changes: [] })).toThrow(/优先复用/);
+  expect(() => slots.request(a.id, "acquire", undefined, { ...prepared, preferReuse: true })).toThrow(/优先复用/);
   expect(slots.entries()).toHaveLength(0);
   expect(slots.request(b.id, "reuse", undefined, scoped).state).toBe("miss");
   for (const diff of [{ entry: "Cell.Bind" }, { sampleVersion: "v2" }, { environment: "Editor B" }]) {
@@ -171,6 +185,50 @@ it("binds the production samples to the same run and rechecks the project on del
   expect(() => submit()).toThrow(/失效/);
 });
 const notices = (id: string) => store.listItems(id).flatMap(i => i.type === "notice" && i.id.startsWith("i-turn-reminder-") ? [i.message] : []);
+
+it("rejects the three observed compile/inspect change lists before queuing and returns only a safe read or compile request", async () => {
+  const a = worker(), slots = host.editorSlots;
+  const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
+  for (const [purpose, count] of [["compile", 2], ["inspect", 4], ["compile", 1]] as const) {
+    const changes = Array.from({ length: count }, (_, i) => ({ path: "Assets/Private" + i + ".cs", before: null, after: "a".repeat(64) }));
+    const badPath = await tool.run({ action: "acquire", purpose, changes, projectPath: "  " });
+    expect(badPath.isError).toBe(true);
+    expect(badPath.content[0]!.text).toContain("projectPath");
+    expect(badPath.content[0]!.text).not.toContain("{");
+    const bad = await tool.run({ action: "acquire", purpose, changes });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0]!.text).toContain("changes");
+    expect(bad.content[0]!.text).not.toContain("Private");
+    expect(slots.entries()).toHaveLength(0);
+    const retry = JSON.parse(bad.content[0]!.text.match(/\{.*\}/)![0]);
+    expect(retry).toEqual({ action: "acquire", purpose });
+    const granted = JSON.parse((await tool.run(retry)).content[0]!.text);
+    expect(granted).toMatchObject({ state: "acquired", next: purpose });
+    expect(granted).not.toHaveProperty("install");
+    slots.request(a.id, "release");
+  }
+});
+
+it("signals a newly free Editor once inside the original work turn, without reserving or granting it", async () => {
+  const owner = worker(), slots = host.editorSlots;
+  slots.request(owner.id, "acquire", undefined, prepared);
+  const task = store.createTask({ workspaceId, title: "编译检查", column: "doing" });
+  const s = await host.tasks.startSession({ taskId: task.id, topicId: null }, store.getWorkspace(workspaceId)!, { profileId: "test", text: "[[busy: 2200]]" });
+  await vi.waitFor(() => expect(host.runtime.steerable?.(s.id)).toBe(true));
+  const grant = await slots.acquireWhenIdle(s.id, undefined, { purpose: "compile" });
+  expect(grant).toMatchObject({ state: "queued", waitReason: "occupied", canClaim: false });
+  slots.request(owner.id, "release");
+  for (let i = 0; i < 3; i++) expect(slots.request(s.id, "status")).toMatchObject({ state: "queued", waitReason: "claimable", canClaim: true });
+  expect(notices(s.id)).toEqual([expect.stringContaining("重新申请")]);
+  expect(slots.entries()[0]?.state).toBe("queued");
+  expect((await slots.acquireWhenIdle(s.id, undefined, { purpose: "compile" })).state).toBe("acquired");
+  slots.request(s.id, "release");
+  const usage = history().at(-1)!;
+  expect(Object.values(usage.waitMs!).reduce((a,b) => a + b, 0)).toBe(usage.acquiredAt! - usage.queuedAt!);
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("idle"), { timeout: 5000 });
+  expect(servers.fakes.get("test")!.calls.filter(c => c.method === "turn/steer")).toHaveLength(1);
+  expect(store.listItems(s.id).filter(i => i.type === "user")).toHaveLength(1);
+}, 10000);
 
 it("requires a prepared test for new test requests, keeping compile and inspection outside game play", async () => {
   const a = worker(), slots = host.editorSlots;
@@ -716,6 +774,199 @@ it("isolates a second tool's session lease, wake, release and submitted versione
   expect(build.entries()).toEqual([]);
 });
 
+it("reports immediate availability when only a busy worker remains in the lane", () => {
+  const a = worker(), busy = worker(), ready = worker(), slots = host.editorSlots;
+  slots.request(a.id, "acquire", undefined, prepared);
+  slots.request(busy.id, "acquire", undefined, prepared);
+  slots.request(a.id, "release");
+  expect(slots.request(ready.id, "status").state).toBe("available");
+  expect(slots.request(ready.id, "acquire", undefined, prepared)).toMatchObject({ state: "acquired", editMode: { mode: "EditMode" } });
+  expect(slots.entries().map(t => t.state)).toEqual(["queued", "acquired"]);
+});
+
+it("honors a ready shared-package waiter when a different project's offer expires before the timer fires", () => {
+  vi.useFakeTimers();
+  const holder = worker(), slow = worker(), first = worker(project(join(root, "other"))), late = worker();
+  const slots = host.editorSlots, wake = spy();
+  mkdirSync(join(root, "common-package"));
+  writeFileSync(join(root, "common-package/package.json"), "{}");
+  for (const name of ["game", "other"]) writeFileSync(join(root, name, "Packages/manifest.json"), '{"dependencies":{"pkg":"file:../../common-package"}}');
+  for (const s of [holder, slow, first]) slots.request(s.id, "acquire", undefined, prepared);
+  status(slow.id, "idle");
+  status(first.id, "idle");
+  slots.request(holder.id, "release");
+  expect(wake.mock.calls.map(c => c[0])).toEqual([slow.id]);
+  vi.setSystemTime(Date.now() + 120001);
+  expect(slots.request(late.id, "acquire", undefined, prepared).state).toBe("queued");
+  expect(wake.mock.calls.map(c => c[0])).toEqual([slow.id, first.id]);
+  expect(slots.entries().map(t => t.state)).toEqual(["failed", "offered", "queued"]);
+  status(first.id, "running");
+  expect(slots.request(first.id, "acquire").state).toBe("acquired");
+  expect(slots.request(late.id, "acquire").state).toBe("queued");
+});
+
+function instance(name: string, pid: number) {
+  mkdirSync(join(root, name, "Library"), { recursive: true });
+  writeFileSync(join(root, name, "Library/EditorInstance.json"), JSON.stringify({ process_id: pid }));
+}
+
+it("only recognizes an unambiguous CLI response for this project", () => {
+  const path = join(root, "game");
+  const reply = "projectPath: " + path + "\r\nstatus: ready\ncompiling: false\nplayMode: stopped";
+  expect(idle.editorAvailability(path, reply)).toBe("ready");
+  expect(idle.editorAvailability(path, reply.replace("stopped", "paused"))).toBe("playing");
+  expect(idle.editorAvailability(path, reply.replace("false", "true"))).toBe("compiling");
+  expect(idle.editorAvailability(path, reply + "\nplayMode: playing")).toBe("unknown");
+  expect(idle.editorAvailability(root, reply)).toBe("unknown");
+});
+
+it("waits without owning an Editor through prolonged playback and compilation, then offers once and rechecks playback", async () => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  const probe = vi.spyOn(idle, "probeEditor").mockResolvedValue("playing");
+  const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
+  const acquire = async () => JSON.parse((await tool.run({ action: "acquire", ...prepared })).content[0]!.text);
+  expect(await acquire()).toMatchObject({ state: "queued", note: expect.stringContaining("播放") });
+  expect(slots.entries()[0]?.state).toBe("queued");
+  status(a.id, "idle");
+  await vi.advanceTimersByTimeAsync(20_000);
+  const activity = vi.spyOn(host, "publish");
+  const writes = vi.spyOn(store, "setKv");
+  await vi.advanceTimersByTimeAsync(48 * 60_000);
+  expect(writes.mock.calls.filter(([key]) => key === "unity-editor-slots")).toHaveLength(0);
+  writes.mockRestore();
+  expect(activity.mock.calls.filter(([e]) => e.type === "resource-queues.changed")).toHaveLength(0);
+  activity.mockRestore();
+  expect(wake).not.toHaveBeenCalled();
+  probe.mockResolvedValue("compiling");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(wake).not.toHaveBeenCalled();
+  probe.mockResolvedValue("ready");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(wake).toHaveBeenCalledTimes(1);
+  status(a.id, "running");
+  probe.mockResolvedValue("playing");
+  expect(await acquire()).toMatchObject({ state: "queued" });
+  expect(slots.entries()[0]?.state).toBe("queued");
+  status(a.id, "idle");
+  probe.mockResolvedValue("ready");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(wake).toHaveBeenCalledTimes(2);
+  status(a.id, "running");
+  expect(await acquire()).toMatchObject({ state: "acquired", editMode: { mode: "EditMode" } });
+  slots.request(a.id, "release");
+  expect(history().filter(e => e.acquiredAt)).toHaveLength(1);
+  const entry = history().at(-1)!;
+  expect(entry.waitMs?.playing).toBeGreaterThanOrEqual(48 * 60_000);
+  expect(entry.waitMs?.compiling).toBeGreaterThan(0);
+  expect(entry.waitMs?.offered).toBeGreaterThan(0);
+  expect(Object.values(entry.waitMs!).reduce((a,b) => a + b, 0)).toBe(entry.acquiredAt! - entry.queuedAt!);
+});
+
+it("does not resurrect a cancelled idle probe or run against an unknown instance", async () => {
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  let resolve!: (status: idle.EditorAvailability) => void;
+  const probe = vi.spyOn(idle, "probeEditor").mockReturnValue(new Promise(r => { resolve = r; }));
+  const pending = slots.acquireWhenIdle(a.id, undefined, prepared);
+  await Promise.resolve();
+  slots.request(a.id, "cancel");
+  resolve("ready");
+  await expect(pending).rejects.toThrow(/取消/);
+  expect(slots.entries()).toHaveLength(0);
+  probe.mockResolvedValue("unknown");
+  await expect(slots.acquireWhenIdle(a.id, undefined, prepared)).rejects.toThrow(/无法确认/);
+  expect(slots.entries()[0]?.state).toBe("failed");
+  expect(wake).not.toHaveBeenCalled();
+  slots.request(a.id, "cancel");
+});
+
+it.each(["paused", "interrupted", "archived", "changed editor"] as const)("ignores a late ready response after %s", async change => {
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  let finish!: (state: idle.EditorAvailability) => void;
+  vi.spyOn(idle, "probeEditor").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const pending = slots.acquireWhenIdle(a.id, undefined, prepared);
+  await Promise.resolve();
+  if (change === "paused") vi.spyOn(host.sessions.inbox, "isPaused").mockReturnValue(true);
+  if (change === "interrupted") status(a.id, "interrupted");
+  if (change === "archived") store.updateTask(a.taskId!, { archivedAt: new Date().toISOString() });
+  if (change === "changed editor") instance("game", process.ppid);
+  finish("ready");
+  await expect(pending).rejects.toThrow(/取消|无法确认/);
+  expect(slots.entries().some(e => e.state === "acquired")).toBe(false);
+  expect(wake).not.toHaveBeenCalled();
+});
+
+it("coalesces parallel status reads and wakes one owner while independent projects remain available", async () => {
+  vi.useFakeTimers();
+  const a = worker(), b = worker(), c = worker(project(join(root, "independent"))), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  const probe = vi.spyOn(idle, "probeEditor").mockResolvedValue("playing");
+  const result = await Promise.all([a, b].map(s => slots.acquireWhenIdle(s.id, undefined, prepared)));
+  expect(result.map(r => r.state)).toEqual(["queued", "queued"]);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect((await slots.acquireWhenIdle(c.id, undefined, prepared)).state).toBe("acquired");
+  slots.request(c.id, "release");
+  status(a.id, "idle");
+  status(b.id, "idle");
+  await vi.advanceTimersByTimeAsync(1);
+  probe.mockResolvedValue("ready");
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(wake.mock.calls.map(c => c[0])).toEqual([a.id]);
+  status(a.id, "running");
+  expect((await slots.acquireWhenIdle(a.id, undefined, prepared)).state).toBe("acquired");
+  slots.request(a.id, "release");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(wake.mock.calls.map(c => c[0])).toEqual([a.id, b.id]);
+  status(b.id, "running");
+  slots.request(b.id, "cancel");
+});
+
+it("reserves a live Editor across project paths until release while a different instance runs immediately", () => {
+  const a = worker(), b = worker(project(join(root, "other"))), c = worker(project(join(root, "independent")));
+  const slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  instance("other", process.pid);
+  instance("independent", process.ppid);
+  expect(slots.request(a.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  instance("game", process.ppid);
+  expect(slots.request(b.id, "acquire").state).toBe("queued");
+  instance("game", process.pid);
+  status(b.id, "idle");
+  expect(slots.request(c.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(wake).not.toHaveBeenCalled();
+  slots.request(a.id, "release");
+  expect(wake.mock.calls.map(c => c[0])).toEqual([b.id]);
+  status(b.id, "running");
+  expect(slots.request(b.id, "acquire").state).toBe("acquired");
+});
+
+it("checks both original and live instance identities before returning a second recipe", () => {
+  const a = worker(), b = worker(project(join(root, "other"))), slots = host.editorSlots;
+  instance("game", process.pid);
+  for (const s of [a, b]) expect(slots.request(s.id, "acquire", undefined, prepared).state).toBe("acquired");
+  instance("game", process.ppid);
+  instance("other", process.pid);
+  for (const s of [a, b]) expect(() => slots.request(s.id, "acquire")).toThrow(/重叠/);
+  for (const s of [a, b]) expect(slots.request(s.id, "release").state).toBe("released");
+});
+
+it("probes each project's manifest at most once per wake and reminder pass", () => {
+  const slots = host.editorSlots, waiting = worker();
+  for (const s of [worker(), worker(project(join(root, "second"))), worker(project(join(root, "third"))), waiting])
+    slots.request(s.id, "acquire", undefined, prepared);
+  const unrelated = worker(project(join(root, "last")));
+  slots.request(unrelated.id, "acquire", undefined, prepared);
+  const reads = vi.spyOn(fs, "readFileSync");
+  slots.request(unrelated.id, "release");
+  const probes = reads.mock.calls.map(([file]) => String(file)).filter(path => path.endsWith("manifest.json"));
+  expect(probes).toHaveLength(3);
+  expect(new Set(probes).size).toBe(3);
+});
+
 it("queues overlapping packages, keeps granted paths until release and lets independent projects run", async () => {
   const a = worker(), b = worker(project(join(root, "other"))), c = worker(project(join(root, "independent")));
   const slots = host.editorSlots, wake = spy();
@@ -1122,6 +1373,12 @@ it.skipIf(process.platform !== "win32")("returns local queue guidance through sh
     const reply = await tool.run({ action: "status", runId: id });
     expect(verify).toHaveBeenLastCalledWith(a.id, { action: "status", runId: id });
     expect(JSON.parse(reply.content[0]!.text)).toMatchObject({ commit: "fixture", editorAccess: { state } });
+    const method = "UnityTests.PlayMode.Fixture.Test", commit = "a".repeat(40);
+    for (const [fields, expected] of [[{}, "compile"], [{ method }, "test"], [{ method, seconds: 5 }, "visual"],
+      [{ method, criteria: [{ criterion: "binding" }] }, "visual"]] as const) {
+      await tool.run({ action: "start", mode: "auto", ...fields, commit });
+      expect(verify).toHaveBeenLastCalledWith(a.id, expect.objectContaining({ action: "start", mode: expected }));
+    }
   }
 });
 

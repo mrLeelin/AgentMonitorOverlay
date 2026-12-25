@@ -82,7 +82,14 @@ export class UnityVerification {
       }
       return this.orders?.current(run) ?? false;
     }, id => this.orders?.changed(id), run => !!run.executionSessionId || !!this.orders?.enabled(),
-      undefined, run => !!run.executionSessionId || !!this.orders);
+      undefined, run => !!run.executionSessionId || !!this.orders, id => this.orders?.progress?.(id),
+      run => {
+        if (!run.workspaceId || store.getTask(run.taskId)?.workspaceId !== run.workspaceId) return false;
+        if (!run.executionSessionId) return !!this.orders?.enabled() && !!this.orders.shareable?.(run);
+        const source = store.getSession(run.executionSessionId);
+        return source?.taskId === run.taskId && source.workspaceId === run.workspaceId &&
+          run.jobId === `local-task:${run.taskId}:${run.workspaceId}` && !isOrderWorker(store, run.taskId) && !workOrder(store, run.taskId);
+      });
   }
 
   forOrders(): OrderVerification {
@@ -128,7 +135,7 @@ export class UnityVerification {
       if (input.commit !== candidate.commit) throw new HostError("conflict", "候选提交与本会话的当前 Git 提交不一致。请先用 status 核对完整提交号。");
       const mode = input.mode ?? "visual";
       if (mode === "compile") {
-        if (input.method || input.seconds) throw new HostError("bad_request", "仅编译不接受测试方法和录制时长。");
+        if (input.method || input.seconds || input.playModeFile) throw new HostError("bad_request", "仅编译不接受测试方法、测试源码和录制时长。");
       } else {
         if (mode === "test" && input.seconds) throw new HostError("bad_request", "自动化测试不接受录制时长。");
         try {
@@ -139,7 +146,8 @@ export class UnityVerification {
       }
       if (changes.length) throw new HostError("conflict", "任务执行目录有未提交改动，请保留现场并请用户确认候选版本。");
       const editor = this.reviews.botEditor(candidate);
-      const runId = this.reviews.enqueue(candidate, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds }, true, undefined, mode);
+      const runId = this.reviews.enqueue({ ...candidate, unityTestSource: input.playModeFile }, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds,
+        requireFramework: input.requireFramework, additionalTests: input.additionalTests, reuse: input.reuse, criteria: input.criteria }, true, input.criteria?.length, mode);
       return { runId, mode, resultId: candidate.resultId, commit: candidate.commit };
     }
     const review = this.reviews.view(candidate), outcome = await this.reviews.botOutcome(candidate);

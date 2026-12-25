@@ -12,6 +12,17 @@ const samples = [
 const evidence = { isolation: "隔离预览", diffReview: "核对新增文件", binding: { entry, samples } };
 const child = (id: string, acceptanceChecks: TaskAcceptanceCheck[]) => ({ id, acceptanceChecks }) as TaskResult;
 
+it("preserves visible steps through aggregation and rejects relabeling or taking them off the shared run", () => {
+  const rows = parseAcceptanceChecks([{ ...pending, videoStep: "拖动合并", deferTo: "shared" }]);
+  const summary = parseAcceptanceChecks([pending]);
+  carryPendingChecks(summary, [child("worker", rows)], true);
+  expect(summary[0]?.videoStep).toBe("拖动合并");
+  expect(verifiedRunCheck(summary[0]!, "已合并")?.videoStep).toBe("拖动合并");
+  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [child("worker", rows)], true)).toThrow(/录像步骤/);
+  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [], true)).toThrow(/录像步骤/);
+  expect(() => carryPendingChecks(rows, [], false)).toThrow(/不能挂起/);
+});
+
 it("preserves pending criteria and provenance up the tree and refuses omitted, duplicated or promoted checks", () => {
   const leaf = child("leaf", parseAcceptanceChecks([{ ...pending, deferTo: "shared-unity", testEvidence: {
     ...evidence, binding: { entry, samples: [] },

@@ -10,6 +10,8 @@ export type EditorStage = typeof EDITOR_STAGES[number];
 export type EditorProgress = { stage: EditorStage; at: number };
 export const TEST_OUTCOMES = ["passed", "failed", "retryable", "blocked"] as const;
 export type TestOutcome = typeof TEST_OUTCOMES[number];
+export type WaitReason = "occupied" | "reserved" | "checking" | "playing" | "compiling" | "claimable" | "offered" | "unknown";
+export type WaitBreakdown = Partial<Record<WaitReason, number>>;
 export type EditorCheck = {
   resultAt: number;
   outcome: TestOutcome;
@@ -25,6 +27,8 @@ export type EditorUsage = {
   taskId: Id;
   sessionId: Id;
   queuedAt?: number;
+  waitMs?: WaitBreakdown;
+  readyAt?: number;
   offeredAt?: number;
   acquiredAt?: number;
   progress?: EditorProgress;

@@ -375,6 +375,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.lifecycle.onStop(() => this.taskPlans.stop());
     this.lifecycle.onStop(() => this.botLeads.stop());
     this.lifecycle.onStop(() => this.orchestration.recovery.stop());
+    this.lifecycle.onStop(() => this.orchestration.workerWatch.stop());
     this.lifecycle.onStop(() => this.worktrees.shutdown());
     for (const module of this.hooks) module.prepare?.(this.lifecycle);
     this.botLeads.repairLegacyTrees();
@@ -444,6 +445,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path);
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
+    this.orchestration.refreshWorker = (...args) => this.botLeads.holders.refreshWorker(...args);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
     this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);
     this.orchestration.lessonsAccepted = (task, result) => this.bots.acceptedLessons(task, result);

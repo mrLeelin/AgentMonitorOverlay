@@ -6,6 +6,22 @@ export const projectMarkers = [projectVersionFile, "Packages/manifest.json"] as 
 export const markerGlob = ":(glob)**/" + projectVersionFile;
 export const markerDirectories = (markers: string[]) => markers.filter(m => m.endsWith(projectVersionFile)).map(m => m.slice(0, -projectVersionFile.length));
 export const projectInputs = ["Assets", "Packages", "ProjectSettings"];
+
+/** Absent or exited is undefined. An unreadable instance can never establish that the tree is free. */
+export function editorInstance(project: string): number | null | undefined {
+  const file = join(project, "Library", "EditorInstance.json");
+  try {
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info) return;
+    if (!info.isFile() || info.size > 64 * 1024) return null;
+    const pid = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")).process_id;
+    if (!Number.isSafeInteger(pid) || pid < 1 || pid > 0x7fffffff) return null;
+    try { process.kill(pid, 0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return; }
+    return pid;
+  } catch { return null; }
+}
+
 const skip = new Set([".git", "library", "node_modules", "temp", "logs", "obj", "build", "dist"]);
 const probeCache = new Map<string, { until: number; roots: string[] }>();
 

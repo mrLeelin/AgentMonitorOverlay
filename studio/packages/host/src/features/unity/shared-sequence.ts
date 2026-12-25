@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./shared-process.js";
 import { watchUnityBuild, type UnityBuildFailure } from "./diagnostics.js";
+import { inspectVideo } from "./visual-review.js";
 
 const exec = promisify(execFile);
 const methodPrefix = "UnityTests.PlayMode.";
@@ -51,18 +52,34 @@ export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: st
 }
 
 /** Standard read-only launch environment injected into shared Unity acceptance runs. */
-export function sequenceEditorEnv(dir: string, spec: Pick<UnityLaunch, "runId" | "commit">, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function sequenceEditorEnv(dir: string, spec: Pick<UnityLaunch, "runId" | "commit" | "kit" | "method"> & Partial<Pick<UnityLaunch, "recipe">>, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const evidenceDir = resolve(dir);
+  const env = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !/^AMO_UNITY_(KIT_|EVIDENCE_DIR$|RUN_ID$|COMMIT$)/i.test(name)));
   return {
-    ...baseEnv,
+    ...env,
+    ...(spec.kit && { AMO_UNITY_KIT_DLL: spec.kit.dll, AMO_UNITY_KIT_ID: spec.kit.id, AMO_UNITY_KIT_SHA256: spec.kit.digest,
+      AMO_UNITY_KIT_METHOD: sequenceTestName(spec.method), AMO_UNITY_KIT_MODE: spec.recipe?.kind }),
     AMO_UNITY_EVIDENCE_DIR: evidenceDir,
     AMO_UNITY_RUN_ID: spec.runId ?? basename(evidenceDir),
     AMO_UNITY_COMMIT: spec.commit,
   };
 }
 
+function playModeNames(test: string, additionalTests: readonly string[] = []) {
+  if (!Array.isArray(additionalTests)) throw new Error("PlayMode 附加测试须为数组。");
+  const names = [test, ...additionalTests];
+  if (names.some((name, index) => typeof name !== "string" || !UNITY_PLAYMODE_TEST_NAME.test(name) || (index > 0 && name.startsWith(methodPrefix)))) {
+    throw new Error("PlayMode 测试须使用完整 NUnit 方法名，附加测试不带 UnityTests.PlayMode. 前缀。");
+  }
+  if (new Set(names).size !== names.length) throw new Error("PlayMode 测试名称重复。");
+  return names;
+}
+
 export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, test?: string) {
-  const parameters = { $project: cwd, $log: join(dir, "editor.log"), $target: spec.buildTarget, $test: test,
+  if (spec.additionalTests !== undefined && (!Array.isArray(spec.additionalTests) || (spec.additionalTests.length && (!test || sequenceTestName(spec.method) !== test || !spec.recipe.args.includes("$test"))))) {
+    throw new Error("附加测试与 PlayMode 主方法不匹配。");
+  }
+  const parameters = { $project: cwd, $log: join(dir, "editor.log"), $target: spec.buildTarget, $test: test && playModeNames(test, spec.additionalTests).join(";"),
     $results: join(dir, "tests.xml"), $method: spec.method };
   return spec.recipe.args.map(arg => {
     if (!arg.startsWith("$")) return arg;
@@ -109,10 +126,12 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   }
 }
 
-export async function verifySequenceResults(path: string, test: string): Promise<void> {
+/** Both the primary and additional names are NUnit fullnames without the launch selector. */
+export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false): Promise<void> {
+  const names = playModeNames(test, additionalTests);
   await regularFile(path);
   // XML arrives from Unity's NUnit runner and may contain arbitrary CDATA/log text. Compare XML elements only.
-  const inspect = `$ErrorActionPreference = 'Stop'
+  const inspect = String.raw`$ErrorActionPreference = 'Stop'
 $settings = New-Object System.Xml.XmlReaderSettings
 $settings.DtdProcessing = 'Prohibit'
 $settings.XmlResolver = $null
@@ -123,17 +142,70 @@ try {
   $xml.XmlResolver = $null
   $xml.Load($reader)
   $root = $xml.DocumentElement
-  $cases = $root.SelectNodes('.//test-case')
-  if ($root.Name -cne 'test-run' -or $root.GetAttribute('result') -cne 'Passed' -or
-      $root.GetAttribute('total') -ne '1' -or $root.GetAttribute('passed') -ne '1' -or $cases.Count -ne 1 -or
-      $cases[0].GetAttribute('fullname') -cne $env:AMO_NUNIT_TEST_NAME -or $cases[0].GetAttribute('result') -cne 'Passed' -or
-      !$cases[0].SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='PlayMode']")) { exit 2 }
+  $expected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($name in $env:AMO_NUNIT_TEST_NAME.Split(';')) { if (!$expected.Add($name)) { exit 2 } }
+  $cases = $root.SelectNodes(".//*[local-name()='test-case']")
+  if ($root.get_Name() -cne 'test-run' -or $root.get_NamespaceURI()) { exit 4 }
+  if (!$cases.Count -or $root.GetAttribute('total') -eq '0') { exit 5 }
+  if ($cases.Count -ne $expected.Count) { exit 6 }
+  if ($root.GetAttribute('result') -cne 'Passed' -or
+      $root.GetAttribute('total') -ne [string]$expected.Count -or $root.GetAttribute('passed') -ne [string]$expected.Count -or
+      $root.SelectSingleNode(".//test-suite[@result and @result!='Passed'] | .//failure")) { exit 2 }
+  foreach ($attr in 'failed','skipped','inconclusive','not-run','errors') {
+    if ($root.HasAttribute($attr) -and $root.GetAttribute($attr) -ne '0') { exit 2 }
+  }
+  foreach ($case in $cases) {
+    # PowerShell exposes the NUnit name attribute as .Name. Use the DOM getters.
+    if (!$expected.Remove($case.GetAttribute('fullname'))) { exit 7 }
+    if (!$case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='PlayMode']")) { exit 8 }
+    if ($case.get_Name() -cne 'test-case' -or $case.get_NamespaceURI() -or
+        $case.GetAttribute('result') -cne 'Passed' -or ($case.HasAttribute('executed') -and $case.GetAttribute('executed') -ne 'true') -or
+        $case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value!='PlayMode'] | ancestor::test-case")) { exit 2 }
+  }
+  if ($expected.Count) { exit 2 }
+  if ($env:AMO_NUNIT_PRIMARY) {
+    # NUnit associates output with a case, while the Editor log is shared by the entire batch.
+    # UnityCheckReader trims READY and COMPLETE but requires CHECK at column zero.
+    $space = '[\s\uFEFF]*'
+    $ready = '^' + $space + 'AMO_UNITY_RUN_READY' + $space + '$'
+    $complete = '^' + $space + 'AMO_UNITY_RUN_COMPLETE' + $space + '$'
+    $marker = $ready + '|' + $complete + '|^AMO_UNITY_CHECK '
+    $main = $cases | Where-Object { $_.GetAttribute('fullname') -ceq $env:AMO_NUNIT_PRIMARY }
+    $lines = @($main.SelectNodes('./output') | ForEach-Object { $_.InnerText -split '\r\n?|\n' } | Where-Object { $_ -cmatch $marker })
+    if ($lines.Count -lt 3 -or $lines[0] -cnotmatch $ready -or $lines[-1] -cnotmatch $complete) { exit 3 }
+    for ($j = 1; $j -lt $lines.Count - 1; $j++) {
+      if ($lines[$j] -cnotmatch '^AMO_UNITY_CHECK ') { exit 3 }
+    }
+    $folder = [IO.Path]::GetDirectoryName($env:AMO_NUNIT_RESULT_PATH)
+    $log = [IO.File]::ReadLines([IO.Path]::Combine($folder,'editor.log'))
+    $i = 0
+    foreach ($line in $log) {
+      if ($line -cmatch $marker) {
+        if ($i -ge $lines.Count -or ![string]::Equals($lines[$i], $line, [StringComparison]::Ordinal)) { exit 3 }
+        $i++
+      }
+    }
+    if ($i -ne $lines.Count) { exit 3 }
+    foreach ($case in $cases) {
+      if ($case.GetAttribute('fullname') -ceq $env:AMO_NUNIT_PRIMARY) { continue }
+      foreach ($output in $case.SelectNodes('./output')) {
+        if (($output.InnerText -split '\r\n?|\n') -cmatch $marker) { exit 3 }
+      }
+    }
+  }
 } finally { $reader.Dispose() }`;
   try {
     await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", inspect], {
-      windowsHide: true, timeout: 30_000, env: { ...process.env, AMO_NUNIT_RESULT_PATH: resolve(path), AMO_NUNIT_TEST_NAME: test },
+      windowsHide: true, timeout: 30_000, env: { ...process.env, AMO_NUNIT_RESULT_PATH: resolve(path), AMO_NUNIT_TEST_NAME: names.join(";"),
+        AMO_NUNIT_PRIMARY: visualBatch && names.length > 1 ? test : "" },
     });
-  } catch { throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例单独通过：${test}`); }
+  } catch (error) {
+    const code = (error as { code?: number }).code;
+    if (code === 3) throw new Error("批量画面验收的 tests.xml 须由主方法的 output 单独提供与 Editor 日志一致的 READY、CHECK、COMPLETE。无法记录方法输出时请只运行主方法。");
+    const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 PlayMode 平台记录"]]).get(code ?? 0);
+    if (issue) throw new Error("本轮 tests.xml " + issue + "，预期 " + names.join(";"));
+    throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
+  }
 }
 
 export function validateSequenceIndex(index: string): number {
@@ -155,7 +227,7 @@ export function validateSequenceIndex(index: string): number {
   return rows.length;
 }
 
-export async function encodeSequence(dir: string): Promise<void> {
+export async function encodeSequence(dir: string, report?: (audit: Awaited<ReturnType<typeof inspectVideo>>) => void, output = dir): Promise<void> {
   const index = join(dir, "frame-index.tsv"), frames = join(dir, "frames");
   await regularFile(index);
   const count = validateSequenceIndex(await readFile(index, "utf8"));
@@ -165,20 +237,19 @@ export async function encodeSequence(dir: string): Promise<void> {
   if (entries.length !== count || Array.from({ length: count }, (_, i) => `frame-${String(i).padStart(4, "0")}.png`).some((name) => !actual.has(name))) {
     throw new Error("序列帧数量或文件名与本轮索引不一致。");
   }
-  const partial = join(dir, "runtime.partial.mp4");
+  const partial = join(output, "runtime.partial.mp4");
   const options = { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 };
   // Measure decoded source frames before compression so codec noise in a static image cannot qualify as movement.
   const stats = "format=yuv420p,signalstats,metadata=print:key=lavfi.signalstats.YMAX,metadata=print:key=lavfi.signalstats.YDIF";
   const encode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-n", "-xerror", "-framerate", String(fps), "-start_number", "0",
     "-i", join(frames, "frame-%04d.png"), "-map", "0:v:0", "-frames:v", String(count), "-vf", stats, "-an", "-c:v", "libx264", "-threads", "4",
     "-pix_fmt", "yuv420p", "-movflags", "+faststart", partial], options);
-  await writeFile(join(dir, "capture.log"), encode.stderr, "utf8");
+  await writeFile(join(output, "capture.log"), encode.stderr, "utf8");
   if (![...encode.stderr.matchAll(/lavfi\.signalstats\.YMAX=([\d.]+)/g)].some((m) => Number(m[1]) > 24) ||
       ![...encode.stderr.matchAll(/lavfi\.signalstats\.YDIF=([\d.eE+-]+)/g)].some((m) => Number(m[1]) > 0)) {
     throw new Error("序列帧没有可核对的可见运动。");
   }
-  const decode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-xerror", "-progress", "pipe:1", "-i", partial,
-    "-map", "0:v:0", "-an", "-f", "null", "-"], options);
-  if (Number([...decode.stdout.matchAll(/^frame=(\d+)\r?$/gm)].at(-1)?.[1]) !== count) throw new Error("录像解码后的帧数与本轮索引不一致。");
-  await rename(partial, join(dir, "runtime.mp4"));
+  const audit = await inspectVideo(partial, count);
+  await rename(partial, join(output, "runtime.mp4"));
+  report?.(audit);
 }

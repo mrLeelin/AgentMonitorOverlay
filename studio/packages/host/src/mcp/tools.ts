@@ -10,7 +10,7 @@ import { AMO_MCP_INSTRUCTIONS } from "./instructions.js";
 import { fail, toolContext, type AmoTool, type McpCaller } from "./tool-kit.js";
 import { BOT_TASK_GET_TOOL, botConversationTool, isBotPeerTool, isBotWorkTool, LEAD_MANAGEMENT_TOOLS, PLAN_TOOL } from "./names.js";
 import { currentMessagePurpose } from "../runtime/message-purpose.js";
-import { isBotTask } from "../features/botdata/data.js";
+import { isBotHome, isBotTask } from "../features/botdata/data.js";
 import { isolatedOrderOwner } from "../store/work-order-identity.js";
 import { isLocalLeadSession } from "../core/bot-lead-access.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";
@@ -46,6 +46,8 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   ctx.discoveringVision = discovery === "vision";
   const off = new Set<string>(service.config.disabledFeatures());
   const bot = botOnly || isBotCaller(service, caller);
+  // Delegated plans go to the commissioning Bot's home, never its separate review chats.
+  const canReview = !bot || !caller || isBotHome(service.store, caller.sessionId);
   const session = caller && service.store.getSession(caller.sessionId);
   if (session && isolatedOrderOwner(service.store, session.taskId)) return [];
   const peer = !!session && isManagedPeer(service.store, session);
@@ -56,7 +58,8 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const tools = installedFeatures(service).filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap(f => featureTools(f, ctx))
     .filter((t) => t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
-    .concat(off.has("sessions") ? [] : [...planTools(service, caller, discovery === "plan"), reviewTool(service, caller)])
+    .concat(off.has("sessions") ? [] : planTools(service, caller, discovery === "plan"))
+    .concat(!off.has("sessions") && canReview ? [reviewTool(service, caller)] : [])
     .concat(caller && !bot && !peer && !worker && !leadTask && !lead ? externalTools(service, caller.sessionId) : [])
     .filter((t) => (!peer || t.readOnly) && !(worker && !leadTask && t.name === "task_message"))
     .filter((t) => t.readOnly || (leadTask ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))

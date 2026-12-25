@@ -152,6 +152,55 @@ it("uses tracked layouts at the approved and delivery versions and refuses ambig
   }
 });
 
+it("checks only structural changes between frozen Unity commits and keeps the base inventory independent", () => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "amo-unity-structure-")));
+  const dir = "客户端 [1]", game = join(repo, dir), trace = join(repo, ".git", "trace.json");
+  const commit = () => {
+    git(repo, "commit", "-qm", "fixture");
+    return reviewRef(repo)!;
+  };
+  const seed = (name: string) => {
+    for (const path of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, name, path), { recursive: true });
+    writeFileSync(join(repo, name, "Assets/seed.txt"), "tracked");
+    writeFileSync(join(repo, name, "Packages/manifest.json"), "{}");
+    writeFileSync(join(repo, name, "ProjectSettings/ProjectVersion.txt"), "fixture");
+    git(repo, "add", "--", name);
+  };
+  try {
+    git(repo, "init", "-qb", "main");
+    seed(dir);
+    const base = commit();
+    expect(resolveUnityLayout(repo, base)?.directory).toBe(dir);
+    expect(resolveUnityLayout(game, base)?.directory).toBe(dir);
+    git(repo, "mv", dir + "/Assets/seed.txt", dir + "/Assets/renamed.txt");
+    const renamed = commit();
+    seed("Other");
+    const multiple = commit();
+    git(repo, "rm", "-q", "--", dir + "/Assets/renamed.txt");
+    const empty = commit();
+    const marker = dir + "/Packages/manifest.json";
+    const blob = git(repo, "rev-parse", base + ":" + marker).trim();
+    git(repo, "update-index", "--cacheinfo", "120000", blob, marker);
+    git(repo, "update-index", "--add", "--cacheinfo", "100644", blob, dir + "/Assets/new.txt");
+    const linked = commit();
+    vi.stubEnv("GIT_TRACE2_EVENT", trace);
+    expect(resolveUnityLayout(repo, base, renamed)?.directory).toBe(dir);
+    expect(() => resolveUnityLayout(repo, base, multiple)).toThrow("多个 Unity 工程");
+    expect(resolveUnityLayout(game, base, multiple)?.directory).toBe(dir);
+    expect(() => resolveUnityLayout(game, base, empty)).toThrow("与开工基准不同");
+    expect(() => resolveUnityLayout(game, base, linked)).toThrow("与开工基准不同");
+    expect(resolveUnityLayout(game, base, renamed)?.directory).toBe(dir);
+    expect(resolveUnityLayout(game, base)?.directory).toBe(dir);
+    const commands = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line))
+      .filter(row => row.event === "cmd_name").map(row => row.name);
+    expect(commands.filter(name => name === "diff-tree")).toHaveLength(6);
+    expect(commands).not.toContain("ls-tree");
+  } finally {
+    vi.unstubAllEnvs();
+    removeTempDir(repo);
+  }
+});
+
 it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task on the same full tree across Host recovery and rework", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-unity-plane-test-")));
   const repo = join(root, "source"), db = join(root, "data", "studio.db");
@@ -161,7 +210,8 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
   mkdirSync(join(repo, "Game", "Assets", "Other"), { recursive: true });
   mkdirSync(join(repo, "Game", "ProjectSettings"));
   mkdirSync(join(repo, "Game", "Packages"));
-  writeFileSync(join(repo, "Game", "Packages", "manifest.json"), "{}");
+  for (const file of ["manifest.json", "packages-lock.json"])
+    writeFileSync(join(repo, "Game", "Packages", file), JSON.stringify({ dependencies: {} }));
   writeFileSync(join(repo, "Game", "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
   const settingsAsset = "Assets/Editor/Log/LogChannelSettings.asset", settingsMeta = settingsAsset + ".meta";
   const originalMeta = "fileFormatVersion: 2\nguid: 41cbd5a1b2f2c694780abf5fc7900702\nNativeFormatImporter:\n  externalObjects: {}\n";
@@ -242,15 +292,41 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     const firstInput = { ...first, editor, seconds: 3, method: "Fixture.Run" };
     const runId = queue.enqueue(first, firstInput, true);
     expect(queue.enqueue(first, firstInput, true)).toBe(runId);
+    expect(() => queue.enqueue(first, { ...firstInput, method: "Fixture.Other" }, true)).toThrow("另一项 Unity 验收");
+    expect(() => queue.enqueue(first, firstInput, true, 7)).toThrow("另一项 Unity 验收");
+    expect(queue.view(first)?.current).toMatchObject({ id: runId, state: "preparing", timings: { queueMs: 0 } });
     const { key, checkout } = queue.worktreeCheckouts()[0]!;
     expect(existsSync(checkout)).toBe(false);
-    const secondInput = { ...second, editor, method: "UnityTests.PlayMode.Fixture.Test.Run", buildTarget: "win64" as const };
+    const secondInput = { ...second, editor, method: "UnityTests.PlayMode.Fixture.Test.Run", buildTarget: "win64" as const,
+      additionalTests: ["Fixture.Test.Second", "Fixture.Test.First"] };
     const secondId = queue.enqueue(second, secondInput, true, 2, "visual");
+    expect(queue.view(second)).toMatchObject({ current: { state: "queued" }, position: 1, occupant: { id: runId } });
     expect(queue.enqueue(second, secondInput, true, 2, "visual")).toBe(secondId);
+    expect(queue.enqueue(second, { ...secondInput, additionalTests: [...secondInput.additionalTests].reverse() }, true, 2, "visual")).toBe(secondId);
+    expect(() => queue.enqueue(second, { ...secondInput, additionalTests: ["Fixture.Test.First"] }, true, 2, "visual")).toThrow("另一项 Unity 验收");
     expect(queue.worktreeCheckouts().find(row => row.key === key)?.busy).toBe(true);
     const waitOptions = { timeout: 15_000 };
     await vi.waitFor(() => expect(queue.view(first)?.current?.state).toBe("recording"), waitOptions);
     expect(queue.view(second)).toMatchObject({ occupant: { item: "QA-1" }, position: 1 });
+    const missing = { ...second, jobId: "missing", taskId: "missing", resultId: "missing", unityTestSource: "Game/Assets/Missing.cs" };
+    const stale = { ...first, jobId: "stale", taskId: "stale", resultId: "stale", unityTestSource: missing.unityTestSource };
+    latest.set(missing.jobId, missing);
+    latest.set(stale.jobId, stale);
+    const missingId = queue.enqueue(missing, { ...secondInput, ...missing }, true, 2, "visual");
+    expect(queue.enqueue(missing, { ...secondInput, ...missing }, true, 2, "visual")).toBe(missingId);
+    expect(queue.view(missing)?.current?.waitReason).toBe("preflight");
+    expect(queue.view(missing)?.position).toBeUndefined();
+    expect((await queue.botOutcome(missing))?.position).toBeUndefined();
+    expect(await queue.botOutcome(second)).toMatchObject({ position: 1, waitReason: "checkout", sourcePreflight: "undeclared" });
+    queue.enqueue(stale, { ...firstInput, ...stale, method: secondInput.method }, true, 2);
+    latest.delete(stale.jobId);
+    await vi.waitFor(() => {
+      expect(queue.latestRun(missing.jobId, missing.taskId, missing.resultId)).toMatchObject({ state: "failed", failureStage: "candidate", message: expect.stringContaining("Missing.cs") });
+      expect(queue.latestRun(stale.jobId, stale.taskId, stale.resultId)).toMatchObject({ state: "failed", failureStage: "environment", message: expect.stringContaining("已变化") });
+    }, waitOptions);
+    expect((await queue.botOutcome(missing))?.complete).toBe(false);
+    expect(queue.view(second)).toMatchObject({ occupant: { item: "QA-1", state: "recording" }, position: 1 });
+    expect(launches).toHaveLength(1);
     const [firstDir, a] = launches[0]!;
     expect(a.buildTarget).toBe("android");
     expect(a.recipe).toMatchObject({ kind: "window", waitForCompletion: true });
@@ -271,6 +347,9 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     expect(launches).toHaveLength(1);
     expect(reviewRef(a.cwd)).toBe(first.commit);
     expect(queue.proof(first)).toBeUndefined();
+    const adapter = { ...first, jobId: "adapter", taskId: "adapter", resultId: "adapter" };
+    latest.set(adapter.jobId, adapter);
+    const adapterId = queue.enqueue(adapter, { ...firstInput, ...adapter, method: secondInput.method, requireFramework: true }, true, 2);
     await queue.stop();
     await plugin.stop();
     store.close();
@@ -278,6 +357,9 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     plugin = bindUnityTestPlugin(store);
     queue = launchQueue(store);
     queue.resume();
+    await vi.waitFor(() => expect(queue.latestRun(adapter.jobId, adapter.taskId, adapter.resultId)).toMatchObject({
+      id: adapterId, state: "failed", failureStage: "environment", message: expect.stringContaining("加载入口"),
+    }), waitOptions);
     expect(queue.view(second)?.position).toBe(1);
     expect(launches).toHaveLength(1);
     const videoEvidence = { nunitPassed: false, logVerified: false, video: true, completion: true, assertions: null };
@@ -396,12 +478,140 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     await vi.waitFor(() => expect(queue.view(unrelated)?.current).toMatchObject({ state: "failed", failureStage: "environment",
       message: expect.stringContaining("运行进程已中断") }), waitOptions);
     expect(queue.failedBotRun(unrelated.jobId, unrelated.taskId, recovered)).toBeUndefined();
+
+    // Two different tasks, two frozen commits with an identical tree. The test process
+    // creates the original artifacts. The second task still has to produce its own report.
+    const person = { ...second, workspaceId: workspace.id, resultId: "personal-check", commit: fixed.commit };
+    const team = { ...dupCandidate, workspaceId: workspace.id, resultId: "team-check" };
+    latest.set(person.jobId, person);
+    latest.set(team.jobId, team);
+    const request = { ...secondInput, method: "UnityTests.PlayMode.Fixture.Main", additionalTests: ["Fixture.Other"],
+      reuse: { sampleVersion: "offline-1", environment: "offline" }, criteria: [{ criterion: "open" }] };
+    const source = queue.enqueue(person, { ...request, ...person }, true, 1, "visual");
+    const destination = queue.enqueue(team, { ...request, ...team }, true, 1);
+    expect(queue.enqueue(team, { ...request, ...team }, true, 1)).toBe(destination);
+    expect(() => queue.enqueue({ ...team, workspaceId: "other" }, { ...request, ...team }, true, 1)).toThrow("另一项");
+    expect(() => queue.enqueue(team, { ...request, ...team, additionalTests: ["Fixture.New"] }, true, 1)).toThrow("另一项");
+    await vi.waitFor(() => expect(launches).toHaveLength(6), waitOptions);
+    const [originalDir, batch] = launches[5]!;
+    expect(batch.additionalTests).toEqual(["Fixture.Other"]);
+    const xml = '<test-run result="Passed" total="2" passed="2"><test-suite result="Passed"><properties><property name="platform" value="PlayMode"/></properties>' +
+      '<test-case name="Main" fullname="Fixture.Main" result="Passed"/><test-case name="Other" fullname="Fixture.Other" result="Passed"/></test-suite></test-run>';
+    const primaryLog = 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"opened"}\nAMO_UNITY_RUN_COMPLETE\n';
+    writeFileSync(join(originalDir, "tests.xml"), xml.replace('result="Passed"/>', 'result="Passed"><output><![CDATA[' + primaryLog + ']]></output></test-case>'));
+    writeFileSync(join(originalDir, "editor.log"), primaryLog);
+    writeFileSync(join(originalDir, "runtime.mp4"), "original video");
+    writeFileSync(join(originalDir, "frame-index.tsv"), "index\tunityFrame\tseconds\n0\t32\t0\n1\t36\t0.066667\n");
+    writeFileSync(join(originalDir, "private.txt"), "outside the shared evidence");
+    saveStatus(originalDir, { state: "ready", video: true, evidence: { ...videoEvidence, nunitPassed: true,
+      assertions: { complete: true, count: 1, passed: true } } });
+    await vi.waitFor(() => expect(queue.latestRun(team.jobId, team.taskId, team.resultId)?.state).toBe("ready"), waitOptions);
+    expect(launches).toHaveLength(6);
+    expect(await queue.botOutcome(team)).toMatchObject({ state: "ready", commit: team.commit, id: destination, frameCount: 2, complete: true,
+      reusedFrom: { runId: source, commit: person.commit }, timings: { editorMs: 0 }, checks: [{ index: 1, passed: true, observed: "opened" }] });
+    const copied = queue.media(team.taskId, destination, "video").path;
+    expect(dirname(copied)).toBe(join(dirname(originalDir), destination + ".evidence"));
+    expect(existsSync(join(dirname(originalDir), destination))).toBe(false);
+    expect(queue.enqueue(person, { ...request, ...person }, true, 1, "visual")).toBe(source);
+    expect(existsSync(join(dirname(copied), "private.txt"))).toBe(false);
+    expect(() => queue.media(team.taskId, source, "video")).toThrow();
+    rmSync(join(originalDir, "runtime.mp4"));
+    expect(readFileSync(copied, "utf8")).toBe("original video");
+    expect(queue.proof(team)?.tested).toContain(source);
+    expect(queue.enqueue(team, { ...request, ...team }, true, 1)).toBe(destination);
+    writeFileSync(copied, "tampered");
+    expect(queue.proof(team)).toBeUndefined();
+    expect(await queue.botOutcome(team)).toMatchObject({ state: "failed", complete: false, failureStage: "environment" });
+    const fresh = queue.enqueue(team, { ...request, ...team }, true, 1);
+    expect(fresh).not.toBe(destination);
+    // Simulate a Host exit after copying evidence, before persisting the ready transition.
+    await queue.stop();
+    const orphan = join(dirname(originalDir), fresh + ".evidence");
+    mkdirSync(orphan);
+    writeFileSync(join(orphan, "tests.xml"), xml);
+    writeFileSync(join(orphan, "runtime.mp4"), "unconfirmed copy");
+    queue = launchQueue(store);
+    queue.resume();
+    await vi.waitFor(() => expect(launches).toHaveLength(7), waitOptions);
+    expect(launches[6]![0]).toBe(join(dirname(originalDir), fresh));
+    expect(existsSync(join(launches[6]![0], "tests.xml"))).toBe(false);
+    expect(existsSync(join(launches[6]![0], "runtime.mp4"))).toBe(false);
+    expect(() => queue.media(team.taskId, fresh, "nunit")).toThrow();
+    saveStatus(launches[6]![0], { state: "failed", message: "fixture stopped" });
+    await vi.waitFor(() => expect(queue.latestRun(team.jobId, team.taskId, team.resultId)?.state).toBe("failed"), waitOptions);
+    const beforeUpdate = queue.enqueue(person, { ...request, ...person }, true, 1, "visual");
+    expect(beforeUpdate).not.toBe(source);
+    await vi.waitFor(() => expect(launches).toHaveLength(8), waitOptions);
+    // A just-finished run must not be attributed to an Editor installed after it started.
+    const [updating] = launches[7]!;
+    for (const file of ["editor.log", "tests.xml", "frame-index.tsv", "status.json"])
+      writeFileSync(join(updating, file), readFileSync(join(originalDir, file)));
+    writeFileSync(join(updating, "runtime.mp4"), "fixture video");
+    writeFileSync(editor, "different installed Editor");
+    await vi.waitFor(() => expect(queue.latestRun(person.jobId, person.taskId, person.resultId)?.state).toBe("ready"), waitOptions);
+    expect(queue.enqueue(person, { ...request, ...person }, true, 1, "visual")).not.toBe(beforeUpdate);
+    await vi.waitFor(() => expect(launches).toHaveLength(9), waitOptions);
+    saveStatus(launches[8]![0], { state: "failed", message: "fixture stopped" });
+    await vi.waitFor(() => expect(queue.latestRun(person.jobId, person.taskId, person.resultId)?.state).toBe("failed"), waitOptions);
+    await queue.stop();
   } finally {
     await plugin.stop();
     store.close();
     removeTempDir(root);
   }
-}, 60_000);
+}, 90_000);
+
+it.skipIf(process.platform !== "win32")("requires both adapter receipts even if a runner claims success, and never installs into the checkout", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-kit-host-")));
+  const repo = join(root, "source"), editor = join(root, "Unity.exe"), data = join(root, "data");
+  for (const dir of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, dir), { recursive: true });
+  mkdirSync(data);
+  writeFileSync(editor, "isolated Editor");
+  writeFileSync(join(repo, "Assets", "Probe.cs"), 'namespace Example { class Probe { public void Run() { var key = "AMO_UNITY_KIT_DLL"; } } }');
+  writeFileSync(join(repo, "Packages", "manifest.json"), "{}");
+  writeFileSync(join(repo, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1");
+  git(repo, "init", "-qb", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "fixture");
+  const commit = reviewRef(repo)!;
+  const order = { jobId: "job", taskId: "task", resultId: "result", item: "QA", path: repo, base: commit, commit, unityTestSource: "Assets/Probe.cs" };
+  const args = { ...order, editor, requireFramework: true as const, method: "UnityTests.PlayMode.Example.Probe.Run" };
+  const store = new Store(join(data, "studio.db"));
+  const plugin = bindUnityTestPlugin(store);
+  const paths: string[] = [];
+  const queue = new SharedUnityReviews(() => store, () => true, () => {}, () => true, dir => {
+    const spec = JSON.parse(readFileSync(join(dir, "launch.json"), "utf8")) as UnityLaunch;
+    expect(spec.requireFramework).toBe(true);
+    expect(spec.kit?.dll.startsWith(data)).toBe(true);
+    expect(git(spec.cwd, "status", "--porcelain", "--ignored")).toBe("");
+    paths.push(dir);
+    const receipt = ["1", spec.runId, commit, "Example.Probe.Run", spec.kit!.id, spec.kit!.digest].join("\n");
+    writeFileSync(join(dir, "kit.started"), receipt);
+    if (paths.length > 1) writeFileSync(join(dir, "kit.complete"), receipt);
+    writeFileSync(join(dir, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"open"}\nAMO_UNITY_RUN_COMPLETE');
+    writeFileSync(join(dir, "tests.xml"), "isolated runner");
+    writeFileSync(join(dir, "runtime.mp4"), "isolated video");
+    writeFileSync(join(dir, "frame-index.tsv"), "index\tunityFrame\tseconds\n0\t12\t0\n1\t16\t0.066667\n");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", video: true, kitLoaded: true,
+      evidence: { nunitPassed: true, logVerified: false, video: true, completion: false, assertions: { count: 1, complete: true, passed: true } } }));
+  });
+  try {
+    const a = queue.enqueue(order, args, true, 1);
+    await vi.waitFor(() => expect(queue.view(order)?.current).toMatchObject({ id: a, state: "failed", failureStage: "environment" }), { timeout: 15000 });
+    const b = queue.enqueue(order, args, true, 1);
+    await vi.waitFor(() => expect(queue.view(order)?.current).toMatchObject({ id: b, state: "ready", framework: { loaded: true, required: true } }), { timeout: 15000 });
+    expect(queue.enqueue(order, args, true, 1)).toBe(b);
+    expect(await queue.botOutcome(order)).toMatchObject({ complete: true, framework: { loaded: true } });
+    writeFileSync(join(paths[1]!, "kit.complete"), "different run");
+    expect(await queue.botOutcome(order)).toMatchObject({ state: "failed", complete: false });
+    expect(git(repo, "status", "--porcelain", "--ignored")).toBe("");
+  } finally {
+    await queue.stop();
+    await plugin.stop();
+    store.close();
+    removeTempDir(root);
+  }
+}, 40000);
 
 it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode runner once on the same immutable candidate", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-unity-runner-crash-")));
@@ -417,7 +627,7 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
   git(repo, "commit", "-qm", "fixture");
   const commit = reviewRef(repo)!;
   const fixture = { jobId: "job", taskId: "task", resultId: "result", item: "QA", path: repo, base: commit, commit };
-  const args = { ...fixture, editor, buildTarget: "android" as const, method: "UnityTests.PlayMode.Fixture.Flow" };
+  const args = { ...fixture, editor, buildTarget: "android" as const, additionalTests: ["Fixture.More"], method: "UnityTests.PlayMode.Fixture.Flow" };
   const store = new Store(join(data, "studio.db"));
   const plugin = bindUnityTestPlugin(store);
   const launches: UnityLaunch[] = [];
@@ -432,13 +642,30 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
     ageJob();
   });
   try {
-    const original = queue.enqueue(fixture, args, true, 2);
+    const blocked = queue.enqueue({ ...fixture, submittedAt: "2020-01-01T00:00:00Z" }, { ...args, requireFramework: true }, true, 2);
+    const screening = queue.view(fixture);
+    expect(screening?.current?.waitReason).toBe("preflight");
+    expect(screening?.position).toBeUndefined();
+    expect(screening?.occupant).toBeUndefined();
+    expect(() => queue.assertTaskWorktree({ ...fixture, executionSessionId: "person" })).toThrow();
+    await vi.waitFor(() => expect(queue.view(fixture)?.current).toMatchObject({ id: blocked, state: "failed", failureStage: "environment",
+      message: expect.stringContaining("加载入口"), framework: { required: true, loaded: false } }), { timeout: 10000 });
+    expect(queue.view(fixture)?.current?.timings?.freezeMs).toBeUndefined();
+    expect(queue.view(fixture)?.current?.timings?.queueMs).toBeUndefined();
+    expect(queue.view(fixture)?.current?.timings?.checkoutMs).toBeUndefined();
+    expect(launches).toHaveLength(0);
+    const original = queue.enqueue({ ...fixture, freezeMs: 17 }, args, true, 2);
     await vi.waitFor(() => expect(launches).toHaveLength(2), { timeout: 10_000 });
     await vi.waitFor(() => expect(queue.view(fixture)?.current).toMatchObject({ state: "failed", failureStage: "environment" }), { timeout: 10_000 });
     expect(queue.view(fixture)?.history).toContainEqual(expect.objectContaining({ id: original, state: "failed", failureStage: "environment" }));
     const recovered = queue.view(fixture)?.current?.id;
     expect(recovered).not.toBe(original);
     expect(launches[0]?.runId).toBe(original);
+    expect(queue.view(fixture)?.current?.timings?.freezeMs).toBe(17);
+    expect(launches[0]?.kit?.dll).toContain("test-framework");
+    expect(launches[0]?.kit?.dll.startsWith(repo)).toBe(false);
+    expect(git(repo, "status", "--porcelain", "--ignored")).toBe("");
+    expect(launches[0]?.additionalTests).toEqual(["Fixture.More"]);
     expect(launches[1]).toEqual({ ...launches[0], runId: recovered });
     queue.resume();
     expect(launches).toHaveLength(2);
@@ -495,8 +722,18 @@ it.skipIf(process.platform !== "win32")("restores the same frozen commit and rem
     writeFileSync(join(cwd, "Game.csproj"), "generated project");
     writeFileSync(join(cwd, "Assets", "unregistered.txt"), "untracked residue");
     symlinkSync(join(repo, "Assets"), join(cwd, "old-link"), "junction");
+    const editorInstance = join(cwd, "Library", "EditorInstance.json");
+    writeFileSync(editorInstance, "\uFEFF" + JSON.stringify({ process_id: process.pid }));
     const retry = queue.enqueue(candidate, input, true);
+    await vi.waitFor(() => expect(queue.view(candidate)?.current).toMatchObject({ id: retry, state: "queued", waitReason: "externalEditor", message: expect.stringContaining("Editor") }), { timeout: 6000 });
+    expect(readFileSync(tracked, "utf8")).toBe("staged editor change");
+    expect(launches).toHaveLength(1);
+    rmSync(editorInstance);
     await vi.waitFor(() => expect(queue.view(candidate)?.current).toMatchObject({ id: retry, state: "failed", message: "fixture" }), { timeout: 10_000 });
+    expect(queue.view(candidate)?.current?.timings?.queueMs).toBeGreaterThan(0);
+    const timings = queue.view(candidate)!.current!.timings!;
+    expect(timings.editorWaitMs).toBeGreaterThan(0);
+    expect(timings.editorWaitMs).toBeLessThanOrEqual(timings.queueMs!);
     expect(launches).toHaveLength(2);
     expect(reviewBranch(cwd)).toBeNull();
     expect(readFileSync(tracked, "utf8")).toBe("original");
@@ -526,6 +763,13 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
     // Alive PID -> must still block even without a lockfile.
     writeFileSync(join(cwd, "Library", "EditorInstance.json"), JSON.stringify({ process_id: process.pid }));
     expect(() => lockEditor(cwd)).toThrow(/仍有 Editor 或锁文件/);
+
+    writeFileSync(join(cwd, "Temp", "UnityLockfile"), "");
+    for (const text of ["{", "{}", '{"process_id":0}', " ".repeat(65537)]) {
+      writeFileSync(join(cwd, "Library", "EditorInstance.json"), text);
+      expect(() => lockEditor(cwd)).toThrow(/无法核实/);
+      expect(existsSync(join(cwd, "Temp", "UnityLockfile"))).toBe(true);
+    }
     // Exited PID + non-empty lockfile -> refuse to delete unknown content and block.
     writeFileSync(join(cwd, "Library", "EditorInstance.json"), JSON.stringify({ process_id: 999999999 }));
     writeFileSync(join(cwd, "Temp", "UnityLockfile"), "unexpected");
@@ -533,6 +777,49 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
     expect(existsSync(join(cwd, "Temp", "UnityLockfile"))).toBe(true);
   } finally {
     removeTempDir(cwd);
+  }
+});
+
+it("runs independent checkout lanes immediately and hands a released lane to its oldest waiter without a timer tick", async () => {
+  vi.useFakeTimers();
+  const store = new Store(":memory:");
+  const plugin = bindUnityTestPlugin(store);
+  const current = vi.fn(() => true), notify = vi.fn(), progress = vi.fn();
+  const queue = new SharedUnityReviews(() => store, current, notify, () => true, vi.fn(), () => true, progress);
+  const row = (id: string, key: string) => ({ key, id, jobId: id, taskId: id, item: id, commit: "fixture", path: "fixture", editor: "fixture", resultId: id, seconds: 20, state: "queued" as const });
+  const rows = [row("first", "a"), row("next", "a"), row("last", "a"), row("other", "b")];
+  const seen: string[] = [];
+  const releases = new Map<string, () => void>();
+  // Hold the preparation itself open. Nothing should depend on which Promise resolves first.
+  queue["advance"] = async run => {
+    seen.push(run.id);
+    queue["save"]({ ...run, state: "preparing" });
+    await new Promise<void>(resolve => { releases.set(run.id, resolve); });
+    queue["save"]({ ...run, state: "failed" });
+  };
+  try {
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify(rows));
+    queue.resume();
+    queue.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["first", "other"]);
+    expect(current).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(progress).toHaveBeenCalledWith("next");
+    releases.get("first")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["first", "other", "next"]);
+    expect(notify).toHaveBeenCalledExactlyOnceWith("first");
+    releases.get("next")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.at(-1)).toBe("last");
+    expect(seen).toHaveLength(4);
+  } finally {
+    for (const resolve of releases.values()) resolve();
+    await queue.stop();
+    await plugin.stop();
+    store.close();
+    vi.useRealTimers();
   }
 });
 

@@ -6,7 +6,7 @@ const editorArg = z.enum([
   "-batchmode", "-projectPath", "-logFile", "-buildTarget", "-runTests", "-testPlatform", "PlayMode",
   "-testFilter", "-testResults", "-quit", "-executeMethod", "$project", "$log", "$target", "$test", "$results", "$method",
 ]);
-const recipe = z.strictObject({ kind: runKind, args: z.array(editorArg).min(4).max(15), waitForCompletion: z.boolean() });
+const recipe = z.strictObject({ kind: runKind, args: z.array(editorArg).min(4).max(15), waitForCompletion: z.boolean(), framework: z.literal("1.0.0").optional() });
 const assessment = z.discriminatedUnion("ready", [
   z.strictObject({ ready: z.literal(true) }),
   z.strictObject({ ready: z.literal(false), reason: z.enum(["runner", "missing", "nunit", "log", "count", "assertions", "video", "completion"]) }),

@@ -1,13 +1,14 @@
 import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { unitySnapshotInputs } from "../unity/project.js";
 import { testTreeSnapshot } from "../checkout/snapshot.js";
 import { unityEditorPresent } from "../checkout/occupancy.js";
 import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { PlaneOriginalReviews } from "./plane-original-review.js";
+import { checkManualPlayMode, fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, switchReview, integrationCommit } from "./plane-original-review-git.js";
 
 const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, unitySnapshotInputs)?.version;
 const scratch: string[] = [];
@@ -35,6 +36,132 @@ function fixture() {
   const candidate = (target: string, pin = "first") => prepareReviewCommit(repo, tree, target, `refs/amo/test/${pin}`, () => {});
   return { repo, worker, git, write, record, baseCommit, candidate };
 }
+
+it("pins a single delivery on its exact approved target without cloning or transferring objects", async () => {
+  const { repo, worker, git, baseCommit } = fixture();
+  const trace = join(repo, ".git", "git-events.json");
+  const changedPaths = ["release.md", "asset.bin"];
+  for (let i = 0; i < 48; i++) {
+    const path = "验收 [" + i + "].txt";
+    writeFileSync(join(worker, path), "test");
+    changedPaths.push(path);
+  }
+  const evidence = { taskId: "worker", sessionId: "worker-session", cwd: worker, baseCommit, changedPaths };
+  const pin = "refs/amo/test/same-base";
+  const checked = vi.fn();
+  let candidate: string;
+  vi.stubEnv("GIT_TRACE2_EVENT", trace);
+  try {
+    candidate = await prepareReviewCommit(repo, evidence, baseCommit, pin, checked, [], true);
+    expect(localReviewEdits(repo, baseCommit, candidate)).toEqual([]);
+  } finally { vi.unstubAllEnvs(); }
+  const commands = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(row => row.event === "cmd_name").map(row => row.name);
+  expect(commands).not.toContain("clone");
+  expect(commands).not.toContain("merge-tree");
+  expect(commands).not.toContain("fetch");
+  expect(commands.filter(command => command === "ls-files").length).toBeLessThan(10);
+  expect(checked.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(reviewRef(repo, pin)).toBe(candidate);
+  expect(git("rev-parse", candidate + "^")).toBe(baseCommit);
+  expect(git("show", candidate + ":" + changedPaths.at(-1))).toBe("test");
+  expect(reviewRef(repo)).toBe(baseCommit);
+}, 30_000);
+
+it("queues a newer auto-preparation behind an obsolete result, even when repeated before drain", async () => {
+  const { repo, worker, baseCommit } = fixture();
+  const scope = { id: "job", taskId: "root", planHash: "approved", path: repo, base: baseCommit };
+  const result = { id: "old", planePlanHash: scope.planHash, state: "submitted",
+    worktrees: [{ taskId: "worker", sessionId: "s", cwd: worker, baseCommit, changeDigest: "proof", changedPaths: ["release.md", "asset.bin"] }] };
+  let saved: string | undefined;
+  const host = { store: { db: { isOpen: true }, getKv: () => saved && ({ value: saved }),
+    setKv: (_key: string, value: string) => { saved = value; } },
+    orchestration: { results: () => [{ ...result }], assertUserAcceptance: (_: string, id: string) => {
+      if (id !== result.id) throw new Error("obsolete");
+    } } };
+  const changed = vi.fn();
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], changed);
+  reviews.remember(scope, "dev");
+  const prepare = () => reviews.prepare(scope, result.id, undefined, true);
+  const old = prepare();
+  result.id = "latest";
+  const latest = prepare();
+  const repeated = prepare();
+  expect(reviews.busy).toBe(true);
+  await reviews.drain();
+  expect(reviews.busy).toBe(false);
+  await Promise.all([old, latest, repeated]);
+  expect(latest).toBe(repeated);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(reviews.view(scope, "latest")).toMatchObject({ resultId: "latest", state: "ready", target: baseCommit });
+}, 30_000);
+
+it("checks a manual PlayMode entry in the frozen candidate even when the local checkout has the test", async () => {
+  const { repo, baseCommit, write, record } = fixture();
+  const entry = "UnityTests.PlayMode.Sample.IdleTests.ReturnsTwice";
+  const frozen = record("Cases.cs", "namespace Sample { class IdleTests {\n public void ReturnsTwice() {}\n} }");
+  await expect(checkManualPlayMode(repo, baseCommit, entry)).rejects.toThrow("冻结版本中未找到");
+  await expect(checkManualPlayMode(repo, frozen, entry + "More")).rejects.toThrow("冻结版本中未找到");
+  write("Cases.cs", "");
+  await expect(checkManualPlayMode(repo, frozen, entry)).resolves.toBeUndefined();
+  await expect(checkManualPlayMode(repo, baseCommit, "Editor.Start")).resolves.toBeUndefined();
+  await expect(checkManualPlayMode(repo, "invalid", entry)).rejects.toThrow("无法读取冻结版本");
+});
+
+it("freezes a staged document outside a non-cone sparse selection without importing absent files or mutating the worker index", async () => {
+  const { repo, worker, git, record } = fixture();
+  mkdirSync(join(repo, "Doc/ai"), { recursive: true });
+  record("Doc/ai/Guide.md", "Guide");
+  const baseCommit = record("Doc/ai/Unrelated.md", "Keep");
+  const inTree = (...args: string[]) => reviewGit(worker, args).trim();
+  inTree("checkout", "--detach", baseCommit);
+  inTree("sparse-checkout", "set", "--no-cone", "/release.md", "/Doc/ai/Guide.md");
+  const path = "Doc/ai/新手引导-服务器对接.md";
+  writeFileSync(join(worker, path), "First version");
+  inTree("add", "--sparse", "-f", "--", path, "release.md", "asset.bin");
+  writeFileSync(join(worker, path), "Latest version");
+  const before = inTree("write-tree");
+  const candidate = await prepareReviewCommit(repo, { taskId: "sparse", sessionId: "worker", cwd: worker, baseCommit,
+    changedPaths: [path, "release.md", "asset.bin"] }, baseCommit, "refs/amo/test/sparse-document", () => {});
+  expect(git("show", candidate + ":" + path)).toBe("Latest version");
+  expect(git("show", candidate + ":Doc/ai/Unrelated.md")).toBe("Keep");
+  expect(inTree("write-tree")).toBe(before);
+  expect(inTree("show", ":" + path)).toBe("First version");
+}, 30_000);
+
+it("batches sparse staged additions and actual deletions without mixing their contents or changing the worker index", async () => {
+  const { repo, worker, git, record } = fixture();
+  const inTree = (...args: string[]) => reviewGit(worker, args).trim();
+  const removed = Array.from({ length: 20 }, (_, i) => `Old/过期 [${i}].txt`);
+  mkdirSync(join(repo, "Old"));
+  for (const file of removed) writeFileSync(join(repo, file), file);
+  git("add", "--", "Old");
+  const baseCommit = record("keep.txt", "unchanged");
+  inTree("checkout", "--detach", baseCommit);
+  mkdirSync(join(worker, "Doc/ai"), { recursive: true });
+  const staged = Array.from({ length: 20 }, (_, i) => `Doc/ai/新手引导, 文档 [${i}].md`);
+  for (const file of staged) writeFileSync(join(worker, file), file);
+  inTree("add", "--", "Doc", "release.md", "asset.bin");
+  inTree("sparse-checkout", "set", "--no-cone", "/release.md", "/asset.bin", "/Doc/ai/Guide.md", "/Old/");
+  for (const file of removed) unlinkSync(join(worker, file));
+  const before = inTree("write-tree");
+  expect(inTree("ls-files", "-t", "--", "Doc").split("\n").filter(row => row.startsWith("S "))).toHaveLength(staged.length);
+  const trace = join(repo, ".git", "sparse-events.json");
+  let candidate: string;
+  vi.stubEnv("GIT_TRACE2_EVENT", trace);
+  try {
+    candidate = await prepareReviewCommit(repo, { taskId: "sparse", sessionId: "worker", cwd: worker, baseCommit,
+      changedPaths: [...staged, ...removed, "release.md", "asset.bin"] }, baseCommit, "refs/amo/test/hidden-document", () => {});
+  } finally { vi.unstubAllEnvs(); }
+  expect(git("diff", "--name-only", "-z", before, candidate, "--").split("\0").filter(Boolean).sort()).toEqual([...removed].sort());
+  expect(git("ls-tree", "-r", candidate, "--", "Old")).toBe("");
+  expect(git("show", candidate + ":" + staged[0])).toBe(staged[0]);
+  expect(inTree("write-tree")).toBe(before);
+  expect(inTree("ls-files", "-t", "--", "Doc").split("\n").filter(row => row.startsWith("S "))).toHaveLength(staged.length);
+  const commands = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(row => row.event === "cmd_name").map(row => row.name);
+  expect(commands.filter(command => command === "ls-files" || command === "update-index")).toHaveLength(3);
+}, 30_000);
 
 it("pins untracked, ignored test inputs, working files and staged changes at the same HEAD", () => {
   const { repo, git, write, baseCommit } = fixture();
@@ -83,14 +210,134 @@ it.each([false, true])("publishes on top of newer origin only with identical del
   expect(reviewRef(origin, "refs/heads/dev")).toBe(tip);
 }, 20000);
 
+it("scopes conflict review to the exact revised blob, then freezes only that worker's changes on origin", async () => {
+  const { repo, worker, baseCommit, git, record } = fixture();
+  const remote = record("release.md", "Remote content\n");
+  const local = record("unrelated.txt", "Only in my local branch");
+  const base = { taskId: "t", sessionId: "s", cwd: worker, baseCommit, changedPaths: ["release.md", "asset.bin"] };
+  const prepare = (blob?: string) => prepareReviewCommit(repo, base, remote, "refs/amo/test/conflict", () => {}, [], true,
+    blob ? [{ path: "release.md", blob }] : undefined);
+  const old = git("hash-object", join(worker, "release.md"));
+  await expect(prepare()).rejects.toMatchObject({ files: [{ path: "release.md", blob: old }] });
+  writeFileSync(join(worker, "release.md"), "Remote content and revised worker change\n");
+  const revised = git("hash-object", join(worker, "release.md"));
+  await expect(prepare(old)).rejects.toMatchObject({ files: [{ path: "release.md", blob: revised }] });
+  const candidate = await prepare(revised);
+  expect(git("rev-parse", candidate + "^")).toBe(remote);
+  expect(git("show", candidate + ":release.md")).toBe("Remote content and revised worker change");
+  expect(git("diff", "--name-only", remote, candidate)).toBe("asset.bin\nrelease.md");
+  expect(git("rev-parse", "HEAD")).toBe(local);
+}, 30_000);
+
+it("recovers a previously landed ticket after divergence and requires a revised, confirmed and retested candidate", async () => {
+  const { repo, worker, git, baseCommit, record, write, candidate } = fixture();
+  const scope = { id: "ticket", taskId: "task", planHash: "approved", path: repo, base: baseCommit };
+  const origin = join(repo, ".git", "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
+  const remote = record("release.md", "Remote improvement\n");
+  git("push", "-q", "origin", "dev");
+  git("switch", "-qc", "old-local", baseCommit);
+  const local = record("private.txt", "local only");
+  const old = await candidate(local);
+  integrateReview(repo, "old-local", local, old, undefined);
+  git("branch", "-m", "dev", "backup");
+  git("branch", "-m", "dev");
+  write("private.txt", "my staged change");
+  git("add", "private.txt");
+  write("private.txt", "my current edit");
+  const status = git("status", "--porcelain");
+  const evidence = { environment: "isolated", tested: "passed", untested: "", artifacts: "" };
+  let saved = JSON.stringify({ scope, resultId: "first", branch: "dev", state: "ready", target: local, commit: old,
+    integration: "waiting", integrationCommit: old, message: "origin/dev 缺少本地基线提交，已阻止推送其他改动。", evidence });
+  let accepted = 0;
+  const result = { id: "first", planePlanHash: scope.planHash, state: "submitted", planeBotVerification: {},
+    worktrees: [{ taskId: "worker", sessionId: "test", cwd: worker, baseCommit, changeDigest: "proof", changedPaths: ["release.md", "asset.bin"] }] };
+  const history: Array<typeof result & { planeBotVerification: { documentId: string } }> = [];
+  const host = { store: { db: { isOpen: true, prepare: () => ({ all: () => [] }) }, getKv: () => ({ value: saved }),
+    setKv: (_key: string, value: string) => { saved = value; } },
+    orchestration: { results: () => [...history, result], assertUserAcceptance: () => {}, reviewByUser: () => { accepted++; } } };
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+  const prepare = () => reviews.prepare(scope, result.id, undefined, true);
+  await prepare();
+  expect(reviews.view(scope, result.id)).toMatchObject({ state: "blocked", target: remote, preserveLocal: true, previous: [{ commit: old }] });
+  expect(reviews.conflictReview(scope, result.id)?.revised).toBe(false);
+  writeFileSync(join(worker, "release.md"), "Remote improvement with reviewed repair\n");
+  result.id = "second";
+  await prepare();
+  const conflict = reviews.conflictReview(scope, result.id)!;
+  expect(conflict.revised).toBe(true);
+  const confirm = (target: string) => reviews.prepare(scope, result.id, undefined, false, { target, files: conflict.files, sessionId: "lead", check: () => {} });
+  await expect(confirm(local)).rejects.toThrow("核对");
+  await confirm(remote);
+  const checked = reviews.view(scope, result.id)!;
+  expect(checked.state).toBe("ready");
+  expect(checked).not.toHaveProperty("conflicts");
+  // A new result can fix only the test evidence. Reuse the exact reviewed source blob,
+  // but never its previous evidence. Switching the source again still needs review.
+  await reviews.act(scope, { action: "evidence", resultId: result.id, commit: checked.commit!, evidence });
+  writeFileSync(join(worker, "asset.bin"), "updated evidence fixture");
+  result.id = "test-only";
+  await prepare();
+  const again = reviews.view(scope, result.id)!;
+  expect(again.state).toBe("ready");
+  expect(again.commit).not.toBe(checked.commit);
+  expect(again.evidence).toBeUndefined();
+  expect(git("rev-parse", again.commit + ":release.md")).toBe(conflict.files[0]!.blob);
+  expect(git("show", again.commit + ":asset.bin")).toBe("updated evidence fixture");
+  history.push({ ...result, state: "returned", planeBotVerification: { documentId: "previous-report" } });
+  // A saved review from before confirmedBy existed must get a fresh explicit decision.
+  const legacy = JSON.parse(saved);
+  delete legacy.conflicts;
+  saved = JSON.stringify(legacy);
+  result.id = "old-host-retry";
+  await prepare();
+  expect(reviews.view(scope, result.id)?.state).toBe("blocked");
+  expect(reviews.conflictReview(scope, result.id)).toMatchObject({ revised: false, priorCandidate: again.commit });
+  await confirm(remote);
+  expect(reviews.view(scope, result.id)?.state).toBe("ready");
+  writeFileSync(join(worker, "release.md"), "A new version of the reviewed repair\n");
+  result.id = "revised-again";
+  await prepare();
+  expect(reviews.view(scope, result.id)?.state).toBe("blocked");
+  expect(reviews.conflictReview(scope, result.id)?.priorCandidate).toBeUndefined();
+  await expect(confirm(remote)).rejects.toThrow("核对");
+  const changed = reviews.conflictReview(scope, result.id)!;
+  await reviews.prepare(scope, result.id, undefined, false, { target: remote, files: changed.files, sessionId: "lead", check: () => {} });
+  const review = reviews.view(scope, result.id)!;
+  expect(review.state).toBe("ready");
+  expect(review.evidence).toBeUndefined();
+  const action = { action: "integrate" as const, resultId: result.id, commit: review.commit!, preserveLocal: true };
+  await expect(reviews.act(scope, action, true)).rejects.toThrow("验证记录");
+  await reviews.act(scope, { ...action, action: "evidence", evidence });
+  await expect(reviews.act(scope, { ...action, preserveLocal: undefined }, true)).rejects.toThrow("接入方式");
+  expect(accepted).toBe(0);
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(remote);
+  await reviews.act(scope, action, true);
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(review.commit);
+  expect(git("rev-parse", review.commit + "^")).toBe(remote);
+  expect(git("ls-tree", review.commit!, "--", "private.txt")).toBe("");
+  expect(git("rev-parse", "dev")).toBe(old);
+  expect(git("status", "--porcelain")).toBe(status);
+  expect(git("show", ":private.txt")).toBe("my staged change");
+  expect(readFileSync(join(repo, "private.txt"), "utf8")).toBe("my current edit");
+  expect(accepted).toBe(1);
+}, 60_000);
+
 it("does not publish unrelated local commits or create missing remote branches", async () => {
   const { repo, git, baseCommit, record, candidate } = fixture();
+  await expect(reviewOrigin(repo, "dev")).resolves.toBeNull();
   const origin = join(repo, ".git", "origin.git");
   git("init", "-q", "--bare", origin);
   git("remote", "add", "origin", origin);
   git("push", "-q", "origin", "dev");
   const target = record("unrelated.txt", "Local only");
   const landing = await candidate(target);
+  await expect(reviewOrigin(repo, "dev")).resolves.toBe(baseCommit);
+  let localMoves = 0;
+  await expect(pushReview(repo, "dev", target, landing, () => {}, undefined, () => { localMoves++; })).rejects.toThrow("重新准备验收");
+  expect(localMoves).toBe(0);
+  expect(git("rev-parse", "HEAD")).toBe(target);
   await expect(pushReview(repo, "dev", target, landing, () => {})).rejects.toThrow("基线");
   await expect(pushReview(repo, "missing", target, landing, () => {})).rejects.toThrow("推送");
   expect(reviewRef(origin, "refs/heads/dev")).toBe(baseCommit);
