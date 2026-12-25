@@ -22,15 +22,17 @@ test("01–03, 22, 32–33 shake, status, wheel cancellation and lost focus clea
   const studio = await launchStudio();
   try {
     const { page } = studio;
-    const { start, panel, hint, card, first } = await scene(studio);
+    const { start, panel, hint, card, first, mint } = await scene(studio);
     await start();
     await expect(hint).toHaveAttribute("data-number", "01");
     await expect(hint).toHaveAttribute("data-number", "33");
     for (const x of [490, 675, 490, 675, 490]) await page.mouse.move(x, 320, { steps: 3 });
     await expect(hint).toHaveAttribute("data-number", "03");
     await page.mouse.up();
-    await expect(panel).toContainText("机器人工位");
-    await expect(panel).toContainText("新面孔");
+    await expect(panel).toHaveAccessibleName(`机器人工位 · ${mint.name}`);
+    const history = panel.getByRole("region", { name: "交付记录" });
+    await expect(history).toContainText("验收通过 0 次");
+    await expect(history).toContainText("退回修改 0 次");
     await screenshot(studio.app, "studio", "bot-flight-station", page);
     await page.keyboard.press("Escape");
     // Releasing the secondary button while still holding the primary sends pointermove before mouseup.

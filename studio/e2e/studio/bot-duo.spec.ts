@@ -17,8 +17,8 @@ async function duo(studio: Studio) {
     await expect(page.locator(".bot-drag-preview small")).toContainText("组队");
     await page.mouse.up();
     await expect(panel.getByRole("checkbox", { name: second.name })).toBeChecked();
-    await panel.getByRole("button", { name: "群组", exact: true }).click();
-    await expect(panel.locator(".bot-duo")).toBeVisible();
+    await panel.getByRole("button", { name: "管理群组", exact: true }).click();
+    await expect(panel.getByRole("group", { name: "小队成员" })).toBeVisible();
     await expect(panel).not.toContainText(/盲选|正反辩论|接力/);
   };
   const requests = () => studio.api<BotRequest[]>("GET", "/api/bot-requests");
@@ -50,12 +50,14 @@ test("a centre drop previews the team, guards paused recipients, saves and reuse
     await save.click();
     const group = studio.page.getByRole("region", { name: "Bot 群组" });
     await expect(group).toContainText("体验复核小队");
-    expect((await groups())[0]?.memberIds).toEqual([first.id, second.id]);
+    const [created] = await groups();
+    expect(created?.memberIds).toEqual([first.id, second.id]);
     await open();
-    await button("群组").click();
     await button("打开 体验复核小队").click();
     await expect(panel).toHaveCount(0);
-    expect(await groups()).toHaveLength(1);
+    await expect(group).toContainText("体验复核小队");
+    expect((await groups()).map(g => g.id)).toEqual([created!.id]);
+    expect(await studio.api("GET", `/api/bot-groups/${created!.id}/posts`)).toEqual([]);
     expect(await requests()).toHaveLength(0);
   } finally { await studio.close(); }
 });
