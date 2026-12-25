@@ -1,5 +1,5 @@
 import { mkdir, realpath, rmdir } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isCommon, isManagedBy, isObjectId, retainsDelivery, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
@@ -18,9 +18,16 @@ import { setSparsePaths } from "../checkout/sparse.js";
 
 const KEY = "taskplans.worktree:";
 const now = () => new Date().toISOString();
-type PreparedDiff = { target: TaskWorktreeTarget; kind: "topic" | "plane"; head: string; changes: ReturnType<typeof treeChanges> };
+type PreparedDiffKind = "topic" | "plane" | "topic-frozen";
+type PreparedDiff = { target: TaskWorktreeTarget; kind: PreparedDiffKind; head: string; changes: ReturnType<typeof treeChanges> };
+export type PreparedDiffs = Map<string, PreparedDiff>;
+export type PreparedDeliveryVerifier = ((current: Task, source: Session, input: unknown) => TaskWorktreeEvidence[] | undefined) & { prepared?: PreparedDiffs };
 
-function computeDiff(target: TaskWorktreeTarget, kind: PreparedDiff["kind"]): Promise<PreparedDiff> {
+function diffKey(target: TaskWorktreeTarget, kind: PreparedDiffKind): string {
+  return `${kind}\0${target.id}\0${target.cwd}\0${target.baseCommit}`;
+}
+
+function computeDiff(target: TaskWorktreeTarget, kind: PreparedDiffKind): Promise<PreparedDiff> {
   // The worker runs the shipped JS, outside the Host's transaction and without a database handle.
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("../../../dist/features/checkout/delivery-worker.js", import.meta.url), { workerData: { target, kind }, execArgv: [] });
@@ -32,6 +39,39 @@ function computeDiff(target: TaskWorktreeTarget, kind: PreparedDiff["kind"]): Pr
       else resolve({ target, kind, ...reply });
     });
   });
+}
+
+/** Run multiple delivery/acceptance diffs in one off-thread worker so root submissions and reviews never block Host. */
+function computeBatchDiff(jobs: Array<{ target: TaskWorktreeTarget; kind: PreparedDiffKind }>): Promise<PreparedDiffs> {
+  const unique = new Map<string, { id: string; target: TaskWorktreeTarget; kind: PreparedDiffKind }>();
+  for (const job of jobs) {
+    const id = diffKey(job.target, job.kind);
+    if (!unique.has(id)) unique.set(id, { id, ...job });
+  }
+  const list = [...unique.values()];
+  if (!list.length) return Promise.resolve(new Map());
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("../../../dist/features/checkout/delivery-worker.js", import.meta.url), { workerData: { jobs: list }, execArgv: [] });
+    const fail = () => reject(new HostError("conflict", "无法读取工作树差异，请核对工作树后重新提交。"));
+    worker.once("error", fail);
+    worker.once("exit", fail);
+    worker.once("message", (reply: { results: Array<{ id: string; head: string; changes: PreparedDiff["changes"] } | { id: string; error: string }> }) => {
+      const map: PreparedDiffs = new Map();
+      for (const row of reply.results) {
+        if ("error" in row) return reject(new HostError("conflict", row.error));
+        const job = unique.get(row.id)!;
+        map.set(row.id, { target: job.target, kind: job.kind, head: row.head, changes: row.changes });
+      }
+      resolve(map);
+    });
+  });
+}
+
+function reusePrepared(prepared: PreparedDiffs | undefined, target: TaskWorktreeTarget, kind: PreparedDiffKind, head: string | null): ReturnType<typeof treeChanges> {
+  const entry = prepared?.get(diffKey(target, kind));
+  if (!entry) return treeChanges(target, kind);
+  if (entry.head !== head) throw new HostError("conflict", "计算差异期间工作树或提交已变化，请重新提交。");
+  return entry.changes;
 }
 type PlaneReclamation = { resultId: Id; head: string; removed?: true };
 type WorktreeSpec = { id: Id; workspaceId: Id; baseCommit: string; branch?: string; sparsePaths?: string[]; prerequisites: Id[]; target?: TaskWorktreeTarget; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[]; reclamation?: PlaneReclamation; manualRemovalHead?: string };
@@ -48,7 +88,34 @@ export function normalizeSparsePaths(value: unknown): string[] {
   }))].sort();
 }
 
-const ancestor = (cwd: string, commit: string, head = "HEAD") => localGit(cwd, "merge-base", "--is-ancestor", commit, head) !== null;
+const MAX_GIT_CACHE = 256;
+const commonDirCache = new Map<string, string>();
+const ancestorCache = new Map<string, boolean>();
+
+function cachedCommonDir(cwd: string): string | null {
+  const key = (() => { try { return realpathSync(cwd); } catch { return cwd; } })();
+  const hit = commonDirCache.get(key);
+  if (hit && existsSync(hit)) return hit;
+  const dir = localGit(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (dir) {
+    if (commonDirCache.size >= MAX_GIT_CACHE) commonDirCache.delete(commonDirCache.keys().next().value!);
+    commonDirCache.set(key, dir);
+  }
+  return dir;
+}
+
+const ancestor = (cwd: string, commit: string, head = "HEAD", commonDir?: string): boolean => {
+  if (commonDir && isObjectId(commit) && isObjectId(head)) {
+    const key = `${commonDir}\0${commit}\0${head}`;
+    const hit = ancestorCache.get(key);
+    if (hit !== undefined) return hit;
+    const ok = localGit(cwd, "merge-base", "--is-ancestor", commit, head) !== null;
+    if (ancestorCache.size >= MAX_GIT_CACHE) ancestorCache.delete(ancestorCache.keys().next().value!);
+    ancestorCache.set(key, ok);
+    return ok;
+  }
+  return localGit(cwd, "merge-base", "--is-ancestor", commit, head) !== null;
+};
 function samePath(a: string, b: string): boolean {
   if (!a || !b) return false;
   try { return relative(realpathSync(a), realpathSync(b)) === ""; } catch { return false; }
@@ -568,8 +635,8 @@ export class TaskPlanWorktrees {
     }
     if (!paths || paths.length !== 4) throw new HostError("conflict", "独立工作树已不可用或不再包含批准的基准。");
     const [dest, admin, , head] = paths;
-    const source = localGit(workspace.path, "rev-parse", "--path-format=absolute", "--git-common-dir");
-    if (!source || !dest || !admin || !samePath(source, dest) || samePath(source, admin) || (head !== spec.baseCommit && !ancestor(target.cwd, spec.baseCommit))) throw new HostError("conflict", "独立工作树已不可用或不再包含批准的基准。");
+    const source = cachedCommonDir(workspace.path);
+    if (!source || !dest || !admin || !samePath(source, dest) || samePath(source, admin) || (head !== spec.baseCommit && !ancestor(target.cwd, spec.baseCommit, head, dest))) throw new HostError("conflict", "独立工作树已不可用或不再包含批准的基准。");
     return target;
   }
 
@@ -697,32 +764,82 @@ export class TaskPlanWorktrees {
     });
   }
 
-  async prepareDelivery(task: Task, session: Session) {
-    if (task.lead || !session.cwd) return;
+  async prepareDelivery(task: Task, session: Session): Promise<PreparedDeliveryVerifier | undefined> {
+    const plane = workOrder(this.store, task.id);
+    if (task.lead) {
+      if (task.managerTaskId) return;
+      if (plane?.sharedTree && task.id === plane.rootTaskId) {
+        const spec = this.read(this.sharedKey(plane));
+        if (!spec?.ready || !spec.target) return;
+        const target = this.assertCheckout({ ...task, workspaceId: spec.workspaceId }, spec);
+        const prepared = await computeBatchDiff([{ target, kind: "plane" }]);
+        const fn: PreparedDeliveryVerifier = (current, source, input) => this.verifyDelivery(current, source, input, undefined, prepared);
+        fn.prepared = prepared;
+        return fn;
+      }
+      if (!plane) {
+        const trees = this.leadTrees(task);
+        if (!trees.length) return;
+        const prepared = await computeBatchDiff(trees.map(({ target }) => ({ target, kind: "topic-frozen" as const })));
+        const fn: PreparedDeliveryVerifier = (current, source, input) => this.verifyDelivery(current, source, input, undefined, prepared);
+        fn.prepared = prepared;
+        return fn;
+      }
+      return;
+    }
+    if (!session.cwd) return;
     const own = this.spec(task.id);
     if (!own?.ready || !own.target || !samePath(own.target.cwd, session.cwd)) return;
-    const plane = workOrder(this.store, task.id);
     const owner = this.owner(task.id);
     if (plane ? !plane.usesWorktree : owner === task.id) return;
     const target = this.assertCheckout(task, own);
     const diff = await computeDiff(target, plane ? "plane" : "topic");
-    return (current: Task, source: Session, input: unknown) => {
+    const prepared: PreparedDiffs = new Map([[diffKey(target, diff.kind), diff]]);
+    const fn: PreparedDeliveryVerifier = (current: Task, source: Session, input: unknown) => {
       const next = this.spec(current.id), order = workOrder(this.store, current.id);
       if (task.id !== current.id || session.id !== source.id || !this.sameTaskScope(task, current) || current.lead || !source.cwd || !samePath(source.cwd, target.cwd) ||
           owner !== this.owner(current.id) || !next?.ready || next.id !== own.id || next.reclamation?.removed || next.baseCommit !== own.baseCommit ||
           order?.planHash !== plane?.planHash || order?.usesWorktree !== plane?.usesWorktree)
         throw new HostError("conflict", "计算差异期间任务或会话已变化，请重新提交。");
-      return this.verifyDelivery(current, source, input, diff);
+      return this.verifyDelivery(current, source, input, diff, prepared);
     };
+    fn.prepared = prepared;
+    return fn;
   }
 
-  verifyDelivery(task: Task, session: Session, input: unknown, prepared?: PreparedDiff): TaskWorktreeEvidence[] | undefined {
-    const changes = (target: TaskWorktreeTarget, kind: PreparedDiff["kind"], head: string | null) => {
-      if (!prepared) return treeChanges(target, kind);
-      if (prepared.kind !== kind || prepared.target.id !== target.id || prepared.target.cwd !== target.cwd ||
-          prepared.target.baseCommit !== target.baseCommit || prepared.head !== head)
-        throw new HostError("conflict", "计算差异期间工作树或提交已变化，请重新提交。");
-      return prepared.changes;
+  /** Pre-compute worktree evidence diffs off-thread before entering acceptance transactions. */
+  async prepareAcceptance(task: Task, result: TaskResult): Promise<PreparedDiffs> {
+    const jobs: Array<{ target: TaskWorktreeTarget; kind: PreparedDiffKind }> = [];
+    const plane = workOrder(this.store, task.id);
+    if (plane) {
+      const exact = task.id === plane.rootTaskId || !plane.sharedTree;
+      const evidence = { includeCompletedArchives: true };
+      for (const row of result.worktrees ?? []) {
+        const spec = this.spec(row.taskId);
+        if (!spec?.ready || spec.baseCommit !== row.baseCommit) continue;
+        if (!exact && this.owner(row.taskId) !== row.taskId) continue;
+        try {
+          const target = this.assertWorktree(row.taskId, row.cwd, true, evidence);
+          if (target) jobs.push({ target, kind: "plane" });
+        } catch { /* Let the transactional check report the exact conflict. */ }
+      }
+    } else if (task.lead && !task.managerTaskId) {
+      try {
+        for (const { target } of this.leadTrees(task)) jobs.push({ target, kind: "topic-frozen" });
+      } catch { /* Let the transactional check report the exact conflict. */ }
+    }
+    return computeBatchDiff(jobs);
+  }
+
+  verifyDelivery(task: Task, session: Session, input: unknown, prepared?: PreparedDiff, batch?: PreparedDiffs): TaskWorktreeEvidence[] | undefined {
+    const changes = (target: TaskWorktreeTarget, kind: PreparedDiffKind, head: string | null) => {
+      if (prepared) {
+        if (prepared.kind !== kind || prepared.target.id !== target.id || prepared.target.cwd !== target.cwd ||
+            prepared.target.baseCommit !== target.baseCommit || prepared.head !== head)
+          throw new HostError("conflict", "计算差异期间工作树或提交已变化，请重新提交。");
+        return prepared.changes;
+      }
+      return reusePrepared(batch, target, kind, head);
     };
     if (input !== undefined && (!Array.isArray(input) || input.length > 100)) throw new HostError("bad_request", "工作树证据必须是最多 100 项的列表。");
     const rows: TaskWorktreeEvidence[] = input as TaskWorktreeEvidence[] | undefined ?? [];
@@ -776,7 +893,7 @@ export class TaskPlanWorktrees {
       // latest one there (an archived card's too). Without one the row keeps the lead's session and the UI offers no review.
       const inTree = session.cwd && samePath(session.cwd, target.cwd) ? session : this.store.listSessions()
         .filter((item) => item.workspaceId === spec.workspaceId && !!item.cwd && (item.cwd === target.cwd || samePath(item.cwd, target.cwd))).at(-1) ?? session;
-      return { taskId: task.id, sessionId: inTree.id, workspaceId: spec.workspaceId, cwd: target.cwd, baseCommit: spec.baseCommit, headCommit: head, title: "总主控执行树", ...treeChanges(target, "topic-frozen") };
+      return { taskId: task.id, sessionId: inTree.id, workspaceId: spec.workspaceId, cwd: target.cwd, baseCommit: spec.baseCommit, headCommit: head, title: "总主控执行树", ...changes(target, "topic-frozen", head) };
     });
     // A row the lead lists for its own tree gives way to the frozen one.
     if (frozen.length) return [...verified.filter((row) => row.taskId !== task.id), ...frozen];
@@ -799,14 +916,15 @@ export class TaskPlanWorktrees {
   }
 
   /** The person accepts the top lead's trees as frozen at its final delivery: a later change needs a new delivery. */
-  assertLeadTreeEvidence(task: Task, rows: readonly TaskWorktreeEvidence[]): void {
+  assertLeadTreeEvidence(task: Task, rows: readonly TaskWorktreeEvidence[], prepared?: PreparedDiffs): void {
     if (!task.lead || task.managerTaskId || workOrder(this.store, task.id)) return;
     const frozen = rows.filter((row) => row.taskId === task.id && row.changeDigest);
     const trees = this.leadTrees(task);
     for (const { spec, target } of trees) {
       const row = frozen.find((item) => samePath(item.cwd, target.cwd));
-      const actual = row && treeChanges(target, "topic-frozen");
-      if (!row || !actual || row.baseCommit !== spec.baseCommit || localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") !== row.headCommit ||
+      const head = row ? localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") : null;
+      const actual = row && reusePrepared(prepared, target, "topic-frozen", head);
+      if (!row || !actual || row.baseCommit !== spec.baseCommit || head !== row.headCommit ||
           actual.changeDigest !== row.changeDigest || actual.workingTreeDirty !== row.workingTreeDirty) {
         throw new HostError("conflict", "总主控执行树在最终交付后又有改动，请退回并让总主控重新汇总。");
       }
@@ -814,17 +932,17 @@ export class TaskPlanWorktrees {
     if (frozen.some((row) => !trees.some(({ target }) => samePath(row.cwd, target.cwd)))) throw new HostError("conflict", "交付记录的总主控执行树已不在，请退回并重新汇总。");
   }
 
-  captureSharedDelivery(row: TaskWorktreeEvidence): TaskWorktreeEvidence {
+  captureSharedDelivery(row: TaskWorktreeEvidence, prepared?: PreparedDiffs): TaskWorktreeEvidence {
     const spec = this.spec(row.taskId);
     if (!spec?.ready || this.owner(row.taskId) === row.taskId) throw new HostError("conflict", "工单共享执行树未就绪。");
     const target = this.assertCheckout(this.liveTask(row.taskId), spec);
     if (!samePath(row.cwd, target.cwd) || row.baseCommit !== spec.baseCommit) throw new HostError("conflict", "交付与工单共享执行树不匹配。");
     const headCommit = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
     if (!headCommit) throw new HostError("conflict", "无法读取工单共享执行树的实际提交。");
-    return { ...row, headCommit, ...treeChanges(target) };
+    return { ...row, headCommit, ...reusePrepared(prepared, target, "plane", headCommit) };
   }
 
-  assertPlaneEvidence(rows: readonly TaskWorktreeEvidence[], exact = true): void {
+  assertPlaneEvidence(rows: readonly TaskWorktreeEvidence[], exact = true, prepared?: PreparedDiffs): void {
     for (const row of rows) {
       const spec = this.spec(row.taskId);
       if (!spec?.ready || spec.baseCommit !== row.baseCommit) throw new HostError("conflict", "Plane 执行工作树或批准基准已变化。");
@@ -833,8 +951,9 @@ export class TaskPlanWorktrees {
       if (!target) throw new HostError("conflict", "Plane 执行工作树不可用。");
       // Accepted children describe their own review point. Only the root freezes the final shared tree.
       if (!exact && this.owner(row.taskId) !== row.taskId) continue;
-      const actual = treeChanges(target);
-      if (!row.changeDigest || !samePath(row.cwd, target.cwd) || localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") !== row.headCommit ||
+      const head = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
+      const actual = reusePrepared(prepared, target, "plane", head);
+      if (!row.changeDigest || !samePath(row.cwd, target.cwd) || head !== row.headCommit ||
           actual.changeDigest !== row.changeDigest || actual.workingTreeDirty !== row.workingTreeDirty) throw new HostError("conflict", "工作树改动与已提交的证据不同，请退回并从实际执行任务重新提交。");
     }
   }

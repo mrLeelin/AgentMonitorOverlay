@@ -69,7 +69,8 @@ export function editModeTools({ caller, service }: ModuleToolContext<"unity">): 
         if (!["status", "cancel", "release"].includes(parsed.data.action) && !canUseUnityEditorSlot(service.store, c.sessionId))
           throw new HostError("conflict", "本会话当前范围不可使用编辑器。");
         if (parsed.data.action === "acquire") return service.editorSlots.acquireWhenIdle(c.sessionId, parsed.data.projectPath, parsed.data);
-        return service.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data);
+        return service.editorSlots.withPreparedSnapshot(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data, () =>
+          service.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data));
       }),
     });
   }

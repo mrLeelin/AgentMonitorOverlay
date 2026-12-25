@@ -9,6 +9,7 @@ import { commandTimes, compilePath, compileTime, inputReader, publishInputs, obs
 import { freezeSamples, type Planned } from "../../verification/samples.js";
 import type { PhaseTimes } from "../../verification/editor-usage.js";
 import { randomUUID } from "node:crypto";
+import { localGit } from "../../checkout/snapshot.js";
 import { relative } from "node:path";
 import { editorProject, hasUnityEditorProject, taskProjects } from "../project.js";
 import type { Id } from "@amo-studio/protocol";
@@ -103,6 +104,56 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   private readonly reading = new Map<string, ReturnType<typeof probeEditor>>();
   private readonly probes = new Map<string, { id: string; pid: number; offer?: string; status?: EditorAvailability; misses?: number; at: number; pending?: Promise<void> }>();
   baseline?: (project: string, files: string[]) => string | undefined;
+  prepareSnapshots?: (project: string, allowedList: Array<string[] | undefined>) => Promise<{ head: string | null; versions: Array<string | undefined> }>;
+
+  /** Pre-compute heavy Unity tree snapshots off-thread before entering synchronous queue operations. */
+  async withPreparedSnapshot<T>(sessionId: Id, action: Action, projectPath: string | undefined, options: Options, run: () => T): Promise<T> {
+    const prepare = this.prepareSnapshots;
+    if (!prepare || !["acquire", "begin", "result", "retest", "release", "reuse"].includes(action)) return run();
+    let project: string | undefined;
+    let changePaths: string[] | undefined;
+    try {
+      const owner = this.owner(sessionId);
+      const existing = this.host.store.getKv(QUEUE_KEY)?.value;
+      const tickets = existing ? (JSON.parse(existing) as Ticket[]) : [];
+      const current = tickets.find(t => t.sessionId === sessionId);
+      if (current?.project) {
+        project = current.project;
+        if (current.changes?.length) changePaths = current.changes.map(f => f.path);
+      } else if (projectPath) {
+        project = editorProject(owner.path, projectPath);
+      } else {
+        const candidates = taskProjects(owner.path, owner.task);
+        if (candidates.length === 1) project = candidates[0];
+      }
+      if (!changePaths && options.changes?.length) changePaths = options.changes.map(f => f.path);
+    } catch {
+      return run();
+    }
+    if (!project) return run();
+    const allowedList: Array<string[] | undefined> = [undefined];
+    if (changePaths?.length) allowedList.push(changePaths);
+    const prepared = await prepare(project, allowedList).catch(() => null);
+    if (!prepared?.head) return run();
+    const keyOf = (files?: string[]) => files?.length ? JSON.stringify(files) : "";
+    const map = new Map<string, string | undefined>();
+    allowedList.forEach((files, idx) => map.set(keyOf(files), prepared.versions[idx]));
+    const origVersion = this.version;
+    const origBaseline = this.baseline;
+    let verifiedHead: boolean | undefined;
+    const stillMatches = () => {
+      if (verifiedHead === undefined) verifiedHead = localGit(project!, "rev-parse", "--verify", "HEAD^{commit}") === prepared.head;
+      return verifiedHead;
+    };
+    this.version = (p) => p === project && map.has("") && stillMatches() ? map.get("") : origVersion?.(p);
+    this.baseline = (p, files) => p === project && map.has(keyOf(files)) && stillMatches() ? map.get(keyOf(files)) : origBaseline?.(p, files);
+    try {
+      return run();
+    } finally {
+      this.version = origVersion;
+      this.baseline = origBaseline;
+    }
+  }
 
   constructor(host: QueueHost) {
     super(host, { provider: UNITY_PROVIDER,
@@ -205,14 +256,19 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   async acquireWhenIdle(sessionId: Id, projectPath: string | undefined, options: Options) {
     const turn = () => this.host.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id;
     const originalTurn = turn();
-    const reply = this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true });
+    const needsSnapshot = !!this.prepareSnapshots && !!(options.changes?.length || options.plannedSamples || options.reuseScope || options.preferReuse);
+    const reply = needsSnapshot
+      ? await this.withPreparedSnapshot(sessionId, "acquire", projectPath, options, () => this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true }))
+      : this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true });
     if (reply.state !== "queued" || !("project" in reply)) return reply;
     const probe = this.probes.get(this.probeKey(sessionId, reply.project));
     if (!probe?.pending) return reply;
     await probe.pending;
     if (probe.status === "unknown") throw new HostError("conflict", "原工程 Editor 状态无法确认，未启动测试。请核对现有实例、编译和 Unity CLI。");
     if (!this.pendingAttempt(probe.id) || originalTurn !== turn()) throw new HostError("conflict", "检查期间排队已取消或会话已变化，请核对任务。");
-    return this.request(sessionId, "acquire", reply.project);
+    return needsSnapshot
+      ? this.withPreparedSnapshot(sessionId, "acquire", reply.project, options, () => this.request(sessionId, "acquire", reply.project))
+      : this.request(sessionId, "acquire", reply.project);
   }
 
   protected grant(t: Ticket): void {

@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
 export const gitConfig = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
 export const gitEnv = (env?: NodeJS.ProcessEnv) => ({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", ...env });
+
+const MAX_CACHE = 256;
+const rootCache = new Map<string, string>();
 
 export function reviewGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("git", [...gitConfig, ...args], {
@@ -25,7 +28,15 @@ export function repository(cwd: string, flag: "--show-toplevel" | "--git-common-
   return realpathSync(reviewGit(cwd, ["rev-parse", "--path-format=absolute", flag]).trim());
 }
 
-export const reviewRoot = (cwd: string) => repository(cwd, "--show-toplevel");
+export const reviewRoot = (cwd: string) => {
+  const real = realpathSync(cwd);
+  const cached = rootCache.get(real);
+  if (cached && existsSync(cached)) return cached;
+  if (rootCache.size >= MAX_CACHE) rootCache.delete(rootCache.keys().next().value!);
+  const root = repository(real, "--show-toplevel");
+  rootCache.set(real, root);
+  return root;
+};
 
 export function withinReviewPath(root: string, path: string): boolean {
   const rel = relative(root, path);

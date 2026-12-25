@@ -294,7 +294,7 @@ export function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "pl
   return timeSync("Git delivery diff", () => changesAtRoot(target, kind, exclude, root));
 }
 
-function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: string[], root: string) {
+function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: string[], root: string, needDirty = true) {
   const { cwd, baseCommit } = target;
   const frozen = kind === "topic-frozen";
   // A frozen tree sees its submodules whatever the repository's ignore settings say.
@@ -323,7 +323,7 @@ function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: 
     hidden = [...changedHidden(root, entries, baseCommit), ...hashSubmodules(digest, root, entries, 0)];
   }
   const changedPaths = [...new Set([...tracked, ...untracked, ...staged, ...hidden])].sort();
-  const dirty = gitSnapshot(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", ...submodules).length > 0 || hidden.length > 0;
+  const dirty = needDirty ? (gitSnapshot(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", ...submodules).length > 0 || hidden.length > 0) : false;
   return { changedPaths, changeDigest: digest.digest("hex"), workingTreeDirty: dirty };
 }
 
@@ -338,7 +338,7 @@ export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo:
     // Exclude only the predeclared working files while comparing the preparation baseline. The index,
     // hidden changes and the final tested version are always complete.
     const exclude = allowed.map(file => relative(repo, join(root, file)).replaceAll("\\", "/"));
-    const snapshot = timeSync("Git test snapshot", () => changesAtRoot({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude, repo));
+    const snapshot = timeSync("Git test snapshot", () => changesAtRoot({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude, repo, false));
     const inputs = extraInputs?.(root, repo, glob => listPaths(gitSnapshot(root, "ls-files", "-z", "--", glob))) ?? [];
     const ignored = inputs.length ? listPaths(gitSnapshot(root, "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...inputs)) : [];
     const digest = createHash("sha256").update(snapshot.changeDigest!);

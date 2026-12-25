@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import type { ModuleFactoryHost, ModuleLifecycle } from "../module-ports.js";
 import { UnityVerification } from "../features/unity/task-review.js";
 import { UnityEditorSlots } from "../features/unity/editmode/unity-editor-slot.js";
@@ -43,6 +44,13 @@ export function create(host: ModuleFactoryHost<"unity">) {
       host.setCheckouts(() => reviews.worktreeCheckouts());
       editor.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
       editor.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
+      editor.prepareSnapshots = (cwd, allowedList) => new Promise((resolve) => {
+        const worker = new Worker(new URL("../../dist/features/unity/editmode/snapshot-worker.js", import.meta.url), { workerData: { cwd, allowedList }, execArgv: [] });
+        const fallback = () => resolve({ head: null, versions: allowedList.map(() => undefined) });
+        worker.once("error", fallback);
+        worker.once("exit", fallback);
+        worker.once("message", (reply: { head: string | null; versions: Array<string | undefined> }) => resolve(reply));
+      });
       queue = host.registerQueue(editor, active());
       if (!active()) editor.pause();
     },
