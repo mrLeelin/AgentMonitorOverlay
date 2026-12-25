@@ -197,13 +197,17 @@ async function prepare() {
     assert.equal(candidate.keptPid, before.relayPid, "the original Runtime must confirm a live checkpoint");
     await until("old Runtime exits", () => !alive(before.runtimePid));
     assert.ok(!existsSync(join(data, "host.lock")));
-    inGap = true;
-    if (shell) await until("old Electron exits", () => shell.exitCode !== null);
-    await delay(gap);
-    inGap = false;
-    assert.ok(alive(relayPid) && alive(serverPid));
-    await candidate.verifyFinal();
+    const verifyGap = async () => {
+      inGap = true;
+      try {
+        if (shell) await until("old Electron exits", () => shell.exitCode !== null);
+        await delay(gap);
+      } finally { inGap = false; }
+      assert.ok(alive(relayPid) && alive(serverPid));
+      await candidate.verifyFinal();
+    };
     if (rejectCandidate) {
+      await verifyGap();
       // A failed candidate must actually exit before rollback can start. The
       // coordinator must recover even when the discovery file was lost.
       if (rejectCandidate === "missing") renameSync(join(data, "session-relay.json"), join(data, "lost-endpoint.json"));
@@ -222,16 +226,24 @@ async function prepare() {
       console.log("Candidate rejected (" + rejectCandidate + "); original build reattached.");
       return;
     }
-    writeFileSync(join(root, mod), code);
-    if (contend) {
-      const listener = createServer(socket => socket.destroy());
-      listener.listen(before.port, "127.0.0.1");
-      await once(listener, "listening");
-      const release = setTimeout(() => listener.close(), 2000);
-      try { await candidate.activate(); }
-      finally { clearTimeout(release); if (listener.listening) listener.close(); }
-      console.log("Recovered the original address after temporary port contention.");
-    } else await candidate.activate();
+    // Other isolated Hosts share the spare port range. Reserve the port as soon as the old Runtime exits,
+    // before the long offline gap, and still hold it for two seconds into activation.
+    const listener = contend ? createServer(socket => socket.destroy()) : null;
+    let release;
+    try {
+      if (listener) {
+        listener.listen(before.port, "127.0.0.1");
+        await once(listener, "listening");
+      }
+      await verifyGap();
+      writeFileSync(join(root, mod), code);
+      if (listener) release = setTimeout(() => listener.close(), 2000);
+      await candidate.activate();
+    } finally {
+      clearTimeout(release);
+      if (listener?.listening) listener.close();
+    }
+    if (listener) console.log("Recovered the original address after temporary port contention.");
     const after = info();
     assert.equal(after.runtimePid, candidate.pid);
     assert.notEqual(after.pid, before.pid);
