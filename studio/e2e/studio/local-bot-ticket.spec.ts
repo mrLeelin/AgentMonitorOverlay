@@ -120,13 +120,21 @@ test("Bot slash, draft conversion and message selection open the shared work ord
   await page.getByText("/开工单", { exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "取消" }).click();
+  // A direct instruction first offers to start ordinary work. Cancelling must leave the chat available.
+  const originalTasks = (await snapshot(own)).tasks.map(task => task.id).sort();
   await chat.fill("修复窗口尺寸，并保留现场截图。");
   await chat.press("Enter");
-  const message = page.getByTestId("msg-user").filter({ hasText: "修复窗口尺寸，并保留现场截图。" });
+  const ordinary = page.getByRole("dialog", { name: "确认建普通任务并开工？" });
+  await ordinary.getByRole("button", { name: "取消", exact: true }).click();
+  expect((await snapshot(own)).tasks.map(task => task.id).sort()).toEqual(originalTasks);
+  const observation = "窗口尺寸异常，已保留现场截图。";
+  await chat.fill(observation);
+  await chat.press("Enter");
+  const message = page.getByTestId("msg-user").filter({ hasText: observation });
   await message.locator("xpath=ancestor::*[contains(@class,'msg-user-row')]").screenshot({ path: "screenshots/studio/bot-chat-message.png" });
-  await message.getByText("修复窗口尺寸，并保留现场截图。").click({ button: "right" });
+  await message.getByText(observation).click({ button: "right" });
   await page.getByRole("menuitem", { name: "用这段内容开工单" }).click();
-  await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toContainText("修复窗口尺寸，并保留现场截图。");
+  await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toContainText(observation);
   await dialog.getByRole("button", { name: "取消" }).click();
   await message.locator(".msg-text").evaluate((element) => {
     const text = element.firstChild!;
@@ -137,7 +145,7 @@ test("Bot slash, draft conversion and message selection open the shared work ord
     element.dispatchEvent(new MouseEvent("mouseup", { button: 0, bubbles: true }));
   });
   await page.getByRole("toolbar", { name: "选中的文字" }).getByRole("button", { name: "开工单" }).click();
-  await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toHaveText("修复窗口尺寸");
+  await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toHaveText("窗口尺寸异常");
 });
 
 test("a new Bot chat draft can file a local ticket before its first chat message", async () => {

@@ -43,6 +43,9 @@ test("reopening a prerequisite keeps old dependent evidence invalid until the re
   const started = async (taskId: string) => {
     await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === taskId)?.id, { timeout: 60_000 }).toBeTruthy();
     const row = (await state()).sessions.find((s) => s.taskId === taskId)!;
+    // The session is briefly idle between registration and dispatch of its first message.
+    await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${row.id}/items`))
+      .find(item => item.type === "turn"), { timeout: 60_000 }).toMatchObject({ state: "completed" });
     await settled(row.id);
     return row;
   };

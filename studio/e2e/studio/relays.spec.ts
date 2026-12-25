@@ -31,6 +31,7 @@ test("topic-only relays wait for confirmation and respect relayAuto", async () =
   await expect.poll(async () => (await studio!.api<Relay[]>("GET", "/api/relays")).map((r) => r.state), { timeout: 60_000 }).toEqual(["pending"]);
 
   // Focus shows it, answerable in place.
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
   const opened = studio.app.waitForEvent("window");
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;
@@ -62,11 +63,14 @@ test("concurrent managed relays automatically reuse one first target conversatio
   studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("relay-first-session") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "并发传话" });
-  const lead = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local" });
+  const lead = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local",
+    firstSession: { profileId: "codex-mock", text: "核对执行范围" } });
   const target = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "执行", workspaceId: ws.id, topicId: topic.id, managerTaskId: lead.task.id });
-  await Promise.all(["要求甲", "要求乙"].map((text) => studio!.api("POST", `/api/tasks/${lead.task.id}/sessions`, { profileId: "codex-mock", text: `[[mcp: task_message ${JSON.stringify({ taskId: target.task.id, text })}]]` })));
-  await expect.poll(async () => (await studio!.api<Relay[]>("GET", "/api/relays")).filter((r) => r.state === "delivered").length).toBe(2);
+  // A local lead owns one read-only main session. Submit both messages to it concurrently.
+  await Promise.all(["要求甲", "要求乙"].map((text) => studio!.api("POST", `/api/sessions/${lead.session.id}/messages`, { afterTurn: true, text: `[[mcp: task_message ${JSON.stringify({ taskId: target.task.id, text })}]]` })));
+  await expect.poll(async () => (await studio!.api<Relay[]>("GET", "/api/relays")).filter((r) => r.state === "delivered").length, { timeout: 30_000 }).toBe(2);
   const relays = await studio.api<Relay[]>("GET", "/api/relays");
+  expect(relays.map(r => r.text).sort()).toEqual(["要求甲", "要求乙"].sort());
   const sessions = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.filter((s) => s.taskId === target.task.id);
   expect(sessions).toHaveLength(1);
   expect(relays.every((r) => r.sessionId === sessions[0]!.id)).toBe(true);

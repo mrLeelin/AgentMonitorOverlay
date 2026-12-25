@@ -1,10 +1,12 @@
-import { expect, test } from "@playwright/test";
-import type { CanvasDoc, Session, StateSnapshot, Task, TaskPlan, Topic, Workspace } from "@amo-studio/protocol";
+import { expect, test, type Page } from "@playwright/test";
+import type { CanvasDoc, Session, StateSnapshot, TaskPlan, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// Stage 16 (the stage 15 design, second part): a 主控 proposes splitting the work into tasks (MCP
-// task_plan_propose); the person sees it on the topic's canvas, changes it, and accepts it — the tasks are made, put
-// on the canvas in a group per project with their dependencies — or dismisses it.
+// Topic sessions submit a proposal to the person. Appointed leads dispatch their managed plans directly.
+async function toggleFocus(page: Page) {
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
+  await page.getByRole("button", { name: /^Focus/ }).click();
+}
 
 let studio: Studio | undefined;
 
@@ -31,7 +33,7 @@ test("hides failed automatic Plane dispatches from the workbench and Focus on an
   await expect(banner).not.toContainText(failed.summary);
 
   const opened = app.waitForEvent("window");
-  await page.getByRole("button", { name: /^Focus/ }).click();
+  await toggleFocus(page);
   const focus = await opened;
   await expect(focus.getByTestId("focus-plan")).toHaveCount(1);
   await expect(focus.getByTestId("focus-plan")).toContainText(proposal.summary);
@@ -41,10 +43,10 @@ test("hides failed automatic Plane dispatches from the workbench and Focus on an
   await page.reload();
   await reloadedPlans;
   await expect(banner).toHaveCount(0);
-  await page.getByRole("button", { name: /^Focus/ }).click();
+  await toggleFocus(page);
   await expect.poll(() => focus.isClosed()).toBe(true);
   const reopened = app.waitForEvent("window");
-  await page.getByRole("button", { name: /^Focus/ }).click();
+  await toggleFocus(page);
   const refreshedFocus = await reopened;
   await expect(refreshedFocus.getByTestId("focus-needs")).toHaveText("没有待处理");
   await expect(refreshedFocus.getByTestId("focus-plan")).toHaveCount(0);
@@ -52,12 +54,12 @@ test("hides failed automatic Plane dispatches from the workbench and Focus on an
   await screenshot(app, "studio", "task-plans-older-host-focus", refreshedFocus, "focus");
 });
 
-test("a 主控's proposal on the canvas: changed, accepted into 待办, on the canvas by project with dependencies (stage 16)", async () => {
+test("a topic session's proposal can be edited and accepted into 待办 by project with dependencies", async () => {
   studio = await launchStudio();
   const { page } = studio;
   const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const beta = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("beta") });
-  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "迁移" });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "迁移", workspaceIds: [alpha.id, beta.id] });
   const proposal = {
     summary: "把装甲车和弹射闪电迁过来",
     tasks: [
@@ -66,24 +68,21 @@ test("a 主控's proposal on the canvas: changed, accepted into 待办, on the c
       { key: "c", title: "弹射闪电", project: "alpha" },
     ],
   };
-  const { task: lead } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title: "迁移主控",
-    workspaceId: alpha.id,
-    topicId: topic.id,
-    firstSession: { profileId: "claude-mock", text: `[[mcp: task_plan_propose ${JSON.stringify(proposal)}]]` },
+  const source = await studio.api<Session>("POST", `/api/topics/${topic.id}/sessions`, {
+    workspaceId: alpha.id, profileId: "claude-mock", text: `[[mcp: task_plan_propose ${JSON.stringify(proposal)}]]`,
   });
   await expect.poll(async () => (await studio!.api<TaskPlan[]>("GET", "/api/task-plans")).length, { timeout: 60_000 }).toBe(1);
 
   // Focus counts it as something waiting for the person.
   const opened = studio.app.waitForEvent("window");
-  await page.getByRole("button", { name: /^Focus/ }).click();
+  await toggleFocus(page);
   const focus = await opened;
   await expect(focus.getByTestId("focus-plan")).toContainText("拆任务提案 · 3 个任务", { timeout: 30_000 });
 
   // The topic's canvas says so.
   await page.getByRole("button", { name: "画布", exact: true }).click();
   const banner = page.getByTestId("plan-banner");
-  await expect(banner).toContainText("主控「迁移主控」提了 3 个任务：把装甲车和弹射闪电迁过来");
+  await expect(banner).toContainText("专题会话提了 3 个任务：把装甲车和弹射闪电迁过来");
   await banner.getByTestId("plan-open").click();
   const dialog = page.getByTestId("plan-dialog");
   const rows = dialog.getByTestId("plan-task");
@@ -111,7 +110,7 @@ test("a 主控's proposal on the canvas: changed, accepted into 待办, on the c
   const canvas = await studio.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
   expect(canvas.edges.map((e) => [e.from, e.to])).toEqual([[data.id, ui.id]]);
 
-  // The 主控 hears back (mail), with the new tasks' ids.
+  // The recorded decision must belong to the proposing topic session.
   const plans = await studio.api<TaskPlan[]>("GET", "/api/task-plans");
-  expect(plans[0]).toMatchObject({ state: "accepted", fromTaskId: lead.id, created: [{ key: "a", taskId: data.id }, { key: "b", taskId: ui.id }] });
+  expect(plans[0]).toMatchObject({ state: "accepted", fromSessionId: source.id, fromTaskId: null, created: [{ key: "a", taskId: data.id }, { key: "b", taskId: ui.id }] });
 });

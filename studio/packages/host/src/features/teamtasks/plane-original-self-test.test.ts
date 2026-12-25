@@ -108,7 +108,7 @@ it.each([false, true])("invalidates old automatic evidence while allowing indepe
   expect(service.pushedCommit("root", "result")).toBe(commit);
   expect(accept).toHaveBeenCalledOnce();
   expect(accept.mock.calls[0]).toEqual(["root", "result", true, expect.stringContaining("人工确认倍率为 5")]);
-});
+}, 30_000); // Recovery, evidence replacement and integration each run real Git commands on Windows.
 
 it("returns the same delivery when its frozen checkout becomes ready after the review dialog opens", async () => {
   const { cwd, commit, records, host, accept } = fixture();
