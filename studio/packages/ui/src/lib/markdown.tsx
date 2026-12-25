@@ -196,7 +196,7 @@ export function parseBlocks(source: string, documentMode = false): Block[] {
 }
 
 // Angle brackets delimit destinations that contain spaces or parentheses, including Windows paths.
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!\[[^\]]*\]\([^)\s]+\))|\[(?<linkLabel>[^\]]+)\]\((?:<(?<angleTarget>[^<>\r\n]+)>|(?<linkTarget>[^)<>\s]+))\)|(https?:\/\/[^\s<>()（）【】，。；！？、]+[^\s<>()（）【】，。；！？、.,;:!?'"])/g;
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!?)\[(?<linkLabel>[^\]]*)\]\((?:<(?<angleTarget>[^<>\r\n]+)>|(?<linkTarget>[^)<>\s]+))\)|(https?:\/\/[^\s<>()（）【】，。；！？、]+[^\s<>()（）【】，。；！？、.,;:!?'"])/g;
 
 /**
  * Where an image of the Markdown loads from (2026-10-29: the viewer gives one, for pictures beside the file — a remote
@@ -234,8 +234,10 @@ function DocumentTable({ text }: { text: string }) {
 
 function InlineImage({ alt, src }: { alt: string; src: string }) {
   const resolve = useContext(MarkdownImages);
+  const FileLink = useContext(MarkdownFileLinks);
   const url = resolve?.(src) ?? null;
   const [broken, setBroken] = useState(false);
+  if (!resolve && FileLink) return <FileLink kind="image" target={src} fallback={<ExternalLink href={src}>{alt || src}</ExternalLink>}>{alt}</FileLink>;
   if (!url || broken)
     return (
       <>
@@ -251,7 +253,7 @@ function InlineImage({ alt, src }: { alt: string; src: string }) {
  * Turns paths in the conversation into file links. `fallback` is what shows when the target names no file.
  */
 export interface MarkdownFileLinkProps {
-  kind: "code" | "link" | "path";
+  kind: "code" | "link" | "path" | "image";
   target: string;
   children: ReactNode;
   fallback: ReactNode;
@@ -341,8 +343,8 @@ export function renderInline(text: string): ReactNode[] {
     else if (m[2]) out.push(<strong key={key++}>{renderInline(token.slice(2, -2))}</strong>);
     else if (m[3]) out.push(<em key={key++}>{renderInline(token.slice(1, -1))}</em>);
     else if (m[4]) {
-      const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)!;
-      out.push(<InlineImage key={key++} alt={image[1]!} src={image[2]!} />);
+      const src = m.groups!.angleTarget ?? m.groups!.linkTarget!;
+      out.push(<InlineImage key={key++} alt={m.groups!.linkLabel!} src={src} />);
     } else if (m.groups?.linkLabel !== undefined) {
       out.push(
         <ExternalLink key={key++} href={m.groups.angleTarget ?? m.groups.linkTarget!}>

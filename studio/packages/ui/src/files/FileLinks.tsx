@@ -3,7 +3,7 @@ import { isCommitRef, remoteFileKind, type FileDiff } from "@amo-studio/protocol
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { ActionMenu } from "../lib/ActionMenu.js";
 import { MarkdownFileLinks, type MarkdownFileLinkProps } from "../lib/markdown.js";
-import { isWebPage, openInApps, openInDefault, openInEditor, revealInExplorer, type FileRef } from "../lib/openin.js";
+import { isWebPage, openInApps, openInDefault, openInEditor, rawFileUrl, revealInExplorer, type FileRef } from "../lib/openin.js";
 import { openReview } from "../gitreview/open.js";
 import { markOrShow } from "../marks/open.js";
 import { openViewer } from "../viewer/open.js";
@@ -372,8 +372,24 @@ function CommitMention({ target, children, fallback }: MarkdownFileLinkProps) {
   }}>{children}</a>;
 }
 
+function ChatImage({ ctx, path, alt, fallback }: { ctx: FileLinksValue; path: string; alt: string; fallback: ReactNode }) {
+  const found = useExistingPath(ctx.link, { workspaceId: ctx.cwd ? null : ctx.workspaceId, cwd: ctx.cwd }, path);
+  const [broken, setBroken] = useState(false);
+  if (!found || found.dir || broken) return <>{fallback}</>;
+  return (
+    <FileLink path={found.path} className="chat-image" fallback={fallback}>
+      <img loading="lazy" data-testid="md-image" src={rawFileUrl(ctx.link, { path: found.path })} alt={alt || fileName(path)} onError={() => setBroken(true)} />
+    </FileLink>
+  );
+}
+
 function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps) {
   const ctx = useFileLinks();
+  if (kind === "image") {
+    const path = parseLinkTarget(target)?.path;
+    if (!ctx || ctx.remote || !path || !/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(path)) return <>{fallback}</>;
+    return <ChatImage key={path} ctx={ctx} path={path} alt={String(children ?? "")} fallback={fallback} />;
+  }
   if (ctx?.remote && kind === "path") return <>{fallback}</>;
   if (kind !== "link" && !ctx?.remote && isCommitRef(target.toLowerCase()) && /[a-f]/i.test(target) && /\d/.test(target)) {
     return <CommitMention kind={kind} target={target} fallback={fallback}>{children}</CommitMention>;

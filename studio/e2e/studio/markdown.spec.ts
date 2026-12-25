@@ -7,6 +7,46 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 
+test("chat previews local PNG and animated GIF with file fallback", async () => {
+  let text = "";
+  studio = await launchStudio({ mockScript: () => ({ kind: "text", text }) });
+  const { page, app } = studio;
+  const dir = studio.workspace("alpha");
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 96;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#133450";
+    context.fillRect(0, 0, 320, 96);
+    context.fillStyle = "#50e9c7";
+    context.font = "22px sans-serif";
+    context.fillText("静态预览   320 × 96", 24, 56);
+    return canvas.toDataURL().split(",")[1]!;
+  });
+  writeFileSync(join(dir, "静态 (1).png"), png, "base64");
+  // Two frames with a dot switching sides.
+  writeFileSync(join(dir, "motion.gif"), "R0lGODlhkAAoAIEAAFDpxxM0UAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAMgAAACwAAAAAkAAoAAAIugADCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLly0ByJwJAKZNkzRzyrzJ06POnzt7CrUItOjQoxGLKkXKdKHSp02jGny6VKpVqlCtRsVaVStSrlm9DgXbVWxPskbNCkULVO1atjrdnoWbUy5PunXt3sQbVK9NvjX97qUr+C7hwoPRIp4LdvFbrI6Pho0sOS7ly5gza97MubPnz6BDi/4YEAAh+QQBMgACACwMAAgAdwAZAIFQ6ccTNFAAAAAAAAAI1AAFCBw4MIDBgwEIKlzIsKHDhxAjShQIoKJFABMFItxoMKPHjyA/XhxZMSLHkx1DqlwJkqTLkg1RymRJs2bDlzgZytxps2dNnEAV7hzqs2hLoEELDp1ptKlEpEkFLCXqtCpDqEg1TmVqtStFrDm3UvVaFSxSsTzJljWLEy1XtUbZtnV7Eq5TuS/p1rUbFy9JvRz59vV7EfBGwUUJj5RqOCHixIoxMjb8GLJipXorD8ZLkLJmn5c70/282axOtKSbynUoNvVdsCbTul6bM+Pe2V5dOgwIADs=", "base64");
+  writeFileSync(join(dir, "broken.png"), "invalid");
+  text = `**单次命中**\n\n![静态](<${join(dir, "静态 (1).png")}>)\n\n**连续命中**\n\n![动态](motion.gif)\n\n[查看完整 GIF](motion.gif) · ![损坏图片](broken.png)`;
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", { title: "图片预览", workspaceId: workspace.id, firstSession: { profileId: "codex-mock", text: "看看样子" } });
+  await page.getByTestId("task-card").first().click();
+  const reply = page.getByTestId("msg-agent").last();
+  await expect.poll(() => reply.getByTestId("md-image").evaluateAll(nodes => nodes.map(node => {
+    const image = node as HTMLImageElement;
+    return [image.alt, image.naturalWidth, image.naturalHeight];
+  })), { timeout: 30_000 }).toEqual([["静态", 320, 96], ["动态", 144, 40]]);
+  await expect(reply.locator("a.md-link")).toHaveText(["查看完整 GIF", "损坏图片"]);
+  await screenshot(app, "studio", "chat-local-images", page);
+  const animation = reply.getByAltText("动态");
+  const frame = await animation.screenshot();
+  await expect.poll(async () => frame.equals(await animation.screenshot())).toBe(false);
+  const opened = app.waitForEvent("window");
+  await reply.getByAltText("静态").click();
+  await expect((await opened).getByTestId("file-image-zoom")).toBeVisible();
+});
+
 test.afterEach(async () => {
   await studio?.close();
   studio = undefined;
