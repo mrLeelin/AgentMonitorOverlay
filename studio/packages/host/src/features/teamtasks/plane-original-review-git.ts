@@ -315,7 +315,9 @@ function commit(cwd: string, tree: string, parent: string, text: string): Promis
   return asyncGit(cwd, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", parent, "-m", text]).then((value) => value.trim());
 }
 
-async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: () => void, dirs: string[], remote: boolean): Promise<string> {
+type EvidenceCheck = () => void | Promise<void>;
+
+async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: EvidenceCheck, dirs: string[], remote: boolean): Promise<string> {
   if (!relative(root, worker) || relative(repository(root, "--git-common-dir"), repository(worker, "--git-common-dir"))) {
     throw conflict("交付没有来自这个项目的独立工作树，请退回并补交集成工作树。");
   }
@@ -323,7 +325,7 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
   // and the remote as the sole parent. Never transplant onto an unrelated history.
   try { if (evidence.baseCommit !== target) await asyncGit(root, ["merge-base", ...(remote ? [] : ["--is-ancestor"]), evidence.baseCommit, target]); }
   catch { throw conflict("开发分支已改写历史，找不到开工基准。请确认目标分支后重新安排交付。"); }
-  assertEvidence();
+  await assertEvidence();
   // Copy the final filesystem through a private index. The worker's index and original checkout stay in use.
   const index = { GIT_INDEX_FILE: join(scratch, indexName) };
   const [edited, untracked] = await Promise.all([
@@ -361,7 +363,7 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
   const tree = (await asyncGit(worker, ["write-tree"], index)).trim();
   const frozenPaths = paths(await asyncGit(worker, ["diff", "--no-renames", "--name-only", "-z", evidence.baseCommit, tree, "--"])).sort();
   if (JSON.stringify(frozenPaths) !== JSON.stringify([...evidence.changedPaths ?? []].sort())) throw conflict("冻结文件与交付清单不一致，请退回后重新提交。");
-  assertEvidence();
+  await assertEvidence();
   return tree;
 }
 
@@ -430,7 +432,7 @@ async function mergeDelivery(sandbox: string, base: string, left: string, snapsh
   return merged;
 }
 
-export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: () => void, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[]): Promise<string> {
+export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: EvidenceCheck, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[]): Promise<string> {
   const inputs = "cwd" in evidence ? [evidence] : evidence;
   if (!inputs.length) throw conflict("找不到可接入的工作树交付。");
   const root = repository(cwd, "--show-toplevel"), scratch = mkdtempSync(join(tmpdir(), "amo-plane-review-"));
@@ -442,7 +444,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
       if (!pin.startsWith("refs/amo/")) throw conflict("验收版本只能固定在 AMO 专用引用下。");
       const tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
       const candidate = single.changedPaths?.length ? await commit(root, tree, target, "AMO Plane original project review") : target;
-      assertEvidence();
+      await assertEvidence();
       await asyncGit(root, ["update-ref", "--no-deref", pin, candidate]);
       return candidate;
     }
@@ -461,7 +463,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
     const declared = new Set(inputs.flatMap(row => row.changedPaths ?? []));
     const extra = paths(await asyncGit(sandbox, ["diff", "--no-renames", "--name-only", "-z", target, candidate, "--"])).find(file => !declared.has(file));
     if (extra) throw conflict(`合入目标版本后会改动交付清单外的文件：${extra}。请退回重新核对。`);
-    assertEvidence();
+    await assertEvidence();
     await asyncGit(root, ["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", sandbox, `${candidate}:${pin}`]);
     return candidate;
   } finally {

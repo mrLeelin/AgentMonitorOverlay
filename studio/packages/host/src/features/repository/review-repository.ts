@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 export const gitConfig = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
@@ -31,10 +31,14 @@ export function repository(cwd: string, flag: "--show-toplevel" | "--git-common-
 export const reviewRoot = (cwd: string) => {
   const real = realpathSync(cwd);
   const cached = rootCache.get(real);
-  if (cached && existsSync(cached)) return cached;
-  if (rootCache.size >= MAX_CACHE) rootCache.delete(rootCache.keys().next().value!);
+  if (cached && existsSync(join(real, ".git"))) return cached;
+  if (cached) rootCache.delete(real);
   const root = repository(real, "--show-toplevel");
-  rootCache.set(real, root);
+  // A nested project may acquire its own Git root while the outer repository continues to exist.
+  if (!relative(real, root)) {
+    if (rootCache.size >= MAX_CACHE) rootCache.delete(rootCache.keys().next().value!);
+    rootCache.set(real, root);
+  }
   return root;
 };
 

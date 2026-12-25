@@ -78,6 +78,13 @@ describe("lead execution speed & error-reduction improvements", () => {
     expect(excerpt).toMatchObject({ startLine: 1, endLine: 251, nextLine: null });
   });
 
+  it("rechecks the repository when an existing project folder becomes its own checkout", () => {
+    const parent = tempRepo(), project = join(parent, "Scripts");
+    expect(reviewRoot(project)).toBe(reviewRoot(parent));
+    execFileSync("git", ["init", "-q", "-b", "nested"], { cwd: project, windowsHide: true });
+    expect(reviewRoot(project)).toBe(join(reviewRoot(parent), "Scripts"));
+  });
+
   it("caches reviewRoot lookups in review-repository", () => {
     const repo = tempRepo();
     const r1 = reviewRoot(repo);

@@ -417,14 +417,12 @@ export class PlaneOriginalReviews {
       }
     }
     action?.check();
-    const assertEvidence = () => {
-      action?.check();
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
-    };
-    const assertEvidenceAsync = async () => {
+    const assertEvidence = async () => {
       action?.check();
       if (this.host.orchestration.assertUserAcceptanceAsync) await this.host.orchestration.assertUserAcceptanceAsync(scope.taskId, resultId, action?.sessionId);
       else this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
+      // The current lead can be replaced while the worker checks the tree. Recheck before touching a candidate ref.
+      action?.check();
     };
     const selected = branch || saved?.branch || "";
     if (automatic && !selected) return;
@@ -456,7 +454,7 @@ export class PlaneOriginalReviews {
         next.localTip = local;
         next.preserveLocal = true;
       }
-      await assertEvidenceAsync();
+      await assertEvidence();
       const changed = result.worktrees?.filter((tree) => tree.changedPaths?.length) ?? [];
       const trees = changed.length ? changed : result.worktrees ?? [];
       const primary = trees.length === 1 ? trees[0] : trees.find((tree) => trees.every((other) => tree === other ||
@@ -493,7 +491,7 @@ export class PlaneOriginalReviews {
         throw error;
       }
       if (result.independentVerification) needsCandidate(scope, result, next.commit);
-      await assertEvidenceAsync();
+      await assertEvidence();
       if (confirmed) next.conflicts = confirmed;
       next.deliveryPaths = changedPaths(result);
       next.freezeMs = Math.round(performance.now() - start);

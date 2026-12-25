@@ -1,5 +1,5 @@
 import { mkdir, realpath, rmdir } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isCommon, isManagedBy, isObjectId, retainsDelivery, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
@@ -12,15 +12,13 @@ import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../checkout/unity-worktree.js";
 import { rememberDirectWorktree, sessionUsesWorktree, type ManagedCheckout } from "../checkout/registry.js";
 import { checkoutFree } from "../checkout/occupancy.js";
-import { localGit, missingPath, treeChanges } from "../checkout/snapshot.js";
+import { localGit, missingPath, treeChanges, type PreparedDiff, type PreparedDiffs } from "../checkout/snapshot.js";
 import { guardSparsePaths } from "../checkout/sparse-unity.js";
 import { setSparsePaths } from "../checkout/sparse.js";
 
 const KEY = "taskplans.worktree:";
 const now = () => new Date().toISOString();
-type PreparedDiffKind = "topic" | "plane" | "topic-frozen";
-type PreparedDiff = { target: TaskWorktreeTarget; kind: PreparedDiffKind; head: string; changes: ReturnType<typeof treeChanges> };
-export type PreparedDiffs = Map<string, PreparedDiff>;
+type PreparedDiffKind = PreparedDiff["kind"];
 export type PreparedDeliveryVerifier = ((current: Task, source: Session, input: unknown) => TaskWorktreeEvidence[] | undefined) & { prepared?: PreparedDiffs };
 
 function diffKey(target: TaskWorktreeTarget, kind: PreparedDiffKind): string {
@@ -95,9 +93,11 @@ const ancestorCache = new Map<string, boolean>();
 function cachedCommonDir(cwd: string): string | null {
   const key = (() => { try { return realpathSync(cwd); } catch { return cwd; } })();
   const hit = commonDirCache.get(key);
-  if (hit && existsSync(hit)) return hit;
+  // A linked worktree's .git file can be repointed without removing the former repository.
+  if (hit && samePath(join(key, ".git"), hit)) return hit;
+  if (hit) commonDirCache.delete(key);
   const dir = localGit(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (dir) {
+  if (dir && samePath(join(key, ".git"), dir)) {
     if (commonDirCache.size >= MAX_GIT_CACHE) commonDirCache.delete(commonDirCache.keys().next().value!);
     commonDirCache.set(key, dir);
   }
@@ -110,8 +110,11 @@ const ancestor = (cwd: string, commit: string, head = "HEAD", commonDir?: string
     const hit = ancestorCache.get(key);
     if (hit !== undefined) return hit;
     const ok = localGit(cwd, "merge-base", "--is-ancestor", commit, head) !== null;
-    if (ancestorCache.size >= MAX_GIT_CACHE) ancestorCache.delete(ancestorCache.keys().next().value!);
-    ancestorCache.set(key, ok);
+    // A timeout or a missing object in a shallow checkout is not a permanent negative answer.
+    if (ok) {
+      if (ancestorCache.size >= MAX_GIT_CACHE) ancestorCache.delete(ancestorCache.keys().next().value!);
+      ancestorCache.set(key, true);
+    }
     return ok;
   }
   return localGit(cwd, "merge-base", "--is-ancestor", commit, head) !== null;

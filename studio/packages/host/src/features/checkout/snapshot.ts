@@ -274,6 +274,8 @@ function changedHidden(root: string, entries: IndexEntry[], baseCommit: string):
  * topic: a card's row in a top lead's shared tree (2026-12-02). topic-frozen: the top lead's final freeze of that tree.
  */
 type TreeEvidence = "plane" | "topic" | "topic-frozen";
+export type PreparedDiff = { target: TaskWorktreeTarget; kind: TreeEvidence; head: string; changes: ReturnType<typeof treeChanges> };
+export type PreparedDiffs = Map<string, PreparedDiff>;
 
 /**
  * What a tree holds against its base. A topic tree is the whole checkout the person commits from, so it is not limited to

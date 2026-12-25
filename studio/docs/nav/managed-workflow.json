@@ -10,6 +10,7 @@
     "anchors": [
       { "label": "新旧派工共享并发上限，同卡串行重查", "path": "studio/packages/host/src/core/dispatch-queue.ts", "anchor": "export class DispatchQueue" },
       { "label": "机器人接手、任命和任务升级", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "private async advance():" },
+      { "label": "工单冻结和固定版本前等待工作树核对", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function prepareReviewCommit" },
       { "label": "按交付版本查看原始派工、退回和重试", "path": "studio/packages/ui/src/task/AssignmentHistory.tsx", "anchor": "export function AssignmentHistory" },
       { "label": "按交付 ID 固定派工历史", "path": "studio/packages/host/src/store/task-dispatch-route.ts", "anchor": "export function closeDispatchRound" },
       { "label": "确认所见版本与未通过的条件", "path": "studio/packages/ui/src/task/rootDeliveryReviewState.ts", "anchor": "export function rootAcceptanceBlockers" },

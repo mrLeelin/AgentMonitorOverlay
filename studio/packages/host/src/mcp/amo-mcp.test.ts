@@ -206,7 +206,14 @@ describe("AMO MCP", () => {
       expect(block).toMatchObject({ commit: file.data.commit, path: "long.cs", startLine: 1201, endLine: 1202, totalLines: 1203, nextLine: 1203, content: "void Load()\r\n关闭\r\n" });
       expect((await call(client, "git_history", { ...show, startLine: block.nextLine })).data).toMatchObject({ startLine: 1203, endLine: 1203, nextLine: null, content: "void Load()" });
       expect((await call(client, "git_history", { ...show, startLine: 1202, findText: "Load()" })).data.startLine).toBe(1203);
-      expect((await call(client, "git_history", { ...show, findText: "Load.*" })).isError).toBe(true);
+      // Literal search has a normal negative result. Invalid file reads must still fail.
+      const absent = await call(client, "git_history", { ...show, findText: "Load.*" });
+      expect(absent.isError).not.toBe(true);
+      expect(absent.data).toMatchObject({ commit: file.data.commit, path: show.path, matched: false, totalLines: 1203, nextLine: null, content: "" });
+      expect((await call(client, "git_history", { ...show, findText: "abc", path: "absent.cs" })).isError).toBe(true);
+      const scoped = (await call(client, "git_history", { operation: "grep", ref, findText: "Load()", limit: 1 })).data;
+      expect(scoped).toMatchObject({ matches: [{ path: "long.cs", line: 1201 }], truncated: true });
+      expect((await call(client, "git_history", { operation: "grep", ref, findText: "Load()", path: "../" })).isError).toBe(true);
       expect((await call(client, "git_history", { ...show, startLine: 1204 })).isError).toBe(true);
       expect((await call(client, "git_history", { ...show, startLine: 0 })).isError).toBe(true);
       expect((await call(client, "git_history", { operation: "log", findText: "Load" })).isError).toBe(true);

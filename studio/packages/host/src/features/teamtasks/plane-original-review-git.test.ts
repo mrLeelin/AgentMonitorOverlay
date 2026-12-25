@@ -38,6 +38,19 @@ function fixture() {
   return { repo, worker, git, write, record, baseCommit, candidate };
 }
 
+it.each([false, true])("awaits the last background evidence check before pinning a candidate (upstream changed: %s)", async moved => {
+  const { repo, worker, baseCommit, record } = fixture();
+  const pin = "refs/amo/test/revoked", target = moved ? record("elsewhere.md", "New upstream\n") : baseCommit;
+  const evidence = { taskId: "worker", sessionId: "worker-session", cwd: worker, baseCommit, changedPaths: ["release.md", "asset.bin"] };
+  let checks = 0;
+  const check = async () => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (++checks === 3) throw new Error("复核期间交付已换版");
+  };
+  await expect(prepareReviewCommit(repo, evidence, target, pin, check, [], true)).rejects.toThrow("复核期间交付已换版");
+  expect(reviewRef(repo, pin)).toBeNull();
+}, 30_000);
+
 it("pins a single delivery on its exact approved target without cloning or transferring objects", async () => {
   const { repo, worker, git, baseCommit } = fixture();
   const trace = join(repo, ".git", "git-events.json");

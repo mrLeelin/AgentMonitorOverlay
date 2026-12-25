@@ -636,19 +636,22 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
       ...(input.ignoreCase ? ["-i"] : []),
       "-e", input.findText!, commit, "--", path ?? ".",
     ];
+    let truncated = false;
     const output = await new Promise<string>((done, fail) => {
       execFile("git", grepArgs, { cwd: dir, maxBuffer: 8 * 1024 * 1024, timeout: 10_000, windowsHide: true, encoding: "utf8", env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
         (err, stdout, stderr) => {
           if (!err) return done(stdout);
           const e = err as { killed?: boolean; code?: number | string };
           if (e.code === 1 && !String(stderr || "").trim()) return done("");
-          if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return done(stdout);
+          if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+            truncated = true;
+            return done(stdout.slice(0, stdout.lastIndexOf("\n") + 1));
+          }
           if (e.killed) return fail(new GitError("冻结版本检索超时，请用 path 缩小目录范围。", "timeout"));
           return fail(new GitError("冻结版本检索失败，请核对提交和路径。", "failed"));
         });
     });
     const matches: Array<{ path: string; line: number; text: string }> = [];
-    let truncated = false;
     let bytes = 0;
     const prefix = `${commit}:`;
     for (const rawLine of output.split(/\r?\n/)) {
@@ -690,7 +693,7 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
       // If the caller passed a directory path (common during read-only exploration), list its entries instead of failing.
       const kind = await run(["cat-file", "-t", `${commit}:./${path}`]).then(v => v.trim(), () => "");
       if (kind === "tree" && !excerpt) {
-        const listed = await run(["ls-tree", "-z", "--name-only", `${commit}:./${path}`]).catch(() => "");
+        const listed = await run(["ls-tree", "-z", "--name-only", `${commit}:./${path}`]);
         const all = listed.split("\0").filter(Boolean);
         return { commit, path, kind: "tree" as const, entries: all.slice(0, limit), truncated: all.length > limit };
       }
@@ -701,10 +704,10 @@ export async function readSessionHistory(dir: string, input: { operation: "log" 
       // Keep the blob's line endings so adjacent excerpts reconstruct exactly the same text.
       const lines = content ? content.split(/(?<=\n)/) : [];
       const from = (input.startLine ?? 1) - 1;
-      if (from >= lines.length) throw new GitError(`起始行超出文件范围，该版本共 ${lines.length} 行。`, "failed");
+      if (from >= lines.length && (input.startLine !== undefined || input.findText === undefined)) throw new GitError(`起始行超出文件范围，该版本共 ${lines.length} 行。`, "failed");
       const { findText } = input;
       const index = findText === undefined ? from : lines.findIndex((line, i) => i >= from && line.includes(findText));
-      if (index < 0) throw new GitError("从指定行到文件末尾未找到匹配文本。请核对提交版本和原文，按大小写逐字查找。", "failed");
+      if (index < 0) return { commit, path, matched: false, totalLines: lines.length, nextLine: null, content: "" };
       const endLine = Math.min(index + limit, lines.length);
       return { commit, path, startLine: index + 1, endLine, totalLines: lines.length, nextLine: endLine < lines.length ? endLine + 1 : null, content: lines.slice(index, endLine).join("") };
     }
