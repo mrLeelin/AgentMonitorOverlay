@@ -170,7 +170,8 @@ export function App() {
   };
   const focus = useFocusToggle();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
-  const openDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK).filter((d) => host.kind !== "ready" || decisionNeedsPerson(d, host.state.tasks));
+  const allDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
+  const openDecisions = allDecisions.filter((d) => host.kind !== "ready" || decisionNeedsPerson(d, host.state.tasks));
   const checklist = useChecklist(host.kind === "ready" ? host.link : NO_LINK);
   const proposals = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const { todos } = useTodos(host.kind === "ready" ? host.link : NO_LINK);
@@ -255,7 +256,6 @@ export function App() {
   // Where the window was when Focus asked it to go somewhere (2026-10-26: 「在工作台打开」 that seemed to do nothing).
   const viewNow = useRef(view);
   viewNow.current = view;
-  useEffect(
   const [stationRequest, setStationRequest] = useState<string>();
   useEffect(() => {
     // 从独立窗口回来时，本机工位可能还在远程桌面或待处理列表后面，等 BotActions 挂载后再打开。
@@ -264,6 +264,7 @@ export function App() {
     if (botsEnabled) openStation(stationRequest);
     else showToast({ text: "当前工作台未启用机器人。", error: true });
   }, [stationRequest, remote, computers.inbox, host.kind, botsEnabled]);
+  useEffect(
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
@@ -546,7 +547,9 @@ export function App() {
             // Apply a fast second click to the view already queued by the first one.
             setShownView(current => ({ kind: s.kind === "topic" && current.kind === "canvas" ? "canvas" : "board" }));
           })}
+          decisions={allDecisions}
           activeSession={{
+            onTask: taskId => setView({ kind: "task", taskId, nav: Date.now() }),
             pending: paired ? [...railPending, ...desk.notices.map(n => ({
               id: "peer/" + n.id, title: n.title, detail: [desk.peers.find(p => p.peer.id === n.peer)?.peer.name, n.detail].filter(Boolean).join(" · "),
               pick: () => desk.open(n.peer, n.place),

@@ -1,6 +1,6 @@
-import { useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { UserRoundCheck } from "lucide-react";
-import { projectWorkspaces, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { projectWorkspaces, type DecisionRequest, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
@@ -11,6 +11,8 @@ import { UsageFooter } from "./UsageFooter.js";
 import { KindIcon } from "./KindIcon.js";
 import { BoardGlyph } from "../shell/WorkbenchShortcuts.js";
 import { IconChevronDown, IconChevronRight, IconPeople, IconPlus } from "../chat/icons.js";
+import { NavAttention, NavTaskRows } from "./NavTaskRows.js";
+import { navTasks, type NavTask } from "./navTasks.js";
 import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
@@ -56,6 +58,7 @@ interface ScopeNavProps {
   profiles: readonly ModelProfile[];
   /** For the dot on a folded group that has something waiting for the person. */
   sessions?: readonly Session[];
+  decisions?: readonly DecisionRequest[];
   scope: Scope;
   live: boolean;
   /** Opens the settings (the button under the Host status). */
@@ -70,7 +73,7 @@ interface ScopeNavProps {
   railShortcuts?: ReactNode;
   onScope(scope: Scope): void;
   /** Opens a session from the sidebar inbox / running group. */
-  activeSession?: { pending?: readonly import("../shell/WorkbenchShortcuts.js").ShortcutItem[]; taskId?: string; sessionId?: string; onOpen(session: Session): void };
+  activeSession?: { pending?: readonly import("../shell/WorkbenchShortcuts.js").ShortcutItem[]; taskId?: string; sessionId?: string; onTask(id: string): void; onOpen(session: Session): void };
   /**
    * 全景 (测试功能, 11-04, the user's call): its own entry under 全部任务 — later the list of panoramas, one for now. Left
    * out while it is turned off. While it is in front no scope row is current.
@@ -91,7 +94,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, hasUpdate, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decisions = [], profiles, scope, live, onScope, activeSession, onSettings, hasUpdate, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState(false);
   const [error, setError] = useState("");
@@ -136,6 +139,9 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
     setDragging(item);
   };
   const liveTasks = tasks.filter((t) => !t.archivedAt && !t.botId);
+  const expandedProjects = useStoredIds("amo.navExpandedProjects");
+  const summary = useMemo(() => navTasks(tasks, sessions, decisions), [tasks, sessions, decisions]);
+  const taskActions = { current: activeSession?.taskId, open: ({ task, recent }: NavTask) => recent ? activeSession?.onOpen(recent) : activeSession?.onTask(task.id) };
 
   // 项目分组 (2026-10-22, design B 树形) and 专题分组 (2026-10-27, the same): kept by the Host with the settings;
   // folding is per machine.
@@ -174,6 +180,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
 
   const row = (kind: PinKind | null, id: string | null, target: Scope, name: string, scopedTasks: readonly Task[], testId: string, title?: string, onMenu?: (e: MouseEvent) => void, badge?: ReactNode) => {
     const pinned = !!(kind && id && pins.has(kind, id));
+    const expandable = kind === "project" && id && activeSession && scopedTasks.length > 0;
+    const expanded = !!id && expandedProjects.has(id);
     const doing = !!kind && scopedTasks.some((t) => t.column === "doing");
     const review = !!kind && scopedTasks.some((t) => t.column === "review");
     const topic = kind === "topic" ? liveTopics.find(t => t.id === id) : undefined;
@@ -203,6 +211,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           endDrag();
         }}
       >
+        {expandable && id && <button type="button" className="nav-project-expand" aria-expanded={expanded}
+          aria-label={(expanded ? "收起" : "展开") + name + "的任务"} onClick={() => expandedProjects.toggle(id)}>
+          {expanded ? <IconChevronDown /> : <IconChevronRight />}
+        </button>}
         <button type="button" className={kind ? "nav-row nav-scope-row" : "nav-row"} aria-current={!teamBoard?.open && !panorama?.current && !bots?.current && isCurrent(scope, target)} onClick={() => onScope(target)} onContextMenu={onMenu} data-testid={testId}
           {...(topic && topicSurface(topic, scopedTasks))}
           draggable={!!kind && !!id}
@@ -287,11 +299,16 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
         </span>
       ) : undefined,
     );
-  const projectRow = (w: Workspace) =>
-    row("project", w.id, { kind: "workspace", id: w.id }, w.name, liveTasks.filter((t) => t.workspaceId === w.id), `scope-ws-${w.name}`, w.description ? `${w.path}\n${w.description}` : w.path, (e) => {
-      e.preventDefault();
-      setMenu({ workspaceId: w.id, x: e.clientX, y: e.clientY });
-    });
+  const projectRow = (w: Workspace) => {
+    const rows = summary.projects.get(w.id) ?? [];
+    return <div key={w.id}>
+      {row("project", w.id, { kind: "workspace", id: w.id }, w.name, rows.map(r => r.task), `scope-ws-${w.name}`, w.description ? `${w.path}\n${w.description}` : w.path, (e) => {
+        e.preventDefault();
+        setMenu({ workspaceId: w.id, x: e.clientX, y: e.clientY });
+      })}
+      {activeSession && expandedProjects.has(w.id) && !!rows.length && <NavTaskRows rows={rows} {...taskActions} />}
+    </div>;
+  };
 
   // A group's heading: folds it, takes entries of its kind dragged onto it, drags to reorder the groups of its kind,
   // right-click to edit.
@@ -644,6 +661,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
             onOpen={activeSession.onOpen}
           />
         )}
+        {activeSession && <NavAttention groups={summary.groups} total={summary.total} {...taskActions} />}
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
