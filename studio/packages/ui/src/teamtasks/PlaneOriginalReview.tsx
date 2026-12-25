@@ -6,6 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneUnityReview } from "./PlaneUnityReview.js";
+import { planeIntegrateAction, PlaneRemoteNotice, usePlaneRemotePush } from "./PlaneRemotePush.js";
 
 const fields = { environment: "验证环境", tested: "已测操作、预期和实际结果", untested: "未测项目和原因", artifacts: "截图、视频或测试记录链接" };
 const noEvidence = { environment: "", tested: "", untested: "", artifacts: "" };
@@ -36,6 +37,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
   const [editor, setEditor] = useState<"evidence" | "return" | null>(null);
   const [evidence, setEvidence] = useState<PlaneReviewEvidence>(review?.evidence ?? noEvidence);
   const [reason, setReason] = useState("");
+  const remote = usePlaneRemotePush(review, !hidePrimaryDecision && !!review?.evidence && job.delivery?.resultId === review.resultId && editor !== "return", busy);
   if (!review || !job.rootTaskId) return null;
   const taskId = job.rootTaskId, { resultId, commit } = review;
   const botVerifies = !!review.unity?.botVerification;
@@ -51,6 +53,8 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
   const selfTest = review.selfTest;
   const selfTestBlocked = selfTest?.state === "blocked" || selfTest?.state === "failed" || selfTest?.state === "unverified";
   const update = async (input: PlaneOriginalReviewAction) => {
+    if (input.action === "integrate" && review.preserveLocal && !remote.confirmed) return;
+    remote.reset();
     setBusy(true);
     setError("");
     try {
@@ -66,25 +70,28 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
       }
     } finally { setBusy(false); }
   };
-  const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state];
+  const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中"
+    : review.preserveLocal && review.state === "integrating" ? "远端推送待核对" : review.preserveLocal && review.state === "integrated" ? "已推送远端" : labels[review.state];
   const reviewTone = failedUnity || review.state === "blocked" ? "error" : review.state === "integrated" ? "ok" : "pending";
   // Only the job detail owns a preview. The review dialog already has its own player in the runtime tab.
   const replay = unity && showReplay && !!review.unity?.current?.video;
   const record = review.evidence ?? selfTest?.evidence;
   const findings = record ? <Evidence evidence={record} separateEnvironment={replay} method={replay && review.evidenceSource === "unity" ? review.unity?.current?.method : undefined} />
     : commit && !selfTest && <p className="side-note">这版还没有实测记录。执行工作树的验证见交付记录。</p>;
+  const heading = review.preserveLocal ? "独立验收" : "原工程验收";
   const version = <div className="plane-original-version">
     <div className="plane-original-review-title">
-      <strong>原工程验收</strong>
+      <strong>{heading}</strong>
       <span className="plane-original-review-badge" data-tone={reviewTone}>{reviewStatus}</span>
     </div>
     {(review.branch || commit) && <div className="plane-original-review-meta">
-      {review.branch && <p><GitBranch size={14} aria-hidden="true" />目标开发分支 <code>{review.branch}</code>{review.target && <code title={review.target}>{review.target.slice(0, 10)}</code>}</p>}
+      {review.branch && <p><GitBranch size={14} aria-hidden="true" />{review.preserveLocal ? "远端验收基准" : "目标开发分支"} <code>{review.preserveLocal ? "origin/" : ""}{review.branch}</code>{review.target && <code title={review.target}>{review.target.slice(0, 10)}</code>}</p>}
       {commit && <p><GitCommitHorizontal size={14} aria-hidden="true" />验收提交 <code title={commit}>{commit.slice(0, 10)}</code></p>}
     </div>}
     {review.message && <p className="side-note">{review.message}</p>}
   </div>;
-  return <section className="plane-original-review" aria-label="原工程验收">
+  return <section className="plane-original-review" aria-label={heading}>
+    {!hidePrimaryDecision && review.preserveLocal && <PlaneRemoteNotice review={review} />}
     {!replay && version}
     {review.canReturn && <p className="side-note">正在验证 {job.item.number}。退出 Unity 的运行模式并保存场景后切回开发。</p>}
     {!!review.localEdits?.length && <details><summary>原工程携带的本地改动 · {review.localEdits.length} 项</summary><ul>{review.localEdits.map((path) => <li key={path}>{path}</li>)}</ul></details>}
@@ -126,14 +133,15 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {(() => {
-      const showSwitch = canTest && !review.canReturn && !review.unity?.requiresRecording;
+      const showSwitch = canTest && !review.preserveLocal && !review.canReturn && !review.unity?.requiresRecording;
       const showBack = review.canReturn && review.state !== "integrating" && !!commit;
       const showIntegrate = !hidePrimaryDecision && !waitingForBot && !!review.evidence && (canTest || review.state === "integrating") && !!commit;
       const showReturn = !hidePrimaryDecision && canReturnDelivery && editor !== "return";
-      const showCheckbox = (!hidePrimaryDecision && (!waitingForBot && canTest || review.state === "integrating" && confirmGit)) || showSwitch || showBack;
+      const showCheckbox = (!review.preserveLocal && !hidePrimaryDecision && (!waitingForBot && canTest || review.state === "integrating" && confirmGit)) || showSwitch || showBack;
       const hasAnyAction = (onOpen && !!selfTest?.taskId) || (canRecord && selfTestBlocked && !review.unity?.usesSharedRunner) || canPrepare || showSwitch || showBack || (canRecord && editor !== "evidence") || showReturn || showIntegrate;
       if (!showCheckbox && !hasAnyAction) return null;
       return <div className="plane-original-review-footer">
+        {showIntegrate && review.preserveLocal && remote.confirmation}
         {showCheckbox && <label className="plane-original-review-confirm">
           <input type="checkbox" checked={savedUnity} onChange={(event) => setSavedUnity(event.target.checked)} />
           <span>已保存工程，Unity 已退出运行模式或未打开</span>
@@ -151,8 +159,8 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
           {canRecord && editor !== "evidence" && <button type="button" className="btn-ghost small" disabled={busy}
             onClick={() => { setEvidence(review.evidenceSource === "manual" ? review.evidence ?? noEvidence : noEvidence); setEditor("evidence"); }}>登记这版实测</button>}
           {showReturn && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditor("return")}>退回修改</button>}
-          {showIntegrate && <button type="button" className="btn-primary small" disabled={busy || confirmGit && !savedUnity || review.unity?.requiresRecording && review.unity.current?.state !== "ready"}
-            onClick={() => void update({ action: "integrate", resultId, commit })}>{review.state === "integrating" ? "核对推送并继续" : "接入并推送后通过"}</button>}
+          {showIntegrate && <button type="button" className="btn-primary small" disabled={busy || (review.preserveLocal ? !remote.confirmed : confirmGit && !savedUnity) || review.unity?.requiresRecording && review.unity.current?.state !== "ready"}
+            onClick={() => void update(planeIntegrateAction(review))}>{review.preserveLocal ? remote.label : review.state === "integrating" ? "核对推送并继续" : "接入并推送后通过"}</button>}
         </div>
       </div>;
     })()}

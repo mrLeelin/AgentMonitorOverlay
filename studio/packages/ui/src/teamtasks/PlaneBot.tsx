@@ -16,6 +16,7 @@ import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
 import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
 import { PlaneBotReviewDialog, type ReviewTab, type ReviewTabMeta } from "./PlaneBotReviewDialog.js";
 import { planeBotArchiveReason, planeBotNeedsReplan } from "./planeBotAttention.js";
+import { planeDeliveryFiles } from "./planeDeliveryFiles.js";
 import "./plane-bot.css";
 
 const status: Record<PlaneBotJob["state"], string> = {
@@ -125,9 +126,8 @@ export function planeReviewTabMeta(job: PlaneBotJob): ReviewTabMeta {
   const botPassed = !!job.originalReview?.unity?.botReport?.passed;
   const verified = botPassed && checks?.length ? checks.length : (checks?.filter((c) => c.status === "verified").length ?? 0);
   const checksBadge = checks?.length ? `${verified}/${checks.length}` : undefined;
-  const managed = job.mode === "managed" ? job.delivery : undefined;
-  const changedPaths = new Set(managed?.worktrees.flatMap((tree) => tree.changedPaths ?? []) ?? []);
-  const filesBadge = changedPaths.size ? `${changedPaths.size} 文件` : undefined;
+  const { paths, split } = planeDeliveryFiles(job);
+  const filesBadge = split ? `正式 ${split.formal.length} · 验收专用 ${split.fixtures.length}` : paths.size ? `${paths.size} 文件` : undefined;
   const review = job.originalReview;
   const diagnosticsAlert = !!(job.unityFailure || job.unityEnvironment
     || review?.state === "blocked" || review?.state === "stale"
@@ -139,7 +139,8 @@ export function planeReviewTabMeta(job: PlaneBotJob): ReviewTabMeta {
     || (!!unityState && unityState !== "ready" && unityState !== "failed")
     || (!!review?.unity?.botVerification && !review.unity.botReport?.passed && job.state === "executing")
   );
-  return { checksBadge, filesBadge, diagnosticsAlert, diagnosticsRunning };
+  const remoteReview = review?.preserveLocal && review.resultId === job.delivery?.resultId ? review : undefined;
+  return { checksBadge, filesBadge, diagnosticsAlert, diagnosticsRunning, remoteReview };
 }
 
 export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false, pageActions, splitDelivery = false, onOpenTab }: {
@@ -159,7 +160,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   const reviewableTrees = managed?.worktrees.filter((tree) => tree.changedPaths?.length !== 0) ?? [];
   const primaryTree = managed?.integratedWorktree ?? (reviewableTrees.length === 1 ? reviewableTrees[0] : undefined);
   const reviewDir = original ? job.project?.path : primaryTree?.cwd ?? (managed?.worktrees.length === 1 ? managed.worktrees[0]?.cwd : undefined);
-  const changedPaths = new Set(managed?.worktrees.flatMap((tree) => tree.changedPaths ?? []));
+  const { paths: changedPaths, split } = planeDeliveryFiles(job);
   const reviewTree = (tree: NonNullable<typeof managed>["worktrees"][number]) => openReview({
     workspaceId: job.workspaceId, worktreeSessionId: tree.sessionId, base: tree.baseCommit, baseLabel: "批准的基准",
   });
@@ -200,7 +201,17 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
     {error && <p className="form-error" role="alert">{error}</p>}
   </>;
   const engineering = managed && <section className="plane-bot-worktrees" aria-label="验收工程">
-      <div className="plane-bot-files-review">
+      {split ? <div className="plane-bot-delivery-files">
+        <div className="plane-bot-section-head">
+          <strong>正式改动 · {split.formal.length} 个文件</strong>
+          {!!split.formal.length && <button type="button" className="btn-primary small" onClick={() => openReview({ workspaceId: job.workspaceId, planeDelivery: { taskId: managed.rootTaskId, resultId: delivery.resultId } })}>查看正式改动</button>}
+        </div>
+        {split.formal.length ? <ul>{split.formal.map(path => <li key={path}><code>{path}</code></li>)}</ul> : <p className="side-note">本次交付没有正式文件改动。</p>}
+        <div className="plane-bot-section-head">
+          <p className="side-note">另有 {split.fixtures.length} 个验收专用文件，不接入开发分支。</p>
+          <button type="button" className="btn-ghost small" onClick={() => openReview({ workspaceId: job.workspaceId, base: split.base, commit: split.commit })}>查看完整验收版 · {split.formal.length + split.fixtures.length} 个文件</button>
+        </div>
+      </div> : <div className="plane-bot-files-review">
         <div>
           <strong>专题文件 Review</strong>
           <p className="side-note">{original ? "按本工单执行会话的文件编辑记录查看。" :
@@ -209,7 +220,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
         </div>
         {original && taskId && <button type="button" className="btn-ghost small" onClick={() => openReview({ workspaceId: job.workspaceId, planeDelivery: { taskId, resultId: delivery.resultId } })}>打开专题 Review</button>}
         {!original && primaryTree && <button type="button" className="btn-ghost small" onClick={() => reviewTree(primaryTree)}>打开专题 Review</button>}
-      </div>
+      </div>}
       {reviewDir && <div className="plane-bot-review-location">
         <div className="plane-bot-section-head">
           <strong>验收工程</strong>
@@ -220,7 +231,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
         </div>
         <code className="plane-bot-path-box" title={reviewDir}>{reviewDir}</code>
       </div>}
-      {!!managed.worktrees.length && <details className="plane-bot-worktrees-group" open={!primaryTree && reviewableTrees.length > 1 || !job.manualIntake}>
+      {!!managed.worktrees.length && <details className="plane-bot-worktrees-group" open={!split && (!primaryTree && reviewableTrees.length > 1 || !job.manualIntake)}>
         <summary className="plane-bot-worktrees-summary">
           <span>执行工作树 · {managed.worktrees.length} 项</span>
           <svg className="plane-bot-disclosure-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5" /></svg>
@@ -231,7 +242,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
               <strong>{tree.title || "执行工作树"}</strong>
               <span className="plane-bot-worktree-meta">{tree.changedPaths?.length ?? 0} 个改动路径 · {tree.integrations?.length ?? 0} 项前置接入</span>
             </div>
-            <button type="button" className="btn-ghost small" onClick={() => reviewTree(tree)}>查看改动</button>
+            {!split && <button type="button" className="btn-ghost small" onClick={() => reviewTree(tree)}>查看改动</button>}
           </div>
           {tree.cwd && (!reviewDir || tree.cwd !== reviewDir || managed.worktrees.length > 1) && <code className="plane-bot-path-box" title={tree.cwd}>{tree.cwd}</code>}
           <details className="plane-bot-evidence-disclosure"><summary>

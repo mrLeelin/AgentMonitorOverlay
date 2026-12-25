@@ -6,6 +6,7 @@ import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
+import { planeIntegrateAction, usePlaneRemotePush } from "../teamtasks/PlaneRemotePush.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import { DeliveryArtifacts, DeliveryEvidence } from "./DeliveryEvidence.js";
 import "./workflow.css";
@@ -196,7 +197,9 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     && !(matchingOriginal.unity?.requiresRecording && matchingOriginal.unity.current?.state !== "ready");
   const confirmGit = !!matchingOriginal && (matchingOriginal.state !== "integrating" || matchingOriginal.needsCheckoutConfirmation !== false);
   const canOriginalReturn = !!matchingOriginal && matchingOriginal.state !== "integrating" && matchingOriginal.state !== "integrated";
-  const effectiveMode: "integrate" | "only" = canIntegrate ? mode : "only";
+  const preserveLocal = !!matchingOriginal?.preserveLocal;
+  const effectiveMode: "integrate" | "only" = !canIntegrate ? "only" : preserveLocal && matchingOriginal.state === "integrating" ? "integrate" : mode;
+  const remote = usePlaneRemotePush(matchingOriginal, effectiveMode === "integrate" && !rejecting, pending);
 
   const submitUserReview = async (accept: boolean) => {
     if (inFlight.current || submissionDisabled) return;
@@ -211,11 +214,13 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
 
   const submitOriginal = async (action: "integrate" | "return") => {
     if (inFlight.current || submissionDisabled || !matchingOriginal) return;
+    if (action === "integrate" && preserveLocal && !remote.confirmed) return;
+    remote.reset();
     inFlight.current = true;
     setPending(true); setError("");
     try {
       const payload = action === "integrate"
-        ? { action: "integrate" as const, resultId: result.id, commit: matchingOriginal.commit! }
+        ? planeIntegrateAction(matchingOriginal)
         : { action: "return" as const, resultId: result.id, commit: matchingOriginal.commit, text: review.trim() };
       const updated = await call(link, "POST /api/team-board/local/:id/bot/original-review", { id: result.taskId }, payload);
       onJobChange?.(updated);
@@ -228,9 +233,9 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   if (unified) {
     const needsUnityForReject = !!(canOriginalReturn && matchingOriginal?.canReturn);
     const acceptLabel = pending ? "正在处理…" : effectiveMode === "integrate"
-      ? (matchingOriginal?.state === "integrating" ? "核对推送并继续" : "确认推送并通过")
+      ? (preserveLocal ? remote.label : matchingOriginal?.state === "integrating" ? "核对推送并继续" : "确认推送并通过")
       : "验收通过";
-    const acceptDisabled = cannotSubmit || (effectiveMode === "integrate" && confirmGit && !savedUnity);
+    const acceptDisabled = cannotSubmit || (effectiveMode === "integrate" && (preserveLocal ? !remote.confirmed : confirmGit && !savedUnity));
     return <div className="workflow-user-review workflow-user-review-unified" data-testid="workflow-user-review">
       {error && <p className="error" role="alert">审核未完成：{error}</p>}
       {mismatch && !waitingForBot && <label className="workflow-review-field">依据差异处理说明<textarea className="field" value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
@@ -246,15 +251,16 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
       <div className="workflow-unified-bar">
         <div className="workflow-unified-left">
           {canIntegrate && <div className="workflow-mode-switch" role="group" aria-label="通过方式">
-            <button type="button" aria-pressed={effectiveMode === "integrate"} disabled={pending} onClick={() => setMode("integrate")}>接入并推送{matchingOriginal?.branch ? ` origin/${matchingOriginal.branch}` : ""}</button>
+            <button type="button" aria-pressed={effectiveMode === "integrate"} disabled={pending} onClick={() => setMode("integrate")}>{preserveLocal ? "仅推送远端" : "接入并推送"}{!preserveLocal && matchingOriginal?.branch ? ` origin/${matchingOriginal.branch}` : ""}</button>
             <button type="button" aria-pressed={effectiveMode === "only"} disabled={pending || matchingOriginal?.state === "integrating"} onClick={() => setMode("only")}>仅标记通过</button>
           </div>}
-          {((effectiveMode === "integrate" && confirmGit) || needsUnityForReject) && <label className="workflow-unity-confirm">
+          {effectiveMode === "integrate" && preserveLocal && remote.confirmation}
+          {((effectiveMode === "integrate" && !preserveLocal && confirmGit) || needsUnityForReject) && <label className="workflow-unity-confirm">
             <input type="checkbox" checked={savedUnity} disabled={pending} onChange={(e) => setSavedUnity(e.target.checked)} />
             <span>Unity 已退出运行模式</span>
           </label>}
           {!canIntegrate && waitingForBot && <span className="side-note">机器人验收中，需要修改时可直接点右侧「退回修改」。</span>}
-          {!canIntegrate && !waitingForBot && <span className="side-note">{matchingOriginal ? "仅更新工单状态。如需接入并推送，请在「诊断与日志」准备验收版本。" : hint}</span>}
+          {!canIntegrate && !waitingForBot && <span className="side-note">{preserveLocal ? "仅更新工单状态。推送前请在「诊断与日志」核对远端版本及复测记录。" : matchingOriginal ? "仅更新工单状态。如需接入并推送，请在「诊断与日志」准备验收版本。" : hint}</span>}
         </div>
         <div className="workflow-review-actions">
           <button type="button" className="btn-ghost small workflow-return-btn" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((open) => !open)}>退回修改</button>

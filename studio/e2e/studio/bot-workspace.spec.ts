@@ -648,6 +648,9 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
       botSessionId: home.id, taskId: null, item: { number, title }, state,
     });
     const executing = job("TALUO-13", "补齐 Plane Bot 接单说明", "executing");
+    executing.activity = { startedAt: new Date(Date.now() - 4_200_000).toISOString(), consecutiveFailures: 3,
+      workers: [{ taskId: "worker-review", stage: "reviewed", title: "核对验收结果", since: Date.now() - 600_000, calls: 82, compactions: 2 },
+        { taskId: "worker-normal", stage: "observe", title: "检查工单详情", readOnly: true, since: Date.now() - 120_000, calls: 12, compactions: 0 }] };
     const plan = job("TALUO-12", "对照 AMO Studio 与 Orca 的机器人协作流程并汇总需要继续验证的事项", "awaiting-approval");
     const review = job("TALUO-11", "验证 Bot 请求重试不会重复派发", "review");
     let jobs: PlaneBotJob[] = [{ ...executing, manualIntake: true }];
@@ -680,6 +683,11 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(bot.name);
     await expect(dialog.getByText(executing.item.number, { exact: true })).toBeVisible();
     await expect(dialog.getByText(executing.item.title, { exact: true })).toBeVisible();
+    const activity = dialog.getByRole("region", { name: "工单执行情况" });
+    await expect(activity).toContainText("连续 3 次验收失败");
+    await expect(activity.locator('[data-stage="reviewed"]')).toHaveText("已提请主控复核核对验收结果10 分钟内未观察到文件修改 · 工具调用 82 次 · 上下文压缩 2 次");
+    await expect(activity.locator('[data-stage="observe"]')).toHaveText("执行中检查工单详情只读任务已用 2 分钟 · 工具调用 12 次 · 上下文压缩 0 次");
+    await screenshot(app, "studio", "plane-worker-progress", page);
     await dialog.getByLabel("关闭", { exact: true }).click();
     await expect(openJob).toBeFocused();
 
@@ -697,6 +705,8 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expectAboveComposer();
     await screenshot(app, "studio", "plane-bot-single-review-light-narrow", page);
 
+    executing.activity = { startedAt: new Date(Date.now() - 480_000).toISOString(), consecutiveFailures: 0,
+      workers: [{ taskId: "worker-review", stage: "switching", title: "切换执行上下文" }] };
     jobs = [executing, plan, review];
     await page.reload();
     await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
@@ -707,6 +717,11 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expect(rows.nth(1).getByRole("button", { name: "验收交付" })).toBeInViewport();
     await expect(rows.nth(2).getByRole("button", { name: "查看工单" })).toBeInViewport();
     await screenshot(app, "studio", "plane-bot-jobs-narrow", page);
+    await rows.nth(2).getByRole("button", { name: "查看工单" }).click();
+    await expect(activity).toHaveText("执行情况开工 8 分钟交接中切换执行上下文");
+    await expect(activity.locator(".plane-activity-counts")).toHaveCount(0);
+    await screenshot(app, "studio", "plane-worker-handoff-narrow", page);
+    await dialog.getByLabel("关闭", { exact: true }).click();
     await toggle.click();
     await expect(rows.first()).toBeHidden();
     await expect(toggle).toContainText("2 项待处理");

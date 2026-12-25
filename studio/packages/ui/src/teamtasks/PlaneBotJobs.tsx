@@ -4,6 +4,7 @@ import { IconChevronRight } from "../chat/icons.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { planeBotNeedsAttention } from "./planeBotAttention.js";
+import { PlaneJobActivity } from "./PlaneJobActivity.js";
 import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus } from "./PlaneBot.js";
 
 function jobKey(job: PlaneBotJob) { return job.jobId ?? `item:${job.itemId}:${job.taskId ?? job.botSessionId ?? ""}`; }
@@ -106,6 +107,7 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false, initialJo
       <strong>{row.item.number} · {row.item.title}</strong>
       <span className="plane-bot-job-status">{planeBotStatus(row)}</span>
       <IconChevronRight />
+      <PlaneJobActivity job={row} compact />
     </button>
   </li>;
   const related = job && (job.topicId || job.botTaskId || job.taskId) ? <section className="plane-bot-job-related" aria-label="相关工作">
@@ -153,6 +155,7 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false, initialJo
         <span className="plane-bot-job-progress" role="status">{planeBotStatus(job)}</span>
       </header>
       <div className="plane-bot-job-content">
+        <PlaneJobActivity job={job} />
         {error && <p className="form-error">工单更新失败。<button type="button" className="btn-ghost small" onClick={reload}>重试</button></p>}
         {job.state === "failed" && job.error && <p className="form-error">{job.error}</p>}
         {job.state === "awaiting-approval" && !job.jobId && <p className="settings-hint">到团队看板的原单上确认。</p>}

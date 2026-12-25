@@ -1,5 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
+import type { PlaneOriginalReview } from "@amo-studio/protocol";
 import { Modal } from "../lib/Modal.js";
+import { PlaneRemoteNotice } from "./PlaneRemotePush.js";
 import "./plane-bot.css";
 
 export type ReviewTab = "runtime" | "source" | "diagnostics";
@@ -7,6 +9,7 @@ export type ReviewTab = "runtime" | "source" | "diagnostics";
 export interface ReviewTabMeta {
   checksBadge?: string;
   filesBadge?: string;
+  remoteReview?: PlaneOriginalReview;
   diagnosticsAlert?: boolean;
   diagnosticsRunning?: boolean;
 }
@@ -15,7 +18,7 @@ export type ReviewStatusTone = "neutral" | "pending" | "running" | "success" | "
 
 export function PlaneBotReviewDialog({ label, title, badge, subtitle, status, statusTone, hasDelivery, splitDelivery, awaitingReview, tabMeta, footerLeft, footer, className = "", backdropClassName = "", testId, busy = false, onClose, children }: {
   label: string;
-  title: string;
+  title: ReactNode;
   badge?: string;
   subtitle?: ReactNode;
   status?: string;
@@ -60,6 +63,7 @@ export function PlaneBotReviewDialog({ label, title, badge, subtitle, status, st
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
+      {tabMeta?.remoteReview && <PlaneRemoteNotice review={tabMeta.remoteReview} />}
       {splitDelivery && <div className="plane-bot-review-tabs" role="tablist" aria-label="交付视图">
         <button type="button" className="plane-bot-review-tab" role="tab" aria-selected={view === "runtime"} onClick={() => select("runtime")}>
           <span>1. 看效果</span>

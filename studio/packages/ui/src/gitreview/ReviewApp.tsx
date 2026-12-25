@@ -47,6 +47,7 @@ import { inAmo } from "../lib/where.js";
 import { VisualReview } from "./VisualReview.js";
 import { WindowPlaceholder } from "../shell/WindowControls.js";
 import { TurnReview } from "./TurnReview.js";
+import { formalCommitFiles, planeDeliveryFiles, projectDeliveryFiles } from "../teamtasks/planeDeliveryFiles.js";
 import { SessionChangesReview } from "./SessionChangesReview.js";
 import { useReviewDrag } from "./useReviewDrag.js";
 import { RemoteReviewScope, RemoteStaleBar, remoteProjectPath, remoteWorkspace, useRemoteReview } from "../remote/reviewer.js";
@@ -75,7 +76,7 @@ export function ReviewApp() {
         const ws = remote ? remoteWorkspace(target.workspaceId, remote.device) : host.state.workspaces.find((w) => w.id === target.workspaceId);
         if (!ws) return <WindowPlaceholder title="Git Review">项目不存在或已移除。</WindowPlaceholder>;
         if (target.planeDelivery) return workbenchEntries(settings).teamTasksEnabled
-          ? <TurnReview key={`${ws.id}:plane:${target.planeDelivery.resultId}`} link={link} workspace={ws} planeDelivery={target.planeDelivery} file={null} nonce={target.nonce ?? ""} />
+          ? <PlaneDeliveryReview key={`${ws.id}:plane:${target.planeDelivery.taskId}:${target.planeDelivery.resultId}`} link={link} state={host.state} workspace={ws} delivery={target.planeDelivery} nonce={target.nonce ?? ""} />
           : <WindowPlaceholder title="Git Review">{settings ? "团队任务入口已关闭。" : "正在读取团队任务设置…"}</WindowPlaceholder>;
         if (target.sessionId && target.sessionChanges) {
           const session = !remote ? host.state.sessions.find((s) => s.id === target.sessionId && s.workspaceId === ws.id) : undefined;
@@ -120,6 +121,32 @@ export function ReviewApp() {
   );
 }
 
+function PlaneDeliveryReview({ link, state, workspace, delivery, nonce }: {
+  link: HostLink; state: StateSnapshot; workspace: Workspace; delivery: NonNullable<ReviewTarget["planeDelivery"]>; nonce: string;
+}) {
+  const [scope, setScope] = useState<"recorded" | { base: string; commit: string; files: Set<string>; nonce: string }>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      const job = await call(link, "GET /api/team-board/local/:id/bot", { id: delivery.taskId });
+      // Original-directory deliveries still use the Host's recorded edits.
+      if (!job || job.useWorktree === false) return "recorded" as const;
+      const { split } = planeDeliveryFiles(job);
+      if (!split || job.rootTaskId !== delivery.taskId || job.workspaceId !== workspace.id || job.delivery?.resultId !== delivery.resultId) throw new Error("工单交付已变化，请回到工单重新打开。");
+      const { root } = await call(link, "GET /api/workspaces/:id/git/status", { id: workspace.id });
+      if (!root) throw new Error("无法确认项目的仓库根目录。");
+      return { base: split.base, commit: split.commit, files: projectDeliveryFiles(root, workspace.path, split.formal), nonce };
+    };
+    setError("");
+    load().then(value => { if (live) setScope(value); }, cause => { if (live) setError(cause instanceof Error ? cause.message : String(cause)); });
+    return () => { live = false; };
+  }, [link, workspace.id, workspace.path, delivery.taskId, delivery.resultId, nonce]);
+  if (!scope || scope !== "recorded" && scope.nonce !== nonce) return <WindowPlaceholder title="Git Review">{error || "正在核对工单交付…"}</WindowPlaceholder>;
+  if (scope === "recorded") return <TurnReview link={link} workspace={workspace} planeDelivery={delivery} file={null} nonce={nonce} />;
+  return <ReviewPage link={link} state={state} workspace={workspace} sessionId={null} commit={scope.commit} base={{ sha: scope.base, label: null }} formalFiles={scope.files} />;
+}
+
 /** A file the page was asked to show (stage 13: 用 git diff 看, and the viewer's 改动 mode). */
 export interface ReviewSelect {
   /** Absolute, or relative to the project. */
@@ -153,6 +180,7 @@ export function ReviewPage({
   sessionId,
   worktreeSessionId,
   commit = null,
+  formalFiles,
   base: given = null,
   select = null,
   refresh,
@@ -169,6 +197,8 @@ export function ReviewPage({
   worktreeSessionId?: string;
   /** A commit's window (S13-B, from 历史): that commit's changes, read-only. */
   commit?: string | null;
+  /** Only for a Plane delivery. An empty set must never expand to the whole candidate. */
+  formalFiles?: ReadonlySet<string>;
   /**
    * 外部打开 Review (2026-10-18): what to compare with instead — the working tree against it (本分支 with this base,
    * comments as usual), or with `commit`, the commit against it.
@@ -372,14 +402,15 @@ export function ReviewPage({
     call(link, "GET /api/workspaces/:id/git/commit", { id: workspace.id }, undefined, { ...gitScope, sha: commit, ...(given ? { base: given.sha } : {}) })
       .then((c) => {
         if (!live) return;
-        setShownCommit(c);
-        setSelected(orderOf(c.files, prefsRef.current.layout)[0]?.path ?? null);
+        const shown = formalFiles ? { ...c, files: formalCommitFiles(c.files, formalFiles) } : c;
+        setShownCommit(shown);
+        setSelected(orderOf(shown.files, prefsRef.current.layout)[0]?.path ?? null);
       })
       .catch((err: unknown) => live && setLoadError(err instanceof HostApiError ? err.message : String(err)));
     return () => {
       live = false;
     };
-  }, [link, workspace.id, gitScope, commit, given?.sha]); // eslint-disable-line react-hooks/exhaustive-deps -- the base by value
+  }, [link, workspace.id, gitScope, commit, given?.sha, formalFiles]); // eslint-disable-line react-hooks/exhaustive-deps -- the base by value
 
   // Asked for a file (用 git diff 看): the uncommitted changes (or, opened with a base, the working tree against it), read
   // again, then that file, or a word that it has none.
@@ -683,7 +714,7 @@ export function ReviewPage({
           <VisualReview link={link} workspaceId={workspace.id} taskId={state.sessions.find(s => s.id === sessionId)?.taskId ?? undefined}/>
           {inAmo() && status?.repo && <Rehearsal link={link} workspaceId={workspace.id} worktree={worktreeSessionId} tasks={state.tasks} sessionTask={state.sessions.find(s => s.id === sessionId)?.taskId}/>}
         </>}
-        workspaceName={workspace.name}
+        workspaceName={formalFiles ? `正式改动 · ${workspace.name}` : workspace.name}
         worktreePath={worktreeSessionId ? workspace.path : undefined}
         commit={commit}
         shownCommit={shownCommit}

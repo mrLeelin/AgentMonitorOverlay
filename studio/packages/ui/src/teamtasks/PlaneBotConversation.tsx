@@ -10,6 +10,8 @@ import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus, planeReviewTabMeta } from "./PlaneBot.js";
 import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
+import { PlaneJobActivity } from "./PlaneJobActivity.js";
+import { BotAvatar } from "../bots/BotAvatar.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
 import { PlaneBotReviewDialog, type ReviewStatusTone } from "./PlaneBotReviewDialog.js";
 import { planeBotArchiveReason, planeBotNeedsAttention, planeBotNeedsReplan } from "./planeBotAttention.js";
@@ -42,7 +44,7 @@ export function SidebarPlaneJob({ link, ticket, botId, tasks, onOpen, onClose }:
     {() => error ? <p role="alert" className="form-error">{error} <button type="button" className="btn-ghost small" onClick={reload}>重试</button></p>
       : <p role="status" className="dim">{job === null ? "工单已归档或移除。" : "正在加载工单…"}</p>}
   </PlaneBotReviewDialog>;
-  return <ConversationJob link={link} job={job} botName={ticket.botName} tasks={tasks} onUpdate={setJob} onArchived={onClose} onReload={reload} onOpen={onOpen} onClose={onClose} loadError={error} />;
+  return <ConversationJob link={link} job={job} botName={ticket.botName} botAvatar={ticket.botAvatar} tasks={tasks} onUpdate={setJob} onArchived={onClose} onReload={reload} onOpen={onOpen} onClose={onClose} loadError={error} />;
 }
 
 export function PlaneBotConversation({ link, bot, session, sessions, tasks, onOpen }: {
@@ -77,13 +79,13 @@ export function PlaneBotConversation({ link, bot, session, sessions, tasks, onOp
       {showList ? <IconChevronDown /> : <IconChevronRight />}
     </button>}
     <ul className="plane-bot-conversation-list" id={listId} hidden={!showList}>
-      {ordered.map((job) => <ConversationJob key={job.jobId} link={link} job={job} botName={bot.name} tasks={tasks} onUpdate={update} onArchived={remove} onReload={reload} onOpen={onOpen} inTicketChat={job.botSessionId === session?.id} />)}
+      {ordered.map((job) => <ConversationJob key={job.jobId} link={link} job={job} botName={bot.name} botAvatar={bot.avatar} tasks={tasks} onUpdate={update} onArchived={remove} onReload={reload} onOpen={onOpen} inTicketChat={job.botSessionId === session?.id} />)}
     </ul>
   </section>;
 }
 
-function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onReload, onOpen, onClose, loadError, inTicketChat }: {
-  link: HostLink; job: PlaneBotJob; botName: string; tasks: readonly Task[]; onUpdate(job: PlaneBotJob): void; onArchived(jobId: string): void; onReload(): void; onOpen(id: string, sessionId?: string): void; onClose?(): void; loadError?: string; inTicketChat?: boolean;
+function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArchived, onReload, onOpen, onClose, loadError, inTicketChat }: {
+  link: HostLink; job: PlaneBotJob; botName: string; botAvatar?: string | null; tasks: readonly Task[]; onUpdate(job: PlaneBotJob): void; onArchived(jobId: string): void; onReload(): void; onOpen(id: string, sessionId?: string): void; onClose?(): void; loadError?: string; inTicketChat?: boolean;
 }) {
   const [open, setOpen] = useState(!!onClose);
   const close = () => { setOpen(false); onClose?.(); };
@@ -99,7 +101,8 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
   const topicTaskCount = hasTopic && archiveReason ? planeBotTopicTaskCount(tasks, rootTaskId, topicId) : 0;
   const canArchiveTopic = topicTaskCount > 0;
   const plan = job.state === "awaiting-approval";
-  const ticketLabel = job.delivery ? `${job.item.number} · ${botName}` : `${botName} · ${job.item.number}`;
+  const identity = <span className="plane-job-identity"><BotAvatar name={botName} avatar={botAvatar} size={job.delivery ? 18 : 24} />{botName}</span>;
+  const ticketLabel = <>{job.item.number} · {identity}</>;
   const status = task?.archivedAt ? "工单已归档" : planeBotStatus(job, task?.column === "done");
   const decisionPreview = job.decisions?.[0]?.question;
   const needsReplan = planeBotNeedsReplan(job);
@@ -188,7 +191,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
       {failedArchiveButton}
       <button type="button" className={`btn-${needsReplan || plan || needsUser || job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{next}</button>
     </div></li>}
-    {open && <PlaneBotReviewDialog label="Bot 工单" title={job.delivery ? job.item.title : botName} badge={job.delivery ? undefined : job.item.number} subtitle={job.delivery ? ticketLabel : job.item.title} status={status} statusTone={statusTone}
+    {open && <PlaneBotReviewDialog label="Bot 工单" title={job.delivery ? job.item.title : identity} badge={job.delivery ? undefined : job.item.number} subtitle={job.delivery ? ticketLabel : job.item.title} status={status} statusTone={statusTone}
       hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={awaitingReview} tabMeta={splitDelivery ? planeReviewTabMeta(job) : undefined} onClose={close}
       footerLeft={!splitDelivery && hasCanvasLink ? <PlaneBotCanvasLink job={job} /> : undefined}
       footer={<>
@@ -219,6 +222,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
         {task && job.delivery && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={onOpen} planeBot={job.manualIntake ? "manual" : true}
           separatePlaneReview={!!job.originalReview} waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} unityRun={job.originalReview?.unity?.current} splitDelivery={splitDelivery}
           originalReview={job.originalReview} onJobChange={onUpdate} onOpenDiagnostics={() => openTab("diagnostics")} />}
+        {!splitDelivery && <PlaneJobActivity job={job} />}
         {!splitDelivery && <PlaneBotExecutionLocation job={job} layout="grid" />}
         {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note plane-bot-diag-aside-item plane-bot-policy-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>
           <svg className="plane-bot-policy-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></svg>
