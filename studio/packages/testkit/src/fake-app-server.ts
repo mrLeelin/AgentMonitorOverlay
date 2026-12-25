@@ -342,8 +342,8 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     return t;
   };
 
-  const threadResponse = (t: FakeThread) => ({
-    thread: threadView(t),
+  const threadResponse = (t: FakeThread, withTurns = true) => ({
+    thread: threadView(t, withTurns),
     model: t.model,
     modelProvider: t.modelProvider,
     cwd: t.cwd,
@@ -546,7 +546,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       client.subscriptions.add(t.id);
       // Late subscribers receive approvals that are still pending.
       for (const p of pending.values()) if (p.threadId === t.id) send(client, { id: p.requestId, method: p.method, params: p.params });
-      return threadResponse(t);
+      return threadResponse(t, params.excludeTurns !== true);
     },
     "thread/unsubscribe": (client, params) => ({ status: client.subscriptions.delete(requireThread(params).id) ? "unsubscribed" : "notSubscribed" }),
     "mcpServerStatus/list": () => ({

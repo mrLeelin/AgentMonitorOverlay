@@ -1053,6 +1053,18 @@ describe("CodexRuntime", () => {
       await until(() => session(s.id).status === "idle", "stopped");
     });
 
+    it("reconciles a running server turn even if the local session was idle at restart", async () => {
+      const s = await startBusy();
+      const turnId = runningTurn(s).id;
+      store.updateSession(s.id, { status: "idle" });
+      const { next } = coldHost();
+      await next.interrupt(s.id, { person: true });
+      expect(fakeCalls("thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, excludeTurns: true });
+      expect(fakeCalls("thread/read").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, includeTurns: true });
+      expect(fakeCalls("turn/interrupt").map(c => c.params)).toEqual([{ threadId: s.runtimeRef, turnId }]);
+      await until(idle(s.id), "stopped");
+    });
+
     it("keeps the message and stops nothing when no turn can be confirmed", async () => {
       const s = await startBusy();
       const { next } = coldHost("all");
@@ -1253,8 +1265,47 @@ describe("CodexRuntime", () => {
         return client;
       });
       const next = new CodexRuntime({ store, servers: cold, profiles: PROFILES });
-      return { next, release, given, restored: () => (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds") };
+      return { next, cold, release, given, restored: () => (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds") };
     };
+
+    it("dispatches a new worker and a restored sibling without waiting for an unrelated cold thread", async () => {
+      const start = (text: string) => runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text });
+      const first = await start("older");
+      await until(idle(first.id));
+      const sibling = await start("other");
+      await until(idle(sibling.id));
+      const lead = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+      const worker = store.createTask({ title: "执行", workspaceId: workspace.id, managerTaskId: lead.id });
+      const { next, cold, release, given, restored } = holdingHost("thread/resume");
+      const all = restored();
+      await given;
+      const waiting = next.sendMessage(first.id, "after restore");
+      const independent = Promise.all([
+        next.choices("p-ds"),
+        next.startSession({ taskId: worker.id, topicId: null, profileId: "p-ds", workspace, text: "new dispatch" }),
+        next.sendMessage(sibling.id, "sibling dispatch"),
+      ]);
+      try {
+        await until(() => !!store.listSessions({ taskId: worker.id })[0] && lastAgent(sibling.id)?.markdown === "FAKE: sibling dispatch", "independent dispatch", 2000);
+        const [choices, fresh] = await independent;
+        expect(choices.models.length).toBeGreaterThan(0);
+        await until(idle(fresh.id));
+        expect(lastAgent(fresh.id)?.markdown).toContain("new dispatch");
+        expect(lastAgent(first.id)?.markdown).toBe("FAKE: older");
+        expect(next.checkpoint(cold.handles)).toBeUndefined();
+        expect(fakeCalls("thread/resume").map(c => c.params)).toEqual([
+          expect.objectContaining({ threadId: first.runtimeRef, excludeTurns: true }),
+          expect.objectContaining({ threadId: sibling.runtimeRef, excludeTurns: true }),
+        ]);
+      } finally {
+        release();
+        await Promise.all([all, waiting, independent]);
+      }
+      await until(idle(first.id));
+      expect(next.checkpoint(cold.handles)).toBeDefined();
+      expect(lastAgent(first.id)?.markdown).toBe("FAKE: after restore");
+      expect(fakeCalls("turn/start")).toHaveLength(5);
+    });
 
     it("writes nothing to a session switched to another channel while its goal was read after the resume", async () => {
       const s = await startBusy();

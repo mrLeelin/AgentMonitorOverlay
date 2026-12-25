@@ -138,7 +138,7 @@ export class CodexAsks {
     };
     if (!pending || pending.claimed) throw stale();
     const key = approvalKey(sessionId, String(pending.requestId));
-    const handle = await this.core.handleFor(pending.profileId).catch((error: unknown) => {
+    const handle = await this.core.handleFor(pending.profileId, sessionId).catch((error: unknown) => {
       if (this.approvals.get(key) !== pending || pending.claimed) throw stale();
       throw error;
     });
@@ -193,7 +193,7 @@ export class CodexAsks {
     }
     const pending = this.questions.get(itemId);
     if (!pending || pending.sessionId !== sessionId) throw new Error(`question ${itemId} is not pending`);
-    const handle = await this.core.handleFor(pending.profileId);
+    const handle = await this.core.handleFor(pending.profileId, sessionId);
     const item = this.core.store.getItem(itemId);
     const session = this.core.store.getSession(sessionId);
     if (pending.kind === "form" && session?.taskId && this.core.store.getTask(session.taskId)?.lead && (item?.type !== "question" || item.serverName !== "amo")) {

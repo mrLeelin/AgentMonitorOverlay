@@ -97,6 +97,6 @@ export interface CodexCore extends RuntimeCore {
   knownState(id: Id): SessionState | undefined;
   /** The session whose thread this is. */
   findByThread(threadId: string): Session | undefined;
-  handleFor(profileId: Id): Promise<CodexServerHandle>;
+  handleFor(profileId: Id, sessionId: Id): Promise<CodexServerHandle>;
   profile(id: Id): ModelProfile;
 }

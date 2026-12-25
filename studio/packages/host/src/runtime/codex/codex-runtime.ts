@@ -4,6 +4,7 @@ import { relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
+import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -113,8 +114,9 @@ export abstract class CodexRuntime extends RuntimeBase {
   private readonly attached = new Map<CodexServerHandle["client"], () => void>();
   private readonly detaching = new StopOnce();
   private readonly liveClients = new Map<Id, CodexServerHandle["client"]>();
-  /** A connection is usable for turns only after its persisted threads have been loaded again. */
+  /** Shutdown and transfer need the whole connection. A turn only depends on its own subscription. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
+  private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], Map<Id, Promise<void>>>();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
   private readonly modelCache = new Map<Id, { at: number; models: ModelOption[] }>();
@@ -135,7 +137,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       sessionState: (id) => this.sessionState(id),
       knownState: (id) => this.state.get(id),
       findByThread: (threadId) => this.findByThread(threadId),
-      handleFor: (profileId) => this.handleFor(profileId),
+      handleFor: (profileId, id) => this.handleFor(profileId, { id }),
       profile: (id) => this.profile(id),
     };
     this.asks = new CodexAsks(core, (...args) => this.sessionPolicy.agentCommandProblem(...args));
@@ -172,7 +174,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private readonly onReady = (handle: CodexServerHandle) => {
     if (this.detaching.started) return;
     this.attach(handle);
-    void this.restore(handle).catch((err: unknown) => this.emit("log", "resubscribe failed: " + String(err)));
+    void this.restore(handle);
   };
 
   /** An injected manager can outlive this Host. Release only our subscriptions, never its clients. */
@@ -193,7 +195,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   checkpoint(handles: Map<string, CodexServerHandle>): CodexCheckpoint | undefined {
     // A failover callback closes over its original dispatch guard. Wait for the next
     // output rather than transferring that authority, or starting the message twice.
-    if (this.goalMutations.size) return;
+    if (this.goalMutations.size || [...handles.values()].some(h => this.restoringSessions.has(h.client))) return;
     const sessions = new Map<Id, SessionState>();
     for (const [id, state] of this.state) {
       if (state.failover || state.unconfirmedActive) return;
@@ -251,7 +253,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     if (input.reopenSessionId && !input.beforeDispatch) throw Object.assign(new Error("重开恢复缺少当前任务校验。"), { code: "conflict" });
     const profile = this.profile(input.profileId);
-    const handle = await this.handleFor(profile.id);
+    const handle = await this.handleFor(profile.id, input.reopenSessionId ? { id: input.reopenSessionId } : "server");
     const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
     const token = isolatedOrderOwner(this.store, input.taskId) ? undefined : this.options.identities?.issue(bot);
     const options = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "codex", input.options);
@@ -316,7 +318,7 @@ export abstract class CodexRuntime extends RuntimeBase {
         throw Object.assign(new Error("只支持在 Codex 工作台主会话中原地升级。"), { code: "conflict" });
       }
       const threadId = source.runtimeRef;
-      const handle = await this.handleFor(source.profileId);
+      const handle = await this.handleFor(source.profileId, source);
       recheck();
       const before = await handle.client.request("thread/resume", { threadId, excludeTurns: true }, { timeoutMs: 10000 });
       await this.readGoal(handle, source);
@@ -343,7 +345,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const threadId = source.runtimeRef;
       const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
       if (!threadId || (inTurn(source.status) && !this.betweenTurns(sessionId))) throw conflict("Codex 的当前回合还未结束，无法切换工作目录。");
-      const handle = await this.handleFor(source.profileId);
+      const handle = await this.handleFor(source.profileId, source);
       recheck();
       const before = await handle.client.request("thread/resume", { threadId, excludeTurns: true }, { timeoutMs: 10000 });
       if (before.thread.id !== threadId || before.thread.status?.type !== "idle") throw conflict("Codex 原线程尚未空闲，无法切换工作目录。");
@@ -496,7 +498,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     this.checkGoalPurpose(session, options.purpose);
     if (session.runtimeRef) this.requireLeadThread(session);
-    const handle = await this.handleFor(session.profileId);
+    const handle = await this.handleFor(session.profileId, session);
     if (this.exclusiveTurn(sessionId)) throw Object.assign(new Error("Codex 正在压缩上下文或审阅代码，请等这一轮结束后再发。"), { code: "conflict" });
     if (!session.runtimeRef) {
       const profile = this.profile(session.profileId);
@@ -753,7 +755,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   /** Prepare the target before moving the Studio session. The old binding survives startup failures. */
   private async prepareBackup(source: Session, target: ModelProfile, check: () => void) {
-    const handle = await this.handleFor(target.id);
+    const handle = await this.handleFor(target.id, "server");
     const prefs = readModelPrefs(this.store)[target.id];
     const choices = applyModelPrefs(await this.choices(target.id), prefs);
     const defaults = fillDefaults({}, choices, prefs);
@@ -886,7 +888,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const session = this.writable(sessionId);
     if (!session.runtimeRef) return;
     // Restored first: after a Host restart the running turn is known only once the thread is resumed.
-    const handle = await this.handleFor(session.profileId);
+    const handle = await this.handleFor(session.profileId, session);
     const st = this.sessionState(sessionId);
     const waitingFor = () => [...st.sent.values()].some((m) => m.itemId === itemId && m.kind === "steer");
     if (!waitingFor()) return;
@@ -930,7 +932,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (st?.activeTurnId) return;
     const beforeSeq = this.store.listItems(sessionId).at(-1)?.seq ?? 0;
     try {
-      const handle = await this.handleFor(session!.profileId);
+      const handle = await this.handleFor(session!.profileId, { id: sessionId });
       const res = await handle.client.request("thread/sample", {
         threadId: completed.threadId,
         expectedTurnId: completed.nativeTurnId,
@@ -979,7 +981,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     for (const [clientId, m] of rest) st.sent.set(clientId, m);
     let handle: CodexServerHandle;
     try {
-      handle = await this.handleFor(session.profileId);
+      handle = await this.handleFor(session.profileId, session);
       this.requireLeadThread(this.writable(sessionId));
       this.assertCurrentMessage(sessionId, first.itemId);
       const firstRow = this.store.getItem(first.itemId);
@@ -1039,7 +1041,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       options = this.sessionPolicy.updatedChatOptions(this.store, session, options);
       // Serialize even the first Goal activation with option edits: neither may capture the other's old permissions.
       if (session.goal) {
-        const handle = await this.handleFor(session.profileId);
+        const handle = await this.handleFor(session.profileId, session);
         await this.syncGoalSettings(handle, { ...this.writable(sessionId), options });
       }
       const updated = this.updateSession(sessionId, { options });
@@ -1053,7 +1055,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (s.runtime !== "codex") return { goal: null, unavailable: "这个 Agent 尚未接入原生 Goal。" };
     if (s.kind === "sub") return { goal: null, unavailable: "Codex 子 agent 的生命周期由父会话管理，不能单独控制 Goal。" };
     if (!s.runtimeRef) return { goal: null, unavailable: "Codex 会话尚未建立。" };
-    return this.readGoal(await this.handleFor(s.profileId), s);
+    return this.readGoal(await this.handleFor(s.profileId, s), s);
   }
 
   setGoal(sessionId: Id, input: SessionGoalUpdate, beforeDispatch?: () => void): Promise<SessionGoalState> {
@@ -1066,7 +1068,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     return this.withGoalMutation(sessionId, async () => {
       check();
       let s = this.goalWritable(sessionId);
-      const handle = await this.handleFor(s.profileId);
+      const handle = await this.handleFor(s.profileId, s);
       s = this.goalWritable(sessionId);
       check();
       if (input.status !== "paused") {
@@ -1104,7 +1106,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   clearGoal(sessionId: Id): Promise<SessionGoalState> {
     return this.withGoalMutation(sessionId, async () => {
-      const s = this.goalWritable(sessionId), handle = await this.handleFor(s.profileId);
+      const s = this.goalWritable(sessionId), handle = await this.handleFor(s.profileId, s);
       this.goalWritable(sessionId);
       const revision = this.goalRevisions.get(sessionId) ?? 0;
       await handle.client.request("thread/goal/clear", { threadId: s.runtimeRef!, origin: "user" });
@@ -1177,7 +1179,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     // Native children may exist only as parent activity; like resume/archive, Goal control belongs to the parent.
     if (s.kind === "sub") return;
     if (!s.runtimeRef) return;
-    const handle = await this.handleFor(s.profileId);
+    const handle = await this.handleFor(s.profileId, s);
     const state = await this.readGoal(handle, s);
     if (state.goal?.status !== "active") return;
     const result = await handle.client.request("thread/goal/set", { threadId: s.runtimeRef, status: "paused", origin: "user" }, { timeoutMs: 5000 });
@@ -1193,7 +1195,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (profile.provider !== null) return null;
     if (refresh) {
       try {
-        const handle = await this.handleFor(profileId);
+        const handle = await this.handleFor(profileId, "server");
         const r = (await handle.client.request("account/rateLimits/read", { excludeResetCreditDetails: true })) as unknown as GetAccountRateLimitsResponse;
         this.usageCache.set(profileId, codexUsage(profile, r.rateLimits));
       } catch (err) {
@@ -1212,7 +1214,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   async rename(sessionId: Id, title: string): Promise<Session> {
     const session = this.requireSession(sessionId);
     if (session.runtimeRef) {
-      const handle = await this.handleFor(session.profileId);
+      const handle = await this.handleFor(session.profileId, session);
       await handle.client.request("thread/name/set", { threadId: session.runtimeRef, name: title });
     }
     return this.updateSession(sessionId, { title });
@@ -1296,7 +1298,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     let asking = this.listingModels.get(cacheKey);
     if (!asking) {
       asking = (async () => {
-        const handle = await this.handleFor(profile.id);
+        const handle = await this.handleFor(profile.id, "server");
         const r = (await handle.client.request("model/list", { includeHidden: false })) as unknown as { data: CodexModel[] };
         const models = r.data.map((m) => toModelOption(m, profile));
         // A profile pinned to a model the list does not show (hidden, or a custom catalog) still offers it.
@@ -1362,7 +1364,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     // A turn this Host took over after a restart is known only once the thread is resumed (handleFor waits for it).
     let handle: CodexServerHandle | undefined;
     if (session.runtimeRef && inTurn(session.status)) {
-      try { handle = await this.handleFor(session.profileId); await this.confirmActiveTurn(handle, session); }
+      try { handle = await this.handleFor(session.profileId, session); await this.confirmActiveTurn(handle, session); }
       catch (err) { this.emit("log", `could not restore ${sessionId} before stopping it: ${String(err)}`); }
     }
     const st = this.sessionState(sessionId);
@@ -1404,7 +1406,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 Codex 还没停下，Studio 不再等它，把这一轮记成已停止。发一条消息即可接着对话；还不行的话重启 Studio。` });
       this.setStatus(sessionId, "idle");
     }, "taking it as stopped");
-    handle ??= await this.handleFor(session.profileId);
+    handle ??= await this.handleFor(session.profileId, session);
     try { await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId }); }
     catch (err) { if (!/no active turn|turn not found/i.test(String(err))) throw err; }
     if (pauseError) throw new Error(`当前回复已请求停止，但 Goal 续跑状态未能确认：${String(pauseError)}`);
@@ -1416,7 +1418,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     this.requireLeadThread(parent);
     if (!parent.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const profile = this.profile(profileId ?? parent.profileId);
-    const handle = await this.handleFor(parent.profileId);
+    const handle = await this.handleFor(parent.profileId, parent);
     const token = this.options.identities?.issue(this.sessionPolicy.isBotTask(this.store, parent.taskId));
     const cwd = target?.cwd ?? parent.cwd;
     const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path, parent.workspaceId);
@@ -1483,7 +1485,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     for (const s of sessions) {
       if (!s.runtimeRef || s.kind === "sub") continue;
       try {
-        const handle = await this.handleFor(s.profileId);
+        const handle = await this.handleFor(s.profileId, s);
         await handle.client.request("thread/archive", { threadId: s.runtimeRef });
       } catch (err) {
         this.emit("log", `thread/archive failed for ${s.id}: ${String(err)}`);
@@ -1501,7 +1503,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     for (const s of changed) {
       if (!s.runtimeRef || s.kind === "sub") continue;
       try {
-        const handle = await this.handleFor(s.profileId);
+        const handle = await this.handleFor(s.profileId, s);
         await handle.client.request("thread/unarchive", { threadId: s.runtimeRef });
         await this.resumeThread(handle, s);
       } catch (err) {
@@ -1569,7 +1571,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const key = `${profileId}|${cwd}`;
     const cached = this.skillCache.get(key);
     if (!botSkills && cached && Date.now() - cached.at < 60_000) return cached.skills;
-    const handle = await this.handleFor(profileId);
+    const handle = await this.handleFor(profileId, "server");
     const r = (await handle.client.request("skills/list", { cwds: [cwd], ...(botSkills ? { forceReload: true } : {}) })) as unknown as { data: Array<{ skills: CodexSkill[] }> };
     const skills = r.data.flatMap((e) => e.skills);
     const enabled = skills.filter((skill) => skill.enabled !== false);
@@ -1595,7 +1597,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (name === "compact" || name === "code-review") {
       if (!session.runtimeRef) throw Object.assign(new Error("请先在当前模型渠道发一条消息，再运行此命令。"), { code: "conflict" });
       // Restored first: a turn a took-over app-server still runs is known only once the thread is resumed.
-      const handle = await this.handleFor(session.profileId);
+      const handle = await this.handleFor(session.profileId, session);
       if (this.exclusiveTurn(sessionId)) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
       await this.confirmActiveTurn(handle, session);
       if (st.activeTurnId || st.unconfirmedActive) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
@@ -1633,7 +1635,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const s = this.writable(sessionId);
       if (this.leadTask(s.taskId)) throw new Error("主控的本地文件只读，不能接管到终端。");
       if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
-      const handle = await this.handleFor(s.profileId);
+      const handle = await this.handleFor(s.profileId, s);
       beforeAttach?.();
       await this.resumeThread(handle, s, "work", { verifyLoadedPolicy: true });
       beforeAttach?.();
@@ -1726,6 +1728,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!pending) {
       pending = this.resubscribe(handle);
       this.restoring.set(handle.client, pending);
+      void pending.catch((err: unknown) => this.emit("log", "resubscribe failed: " + String(err)));
     }
     return pending;
   }
@@ -1733,15 +1736,24 @@ export abstract class CodexRuntime extends RuntimeBase {
   private readonly blockedRestores = new Set<Id>();
 
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
-    for (const s of this.store.listSessions()) {
-      if (this.detaching.started) return;
-      if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
-      try {
-        await this.resumeThread(handle, s);
-      } catch (err) {
-        this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
-      }
+    const sessions = this.store.listSessions().filter(s => s.profileId === handle.profileId && s.runtimeRef && !s.archivedAt && s.kind !== "sub");
+    if (!sessions.length) return;
+    const priority = (s: Session) => Number(inTurn(s.status) || s.goal?.status === "active");
+    const queue = new DispatchQueue(), pending = new Map<Id, Promise<void>>();
+    // Publish every gate before the first RPC. A new thread has no old subscription to wait for.
+    for (const s of sessions.sort((a, b) => priority(b) - priority(a))) {
+      pending.set(s.id, queue.run(s.id, async () => {
+        if (this.detaching.started || !handle.client.isOpen) return;
+        try {
+          if (this.sameBinding(s)) await this.resumeThread(handle, s);
+        } catch (err) {
+          this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
+        }
+      }));
     }
+    this.restoringSessions.set(handle.client, pending);
+    try { await Promise.all(pending.values()); }
+    finally { this.restoringSessions.delete(handle.client); }
   }
 
   private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"], { verifyLoadedPolicy = false, retryingTurnStart = false } = {}): Promise<boolean> {
@@ -1762,7 +1774,9 @@ export abstract class CodexRuntime extends RuntimeBase {
     const marked = this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + current.id)?.value === current.runtimeRef;
     const promoted = marked && this.leadTask(current.taskId);
     const restoring = marked && !promoted;
-    let r = await handle.client.request("thread/resume", { threadId, ...config, ...this.permissions(current.options, current.taskId), ...(promoted ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
+    // Idle history already lives in Studio. If the server reports unexpected activity, confirmActiveTurn checks it below.
+    const excludeTurns = promoted || !inTurn(current.status) && current.goal?.status !== "active";
+    let r = await handle.client.request("thread/resume", { threadId, ...config, ...this.permissions(current.options, current.taskId), ...(excludeTurns ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
       // A thread created without a turn can still be live in the app-server but have no rollout to resume.
       if (!refresh && this.missingThreadOnResume(error, threadId) && error instanceof Error && /no rollout found/i.test(error.message) && !this.store.findItems(current.id, "turn", {}, { limit: 1 }).length) return null;
       this.blockedRestores.add(current.id);
@@ -2186,12 +2200,15 @@ export abstract class CodexRuntime extends RuntimeBase {
     return { config: this.conversationConfig(session.profileId, ids?.tokenFor(sessionId, this.sessionPolicy.isBotTask(this.store, session.taskId))) };
   }
 
-  private async handleFor(profileId: Id): Promise<CodexServerHandle> {
+  private async handleFor(profileId: Id, scope: "all" | "server" | Pick<Session, "id"> = "all"): Promise<CodexServerHandle> {
     if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     const handle = await this.options.servers.ensure(profileId);
     if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     this.attach(handle);
-    await this.restore(handle);
+    const all = this.restore(handle), pending = this.restoringSessions.get(handle.client);
+    if (!pending || scope === "all") await all;
+    else if (scope !== "server") await pending.get(scope.id);
+    if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     return handle;
   }
 
