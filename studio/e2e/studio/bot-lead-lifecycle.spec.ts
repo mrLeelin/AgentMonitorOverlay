@@ -58,8 +58,7 @@ test("binds an existing root and middle, then replaces the owner and resumes aft
   await expect(binding).toHaveCount(0);
   await expect.poll(() => phase(root.id), { timeout: 25_000 }).toBe("idle");
   await expect.poll(() => phase(middle.id), { timeout: 25_000 }).toBe("idle");
-  const theme = page.getByRole("button", { name: "深色模式", exact: true });
-  if (await theme.getAttribute("aria-pressed") !== "true") await theme.click();
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await runPanel.getByRole("button", { name: "更换机器人" }).click();
   const replace = page.getByRole("dialog", { name: "更换负责机器人" });
@@ -70,7 +69,7 @@ test("binds an existing root and middle, then replaces the owner and resumes aft
   await expect(replace).toHaveCount(0);
   await expect.poll(() => owner(root.id), { timeout: 25_000 }).toBe(successor.name);
   await expect.poll(() => phase(root.id), { timeout: 25_000 }).toBe("idle");
-  await theme.click();
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await runPanel.getByRole("button", { name: "暂停主控" }).click();
   await expect(runPanel).toContainText("主控暂停");

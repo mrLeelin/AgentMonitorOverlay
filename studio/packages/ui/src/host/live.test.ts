@@ -40,6 +40,30 @@ afterEach(() => {
 });
 
 describe("watchLive", () => {
+  it("keeps a review refresh pending through superseded responses and a coalesced reload", async () => {
+    vi.useFakeTimers();
+    const f = answers<Item[]>(), loading = vi.fn();
+    const { w } = watch({ load: f.load, reloadOn: () => true, reloadDelay: 60, onLoading: loading });
+    stops.push(w.stop);
+    expect(loading).toHaveBeenLastCalledWith(true);
+    w.reload();
+    f.pending[0]!.resolve([]);
+    await Promise.resolve();
+    expect(loading).not.toHaveBeenCalledWith(false);
+    emitHostEvent(upserted({ id: "other", v: 1 }));
+    f.pending[1]!.resolve([]);
+    await Promise.resolve();
+    expect(loading).not.toHaveBeenCalledWith(false);
+    vi.advanceTimersByTime(60);
+    f.pending[2]!.resolve([]);
+    await Promise.resolve();
+    expect(loading).toHaveBeenLastCalledWith(false);
+    w.reload();
+    f.pending[3]!.reject(new Error("disconnected"));
+    await Promise.resolve();
+    expect(loading).toHaveBeenLastCalledWith(false);
+  });
+
   it("applies the events that came while the first load was out on top of its answer", async () => {
     const f = answers<Item[]>();
     const { w, get } = watch({ load: f.load, onEvent });

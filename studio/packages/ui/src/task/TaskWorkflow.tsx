@@ -9,7 +9,7 @@ import { DecisionDetail } from "../collab/DecisionPanel.js";
 import { planeIntegrateAction, usePlaneRemotePush } from "../teamtasks/PlaneRemotePush.js";
 import { AssignmentHistory, DispatchEvents, type DispatchDirectory } from "./AssignmentHistory.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
-import { DeliveryArtifacts, DeliveryEvidence } from "./DeliveryEvidence.js";
+import { DeliveryArtifacts, DeliveryEvidence, DeliveryWorktrees } from "./DeliveryEvidence.js";
 import "./workflow.css";
 import "./context.css";
 
@@ -133,6 +133,7 @@ export function TaskWorkflow({ link, task, tasks, directory, onOpenTask, onRevie
           </div>
         </div>}
       </div> : <><p className="workflow-text workflow-summary-text">{result.summary}</p><AcceptanceChecks checks={checks} /><strong>验证记录</strong><p className="workflow-text">{result.verification}</p></>}
+      {!planeBot && <DeliveryWorktrees result={result} tasks={tasks} />}
       {!splitDelivery && (!planeBot || binding || result.contextBasis || result.contextResolution || mismatch || !!result.prerequisiteResultIds?.length) && renderContextBlock(result, view, binding, mismatch)}
       {splitDelivery && mismatch && <div className="workflow-mismatch-banner" role="status">
         <span>当前交付依据与任务要求存在差异。</span>

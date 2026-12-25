@@ -37,7 +37,8 @@ test("coordinator progress stays local while formal delivery still wakes the ups
   expect((await items(top.session.id)).filter((i) => i.type === "user" && i.text.includes("【下级任务本轮状态】"))).toHaveLength(0);
   const middle = (await studio.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.title === "开发主控")!;
   const middleSession = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.taskId === middle.id)!;
-  const result = await studio.api<TaskResult>("POST", `/api/tasks/${middle.id}/workflow/submit`, { sessionId: middleSession.id, summary: "开发交付", verification: "隔离验证通过" });
+  const result = await studio.api<TaskResult>("POST", `/api/tasks/${middle.id}/workflow/submit`, { sessionId: middleSession.id, summary: "开发交付", verification: "隔离验证通过",
+    acceptanceChecks: [{ criterion: "已完成三轮工作", status: "verified", detail: "开发主控三轮均已结束，普通进度未唤醒总主控。" }] });
   await settled(top.session.id, 2);
   expect((await items(top.session.id)).some((i) => i.type === "user" && i.text.includes(result.id))).toBe(true);
 });
@@ -209,6 +210,7 @@ test("routed business questions wait with the manager while unrelated person dec
   await expect(page.getByTestId("workflow-decision")).toContainText("投币音效用Q版还是写实？");
   await expect(page.getByTestId("question-popup")).toHaveCount(0);
   await screenshot(app, "studio", "managed-workflow-business-question", page);
+  await page.getByRole("button", { name: "更多工具" }).click();
   const opened = app.waitForEvent("window");
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;

@@ -42,7 +42,8 @@ test("a card's tree evidence lists every changed file, the repository's root fil
   expect(git(cwd, "rev-parse", "--git-dir").replace(/\\/g, "/")).toContain("/worktrees/");
   writeFileSync(join(cwd, "main.txt"), "game v2\n", "utf8");
   writeFileSync(join(git(cwd, "rev-parse", "--show-toplevel"), "package-lock.json"), '{"v":2}\n', "utf8");
-  const submitted = await own.api<TaskResult>("POST", `/api/tasks/${card!.id}/workflow/submit`, { sessionId: session.id, summary: "已升级依赖", verification: "核对了游戏目录和仓库根目录的锁文件。" });
+  const submitted = await own.api<TaskResult>("POST", `/api/tasks/${card!.id}/workflow/submit`, { sessionId: session.id, summary: "已升级依赖", verification: "核对了游戏目录和仓库根目录的锁文件。",
+    acceptanceChecks: [{ criterion: "依赖升级涉及的两个文件均已记录", status: "verified", detail: "核对游戏目录主文件和仓库根目录的锁文件。" }] });
   const files = ["apps/game/main.txt", "package-lock.json"];
   expect(submitted.worktrees).toEqual([expect.objectContaining({ changedPaths: files, workingTreeDirty: true })]);
 
@@ -51,12 +52,19 @@ test("a card's tree evidence lists every changed file, the repository's root fil
   await page.getByTestId("canvas-card").and(page.getByRole("button", { name: cardTitle, exact: true })).click();
   const detail = page.getByTestId("canvas-detail");
   await detail.getByRole("button", { name: /查看证据$/ }).click();
-  await detail.getByText("工作树证据 · 1 项", { exact: true }).click();
-  await detail.getByText("改动 2 个文件（含未提交）", { exact: true }).click();
-  const list = detail.locator(".lead-workflow-files");
+  await expect(page.getByTestId("task-title")).toContainText(cardTitle);
+  await page.getByTestId("task-management-toggle").click();
+  const delivery = page.getByTestId("workflow-result").filter({ hasText: submitted.summary });
+  await expect(delivery).toHaveAttribute("data-state", "submitted");
+  await delivery.locator("summary").first().click();
+  await delivery.getByText("工作树证据 · 1 项", { exact: true }).click();
+  await delivery.getByText("改动 2 个文件（含未提交）", { exact: true }).click();
+  const list = delivery.locator(".lead-workflow-files");
   await expect(list.locator("li")).toHaveText(files);
   await expect(list.getByText("路径从仓库根目录算起", { exact: false })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "查看实际改动", exact: true })).toBeVisible();
+  await expect(delivery.getByRole("button", { name: "查看实际改动", exact: true })).toBeVisible();
+  await expect(page.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-user-review")).toHaveCount(0);
   await list.evaluate((element) => element.scrollIntoView({ block: "center" }));
   await screenshot(app, "studio", "lead-tree-evidence-files", page);
 });

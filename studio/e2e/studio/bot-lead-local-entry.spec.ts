@@ -226,6 +226,7 @@ test("a running ordinary task waits for its turn before upgrading the same forma
   if (!withinFixture || withinFixture.startsWith("..") || isAbsolute(withinFixture) || originalCwd === ws.path) throw new Error("Expected an independent worktree inside the test directory");
   writeFileSync(join(originalCwd, "draft.txt"), "uncommitted fixture", "utf8");
   await page.getByTestId(`scope-topic-${topic.title}`).click();
+  await page.getByTestId("board-fold-leads").uncheck();
   await page.getByTestId("task-card").filter({ hasText: title }).click();
   await page.getByTestId("task-more").click();
   await expect(page.getByRole("menu", { name: "任务", exact: true })).toBeVisible();

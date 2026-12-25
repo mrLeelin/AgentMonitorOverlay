@@ -16,6 +16,8 @@ export interface LiveOptions<T> {
   reloadOn?: (event: HostEvent) => boolean;
   /** Coalesces the reloads asked for by `reloadOn` (a turn updating several sessions), in ms. */
   reloadDelay?: number;
+  /** Includes the coalescing interval. A superseded response must not re-enable actions on stale data. */
+  onLoading?: (loading: boolean) => void;
   onError?: (err: unknown) => void;
   /** Go back to `initial` when the deps change (another task, another session) instead of showing the old one meanwhile. */
   reset?: boolean;
@@ -38,6 +40,9 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
   const load = () => {
     const fetcher = options().load;
     if (!live || !fetcher) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    options().onLoading?.(true);
     const mine = ++seq;
     missed = [];
     fetcher().then(
@@ -47,11 +52,13 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
         missed = null;
         const apply = options().onEvent;
         update(() => (apply ? events.reduce(apply, loaded) : loaded));
+        if (!timer) options().onLoading?.(false);
       },
       (err: unknown) => {
         if (!live || mine !== seq) return;
         missed = null;
         options().onError?.(err);
+        if (!timer) options().onLoading?.(false);
       },
     );
   };
@@ -63,6 +70,7 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
     }
     if (reloadOn?.(e)) {
       if (!reloadDelay) return load();
+      options().onLoading?.(true);
       if (timer) clearTimeout(timer);
       timer = setTimeout(load, reloadDelay);
     }

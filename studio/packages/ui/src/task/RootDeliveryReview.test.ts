@@ -32,7 +32,7 @@ const makeResult = (overrides: Partial<TaskResult>): TaskResult => ({
 
 const makeDelivery = (root: Task, tasks: Task[], results: TaskResult[], fields: Partial<TaskWorkflow> = {}) => {
   const workflow = { rootTaskId: root.id, decisions: [], deliveryIssues: [], results, ...fields };
-  return { ...deriveRootDelivery(root, tasks, workflow), workflow, contextView: undefined, mismatch: "", error: "", reload() {} };
+  return { ...deriveRootDelivery(root, tasks, workflow), workflow, contextView: undefined, mismatch: "", error: "", refreshing: false, reload() {} };
 };
 
 describe("root acceptance gates", () => {
@@ -82,6 +82,13 @@ describe("root acceptance gates", () => {
 });
 
 describe("deriveRootDelivery", () => {
+  it("uses the persisted version count when the task page only requested current results", () => {
+    const root = makeTask({ id: "root", lead: true }), latest = makeResult({ id: "v27" });
+    const delivery = makeDelivery(root, [root], [latest], { rootResultCount: 27 });
+    expect(delivery.version).toBe(27);
+    expect(delivery.pendingReview?.id).toBe("v27");
+  });
+
   it("shows only current checks across levels and keeps missing or stale evidence visible", () => {
     const root = makeTask({ id: "root", lead: true });
     const mid = makeTask({ id: "mid", lead: true, managerTaskId: "root" });

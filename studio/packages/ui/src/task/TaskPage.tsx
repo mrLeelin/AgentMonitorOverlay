@@ -1178,7 +1178,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       )}
                       <button type="button" className="link-btn" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)} data-testid="task-management-toggle"
                         {...taskInfoSurface(task, "主控归属", management, "松手引用主控归属 · 不更改")}>
-                        {task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{manager?.title || "未分配"}{task.lead ? " · 查看管理与交付" : " · 设置归属"}</>}
+                        {task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{manager?.title || "未分配"}{task.lead || task.managerTaskId ? " · 查看管理与交付" : " · 设置归属"}</>}
                       </button>
                       {!copy && <TaskContext link={link} task={task} tasks={tasks} session={session} />}
                       {!copy && topicIsLive && !task.archivedAt && <button type="button" className="link-btn" {...topicSurface(taskTopic!, tasks)} onClick={() => openCanvas(task.topicId!, task.id)}>在专题画布定位</button>}

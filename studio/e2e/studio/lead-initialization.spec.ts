@@ -125,7 +125,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   // Already viewing the lead session: the redundant "打开主控对话" button is hidden.
   await expect(page.getByTestId("task-bot-return")).toHaveCount(0);
   await studio.api("POST", `/api/sessions/${lead.id}/messages`, { text: "[[shell: cmd.exe /d /c echo denied > lead-write-probe.txt]]" });
-  await expect.poll(() => writeOutput).toMatch(/UnauthorizedAccessException|access is denied|permission denied/i);
+  await expect.poll(() => writeOutput).toMatch(/UnauthorizedAccessException|access (?:to the path [^\r\n]* )?is denied|permission denied/i);
   expect(existsSync(join(folder, "lead-write-probe.txt"))).toBe(false);
   await expect.poll(async () => (await state()).sessions.find((s) => s.id === lead.id)?.status).toMatch(/idle|completed/);
   const split = {

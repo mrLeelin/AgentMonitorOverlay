@@ -18,23 +18,26 @@ test("a lead waits on the board until all child deliveries are accepted, then re
   });
   const column = async (id: string) => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === id)?.column;
   await page.getByTestId("scope-all").click();
-  await expect.poll(() => column(worker.task.id), { timeout: 30_000 }).toBe("review");
+  await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.id === worker.session.id)?.status, { timeout: 30_000 }).toBe("idle");
+  expect(await column(worker.task.id)).toBe("doing");
   // The lead's own turn has settled too; a child ending a turn alone is insufficient.
   await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === top.session.id)?.status).toBe("idle");
   await expect(page.getByTestId("column-doing").locator(`[data-task-id="${top.task.id}"]`)).toBeVisible();
   expect(await column(top.task.id)).toBe("doing");
   await screenshot(app, "studio", "lead-review-wait-pending", page);
 
-  const leaf = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "实现已返回", verification: "隔离 mock 检查通过。" });
+  const evidence = (criterion: string) => [{ criterion, status: "verified", detail: "隔离流程已核对。" }];
+  const leaf = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "实现已返回", verification: "隔离 mock 检查通过。", acceptanceChecks: evidence("第一项实现完成") });
+  expect(await column(worker.task.id)).toBe("review");
   await studio.api("POST", `/api/tasks/${top.task.id}/workflow/review`, { sessionId: top.session.id, resultId: leaf.id, accept: true, review: "核对通过。" });
   expect(await column(top.task.id)).toBe("doing");
-  const submit = () => studio!.api("POST", `/api/tasks/${top.task.id}/workflow/submit`, { sessionId: top.session.id, summary: "最终汇总", verification: "已核对直属交付。" });
+  const submit = () => studio!.api("POST", `/api/tasks/${top.task.id}/workflow/submit`, { sessionId: top.session.id, summary: "最终汇总", verification: "已核对直属交付。", acceptanceChecks: evidence("两项交付均已验收") });
   await expect(submit()).rejects.toThrow(/下级|交付|验收/);
-  await studio.api("PATCH", `/api/tasks/${waiting.task.id}`, { column: "done" });
+  await expect(studio.api("PATCH", `/api/tasks/${waiting.task.id}`, { column: "done" })).rejects.toThrow(/直属主控验收/);
   await expect(submit()).rejects.toThrow(/下级|交付|验收/);
   await studio.api("PATCH", `/api/tasks/${waiting.task.id}`, { column: "doing" });
   const second = await studio.api<TaskResult>("POST", `/api/tasks/${waiting.task.id}/workflow/submit`, {
-    sessionId: waiting.session.id, summary: "第二项已交付", verification: "隔离 mock 检查通过。",
+    sessionId: waiting.session.id, summary: "第二项已交付", verification: "隔离 mock 检查通过。", acceptanceChecks: evidence("第二项实现完成"),
   });
   await studio.api("POST", `/api/tasks/${top.task.id}/workflow/review`, { sessionId: top.session.id, resultId: second.id, accept: true, review: "核对通过。" });
   await submit();

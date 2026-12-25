@@ -10,6 +10,10 @@
 .dispatch-event time { font-size: var(--fs-cap); }
 .dispatch-event .workflow-text { flex-basis: 100%; }
 .workflow-result > summary { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; cursor: pointer; }
+.delivery-worktrees { margin-block: 8px; overflow-wrap: anywhere; }
+.delivery-worktrees summary { cursor: pointer; font-weight: 500; }
+.delivery-worktrees .lead-workflow-row { grid-template-columns: minmax(0, 1fr); }
+.delivery-worktrees .link-btn { justify-self: start; }
 .workflow-state { color: var(--text-dim); font-size: var(--fs-cap); }
 .workflow-result[data-state="submitted"] .workflow-state { color: var(--attention); }
 .workflow-result[data-state="returned"] .workflow-state { color: var(--error-text); }
