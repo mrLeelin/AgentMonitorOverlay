@@ -1,11 +1,16 @@
 import { isManagedBy, managementRoot, planeTicketChatJobId, type DecisionRequest, type PlaneBotAttention, type Session, type StateSnapshot, type StudioBot, type Task } from "@amo-studio/protocol";
 import { needsPerson } from "../lib/status.js";
-import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
+import { planeBotAttentionWord, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
 
 export function needsMe(state: StateSnapshot): Session[] {
   return state.sessions
     .filter((s) => !s.archivedAt && needsPerson(s.status))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+// Focus 也提醒已发到猩球的提问，工作台仍只把需要本人处理的工单列为待办。
+export function focusTicketWord(job: PlaneBotAttention) {
+  return planeBotAttentionWord(job) ?? (job.state === "awaiting-user" && job.awaitingRequester ? "等发起人回复" : undefined);
 }
 
 /** Session and decision events can precede the work item refresh. Keep the actionable prompt throughout. */
@@ -16,7 +21,7 @@ export function pendingPrompts(state: StateSnapshot | null, decisions: readonly 
   const asks = state ? decisions.filter((d) => live.has(d.sessionId) && decisionNeedsPerson(d, state.tasks)
     && !(d.audience === "plane-requester" && workers.has(d.taskId ?? ""))) : [];
   const local = new Set([...waiting, ...asks].map((item) => item.taskId).filter(Boolean));
-  const planeNeeds = jobs.filter((job) => planeBotNeedsAttention(job) && (job.state !== "awaiting-user"
+  const planeNeeds = jobs.filter((job) => focusTicketWord(job) && (job.state !== "awaiting-user"
     || ![job.rootTaskId ?? job.taskId, ...(job.requestTaskIds ?? [])].some((id) => id && local.has(id))));
   return { waiting, asks, planeNeeds, planeWorkers: workers };
 }

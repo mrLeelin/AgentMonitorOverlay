@@ -11,7 +11,7 @@ import { noteFocusJump } from "../lib/focusJump.js";
 import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { DecisionCard, decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
-import { planeBotArchiveReason, planeBotAttentionWord, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
 import { useTaskPlans } from "../taskplans/TaskPlans.js";
 import { RelayCard, useRelays } from "../relays/Relays.js";
@@ -33,7 +33,7 @@ import { relativeTime, SESSION_LOOK } from "../lib/status.js";
 import { FocusSettings, ICON, type SettingItem } from "./FocusSettings.js";
 import { useWindowShape } from "./windowShape.js";
 import { QueueChip, useResourceQueues } from "../resources/ResourceQueue.js";
-import { replyNeedsPerson } from "./managedAttention.js";
+import { focusTicketWord, replyNeedsPerson } from "./managedAttention.js";
 import { useFocusPrompts } from "./leadQuestions.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { useLeadAttention } from "./leadAttention.js";
@@ -182,7 +182,9 @@ export function FocusApp() {
   const planeReviews = planeNeeds.filter((job) => job.state === "review" || !!planeBotArchiveReason(job));
   const gorillaKeys = gorilla.map(({ target }) => `gorilla:${target.kind}:${target.id}`);
   const checkKeys = checks.extra.filter(rows => rows.some(e => !e.seen)).map(rows => rows[0]!.key);
-  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...canvasAsks.map((q) => q.first.id), ...planeNeeds.map((job) => `plane:${job.id}:${job.state}`), ...leadKeys, ...gorillaKeys, ...checkKeys]);
+  // 本人待答复和等发起人回复共用 awaiting-user，切换时要重新提醒。
+  const planeKeys = planeNeeds.map((job) => `plane:${job.id}:${job.awaitingRequester ? "awaiting-requester" : job.state}`);
+  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...canvasAsks.map((q) => q.first.id), ...planeKeys, ...leadKeys, ...gorillaKeys, ...checkKeys]);
   keys.push(...queues.failures.map((e) => "resource:" + e.failure!.id));
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
@@ -622,7 +624,7 @@ export function FocusApp() {
     const questions = job.state === "awaiting-user" ? decisions.filter((d) => d.taskId === (job.rootTaskId ?? job.taskId) && !d.routedToTaskId
       && state.sessions.some((s) => s.id === d.sessionId && !s.archivedAt)) : [];
     const question = questions.find((d) => d.audience !== "plane-requester") ?? questions.find((d) => d.planeDelivery?.state === "failed") ?? questions[0];
-    const word = planeBotAttentionWord(job);
+    const word = focusTicketWord(job);
     const tone: Tone = job.state === "failed" && !planeBotArchiveReason(job) ? "bad" : "att";
     addBotRow(planeBotId(job), <div key={job.id} className="focus-entry" data-tone={tone} data-testid="focus-plane-bot">
       <button type="button" className="focus-row" onClick={() => goToBot(job)}>

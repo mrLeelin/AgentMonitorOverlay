@@ -61,6 +61,64 @@ test("Focus 和工作台刷新同一工单的头像、验收提醒及开关状�
   }
 });
 
+test("猩球提问发出后 Focus 提醒一次，转回本人答复时重新提醒，恢复执行后清除", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app, api } = studio;
+    const ticket: PlaneBotAttention = { id: "ticket", botTaskId: "bot", botSessionId: null, taskId: null, rootTaskId: "root", manualIntake: true,
+      state: "awaiting-user", awaitingRequester: true, botName: "需求助手", botAvatar: "mascot:A1", item: { number: "#28", title: "确认范围" } };
+    let job = ticket;
+    await app.context().route("**/api/team-board/bot-attention", route => route.fulfill({ json: [job] }));
+    await api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const badge = () => app.evaluate(() => (globalThis as { __amoTaskbarBadge?: { count: number } }).__amoTaskbarBadge?.count);
+    const openFocus = async () => {
+      await page.getByRole("button", { name: "更多工具", exact: true }).click();
+      const opened = app.waitForEvent("window");
+      await page.getByRole("button", { name: /^Focus/ }).click();
+      return opened;
+    };
+    let focus = await openFocus();
+    const check = async (title: string, avatar: string, word: string, detail: string) => {
+      const row = focus.getByTestId("focus-plane-bot");
+      await expect(row).toHaveCount(1);
+      await expect(row.locator(".focus-title")).toHaveText(title);
+      await expect(row.getByTestId("focus-status-word")).toHaveText(word);
+      await expect(row.locator(".focus-sub")).toHaveText(detail);
+      const image = row.locator(".bot-avatar img");
+      await expect(image).toHaveAttribute("src", new RegExp(`/${avatar}-[^/]+[.]svg$`));
+      await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
+      await expect.poll(badge).toBe(1);
+      await expect(focus.getByTestId("focus-panel")).toHaveClass(/alerting/);
+    };
+    await check("需求助手 · #28", "A1", "等发起人回复", "已发猩球，等发起人回复 · 确认范围");
+    await screenshot(app, "studio", "focus-awaiting-requester", focus, "focus");
+    await focus.getByTestId("focus-plane-bot").getByRole("button").click();
+    await expect(focus.getByTestId("focus-panel")).not.toHaveClass(/alerting/);
+    job = { ...ticket, awaitingRequester: false, botName: "验收助手", botAvatar: "mascot:B1", item: { number: "#73", title: "授权检查" } };
+    await api("POST", "/api/workspaces", { path: studio.workspace("Local") });
+    await check("验收助手 · #73", "B1", "待答复", "需要你答复或授权 · 授权检查");
+    await focus.getByTestId("focus-needs").click();
+    await expect(focus.getByTestId("focus-panel")).not.toHaveClass(/alerting/);
+    job = { ...job, awaitingRequester: true };
+    await api("POST", "/api/workspaces", { path: studio.workspace("Posted") });
+    await check("验收助手 · #73", "B1", "等发起人回复", "已发猩球，等发起人回复 · 授权检查");
+    const closed = focus.waitForEvent("close");
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    await page.getByRole("button", { name: /^Focus/ }).click();
+    await closed;
+    focus = await openFocus();
+    await check("验收助手 · #73", "B1", "等发起人回复", "已发猩球，等发起人回复 · 授权检查");
+    job = { ...job, state: "executing", awaitingRequester: false };
+    await api("POST", "/api/workspaces", { path: studio.workspace("Answered") });
+    await expect(focus.getByTestId("focus-plane-bot")).toHaveCount(0);
+    await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理");
+    await expect.poll(badge).toBe(0);
+  } finally {
+    await studio.close();
+  }
+});
+
 test("Focus shows a status beside each actionable bot ticket", async () => {
   const studio = await launchStudio();
   try {

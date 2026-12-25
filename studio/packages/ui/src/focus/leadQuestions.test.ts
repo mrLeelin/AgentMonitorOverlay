@@ -30,5 +30,9 @@ it("keeps the local question when the job catches up without counting it twice",
   for (const status of ["executing", "awaiting-user"] as const) {
     expect(pendingPrompts(state, [decision], [{ ...job, state: status }])).toMatchObject({ asks: [decision], planeNeeds: [] });
   }
-  expect(pendingPrompts(state, [{ ...decision, audience: "plane-requester" }], [{ ...job, awaitingRequester: true }])).toMatchObject({ asks: [], planeNeeds: [] });
+  const posted = { ...job, awaitingRequester: true };
+  const external: DecisionRequest = { ...decision, audience: "plane-requester", planeDelivery: { state: "posted" } };
+  expect(pendingPrompts(state, [external], [posted])).toMatchObject({ asks: [], planeNeeds: [posted] });
+  expect(pendingPrompts(state, [external, decision], [posted])).toMatchObject({ asks: [decision], planeNeeds: [] });
+  expect(pendingPrompts(state, [], [{ ...job, state: "executing" }, { ...job, id: "sent", state: "sent", requesterReview: "waiting" }]).planeNeeds).toEqual([]);
 });
