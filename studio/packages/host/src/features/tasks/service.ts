@@ -262,8 +262,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
     this.settling.set(taskId, timer);
   }
 
-  /** Re-evaluate a task (and its managers) once a pending Bot reply finishes reporting (2026-12-16). */
-  onBotReplySettled(taskId: Id): void {
+  /** Re-evaluate normal review gates after a pending reply or resource wait ends. */
+  onPendingWorkSettled(taskId: Id): void {
     this.refreshManagerColumns(taskId);
     const task = this.store.getTask(taskId);
     if (!task || task.archivedAt || task.remote) return;

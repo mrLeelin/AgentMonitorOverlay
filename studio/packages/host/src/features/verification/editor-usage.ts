@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Id } from "@amo-studio/protocol";
+import type { Id, ResourceWaitReason } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 
 // All editor providers share the timing vocabulary, never a lane or a project path.
@@ -10,7 +10,7 @@ export type EditorStage = typeof EDITOR_STAGES[number];
 export type EditorProgress = { stage: EditorStage; at: number };
 export const TEST_OUTCOMES = ["passed", "failed", "retryable", "blocked"] as const;
 export type TestOutcome = typeof TEST_OUTCOMES[number];
-export type WaitReason = "occupied" | "reserved" | "checking" | "playing" | "compiling" | "claimable" | "offered" | "unknown";
+export type WaitReason = ResourceWaitReason;
 export type WaitBreakdown = Partial<Record<WaitReason, number>>;
 export type EditorCheck = {
   resultAt: number;

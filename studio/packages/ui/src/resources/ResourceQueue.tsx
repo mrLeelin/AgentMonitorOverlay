@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Box, ChevronRight, Hourglass, Play, RotateCcw, X, Zap } from "lucide-react";
+import { AlertTriangle, Box, ChevronRight, Clock, Hourglass, Play, RotateCcw, X, Zap } from "lucide-react";
 import type { ResourceQueueEntry as Entry } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -28,70 +28,102 @@ const rank = { failed: 0, acquired: 1, offered: 2, queued: 3 };
 
 // Do not display provider names, project paths or labels supplied by older hosts.
 const activityName = (e: Entry) => e.activity === "build" ? "构建" : e.activity === "resource" ? "资源" : "实测";
-const runningLabel = (e: Entry) => e.activity === "resource" ? "使用中" : activityName(e) + "中";
+const runningLabel = (e: Entry) => e.operation === "compile" ? "编译中" : e.operation === "inspect" ? "核查中" : e.activity === "resource" ? "使用中" : activityName(e) + "中";
 
-export function queueLabel(e: Entry) {
-  switch (e.state) {
-    case "queued": return `等待${activityName(e)} · 第 ${e.position} 位`;
-    case "offered": return "唤醒中";
-    case "acquired": return runningLabel(e);
-    case "failed": return activityName(e) + "排队异常";
+function waitInfo(e: Entry) {
+  if (e.state !== "queued") return;
+  switch (e.waitReason) {
+    case "playing": return { label: "等待退出播放", hint: "Unity 正处于播放模式（含暂停），退出播放后将自动继续" };
+    case "compiling": return { label: "等待编译完成", hint: "编辑器正在编译，完成后将自动继续" };
+    case "refreshing": return { label: "等待资源刷新", hint: "编辑器正在刷新资源，完成后将自动继续" };
+    case "checking": return { label: "检查编辑器状态", hint: "正在确认编辑器是否空闲" };
+    case "claimable": return { label: "等待领取", hint: "编辑器已空闲，等待会话重新申请" };
+    case "unknown": return { label: "等待中", hint: "等待原因尚未确认" };
+    // Occupied, reserved and legacy tickets retain the provider's queue position.
+    default: return;
   }
 }
 
-function Time({ entry: e, short = false }: { entry: Entry; short?: boolean }) {
+export function queueLabel(e: Entry) {
+  switch (e.state) {
+    case "queued": return waitInfo(e)?.label ?? `排队第 ${e.position} 位`;
+    case "offered": return "唤醒中";
+    case "acquired": return runningLabel(e);
+    case "failed": return "排队异常";
+  }
+}
+
+function useClock(interval: number | undefined) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (e.state === "failed" || e.since === undefined) return;
+    if (!interval) return;
     setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), short && !e.expiresAt ? 10000 : 1000);
+    const id = setInterval(() => setNow(Date.now()), interval);
     return () => clearInterval(id);
-  }, [e.state, e.since, e.expiresAt, short]);
+  }, [interval]);
+  return now;
+}
+
+function useStatusTitle(e: Entry) {
+  const wait = waitInfo(e);
+  const now = useClock(wait && e.since !== undefined ? 10000 : undefined);
+  if (!wait) return queueLabel(e);
+  if (e.since === undefined) return wait.hint;
+  const minutes = Math.floor((now - e.since) / 60000);
+  return wait.hint + (minutes > 0 ? `，已等待 ${minutes} 分钟` : "，已等待不足 1 分钟");
+}
+
+function Time({ entry: e }: { entry: Entry }) {
+  const now = useClock(e.state !== "failed" && (e.since !== undefined || e.expiresAt !== undefined) ? 1000 : undefined);
   if (e.state === "failed") return <>需处理</>;
-  if (e.since === undefined) return null;
-  const seconds = e.expiresAt ? Math.max(0, Math.ceil((e.expiresAt - now) / 1000)) : Math.max(0, Math.floor((now - e.since) / 1000));
+  if (e.since === undefined && e.expiresAt === undefined) return null;
+  const seconds = e.expiresAt ? Math.max(0, Math.ceil((e.expiresAt - now) / 1000)) : Math.max(0, Math.floor((now - (e.since ?? now)) / 1000));
   const min = Math.floor(seconds / 60);
   if (e.expiresAt) return <>剩余 {String(min).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}</>;
-  return <>{e.state === "queued" ? "已等" : "已用"} {short && min ? min + " 分钟" : (min ? min + " 分 " : "") + seconds % 60 + " 秒"}</>;
+  return <>{e.state === "queued" ? "已等" : "已用"} {(min ? min + " 分 " : "") + seconds % 60 + " 秒"}</>;
 }
 
 type Open = (e: Entry) => void;
 
 export function QueueStatus({ entries, open }: { entries: Entry[]; open: Open }) {
   const e = [...entries].sort((a,b) => rank[a.state] - rank[b.state])[0]!;
-  const Mark = marks[e.state];
-  const label = e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
-  return <button type="button" className="rq-chip rq-card-chip" data-state={e.state} aria-haspopup="dialog"
-    title={queueLabel(e) + "，查看队列详情"} data-testid="card-resource-queue"
+  const wait = waitInfo(e);
+  const Mark = wait ? Clock : marks[e.state];
+  return <button type="button" className="rq-chip rq-card-chip" data-state={wait ? "waiting" : e.state} aria-haspopup="dialog"
+    title={useStatusTitle(e) + "，查看详情"} data-testid="card-resource-queue"
     onClick={event => { event.stopPropagation(); open(e); }}>
     {e.state === "acquired" ? <span className="rq-pulse-dot" aria-hidden="true" /> : <Mark size={11}/>}
-    <span>{label}{entries.length > 1 ? " +" + (entries.length - 1) : ""}</span>
-    {e.state === "offered" && e.expiresAt !== undefined && <Time entry={e} short />}
+    <span>{queueLabel(e)}{entries.length > 1 ? " +" + (entries.length - 1) : ""}</span>
+    {e.state === "offered" && e.expiresAt !== undefined && <Time entry={e} />}
     <ChevronRight size={11} className="rq-chev" aria-hidden="true" />
   </button>;
 }
 
 export function QueueChip({ entry: e }: { entry: Entry }) {
-  const Mark = marks[e.state];
-  const label = e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `排队第 ${e.position} 位` : "排队异常";
-  return <span className="rq-chip rq-chip-static" data-state={e.state} data-testid="focus-queue-chip"
-    title={e.projectName + " · " + queueLabel(e)}>
+  const wait = waitInfo(e);
+  const Mark = wait ? Clock : marks[e.state];
+  return <span className="rq-chip" data-state={wait ? "waiting" : e.state} data-testid="focus-queue-chip"
+    title={e.projectName + " · " + useStatusTitle(e)}>
     {e.state !== "acquired" && <Mark size={11}/>}
-    <span>{label}</span>
-    {e.state === "offered" && e.expiresAt !== undefined && <Time entry={e} short />}
+    <span>{queueLabel(e)}</span>
+    {e.state === "offered" && e.expiresAt !== undefined && <Time entry={e} />}
   </span>;
+}
+
+function waitingSummary(entries: Entry[]) {
+  const waking = entries.filter(e => e.state === "offered").length;
+  const waiting = entries.filter(waitInfo).length;
+  const queued = entries.filter(e => e.state === "queued").length - waiting;
+  return [waiting && `${waiting} 项等待`, queued && `${queued} 项排队`, waking && `${waking} 项唤醒中`].filter(Boolean).join(" · ");
 }
 
 export function QueueCount({ entries, open }: { entries: Entry[]; open: Open }) {
   const first = entries[0];
   if (!first) return null;
-  const waking = entries.filter(e => e.state === "offered").length;
-  const mixed = waking > 0 && waking < entries.length;
-  const title = waking ? `唤醒中 ${waking}，排队 ${entries.length - waking}` : `排队 ${entries.length}`;
+  const title = waitingSummary(entries);
   return <button type="button" className="rq-count rq-link" aria-haspopup="dialog"
-    data-testid="board-resource-count" title={title + "，查看队列详情"} onClick={() => open(first)}>
-    {mixed && <span className="rq-waking"><Zap size={12}/>{waking}</span>}
-    {waking === entries.length ? `唤醒中 ${waking}` : `${entries.length - waking} 项排队`}
+    data-testid="board-resource-count" title={title + "，查看详情"} onClick={() => open(first)}>
+    <span>{title}</span>
     <ChevronRight size={12}/>
   </button>;
 }
@@ -106,7 +138,7 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [selectedGroup, setSelectedGroup] = useState(() => JSON.stringify([target.provider, target.resourceId]));
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; action: "retry" | "cancel" } | null>(null);
   const [error, setError] = useState("");
   const groups = new Map<string, Entry>();
   for (const e of entries) {
@@ -130,12 +162,12 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
   const lane = queueLane(entries, activeSample);
   const failures = entries.filter(e => sameGroup(e) && e.failure);
   const rows = [...lane, ...failures];
-  const runningCount = lane.filter(e => e.state === "acquired" || e.state === "offered").length;
-  const queuedCount = lane.filter(e => e.state === "queued").length;
-  const title = activityName(activeSample) + "队列";
+  const running = lane.filter(e => e.state === "acquired");
+  const wait = lane.find(waitInfo);
+  const title = wait && lane.every(waitInfo) ? "等待详情" : activityName(activeSample) + "队列";
   const summary = [
-    runningCount && `${runningCount} 项${runningLabel(activeSample)}`,
-    queuedCount && `${queuedCount} 项排队`,
+    ...running.map(e => "1 项" + runningLabel(e)),
+    waitingSummary(lane),
     failures.length && `${failures.length} 项异常`,
   ].filter(Boolean).join(" · ") || "当前队列已空闲";
   useLayoutEffect(() => {
@@ -143,17 +175,16 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  const retry = async (e: Entry) => {
-    if (!e.failure || busyId) return;
-    setBusyId(e.failure.id);
+  const resolveFailure = async (e: Entry, action: "retry" | "cancel") => {
+    if (!e.failure || busy) return;
+    setBusy({ id: e.failure.id, action });
     setError("");
     try {
-      await call(link, "POST /api/resource-queues/:provider/retry", { provider: e.provider }, { failureId: e.failure.id });
+      await call(link, `POST /api/resource-queues/:provider/${action}`, { provider: e.provider }, { failureId: e.failure.id });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "重新排队失败");
-    } finally { reload(); setBusyId(null); }
+      setError(err instanceof Error ? err.message : action === "retry" ? "重新排队失败" : "取消排队失败");
+    } finally { reload(); setBusy(null); }
   };
-  const stateTag = (e: Entry) => e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
   const isTarget = (e: Entry) => e.provider === target.provider && e.resourceId === target.resourceId && e.sessionId === target.sessionId;
   return <dialog ref={ref} className="rq-dialog" aria-label={title} data-testid="resource-dialog"
     onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -180,23 +211,29 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
         })}
       </div>}
       <div className="rq-lane">
-        {rows.length === 0 ? <div className="rq-empty">这项排队已结束。</div> : rows.map(e => {
-          const Mark = marks[e.state];
-          const retrying = busyId === e.failure?.id;
-          return <div key={JSON.stringify([activeKey, e.sessionId, e.failure?.id])} data-state={e.state} className={"rq-row" + (isTarget(e) ? " is-target" : "")}>
-            <span className="rq-icon">{e.state === "queued" ? e.position : <Mark size={14}/>}</span>
+        {rows.length === 0 ? <div className="rq-empty">当前已无任务等待或使用此资源。</div> : rows.map(e => {
+          const info = waitInfo(e);
+          const Mark = info ? Clock : marks[e.state];
+          const pending = busy && busy.id === e.failure?.id ? busy.action : null;
+          return <div key={JSON.stringify([activeKey, e.sessionId, e.failure?.id])} data-state={info ? "waiting" : e.state} className={"rq-row" + (isTarget(e) ? " is-target" : "")}>
+            <span className="rq-icon">{e.state === "queued" && !info ? e.position : <Mark size={14}/>}</span>
             <div className="rq-row-main">
               <div className="rq-row-title">
                 <strong>{e.taskTitle}</strong>
-                <span className="rq-state-tag">{stateTag(e)}</span>
+                <span className="rq-state-tag">{queueLabel(e)}</span>
               </div>
               <small className={e.failure ? "rq-row-err" : undefined}>
-                {e.failure ? `${e.failure.reason} · 重新排队会加入队尾` : e.state === "offered" ? <>已通知会话确认{e.expiresAt !== undefined && <> · <Time entry={e}/></>}</> : <>{e.since !== undefined ? <Time entry={e}/> : queueLabel(e)}</>}
+                {e.failure ? `${e.failure.reason} · 重新排队会加入队尾` : e.state === "offered" ? <>已通知会话确认{e.expiresAt !== undefined && <> · <Time entry={e}/></>}</> : <>
+                  {info?.hint}{info && e.since !== undefined && <br/>}{e.since !== undefined && <Time entry={e}/>}
+                </>}
               </small>
             </div>
             <div className="rq-row-actions">
-              {e.failure && <button type="button" className="rq-btn-primary" disabled={!!busyId} onClick={() => void retry(e)}>
-                <RotateCcw size={13}/>{retrying ? "正在排队…" : "重新排队"}
+              {e.failure && <button type="button" className="rq-btn-ghost" disabled={!!busy} title="移除本次异常提醒，保留任务和验证记录" onClick={() => void resolveFailure(e, "cancel")}>
+                {pending === "cancel" ? "正在取消…" : "取消排队"}
+              </button>}
+              {e.failure && <button type="button" className="rq-btn-primary" disabled={!!busy} onClick={() => void resolveFailure(e, "retry")}>
+                <RotateCcw size={13}/>{pending === "retry" ? "正在排队…" : "重新排队"}
               </button>}
               {onOpenTask && <button type="button" className="rq-btn-ghost" onClick={() => { close(); onOpenTask(e); }}>打开任务</button>}
             </div>
@@ -204,7 +241,7 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
         })}
       </div>
       <div className="rq-note">
-        <span>{error ? <span role="alert">{error}</span> : "当前任务结束后会自动唤醒下一位，无需手动操作。"}</span>
+        <span>{error ? <span role="alert">{error}</span> : wait ? "等待期间，任务仍可处理不依赖编辑器的工作。" : lane.length > 1 ? "当前任务结束后会自动唤醒下一位。" : null}</span>
         <button type="button" className="rq-btn-ghost" onClick={close}>关闭</button>
       </div>
     </div>

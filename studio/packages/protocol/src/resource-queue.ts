@@ -1,3 +1,5 @@
+export type ResourceWaitReason = "occupied" | "reserved" | "checking" | "playing" | "compiling" | "refreshing" | "claimable" | "offered" | "unknown";
+
 /** Queue identity is (provider, resourceId). No project paths or private inbox messages on the wire. */
 export interface ResourceQueueEntry {
   provider: string;
@@ -10,6 +12,9 @@ export interface ResourceQueueEntry {
   taskTitle: string;
   sessionId: string;
   state: "queued" | "offered" | "acquired" | "failed";
+  /** Only queued tickets have a blocker. Position alone does not imply contention. */
+  waitReason?: ResourceWaitReason;
+  operation?: "compile" | "inspect";
   /** Legacy entries have no trustworthy start time. */
   since?: number;
   position?: number;

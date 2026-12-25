@@ -100,8 +100,8 @@ export function editorAccess(store: Store, sessionId: Id) {
 
 export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   private readonly permits = new EditorPermits();
-  private readonly reading = new Map<string, Promise<EditorAvailability>>();
-  private readonly probes = new Map<string, { id: string; pid: number; offer?: string; status?: EditorAvailability; at: number; pending?: Promise<void> }>();
+  private readonly reading = new Map<string, ReturnType<typeof probeEditor>>();
+  private readonly probes = new Map<string, { id: string; pid: number; offer?: string; status?: EditorAvailability; misses?: number; at: number; pending?: Promise<void> }>();
   baseline?: (project: string, files: string[]) => string | undefined;
 
   constructor(host: QueueHost) {
@@ -134,6 +134,10 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
 
   protected conflicts() { return editorConflicts(); }
 
+  protected operation(holder: Ticket) {
+    return holder.purpose ?? (holder.progress?.stage === "compiling" ? "compile" as const : undefined);
+  }
+
   private probeKey(session: string, project: string) { return JSON.stringify([session, project]); }
 
   private readAvailability(project: string, pid: number) {
@@ -146,8 +150,8 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     return reading;
   }
 
-  protected readyReminder(ticket: Ticket) {
-    if (ticket.checkIdle) return "【编辑器可重新申请】原工程当前可领取，请用 unity_editor_slot(action=acquire) 重新核实。尚未授权，只有返回 acquired 后才可以继续。无需使用时请 cancel。";
+  protected readyReminder(ticket: Ticket, seconds: number) {
+    if (ticket.checkIdle) return `【编辑器可重新申请】本回合优先保留 ${seconds} 秒，请立即用 unity_editor_slot(action=acquire) 重新核实。只有返回 acquired 后才可以继续。无需使用时请 cancel。`;
   }
 
   protected deferred(ticket: Ticket) {
@@ -159,14 +163,15 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     ticket.waitForEditor = true;
     // A refresh does not end the last observed block. Avoid two queue writes
     // per background probe while playback or compilation continues.
-    const reason = last?.id === id && last.pid === pid && (ticket.waitReason === "playing" || ticket.waitReason === "compiling")
+    const reason = last?.id === id && last.pid === pid && (ticket.waitReason === "playing" || ticket.waitReason === "compiling" || ticket.waitReason === "refreshing")
       ? ticket.waitReason : undefined;
     const check = { checking: true, reason, note: "正在确认原工程 Editor 状态，未占用编辑器。结束本轮后等待通知。" };
     if (last?.id === id && last.pid === pid) {
       if (last.pending) return check;
       if (last.offer === ticket.messageId && Date.now() - last.at < 3000) {
         if (last.status === "ready") return;
-        return { reason: last.status, note: (last.status === "playing" ? "正在播放或暂停" : "正在编译") + "，未占用编辑器。结束本轮后，空闲会自动通知重新申请。" };
+        const status = last.status === "playing" ? "正在播放或暂停" : last.status === "refreshing" ? "正在刷新资源" : "正在编译";
+        return { reason: last.status, note: status + "，未占用编辑器。结束本轮后，空闲会自动通知重新申请。" };
       }
     }
     for (const [k, p] of this.probes) if (!p.pending && !this.pendingAttempt(p.id)) this.probes.delete(k);
@@ -177,8 +182,15 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       const status = pid ? await this.readAvailability(project, pid) : "unknown";
       if (!this.pendingAttempt(id) || this.probes.get(key) !== probe) return;
       probe.at = Date.now();
-      probe.status = status;
-      if (status === "unknown" || editorInstance(project) !== pid) {
+      const sameInstance = !!pid && editorInstance(project) === pid;
+      // Keep the original wait reason for two more queue polls. Only a fresh ready reply can grant access.
+      if (sameInstance && status === "unreachable" && (reason === "compiling" || reason === "refreshing") && (last?.misses ?? 0) < 2) {
+        probe.misses = (last?.misses ?? 0) + 1;
+        probe.status = reason;
+        return;
+      }
+      probe.status = status === "unreachable" ? "unknown" : status;
+      if (probe.status === "unknown" || !sameInstance) {
         probe.status = "unknown";
         this.rejectPending(id, "原工程 Editor 已变化或状态无法确认，检查原实例、编译和 CLI 后重新申请。");
       }

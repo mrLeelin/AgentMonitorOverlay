@@ -12,6 +12,7 @@ import { ResourceReceipts } from "./resource-receipts.js";
 import type { Receipt, ResourceEndpoint, ResourcePolicy } from "../../core/resource-endpoint.js";
 
 const OFFER_MS = 120_000;
+const TURN_CLAIM_MS = 30_000;
 export interface QueueHost extends Pick<HostCore, "store" | "observe" | "publish" | "log"> {
   latestResult(taskId: Id): Pick<TaskResult, "id" | "state" | "reopened"> | undefined;
   isPaused(sessionId: Id): boolean;
@@ -39,7 +40,7 @@ export type QueueTicket = {
   sessionId: Id; taskId?: Id; attemptId?: string; assignment: string; project: string; acquired: boolean; turnId?: Id;
   offeredAt?: number; messageId?: Id; since?: number; failure?: ResourceQueueEntry["failure"];
   queuedAt?: number; notifiedAt?: number;
-  waitReason?: WaitReason; waitSince?: number; waitMs?: WaitBreakdown; readyAt?: number; remindedTurn?: Id; wasBlocked?: boolean;
+  waitReason?: WaitReason; waitSince?: number; waitMs?: WaitBreakdown; readyAt?: number; remindedTurn?: Id; claimUntil?: number; wasBlocked?: boolean;
 };
 
 function elapsedWait(t: QueueTicket, at: number): WaitBreakdown {
@@ -52,7 +53,7 @@ function transition(t: QueueTicket, reason: WaitReason, now: number) {
   t.waitMs = elapsedWait(t, now);
   t.waitReason = reason;
   t.waitSince = now;
-  if (["occupied", "reserved", "playing", "compiling"].includes(reason)) t.wasBlocked = true;
+  if (["occupied", "reserved", "playing", "compiling", "refreshing"].includes(reason)) t.wasBlocked = true;
   if (reason === "offered" || reason === "claimable") t.readyAt ??= now;
 }
 
@@ -85,10 +86,11 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected abstract prepare(options: Options, previous?: Ticket<P>): P;
   protected grant(_holder: Ticket<P>): void {}
+  protected operation(_holder: Ticket<P>): ResourceQueueEntry["operation"] { return; }
   // An external user can occupy a resource without an AMO ticket. Do not offer or
   // reserve it for a sleeping session until the provider has observed readiness.
   protected deferred(_ticket: Ticket<P>): { note: string; checking?: boolean; reason?: WaitReason } | undefined { return; }
-  protected readyReminder(_ticket: Ticket<P>): string | undefined { return; }
+  protected readyReminder(_ticket: Ticket<P>, _seconds: number): string | undefined { return; }
   protected pendingAttempt(id: string): boolean {
     return !this.stopped && !this.paused && this.host.store.db.isOpen &&
       this.tickets().some(t => t.attemptId === id && !t.acquired && !t.failure && this.eligible(t));
@@ -223,11 +225,15 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   private failed(t: Ticket<P>, reason: string): Ticket<P> {
-    return { ...t, attemptId: undefined, messageId: undefined, offeredAt: undefined, acquired: false, since: Date.now(), failure: { id: randomUUID(), reason } };
+    return { ...t, attemptId: undefined, messageId: undefined, offeredAt: undefined, claimUntil: undefined, acquired: false, since: Date.now(), failure: { id: randomUUID(), reason } };
   }
 
   private current(rows: Ticket<P>[]): Ticket<P>[] {
     return rows.filter(t => this.eligible(t)).map(t => {
+      // A turn reminder is a short head start, not a failed delivery on expiry.
+      if (t.claimUntil !== undefined && (Date.now() >= t.claimUntil || this.runningTurn(t) !== t.remindedTurn)) {
+        t.claimUntil = undefined;
+      }
       // Inbox can record a dispatch rejection on the item while put() itself resolves.
       const message = t.messageId && this.host.store.getItem(t.messageId);
       if (message && message.type === "user" && message.delivery === "unsent") return this.failed(t, "唤醒通知未送达");
@@ -256,11 +262,23 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       entries.push({
         provider: this.provider, resourceId: editorResourceId(t.project), label: this.policy.label, activity: this.policy.activity ?? "resource",
         projectName: basename(t.project), taskId: ctx.task.id, taskTitle: ctx.task.title || "未命名任务", sessionId: t.sessionId, state,
-        ...(state === "queued" ? { position } : {}), ...(since !== undefined ? { since } : {}),
+        ...(state === "queued" ? { position, waitReason: t.waitReason ?? "unknown" } : {}),
+        ...(state === "acquired" ? { operation: this.operation(t) } : {}),
+        ...(since !== undefined ? { since } : {}),
         ...(t.offeredAt !== undefined ? { expiresAt: t.offeredAt + OFFER_MS } : {}), ...(t.failure ? { failure: t.failure } : {}),
       });
     }
     return entries;
+  }
+
+  cancelFailure(failureId: string): Id {
+    if (this.paused || this.stopped) throw new HostError("conflict", "资源队列已停用。");
+    const rows = this.tickets(), queue = this.current(rows);
+    const failed = queue.find(t => t.failure?.id === failureId);
+    const ctx = failed && resourceCaller(this.host.store, failed.sessionId);
+    if (!failed || !ctx) throw new HostError("conflict", "排队记录已变化，请查看最新状态。");
+    this.reconcile(rows, queue.filter(t => t !== failed));
+    return ctx.task.id;
   }
 
   /** The UI can only restore an existing failed ticket. The original session must claim it in a work turn. */
@@ -275,7 +293,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     this.reconcile(rows, [...queue.filter(t => t !== failed), {
       ...failed, taskId: ctx.task.id, attemptId: randomUUID(), failure: undefined, acquired: false, since: Date.now(),
-      waitReason: undefined, waitSince: undefined, waitMs: undefined, readyAt: undefined, remindedTurn: undefined, wasBlocked: undefined,
+      waitReason: undefined, waitSince: undefined, waitMs: undefined, readyAt: undefined, remindedTurn: undefined, claimUntil: undefined, wasBlocked: undefined,
     }]);
   }
 
@@ -285,20 +303,42 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     if (!row || row.acquired || this.expired(row) || !this.eligible(row)) throw new HostError("conflict", "资源排队已取消或过期，请按需重新申请。");
   }
 
-  // A direct claim must respect the same ready waiters as a wake, including other
-  // projects sharing a resource. A busy or already blocked waiter reserves nothing.
+  private runningTurn(row: Ticket<P>) {
+    const { store } = this.host;
+    if (store.getSession(row.sessionId)?.status !== "running" || keepsAcceptance(currentMessagePurpose(store, row.sessionId))) return;
+    return store.findItems(row.sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id;
+  }
+
+  // Direct claims and wakes arbitrate in the same order, including overlapping projects.
+  // Only a blocked worker with a live turn can get a single in-turn claim window.
   private reservations(rows: Ticket<P>[], conflicts: Conflicts<P>, before?: Ticket<P>) {
-    const seen = rows.filter(t => t.acquired || t.messageId), notify: Ticket<P>[] = [];
+    const seen = rows.filter(t => t.acquired || t.messageId || t.claimUntil !== undefined), notify: Ticket<P>[] = [];
+    const turns: Reminder<P>[] = [];
     const waiting = new Set<string>();
     for (const row of rows) {
-      if (row === before) break;
-      if (row.failure || row.acquired || row.messageId || inTurn(this.host.store.getSession(row.sessionId)!.status)) continue;
+      if (row === before) {
+        // A late claimant may arrive before the expiry timer runs. Check who is due next.
+        if (row.remindedTurn && row.claimUntil === undefined && row.remindedTurn === this.runningTurn(row)) continue;
+        break;
+      }
+      if (row.failure || row.acquired || row.messageId || row.claimUntil !== undefined) continue;
       if (waiting.has(row.project) || seen.some(t => conflicts(t, row))) continue;
-      if (this.deferred(row)) { waiting.add(row.project); continue; }
+      const active = inTurn(this.host.store.getSession(row.sessionId)!.status);
+      const message = active && row.wasBlocked && this.readyReminder(row, TURN_CLAIM_MS / 1000);
+      const currentTurn = message && this.runningTurn(row);
+      if (active && (!currentTurn || currentTurn === row.remindedTurn)) continue;
+      const pending = this.deferred(row);
+      if (pending) {
+        // A fast re-acquire must not overtake the head while its idle check is in flight.
+        if (pending.checking && row.wasBlocked) seen.push(row);
+        waiting.add(row.project);
+        continue;
+      }
       seen.push(row);
-      notify.push(row);
+      if (message && currentTurn) turns.push({ ticket: row, message, active: true, currentTurn });
+      else notify.push(row);
     }
-    return { seen, notify };
+    return { seen, notify, turns };
   }
 
   private waitingCount(holder: Ticket<P>, rows: Ticket<P>[], conflicts: Conflicts<P>): number {
@@ -350,7 +390,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     if (action === "acquire" && !blocker && !wait && ticket && !ticket.acquired) {
       const grant = { ...ticket, taskId: context.task.id, attemptId: ticket.attemptId ?? randomUUID(), acquired: true, since: now,
         waitMs: existing ? elapsedWait(ticket, now) : undefined, waitReason: undefined, waitSince: undefined,
-        messageId: undefined, offeredAt: undefined, queuedAt: existing?.since, notifiedAt: ticket.offeredAt,
+        messageId: undefined, offeredAt: undefined, claimUntil: undefined, queuedAt: existing?.since, notifiedAt: ticket.offeredAt,
         turnId: this.policy.lifetime === "turn" ? store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id : undefined };
       queue[queue.indexOf(ticket)] = grant;
       this.grant(grant);
@@ -418,36 +458,33 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: Close, reported?: Reminder<P>): void {
     const { store } = this.host;
     const conflicts = this.conflicts();
-    const { notify, seen } = this.reservations(rows, conflicts);
+    const { notify, seen, turns } = this.reservations(rows, conflicts);
     for (const row of notify) {
       row.offeredAt = Date.now();
       row.messageId = this.wakePrefix + randomUUID();
     }
     const reminders = this.reminders(rows, conflicts);
-    // In-turn workers may be doing other work. Let the first eligible worker
-    // know it can claim, without reserving the resource or starting a new turn.
     const heads = new Set<string>();
     const now = Date.now();
+    for (const reminder of turns) {
+      reminder.ticket.remindedTurn = reminder.currentTurn;
+      reminder.ticket.claimUntil = now + TURN_CLAIM_MS;
+      reminders.push(reminder);
+    }
     for (const row of rows) {
       if (row.failure || row.acquired) continue;
       if (row.messageId) { transition(row, "offered", now); continue; }
-      const holder = seen.find(t => conflicts(t, row));
+      const holder = seen.find(t => t !== row && conflicts(t, row));
       if (holder || heads.has(row.project)) {
         transition(row, holder?.acquired ? "occupied" : "reserved", now);
         continue;
       }
       heads.add(row.project);
       const active = inTurn(store.getSession(row.sessionId)!.status);
-      const hint = active && this.readyReminder(row);
-      if (active && !hint) { transition(row, "unknown", now); continue; }
+      if (active && !this.readyReminder(row, TURN_CLAIM_MS / 1000)) { transition(row, "unknown", now); continue; }
       const pending = this.deferred(row);
       if (pending) { transition(row, pending.reason ?? "checking", now); continue; }
       transition(row, "claimable", now);
-      if (!hint || !row.wasBlocked) continue;
-      const turn = store.findItems(row.sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0];
-      if (!turn || row.remindedTurn === turn.id || keepsAcceptance(currentMessagePurpose(store, row.sessionId))) continue;
-      row.remindedTurn = turn.id;
-      reminders.push({ ticket: row, message: hint, active: true, currentTurn: turn.id });
     }
     if (reported) reminders.push(reported);
     const next = JSON.stringify(rows);
@@ -485,8 +522,9 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     clearTimeout(this.timer);
     if (!this.stopped && rows.some(t => !t.failure)) {
       const untilOffer = rows.flatMap(t => t.offeredAt === undefined ? [] : [t.offeredAt + OFFER_MS - Date.now()]);
+      const untilClaim = rows.flatMap(t => t.claimUntil === undefined ? [] : [t.claimUntil - Date.now()]);
       const untilReminder = rows.map(t => this.nextReminder(t) - Date.now());
-      this.timer = setTimeout(() => this.schedule(), Math.max(1, Math.min(15_000, ...untilOffer, ...untilReminder))).unref();
+      this.timer = setTimeout(() => this.schedule(), Math.max(1, Math.min(15_000, ...untilOffer, ...untilClaim, ...untilReminder))).unref();
     }
     for (const old of previous) if (old.messageId && !rows.some(row => row.messageId === old.messageId)) {
       this.host.expire(old.messageId);

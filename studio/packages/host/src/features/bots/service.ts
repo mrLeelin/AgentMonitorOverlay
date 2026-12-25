@@ -1864,7 +1864,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         }
       }
       this.store.db.prepare("UPDATE studio_bot_requests SET data = json_set(data, '$.reported', json('true')) WHERE id = ?").run(request.id);
-      if (source?.taskId) this.f.tasks.onBotReplySettled(source.taskId);
+      if (source?.taskId) this.f.tasks.onPendingWorkSettled(source.taskId);
     }).catch((err: unknown) => this.log(`Bot reply delivery failed: ${String(err)}`));
   }
 }

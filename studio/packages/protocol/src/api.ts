@@ -970,6 +970,7 @@ export interface HostRoutes
   "POST /api/mail/:id/forward": { req: { sessionId?: Id }; res: MailMessage };
   "GET /api/resource-queues": { req: void; res: import("./resource-queue.js").ResourceQueueEntry[] };
   "POST /api/resource-queues/:provider/retry": { req: { failureId: string }; res: { ok: true } };
+  "POST /api/resource-queues/:provider/cancel": { req: { failureId: string }; res: { ok: true } };
   /** Decision requests, `?state=open` for the pending ones. */
   "GET /api/decisions": { req: void; res: DecisionRequest[] };
   /** Answers a decision; the answer goes back to the asking session as mail. */

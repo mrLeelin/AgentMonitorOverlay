@@ -7,6 +7,12 @@ import { route, type Route, obj, str } from "../../http/route.js";
 export function tasksRoutes(service: HostService): Route[] {
   return [
     route("GET /api/resource-queues", () => service.tasks.resourceQueues.flatMap(queue => queue.entries())),
+    route("POST /api/resource-queues/:provider/cancel", ({ params, body }) => {
+      const queue = service.tasks.resourceQueues.find(q => q.provider === params.provider);
+      if (!queue) throw new HostError("bad_request", "找不到对应的资源队列。");
+      service.tasks.onPendingWorkSettled(queue.cancelFailure(str(obj(body).failureId, "排队记录")));
+      return { ok: true as const };
+    }),
     route("POST /api/resource-queues/:provider/retry", ({ params, body }) => {
       const queue = service.tasks.resourceQueues.find(q => q.provider === params.provider);
       if (!queue) throw new HostError("bad_request", "找不到对应的资源队列。");

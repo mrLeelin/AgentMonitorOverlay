@@ -27,5 +27,6 @@ export interface ResourceEndpoint {
   holdsTask(taskId: Id): boolean;
   entries(): ResourceQueueEntry[];
   retry(failureId: string): void;
+  cancelFailure(failureId: string): Id;
   checkReceipt(taskId: Id, sessionId: Id, runId: string, entry?: string): Receipt;
 }

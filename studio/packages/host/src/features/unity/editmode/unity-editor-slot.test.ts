@@ -209,7 +209,7 @@ it("rejects the three observed compile/inspect change lists before queuing and r
   }
 });
 
-it("signals a newly free Editor once inside the original work turn, without reserving or granting it", async () => {
+it("signals a newly free Editor once inside the original work turn and protects the claim without granting it", async () => {
   const owner = worker(), slots = host.editorSlots;
   slots.request(owner.id, "acquire", undefined, prepared);
   const task = store.createTask({ workspaceId, title: "编译检查", column: "doing" });
@@ -217,11 +217,15 @@ it("signals a newly free Editor once inside the original work turn, without rese
   await vi.waitFor(() => expect(host.runtime.steerable?.(s.id)).toBe(true));
   const grant = await slots.acquireWhenIdle(s.id, undefined, { purpose: "compile" });
   expect(grant).toMatchObject({ state: "queued", waitReason: "occupied", canClaim: false });
+  expect(slots.entries().find(e => e.sessionId === s.id)).toMatchObject({ state: "queued", position: 1, waitReason: "occupied" });
   slots.request(owner.id, "release");
   for (let i = 0; i < 3; i++) expect(slots.request(s.id, "status")).toMatchObject({ state: "queued", waitReason: "claimable", canClaim: true });
   expect(notices(s.id)).toEqual([expect.stringContaining("重新申请")]);
-  expect(slots.entries()[0]?.state).toBe("queued");
+  expect(slots.entries()[0]).toMatchObject({ state: "queued", waitReason: "claimable" });
+  expect(slots.request(owner.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", waitReason: "reserved", canClaim: false });
   expect((await slots.acquireWhenIdle(s.id, undefined, { purpose: "compile" })).state).toBe("acquired");
+  expect(slots.entries()[0]).toMatchObject({ state: "acquired", operation: "compile" });
+  expect(slots.entries()[0]).not.toHaveProperty("waitReason");
   slots.request(s.id, "release");
   const usage = history().at(-1)!;
   expect(Object.values(usage.waitMs!).reduce((a,b) => a + b, 0)).toBe(usage.acquiredAt! - usage.queuedAt!);
@@ -261,12 +265,14 @@ it("warns at 5 and requests stage at 10 minutes without any test report, then yi
   await vi.advanceTimersByTimeAsync(1);
   expect(notices(a.id)).toEqual([expect.stringContaining("5 分钟")]);
   expect(await ask({ action: "progress", stage: "compiling" })).toMatchObject({ stage: "compiling", stageRequired: false });
+  expect(slots.entries()[0]?.operation).toBe("compile");
   await vi.advanceTimersByTimeAsync(300_000);
   expect(notices(a.id)).toEqual([expect.stringContaining("5 分钟"), expect.stringContaining("10 分钟")]);
   const again = await ask({ action: "acquire" });
   expect(again).toMatchObject({ state: "acquired", heldMs: 600_000, stageRequired: true, next: "progress" });
   expect(again).not.toHaveProperty("editMode");
   expect(await ask({ action: "progress", stage: "testing" })).toMatchObject({ stage: "testing", next: "finish", stageRequired: false, shouldYield: false });
+  expect(slots.entries()[0]?.operation).toBeUndefined();
   expect(await ask({ action: "acquire" })).not.toHaveProperty("editMode");
   await ask({ action: "progress", stage: "testing" });
   expect(notices(a.id)).toHaveLength(3);
@@ -774,7 +780,7 @@ it("isolates a second tool's session lease, wake, release and submitted versione
   expect(build.entries()).toEqual([]);
 });
 
-it("reports immediate availability when only a busy worker remains in the lane", () => {
+it("reports immediate availability when a busy worker cannot receive a turn reminder", () => {
   const a = worker(), busy = worker(), ready = worker(), slots = host.editorSlots;
   slots.request(a.id, "acquire", undefined, prepared);
   slots.request(busy.id, "acquire", undefined, prepared);
@@ -782,6 +788,87 @@ it("reports immediate availability when only a busy worker remains in the lane",
   expect(slots.request(ready.id, "status").state).toBe("available");
   expect(slots.request(ready.id, "acquire", undefined, prepared)).toMatchObject({ state: "acquired", editMode: { mode: "EditMode" } });
   expect(slots.entries().map(t => t.state)).toEqual(["queued", "acquired"]);
+});
+
+function runningWorker(workspace = workspaceId) {
+  const session = worker(workspace), id = randomUUID();
+  store.appendItem({ id, sessionId: session.id, createdAt: session.createdAt, type: "turn", state: "running", turnId: id, startedAt: session.createdAt });
+  return session;
+}
+
+it("protects a running compile waiter against immediate re-entry and an idle wake, then hands off on cancel", async () => {
+  vi.useFakeTimers();
+  const owner = worker(), first = runningWorker(), next = worker(), slots = host.editorSlots, wake = spy();
+  slots.request(owner.id, "acquire", undefined, prepared);
+  await slots.acquireWhenIdle(first.id, undefined, { purpose: "compile" });
+  slots.request(next.id, "acquire", undefined, prepared);
+  status(next.id, "idle");
+  slots.request(owner.id, "cancel");
+  expect(notices(first.id)).toEqual([expect.stringContaining("30 秒")]);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(slots.request(owner.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", waitReason: "reserved" });
+  expect(wake).not.toHaveBeenCalled();
+  slots.request(first.id, "cancel");
+  expect(wake.mock.calls.map(c => c[0])).toEqual([next.id]);
+});
+
+it.each(["timer", "late acquire"])("gives each running waiter one bounded claim even if the first polls, expiry by %s", async trigger => {
+  vi.useFakeTimers();
+  const owner = worker(), first = runningWorker(), next = runningWorker(), slots = host.editorSlots;
+  slots.request(owner.id, "acquire", undefined, prepared);
+  for (const s of [first, next]) await slots.acquireWhenIdle(s.id, undefined, { purpose: "compile" });
+  slots.request(owner.id, "release");
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(slots.request(first.id, "status")).toMatchObject({ canClaim: true });
+  expect(notices(next.id)).toHaveLength(0);
+  if (trigger === "timer") {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notices(next.id)).toHaveLength(1);
+  } else vi.setSystemTime(Date.now() + 1);
+  expect(slots.request(first.id, "acquire")).toMatchObject({ state: "queued", waitReason: "reserved" });
+  expect(notices(next.id)).toHaveLength(1);
+  expect(slots.request(next.id, "acquire").state).toBe("acquired");
+  slots.request(next.id, "release");
+  expect(notices(first.id)).toHaveLength(1);
+  expect(slots.request(owner.id, "acquire", undefined, prepared).state).toBe("acquired");
+});
+
+it("converts a running claim to a normal wake when the turn ends", async () => {
+  vi.useFakeTimers();
+  const owner = worker(), first = runningWorker(), slots = host.editorSlots, wake = spy();
+  slots.request(owner.id, "acquire", undefined, prepared);
+  await slots.acquireWhenIdle(first.id, undefined, { purpose: "compile" });
+  slots.request(owner.id, "release");
+  expect(notices(first.id)).toHaveLength(1);
+  status(first.id, "idle");
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(wake.mock.calls.map(c => c[0])).toEqual([first.id]);
+  expect(slots.entries()[0]).toMatchObject({ sessionId: first.id, state: "offered" });
+  expect(slots.request(owner.id, "acquire", undefined, prepared).state).toBe("queued");
+});
+
+it("protects the head through the idle probe across shared Editors without blocking independent projects", async () => {
+  vi.useFakeTimers();
+  const owner = worker(), first = runningWorker(), other = worker(project(join(root, "other")));
+  const independent = worker(project(join(root, "independent"))), slots = host.editorSlots;
+  instance("game", process.pid);
+  instance("other", process.pid);
+  instance("independent", process.ppid);
+  const probe = vi.spyOn(idle, "probeEditor").mockResolvedValue("ready");
+  slots.request(owner.id, "acquire", undefined, prepared);
+  await slots.acquireWhenIdle(first.id, undefined, { purpose: "compile" });
+  slots.request(owner.id, "release");
+  expect(slots.request(other.id, "acquire", undefined, { purpose: "inspect" })).toMatchObject({ state: "queued", waitReason: "reserved" });
+  expect(slots.request(independent.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(notices(first.id)).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(notices(first.id)).toHaveLength(1);
+  expect(slots.request(other.id, "acquire").state).toBe("queued");
+  await vi.advanceTimersByTimeAsync(4_500);
+  expect(await slots.acquireWhenIdle(first.id, undefined, { purpose: "compile" })).toMatchObject({ state: "acquired", next: "compile" });
+  expect(probe).toHaveBeenCalledTimes(2);
+  slots.request(first.id, "release");
+  expect(slots.request(other.id, "acquire").state).toBe("acquired");
 });
 
 it("honors a ready shared-package waiter when a different project's offer expires before the timer fires", () => {
@@ -815,6 +902,10 @@ it("only recognizes an unambiguous CLI response for this project", () => {
   const reply = "projectPath: " + path + "\r\nstatus: ready\ncompiling: false\nplayMode: stopped";
   expect(idle.editorAvailability(path, reply)).toBe("ready");
   expect(idle.editorAvailability(path, reply.replace("stopped", "paused"))).toBe("playing");
+  expect(idle.editorAvailability(path, reply.replace("stopped", "playing"))).toBe("playing");
+  expect(idle.editorAvailability(path, reply.replace("ready", "refreshing"))).toBe("refreshing");
+  expect(idle.editorAvailability(path, reply + "\nrefreshing: true")).toBe("refreshing");
+  expect(idle.editorAvailability(path, reply.replace("ready", "busy"))).toBe("unknown");
   expect(idle.editorAvailability(path, reply.replace("false", "true"))).toBe("compiling");
   expect(idle.editorAvailability(path, reply + "\nplayMode: playing")).toBe("unknown");
   expect(idle.editorAvailability(root, reply)).toBe("unknown");
@@ -828,7 +919,7 @@ it("waits without owning an Editor through prolonged playback and compilation, t
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   const acquire = async () => JSON.parse((await tool.run({ action: "acquire", ...prepared })).content[0]!.text);
   expect(await acquire()).toMatchObject({ state: "queued", note: expect.stringContaining("播放") });
-  expect(slots.entries()[0]?.state).toBe("queued");
+  expect(slots.entries()[0]).toMatchObject({ state: "queued", waitReason: "playing", position: 1 });
   status(a.id, "idle");
   await vi.advanceTimersByTimeAsync(20_000);
   const activity = vi.spyOn(host, "publish");
@@ -841,6 +932,10 @@ it("waits without owning an Editor through prolonged playback and compilation, t
   expect(wake).not.toHaveBeenCalled();
   probe.mockResolvedValue("compiling");
   await vi.advanceTimersByTimeAsync(30_000);
+  expect(slots.entries()[0]?.waitReason).toBe("compiling");
+  probe.mockResolvedValue("refreshing");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(slots.entries()[0]?.waitReason).toBe("refreshing");
   expect(wake).not.toHaveBeenCalled();
   probe.mockResolvedValue("ready");
   await vi.advanceTimersByTimeAsync(20_000);
@@ -860,8 +955,67 @@ it("waits without owning an Editor through prolonged playback and compilation, t
   const entry = history().at(-1)!;
   expect(entry.waitMs?.playing).toBeGreaterThanOrEqual(48 * 60_000);
   expect(entry.waitMs?.compiling).toBeGreaterThan(0);
+  expect(entry.waitMs?.refreshing).toBeGreaterThan(0);
   expect(entry.waitMs?.offered).toBeGreaterThan(0);
   expect(Object.values(entry.waitMs!).reduce((a,b) => a + b, 0)).toBe(entry.acquiredAt! - entry.queuedAt!);
+});
+
+it.each(["compiling", "refreshing"] as const)("keeps the head through two missed CLI replies while %s and offers only after ready", async reason => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  const probe = vi.spyOn(idle, "probeEditor").mockResolvedValueOnce(reason).mockResolvedValue("unreachable");
+  await slots.acquireWhenIdle(a.id, undefined, prepared);
+  status(a.id, "idle");
+  await vi.advanceTimersByTimeAsync(30_001);
+  expect(slots.entries()[0]).toMatchObject({ state: "queued", position: 1, waitReason: reason });
+  expect(probe).toHaveBeenCalledTimes(3);
+  expect(wake).not.toHaveBeenCalled();
+  probe.mockResolvedValue("ready");
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(slots.entries()[0]?.state).toBe("offered");
+  expect(wake).toHaveBeenCalledTimes(1);
+});
+
+it.each(["unknown", "unreachable"] as const)("does not extend the compile wait on invalid status or replacement instance (%s)", async reply => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  vi.spyOn(idle, "probeEditor").mockResolvedValueOnce("compiling").mockImplementation(async () => {
+    if (reply === "unreachable") instance("game", process.ppid);
+    return reply;
+  });
+  await slots.acquireWhenIdle(a.id, undefined, prepared);
+  status(a.id, "idle");
+  await vi.advanceTimersByTimeAsync(15_001);
+  expect(slots.entries()[0]?.state).toBe("failed");
+  expect(wake).not.toHaveBeenCalled();
+});
+
+it("bounds missed replies and cancels only the current failure before rechecking review", async () => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.editorSlots, wake = spy();
+  instance("game", process.pid);
+  vi.spyOn(idle, "probeEditor").mockResolvedValueOnce("compiling").mockResolvedValue("unreachable");
+  await slots.acquireWhenIdle(a.id, undefined, prepared);
+  status(a.id, "idle");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(slots.entries()[0]?.state).toBe("failed");
+  expect(store.getTask(a.taskId!)!.column).toBe("doing");
+  const cancel = (failureId: string) => tasksRoutes(host).find(r => r.path.endsWith("/:provider/cancel"))!.handle({
+    method: "POST", path: "", params: { provider: slots.provider }, query: new URLSearchParams(), body: { failureId },
+  });
+  const id = slots.entries()[0]!.failure!.id;
+  expect(() => cancel("stale")).toThrow(/变化/);
+  const events = vi.spyOn(host, "publish");
+  expect(cancel(id)).toEqual({ ok: true });
+  expect(events).toHaveBeenCalledWith({ type: "resource-queues.changed" });
+  expect(() => cancel(id)).toThrow(/变化/);
+  expect(slots.entries()).toEqual([]);
+  expect(slots.holdsTask(a.taskId!)).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.getTask(a.taskId!)!.column).toBe("review");
+  expect(wake).not.toHaveBeenCalled();
 });
 
 it("does not resurrect a cancelled idle probe or run against an unknown instance", async () => {

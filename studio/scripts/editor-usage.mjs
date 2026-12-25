@@ -74,7 +74,7 @@ export function summarizeEditors(records) {
     const claimed = rows.filter(r => r.acquiredAt != null);
     // Compare disjoint waiting intervals. Legacy releases without observations
     // stay unknown instead of being charged to another card's Editor use.
-    const waitByReasonMs = { occupied: 0, reserved: 0, checking: 0, playing: 0, compiling: 0, claimable: 0, offered: 0, unknown: 0 };
+    const waitByReasonMs = { occupied: 0, reserved: 0, checking: 0, playing: 0, compiling: 0, refreshing: 0, claimable: 0, offered: 0, unknown: 0 };
     for (const r of claimed) {
       const elapsed = r.acquiredAt - r.queuedAt;
       if (!Number.isFinite(elapsed) || elapsed <= 0) continue;
