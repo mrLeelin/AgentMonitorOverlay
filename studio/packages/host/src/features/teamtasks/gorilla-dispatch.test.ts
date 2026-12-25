@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, it, vi } from "vitest";
 import { gorillaBoardSource, type ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
-import { McpIdentities } from "../../mcp/identity.js";
+import { McpIdentities, MCP_SESSION_HEADER } from "../../mcp/identity.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -199,6 +201,29 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     const { path: imagePath, mime } = JSON.parse(result.content[0]!.text);
     expect(mime).toBe("image/jpeg");
     expect(readFileSync(imagePath)).toEqual(jpeg);
+    // Direct run() misses the SDK stripping unknown fields. Exercise both shapes seen in real tool calls through HTTP.
+    const client = new Client({ name: "ticket-attachment", version: "1" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${http.url}/mcp`), {
+        requestInit: { headers: { authorization: "Bearer model-test", [MCP_SESSION_HEADER]: identities.tokenFor(sessionId) } },
+      }));
+      const read = (args: Record<string, unknown>) => client.callTool({ name: "team_task_get", arguments: { section: "attachment", ...args } });
+      for (const args of [{ attachment: { fileId: file.id } }, { attachment: file.id }, { fileId: file.id, attachment: file.id }]) {
+        const response = await read(args);
+        expect(response.isError).toBeFalsy();
+        const [body] = response.content as { text: string }[];
+        expect(readFileSync(JSON.parse(body!.text).path)).toEqual(jpeg);
+      }
+      const downloads = () => remoteCalls.filter(call => call.startsWith("GET files/")).length;
+      const before = downloads();
+      for (const args of [{ fileId: file.id, attachment: { fileId: foreignFileId } }, { attachment: { fileId: file.id, taskId: "other" } },
+        { attachment: foreignFileId }, { taskId: job.rootTaskId }, { section: "details", attachment: file.id }]) {
+        expect((await read(args)).isError).toBe(true);
+      }
+      expect(downloads()).toBe(before);
+    } finally {
+      await client.close();
+    }
     const ticketChat = await host.teamTasks.planeBots.forBotJob(bot.id, job.jobId!);
     expect(ticketChat?.botSessionId).toBeTruthy();
     const orders = amoToolsFor(host, { sessionId: ticketChat!.botSessionId! }).find((tool) => tool.name === "team_bot_orders")!;

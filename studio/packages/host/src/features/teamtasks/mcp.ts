@@ -8,6 +8,14 @@ import { additionalTests } from "../../core/unity-test-plan.js";
 import { reworkReview, videoRanges } from "./unity-rework.js";
 
 const objectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const attachmentId = z.string().min(1).max(250);
+const originalQuery = z.object({
+  section: z.enum([...TEAM_CONTEXT_SECTIONS, "approved-plan", "attachment"]).optional(), planHash: z.string().optional(),
+  offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.string().min(1).max(250).optional(),
+  fileId: attachmentId.optional().describe("For section=attachment, copy item.files[].id from this ticket."),
+  // Both SDKs drop undeclared fields before run. Keep either spelling visible until conflicting ids have been checked.
+  attachment: z.union([attachmentId, z.object({ fileId: attachmentId }).strict()]).optional().describe("Alias for fileId. Prefer the top-level fileId alone."),
+}).strict();
 const ticketVerification = verification.extend({
   ...previewFields, additionalTests: additionalTests.optional(),
   action: z.enum([...verification.shape.action.options, "plan", "rework-conflicts", "resolve-conflicts", "rework-entry"]).describe("Use plan before dispatch to identify approved fixture directories and reference assemblies. For a legacy candidate with no runnable entry, use rework-entry only when status.canReworkEntry is true. Never downgrade a formal order."),
@@ -39,7 +47,6 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
       throw error;
     }
   };
-  const get = z.object({ section: z.enum([...TEAM_CONTEXT_SECTIONS, "approved-plan", "attachment"]).optional(), planHash: z.string().optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.string().min(1).max(250).optional(), fileId: z.string().min(1).max(250).optional() }).strict();
   return [
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
       name: "team_unity_verification",
@@ -90,31 +97,26 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
       name: "team_task_get",
       title: "读取猩球原单",
       description: "Read the linked Gorilla card for status, description, comments and item.files. For all available card fields, history and members, read section=details and concatenate details.text pages using details.nextOffset. Use section=description, comments or comment (with commentId) and nextOffset for long text. To read an attachment, use section=attachment with its fileId and open the returned local path. Local todos use the signed-in Studio board in read-only mode. For a frozen approved plan, use section=approved-plan with planHash and nextOffset.",
-      inputSchema: get.shape,
+      inputSchema: originalQuery.shape,
       readOnly: true,
       autoApprove: true,
       run: (args) => run(async (taskId) => {
-        // Normalize nested { section: "attachment", attachment: { fileId } } that models sometimes emit.
-        const raw = args && typeof args === "object" ? { ...(args as Record<string, unknown>) } : {};
-        if (raw.section === "attachment" && raw.fileId === undefined && raw.attachment && typeof raw.attachment === "object" && !Array.isArray(raw.attachment)) {
-          const nested = (raw.attachment as Record<string, unknown>).fileId;
-          if (typeof nested === "string") {
-            raw.fileId = nested;
-            delete raw.attachment;
-          }
-        }
-        const parsed = get.safeParse(raw);
+        const parsed = originalQuery.safeParse(args);
         if (!parsed.success) {
           const detail = parsed.error.issues.slice(0, 4).map(i => `${i.path.join(".") || "args"}: ${i.message}`).join("；");
           throw new HostError("bad_request", `读取原单参数无效（${detail}）。请直接传顶层字段，例如 { section: "attachment", fileId: "..." }。`);
         }
-        const { planHash, section, fileId, ...query } = parsed.data;
+        const { planHash, section, fileId, attachment, ...query } = parsed.data;
+        const alias = typeof attachment === "string" ? attachment : attachment?.fileId;
+        if (fileId && alias && fileId !== alias) throw new HostError("bad_request", "fileId 和 attachment 指向不同附件，请从当前原单的 item.files 核对后只填一个 fileId。");
+        const id = fileId ?? alias;
+        if (id && section !== "attachment") throw new HostError("bad_request", "读取附件请指定 section=attachment 和 fileId。");
         if (section === "approved-plan") {
           return service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
         }
         if (section === "attachment") {
-          if (!fileId) throw new HostError("bad_request", "请填写原单附件列表返回的顶层 fileId（不要嵌套在 attachment 对象里）。");
-          return service.teamTasks.board.attachment(taskId, fileId);
+          if (!id) throw new HostError("bad_request", "请先用 team_task_get 读取原单，再把 item.files 中的 id 填入 fileId。");
+          return service.teamTasks.board.attachment(taskId, id);
         }
         return service.teamTasks.board.context(taskId, { section, ...query });
       }),
