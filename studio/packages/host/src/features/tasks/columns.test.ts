@@ -433,6 +433,22 @@ describe("放进待办 (2026-11-05)", () => {
 });
 
 describe("进行中 ⇄ 待审阅", () => {
+  it("resumes review when a report queued during work runs immediately after it", async () => {
+    const task = store.createTask({ title: "排队回报", workspaceId: alpha.id, column: "doing" });
+    const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    await service.sessions.sendMessage(main.id, "[[busy: 350]] 工作");
+    await until(() => status(main.id) === "running");
+    await service.sessions.sendMessage(main.id, "[[busy: 450]] 回报", [], [], { purpose: "notification" });
+    const latest = () => store.findItems(main.id, "turn", {}, { newest: true, limit: 1 })[0];
+    await until(() => { const t = latest(); return t?.type === "turn" && t.messagePurpose === "notification"; });
+    await pause(180);
+    expect(status(main.id)).toBe("running");
+    expect(column(task)).toBe("doing");
+    await until(() => status(main.id) === "idle");
+    await pause(200);
+    expect(column(task)).toBe("review");
+  });
+
   it("waits for the review report and resumes the work turn's pending transition", async () => {
     const task = store.createTask({ title: "审核回报", workspaceId: alpha.id, column: "doing" });
     const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });

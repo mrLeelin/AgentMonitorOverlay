@@ -125,6 +125,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
           // A report can outlast the work turn's settle timer. A notice alone never requests review.
           const work = this.deferredReview.get(s.taskId);
           if (before && work) this.sessionStopped(s.taskId, work);
+          else if (before && preservedBefore === false && !task?.lead && !task?.managerTaskId && !task?.botId) {
+            // The queue can activate the next notification before observers see the work turn go idle.
+            const ended = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0];
+            if (ended?.type === "turn" && ended.state === "completed" && !keepsAcceptance(ended.messagePurpose ?? "work")) this.sessionStopped(s.taskId, s.id);
+          }
         }
         return;
       }
