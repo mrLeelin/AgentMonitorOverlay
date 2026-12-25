@@ -1,4 +1,4 @@
-import { Children, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Children, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { IconPlus } from "../chat/icons.js";
 
 type Point = { x: number; y: number };
@@ -89,6 +89,40 @@ export function RoutingCanvas({ groupId, ids, add, wide, toggle, children }: {
     setView({ scale, x: view.x + (size.w / 2 - view.x) * factor, y: view.y + (size.h / 2 - view.y) * factor });
   }
 
+  // Electron can coalesce the last move. Always apply the release coordinates before losing capture and saving.
+  function updateDrag(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - d.start.x, dy = e.clientY - d.start.y;
+    if (d.kind === "pan") {
+      setView({ ...d.origin, x: d.origin.x + dx, y: d.origin.y + dy });
+    } else if (d.kind === "move") {
+      if (!d.moved && !dx && !dy) return;
+      const next = { ...d.layout };
+      for (const id of d.base) {
+        const p = d.layout[id];
+        if (p) next[id] = { x: p.x + dx / view.scale, y: p.y + dy / view.scale };
+      }
+      d.moved = next;
+      setFixed(next);
+    } else {
+      const el = e.currentTarget;
+      const rect = el.getBoundingClientRect();
+      const left = Math.min(d.start.x, e.clientX) - rect.left - el.clientLeft;
+      const top = Math.min(d.start.y, e.clientY) - rect.top - el.clientTop;
+      const moved = Math.hypot(dx, dy) >= 3;
+      setBox(moved ? { left, top, width: Math.abs(dx), height: Math.abs(dy) } : null);
+      const next = new Set(d.base);
+      if (moved) for (const id of ids) {
+        const p = positions[id]!;
+        const x = view.x + p.x * view.scale, y = view.y + p.y * view.scale;
+        if (x < left + Math.abs(dx) && x + width * view.scale > left &&
+          y < top + Math.abs(dy) && y + size.heights[id]! * view.scale > top) next.add(id);
+      }
+      setSelected(next);
+    }
+  }
+
   return <>
     <div className="rg-board-head">
       <h3 id="rg-board-title" className="rg-section-title">派工画布 <span className="rg-count">中键平移 · 左键框选 · 拖卡头移动</span></h3>
@@ -139,37 +173,8 @@ export function RoutingCanvas({ groupId, ids, add, wide, toggle, children }: {
         e.currentTarget.dataset.drag = drag.current.kind;
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
-      onPointerMove={e => {
-        const d = drag.current;
-        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        const dx = e.clientX - d.start.x, dy = e.clientY - d.start.y;
-        if (d.kind === "pan") {
-          setView({ ...d.origin, x: d.origin.x + dx, y: d.origin.y + dy });
-        } else if (d.kind === "move") {
-          const next = { ...d.layout };
-          for (const id of d.base) {
-            const p = d.layout[id];
-            if (p) next[id] = { x: p.x + dx / view.scale, y: p.y + dy / view.scale };
-          }
-          d.moved = next;
-          setFixed(next);
-        } else {
-          const el = e.currentTarget;
-          const rect = el.getBoundingClientRect();
-          const left = Math.min(d.start.x, e.clientX) - rect.left - el.clientLeft;
-          const top = Math.min(d.start.y, e.clientY) - rect.top - el.clientTop;
-          const moved = Math.hypot(dx, dy) >= 3;
-          setBox(moved ? { left, top, width: Math.abs(dx), height: Math.abs(dy) } : null);
-          const next = new Set(d.base);
-          if (moved) for (const id of ids) {
-            const p = positions[id]!;
-            const x = view.x + p.x * view.scale, y = view.y + p.y * view.scale;
-            if (x < left + Math.abs(dx) && x + width * view.scale > left &&
-              y < top + Math.abs(dy) && y + size.heights[id]! * view.scale > top) next.add(id);
-          }
-          setSelected(next);
-        }
-      }}
+      onPointerMove={updateDrag}
+      onPointerUp={updateDrag}
       onLostPointerCapture={e => {
         if (e.target !== e.currentTarget) return;
         if (drag.current?.kind === "move" && drag.current.moved) save(drag.current.moved);

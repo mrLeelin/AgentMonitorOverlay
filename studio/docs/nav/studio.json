@@ -505,6 +505,7 @@
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
         { "label": "页头说明", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const INTROS" },
         { "label": "主控派工组和公用行为池设置", "path": "studio/packages/ui/src/settings/RoutingGroupsPage.tsx", "anchor": "export function RoutingGroupsPage" },
+        { "label": "派工画布平移、框选与模型列拖动", "path": "studio/packages/ui/src/settings/RoutingCanvas.tsx", "anchor": "function updateDrag(" },
         { "label": "派工组 AI 生成与结果校验", "path": "studio/packages/host/src/features/config/routing-ai.ts", "anchor": "export async function generateRoutingGroup" },
         { "label": "设置行", "path": "studio/packages/ui/src/settings/SettingField.tsx", "anchor": "export function SettingField" },
         { "label": "本机输入设置与快捷键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export const ENTER_MODES" },
