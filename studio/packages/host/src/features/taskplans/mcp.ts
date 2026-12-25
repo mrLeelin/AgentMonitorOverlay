@@ -66,7 +66,7 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "task_holder_set",
       title: "换执行卡的持卡 Bot",
-      description: "Direct manager only: change which Bot holds one of your execution cards (botId), or take the Bot off (botId null: later sessions use only a model). reason is required and shows on the card. Like the person's 换持卡人 in Studio: it waits for the card's turn and open questions to end, then archives the old sessions; a card in progress restarts with the new Bot and a handoff (summary goes into it), a waiting card only changes hands. Cards in review or done cannot change holder. Check candidates with task_bots first. Keep operationId for a retry; cancel: true withdraws a switch still waiting.",
+      description: "Direct manager only: change which Bot holds one of your execution cards (botId), or take the Bot off (botId null: later sessions use only a model). reason is required and shows on the card. Like the person's 换持卡人 in Studio: it waits for the card's turn and open questions to end, then archives the old sessions; a card in progress restarts with the new Bot and a handoff (summary goes into it), a waiting card only changes hands. Cards in review or done cannot change holder. Check candidates with task_bots first. Keep operationId for a retry. cancel: true withdraws a switch still waiting. The appointment alone never interrupts a running turn. For a verified stall on a shared team checkout, use task_worker_review to inspect the queued appointment and explicitly authorize a safe switch.",
       inputSchema: {
         taskId: z.string(),
         botId: z.string().nullable().optional(),

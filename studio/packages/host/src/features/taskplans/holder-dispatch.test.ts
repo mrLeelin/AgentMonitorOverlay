@@ -9,6 +9,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { team, teamRoles } from "../bots/team.js";
 
@@ -123,6 +124,20 @@ it("refuses holderBotId without a reason, with a model, or for a Bot that cannot
   const claude = service.bots.save({ ...bot, name: "联网", profileId: "p-claude" });
   await expect(service.taskPlans.holderExecutor(claude.id, { workspaceId: alpha.id, managerTaskId: leadTask.id, executionPermission: "workspace-write", networkAccess: true }, "lead")).rejects.toThrow();
   expect(store.listTasks().filter((task) => !task.lead)).toEqual([]);
+});
+
+it("matches only the current model and route for eligible takeover candidates", async () => {
+  const first = service.bots.save({ ...bot, name: "原执行" });
+  const next = service.bots.save({ ...bot, name: "候选" });
+  const task = await dispatch({ holderBotId: first.id, holderReason: "熟悉项目" });
+  setTaskDispatchRoute(store, task.id, "debug");
+  const same = { model: "p-ds / ds-model", routeKey: "debug", accepted: 2, returned: 1 };
+  vi.spyOn(service.bots, "deliveryRecord").mockReturnValue({ accepted: 22, returned: 3, byModel: [
+    { ...same, routeKey: "other", accepted: 10 }, { ...same, model: "p-ds / old", accepted: 10 }, same,
+  ] });
+  const view = await service.botLeads.holderChoices(leadSession.id, { taskId: task.id });
+  expect(view.bots.find(b => b.botId === next.id)?.sameRouteRecord).toEqual(same);
+  expect(view.bots.find(b => b.botId === first.id)?.sameRouteRecord).toBeUndefined();
 });
 
 it("lists candidates with why a Bot cannot hold the card and whose cards write the same paths", async () => {

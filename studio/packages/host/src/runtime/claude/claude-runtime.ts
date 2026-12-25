@@ -9,7 +9,7 @@ import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_EFFORTS, claud
 import { listSiteModels } from "../site-models.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
-import { RuntimeBase, STOP_GRACE_MS, type NewItemBody, type ReplyOnlyInput, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, type NewItemBody, type InterruptOptions, type ReplyOnlyInput, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { claudeEnv, claudeSettingsEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env.js";
 import { claudeAutoCompactEnv } from "../compact.js";
@@ -560,7 +560,20 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
    * until the computer was restarted): the CLI is asked to stop, and Studio does not wait on it for long — a process
    * that has not ended the turn after stopGraceMs is closed, and one that does not even go then is let go.
    */
-  async interrupt(sessionId: Id, options: { expectedTurnId?: string } = {}): Promise<void> {
+  async interrupt(sessionId: Id, options: InterruptOptions = {}): Promise<void> {
+    if (options.beforeHandoff) {
+      const current = this.live.get(sessionId);
+      if (!options.expectedTurnId || !current?.running || current.finished || current.turn?.id !== options.expectedTurnId)
+        throw new HostError("conflict", "Claude 无法确认待交接的运行回合，未请求中断。");
+      options.beforeHandoff();
+      current.interrupted = true;
+      try { await current.q.interrupt(); }
+      catch (error) {
+        if (current.turn?.id === options.expectedTurnId) current.interrupted = false;
+        throw error;
+      }
+      return;
+    }
     if (options.expectedTurnId && this.live.get(sessionId)?.turn?.id !== options.expectedTurnId) return;
     if (!options.expectedTurnId) this.goals.invalidate(sessionId);
     let goalError: unknown;

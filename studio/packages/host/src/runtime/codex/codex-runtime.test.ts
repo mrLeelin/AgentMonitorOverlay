@@ -719,6 +719,23 @@ describe("CodexRuntime", () => {
     expect(lastAgent(sub.id)!.markdown).toBe("FAKE-SUB-DONE");
   });
 
+  it("rechecks the exact holder turn before a native interrupt, without a timed fallback", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[busy: 6000]]" });
+    await until(() => items(s.id).some(i => i.type === "turn" && i.state === "running"), "running");
+    const turn = items(s.id).find(i => i.type === "turn")!;
+    if (turn.type !== "turn") throw new Error("missing turn");
+    let checks = 0;
+    const beforeHandoff = () => { checks++; };
+    await expect(runtime.interrupt(s.id, { expectedTurnId: "stale", beforeHandoff })).rejects.toThrow("无法确认");
+    expect(checks).toBe(0);
+    await expect(runtime.interrupt(s.id, { expectedTurnId: turn.turnId, beforeHandoff: () => { throw new Error("superseded"); } })).rejects.toThrow("superseded");
+    expect(session(s.id).status).toBe("running");
+    await runtime.interrupt(s.id, { expectedTurnId: turn.turnId, beforeHandoff });
+    await until(idle(s.id), "idle after interrupt");
+    expect(checks).toBe(1);
+    expect(store.getItem(turn.id)).toMatchObject({ state: "interrupted" });
+  });
+
   it("steers a running turn and interrupts it", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[slow]]" });
     await until(() => events.some((e) => e.type === "item.delta"), "streaming");

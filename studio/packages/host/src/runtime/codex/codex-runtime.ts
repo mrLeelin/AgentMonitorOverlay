@@ -1364,6 +1364,13 @@ export abstract class CodexRuntime extends RuntimeBase {
     // The turn read below belongs to the thread this stop was asked for.
     const latest = this.requireSession(sessionId);
     if (latest.runtimeRef !== session.runtimeRef || latest.profileId !== session.profileId) throw Object.assign(new Error("Codex 会话已变化，请重试。"), { code: "conflict" });
+    if (options.beforeHandoff) {
+      if (!handle || !options.expectedTurnId || st.activeTurnId !== options.expectedTurnId || !session.runtimeRef || st.unconfirmedActive)
+        throw Object.assign(new Error("Codex 无法确认待交接的运行回合，未请求中断。"), { code: "conflict" });
+      options.beforeHandoff();
+      await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId: options.expectedTurnId });
+      return;
+    }
     if (options.expectedTurnId && st.activeTurnId !== options.expectedTurnId) return;
     if (!st.activeTurnId && st.unconfirmedActive && session.runtimeRef) {
       throw Object.assign(new Error("Codex 仍在运行这个会话，但暂时无法确认要停止的轮次，请稍后再点停止。"), { code: "conflict" });

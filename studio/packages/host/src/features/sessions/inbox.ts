@@ -95,6 +95,10 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }
     return this.paused;
   }
+  // Pending in-memory decisions must not survive a pause followed by a quick resume.
+  private readonly pauseVersions = new Map<Id, number>();
+  pauseVersion(sessionId: Id): number { return this.pauseVersions.get(sessionId) ?? 0; }
+
   /** Paused sessions already told so in a notice. */
   private readonly told = new Set<Id>();
 
@@ -111,6 +115,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     if (systemReason && this.isPaused(sessionId) && !this.systemPauseReason(sessionId)) return;
     if (systemReason) this.store.setKv(SYSTEM_PAUSE + sessionId, systemReason);
     else this.store.deleteKv(SYSTEM_PAUSE + sessionId);
+    this.pauseVersions.set(sessionId, this.pauseVersion(sessionId) + 1);
     this.pauses().add(sessionId);
     this.store.setKv(PAUSED_KEY, JSON.stringify([...this.pauses()]));
     if (systemReason) {

@@ -1,4 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
+import { executionOwner } from "../../store/execution-owner.js";
 import { pluginEnabled } from "../../plugins/ports.js";
 import { statSync } from "node:fs";
 import type { BotLeadHandoffBlocker, Id, Session, Task, TaskHolderSwitchInput, TaskHolderView } from "@amo-studio/protocol";
@@ -16,6 +17,7 @@ import { directTaskCwd, recordedWorktrees, worktreePathKey } from "../checkout/r
 /** What 换持卡人 borrows from the lead handover: when a card is idle, and how its handoff is written. */
 export interface HolderSwitchDeps {
   stopped(): boolean;
+  activeTerm(id: Id): Id | undefined;
   blockers(taskId: Id): BotLeadHandoffBlocker[];
   handoff(task: Task, sessions: Session[], summary: string): Promise<string>;
   records(task: Task, sessions: Session[], text: string, heading: string): string;
@@ -40,9 +42,150 @@ const DEFAULT_SUMMARY = "这张卡换了持卡人。先读原会话证据和最�
  */
 export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> {
   private readonly starting = new Set<Id>();
+  private readonly refreshing = new Set<Id>();
   assignmentApproved?: (receiptKey: string, taskId: Id, botId: Id) => boolean;
 
   constructor(host: FeatureHost<"sessions" | "tasks" | "taskPlans">, private readonly deps: HolderSwitchDeps) { super(host); }
+
+  /** A refresh is narrower than changing holders. Never dispatch from a timeout or a stop request alone. */
+  async refreshWorker(task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean): Promise<void | "busy"> {
+    const taskId = task.id, managerTaskId = task.managerTaskId;
+    const operationId = `refresh-${taskId}-${planHash}`;
+    const turn = this.store.getItem(turnItemId);
+    if (!managerTaskId || turn?.type !== "turn" || !turn.turnId?.trim() || turn.retry ||
+        turn.messagePurpose === "inquiry" || turn.messagePurpose === "notification" || turn.sessionId !== original.id || !original.cwd ||
+        !["codex", "claude"].includes(original.runtime)) throw new HostError("conflict", "当前会话无法校验指定回合，保留原卡。");
+    const waiting = task.holderSwitch;
+    if (this.refreshing.has(taskId) || !waiting && holderSwitch(this.store, taskId)?.done === operationId)
+      throw new HostError("conflict", "本计划已尝试过新上下文，请直属主控核对职责和可用持卡人后调整分工。");
+    const networkAccess = taskExecutionNetworkAccess(this.store, taskId);
+    const refresh = { from: original.id, planHash, termId, networkAccess, appointed: !!waiting };
+    let lastSeq = this.store.listLastItems(original.id, 1)[0]?.seq ?? turn.seq;
+    const request = holderSwitch(this.store, taskId);
+    const requested = request?.pending;
+    const safe = (before: boolean) => {
+      const current = this.requireTask(taskId), session = executionOwner(this.store, taskId);
+      const order = workOrder(this.store, taskId);
+      const pending = holderSwitch(this.store, taskId)?.pending;
+      const sameRequest = waiting ? pending?.operationId === waiting.operationId && pending.state === "waiting" &&
+        pending.by === "lead" && pending.managerTaskId === managerTaskId && !!pending.botId &&
+        pending.botId === waiting.to?.id && pending.requestedAt === waiting.requestedAt && !pending.gorilla &&
+        pending.stoppingTurn === (before && !stopping ? undefined : turnItemId) : !pending;
+      const [latest] = this.store.findItems(original.id, "turn", {}, { newest: true, limit: 1 });
+      if (this.deps.stopped() || this.host.platformUnavailable(taskId) || this.deps.activeTerm(managerTaskId) !== termId ||
+          !order?.approved || !order.sharedCheckout || order.planHash !== planHash || !order.hasMember(taskId) ||
+          current.column !== "doing" || current.managerTaskId !== managerTaskId || current.workspaceId !== task.workspaceId ||
+          !sameRequest || this.f.taskPlans.isPending(taskId) || this.f.tasks.hasStartingSession(taskId) ||
+          this.liveSessions(taskId).length !== 1 || session?.id !== original.id || session.writer !== "workbench" ||
+          session.cwd !== original.cwd || session.profileId !== original.profileId || session.runtimeRef !== original.runtimeRef ||
+          session.runtime !== original.runtime || session.options.permission !== dispatchPermissionId(session.runtime, "workspace-write") ||
+          taskExecutionNetworkAccess(this.store, taskId) !== networkAccess ||
+          leadFingerprint(session.options) !== leadFingerprint(original.options) || session.goal?.status === "active" || session.wake?.loop || session.wake?.limit ||
+          this.f.sessions.inbox.isPaused(session.id) || this.f.sessions.isInterrupting(session.id) || this.f.sessions.inbox.isDispatching(session.id) ||
+          this.runtime.hasPendingDispatch?.(session.id) || this.runtime.exclusiveTurn?.(session.id) ||
+          this.store.listItems(session.id, lastSeq).some(item => item.type !== "notice" && item.type !== "reasoning" &&
+            // Some runtimes flush the outgoing turn's text with the interrupt. The turn id and
+            // persisted interrupted state below still have to agree. Never ignore new work.
+            (before || item.type !== "agent")) ||
+          latest?.type !== "turn" || latest.id !== turnItemId || latest.turnId !== turn.turnId || latest.retry || latest.interruptedByRestart ||
+          latest.state !== (before ? "running" : "interrupted") ||
+          (before ? session.status !== "running" : !["idle", "interrupted"].includes(session.status)) ||
+          this.deps.blockers(taskId).some(b => !before || b.kind !== "turn") ||
+          this.store.findItems(session.id, "tool", { status: "running" }).some(row => row.seq > turn.seq) ||
+          this.store.findItems(session.id, "compaction", { state: "running" }).some(row => row.seq > turn.seq) ||
+          this.store.listDecisions({ state: "open" }).some(d => d.taskId === taskId || d.routedToTaskId === taskId) ||
+          this.f.tasks.resourceQueues.some(q => q.holdsTask(taskId) || q.entries().some(e => e.sessionId === session.id && e.state !== "failed")) ||
+          taskExecutionPermission(this.store, taskId) !== "workspace-write" || !unchanged(before))
+        throw new HostError("conflict", "回合、任务归属、工作树或在途操作已变化，未启动第二个执行会话。");
+      this.assertSwitchable(current);
+    };
+    this.refreshing.add(taskId);
+    let stopping = false;
+    try {
+      // A queued appointment owns the successor and its handoff. Validate it before stopping
+      // the old turn, then leave the original request for switchWhenIdle to recheck and run.
+      if (waiting?.to) {
+        this.f.taskPlans.assertTeamHolder(task, waiting.to.id);
+        await this.target(task, waiting.to.id, "lead");
+      }
+      const status = waiting ? "" : await this.deps.handoff(task, [original], summary);
+      // Commands and MCP tools can settle while we resolve the incoming holder. Freeze the sequence
+      // again immediately before interruption. Anything arriving afterwards still blocks retirement.
+      if (this.store.findItems(original.id, "tool", { status: "running" }).some(row => row.seq > turn.seq) ||
+          this.store.findItems(original.id, "compaction", { state: "running" }).some(row => row.seq > turn.seq)) return "busy";
+      const arrivals = this.store.listItems(original.id, lastSeq);
+      if (arrivals.every(row => row.type === "notice" || row.type === "reasoning" || row.type === "tool" && row.status !== "running" &&
+          row.kind !== "edit" && !row.files?.length && !row.scriptWrites?.some(file => file.result !== "unchanged")))
+        lastSeq = arrivals.at(-1)?.seq ?? lastSeq;
+      safe(true);
+      if (waiting && request && requested) saveHolderSwitch(this.store, { ...request, pending: { ...requested, stoppingTurn: turnItemId } });
+      stopping = true;
+      // Require both transport acknowledgement and a durable terminal state, in either order.
+      await new Promise<void>((resolve, reject) => {
+        let acknowledged = false, settled = false;
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.host.off("event", inspect);
+          if (error) reject(error); else resolve();
+        };
+        const inspect = () => {
+          if (this.deps.stopped() || !this.store.db.isOpen) return finish(new Error("工作台已关闭"));
+          if (!acknowledged) return;
+          const item = this.store.getItem(turnItemId);
+          if (item?.type !== "turn" || item.state !== "running" && this.store.getSession(original.id)?.status !== "running") finish();
+        };
+        const timer = setTimeout(() => finish(new Error("停止回合未获确认，保留原执行会话。")), 30_000).unref();
+        this.host.on("event", inspect);
+        try {
+          void this.runtime.interrupt(original.id, { expectedTurnId: turn.turnId, beforeHandoff: () => {
+            if (settled) throw new HostError("conflict", "本次交接检查已经结束。");
+            safe(true);
+          } })
+            .then(() => { acknowledged = true; inspect(); }, error => finish(new Error(String(error))));
+        } catch (error) { finish(new Error(String(error))); }
+      });
+      safe(false);
+      if (waiting) {
+        // Revalidate after both asynchronous handoff steps, immediately before retiring the owner.
+        const current = holderSwitch(this.store, taskId)!;
+        await this.switchWhenIdle({ ...current, pending: { ...current.pending!, summary: [current.pending!.summary, summary].filter(Boolean).join("\n") } },
+          { refresh, check: () => safe(false) });
+        if (holderSwitch(this.store, taskId)?.done !== waiting.operationId)
+          throw new HostError("conflict", "原换人请求或交接条件已变化，保留原执行会话。");
+        return;
+      }
+      const record = holderSwitch(this.store, taskId), executor = taskExecutor(this.store, taskId);
+      const handoff = this.deps.records(task, [original], status, "原卡更换执行上下文");
+      const archived = this.host.transaction(() => {
+        const rows = this.store.archiveSubtree(original.id);
+        saveHolderSwitch(this.store, { taskId, generation: (record?.generation ?? executor?.generation ?? 1) + 1,
+          retired: [...record?.retired ?? [], original.id], done: operationId,
+          pending: { operationId, state: "starting", managerTaskId, requestedAt: new Date().toISOString(), handoff,
+            refresh, botId: executor?.bot.id ?? null, to: executor?.bot ?? null,
+            reason: "直属主控已核对进展并要求保留原模型和工作树，改用新上下文。" } });
+        for (const row of rows) this.publish({ type: "session.upserted", session: this.requireSession(row.id) });
+        this.changed(taskId);
+        return rows;
+      });
+      void this.runtime.finishArchive?.(archived).catch(error => this.log(`worker refresh archive: ${String(error)}`));
+    } catch (error) {
+      if (waiting && stopping && !this.deps.stopped() && this.store.db.isOpen) {
+        const record = holderSwitch(this.store, taskId), latest = this.store.getItem(turnItemId);
+        if (record?.pending?.operationId === waiting.operationId && record.pending.stoppingTurn === turnItemId) {
+          const completed = latest?.type === "turn" && latest.state === "completed";
+          saveHolderSwitch(this.store, { ...record, pending: { ...record.pending, stoppingTurn: undefined,
+            ...(!completed && { state: "failed", error: "未确认安全停止或交接条件已变化。请核对原卡，取消旧换人请求后再继续或重新申请。" }) } });
+          this.changed(taskId);
+        }
+      }
+      throw error;
+    } finally {
+      this.refreshing.delete(taskId);
+      if (!this.deps.stopped()) this.deps.schedule();
+    }
+  }
 
   view(taskId: Id): TaskHolderView {
     const task = this.requireTask(taskId);
@@ -132,8 +275,9 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     for (const record of pendingHolderSwitches(this.store)) {
       if (this.deps.stopped()) return;
       const pending = record.pending!;
-      if (pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !pluginEnabled(this.store, "chat")) continue;
+      if (this.refreshing.has(record.taskId) || pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !pluginEnabled(this.store, "chat")) continue;
       try {
+        if (pending.stoppingTurn) throw new HostError("conflict", "未确认旧回合停止，请核对原会话后重试换人。");
         if (pending.state === "waiting") await this.switchWhenIdle(record);
         else await this.startNewHolder(record);
       } catch (error) {
@@ -146,14 +290,15 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     }
   }
 
-  private async switchWhenIdle(record: HolderSwitchRecord): Promise<void> {
+  private async switchWhenIdle(record: HolderSwitchRecord, takeover?: { refresh: NonNullable<HolderSwitchPending["refresh"]>; check(): void }): Promise<void> {
     const pending = record.pending!;
     const task = this.store.getTask(record.taskId);
     if (!task || task.archivedAt) {
       if (task) saveHolderSwitch(this.store, { ...record, pending: undefined });
       return;
     }
-    const idle = () => !this.deps.stopped() && !this.f.tasks.hasStartingSession(task.id) && !this.deps.blockers(task.id).length;
+    const idle = () => !this.deps.stopped() && (!!takeover || !this.refreshing.has(task.id)) &&
+      !this.f.tasks.hasStartingSession(task.id) && !this.deps.blockers(task.id).length;
     if (!idle()) return;
     const before = this.liveSessions(task.id);
     const handoff = before.length ? await this.deps.handoff(task, before, pending.summary ?? DEFAULT_SUMMARY) : "";
@@ -168,6 +313,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
         leadFingerprint(before) !== leadFingerprint(this.liveSessions(task.id))) return;
     // Starts again only where work was going on: a card in 待办 or the start queue just changes hands (decision 1).
     const latest = this.requireTask(task.id);
+    takeover?.check();
     this.assertSwitchable(latest);
     this.f.taskPlans.assertTeamHolder(latest,pending.botId);
     if (pending.gorilla) {
@@ -196,7 +342,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       } else this.store.deleteKv(TASK_EXECUTOR_PREFIX + current.id);
       saveHolderSwitch(this.store, {
         taskId: current.id, generation, retired: [...record.retired, ...retiring.map((s) => s.id)],
-        pending: text ? { ...pending, state: "starting", handoff: text, cwd: cwd ?? null } : undefined, done: pending.operationId,
+        pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, cwd: cwd ?? null } : undefined, done: pending.operationId,
       });
       // Published after the record lists them as retired, so the pushed rows carry holderRetired (step 3b, 2026-12-11).
       for (const s of retiring) this.publish({ type: "session.upserted", session: this.store.getSession(s.id)! });
@@ -204,7 +350,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       return old;
     });
     if (archived.length) void this.runtime.finishArchive?.(archived).catch((error: unknown) => this.log(`holder switch archive: ${String(error)}`));
-    if (text && !this.deps.stopped()) await this.startNewHolder(holderSwitch(this.store, current.id)!);
+    if (text && !takeover && !this.deps.stopped()) await this.startNewHolder(holderSwitch(this.store, current.id)!);
   }
 
   private directCwd(task: Task, sessions: Session[]): string | undefined {
@@ -219,7 +365,9 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const pending = record.pending!;
     const executor = taskExecutor(this.store, record.taskId);
     if (this.starting.has(record.taskId)) return;
-    if (!executor || !pending.handoff || executor.bot.id !== pending.botId) throw new HostError("conflict", "持卡人或交接记录已变化，请核对任务。");
+    const previous = pending.refresh && this.requireSession(pending.refresh.from);
+    const target = pending.refresh?.appointed ? executor : previous ?? executor;
+    if (!target || !pending.handoff || (executor?.bot.id ?? null) !== pending.botId) throw new HostError("conflict", "持卡人或交接记录已变化，请核对任务。");
     const task = this.requireTask(record.taskId);
     const handoff = pending.handoff;
     const messageId = `holder-handoff-${task.id}-${record.generation}`;
@@ -230,6 +378,18 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       .filter((s) => s.archivedAt && s.archivedAt >= pending.requestedAt && record.retired.includes(s.id))) : pending.cwd ?? undefined;
     const check = () => {
       if (this.deps.stopped()) throw new HostError("conflict", "工作台正在关闭。");
+      if (pending.refresh) {
+        const current = this.requireTask(task.id), order = workOrder(this.store, task.id);
+        if (!previous?.archivedAt || !previous.holderRetired || !previous.cwd || previous.taskId !== task.id ||
+            current.column !== "doing" || !current.managerTaskId || current.managerTaskId !== pending.managerTaskId ||
+            current.workspaceId !== previous.workspaceId || this.deps.activeTerm(current.managerTaskId) !== pending.refresh.termId ||
+            !order?.approved || !order.sharedCheckout || order.planHash !== pending.refresh.planHash || !order.hasMember(task.id) ||
+            taskExecutionPermission(this.store, task.id) !== "workspace-write" || this.f.sessions.inbox.isPaused(previous.id) ||
+            taskExecutionNetworkAccess(this.store, task.id) !== !!pending.refresh.networkAccess ||
+            target.options.permission !== dispatchPermissionId(this.requireProfile(target.profileId).runtime, "workspace-write"))
+          throw new HostError("conflict", "原卡授权或批准版本变化，已暂停接手。");
+        this.assertSwitchable(current);
+      }
       if (cwd && (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory() || !recordedWorktrees(this.store).some(({ record: tree }) =>
           tree.taskId === task.id && tree.workspaceId === task.workspaceId && worktreePathKey(tree.cwd) === worktreePathKey(cwd)))) {
         throw new HostError("conflict", "原执行会话的独立工作树不可用，请先恢复原目录。");
@@ -241,9 +401,10 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     try {
       // A crash can leave an empty session, or an inbox item already in flight. Reuse both by durable identity.
       const session = existing ?? await this.f.tasks.startSession({ taskId: task.id, topicId: null }, workspace,
-        { profileId: executor.profileId, options: executor.options }, cwd, check);
+        { profileId: target.profileId, options: target.options }, cwd, check);
       check();
-      if (session.archivedAt || session.taskId !== task.id || session.workspaceId !== workspace.id || session.profileId !== executor.profileId ||
+      if (session.archivedAt || session.taskId !== task.id || session.workspaceId !== workspace.id || session.profileId !== target.profileId ||
+          (previous && (session.cwd !== previous.cwd || session.options.permission !== target.options.permission || session.options.model !== target.options.model)) ||
           (cwd && (!session.cwd || worktreePathKey(session.cwd) !== worktreePathKey(cwd)))) {
         throw new HostError("conflict", "交接会话已失效，请核对工作目录和模型渠道。");
       }

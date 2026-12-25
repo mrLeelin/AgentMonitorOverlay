@@ -79,6 +79,9 @@ export interface InterruptOptions {
   person?: boolean;
   /** Stop this Codex turn only. A later turn may already have taken its place. */
   expectedTurnId?: Id;
+  /** Local holder handoff only. Revalidate after any async runtime lookup, immediately
+   * before the native interrupt. A synthetic timeout cannot acknowledge a handoff. */
+  beforeHandoff?: () => void;
 }
 
 export interface RuntimeEvents {

@@ -234,7 +234,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
         if (!current) return;
         // Stopping, including Codex returning to idle after interrupt, does not announce work as ready.
         // Managed tasks enter review through submit(), never by the end-of-turn timer.
-        if (this.deliveryMode(current) || current.managerTaskId && !workOrder(this.store, taskId)) return;
+        // Plane children also submit explicitly. An idle event can precede the confirmed
+        // interrupt receipt or the successor's startup and must not close the card between them.
+        if (this.deliveryMode(current) || current.managerTaskId) return;
         if (!current.lead && !current.managerTaskId && !current.botId && !isOrderWorker(this.store, taskId)) {
           const stopped = endedSessionId ? this.store.getSession(endedSessionId) : this.store.listSessions({ taskId })
             .filter(s => !s.archivedAt && !s.holderRetired).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];

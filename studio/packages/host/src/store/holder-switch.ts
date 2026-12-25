@@ -15,6 +15,10 @@ export interface GorillaAssignment {
 }
 
 export interface HolderSwitchPending extends TaskHolderSwitch {
+  /** A restart must never interpret idle as acknowledgement of a pending interrupt. */
+  stoppingTurn?: Id;
+  /** Both takeover paths keep the grants and checkout. Only an explicit appointment changes the assignee. */
+  refresh?: { from: Id; planHash: string; termId: Id; networkAccess?: boolean; appointed?: boolean };
   botId: Id | null;
   summary?: string;
   /** Set once switched: the handoff the new holder's first session starts with. */

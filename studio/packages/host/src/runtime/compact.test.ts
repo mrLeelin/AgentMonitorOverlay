@@ -45,6 +45,25 @@ afterEach(async () => {
 
 const threadConfig = (method: string) => (servers.fakes.get("p-ds")!.calls.filter((c) => c.method === method).at(-1)!.params as { config?: Record<string, unknown> }).config;
 
+it("requires a matching live Claude turn and native acknowledgement for a holder switch", async () => {
+  let checks = 0, stops = 0;
+  const beforeHandoff = () => { checks++; };
+  const options = { expectedTurnId: "original", beforeHandoff };
+  await expect(claude.interrupt("fixture", options)).rejects.toThrow("无法确认");
+  const local = claude as unknown as { live: Map<string, unknown> };
+  const turn = { running: true, interrupted: false, turn: { id: "original" }, q: { interrupt: async () => { stops++; if (stops === 1) throw new Error("not acknowledged"); } } };
+  local.live.set("fixture", turn);
+  try {
+    await expect(claude.interrupt("fixture", { ...options, expectedTurnId: "stale" })).rejects.toThrow("无法确认");
+    expect(checks).toBe(0);
+    await expect(claude.interrupt("fixture", options)).rejects.toThrow("not acknowledged");
+    expect(turn.interrupted).toBe(false);
+    await claude.interrupt("fixture", options);
+    expect(turn.interrupted).toBe(true);
+    expect([checks, stops]).toEqual([2, 2]);
+  } finally { local.live.delete("fixture"); }
+});
+
 describe("自动压缩点", () => {
   it("is 272k until changed, takes null (the CLIs decide) and refuses what is out of range", () => {
     expect(service.config.settings().autoCompactTokens).toBe(DEFAULT_AUTO_COMPACT_TOKENS);

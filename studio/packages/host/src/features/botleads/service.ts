@@ -15,6 +15,7 @@ import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprin
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
 import { isOrderWorker } from "../../store/work-order-identity.js";
 import { activeRootOrder, transferRootOrder, workOrder } from "../../store/work-order.js";
+import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
 import { botsEnabled, isBotTask, taskExecutor } from "../botdata/data.js";
@@ -50,7 +51,12 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
   /** 换持卡人 on execution cards (Bot 持卡 step 2): shares this feature's idle check, handoff text and recovery loop. */
   readonly holders = new HolderSwitches(this.host, {
     stopped: () => this.stopped,
-    blockers: (taskId) => this.blockers(taskId, true),
+    activeTerm: id => {
+      const term = this.currentTerm(id);
+      return term?.state === "active" && term.sessionId && (term.runState === "running" || term.runState === "idle") &&
+        !this.f.sessions.inbox.isPaused(term.sessionId) ? term.termId : undefined;
+    },
+    blockers: (taskId) => this.blockers(taskId, true, true),
     handoff: (task, sessions, summary) => this.handoff(task, sessions, summary),
     records: (task, sessions, text, heading) => this.handoffRecords(task, sessions, text, heading),
     schedule: () => this.schedule(),
@@ -1113,7 +1119,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         holderSwitch(this.store, session.taskId)?.pending)) this.schedule();
   }
 
-  private blockers(taskId: Id, replacing = false): BotLeadHandoffBlocker[] {
+  private blockers(taskId: Id, replacing = false, changingHolder = false): BotLeadHandoffBlocker[] {
     return this.store.listSessions({ taskId }).filter((s) => !s.archivedAt).flatMap((session) => {
       const blockers: BotLeadHandoffBlocker[] = [];
       const sessionId = session.id;
@@ -1125,7 +1131,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       for (const item of this.store.findItems(session.id, "question", { state: "pending" })) blockers.push({ kind: "approval", sessionId, itemId: item.id });
       for (const item of this.store.findItems(session.id, "user")) {
         if (item.type === "user" && (item.delivery === "waiting" || item.delivery === "held" || item.delivery === "unsent") &&
-            (!replacing || item.fromPerson)) blockers.push({ kind: "unsent-message", sessionId, itemId: item.id });
+            (!replacing || changingHolder || item.fromPerson)) blockers.push({ kind: "unsent-message", sessionId, itemId: item.id });
       }
       return blockers;
     });
@@ -1301,6 +1307,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     // Step 5: a planned card is checked against the 可接卡 list of the project it will land in.
     const planned = !card && typeof input.project === "string" && input.project.trim() ? this.f.sessions.workspaceByRef(input.project).id : undefined;
     const topicId = card?.topicId ?? own.topicId, workspaceId = card?.workspaceId ?? planned ?? own.workspaceId;
+    const route = card && !card.modelOverride ? taskDispatchRoute(this.store, card.id) : undefined;
     const tasks = this.store.listTasks().filter(t => !t.archivedAt && !t.remote && !t.botId && t.id !== card?.id);
     const loads = botWorkLoads(tasks, this.store.sessionsForTasks(tasks.filter(t => t.holderBot || t.capabilityBots?.length).map(t => t.id)));
     const open = tasks.filter((task) => !task.lead && task.column !== "done" && task.holderBot
@@ -1321,12 +1328,17 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       const busy = held.filter((task) => task.overlap);
       // Step 6: its record in this project (直属主控或人接受、退回的次数), absent before its first reviewed delivery here.
       const deliveries = this.f.bots.deliveryRecord(bot.id, workspaceId);
+      // Never rank a candidate using reviews of a different model or a different route.
+      const model = bot.model ?? profile?.model;
+      const comparable = route && model && !why && !busy.length && deliveries?.byModel.find(row =>
+        row.routeKey === route && row.model === `${bot.profileId} / ${model}`);
       bots.push({
         botId: bot.id, name: bot.name, purpose: (bot.purpose.split("\n")[0] ?? "").slice(0, 200), skills: (bot.skills ?? []).map((skill) => skill.name),
         model: [profile?.label ?? bot.profileId, bot.model].filter(Boolean).join(" / "), canHold: !why, ...(why ? { reason: why } : {}),
         load: loads.get(bot.id) ?? { running: 0, waiting: 0, pending: 0 },
         heldCards: [...busy, ...held.filter(task => !task.overlap)].slice(0, 10),
         ...(deliveries ? { deliveries } : {}),
+        ...(comparable ? { sameRouteRecord: comparable } : {}),
 
         ...(busy.length ? { alreadyWorking: `「${busy.slice(0, 3).map(t => t.title).join("」「")}」等 ${busy.length} 张卡涉及相同路径，请先核对目标和写入范围，必要时安排先后顺序。` } : {}),
       });
