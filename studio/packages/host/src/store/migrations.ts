@@ -459,4 +459,13 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX IF NOT EXISTS items_with_files ON items (session_id, seq)
   WHERE type = 'tool' AND instr(body, '"files"');
   `,
+  // Skip large tool outputs when reading replies, work messages and turn usage.
+  // SQLite matches individual OR terms to type = ? and keeps tool edits on items_with_files.
+  `
+  CREATE INDEX IF NOT EXISTS items_kind ON items (type, session_id, seq)
+  WHERE type = 'agent' OR type = 'user' OR type = 'turn' OR type = 'background'
+    OR type = 'question' OR type = 'approval' OR type = 'notice';
+  CREATE INDEX IF NOT EXISTS items_plan ON items (session_id, seq)
+  WHERE (type = 'tool' AND instr(body, '"update_plan"')) OR (type = 'agent' AND instr(body, 'amo-plan'));
+  `,
 ];

@@ -146,12 +146,10 @@ export class OutcomeLibrary {
     }
 
     // Query only recorded output and edits of sessions started in this project. No input attachments, tool reads or filesystem discovery.
-    const output = this.store.db.prepare("SELECT id FROM items WHERE session_id = ? AND " +
-      "((type = 'agent' AND (instr(body, '](') OR instr(body, char(96)))) OR (type = 'tool' AND instr(body, '\"files\"')))");
     for (const session of sessions.values()) {
-      for (const { id } of output.iterate(session.id) as Iterable<{ id: string }>) {
-        const item = this.store.getItem(id);
-        if (!item || item.sessionId !== session.id) continue;
+      for (const item of this.store.outcomeItems(session.id)) {
+        if (item.sessionId !== session.id) continue;
+        const id = item.id;
         const version = "会话记录 #" + item.seq;
         if (item.type === "agent" && !item.streaming) gatherLinks(item.markdown, { at: item.createdAt, session, version });
         for (const [i, edit] of recordedFileEdits(item).entries()) {

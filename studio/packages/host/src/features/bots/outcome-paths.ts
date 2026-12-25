@@ -36,9 +36,17 @@ export function outcomeFileScope(host: FeatureHost<"taskPlans">, project: Worksp
   const checkoutRoots = [...allDirect.map(({ record }) => record.cwd), ...allManaged.map(entry => entry.cwd)];
   const members = new Map<string, Set<string>>();
 
+  const exclusions = new Map<string, string[]>();
   function excludedRoots(root: string) {
     const key = worktreePathKey(root);
-    return [...otherRoots, ...checkoutRoots.filter(path => worktreePathKey(path) !== key)];
+    // Only equal or nested roots can exclude a file. Scope lives for one request.
+    let roots = exclusions.get(key);
+    if (!roots) {
+      roots = [...otherRoots, ...checkoutRoots.filter(path => worktreePathKey(path) !== key)]
+        .filter(other => worktreePathKey(other) === key || insideOutcomeRoot(root, other));
+      exclusions.set(key, roots);
+    }
+    return roots;
   }
 
   function worktree(task: Task, session: Session) {

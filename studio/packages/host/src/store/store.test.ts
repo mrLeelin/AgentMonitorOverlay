@@ -143,7 +143,7 @@ describe("Store", () => {
     const path = tempDbPath();
     const old = makeStore(path);
     const { ws, main } = seed(old);
-    old.db.exec("DROP INDEX items_with_files; DELETE FROM schema_migrations WHERE version = 64");
+    old.db.exec("DROP INDEX items_with_files; DELETE FROM schema_migrations WHERE version >= 64");
     const item = old.appendItem({ type: "tool", name: "edit", status: "completed", summary: "change",
       id: "edit", sessionId: main.id, createdAt: "2026-12-23T00:00:00Z",
       files: [{ path: "a.ts", change: "update", added: 1, removed: 1, diff: "-a\n+b" }] });
@@ -164,6 +164,24 @@ describe("Store", () => {
     migrated.replaceItem(item);
     expect(peers()).toEqual([main.id]);
     expect(migrated.listEditItems(main.id, false)).toEqual([item]);
+  });
+
+  it("upgrades long histories for indexed status checks and ordered outcome discovery", () => {
+    const path = tempDbPath(), old = makeStore(path);
+    const { main, other } = seed(old);
+    old.db.exec("DROP INDEX items_kind; DROP INDEX items_plan; DELETE FROM schema_migrations WHERE version >= 65");
+    const base = { sessionId: main.id, createdAt: "2026-10-12T10:00:00.000Z" };
+    const reply = old.appendItem({ ...base, id: "reply", type: "agent", markdown: "[doc](doc.md)", streaming: false });
+    old.appendItem({ ...base, id: "read", type: "tool", name: "read", status: "completed", summary: "x".repeat(100000) });
+    old.appendItem({ ...base, id: "other", sessionId: other.id, type: "agent", markdown: "`other.md`", streaming: false });
+    const edit = old.appendItem({ ...base, id: "edit", type: "tool", name: "edit", status: "completed", summary: "edit", files: [] });
+    open.pop()!.close();
+    const store = makeStore(path);
+    expect([...store.outcomeItems(main.id)]).toEqual([reply, edit]);
+    for (const type of ["agent", "turn", "user", "background", "question", "approval", "notice"]) {
+      const plan = store.db.prepare("EXPLAIN QUERY PLAN SELECT * FROM items WHERE session_id = ? AND type = ? ORDER BY seq").all(main.id, type);
+      expect(plan.map(row => row.detail).join(" ")).toContain("items_kind");
+    }
   });
 
   it("indexes unfinished items when reopening a v55 database without changing its history", () => {

@@ -260,7 +260,7 @@ export class Store extends DocumentStore {
 
   listTasks(): Task[] {
     const rows = (this.db.prepare(`${TASK_SELECT} ORDER BY t.created_at, t.id`).all() as Row[]).map(toTask);
-    const kvRows = this.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'task.routing-group:%'").all() as Array<{ key: string; value: string }>;
+    const kvRows = this.listKv("task.routing-group:");
     if (!kvRows.length) return rows;
     const map = new Map<string, string>();
     for (const k of kvRows) if (k.value) map.set(k.key.slice("task.routing-group:".length), k.value);
@@ -660,6 +660,14 @@ export class Store extends DocumentStore {
   getItem(id: Id): SessionItem | undefined {
     const r = this.db.prepare("SELECT * FROM items WHERE id = ?").get(id) as Row | undefined;
     return r && toItem(r);
+  }
+
+  *outcomeItems(sessionId: Id): Iterable<SessionItem> {
+    // Separate branches let SQLite seek both partial indexes without scanning tool output.
+    const rows = this.db.prepare(`SELECT seq, body FROM items WHERE session_id = ? AND type = 'agent' AND (instr(body, '](') OR instr(body, char(96)))
+      UNION ALL SELECT seq, body FROM items WHERE session_id = ? AND type = 'tool' AND instr(body, '"files"')
+      ORDER BY seq`);
+    for (const row of rows.iterate(sessionId, sessionId)) yield toItem(row);
   }
 
   /** Replaces an item's body in place; id, session, seq and type stay fixed. */
