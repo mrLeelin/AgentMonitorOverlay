@@ -140,7 +140,11 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
 
   /** Stops one server and forgets its pid; port and token are kept for the next start. */
   async stop(profileId: string): Promise<void> {
-    const entry = this.entries.get(profileId) ?? this.entry(profileId);
+    // The relay receives its channel catalog only on ensure. Applying network settings can
+    // reach it earlier. Do not register an unused profile or create a token just to stop it.
+    const known = this.entries.get(profileId);
+    if (!known && !this.readState()[profileId]?.pid) return;
+    const entry = known ?? this.entry(profileId);
     entry.startAbort?.abort();
     this.clearTimers(entry);
     const handle = entry.handle;

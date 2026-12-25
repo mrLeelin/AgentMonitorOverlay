@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,6 +23,20 @@ afterEach(async () => {
 });
 
 describe("CodexServerManager adoption MCP check", () => {
+  it("can release an unused channel before the relay receives its first catalog", async () => {
+    root = mkdtempSync(join(tmpdir(), "amo-studio-test-relay-idle-"));
+    const dataDir = join(root, "data");
+    const manager = new CodexServerManager({ dataDir, profiles: [], credentials: new StaticCredentialReader({}), cwd: root });
+    managers.push(manager);
+    await manager.stop(PROFILE.id);
+    expect(existsSync(join(dataDir, "codex-servers.json"))).toBe(false);
+    writeFileSync(join(dataDir, "codex-servers.json"), JSON.stringify({ [PROFILE.id]: { port: 47999, pid: null } }));
+    await manager.stop(PROFILE.id);
+    expect(manager.hasServerResources()).toBe(false);
+    expect(readdirSync(join(dataDir, "codex-tokens"))).toEqual([]);
+    expect(() => manager.ensure(PROFILE.id)).toThrow("模型渠道已经没有了");
+  });
+
   it("refuses to adopt an idle app-server missing the expected AMO MCP URL and spawns fresh instead", async () => {
     root = mkdtempSync(join(tmpdir(), "amo-studio-test-adopt-mcp-"));
     const dataDir = join(root, "data");

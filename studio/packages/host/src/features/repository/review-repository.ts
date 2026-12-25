@@ -10,10 +10,20 @@ const MAX_CACHE = 256;
 const rootCache = new Map<string, string>();
 
 export function reviewGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
-  return execFileSync("git", [...gitConfig, ...args], {
+  const run = () => execFileSync("git", [...gitConfig, ...args], {
     cwd, encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"], env: gitEnv(env),
   });
+  try { return run(); }
+  catch (error) {
+    // Git for Windows can fail in its cmd launcher before the real git process starts.
+    // Retry only a metadata read, once. A conflict, partial output or write must remain observable.
+    const op = args[0] === "--literal-pathspecs" ? args[1] : args[0];
+    const failure = error as { stderr?: string; stdout?: string; signal?: string };
+    if (process.platform !== "win32" || !["ls-tree", "ls-files", "rev-parse", "merge-base"].includes(op ?? "") ||
+        failure.signal || failure.stdout || String(failure.stderr ?? "").trim() !== "error launching git:") throw error;
+    return run();
+  }
 }
 
 export function reviewRef(cwd: string, ref = "HEAD"): string | null {
