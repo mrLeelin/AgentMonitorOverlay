@@ -2,6 +2,7 @@ import { workOrder } from "../../store/work-order.js";
 import { enforceRequired } from "../botdata/task-brief.js";
 import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
+import { recheckFiles } from "./recheck-files.js";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
 import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature, type FeatureHost } from "../../core/feature.js";
@@ -761,6 +762,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
       const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityEditorMethod && { unityEditorMethod }), ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      if (previous?.state === "returned" && !plane && !worktrees?.some(row => row.changeDigest)) {
+        const paths = taskOwnership(this.store, current.id)?.ownedPaths;
+        const root = source.cwd || this.store.getWorkspace(current.workspaceId)?.path;
+        if (paths?.length && root) {
+          const files = recheckFiles(root, paths);
+          if (files.length) next.recheckFiles = files;
+        }
+      }
       if (previous?.recheck?.targetResultId && !previous.recheck.stopped) {
         const targetResultId = previous.recheck.targetResultId;
         const problems = previous.acceptanceChecks?.filter(c => c.status === "failed") ?? [];
@@ -768,17 +777,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
             !this.f.sharedContext.isResultCurrent(current.id, next)) {
           throw new HostError("conflict", "复验依据或检查员已变化，请核对最新前置交付并由主控重新安排。");
         }
-        // Re-read shared-tree evidence only at submission, never on every inbox or UI refresh.
+        // Check files at submission and acceptance, never on every inbox or UI refresh.
         const fix = this.results(previous.recheck.sourceTaskId).at(-1);
-        if (fix?.worktrees?.some(row => row.changeDigest) && acceptanceChecks.some(c => c.status === "verified")) {
-          const author = this.store.getSession(fix.sessionId);
-          const actual = author && this.verifyWorktrees?.(this.requireTask(fix.taskId), author, fix.worktrees);
-          if (fix.worktrees.some(row => row.changeDigest && !actual?.some(now => now.taskId === row.taskId &&
-              now.sessionId === row.sessionId && now.headCommit === row.headCommit && now.changeDigest === row.changeDigest &&
-              now.workingTreeDirty === row.workingTreeDirty))) {
-            throw new HostError("conflict", "修复工作树与交付证据不一致，不能标为已验证。请提交未验证原因并由主控核对。");
-          }
-        }
+        if (fix && acceptanceChecks.some(c => c.status === "verified")) this.assertRepairFiles(fix);
         const covered = acceptanceChecks.map(c => c.criterion);
         for (const problem of problems) {
           const index = covered.indexOf(problem.criterion);
@@ -1013,6 +1014,12 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
       if (accept) {
+        if (currentLatest.recheckOf && currentLatest.acceptanceChecks?.some(c => c.status === "verified")) {
+          const prior = currentResults.find(row => row.id === currentLatest.recheckOf!.checkId);
+          const fix = prior?.recheck && this.results(prior.recheck.sourceTaskId).at(-1);
+          if (!fix || fix.id !== currentLatest.recheckOf.targetResultId) throw new HostError("conflict", "修复版本已变化，请重新复验。");
+          this.assertRepairFiles(fix);
+        }
         const scope = workOrder(this.store, current.id);
         const sharedRuntime = !!scope && scope.sharedCheckout;
         const checks = currentLatest.acceptanceChecks ?? [];
@@ -1118,6 +1125,23 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return createHash("sha256").update(JSON.stringify([plan.team.signature, manager.workspaceId, project.path, manager.topicId,
       manager.holderGeneration, this.teamSession(manager.id), check.holderGeneration, session.options, session.cwd,
       this.validateChecker(check), incoming, this.f.sharedContext.binding(check.id)?.id, this.f.sharedContext.binding(source.id)?.id])).digest("hex");
+  }
+
+  private assertRepairFiles(fix: TaskResult): void {
+    const author = this.store.getSession(fix.sessionId);
+    if (fix.worktrees?.some(row => row.changeDigest)) {
+      const actual = author && this.verifyWorktrees?.(this.requireTask(fix.taskId), author, fix.worktrees);
+      if (fix.worktrees.some(row => row.changeDigest && !actual?.some(now => now.taskId === row.taskId &&
+          now.sessionId === row.sessionId && now.headCommit === row.headCommit && now.changeDigest === row.changeDigest &&
+          now.workingTreeDirty === row.workingTreeDirty))) {
+        throw new HostError("conflict", "修复工作树与交付证据不一致，原复验依据已失效。请提交未验证原因并由主控核对。");
+      }
+    }
+    if (!fix.recheckFiles?.length) return;
+    const root = author && (author.cwd || this.store.getWorkspace(author.workspaceId)?.path);
+    const actual = root ? recheckFiles(root, fix.recheckFiles.map(file => file.path)) : [];
+    const changed = fix.recheckFiles.filter(file => !actual.some(now => now.path === file.path && now.digest === file.digest));
+    if (changed.length) throw new HostError("conflict", "原复验依据已失效，修复文件已变化或无法读取：" + changed.map(file => file.path).join("、") + "。请重新核对，无法确认时标为未验证。");
   }
 
   private recheckValid(report: TaskResult): boolean {

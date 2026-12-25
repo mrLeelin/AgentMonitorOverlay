@@ -112,7 +112,8 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const soundSession = await firstSession(own, sound.id);
   expect(soundSession.cwd).toBe(rootSession.cwd);
   await settled(soundSession.id);
-  const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。", acceptanceChecks: [{ criterion: "投币提示音约定", status: "verified", detail: "教学验证：确认音效名称、触发时机及播放次数。" }] };
+  const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。", acceptanceChecks: [{ criterion: "投币提示音约定", status: "verified", detail: "教学验证：确认音效名称、触发时机及播放次数。" },
+    { criterion: "耳机试听", status: "unverified", detail: "附加试听未安排，不属于本次命名验收。" }] };
   await submitMessage(own, soundSession.id, command("task_submit_result", resultInput));
   const result = await resultIn(own, sound.id, "submitted", 30_000);
   await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(result.id))).toBe(true);
@@ -143,6 +144,11 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const rootDelivery = page.getByTestId("workflow-result").filter({ hasText: "投币音效最终交付" });
   await rootDelivery.locator("summary").first().click();
   await page.locator(".workflow-heading").getByText("验收交付").click();
+  const source = page.getByTestId("delivery-check-source");
+  await expect(source).toContainText("下级检查提醒");
+  await expect(source).toContainText("未验证 · 耳机试听");
+  await expect(source.getByText("查看检查来源")).toBeVisible();
+  await screenshot(app, "studio", "review-check-source", page);
   await page.getByTestId("root-delivery-modal-accept").click();
   expect(await resultIn(own, root.id, "accepted", 30_000)).toMatchObject({ id: final.id, reviewedBy: "user" });
   expect((await snapshot(own)).sessions.filter((session) => session.taskId === root.id)).toHaveLength(1);

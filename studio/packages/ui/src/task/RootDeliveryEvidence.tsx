@@ -94,6 +94,15 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
       <summary>暂不能确认本版 · {blockers.length} 项需处理</summary>
       <ul>{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>
     </details>}
+    {children.map(({ task, result: child, blocker }) => {
+      const risks = child && resultChecks(child)?.filter(check => check.status !== "verified");
+      if (!risks?.length) return null;
+      return <div key={task.id} className="root-review-card" data-testid="delivery-check-source">
+        <strong>{blocker || risks.some(check => check.status === "failed" || !check.detail?.trim()) ? "阻塞交付" : "下级检查提醒"} · {task.title || "未命名任务"}</strong>
+        {risks.map((check, index) => <div key={index}>{check.status === "failed" ? "未通过" : check.status === "needs-human" ? "待人工核对" : "未验证"} · {check.criterion}</div>)}
+        <button type="button" className="link-btn" onClick={() => onOpenTask(task.id)}>查看检查来源</button>
+      </div>;
+    })}
     <div className="root-review-summary-grid">
       <div className="root-review-card">
         <h3>交付摘要</h3>

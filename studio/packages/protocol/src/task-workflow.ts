@@ -74,6 +74,7 @@ export interface TaskResult {
     scope: string; requestedAt: Timestamp; targetResultId?: Id; stopped?: string;
   };
   recheckOf?: { checkId: Id; targetResultId: Id };
+  recheckFiles?: { path: string; digest: string }[];
   correction?: { checkId: Id; previousReview?: string; at: string };
   /** The user-approved Plane scope in force when this delivery was filed. */
   planePlanHash?: string;

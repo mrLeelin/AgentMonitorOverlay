@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -274,6 +274,36 @@ describe("fixed-team recheck", () => {
     row.changeDigest = "changed";
     expect(()=>api.submit(check.s.id,"复验","通过",checks)).toThrow(/修复工作树/);
     expect(api.submit(check.s.id,"复验","版本变化",{acceptanceChecks:[{criterion:"底部",detail:"版本变化",status:"unverified"}]}).recheckOf?.targetResultId).toBe(fix.id);
+  });
+
+  it("rejects a changed repair checkout between recheck and acceptance", () => {
+    const {api,build,check,manager,authorize,repair,checks} = recheckFixture();
+    authorize();
+    const row = {taskId:build.owner.id, sessionId:build.s.id, cwd:"tree", baseCommit:"base", changeDigest:"original"};
+    api.verifyWorktrees = task => task.id === build.owner.id ? [{...row}] : undefined;
+    const fix = repair();
+    api.review(manager.id,fix.id,true,"接受");
+    const result = api.submit(check.s.id,"复验","通过",checks);
+    row.changeDigest = "changed";
+    expect(() => api.review(manager.id,result.id,true,"接受")).toThrow(/修复工作树.*已失效/);
+  });
+
+  it("checks scoped files both on recheck and acceptance, ignoring unrelated changes", () => {
+    const {api,build,check,manager,authorize,repair,checks} = recheckFixture();
+    authorize();
+    setTaskOwnership(store, build.owner.id, { ownedPaths: ["Layout.cs"] });
+    const file = join(folder, "Layout.cs");
+    writeFileSync(file, "64");
+    const fix = repair();
+    api.review(manager.id,fix.id,true,"接受");
+    const verify = () => api.submit(check.s.id,"复验","通过",checks);
+    writeFileSync(file, "72");
+    expect(verify).toThrow(/已失效.*Layout.cs/);
+    writeFileSync(file, "64");
+    writeFileSync(join(folder, "Other.cs"), "72");
+    const result = verify();
+    writeFileSync(file, "80");
+    expect(() => api.review(manager.id,result.id,true,"接受")).toThrow(/已失效.*Layout.cs/);
   });
 
   it.each(["stop", "stale", "revoked"] as const)("holds during a read-only inquiry and permanently expires a queued recheck on %s", async reason => {
