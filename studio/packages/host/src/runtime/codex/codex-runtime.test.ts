@@ -13,6 +13,7 @@ import { fallbackQueue, modelFailure } from "./failover.js";
 import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { McpIdentities } from "../../mcp/identity.js";
+import { writeChatSettings } from "../chat-settings.js";
 
 const PROFILES: ModelProfile[] = [
   { id: "p-ds", label: "DS", runtime: "codex", provider: "amo-ds", model: "ds-model" },
@@ -959,6 +960,25 @@ describe("CodexRuntime", () => {
     await runtime.sendMessage(s.id, "after cold restart", [], { fromPerson: true });
     await until(() => items(s.id).filter((i) => i.type === "agent" && !i.streaming).length === 2, "resumed worker turn");
     expect(servers.fakes.get("p-ds")!.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef });
+  });
+
+  it.each(["lead", "worker"])("only samples a person's next prompt on a managed %s, without reading the whole transcript", async role => {
+    const parent = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: parent.id });
+    const s = await runtime.startSession({ taskId: role === "lead" ? parent.id : taskId, topicId: null, profileId: "p-ds", workspace });
+    const handle = await servers.ensure("p-ds"), request = handle.client.request.bind(handle.client);
+    const samples: string[] = [];
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "thread/sample") { samples.push(method); return Promise.resolve({ text: "继续核对" }); }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    writeChatSettings(store, { promptSuggestions: true });
+    await runtime.sendMessage(s.id, "自动回报", [], { purpose: role === "lead" ? "notification" : "reopen" });
+    await until(idle(s.id));
+    await runtime.sendMessage(s.id, "本人追问", [], { fromPerson: true });
+    await until(() => idle(s.id)() && store.findItems(s.id, "suggestion", {}).length > 0);
+    expect(samples).toEqual(["thread/sample"]);
+    expect(store.findItems(s.id, "suggestion", {})).toMatchObject([{ text: "继续核对" }]);
   });
 
   it("delivers once when the active turn ends during the managed MCP preflight, without steering a null turn", async () => {

@@ -27,7 +27,7 @@ export function cleanPromptSuggestion(store: Store, sessionId: Id, raw: string |
   const text = raw?.trim();
   if (!text) return null;
   if (/^Delegated task\b/i.test(text)) return null;
-  const lastUser = store.findItems(sessionId, "user", {}, { newest: true })[0];
+  const lastUser = store.findItems(sessionId, "user", {}, { newest: true, limit: 1 })[0];
   if (lastUser?.type === "user" && lastUser.images?.length && lastUser.text.trim().toLowerCase() === text.toLowerCase()) {
     return null;
   }

@@ -932,7 +932,14 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!shouldSuggestForSession(session) || session!.status !== "idle" || session!.runtimeRef !== completed.threadId) return;
     const st = this.state.get(sessionId);
     if (st?.activeTurnId) return;
-    const beforeSeq = this.store.listItems(sessionId).at(-1)?.seq ?? 0;
+    // A delivery notification or the manager reopening a child is not a new prompt from the person.
+    // Sampling that transcript can keep the provider busy while the next delivery is already on its way.
+    const task = session?.taskId ? this.store.getTask(session.taskId) : undefined;
+    if (task?.lead || task?.managerTaskId) {
+      const [last] = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 1 });
+      if (last?.type !== "user" || !last.fromPerson || last.delivery || last.queueCancelled) return;
+    }
+    const beforeSeq = this.store.lastItemSeq(sessionId);
     try {
       const handle = await this.handleFor(session!.profileId, { id: sessionId });
       const res = await handle.client.request("thread/sample", {
@@ -945,7 +952,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const fresh = this.store.getSession(sessionId);
       if (!shouldSuggestForSession(fresh) || fresh!.status !== "idle" || fresh!.runtimeRef !== completed.threadId) return;
       if (this.state.get(sessionId)?.activeTurnId) return;
-      const newer = this.store.listItems(sessionId).filter((it) => it.seq > beforeSeq);
+      const newer = this.store.listItems(sessionId, beforeSeq);
       if (newer.some((it) => it.type === "user" || it.type === "agent" || it.type === "suggestion")) return;
       const text = cleanPromptSuggestion(this.store, sessionId, res?.text);
       if (!text) return;
