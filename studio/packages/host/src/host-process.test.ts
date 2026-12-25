@@ -9,13 +9,14 @@ import { HostAlreadyRunningError, hostPaths, readHostInfo, startHost, type Runni
 import { EventEmitter } from "node:events";
 import * as resident from "./http/resident.js";
 import { SessionRelay } from "./relay/client.js";
+import { decode, encode, type ToDaemon } from "./relay/wire.js";
 import { HostPortInUseError } from "./http/server.js";
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "./runtime/credentials.js";
 import { HostService, TERMINAL_TOKEN_ENV } from "./service.js";
 import { MIGRATIONS } from "./store/migrations.js";
 import { BotLeadStore } from "./store/bot-leads.js";
-import { StoreTooNewError } from "./store/store.js";
+import { Store, StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
 import * as signatures from "./restart-signature.js";
 import { Feature, WorkspaceFeature } from "./core/feature.js";
@@ -844,6 +845,47 @@ describe("Host process", () => {
       expect(next).not.toHaveBeenCalled();
       expect(service.store.db.isOpen).toBe(false);
     } finally { release(); }
+  });
+
+  it("quits while a Bot lead is still waiting for its first Codex connection, without losing its appointment", async () => {
+    const held: number[] = [], commands: string[] = [];
+    const socket = Object.assign(new EventEmitter(), { readyState: 1, close: vi.fn(), send(bytes: Buffer) {
+      const message = decode<ToDaemon>(bytes);
+      if (!("command" in message)) return;
+      commands.push(message.command.type);
+      if (message.command.type === "ensure") held.push(message.id);
+      else queueMicrotask(() => socket.emit("message", encode({ id: message.id })));
+    } });
+    const relay: SessionRelay = Reflect.construct(SessionRelay, [{ profiles: PROFILES }, { pid: 1 }, socket]);
+    const open = vi.spyOn(SessionRelay, "open").mockResolvedValueOnce(relay);
+    const listen = vi.spyOn(resident, "startResidentServer").mockResolvedValueOnce({
+      hostPid: 1, runtimePort: 47900, url: "http://127.0.0.1", port: 47900, close: async () => {}, canDetach: () => false,
+    });
+    let host: RunningHost | undefined;
+    try {
+      host = await startHost({ dataDir, port: 0, profiles: PROFILES, credentials: new StaticCredentialReader({}),
+        separateHost: true, restartSignature: "fixture", launcher, teamPlatform: false, unity: false });
+      const { service } = host;
+      const workspaceId = service.store.addWorkspace({ name: "项目", path: root }).id;
+      const bot = service.bots.save({ name: "主控", purpose: "核对", memory: "", workspaceId, profileId: "p-ds", enabled: true });
+      const { taskId } = service.botLeads.appoint({ operationId: "slow-start", botId: bot.id, intent: "create", source: { kind: "manual" },
+        title: "核对", topic: { topicTitle: "核对说明" }, firstMessage: "检查说明", workspaceId, useWorktree: false });
+      await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 5000 });
+      expect(service.store.listSessions({ taskId })).toHaveLength(0);
+      const ending = host.shutdown();
+      await vi.waitFor(() => expect(commands).toContain("stopAll"), { timeout: 5000 });
+      await ending;
+      expect(socket.close).toHaveBeenCalledOnce();
+      const reopened = new Store(hostPaths(dataDir).db);
+      try {
+        expect(new BotLeadStore(reopened).currentTerm(taskId)).toMatchObject({ state: "active", runState: "pending" });
+        expect(reopened.listSessions({ taskId })).toHaveLength(0);
+      } finally { reopened.close(); }
+    } finally {
+      for (const id of held) socket.emit("message", encode({ id, error: "fixture released" }));
+      await host?.shutdown();
+      open.mockRestore(); listen.mockRestore();
+    }
   });
 
   it("unblocks an offline relay before waiting for a workflow on failed attachment", async () => {

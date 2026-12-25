@@ -153,6 +153,24 @@ describe("CodexServerManager", () => {
     await probe.stopAll();
   }, 60_000);
 
+  it("cancels a hung connection before the workflow drain and refuses another launch during exit", async () => {
+    const dir = join(root, "startup-cancel");
+    mkdirSync(dir);
+    const script = join(dir, "waiting.js"), marker = join(dir, "launched.txt");
+    writeFileSync(script, `require("node:fs").appendFileSync(${JSON.stringify(marker)}, "start"); setInterval(() => {}, 1000);`);
+    const m = manager(dir, nodeRunner(script, "env"));
+    const first = m.ensure(PROFILE.id);
+    const observed = first.catch(error => error);
+    try {
+      await vi.waitFor(() => expect(readFileSync(marker, "utf8")).toBe("start"), { timeout: 5000 });
+      m.cancelStarts();
+      expect(await observed).toMatchObject({ name: "AbortError" });
+      await expect(m.ensure(PROFILE.id)).rejects.toThrow("工作台正在关闭");
+      expect(readFileSync(marker, "utf8")).toBe("start");
+    } finally { await m.stopAll(); }
+    expect(m.hasServerResources()).toBe(false);
+  }, 15_000);
+
   it("coalesces callers during a readiness timeout and replaces the timed-out process on retry", async () => {
     const dir = join(root, "startup-timeout");
     mkdirSync(dir);

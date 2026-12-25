@@ -98,6 +98,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
   private readonly stateFile: string;
   private readonly tokenDir: string;
   private stopping = false;
+  private closing = false;
 
   constructor(private readonly options: CodexServerManagerOptions) {
     super();
@@ -109,6 +110,10 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
 
   /** Returns a connected handle for the profile, adopting a still-running server from a previous Host if possible. */
   ensure(profileId: string): Promise<CodexServerHandle> {
+    if (this.closing) {
+      const active = this.handle(profileId);
+      return active ? Promise.resolve(active) : Promise.reject(new Error("工作台正在关闭，已取消启动 Codex。"));
+    }
     this.stopping = false;
     const entry = this.entry(profileId);
     if (entry.handle?.client.isOpen) return Promise.resolve(entry.handle);
@@ -158,6 +163,15 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       return this.options.extraMcp?.() ?? {};
     } catch {
       return {};
+    }
+  }
+
+  /** Only a final Host shutdown closes admission. A profile restart can still reuse the manager. */
+  cancelStarts(): void {
+    this.closing = this.stopping = true;
+    for (const entry of this.entries.values()) {
+      this.clearTimers(entry);
+      entry.startAbort?.abort();
     }
   }
 

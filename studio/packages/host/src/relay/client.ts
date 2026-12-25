@@ -67,7 +67,8 @@ function connect(endpoint: Endpoint, token: string) {
 export class SessionRelay extends EventEmitter<CodexServerManagerEvents> {
   private readonly connections = new Map<string, Connection>();
   private readonly handles = new Map<string, CodexServerHandle>();
-  private readonly pending = new Map<number, (reply: Receipt) => void>();
+  private readonly pending = new Map<number, { type: Command["type"]; finish: (reply: Receipt) => void }>();
+  private closing = false;
   private serial = 0;
   private through = 0;
   private parked = false;
@@ -117,13 +118,13 @@ export class SessionRelay extends EventEmitter<CodexServerManagerEvents> {
     super();
     ws.on("close", () => {
       this.settleOnline(false);
-      for (const [id, finish] of this.pending) finish({ id, error: "会话托管连接已关闭。" });
+      for (const [id, { finish }] of this.pending) finish({ id, error: "会话托管连接已关闭。" });
       if (!this.parked) for (const handle of this.handles.values()) handle.client.close();
     });
     ws.on("message", (bytes) => {
       try {
         const packet = decode<FromDaemon>(bytes as Buffer);
-        if ("id" in packet) return this.pending.get(packet.id)?.(packet);
+        if ("id" in packet) return this.pending.get(packet.id)?.finish(packet);
         if (packet.seq !== this.through + 1) throw new Error("会话回放顺序不一致。");
         this.receive(packet.event);
         this.send({ ack: this.through = packet.seq });
@@ -152,7 +153,7 @@ export class SessionRelay extends EventEmitter<CodexServerManagerEvents> {
         if (result.error) reject(new Error(result.error));
         else resolve(result);
       };
-      this.pending.set(id, finish);
+      this.pending.set(id, { type: command.type, finish });
       try { this.send({ id, command }); }
       catch (error) { finish({ id, error: String(error) }); }
     });
@@ -215,11 +216,22 @@ export class SessionRelay extends EventEmitter<CodexServerManagerEvents> {
     if (!await this.online || this.parked) throw new Error("会话托管连接尚未就绪或已交接。");
     const active = this.handles.get(profile);
     if (active?.client.isOpen) return active;
+    if (this.closing) throw new Error("工作台正在关闭，已取消启动 Codex。");
     if (this.switching) throw new Error("会话正在交接。");
     await this.call({ type: "ensure", profile, config: this.config() });
     const handle = this.handles.get(profile);
     if (!handle?.client.isOpen) throw new Error("未能连接托管的 Codex。");
     return handle;
+  }
+
+  // Only release local waiters. The daemon still owns the processes until stopAll, and its
+  // other receipts and already connected sessions must remain usable during the drain.
+  cancelStarts() {
+    this.closing = true;
+    this.settleOnline(false);
+    for (const [id, { type, finish }] of this.pending) {
+      if (type === "ensure") finish({ id, error: "工作台正在关闭，已取消启动 Codex。" });
+    }
   }
 
   async stop(profile: string) { await this.call({ type: "stop", profile }); }

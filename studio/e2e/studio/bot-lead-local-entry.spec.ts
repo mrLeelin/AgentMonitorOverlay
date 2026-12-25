@@ -185,8 +185,12 @@ test("closing the isolated app before its first model turn preserves the Bot rec
   const initial = await studio.api<CanvasDoc>("GET", path);
   expect(initial.nodes.filter((node) => node.kind === "task").map((node) => node.taskId)).toEqual([receipt.taskId]);
   await capture(studio, info, "bot-lead-e2e-pending-start");
+  const dataDir = studio.dataDir;
   await studio.close({ keepData: true });
   studio = undefined;
+  // A forced shell timeout can leave a relay behind that takes a minute to retire.
+  expect(existsSync(join(dataDir, "host.json"))).toBe(false);
+  expect(existsSync(join(dataDir, "session-relay.json"))).toBe(false);
 
   studio = await launchStudio({ root });
   const own = studio;

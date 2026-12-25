@@ -132,6 +132,9 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const failedRelay = failedStart && manager instanceof SessionRelay ? manager : undefined;
     const ending = started?.stopWorkflows();
     if (failedRelay) stop(() => failedRelay.disconnect());
+    // A pending lead can be waiting for its first connection. Waiting for that workflow before
+    // stopAll would also postpone the only operation that can abort the hung startup.
+    else if (!keepServers) stop(() => manager?.cancelStarts());
     const drain = async (work: () => void | Promise<void> | undefined) => {
       try { await work(); } catch (error) { errors.push(error); }
     };

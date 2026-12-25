@@ -21,6 +21,7 @@
         { "label": "执行服务等待与交接", "path": "studio/scripts/runtime-handover.mjs", "anchor": "export async function retireWhenIdle" },
         { "label": "托管进程与工具转发", "path": "studio/packages/host/src/relay/daemon.ts", "anchor": "const manager = new CodexServerManager" },
         { "label": "接管原生连接", "path": "studio/packages/host/src/relay/client.ts", "anchor": "export class SessionRelay" },
+        { "label": "完全退出时先解除主控等待中的连接请求", "path": "studio/packages/host/src/host-process.ts", "anchor": "manager?.cancelStarts()" },
         { "label": "事件确认与回放", "path": "studio/packages/host/src/relay/journal.ts", "anchor": "export class RelayJournal" },
         { "label": "隔离的执行服务换版实测", "path": "studio/scripts/verify-session-relay.mjs", "anchor": "async function prepare()" },
         { "label": "候选进程和数据库预检", "path": "studio/scripts/standby-runtime.mjs", "anchor": "async function verifyDatabase" },
