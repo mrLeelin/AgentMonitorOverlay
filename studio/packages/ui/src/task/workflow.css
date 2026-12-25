@@ -1,6 +1,14 @@
 .task-workflow { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
 .workflow-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
 .workflow-result, .workflow-decision { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel-raised); }
+.dispatch-round { overflow-wrap: anywhere; }
+.dispatch-round > summary { cursor: pointer; }
+.dispatch-identity, .dispatch-identity > span, .dispatch-event { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.dispatch-identity { gap: 6px 12px; margin: 8px 0; }
+.dispatch-identity:empty { display: none; }
+.dispatch-event { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--divider); }
+.dispatch-event time { font-size: var(--fs-cap); }
+.dispatch-event .workflow-text { flex-basis: 100%; }
 .workflow-result > summary { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; cursor: pointer; }
 .workflow-state { color: var(--text-dim); font-size: var(--fs-cap); }
 .workflow-result[data-state="submitted"] .workflow-state { color: var(--attention); }

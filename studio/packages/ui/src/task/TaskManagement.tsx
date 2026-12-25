@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { taskManagement, type Id, type Task, type TaskNetworkAccess } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { COLUMN_NAMES } from "../lib/status.js";
+import type { DispatchDirectory } from "./AssignmentHistory.js";
 import { TaskWorkflow } from "./TaskWorkflow.js";
 
 /** The person's assignment controls: membership comes from the task, never from a canvas line. */
-export function TaskManagement({ link, task, tasks, onOpenTask, onDescribe, onReview, summaryOnly = false }: { link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; onDescribe?(id: Id): void; onReview?(): void; summaryOnly?: boolean }) {
+export function TaskManagement({ link, task, tasks, onOpenTask, onDescribe, onReview, directory, summaryOnly = false }: { directory?: DispatchDirectory; link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; onDescribe?(id: Id): void; onReview?(): void; summaryOnly?: boolean }) {
   const tree = taskManagement(tasks, task.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +26,7 @@ export function TaskManagement({ link, task, tasks, onOpenTask, onDescribe, onRe
     return children ? <details key={t.id} open className="management-branch"><summary>{row}</summary>{branch(t.id, new Set([...seen, t.id]))}</details> : <div key={t.id} className="management-leaf">{row}</div>;
   });
   return <div className="task-management" data-testid="task-management">
-    {task.lead && !task.remote && !summaryOnly && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={onOpenTask} onReview={onReview} />}
+    {task.lead && !task.remote && !summaryOnly && <TaskWorkflow directory={directory} link={link} task={task} tasks={tasks} onOpenTask={onOpenTask} onReview={onReview} />}
     <span className="side-subheading">直属主控</span>
     {manager ? <button type="button" className="link-btn management-manager" onClick={() => onOpenTask(manager.id)}>{manager.title || "未命名主控"}</button> : <span className="side-note">{task.lead && !task.managerTaskId ? "这是总主控，你在这里提需求并接收汇总交付。" : "未分配主控"}</span>}
     {!task.archivedAt && !task.remote && <label className="stack-field"><span>{manager ? "转交 / 解除归属" : "设置直属主控"}</span><select aria-label="直属主控" value={task.managerTaskId ?? ""} disabled={busy} onChange={(e) => void assign(e.target.value)}><option value="">未分配</option>{candidates.map((t) => <option key={t.id} value={t.id}>{t.title || "未命名主控"}</option>)}</select></label>}

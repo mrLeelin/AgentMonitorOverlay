@@ -787,7 +787,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
       {describing && <DescriptionDialog link={link} task={task} onClose={() => setDescribing(false)} />}
       {managedDescription && <DescriptionDialog link={link} task={managedDescription} onClose={() => setManagedDescription(null)} />}
-      {managementOpen && <div className="task-management-panel"><TaskManagement link={link} task={task} tasks={tasks} onReview={rootDelivery.isRoot && !planeBotJob ? () => setDeliveryReviewOpen(true) : undefined} onOpenTask={(id) => onOpenTask ? onOpenTask(id) : void window.amo?.openInWorkbench?.({ taskId: id })} onDescribe={(id) => setManagedDescription(tasks.find((t) => t.id === id) ?? null)} /></div>}
+      {managementOpen && <div className="task-management-panel"><TaskManagement directory={{ profiles, bots }} link={link} task={task} tasks={tasks} onReview={rootDelivery.isRoot && !planeBotJob ? () => setDeliveryReviewOpen(true) : undefined} onOpenTask={(id) => onOpenTask ? onOpenTask(id) : void window.amo?.openInWorkbench?.({ taskId: id })} onDescribe={(id) => setManagedDescription(tasks.find((t) => t.id === id) ?? null)} /></div>}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
       <PlanBanner link={link} plans={plans} tasks={tasks} workspaces={workspaces} profiles={profiles} />
       <RelayBanner link={link} relays={relays} tasks={tasks} />
