@@ -458,6 +458,49 @@ test("编辑专题 sets its 常用项目, which the new-task page then picks wit
   await expectDraftProject(page, "beta");
 });
 
+test("切换项目后同一帧打开专题搜索，焦点留在新弹窗且 Esc 正常关闭", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const [workspace] = await registerWorkspaces(studio, ["alpha"]);
+  const scope = await studio.api<Topic>("POST", "/api/topics", { title: "任务验收", workspaceIds: [workspace!.id] });
+  const lanes = [{ id: "fallback", profileId: "codex-mock", model: null, behaviorIds: [], isFallback: true }];
+  await studio.api("PUT", "/api/settings", { routingConfig: { behaviors: [], defaultGroupId: null, groups: [{ id: "verify", name: "验收组", lanes }] } });
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await page.getByTestId("draft-project-pick").click();
+  const search = page.getByTestId("choice-picker").getByLabel("搜索项目");
+  await search.fill("alpha");
+  // Open the next picker after React removes the first portal but before the next animation frame.
+  await search.evaluate(input => {
+    const observer = new MutationObserver(() => {
+      if (input.isConnected) return;
+      observer.disconnect();
+      document.querySelector<HTMLButtonElement>('[data-testid="draft-topic-pick"]')!.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await search.press("Enter");
+  const topic = page.getByTestId("choice-picker").getByLabel("搜索专题");
+  await expect(topic).toBeVisible();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(topic).toBeFocused();
+  await screenshot(studio.app, "studio", "new-task-topic-focus-after-project", page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("choice-picker")).toHaveCount(0);
+  await expectDraftProject(page, "alpha");
+  await expect(page.getByLabel("第一句话")).toBeFocused();
+  await pickDraftTopic(page, scope.title);
+  await page.getByTestId("draft-lead").check();
+  const routing = page.getByRole("button", { name: /^主控派工组/ });
+  await routing.click();
+  await expect(page.getByLabel("搜索派工组")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(routing).toBeFocused();
+  await routing.click();
+  await page.getByRole("option", { name: "验收组" }).click();
+  await expect(routing).toContainText("验收组");
+  await expect(page.getByLabel("第一句话")).toBeFocused();
+});
+
 test("project pill opens a search over every project: typing filters, Enter picks", async () => {
   studio = await launchStudio();
   const { page } = studio;

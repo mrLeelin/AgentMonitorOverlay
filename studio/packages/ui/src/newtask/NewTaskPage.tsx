@@ -894,14 +894,13 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           onPick={(id) => {
             currentPicker.onPick(id);
             setPicking(null);
-            requestAnimationFrame(() => input.current?.focus());
+            // The composer stays mounted. A delayed focus would steal the next picker's first keystroke.
+            input.current?.focus();
           }}
           onClose={() => {
             setPicking(null);
-            requestAnimationFrame(() => {
-              if (picking.kind === "routing") routingButton.current?.focus();
-              else input.current?.focus();
-            });
+            if (picking.kind === "routing") routingButton.current?.focus();
+            else input.current?.focus();
           }}
         />
       )}
