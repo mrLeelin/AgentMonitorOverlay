@@ -593,11 +593,19 @@ test("autosave preserves a Bot document updated outside Settings", async () => {
   await studio.api("PATCH", `/api/bots/${bot.id}`, { name: "审核员（已刷新）" });
   await expect(settings.getByRole("heading", { name: "审核员（已刷新）", exact: true })).toBeVisible();
   await expect(memory).toHaveValue("重新编辑");
-  await memory.fill("重新编辑\n继续键入");
+  for (const text of ["重新编辑\n继续键入", "重新编辑\n继续键入第二次"]) {
+    await memory.fill(text);
+    await expect.poll(() => readFileSync(file, "utf8")).toBe(text + "\n外部追加的长期约定");
+    await expect(settings.getByRole("status")).toHaveText("已自动保存");
+    await expect(memory).toHaveValue(text);
+  }
+  // A replacement is still a conflict, even after the independent suffix was merged twice.
+  writeFileSync(file, "替换了原有内容", "utf8");
+  await memory.fill("继续编辑原文");
   await expect(settings.getByRole("alert")).toContainText("MEMORY.md 已在其他地方修改");
-  expect(readFileSync(file, "utf8")).toBe(appended);
+  expect(readFileSync(file, "utf8")).toBe("替换了原有内容");
   await settings.getByRole("button", { name: "放弃未保存的改动" }).click();
-  await expect(memory).toHaveValue(appended);
+  await expect(memory).toHaveValue("替换了原有内容");
 });
 
 test("Bot uses GPT effort levels on a relay advertising only none", async () => {
@@ -813,7 +821,8 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   const head = page.getByTestId("thread-head");
   await expect(page.getByTestId("bot-workspace")).toBeVisible();
   await expect(head.locator(".bot-chat-identity")).toHaveText("审核员");
-  await expect(head.getByRole("button")).toHaveCount(0);
+  await expect(head.getByRole("button")).toHaveCount(1);
+  await expect(head.getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
   await expect(page.getByRole("button", { name: "任务工具", exact: true })).toHaveCount(0);
   await expect(page.locator(".bot-workspace-conversation").getByTestId("back")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
@@ -825,7 +834,8 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   const avatar = head.locator(".bot-avatar img");
   await expect(avatar).toHaveAttribute("src", bot!.avatar!);
   await expect.poll(() => avatar.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(head.getByRole("button")).toHaveCount(0);
+  await expect(head.getByRole("button")).toHaveCount(1);
+  await expect(head.getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await expect(page.getByText("这条结论对应哪个文件？", { exact: true })).toHaveCount(0);
   const chats = await studio.api<Session[]>("GET", `/api/bots/${bot!.id}/chats`);
@@ -1296,7 +1306,7 @@ test("the Bots section folds independently and remembers sorting and filters", a
   const settings = page.getByTestId("studio-bots-settings");
   await expect(settings.getByRole("switch", { name: "启用 Bots" })).toBeChecked();
   await screenshot(app, "studio", "bots-settings-overview", page);
-  await settings.getByRole("button", { name: "Alpha" }).click();
+  await settings.getByRole("button", { name: "Alpha", exact: true }).click();
   await settings.getByRole("button", { name: "新建主聊天" }).click();
   const confirm = page.getByRole("alertdialog", { name: "新建主聊天" });
   await expect(confirm).toBeVisible();
@@ -1307,7 +1317,7 @@ test("the Bots section folds independently and remembers sorting and filters", a
   await askBeforeReset.click();
   await expect(askBeforeReset).not.toBeChecked();
   await expect(askBeforeReset).toBeEnabled();
-  await settings.getByRole("button", { name: "Alpha" }).click();
+  await settings.getByRole("button", { name: "Alpha", exact: true }).click();
   await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "运行配置" }).click();
   await settings.getByRole("group", { name: "权限", exact: true }).getByRole("button", { name: /^工作区可写/ }).click();
   await settings.getByRole("button", { name: "新建主聊天" }).click();
@@ -1459,7 +1469,7 @@ test("a patrol files suggestions with clues on the Bot home page, where they can
   // After dismissing one, the popover stays open on the remaining suggestion; adopting sends it directly in a new chat.
   await expect(dialog).toBeVisible();
   const adoptedId = (await suggestions()).find((entry) => entry.title === titles[0])!.id;
-  await dialog.getByRole("button", { name: "采纳", exact: true }).click();
+  await dialog.getByRole("button", { name: "发到新聊天", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(home.locator(".bot-workspace-conversation")).toContainText("请补写发布说明，改完告诉我改了哪些文件。");
   await expect(home.locator(".bot-workspace-conversation")).toContainText("studio/CHANGELOG.md");

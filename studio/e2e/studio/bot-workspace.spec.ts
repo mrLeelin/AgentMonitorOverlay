@@ -151,7 +151,7 @@ test("team overview searches groups and members, edits membership and keeps the 
     await overview.getByRole("button", {name:"清除筛选"}).click();
     await groups.getByRole("button", {name:"管理成员 体验设计"}).click();
     const edit = page.getByRole("dialog", {name:"管理群组成员"});
-    await edit.getByLabel("小满").check();
+    await edit.getByRole("checkbox", { name: "小满", exact: true }).check();
     await edit.getByRole("button", {name:"保存群组"}).click();
     await expect(groups.getByRole("button", {name:"打开群聊 体验设计"})).toContainText("小满");
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
@@ -170,8 +170,8 @@ test("team overview searches groups and members, edits membership and keeps the 
     await groups.getByRole("button", {name:"新建群组"}).click();
     const create = page.getByRole("dialog", {name:"新建群组"});
     await create.getByLabel("群组名称").fill("回归小组");
-    await create.getByLabel("薄荷").check();
-    await create.getByLabel("青柠").check();
+    await create.getByRole("checkbox", { name: "薄荷", exact: true }).check();
+    await create.getByRole("checkbox", { name: "青柠", exact: true }).check();
     await create.getByRole("button", {name:"创建群组"}).click();
     await expect(page.getByRole("region", {name:"Bot 群组"})).toContainText("回归小组");
   } finally { await studio.close(); }
@@ -563,7 +563,8 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     await expect(head.locator(".bot-chat-identity")).toHaveText(bot.name);
     await expect(head.getByTestId("bot-chat-model")).toBeVisible();
     await expect(head.locator(".bot-avatar")).toBeVisible();
-    await expect(head.getByRole("button")).toHaveCount(0);
+    await expect(head.getByRole("button")).toHaveCount(1);
+    await expect(head.getByRole("button")).toHaveAccessibleName(`打开${bot.name}的机器人工位`);
     await expect(options.getByTestId("switch-model")).toHaveCount(0);
     await expect(options.getByRole("button", { name: "更多选项" })).toHaveCount(0);
     await expect(page.getByTestId("sessions-expand")).toHaveCount(0);
