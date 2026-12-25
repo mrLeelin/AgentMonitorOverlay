@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { CanvasDoc, CanvasLink, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { linkDependency, rightClickLine } from "../support/canvas-links.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
@@ -44,21 +45,6 @@ async function connect(page: Page, from: Locator, to: Locator, side = "right", t
   const t = (await to.getByTestId("canvas-handle").and(to.locator(`[data-side="${toSide}"]`)).boundingBox())!;
   await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
   await page.mouse.up();
-}
-
-async function rightClickLine(page: Page, hit: Locator) {
-  const at = await hit.evaluate((el) => {
-    const p = el as SVGGeometryElement;
-    const matrix = p.getScreenCTM()!;
-    for (const fraction of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
-      const point = p.getPointAtLength(p.getTotalLength() * fraction).matrixTransform(matrix);
-      if (document.elementFromPoint(point.x, point.y) === p) return { x: point.x, y: point.y };
-    }
-    return null;
-  });
-  expect(at, "an unobstructed point on the requested connector").not.toBeNull();
-  await page.mouse.click(at!.x, at!.y, { button: "right" });
-  await expect(page.getByTestId("canvas-menu")).toBeVisible();
 }
 
 test("ordinary lines: real drags reject cross-side duplicates, self links and cycles; reversal shares the rules", async () => {
@@ -104,36 +90,36 @@ test("ordinary lines: real drags reject cross-side duplicates, self links and cy
   await expect(page.getByTestId("canvas-link")).toHaveCount(3);
 });
 
-test("dependencies: details allow a diamond; reverse and direct API reject cycles atomically", async () => {
+test("dependencies: menus allow a diamond, details are read-only and cycles are rejected atomically", async () => {
   const { topic, tasks, canvas, card, open } = await seed(["甲：策划", "乙：程序", "丙：美术", "丁：集成"], true);
   const { page, app } = studio!;
   const doc = await canvas();
   const edge = (id: string, from: number, to: number) => ({ id, kind: "depends" as const, from: tasks[from]!.id, to: tasks[to]!.id });
   await studio!.api("PUT", `/api/topics/${topic.id}/canvas`, { ...doc, edges: [edge("ab", 0, 1), edge("ac", 0, 2), edge("bd", 1, 3)] });
   await open();
-  await card(3).click();
-  await page.getByRole("combobox", { name: "添加前置任务", exact: true }).selectOption(tasks[2]!.id);
-  await page.getByTestId("canvas-detail").getByRole("button", { name: "添加", exact: true }).click();
+  const linkCards = (source: number, target: number) => linkDependency(page, card(source), card(target));
+  await linkCards(2, 3);
   await expect.poll(async () => (await canvas()).edges.length).toBe(4);
   const diamond = await canvas();
-  await page.getByRole("combobox", { name: "添加前置任务", exact: true }).selectOption(tasks[1]!.id);
-  await page.getByTestId("canvas-detail").getByRole("button", { name: "添加", exact: true }).click();
+  await card(3).click();
+  const details = page.getByTestId("canvas-detail");
+  await expect(details.getByTestId("dependency")).toHaveCount(2);
+  await expect(details.getByLabel("添加前置任务")).toHaveCount(0);
+  await expect(details.getByRole("button", { name: /移除前置任务/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await linkCards(1, 3);
   await expect(page.getByTestId("canvas-notice")).toContainText("已存在");
   await expect(page.getByTestId("canvas-notice")).toContainText("乙：程序");
   await expect(page.getByTestId("canvas-notice")).toContainText("丁：集成");
   expect(await canvas()).toEqual(diamond);
   await page.keyboard.press("Escape");
-  await card(0).click();
-  await page.getByRole("combobox", { name: "添加前置任务", exact: true }).selectOption(tasks[3]!.id);
-  await page.getByTestId("canvas-detail").getByRole("button", { name: "添加", exact: true }).click();
+  await linkCards(3, 0);
   await expect(page.getByTestId("canvas-notice")).toContainText("循环");
   await expect(page.getByTestId("canvas-notice")).toContainText("甲：策划");
   await expect(page.getByTestId("canvas-notice")).toContainText("丁：集成");
   expect(await canvas()).toEqual(diamond);
   await page.keyboard.press("Escape");
-  await card(0).click({ button: "right" });
-  await page.getByTestId("canvas-menu").getByTestId("menu-link").click();
-  await card(3).click();
+  await linkCards(0, 3);
   await expect.poll(async () => (await canvas()).edges.length).toBe(5);
   await page.keyboard.press("Escape");
   const directEdge = (await canvas()).edges.find((item) => item.from === tasks[0]!.id && item.to === tasks[3]!.id)!;
@@ -149,9 +135,11 @@ test("dependencies: details allow a diamond; reverse and direct API reject cycle
   await expect(page.getByTestId("canvas-edge")).toHaveCount(5);
   await page.getByRole("button", { name: "关闭提示", exact: true }).click();
   await screenshot(app, "studio", "canvas-relations-dependency-only", page);
-  await card(3).click();
-  await page.getByRole("button", { name: "移除前置任务 丙：美术", exact: true }).click();
+  const added = before.edges.find(e => e.from === tasks[2]!.id && e.to === tasks[3]!.id)!;
+  await rightClickLine(page, page.getByTestId("canvas-edge-hit").and(page.locator(`[data-line-selection="edge:${added.id}"]`)));
+  await page.getByTestId("canvas-menu").getByRole("menuitem", { name: "删除依赖", exact: true }).click();
   await expect.poll(async () => (await canvas()).edges.length).toBe(4);
+  expect((await canvas()).edges).toEqual(before.edges.filter(edge => edge.id !== added.id));
 });
 
 test("legacy dirty board: readable and movable; locatable repairs preserve distinct labels until explicitly removed", async () => {
@@ -213,7 +201,11 @@ test("legacy dirty board: readable and movable; locatable repairs preserve disti
   await canvasCard(page, c!).click();
   const details = page.getByTestId("canvas-detail");
   await expect(details.getByLabel("添加前置任务")).toHaveCount(0);
-  await details.getByRole("button", { name: `移除前置任务 ${tasks[0]!.title}`, exact: true }).click();
+  await expect(details.getByTestId("dependency")).toContainText(tasks[0]!.title);
+  await expect(details.getByRole("button", { name: /移除前置任务/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await rightClickLine(page, page.getByTestId("canvas-edge-hit").and(page.locator('[data-line-selection="edge:legacy-execution"]')));
+  await page.getByTestId("canvas-menu").getByRole("menuitem", { name: "删除依赖", exact: true }).click();
   await expect.poll(async () => (await canvas()).edges).toEqual([]);
 });
 

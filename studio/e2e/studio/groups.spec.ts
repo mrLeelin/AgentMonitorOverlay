@@ -62,9 +62,15 @@ test("canvas groups: create, rename, bind, move with members, resize, membership
   await expect.poll(async () => (await canvas()).nodes[0]!.pos).toEqual({ x: inGroup.x + 100, y: inGroup.y + 60 });
 
   // Resize from the bottom-right corner.
+  await page.getByRole("button", { name: "隐藏状态热力小图" }).click();
+  await expect(page.getByTestId("canvas-minimap")).toHaveCount(0);
   doc = await canvas();
   const r = doc.groups[0]!.rect;
-  await drag(page, screen(r.x + r.w - 6, r.y + r.h - 6), screen(r.x + r.w + 74, r.y + r.h + 54));
+  const grip = page.getByLabel("调整分组大小");
+  await grip.hover();
+  const bounds = (await grip.boundingBox())!;
+  const corner = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  await drag(page, corner, { x: corner.x + 80, y: corner.y + 60 });
   await expect.poll(async () => (await canvas()).groups[0]!.rect).toMatchObject({ w: r.w + 80, h: r.h + 60 });
 
   // Drag the card out again, then put it back and delete the group: the card stays where it is.

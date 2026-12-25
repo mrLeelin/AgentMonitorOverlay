@@ -27,7 +27,8 @@ test("confirmed discussion returns to the lead, the last UI confirmation resumes
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByTestId("canvas-item")).toHaveCount(2);
   await expect(page.getByTestId("item-return")).toHaveText("已回传主控");
-  await page.getByRole("button", { name: "全部", exact: true }).click();
+  const fit = page.getByTestId("canvas-viewport").getByRole("button", { name: "全部", exact: true });
+  await fit.click();
   const second = page.getByTestId("canvas-item").filter({ hasText: "按钮文字" });
   await second.click({ button: "right" });
   await page.getByTestId("menu-item-confirmed").click();
@@ -44,6 +45,6 @@ test("confirmed discussion returns to the lead, the last UI confirmation resumes
   await expect(page.getByTestId("item-return")).toHaveCount(2);
   expect(await continuation()).toHaveLength(1);
   expect((await canvas()).nodes.filter((n): n is CanvasItem => n.kind === "item").every((n) => n.status === "confirmed")).toBe(true);
-  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await fit.click();
   await screenshot(s.app, "canvas-returns", "CR-1-auto-return", page);
 });

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, ContextBasis, Session, SessionItem, SharedContext, SharedContextView, StateSnapshot, Task, TaskPlan, TaskResult, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { openTaskByTitle } from "../support/task-search.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
@@ -24,8 +25,7 @@ const openTask = async (task: Task) => {
   const back = page.getByRole("button", { name: "返回看板", exact: true });
   if (await back.count()) await back.click();
   await page.getByRole("button", { name: "看板", exact: true }).click();
-  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
-  await expect(page.getByTestId("task-title")).toContainText(task.title);
+  await openTaskByTitle(page, task.title);
 };
 const adopt = async (taskId: string, sessionId: string, basis: ContextBasis) => {
   // HTTP inspection is deliberately not a model receipt: use the same MCP tool the executor calls.
@@ -73,7 +73,7 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   expect((await context(worker.id)).binding?.version).toBe(1);
   await settled(assetSession.id);
   await adopt(assets.id, assetSession.id, basis1);
-  const assetResult = await studio.api<TaskResult>("POST", `/api/tasks/${assets.id}/workflow/submit`, { sessionId: assetSession.id, summary: "资源名称和状态通过", verification: "核对正常、禁用、余额和成功反馈。" });
+  const assetResult = await studio.api<TaskResult>("POST", `/api/tasks/${assets.id}/workflow/submit`, { sessionId: assetSession.id, summary: "资源名称和状态通过", verification: "核对正常、禁用、余额和成功反馈。", acceptanceChecks: [{ criterion: "正常、禁用、余额和成功反馈", status: "verified", detail: "核对正常、禁用、余额和成功反馈。" }] });
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: assetResult.id, accept: true, review: "资源依据通过，继续按钮实现。" });
   await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === worker.id)?.id, { timeout: 60_000 }).toBeTruthy();
   const workerSession = (await state()).sessions.find((s) => s.taskId === worker.id)!;
@@ -116,14 +116,14 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await studio.api("PATCH", `/api/tasks/${assets.id}`, { column: "doing" });
   await studio.api("POST", "/api/shared-context/apply", { sessionId: root.session.id, ...basis2, taskIds: [assets.id] });
   await adopt(assets.id, assetSession.id, basis2);
-  const updatedAssetResult = await studio.api<TaskResult>("POST", `/api/tasks/${assets.id}/workflow/submit`, { sessionId: assetSession.id, summary: "5枚与重置资源依据通过", verification: "新增重置按钮，覆盖五枚余额及成功提示清除。" });
+  const updatedAssetResult = await studio.api<TaskResult>("POST", `/api/tasks/${assets.id}/workflow/submit`, { sessionId: assetSession.id, summary: "5枚与重置资源依据通过", verification: "新增重置按钮，覆盖五枚余额及成功提示清除。", acceptanceChecks: [{ criterion: "五枚余额、重置及成功提示清除", status: "verified", detail: "新增重置按钮，覆盖五枚余额及成功提示清除。" }] });
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: updatedAssetResult.id, accept: true, review: "明确验收新版资源，重新开始依赖工作。" });
   const currentWorkerSession = await studio.api<Session>("POST", `/api/tasks/${worker.id}/sessions`, { profileId: "codex-mock", text: "依据已验收的新版资源继续5枚与重置工作。" });
   await settled(currentWorkerSession.id);
   await adopt(worker.id, currentWorkerSession.id, basis2);
   expect((await context(worker.id)).prerequisiteResultIds).toEqual([updatedAssetResult.id]);
 
-  const old = await studio.api<TaskResult>("POST", `/api/tasks/${worker.id}/workflow/submit`, { sessionId: workerSession.id, summary: "旧版3枚按钮成果保留待处理", verification: "只验证了3→2→1→0，尚未覆盖重置。", contextBasis: basis1, prerequisiteResultIds: [assetResult.id] });
+  const old = await studio.api<TaskResult>("POST", `/api/tasks/${worker.id}/workflow/submit`, { sessionId: workerSession.id, summary: "旧版3枚按钮成果保留待处理", verification: "只验证了3→2→1→0，尚未覆盖重置。", acceptanceChecks: [{ criterion: "第一版三枚余额归零", status: "verified", detail: "只验证了3→2→1→0，尚未覆盖重置。" }], contextBasis: basis1, prerequisiteResultIds: [assetResult.id] });
   expect(old.state).toBe("submitted");
   expect(old.contextMismatch).toBeTruthy();
   await expect(studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: old.id, accept: true, review: "尝试直接接受" })).rejects.toThrow(/409|400/);
@@ -141,7 +141,12 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
 
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: old.id, accept: false, review: "退回补齐5枚和重置，按当前要求重新交付。" });
   await send(currentWorkerSession.id, "已按退回意见补齐5枚与重置验证，准备重新交付。");
-  const corrected = await studio.api<TaskResult>("POST", `/api/tasks/${worker.id}/workflow/submit`, { sessionId: currentWorkerSession.id, summary: "5枚与重置按钮已完成", verification: "核对5→4→3→2→1→0、0~5重置均设5、重复重置静默及前置资源结果。", prerequisiteResultIds: [updatedAssetResult.id] });
+  const correction = { summary: "5枚与重置按钮已完成", verification: "核对5→4→3→2→1→0、0~5重置均设5、重复重置静默及前置资源结果。", acceptanceChecks: [{ criterion: "新版五枚余额和重置", status: "verified", detail: "核对5→4→3→2→1→0、0~5重置均设5、重复重置静默及前置资源结果。" }], prerequisiteResultIds: [updatedAssetResult.id] };
+  const submitCorrection = (sessionId: string) => studio!.api<TaskResult>("POST", `/api/tasks/${worker.id}/workflow/submit`, { sessionId, ...correction });
+  // The second conversation can inspect the newer version but cannot submit for the assigned owner.
+  await expect(submitCorrection(currentWorkerSession.id)).rejects.toThrow(/只有当前执行主会话可以交付/);
+  await adopt(worker.id, workerSession.id, basis2);
+  const corrected = await submitCorrection(workerSession.id);
   expect(corrected.contextBasis).toEqual(basis2);
   expect(corrected.contextMismatch).toBeUndefined();
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: corrected.id, accept: true, review: "对照当前5枚与重置要求及具体资源结果，验收通过。" });
@@ -171,7 +176,7 @@ test("unbound legacy tasks remain readable without inventing requirements or ado
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "未绑定的旧主控", lead: true, leadMode: "local", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "旧任务不推测需求版本。" } });
   const legacy = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "旧的未绑定任务", managerTaskId: root.task.id, workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "保持现有任务行为。" } });
   await send(legacy.session.id, "旧任务验证已结束，准备按原方式交付。");
-  const result = await studio.api<TaskResult>("POST", `/api/tasks/${legacy.task.id}/workflow/submit`, { sessionId: legacy.session.id, summary: "旧任务照常交付", verification: "无共同需求绑定。" });
+  const result = await studio.api<TaskResult>("POST", `/api/tasks/${legacy.task.id}/workflow/submit`, { sessionId: legacy.session.id, summary: "旧任务照常交付", verification: "无共同需求绑定。", acceptanceChecks: [{ criterion: "不绑定共同需求的旧任务交付", status: "verified", detail: "无共同需求绑定。" }] });
   expect(result.state).toBe("submitted");
   await settled(legacy.session.id);
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: result.id, accept: true, review: "旧未绑定任务照常验收。" });

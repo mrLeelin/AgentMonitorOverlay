@@ -2,7 +2,6 @@ import { test, expect } from "@playwright/test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import type { Session, Task, Workspace, Topic, SharedContext, SharedContextView, StateSnapshot, SessionItem, TaskResult } from "@amo-studio/protocol";
 import { launchStudio, type Studio } from "../support/studio.js";
 
@@ -11,24 +10,23 @@ let studio: Studio | undefined;
 const extraCleanup: Array<() => Promise<void>> = [];
 const evidence = join(tmpdir(), "amo-studio-sandbox", "shared-context-independent-c");
 mkdirSync(evidence, { recursive: true });
-const freePort = async () => {
-  for (let p = 47960; p <= 47999; p++) {
-    const server = createServer();
-    const ok = await new Promise<boolean>(resolve => { server.once("error", () => resolve(false)); server.listen(p, "127.0.0.1", () => server.close(() => resolve(true))); });
-    if (ok) return String(p);
-  }
-  throw new Error("No free isolated Host port");
-};
 test.afterEach(async () => { await studio?.close(); studio = undefined; for (const fn of extraCleanup.splice(0)) await fn(); });
 const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
 const view = (id: string) => studio!.api<SharedContextView>("GET", `/api/tasks/${id}/context`);
 const items = (id: string) => studio!.api<SessionItem[]>("GET", `/api/sessions/${id}/items`);
 const settled = (id: string) => expect.poll(async () => (await state()).sessions.find(s => s.id === id)?.status).toMatch(/idle|completed/);
+async function readPublished(worker: { task: Task; session: Session }) {
+  // Receipt of a lightweight version reference does not mean the worker read or adopted the body.
+  await expect.poll(async () => (await view(worker.task.id)).receipts.some(r => r.notifiedAt && !r.deliveredAt && !r.adoptedAt), { timeout: 30_000 }).toBe(true);
+  await settled(worker.session.id);
+  await studio!.api("POST", `/api/sessions/${worker.session.id}/messages`, { text: "[[mcp: context_get {}]]" });
+  await expect.poll(async () => (await view(worker.task.id)).receipts.some(r => r.deliveredAt), { timeout: 30_000 }).toBe(true);
+}
 const create = (ws: Workspace, topic: Topic, title: string, lead: boolean, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, leadMode: lead ? "local" : undefined, managerTaskId, firstSession: { profileId: "codex-mock", text: "Independent acceptance fixture." } });
 const draft = (root: { task: Task; session: Session }) => ({ sessionId: root.session.id, rootTaskId: root.task.id, baseRevision: 0, title: "Independent shared requirement", body: "Three coins, disable at zero.", changeNote: "Initial authorized target", sources: [{ kind: "user_requirement", source: "Acceptance fixture" }] });
 
 test("independent C: same-topic roots and worker publication stay isolated; invented evidence cannot be waived", async () => {
-  studio = await launchStudio({ env: { AMO_STUDIO_PORT: await freePort() } });
+  studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("independent-c") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "Independent C isolation" });
   const a = await create(ws, topic, "Root A", true), b = await create(ws, topic, "Root B", true);
@@ -42,19 +40,19 @@ test("independent C: same-topic roots and worker publication stay isolated; inve
   await expect(studio.api("POST", "/api/shared-context/publish", { sessionId: worker.session.id, contextId: saved.id, baseRevision: published.revision })).rejects.toThrow(/read_only.*根主控/);
   await expect(studio.api("POST", "/api/shared-context/publish", { sessionId: b.session.id, contextId: saved.id, baseRevision: published.revision })).rejects.toThrow(/read_only.*根主控/);
   await studio.api("POST", "/api/shared-context/apply", { sessionId: a.session.id, ...basis, taskIds: [worker.task.id] });
-  await expect.poll(async () => (await view(worker.task.id)).receipts.some(r => r.deliveredAt)).toBe(true);
+  await readPublished(worker);
   expect((await view(worker.task.id)).receipts.some(r => r.adoptedAt)).toBe(false);
   expect(await view(sibling.task.id)).toMatchObject({ context: null, binding: null });
   expect(await view(b.task.id)).toMatchObject({ context: null, binding: null });
   await settled(worker.session.id);
-  const fake = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "Preserve invented-basis result", verification: "Deliberate negative case", contextBasis: { contextId: saved.id, version: 999 } });
+  const fake = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "Preserve invented-basis result", verification: "Deliberate negative case", acceptanceChecks: [{ criterion: "Deliberately unresolvable context basis", status: "verified", detail: "Deliberate negative case" }], contextBasis: { contextId: saved.id, version: 999 } });
   expect(fake).toMatchObject({ state: "submitted", contextBasis: { version: 999 } });
   await expect(studio.api("POST", `/api/tasks/${a.task.id}/workflow/review`, { sessionId: a.session.id, resultId: fake.id, accept: true, review: "Test waiver", contextExplanation: "Pretend the difference is immaterial" })).rejects.toThrow(/409.*不存在/);
   writeFileSync(join(evidence, "isolation.json"), JSON.stringify({ published, worker: await view(worker.task.id), unrelatedRoot: await view(b.task.id), unboundSibling: await view(sibling.task.id), savedFake: fake }, null, 2));
 });
 
 test("independent C: stopped notification survives actual isolated Host restart without wake or duplicate", async () => {
-  studio = await launchStudio({ env: { AMO_STUDIO_PORT: await freePort() } });
+  studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("independent-c-restart") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "Independent C restart" });
   const root = await create(ws, topic, "Stopped root", true), worker = await create(ws, topic, "Stopped executor", false, root.task.id);
@@ -72,7 +70,7 @@ test("independent C: stopped notification survives actual isolated Host restart 
   const oldMock = studio.mock!, oldClaude = studio.claudeMock;
   extraCleanup.push(async () => { await oldMock.close(); await oldClaude?.close(); });
   await studio.app.close(); studio = undefined;
-  studio = await launchStudio({ root: sandbox, env: { AMO_STUDIO_PORT: await freePort(), AMO_STUDIO_TEST_PROVIDER_URL: oldMock.baseUrl } });
+  studio = await launchStudio({ root: sandbox, env: { AMO_STUDIO_TEST_PROVIDER_URL: oldMock.baseUrl } });
   await studio.page.waitForTimeout(1200);
   const after = await view(worker.task.id), afterItems = await items(worker.session.id);
   expect(after.receipts).toEqual(before.receipts);
@@ -87,7 +85,7 @@ test("independent C: stopped notification survives actual isolated Host restart 
     await studio.page.waitForTimeout(1200);
     await studio.api("POST", `/api/sessions/${worker.session.id}/messages`, { text: "Diagnostic retry after thread restoration.", now: true });
   }
-  await expect.poll(async () => (await view(worker.task.id)).receipts.some(r => r.deliveredAt)).toBe(true);
+  await readPublished(worker);
   if (!firstResumeError) await expect.poll(async () => (await items(worker.session.id)).filter(i => i.type === "user" && i.text.startsWith("The user explicitly resumes work.")).length).toBe(1);
   await settled(worker.session.id);
   expect((await view(worker.task.id)).receipts.some(r => r.adoptedAt)).toBe(false);
@@ -102,7 +100,7 @@ test("independent C: stopped notification survives actual isolated Host restart 
 });
 
 test("independent C control: cold-resume of an unbound second Codex session", async () => {
-  studio = await launchStudio({ env: { AMO_STUDIO_PORT: await freePort() } });
+  studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("independent-c-control") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "Unbound recovery control" });
   const root = await create(ws, topic, "Control root", true), worker = await create(ws, topic, "Control executor", false, root.task.id);
@@ -112,7 +110,7 @@ test("independent C control: cold-resume of an unbound second Codex session", as
   const sandbox = studio.root, oldMock = studio.mock!, oldClaude = studio.claudeMock;
   extraCleanup.push(async () => { await oldMock.close(); await oldClaude?.close(); });
   await studio.app.close(); studio = undefined;
-  studio = await launchStudio({ root: sandbox, env: { AMO_STUDIO_PORT: await freePort(), AMO_STUDIO_TEST_PROVIDER_URL: oldMock.baseUrl } });
+  studio = await launchStudio({ root: sandbox, env: { AMO_STUDIO_TEST_PROVIDER_URL: oldMock.baseUrl } });
   let firstResumeError = "";
   try { await studio.api("POST", `/api/sessions/${worker.session.id}/messages`, { text: "Resume old unbound task.", now: true }); } catch (err) { firstResumeError = String(err); }
   if (!firstResumeError) {

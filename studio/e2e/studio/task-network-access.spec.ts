@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { Store } from "../../packages/host/dist/store/store.js";
 import { setTaskExecutionPermission } from "../../packages/host/dist/store/task-execution-permission.js";
 import { launchStudio, screenshot } from "../support/studio.js";
+import { openTaskByTitle } from "../support/task-search.js";
 
 test("在已有执行卡的管理面板查看、开启和撤销 Codex 联网", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-task-network-"));
@@ -23,7 +24,7 @@ test("在已有执行卡的管理面板查看、开启和撤销 Codex 联网", a
   try {
     const { page, app } = studio;
     const route = `/api/tasks/${worker.id}/network-access`;
-    await page.getByTestId("task-card").filter({ hasText: worker.title }).click();
+    await openTaskByTitle(page, worker.title);
     await page.getByTestId("task-management-toggle").click();
     const access = page.getByTestId("task-management").getByRole("combobox", { name: "Codex 执行会话联网" });
     await expect(access).toHaveValue("off");

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Task, Workspace, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { linkDependency, rightClickLine } from "../support/canvas-links.js";
 
 let studio: Studio | undefined;
 
@@ -9,7 +10,7 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("dependencies from the sidebar and notes on the canvas", async () => {
+test("dependencies from the canvas menu, read-only details and notes on the canvas", async () => {
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
@@ -32,13 +33,13 @@ test("dependencies from the sidebar and notes on the canvas", async () => {
 
   // 改导入 depends on 拆表, 跑校验 depends on 改导入.
   const details = page.getByRole("group", { name: "任务详情" });
-  await page.getByTestId("canvas-card").filter({ hasText: "改导入" }).click();
-  await details.getByLabel("添加前置任务").selectOption({ label: "拆表" });
-  await details.getByRole("button", { name: "添加", exact: true }).click();
+  const card = (title: string) => page.getByTestId("canvas-card").and(page.getByRole("button", { name: title, exact: true }));
+  await linkDependency(page, card("拆表"), card("改导入"));
+  await card("改导入").click();
+  await expect(details.getByLabel("添加前置任务")).toHaveCount(0);
   await expect(details.getByTestId("dependency")).toHaveText(/拆表/);
-  await page.getByTestId("canvas-card").filter({ hasText: "跑校验" }).click();
-  await details.getByLabel("添加前置任务").selectOption({ label: "改导入" });
-  await details.getByRole("button", { name: "添加", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await linkDependency(page, card("改导入"), card("跑校验"));
   await expect.poll(async () => (await canvas()).edges.map((e) => [e.from, e.to])).toEqual([
     [ids["拆表"], ids["改导入"]],
     [ids["改导入"], ids["跑校验"]],
@@ -46,14 +47,15 @@ test("dependencies from the sidebar and notes on the canvas", async () => {
   await expect(page.getByTestId("canvas-edge")).toHaveCount(2);
 
   // 拆表 cannot depend on either of the others: that would form a cycle.
-  await page.getByTestId("canvas-card").filter({ hasText: "拆表" }).click();
-  await details.getByLabel("添加前置任务").selectOption({ label: "跑校验" });
-  await details.getByRole("button", { name: "添加", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await linkDependency(page, card("跑校验"), card("拆表"));
   await expect(page.getByTestId("canvas-notice")).toContainText("循环");
 
   // Remove one dependency.
-  await page.getByTestId("canvas-card").filter({ hasText: "跑校验" }).click();
-  await details.getByRole("button", { name: "移除前置任务 改导入" }).click();
+  await page.keyboard.press("Escape");
+  const edge = (await canvas()).edges.find(item => item.to === ids["跑校验"])!;
+  await rightClickLine(page, page.getByTestId("canvas-edge-hit").and(page.locator(`[data-line-selection="edge:${edge.id}"]`)));
+  await page.getByTestId("canvas-menu").getByRole("menuitem", { name: "删除依赖", exact: true }).click();
   await expect.poll(async () => (await canvas()).edges.length).toBe(1);
   await expect(page.getByTestId("canvas-edge")).toHaveCount(1);
 

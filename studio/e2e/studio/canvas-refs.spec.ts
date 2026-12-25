@@ -35,6 +35,7 @@ test("canvas: the last empty group can be deleted, also after its topic's only c
   await expect.poll(async () => (await canvas()).groups.length).toBe(1);
   await page.getByTestId("canvas-viewport").focus();
   await page.keyboard.press("Delete");
+  await page.getByRole("alertdialog", { name: /删除分组/ }).getByRole("button", { name: "删除分组", exact: true }).click();
   await expect(groups).toHaveCount(0);
   await expect.poll(async () => (await canvas()).groups.length).toBe(0);
 
@@ -74,7 +75,7 @@ test("canvas: the new-task page and the new task's page return to the canvas the
   await page.getByLabel("第一句话").fill("从画布建的任务");
   await page.getByRole("button", { name: "开始" }).click();
   await expect(page.getByTestId("task-title")).toHaveText("从画布建的任务");
-  await expect(page.getByRole("button", { name: "画布", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: "返回画布", exact: true })).toBeVisible();
   await screenshot(studio.app, "stage-11", "S11-A-back-to-canvas", page);
   await page.getByRole("button", { name: "返回画布" }).click();
   await expect(page.getByTestId("canvas-viewport")).toBeVisible();
@@ -192,6 +193,16 @@ test("canvas: reference cards point at other topics' tasks, show their live stat
   const group = (await canvas()).groups[0]!;
   await expect.poll(async () => (await canvas()).nodes.find((n) => n.kind === "ref")?.groupId).toBe(group.id);
 
+  // New cards can cover earlier ones at the centre. Move the first reference before placing more.
+  const refNode = (await refs.getAttribute("data-node-id"))!;
+  await refs.hover({ position: { x: 40, y: 20 } });
+  const box = (await refs.boundingBox())!;
+  const groupBox = (await page.getByTestId("canvas-group").boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, groupBox.y + groupBox.height + 45, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await canvas()).nodes.find(n => n.id === refNode)?.groupId).toBeNull();
+
   // This topic's own task is placed as its card; a task already referenced cannot be picked twice; Enter picks.
   await page.getByRole("button", { name: "引用任务" }).click();
   await options.filter({ hasText: "甲的任务" }).click();
@@ -204,15 +215,7 @@ test("canvas: reference cards point at other topics' tasks, show their live stat
   await expect(refs).toHaveCount(2);
   await expect(refs.filter({ hasText: "没专题的任务" })).toContainText("不在专题里 / alpha");
 
-  // Dragged out of the group; the status follows the task live.
-  const refNode = (await refs.filter({ hasText: "乙的任务" }).getAttribute("data-node-id"))!;
-  const box = (await refs.filter({ hasText: "乙的任务" }).boundingBox())!;
-  await page.mouse.move(box.x + 40, box.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 40, box.y + 160, { steps: 4 });
-  await page.mouse.move(box.x + 40, box.y + 300, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(async () => (await canvas()).nodes.find((n) => n.id === refNode)?.groupId).toBeNull();
+  // The status follows the referenced task live, even after leaving the group.
   await expect(refs.filter({ hasText: "乙的任务" })).not.toContainText("运行中", { timeout: 60_000 });
 
   // The agent view lists references with where they belong.
@@ -233,6 +236,7 @@ test("canvas: reference cards point at other topics' tasks, show their live stat
   // Delete removes the card, never the task.
   await refs.filter({ hasText: "乙的任务" }).click();
   await page.keyboard.press("Delete");
+  await page.getByTestId("canvas-delete-confirm").getByRole("button", { name: "确认删除" }).click();
   await expect(refs).toHaveCount(1);
   await refs.first().click();
   await page.getByTestId("canvas-detail").getByRole("button", { name: "删除引用卡片（任务不变）" }).click();

@@ -41,8 +41,11 @@ test("canvas arrows follow real execution, delivery, return and acceptance, with
   await screenshot(app, "studio", "canvas-flow-running", page);
   await studio.api("POST", `/api/sessions/${worker.session.id}/interrupt`);
   await idle();
-  const submit = () => studio!.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "投币音效已制作", verification: "检查触发时机与播放次数。" });
-  const result = await submit();
+  const submit = (verification: string) => studio!.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, {
+    sessionId: worker.session.id, summary: "投币音效已制作", verification,
+    acceptanceChecks: [{ criterion: "投币后播放一次", status: "verified", detail: verification }],
+  });
+  const result = await submit("投币触发后播放一次。");
   await expect(flow).toHaveAttribute("data-direction", "reverse");
   await expect(flow).toContainText("待验收");
   await expect(flow.locator(".canvas-flow-pulse")).toHaveCSS("animation-name", "canvas-flow-reverse");
@@ -58,7 +61,8 @@ test("canvas arrows follow real execution, delivery, return and acceptance, with
   await expect(flow).toHaveAttribute("data-state", "returned");
   await expect(flow).toContainText("退回修改");
   await idle();
-  const revised = await submit();
+  const revised = await submit("缩短尾音后复核，投币仍只触发一次。");
+  expect(revised.id).not.toBe(result.id);
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: revised.id, accept: true, review: "验证通过。" });
   await expect(flow).toHaveAttribute("data-state", "accepted");
   await expect(flow.locator(".canvas-flow-pulse")).toHaveCount(0);

@@ -315,7 +315,8 @@ test("canvas shows task columns even when the task's sessions are archived", asy
   await expect(card.getByText("待审阅", { exact: true })).toHaveAttribute("title", "会话已归档");
   await expect(title).not.toHaveCSS("color", activeTitleColor);
   await expect(card.getByTestId("canvas-card-archived")).toHaveCount(0);
-  await expect(detail).toContainText("待审阅 · 会话已归档");
+  // The card tooltip identifies the archived session. The detail pill tracks the task's review state.
+  await expect(detail.locator(".canvas-detail-status-pill")).toHaveText("待审阅");
   await studio.api("POST", `/api/sessions/${external.session.id}/archive`);
   await expect(ref).toContainText("会话已归档");
   await studio.api("PATCH", `/api/tasks/${external.task.id}`, { column: "todo" });

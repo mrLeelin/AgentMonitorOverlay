@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ReviewBoardState, SessionItem, StateSnapshot, StudioBot, Task, TaskWorkflow, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, studioRoot } from "../support/studio.js";
+import { submitLegacyCommission } from "../support/legacy-commission.js";
 
 async function design(page: Page, name: string, height = 350) {
   const png = await page.evaluate(({ name, height }) => {
@@ -33,8 +34,9 @@ test("组合选稿从 A、C 和基准取三处，原卡重交后只退回底部�
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const payload = { summary: "背包四套方案", verification: "已核对", acceptanceChecks: [{ criterion: "正常窗口", status: "verified", detail: "已截图" }] };
     const { taskId } = await studio.api<{ taskId: string }>("POST", "/api/bots/" + bot.id + "/work/start", {
-      workspaceId: project.id, title: "背包改稿", text: "[[mcp: task_submit_result " + JSON.stringify(payload) + "]]", operationId: "design",
+      workspaceId: project.id, title: "背包改稿", text: "提交四套背包方案。", operationId: "design",
     });
+    await submitLegacyCommission(studio, taskId, payload);
     const open = page.getByRole("region", { name: "工作汇报" }).getByText("组合选稿");
     const modal = page.locator(".rb-visual");
     await open.click({ timeout: 15000 });

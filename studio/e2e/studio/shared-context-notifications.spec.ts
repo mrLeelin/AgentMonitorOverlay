@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import type { ModelProfile, Session, SessionItem, StateSnapshot, Task, TaskResult, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
 import { HostService, RuntimeRouter, Store, type RuntimeEvents, type SessionRuntimeApi } from "@amo-studio/host";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { openTaskByTitle } from "../support/task-search.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
@@ -24,8 +25,7 @@ const openTask = async (task: Task) => {
   const page = studio!.page, back = page.getByRole("button", { name: "返回看板", exact: true });
   if (await back.count()) await back.click();
   await page.getByRole("button", { name: "看板", exact: true }).click();
-  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
-  await expect(page.getByTestId("task-title")).toContainText(task.title);
+  await openTaskByTitle(page, task.title);
   if (task.lead) {
     const toggle = page.getByTestId("task-management-toggle");
     if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
@@ -45,11 +45,16 @@ async function notificationFixture() {
   });
   const service = new HostService(store, new RuntimeRouter(store, profiles, { codex: native as unknown as SessionRuntimeApi }), profiles, { commonDir: join(root, "common"), codexHome: join(root, "codex-home"), localClaudeHome: join(root, "claude-home"), claudeConfigFile: join(root, "claude.json") });
   const workspaceId = store.addWorkspace({ name: "通知隔离验证", path: workspacePath }).id;
-  const task = (title: string, lead = false, managerTaskId: string | null = null) => store.createTask({ title, lead, managerTaskId, workspaceId });
-  const session = (owner: Task) => store.createSession({ taskId: owner.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "codex-mock", workspaceId, title: owner.title, status: "idle", writer: "workbench", runtimeRef: null });
+  const task = (title: string, lead = false, managerTaskId: string | null = null) => store.createTask({ title, lead, leadMode: lead ? "local" : undefined, managerTaskId, workspaceId });
+  const session = (owner: Task) => {
+    const row = store.createSession({ taskId: owner.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "codex-mock", workspaceId, title: owner.title, status: "idle", writer: "workbench", runtimeRef: owner.id, options: { permission: "read-only" } });
+    if (owner.lead) store.setKv(`codex-lead-readonly:${row.id}`, owner.id);
+    return row;
+  };
   try {
     const waiting = task("版本升级与通知历史", true), child = task("仍有效的下级交付", false, waiting.id), manager = session(waiting), worker = session(child);
-    service.sessions.inbox.pause(manager.id);
+    // A paused lead cannot publish an upgrade. Keep the inbox waiting on a live turn instead.
+    store.updateSession(manager.id, { status: "running" });
     const input = { rootTaskId: waiting.id, title: "通知验证", body: "第一版业务约定", changeNote: "初版", sources: [{ kind: "user_requirement" as const, source: "隔离验证" }] };
     const draft = service.sharedContext.save(manager.id, { ...input, baseRevision: 0 });
     const v1 = service.sharedContext.publishVersion(manager.id, draft.id, draft.revision);
@@ -61,6 +66,8 @@ async function notificationFixture() {
     service.sharedContext.apply(manager.id, { contextId: v2.id, version: 2, taskIds: [waiting.id] });
     await expect.poll(() => service.orchestration.workflow(waiting.id).deliveryNotices?.map((n) => n.state)).toEqual(["expired", "waiting"]);
     expect(service.orchestration.workflow(waiting.id).deliveryIssues).toEqual([]);
+    service.sessions.inbox.pause(manager.id);
+    store.updateSession(manager.id, { status: "idle" });
 
     const failed = task("真实发送失败与重试", true), failedChild = task("发送失败的下级交付", false, failed.id), failedManager = session(failed), failedWorker = session(failedChild);
     service.orchestration.submit(failedWorker.id, "保留真实发送错误", "模拟传输在实际 resend 边界抛出连接错误", { acceptanceChecks: [{ criterion: "保留发送错误", status: "verified", detail: "模拟传输在实际 resend 边界抛出连接错误" }] });
@@ -116,7 +123,7 @@ async function acceptedWorker() {
   const worker = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "已验收询问任务", workspaceId: workspace.id, topicId: topic.id, managerTaskId: root.task.id, firstSession: { profileId: "codex-mock", text: "完成原工作。" } });
   await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${worker.session.id}/items`)).some((i) => i.type === "agent" && !i.streaming), { timeout: 60_000 }).toBe(true);
   await settled(worker.session.id);
-  const result = await studio!.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "原工作完成", verification: "隔离模型原回合已结束" });
+  const result = await studio!.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "原工作完成", verification: "隔离模型原回合已结束", acceptanceChecks: [{ criterion: "原工作完成", status: "verified", detail: "隔离模型原回合已结束" }] });
   await studio!.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: result.id, accept: true, review: "原工作已验收。" });
   return { root, worker, result };
 }
