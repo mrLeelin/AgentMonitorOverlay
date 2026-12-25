@@ -48,9 +48,14 @@ test("× hides the workbench; stopping the backend asks before interrupting a se
     const preview = (globalThis as { __studioTrayPreview?: () => { width: number; height: number; html: string } }).__studioTrayPreview!();
     const win = new BrowserWindow({ width: preview.width, height: preview.height, show: false, frame: false, webPreferences: { backgroundThrottling: false } });
     try {
+      // A hidden preview can finish navigation before Chromium has produced a frame to capture.
+      const painted = new Promise<void>(resolve => win.once("ready-to-show", () => resolve()));
       await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(preview.html));
       win.webContents.setZoomFactor(1);
-      return (await win.webContents.capturePage()).toPNG().toString("base64");
+      await painted;
+      const shot = await win.webContents.capturePage();
+      if (shot.isEmpty()) throw new Error("托盘预览截图为空");
+      return shot.toPNG().toString("base64");
     } finally { win.destroy(); }
   });
 
