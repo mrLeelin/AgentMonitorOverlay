@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { StateSnapshot, Workspace } from "@amo-studio/protocol";
 import { pickDraftProject } from "../support/newtask.js";
+import { applyDefaultSkin } from "../support/settings.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // In-place cross-runtime context handoff: switch from Codex to Claude inside the same session,
@@ -81,8 +82,12 @@ test("in-place cross-runtime handoff: lazy switch, quiet divider, hidden prelude
   await divider.scrollIntoViewIfNeeded();
   await screenshot(app, "handoff", "handoff-light-expanded", page);
 
-  // 5. Switch to dark theme via the top bar toggle and capture dark screenshots.
-  await page.getByRole("button", { name: "深色模式" }).click();
+  // 5. Switch skins and confirm the same handoff is still expanded.
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  await applyDefaultSkin(settings, "dark");
+  await settings.getByRole("button", { name: "关闭设置" }).click();
+  await expect(card).toBeVisible();
   await divider.scrollIntoViewIfNeeded();
   await screenshot(app, "handoff", "handoff-dark-expanded", page);
   await divider.getByTestId("handoff-digest-toggle").click();

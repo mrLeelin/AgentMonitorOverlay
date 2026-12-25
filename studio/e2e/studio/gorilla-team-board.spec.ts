@@ -218,7 +218,7 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
     await drawer.getByLabel("限定仓库目录（选填）").fill("Docs\nAssets/Protocols");
     await drawer.getByRole("group", { name: "咨询本地 Bot 评审" }).getByRole("button", { name: "确认" }).click();
     await expect(drawer.getByRole("button", { name: "聊天演练助手" })).toHaveCount(0);
-    await expect(drawer.getByRole("button", { name: "方案评审助手" })).toHaveAttribute("aria-pressed", "true");
+    await expect(drawer.locator("button").filter({ hasText: "方案评审助手" })).toHaveAttribute("aria-pressed", "true");
     // 展开高级执行与清理区，核对强制仅限确认
     await drawer.locator(".gc-details summary").click();
     const runGroup = drawer.getByRole("group", { name: "启动本地执行任务" });
@@ -784,7 +784,7 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     const intake = page.getByRole("dialog", { name: "交给 Bot" });
     await expect(intake.getByText("#1")).toBeVisible();
     await expect(intake.getByText("核对承接说明")).toBeVisible();
-    await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: /派工演练 Bot/ }).click();
+    await intake.getByRole("group", { name: "接单机器人" }).locator("button").filter({ hasText: "派工演练 Bot" }).click();
     await intake.getByRole("button", { name: "下一步" }).click();
     await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /GorillaSource/ }).click();
     const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });

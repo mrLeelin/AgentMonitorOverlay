@@ -33,6 +33,7 @@ test("a loop and a usage limit above the composer: stop the loop, switch going o
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await pickDraftProject(page, "alpha");
   await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Mock Claude", exact: true }).click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude", exact: true }).click();
   await page.getByLabel("第一句话").fill("hello loop");
   await page.getByLabel("第一句话").press("Enter");

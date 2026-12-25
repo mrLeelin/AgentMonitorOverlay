@@ -114,16 +114,16 @@ test("Claude: commands, a background command, retries, notices, images and sugge
   await reply(page, "MOCK: [[suggest]] 你好");
   await idle(page);
 
-  // After the second reply Claude suggests the next message: a chip that fills the composer.
+  // Accepting the inline suggestion fills the composer without sending it.
   await send(page, "再来一次");
   await reply(page, "MOCK: 再来一次");
-  const chips = page.getByTestId("suggestions");
-  await expect(chips).toContainText(MOCK_SUGGESTION, { timeout: 30_000 });
+  const suggestion = page.getByTestId("prompt-suggestion-ghost");
+  await expect(suggestion).toContainText(MOCK_SUGGESTION, { timeout: 30_000 });
   await screenshot(app, "stage-12", "S12-E-suggestion", page);
-  await chips.getByRole("button", { name: MOCK_SUGGESTION }).click();
+  await suggestion.getByTestId("prompt-suggestion-accept").click();
   const composer = page.getByLabel("输入消息");
   await expect(composer).toHaveText(MOCK_SUGGESTION);
-  await expect(chips).toHaveCount(0);
+  await expect(suggestion).toHaveCount(0);
 
   // The / menu lists Claude Code's commands and skills (no /clear or /model: Studio keeps those).
   await composer.fill("/");

@@ -23,7 +23,7 @@ test("a Codex session hands work to a Claude session through AMO mail", async ()
   // A finishes its part: a handoff summary on its own task.
   const a = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "导入重试",
-    scope,
+    ...scope,
     firstSession: { profileId: "codex-mock", text: `[[mcp: handoff_submit {"summary":"${summary}"}]]` },
   });
   await expect.poll(async () => (await studio!.api<TaskNote[]>("GET", `/api/tasks/${a.task.id}/notes`)).map((n) => n.kind), { timeout: 60_000 }).toEqual(["handoff"]);
@@ -49,7 +49,9 @@ test("a Codex session hands work to a Claude session through AMO mail", async ()
   await composer.press("Enter");
   // Wait for the MCP reply itself: A's session title (its first message) already quotes the summary.
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
-  await expect(page.getByTestId("msg-agent").last()).toContainText("重试已加在 importer.ts");
+  // The mock echoes only the first 200 characters. Check the complete MCP payload that reached Claude.
+  const receipt = studio.claudeMock!.requests.findLast(r => r.afterToolOutput && r.lastTool?.name === "mcp__amo__task_get")?.lastTool;
+  expect(JSON.parse(receipt!.result)).toMatchObject({ id: a.task.id, workspace: ws.name, handoff: { text: summary } });
   await composer.fill('[[mcp: task_note_add {"text":"已接手：按交接补 tests/import"}]]');
   await composer.press("Enter");
   await expect(page.getByTestId("task-note")).toContainText("已接手：按交接补 tests/import", { timeout: 60_000 });

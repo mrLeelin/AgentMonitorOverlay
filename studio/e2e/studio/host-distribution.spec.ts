@@ -35,7 +35,7 @@ test("发行清单决定 Host 装配和工作台入口，刷新与重开后仍�
       await expect(team).toHaveCount(Number(teamPlatform && board));
       if (teamPlatform && board) {
         await expect(team).toBeVisible();
-        await expect(team.locator("svg path")).toHaveAttribute("d", "M7 3v14m6-14v14");
+        await expect(team.locator("svg.lucide-user-round-check")).toBeVisible();
         await expect(team).toHaveAttribute("aria-pressed", "false");
       }
       for (let pass = 0; pass < 2; pass++) {

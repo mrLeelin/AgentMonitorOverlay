@@ -141,7 +141,7 @@ test("Focus groups each Bot's running topic, chat and Plane notices above ordina
     state.sessions = state.sessions.map((session) => session.id === leadSession.id ? { ...session, status: "running" } : session);
     await focus.reload();
     await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 2");
-    await row.getByRole("button").click();
+    await row.getByTitle("在工作台打开专题", { exact: true }).click();
     await expect(page.getByRole("button", { name: "画布", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("banner")).toContainText(topic.title);
   } finally {

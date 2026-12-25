@@ -12,7 +12,7 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("a task referenced on a canvas later: its session is told with the next message", async () => {
+for (const profileId of ["claude-mock", "codex-mock"]) test(`a task referenced on a canvas later: ${profileId} is told with the next message`, async () => {
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
@@ -20,7 +20,7 @@ test("a task referenced on a canvas later: its session is told with the next mes
   const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "装甲车",
     workspaceId: ws.id,
-    firstSession: { profileId: "claude-mock", text: "开始" },
+    firstSession: { profileId, text: "开始" },
   });
   const idle = () => expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === session.id)?.status, { timeout: 60_000 }).toBe("idle");
   await idle();
@@ -35,10 +35,15 @@ test("a task referenced on a canvas later: its session is told with the next mes
   await composer.press("Enter");
   const bubble = page.getByTestId("msg-user").last();
   await expect(bubble).toContainText("接着做", { timeout: 30_000 });
-  await expect(bubble.getByTestId("msg-role-update")).toBeVisible();
   await expect(bubble).not.toContainText("【AMO：你的任务有变化】");
-  await expect(bubble.getByTestId("msg-role-update")).toHaveAttribute("title", /任务被引用到了专题「迁移」/);
-  await screenshot(studio.app, "stage-16", "S16-F-role-update", page);
+  if (profileId === "claude-mock") {
+    // Claude receives its current role card in the SDK input, separate from the visible user message.
+    await expect.poll(() => JSON.stringify(studio!.claudeMock!.requests.find(r => r.lastUserText === "接着做")?.body.messages)).toContain("也被引用在专题「迁移」");
+    await expect(bubble.getByTestId("msg-role-update")).toHaveCount(0);
+  } else {
+    await expect(bubble.getByTestId("msg-role-update")).toHaveAttribute("title", /任务被引用到了专题「迁移」/);
+  }
+  await screenshot(studio.app, "stage-16", "S16-F-role-update-" + profileId, page);
 
   // Said once: the message after carries nothing.
   await idle();

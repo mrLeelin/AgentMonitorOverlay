@@ -1,4 +1,4 @@
-import { selectSettingsPage } from "../support/settings.js";
+import { selectSettingsPage, useWorkbenchSkin } from "../support/settings.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -106,7 +106,7 @@ test("Codex 故障转移按添加顺序保存备用渠道，排除当前和隐�
   const hidden = await create("Codex C");
   await studio.api("PUT", `/api/profiles/${hidden.id}/hidden`, { hidden: true });
   const prefs = async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).modelPrefs[source.id];
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await useWorkbenchSkin(page, "dark");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await selectSettingsPage(dialog, "模型与渠道");
@@ -139,7 +139,7 @@ test("a third-party Codex channel saves its own Fast default and sends the Fast 
   const config = join(studio.root, "codex-home", "config.toml");
   writeFileSync(config, `model_catalog_json = ${JSON.stringify(MOCK_MODEL_CATALOG.replaceAll("\\", "/"))}\n${readFileSync(config, "utf8")}`);
   const channel = await studio.api<ModelChannel>("POST", "/api/channels", { kind: "codex", label: "第三方 Codex", baseUrl: mock!.baseUrl, model: "mock-model", key: "mock-channel-key" });
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await useWorkbenchSkin(page, "dark");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await selectSettingsPage(dialog, "模型与渠道");
@@ -172,7 +172,7 @@ test("a built-in channel icon can be selected in its header, replaced, persisted
     await nav.click();
     return { dialog, nav, card: dialog.getByTestId("channel-page") };
   };
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await useWorkbenchSkin(page, "dark");
   const { dialog, nav, card } = await choose(page);
   const upload = card.getByRole("button", { name: "更换 GPT 图标" });
   const firstChooser = page.waitForEvent("filechooser");
@@ -196,7 +196,7 @@ test("a built-in channel icon can be selected in its header, replaced, persisted
   await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await page.getByTestId("all-models").click();
-  await expect(page.getByTestId("model-drawer").getByRole("group", { name: "GPT", exact: true }).locator('img[src^="data:image/webp;base64,"]')).toHaveJSProperty("naturalWidth", 64);
+  await expect(page.getByTestId("model-drawer").getByRole("tab", { name: "GPT", exact: true }).locator('img[src^="data:image/webp;base64,"]')).toHaveJSProperty("naturalWidth", 64);
 
   const { root } = studio;
   await studio.close({ keepData: true });
@@ -559,7 +559,7 @@ test("hiding the picked model moves 新建任务 to the default; Claude 订阅 s
   await page.getByTestId("all-models").click();
   const drawer = page.getByTestId("model-drawer");
   const codex = drawer.getByRole("group", { name: "Mock 模型", exact: true });
-  await expect(codex.getByRole("button", { pressed: true })).toHaveText("Mock Model");
+  await expect(codex.getByRole("button", { pressed: true })).toHaveAccessibleName("Mock Model");
 
   // The Host reads the person's real ~/.claude here, so the page gets a stand-in answer.
   await page.route("**/api/profiles/claude-subscription/endpoint", (route) =>

@@ -56,7 +56,7 @@ test("takes three Gorilla tickets with one bot and opens each from its sidebar",
     await capture(own, info, "bot-multi-intake-expanded-narrow");
     const dialog = page.getByRole("dialog", { name: "Bot 工单" });
     for (const item of fixture.workItems) {
-      await botNav.getByRole("button", { name: new RegExp(item.number) }).click();
+      await botNav.locator(".bot-nav-ticket").filter({ hasText: item.number }).click();
       await expect(dialog).toContainText(item.title);
       await expect(dialog).toContainText(item.number);
       await dialog.getByLabel("关闭", { exact: true }).click();
@@ -142,6 +142,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its
     const botJobs = page.getByTestId("plane-bot-conversation"), card = botJobs.getByTestId("plane-bot-conversation-job").filter({ hasText: number });
     await expect(botJobs).toBeVisible();
     const botPanel = page.getByRole("complementary", { name: "发布机器人 的 Bot 侧栏" });
+    await botPanel.getByTestId("bot-tab-home").click();
     const homeJobs = botPanel.getByRole("region", { name: "团队工单" });
     await expect(homeJobs).toContainText(number);
     await homeJobs.getByRole("button", { name: "查看全部" }).click();
@@ -329,6 +330,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its
     await expect.poll(getJob).toMatchObject({ state: "archived", writebackHistory: expect.arrayContaining([
       expect.objectContaining({ resultId: lastAccepted, state: "sent" }),
     ]) });
+    await botPanel.getByTestId("bot-tab-home").click();
     await homeJobs.getByRole("button", { name: "查看全部" }).click();
     const archivedTicket = tickets.getByRole("button", { name: new RegExp(number) });
     await expect(archivedTicket.getByText("工单已归档", { exact: true })).toBeVisible();

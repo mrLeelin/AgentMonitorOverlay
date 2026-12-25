@@ -107,6 +107,7 @@ test("new-task / and $ menus follow the selected project and model without creat
   await expect(menu.getByRole("option")).toContainText("$beta-skill");
   expect(requests.at(-1)).toEqual({ profileId: "codex-mock", workspaceId: beta.id });
   await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Mock Claude", exact: true }).click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.profileId).toBe("claude-mock");
   await expect(menu.getByRole("option")).toContainText("$beta-skill");
@@ -142,7 +143,8 @@ test("new-task discovers a real Codex project skill and sends it in the first me
   await expect(skill).toHaveText("$release-notes");
   const style = await skill.evaluate((el) => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor, parent: getComputedStyle(el.parentElement!).color }));
   expect(style.color).not.toBe(style.parent);
-  expect(style.background).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(skill).toHaveAttribute("data-ref-kind", "skill");
+  expect(style.background).toBe("rgba(0, 0, 0, 0)");
   const windowOpened = app.waitForEvent("window");
   await skill.click();
   const viewer = await windowOpened;

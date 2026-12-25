@@ -219,7 +219,7 @@ test("值守: 机器人值守卡片、按机器人筛选与表单选择器均展
   await screenshot(app, "studio", "settings-duty-bots", page);
 
   // Filter by Orca bot chip.
-  await botStrip.getByRole("button", { name: /Orca 更新观察员/ }).click();
+  await botStrip.getByTitle("Orca 更新观察员", { exact: true }).click();
   await expect(dialog.getByTestId("duty-item")).toHaveCount(2);
   await botStrip.getByRole("button", { name: /全部机器人/ }).click();
   await expect(dialog.getByTestId("duty-item")).toHaveCount(4);

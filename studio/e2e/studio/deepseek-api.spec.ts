@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { selectSettingsPage } from "../support/settings.js";
+import { applyDefaultSkin, selectSettingsPage } from "../support/settings.js";
 import type { Session, Task, Workspace } from "@amo-studio/protocol";
 
 test("DeepSeek adds API direct alongside desktop and clone, with no installed engine", async () => {
@@ -30,9 +30,9 @@ test("DeepSeek adds API direct alongside desktop and clone, with no installed en
     await expect(dialog.getByText("DeepSeek Flash", { exact: true })).toBeVisible();
     await expect(dialog.getByText("API 直连暂不自动压缩。", { exact: false })).toBeVisible();
     await screenshot(studio.app, "studio", "deepseek-api-direct", page);
-    await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-    await page.getByRole("button", { name: "深色模式", exact: true }).click();
-    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await applyDefaultSkin(dialog, "dark");
+    await selectSettingsPage(dialog, "模型与渠道");
+    await dialog.locator('[data-testid="channel-nav"][data-id="dsh-deepseek"]').click();
     await expect(section.getByTestId("dsh-source-api")).toHaveAttribute("aria-pressed", "true");
     await screenshot(studio.app, "studio", "deepseek-api-direct-dark", page);
     await section.getByTestId("dsh-source-clone").click();

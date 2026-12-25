@@ -40,8 +40,8 @@ test("Pi settings and a complete session use the native RPC adapter", async () =
   await expect(page.getByRole("button", { name: "排队", exact: true })).toBeVisible();
   await composer.fill("现在接着做");
   await page.getByRole("button", { name: "排队", exact: true }).click();
-  const waiting = page.getByTestId("msg-delivery").filter({ hasText: "立即发送" });
-  await expect(waiting).toHaveAttribute("data-delivery", "waiting");
+  const waiting = page.getByTestId("queued-message").filter({ hasText: "现在接着做" });
+  await expect(waiting).toBeVisible();
   await waiting.getByRole("button", { name: "立即发送" }).click();
   await expect(page.getByTestId("msg-agent").last()).toContainText("现在接着做", { timeout: 30_000 });
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();

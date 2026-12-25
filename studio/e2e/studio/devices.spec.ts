@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { DeviceState, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
-import { selectSettingsPage } from "../support/settings.js";
+import { selectSettingsPage, useWorkbenchSkin } from "../support/settings.js";
 
 async function devicePage(s: Studio) {
   await s.page.getByRole("button", { name:"设置",exact:true }).click();
@@ -387,6 +387,7 @@ test("desktop keeps the local editor and remote drafts separate, handles approva
   try {
     const client = other = await launchStudio();
     const pc = client.page;
+    await useWorkbenchSkin(pc, "dark");
     const desk = deskOf(client);
     const change = (input:unknown) => host.api<DeviceState>("POST","/api/devices",input);
     const work = async (s: Studio, name: string) => s.api<Workspace>("POST","/api/workspaces",{path:s.workspace(name)});
@@ -446,7 +447,6 @@ test("desktop keeps the local editor and remote drafts separate, handles approva
     expect(await confirm).toContain("工作电脑 A");
     await expect(desk.locator('article[data-kind="approval"]')).toContainText("已允许",{timeout:20000});
     await desk.locator(".pc-nav").getByText("全部任务",{exact:true}).click();
-    await pc.getByRole("button",{name:"深色模式"}).click();
     await expect(pc.locator("html")).toHaveAttribute("data-theme","dark");
     await screenshot(client.app,"studio","desktop-board-dark",pc);
     await desk.locator(".pc-nav").getByText("PhoneDemo",{exact:true}).click();
