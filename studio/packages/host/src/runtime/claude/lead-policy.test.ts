@@ -7,7 +7,25 @@ import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, mockClaudeProvide
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime } from "../../host-runtimes.js";
-import { leadReadOnlyHooks, leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { leadReadOnlyHooks, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+
+it("restricts plan-mode workflow handling to the card's role and local recipients", () => {
+  const lead = { lead: true, managerTaskId: null, archivedAt: null };
+  const worker = { ...lead, lead: false, managerTaskId: "manager" };
+  for (const task of [lead, worker]) {
+    expect(managedWorkflowTool("decision_request", {}, task)).toBe(true);
+    expect(managedWorkflowTool("decision_request", { audience: "local" }, task)).toBe(true);
+    expect(managedWorkflowTool("decision_request", { audience: "plane-requester" }, task)).toBe(false);
+    expect(managedWorkflowTool("decision_request", {}, { ...task, archivedAt: "archived" })).toBe(false);
+    for (const name of ["task_git", "session_start", "task_network_access", "Bash", "Write", "gorilla_dm_send", "mcp__other__decision_request"])
+      expect(managedWorkflowTool(name, {}, task), name).toBe(false);
+  }
+  for (const name of ["task_message", "task_plan_propose", "task_review_result", "task_decision_answer"]) {
+    expect(managedWorkflowTool(name, {}, lead)).toBe(true);
+    expect(managedWorkflowTool(name, {}, worker)).toBe(false);
+  }
+  expect(managedWorkflowTool("decision_request", {}, { ...worker, managerTaskId: null })).toBe(false);
+});
 
 describe("Claude leads with local files read-only", () => {
   it("allows only explicit read tools and AMO tools, and rechecks a live task's role", async () => {

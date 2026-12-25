@@ -21,6 +21,7 @@
         "同目录并行派发多张可写执行卡时，用 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（字面项目相对路径）声明写入边界；Host 校验阶段与权限一致性及跨批次写入路径冲突，并把写入边界注入角色卡。"
       ],
       "anchors": [
+        { "label": "Claude 计划模式下的本地提问、派工和验收", "path": "studio/packages/host/src/runtime/claude/lead-policy.ts", "anchor": "export function managedWorkflowTool" },
         { "label": "主控权限设置", "path": "studio/packages/ui/src/settings/LeadPermissionsPage.tsx", "anchor": "export function LeadPermissionsPage(" },
         { "label": "项目与机器人继承顺序", "path": "studio/packages/protocol/src/lead-policy.ts", "anchor": "export function leadFileRule(" },
         { "label": "自动写入前复核", "path": "studio/packages/host/src/features/taskfiles/lead-patch-scope.ts", "anchor": "export function reserveAutomaticLeadWrite(" },

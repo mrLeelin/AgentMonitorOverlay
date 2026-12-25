@@ -97,6 +97,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await service?.stopWorkflows();
   await runtime?.closeAll();
   store?.close();
   await mock?.close();
@@ -177,8 +178,49 @@ describe("Claude sessions and MCP 设置", () => {
     }
   }, 60_000);
 
+  it("lets a local Claude lead review an actual managed delivery without a duplicate SDK approval", async () => {
+    service ??= new HostService(store, runtime, PROFILES);
+    plan = { explicit: {}, deny: [], enableJson: [], strict: true };
+    const topic = service.topics.createTopic({ title: "只读主控验收" });
+    const lead = store.createTask({ title: "主控", lead: true, leadMode: "local", topicId: topic.id, workspaceId: workspace.id });
+    const worker = store.createTask({ title: "执行", managerTaskId: lead.id, topicId: topic.id, workspaceId: workspace.id });
+    const owner = store.createSession({ taskId: worker.id, topicId: null, kind: "main", parentId: null, workspaceId: workspace.id, title: "执行",
+      runtime: "claude", profileId: "claude-mock", status: "idle", runtimeRef: null, writer: "workbench" });
+    actualDeliveryTask = lead.id;
+    try {
+      const session = await runtime.startSession({ taskId: lead.id, topicId: null, profileId: "claude-mock", workspace, options: { permission: "plan" } });
+      const submitted = service.orchestration.submit(owner.id, "已核对", "验证通过", { acceptanceChecks: [{ criterion: "核对入口", status: "verified", detail: "入口可用" }] });
+      await until(() => agentTexts(session.id).length > 0 && status(session.id) === "idle", "initial submission notification", 16_000);
+      await runtime.sendMessage(session.id, `[[mcp: task_review_result {"resultId":"${submitted.id}","accept":true,"review":"逐项核对通过"}]]`);
+      await until(() => ["idle", "awaiting-approval"].includes(status(session.id)), "review turn or permission card");
+      expect(store.listItems(session.id).filter(item => item.type === "approval")).toEqual([]);
+      expect(service.orchestration.results(worker.id), agentTexts(session.id).at(-1)).toMatchObject([{ id: submitted.id, reviewedBy: "manager", state: "accepted" }]);
+      expect(store.getSession(session.id)?.options.permission).toBe("plan");
+      expect(service.orchestration.results(lead.id)).toHaveLength(0);
+    } finally { actualDeliveryTask = undefined; }
+  }, 60_000);
+
+  it("routes a plan-mode worker's local question to its lead once, without an extra permission card", async () => {
+    service ??= new HostService(store, runtime, PROFILES);
+    plan = { explicit: {}, deny: [], enableJson: [], strict: true };
+    const lead = store.createTask({ title: "问题主控", lead: true, workspaceId: workspace.id });
+    const worker = store.createTask({ title: "复核", managerTaskId: lead.id, workspaceId: workspace.id });
+    setTaskExecutionPermission(store, worker.id, "read-only");
+    actualDeliveryTask = worker.id;
+    try {
+      const session = await runtime.startSession({ taskId: worker.id, topicId: null, profileId: "claude-mock", workspace, options: { permission: "plan" } });
+      await runtime.sendMessage(session.id, '[[mcp: decision_request {"question":"请确定复测范围","options":["模块","全量"]}]]');
+      await until(() => ["idle", "awaiting-approval"].includes(status(session.id)), "question turn or permission card");
+      expect(store.listItems(session.id).filter(item => item.type === "approval")).toEqual([]);
+      expect(store.listDecisions({ state: "open" }).filter(row => row.sessionId === session.id)).toMatchObject([
+        { question: "请确定复测范围", audience: "local", routedToTaskId: lead.id, state: "open", answer: null },
+      ]);
+      expect(store.getSession(session.id)?.options.permission).toBe("plan");
+    } finally { actualDeliveryTask = undefined; }
+  }, 60_000);
+
   it("submits a read-only managed review to its lead through the Claude SDK without an approval prompt", async () => {
-    service = new HostService(store, runtime, PROFILES);
+    service ??= new HostService(store, runtime, PROFILES);
     const lead = store.createTask({ title: "只读评审主控", lead: true, workspaceId: workspace.id });
     const worker = store.createTask({ title: "只读评审", managerTaskId: lead.id, workspaceId: workspace.id });
     setTaskExecutionPermission(store, worker.id, "read-only");

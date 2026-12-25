@@ -43,7 +43,7 @@ import { ClaudeUsageTracker } from "./usage-tracker.js";
 import { ClaudeAccounts } from "./accounts.js";
 import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
-import { leadReadOnlyHooks, leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { leadReadOnlyHooks, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
@@ -1080,9 +1080,10 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
             (collaboration && live.mcp?.amo && this.options.mcpTools?.(session.id).some((tool) => tool.name === amoTool && tool.autoApprove))) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
           }
-          // Plan mode can prompt for this SDK tool even with allowedTools. AMO validates the submitting session and task.
-          if (toolName === `mcp__${AMO_MCP_NAME}__task_submit_result` && live.mcp?.amo &&
-            this.options.mcpTools?.(session.id).some((tool) => tool.name === "task_submit_result" && tool.autoApprove)) {
+          // Re-check AMO's live allowlist: a task can lose its mandate while this Claude process stays open.
+          if (amoTool && live.mcp?.amo &&
+            (amoTool === "task_submit_result" || session.taskId && this.readOnlyTask(session.id) && managedWorkflowTool(amoTool, toolInput, this.store.getTask(session.taskId))) &&
+            this.options.mcpTools?.(session.id).some(tool => tool.name === amoTool && tool.autoApprove)) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
           }
           return (this.readOnlyTask(session.id) || inquiry) && !leadToolAllowed(toolName)
