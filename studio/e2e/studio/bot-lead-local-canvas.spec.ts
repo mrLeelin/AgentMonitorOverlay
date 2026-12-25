@@ -33,15 +33,18 @@ test("a Bot chat restores a historical message receipt by task id across same-na
   await expect(row).toBeVisible();
   await expect(row.getByText("安排这条请求")).toHaveCount(0);
   await expect(row.locator(".lead-message-action")).toHaveCount(0);
-  const message = (await items(own, home.id)).find((item) => item.type === "user" && item.text === input)!;
+  // The stored prompt can carry role and context blocks. The receipt belongs to the exact bubble the person sees.
+  const messageId = await row.getByTestId("msg-user").getAttribute("data-item-id");
+  if (!messageId) throw new Error("Missing message identity on the original Bot request");
+  expect(await items(own, home.id)).toContainEqual(expect.objectContaining({ id: messageId, sessionId: home.id, type: "user", fromPerson: true }));
   const state = (await leadState(own, selected.taskId)).state;
   if (state?.kind !== "appointed") throw new Error("Expected an active lead");
   const { termId, generation } = state.term;
   const receipt = await own.api<BotLeadOperationReceipt>("POST", "/api/bot-leads/appointments", {
-    operationId: "historical-route", source: { kind: "user-message", sessionId: home.id, messageId: message.id },
+    operationId: "historical-route", source: { kind: "user-message", sessionId: home.id, messageId },
     intent: "continue", taskId: selected.taskId, expectedTerm: { termId, generation }, text: input, purpose: "work",
   });
-  await page.evaluate(([key, id]) => localStorage.setItem(key, id), [`amo.lead-operation:message:${home.id}:${message.id}`, receipt.operationId] as const);
+  await page.evaluate(([key, id]) => localStorage.setItem(key, id), [`amo.lead-operation:message:${home.id}:${messageId}`, receipt.operationId] as const);
   expect(receipt).toMatchObject({ taskId: selected.taskId, topicId: selected.topicId, action: "continue" });
   const operation = () => own.api<BotLeadOperationView>("GET", `/api/bot-leads/operations/${receipt.operationId}`);
   await expect.poll(async () => (await operation()).delivery?.stage, { timeout: 30_000 }).toBe("processed");
@@ -166,8 +169,8 @@ test("opening one branch in the 302-card fixture fetches only that branch's root
   await expect(page.getByTestId("canvas-card")).toHaveCount(302);
   await page.locator(`[data-node-id="${root.id}"]`).click();
   const detail = page.getByTestId("canvas-detail");
-  await detail.getByRole("button", { name: "性能分支 0-0", exact: true }).click();
-  await expect(detail.getByRole("button", { name: "性能执行 0-0-0", exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "性能分支 0-0 待办 · 49 项", exact: true }).click();
+  await expect(detail.getByRole("button", { name: "性能执行 0-0-0 待办", exact: true })).toBeVisible();
   expect(reads).toHaveLength(3);
   expect(reads.at(-1)).toBe(`/api/tasks/${root.taskId}/workflow/summary?parentTaskId=${branch.taskId}`);
   await evidence(info, "branch-requests", reads);
