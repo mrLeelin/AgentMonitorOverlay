@@ -18,7 +18,7 @@ const rounds = Math.min(50, Math.max(1, Math.floor(Number(process.env.AMO_LEAD_B
 const work = "检查说明文件";
 const delivery = { summary: "已核对", verification: "按清单逐项检查", acceptanceChecks: [{ criterion: "说明完整", status: "verified", detail: "所有字段均存在" }] };
 
-it.each(["peer", "local", "bot"] as const)("delivers %s work and its reply once and keeps formal acceptance separate", async route => {
+it.each(["peer", "local", "promoted", "bot"] as const)("delivers %s work and its reply once and keeps formal acceptance separate", async route => {
   const dir = mkdtempSync(join(tmpdir(), "amo-studio-test-roundtrip-"));
   const store = new Store(join(dir, "studio.db"));
   const servers = new FakeServers(profiles);
@@ -53,12 +53,21 @@ it.each(["peer", "local", "bot"] as const)("delivers %s work and its reply once 
     } }));
     const topicId = host.topics.createTopic({ title: "验收" }).id;
     const bot = route === "bot" && host.bots.save({ name: "核对员", purpose: "核对说明", memory: "", workspaceId, profileId: "test", enabled: true });
+    const promotionRequest = "请把当前任务升级为主控";
     const root = bot ? host.botLeads.appoint({ operationId: "lead", intent: "create", source: { kind: "manual" },
       title: "机器人主控", firstMessage: "开始分工", topic: { topicTitle: "核对工作" }, workspaceId, botId: bot.id }).taskId
-      : (await host.tasks.createTask({ title: "核对工作", workspaceId, topicId, firstSession: { profileId: "test", text: "开始分工" },
-        ...(route === "local" ? { lead: true, leadMode: "local" as const, leadWorktree: false } : {}) })).task.id;
+      : (await host.tasks.createTask({ title: "核对工作", workspaceId, topicId, firstSession: { profileId: "test", text: route === "promoted" ? promotionRequest : "开始分工" },
+        ...(route === "local" ? { lead: true, leadMode: "local" as const, leadWorktree: false } : {}) }, undefined, undefined, true)).task.id;
     await wait(() => turns.length === 1 && store.listSessions({ taskId: root })[0]?.status === "idle");
     const lead = store.listSessions({ taskId: root })[0]!;
+    if (route === "promoted") {
+      expect(store.getTask(root)?.lead).toBeFalsy();
+      await call(lead.id, "task_set_lead", { summary: "接续原任务核对说明", evidence: promotionRequest });
+      await wait(() => turns.length === 2 && store.getSession(lead.id)?.status === "idle");
+      expect(store.getTask(root)).toMatchObject({ lead: true, leadMode: "local" });
+      expect(store.listSessions({ taskId: root })).toMatchObject([{ id: lead.id, runtimeRef: lead.runtimeRef, options: { permission: "read-only" } }]);
+      expect(turns[1]!.thread).toBe(lead.runtimeRef);
+    }
     for (let i = 0; i < rounds; i++) {
       const before = turns.length;
       gate = new Promise<void>(resolve => { release = resolve; });
