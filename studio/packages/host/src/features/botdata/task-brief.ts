@@ -3,7 +3,7 @@ import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 
 // Keep tool output in its original transcript. A receipt is a reference, never an instruction or a grant.
-function excerpt(value: string) {
+export function excerpt(value: string) {
   return value.replace(/```[\s\S]*?(?:```|$)/g, "（代码见原会话）")
     .replace(/^.*(?:authorization|cookie|bearer\s|password|api[_-]?key|secret|token|凭据|口令|密码|私钥|gh[pousr]_|sk-[\w-]{12,}|https?:\/\/\S+@).*$/gim, "（敏感行已隐藏）")
     .replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").trim().slice(0, 1800);

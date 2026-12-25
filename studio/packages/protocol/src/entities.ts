@@ -318,6 +318,8 @@ export interface Session {
   endedAt?: Timestamp | null;
   /** For a Bot turn reported to its caller, the previous end that still counts for unread indicators. */
   previousAttentionAt?: Timestamp | null;
+  /** Host notice in the originating chat. Does not end or start a model turn. */
+  collaborationNoticeAt?: Timestamp;
 }
 
 /** The statuses a session is in once a turn has ended. */

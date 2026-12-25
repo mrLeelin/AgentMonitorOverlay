@@ -178,6 +178,7 @@ export function toSession(r: Row): Session {
     updatedAt: str(r.updated_at),
     archivedAt: strOrNull(r.archived_at),
     endedAt: strOrNull(r.ended_at),
+    ...(r.collaboration_notice_at ? { collaborationNoticeAt: String(r.collaboration_notice_at) } : {}),
     ...(r.reply_reported ? { previousAttentionAt: strOrNull(r.previous_attention_at) } : {}),
   };
 }

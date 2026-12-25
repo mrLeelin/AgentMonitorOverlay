@@ -10,6 +10,7 @@ import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { taskExecutionPermission, taskExecutionNetworkAccess } from "../../store/task-execution-permission.js";
 import { botsEnabled } from "../botdata/data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
+import { missingDetails, reportCollaboration } from "./collaboration-report.js";
 import { releaseCheckout, executeGit, executeRelease, snapshot, type OperationState } from "./release-operations.js";
 
 const key = "bots.release-plans";
@@ -17,8 +18,6 @@ const fail = (message:string) => new HostError("conflict", message);
 const reason = (error:unknown) => error instanceof Error ? error.message : "请核对原任务和执行记录。";
 const jobAt = (request:ReleaseRequest,role:ReleaseRole)=>request.jobs?.[Number(role.slice(3))];
 const writable = (request:ReleaseRequest,role:ReleaseRole)=>role==="fix" || !!jobAt(request,role)?.write;
-// Only guides the handoff. Ordinary jobs never carry Git or publication grants.
-const deferredOperations = (r:ReleaseRequest)=>r.jobs?.some(job=>job.write) && /(?:[，,。\s]|然后|再|并|后|继续)(?:提交(?:代码|并?推送|[，,。\s]|$)|推送|发版|公开发布)/u.test(r.request);
 const followUp = "修复和验证均验收通过后，由主控对照本人原话和实际差异，列明已核实的文件和版本，只追问缺失的授权。不要要求重发完整指令，不得代为授权。";
 const title = { fix:"修复并验证", git:"提交与推送", publish:"发布与回读" };
 const id = z.string().min(1).max(160);
@@ -72,6 +71,7 @@ type Run = OperationState & {
   started?:"git"|"publish"; gitBasis?:string; releasedBasis?:string; retry?:number;
   cardScope?:string; messageId?:string; retryId?:string; queued?:boolean; generation?:number; sourceTopic?:string|null;
 };
+export type CollaborationRun = Run;
 type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases"|"sharedContext"|"orchestration">;
 export class ReleasePlans {
   private active = new Set<string>();
@@ -89,6 +89,7 @@ export class ReleasePlans {
       rows[i] = run;
     }
     this.store.setKv(key, JSON.stringify(rows));
+    if (run.error || run.cardScope && !run.started) this.schedule(run.original);
   }
   private memberState(workspaceId:string, request:ReleaseRequest) {
     const w = this.store.getWorkspace(workspaceId);
@@ -334,7 +335,7 @@ export class ReleasePlans {
   private receipt(run:Run) {
     return {operation:run.request.operation,status:run.stopped?"已停止":run.error?"协作待核对":run.queued?"已安排，本轮结束后自动派卡":"已派卡",
       error:run.error,taskIds:Object.values(run.cards),note:"按回执报告，直接结束本轮。勿重复派工或要求本人再次确认。"+
-        (!run.error && !run.stopped && deferredOperations(run.request)?"本次未安排提交、推送或发布。"+followUp:"")};
+        (!run.error && !run.stopped && missingDetails(run.request)?"本次未安排提交、推送或发布。"+followUp:"")};
   }
   private closedSource(task:Task) {
     // An idle chat automatically moves to review. Sending a new instruction can continue it until formal delivery.
@@ -488,7 +489,7 @@ export class ReleasePlans {
         run.topic = this.host.topics.createTopic({title:"协作 · "+original.title.slice(0,45),workspaceIds:[workspaceId]}).id;
         this.save(run);
       }
-      const reminder=deferredOperations(request)?followUp:"";
+      const reminder=missingDetails(request)?followUp:"";
       if (!run.managerId) {
         const result = await this.host.tasks.createTask({workspaceId,topicId:run.topic,lead:true,leadMode:"local",leadWorktree:false,
           title:"协作 · "+original.title.slice(0,45),
@@ -548,16 +549,32 @@ export class ReleasePlans {
     return action+"。本人授权和上游验收由 Host 核对。调用 release_step，operation 填 "+run.request.operation+"。禁止自行执行 Git 写入或发布命令。仅按实际回执报告，失败时说明阻塞点并等待恢复。";
   }
   observe(event?:HostEvent) {
-    if (event && event.type!=="task.upserted" && event.type!=="session.upserted") return;
-    if (this.scheduled || !this.store.getKv(key)) return;
+    if (!event || event.type==="bots.changed" || event.type==="workspace.upserted" || event.type==="settings.updated") this.schedule();
+    else if (event.type==="task.upserted") this.schedule(event.task.lead?undefined:event.task.id);
+    else if (event.type==="session.upserted" && event.session.taskId) this.schedule(event.session.taskId);
+    else if (event.type==="task.note.added") this.schedule(event.note.taskId);
+    else if (event.type==="decision.upserted" && event.decision.taskId) this.schedule(event.decision.taskId);
+  }
+  private changed = new Set<string>();
+  private schedule(taskId?:string) {
+    this.changed.add(taskId??"*");
+    if (this.scheduled) return;
     this.scheduled=true;
     queueMicrotask(()=>{
       this.scheduled=false;
+      const changed=this.changed;
+      this.changed=new Set();
+      if (this.host.stopping) return;
       for (const run of this.all()) {
+        if (!changed.has("*") && ![run.original,run.managerId,...Object.values(run.cards)].some(id=>id && changed.has(id))) continue;
         if (run.queued && !run.stopped && !run.error) {
           void this.startQueued(run).catch(e=>{run.error=reason(e);this.save(run);});
           continue;
         }
+        try {
+          if (!run.started || run.error || !this.active.has(run.repository || run.cwd)) reportCollaboration(this.host,run,()=>this.valid(run));
+        }
+        catch (error) { this.host.log("协作回报未送达 "+run.request.operation+" "+reason(error)); }
         if (!run.stopped && !run.error && run.reused && run.cards.publish && !run.releasedBasis &&
             (!run.resumed || this.host.orchestration.results(run.cards.git!).at(-1)?.id!==run.resumed)) void this.resume(run).catch(e=>{
           const live=this.all().find(r=>r.request.operation===run.request.operation);

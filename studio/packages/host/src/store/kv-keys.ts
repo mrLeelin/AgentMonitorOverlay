@@ -16,6 +16,7 @@ export const CODEX_PROMOTED_THREAD_PREFIX = "codex-lead-promoted-thread:";
 export const SESSION_ROUTING_PREFIX = "sessions.routing-group:";
 export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
+export const COLLABORATION_NOTICE_PREFIX = "bots.collaboration-notice:";
 
 export const KV_KEYS: readonly KvKey[] = [
   { key: "external.plugin:", scope: "module", owner: "plugins/external/manager.ts", what: "外部插件本机安装、授权、设置、工作区数据和上一版快照" },
@@ -24,6 +25,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:execution-plan-mode", scope: "global", owner: "core/plan-guidance.ts", what: "所有模型的执行清单策略（不使用、智能规划、强制规划）" },
   { key: "plan-review:", scope: "module", owner: "features/sessions/plan-reviews.ts", what: "下级实施计划待送达或待答复的会话关系，由审批流程清理" },
   { key: "bots.release-plans", scope: "global", owner: "features/bots/release-plan.ts", what: "本人发送的协作要求、待派卡记录、前置交付、撤销和逐端回执" },
+  { key: COLLABORATION_NOTICE_PREFIX, scope: "session", owner: "features/bots/collaboration-report.ts", what: "原会话最近一次收到协作回报的时间" },
   { key: "visual.project:", scope: "workspace", owner: "features/gitreview/visual.ts", what: "本地选稿画面与批注" },
   { key: "visual.task:", scope: "task", owner: "features/gitreview/visual.ts", what: "任务选稿、区域批注和复验状态" },
   { key: "bot.checks:", scope: "task", owner: "features/bots/checks.ts", what: "主动检查规则、交付依据、处理记录和开工回执" },

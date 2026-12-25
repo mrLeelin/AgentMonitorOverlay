@@ -11,6 +11,15 @@ function memory(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, st
 const at = (id: string, status: Session["status"], updatedAt: string, extra: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id, status, updatedAt, archivedAt: null, kind: "main", ...extra });
 
 describe("sessions the person has not looked at", () => {
+  it("counts a collaboration notice independently of the model turn and clears it when seen", () => {
+    const data = { since: "2026-12-16T08:00:00Z", seen: { chat: "2026-12-16T10:00:00Z" } };
+    const chat = at("chat", "idle", data.seen.chat, { endedAt: null, previousAttentionAt: null });
+    for (const [time, unread] of [["09", false], ["11", true]] as const) {
+      const notice = { ...chat, collaborationNoticeAt: `2026-12-16T${time}:00:00Z` };
+      expect(unseenSessions([notice], data)).toEqual(unread ? [notice] : []);
+      expect(unseenSessions([notice], { ...data, seen: { chat: notice.collaborationNoticeAt } })).toEqual([]);
+    }
+  });
   it("does not count a reported Bot reply or clear an earlier unread chat", () => {
     const data = { since: "2026-12-16T08:00:00Z", seen: {} };
     const bot = at("bot", "idle", "2026-12-16T10:00:00Z", { endedAt: "2026-12-16T10:00:00Z", previousAttentionAt: null });

@@ -12,6 +12,9 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { ReleasePlans, releaseRequest } from "./release-plan.js";
 import * as ops from "./release-operations.js";
+import { missingDetails } from "./collaboration-report.js";
+
+const reports=(store:Store,source:string)=>store.findItems(source,"notice").flatMap(i=>i.type==="notice" && i.id.startsWith("i-collaboration-")?[i.message]:[]);
 
 const dispose:(()=>Promise<void>)[]=[];
 afterEach(async()=>{for(const close of dispose.splice(0))await close();vi.restoreAllMocks();});
@@ -133,6 +136,19 @@ it("preserves the original release session and resumes it once after two accepte
   await idle(progress.stages[2]!.taskId);
   await accept(source);
   expect((await cmd("status"))?.stages.map(s=>s.status)).toEqual(["已验收","已验收","已验收"]);
+  await idle(progress.managerId!);
+  const review={acceptanceChecks:[{criterion:"核对回执",status:"verified" as const,detail:"两端已核对"}]};
+  const submit=()=>host.orchestration.submit(store.listSessions({taskId:progress.managerId})[0]!.id,"已交付两个安装包","两端核对通过",review);
+  const first=submit();
+  await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("待你验收"))).toHaveLength(1));
+  expect(reports(store,source).some(m=>m.includes("协作已完成"))).toBe(false);
+  host.orchestration.reviewByUser(progress.managerId!,first.id,true,"核对通过");
+  await vi.waitFor(()=>expect(reports(store,source).some(m=>m.includes("协作已完成"))).toBe(true));
+  new ReleasePlans(host).observe();
+  await Promise.resolve();
+  expect(reports(store,source).filter(m=>m.includes("协作已完成"))).toEqual([expect.stringContaining("已交付两个安装包。验证记录：两端核对通过")]);
+  expect(reports(store,source).at(-1)).toContain("https://example.invalid/android");
+  expect(store.getSession(source)?.collaborationNoticeAt).toEqual(expect.any(String));
 },30000);
 it("stops a queued Git card after a member loses permission",async()=>{
   const {host,plan,progress,fixSession,accept,push,store}=await fixture();
@@ -141,6 +157,7 @@ it("stops a queued Git card after a member loses permission",async()=>{
   const bot=host.bots.bot(progress.request.members.git);
   await host.bots.patch(bot.id,{enabled:false});
   expect(plan.canStart(push)).toBe(false);
+  await vi.waitFor(()=>expect(reports(store,store.listSessions({taskId:progress.original})[0]!.id)).toContainEqual(expect.stringContaining("无项目权限")));
   const target=store.listSessions({taskId:push})[0];
   if (target) await expect(plan.step(target.id,input.operation)).rejects.toThrow(/停用|权限/);
 },30000);
@@ -158,6 +175,7 @@ it("restores just Android after a partial result and blocks competing launches",
     throw Error("Android 超时");
   });
   await expect(plan.step(source,input.operation)).rejects.toThrow(/超时/);
+  await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("Android 超时"))).toHaveLength(1));
   const retry=plan.step(source,input.operation);
   await expect(plan.step(source,input.operation)).rejects.toThrow(/已有操作/);
   const result=await retry;
@@ -258,11 +276,55 @@ it("queues the delegated repair first and starts read-only verification only aft
   expect(store.getSession(next)?.options.permission).toBe("read-only");
   expect(store.listItems(next).some(i=>i.type==="user" && i.text.includes("缺失的授权"))).toBe(true);
   await expect(plan.step(next,receipt.operation)).rejects.toThrow(/仅本次受管/);
+  const reviewed=host.orchestration.submit(next,"验证归档通过","隔离环境核对",{acceptanceChecks:[{criterion:"核对中文路径",status:"verified",detail:"通过"}]});
+  host.orchestration.review(manager,reviewed.id,true,"复核通过");
+  await vi.waitFor(()=>expect(reports(store,source)).toContainEqual(expect.stringContaining("请只补充允许提交的文件范围、是否允许公开发布、发布产品、版本号、正式版或测试版、公开发布说明")));
+  expect(reports(store,source).join("")).not.toMatch(/是否允许提交|是否允许推送|协作已完成/);
   expect(git).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();
 },30000);
 
 const retryJobs=[{bot:"修复员",instruction:"修复中文路径解压失败",write:true},{bot:"提交员",instruction:"只读验证中文路径回归用例"}];
+it("limits follow-up to missing details for the requested operations",()=>{
+  const ask=(request:string)=>missingDetails({...input,request,jobs:[{botId:"a",instruction:"修复",write:true}]});
+  expect(ask("修复发版工具并验证")).toBe("");
+  expect(ask("修复后推送通知")).toBe("");
+  expect(ask("修复并提交")).toBe("请只补充允许提交的文件范围。");
+  expect(ask("修复 src/main.ts，提交推送后公开发布 Studio 1.2.3 正式版")).toBe("请只补充公开发布说明。");
+});
+it("recovers a missed blocker only in the originating Bot chat and leaves approvals with the worker",async()=>{
+  const {host,plan,store,idle,request,source}=await setup();
+  const home=await host.bots.home(request.members.publish);
+  store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text:"修复解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  const receipt=await plan.propose(home.id,{jobs:retryJobs});
+  await host.taskPlans.startReady();
+  const worker=await idle(receipt.taskIds[0]!);
+  const progress=await plan.command(home.id,{action:"status"});
+  const manager=await idle(progress!.managerId!);
+  const userItems=store.findItems(home.id,"user");
+  store.appendItem({id:randomUUID(),sessionId:worker,type:"error",message:"目录不可写\nAuthorization: Bearer sensitive",createdAt:new Date().toISOString()});
+  store.updateSession(worker,{status:"error"});
+  const restart=new ReleasePlans(host);
+  restart.observe();
+  await vi.waitFor(()=>expect(reports(store,home.id)).toHaveLength(1));
+  expect(reports(store,home.id)[0]).toContain("目录不可写");
+  expect(reports(store,home.id)[0]).not.toContain("sensitive");
+  restart.observe();
+  await Promise.resolve();
+  expect(reports(store,home.id)).toHaveLength(1);
+  host.publish({type:"session.upserted",session:store.updateSession(worker,{status:"awaiting-approval"})});
+  await vi.waitFor(()=>expect(reports(store,home.id).at(-1)).toContain("需要操作审批"));
+  expect(store.getSession(worker)?.status).toBe("awaiting-approval");
+  host.collab.requestDecisionFromSession(manager,"是否允许处理指定范围？",[]);
+  await vi.waitFor(()=>expect(reports(store,home.id).at(-1)).toContain("是否允许处理指定范围"));
+  expect(store.findItems(home.id,"user")).toEqual(userItems);
+  expect(reports(store,source)).toEqual([]);
+  await plan.command(home.id,{action:"stop",operation:receipt.operation});
+  store.updateSession(worker,{status:"interrupted"});
+  restart.observe();
+  await Promise.resolve();
+  expect(reports(store,home.id)).toHaveLength(3);
+},30000);
 function retryChat(store:Store,sessionId:string) {
   const item=()=>({id:randomUUID(),sessionId,createdAt:new Date().toISOString()});
   return {
@@ -486,6 +548,7 @@ it("enforces acceptance and limits a general sequence to the requested work",asy
   const [first,second]=result.stages.map(s=>s.taskId) as [string,string];
   expect(plan.canStart(second)).toBe(false);
   const manager=await idle(result.managerId!);
+  const endedAt=store.getSession(source)?.endedAt, turns=store.findItems(source,"turn");
   await host.taskPlans.startReady();
   const session=await idle(first);
   const submitted=host.orchestration.submit(session,"完成","已验证",{acceptanceChecks:[{criterion:"分析",status:"verified",detail:"通过"}]});
@@ -495,6 +558,21 @@ it("enforces acceptance and limits a general sequence to the requested work",asy
   const next=await idle(second);
   expect(plan.canStart(second)).toBe(true);
   await expect(plan.step(next,result.operation)).rejects.toThrow();
+  const checks={acceptanceChecks:[{criterion:"复核",status:"verified" as const,detail:"通过"}]};
+  const verified=host.orchestration.submit(next,"完成复核","已核实",checks);
+  host.orchestration.review(manager,verified.id,true,"通过");
+  await idle(result.managerId!);
+  const firstReport=host.orchestration.submit(manager,"分析报告","已检查",checks);
+  await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("待你验收"))).toHaveLength(1));
+  host.orchestration.reviewByUser(result.managerId!,firstReport.id,false,"请补充文件名");
+  await vi.waitFor(()=>expect(reports(store,source).some(m=>m.includes("请补充文件名"))).toBe(true));
+  await idle(result.managerId!);
+  const secondReport=host.orchestration.submit(manager,"分析报告 report.md","已补充",checks);
+  await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("待你验收"))).toHaveLength(2));
+  host.orchestration.reviewByUser(result.managerId!,secondReport.id,true,"核对通过");
+  await vi.waitFor(()=>expect(reports(store,source).at(-1)).toContain("协作已完成 · 分析报告 report.md"));
+  expect(store.getSession(source)).toMatchObject({endedAt,collaborationNoticeAt:expect.any(String)});
+  expect(store.findItems(source,"turn")).toEqual(turns);
   expect(git).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();
 },30000);

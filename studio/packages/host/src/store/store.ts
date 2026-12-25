@@ -14,7 +14,7 @@ import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
 import { HOLDER_SWITCH_PREFIX } from "./holder-switch.js";
 import { ROUTE_DECLINE_KEY } from "./task-dispatch-route.js";
 import { WORKSPACE_ALLOWED_BOTS_KEY } from "./workspace-bots.js";
-import { BOT_COMMISSION_PREFIX } from "./kv-keys.js";
+import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX } from "./kv-keys.js";
 
 // Bot 持卡 step 1 (2026-12-11): the holder comes from the executor record (non-lead cards) or the lead's current term.
 // A term is current while ended_at IS NULL; studio_bot_lead_current_task keeps that to one row per task, so the join
@@ -54,6 +54,7 @@ const WORKSPACE_SELECT = `SELECT w.*, allowed_bots.value AS allowed_bots FROM wo
   LEFT JOIN kv allowed_bots ON allowed_bots.key = '${WORKSPACE_ALLOWED_BOTS_KEY}' || w.id`;
 
 const SESSION_SELECT = `SELECT sessions.*, CASE WHEN json_valid(kv.value) THEN json_extract(kv.value, '$.botConversation') END AS bot_conversation,
+    (SELECT value FROM kv WHERE key = '${COLLABORATION_NOTICE_PREFIX}' || sessions.id) AS collaboration_notice_at,
     lead.id AS lead_term_id, lead.generation AS lead_generation, lead.bot_id AS lead_bot_id, json_extract(lead.snapshot, '$.name') AS lead_name,
     EXISTS (SELECT 1 FROM kv switched, json_each(CASE WHEN json_valid(switched.value) THEN switched.value ELSE '{}' END, '$.retired') retired
       WHERE switched.key = '${HOLDER_SWITCH_PREFIX}' || sessions.task_id AND retired.value = sessions.id) AS holder_retired

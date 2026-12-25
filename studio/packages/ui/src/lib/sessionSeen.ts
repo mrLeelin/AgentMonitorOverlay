@@ -131,7 +131,7 @@ export function runningSubs(id: string, subs: ReadonlyMap<string, readonly Sessi
 /** When the session or one of its subagents last ended a turn. */
 function lastChange(s: Session, subs: ReadonlyMap<string, readonly Session[]>): string {
   const attention = s.previousAttentionAt === undefined ? endedOf(s) : s.previousAttentionAt ?? "";
-  return (subs.get(s.id) ?? []).reduce((at, x) => (endedOf(x) > at ? endedOf(x) : at), attention);
+  return (subs.get(s.id) ?? []).reduce((at, x) => (endedOf(x) > at ? endedOf(x) : at), maxIso(attention, s.collaborationNoticeAt));
 }
 
 /**
@@ -209,9 +209,9 @@ export function noteRestored(session: Session): void {
  * coming forward, or a click, key or wheel in it. Before 2026-10-20 the window merely being visible was enough, so a
  * reply that ended while the person was away, with Studio left on that session, never showed in Focus.
  */
-export function useMarkSessionSeen(session: Pick<Session, "id" | "updatedAt" | "status"> | null): void {
+export function useMarkSessionSeen(session: Pick<Session, "id" | "updatedAt" | "status" | "collaborationNoticeAt"> | null): void {
   const id = session?.id ?? null;
-  const version = session ? `${session.updatedAt}|${session.status}` : "";
+  const version = session ? `${session.updatedAt}|${session.status}|${session.collaborationNoticeAt ?? ""}` : "";
   useEffect(() => {
     if (id && document.visibilityState === "visible") noteSeen([id]);
   }, [id]);

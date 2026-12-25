@@ -929,6 +929,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   }
 
   isPending(taskId: Id): boolean { return !!this.pending()[taskId]; }
+  pendingStartError(taskId: Id): string | undefined { return this.pending()[taskId]?.error; }
 
   private refreshDroppedModel(task: Task): void {
     if (task.holderBot || task.column !== "todo" || task.remote || task.archivedAt) return;

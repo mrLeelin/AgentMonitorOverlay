@@ -4,7 +4,7 @@
     {
       "id": "studio.releaseDelegation",
       "label": "在对话中安排机器人接力与发布协作",
-      "aliases": ["安排协作", "bot_collaborate", "发送即派卡", "协作进度", "跨机器人发版", "收件人绑定", "原卡续办", "重新派单", "派单重试", "release_step", "来源与背景", "必须验收项", "接单执行权限"],
+      "aliases": ["安排协作", "bot_collaborate", "发送即派卡", "协作进度", "主动回报", "自动跟踪", "原聊天提醒", "跨机器人发版", "收件人绑定", "原卡续办", "重新派单", "派单重试", "release_step", "来源与背景", "必须验收项", "接单执行权限"],
       "category": "host",
       "purpose": "输入框保留接力要求整段。目标明确且未点名时，AI 可选择开启主动协作的机器人。点名时核对人选和顺序，提交、推送和公开发布始终按本人原话逐项核对。主控按依赖派卡，原持卡会话收到验收后的续办，Host 保存回执。",
       "steps": ["收件人核对同时检查任务草稿和机器人新聊天。", "派单重试看原会话中连续的失败回执和本人指令。原指令用于核对授权、故障来源和去重，排队期间另核对重试消息。", "权限和恢复同时检查来源、持卡人、前置验收编号、差异、远端提交与逐端附件。验收只用本地替身。"],
@@ -15,6 +15,7 @@
         { "label": "协作状态与当前步骤", "path": "studio/packages/ui/src/bots/collaborationStatus.ts", "anchor": "export function collaborationStatus" },
         { "label": "AI 安排接力", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "bot_collaborate" },
         { "label": "本人要求、自动派卡与原卡续办", "path": "studio/packages/host/src/features/bots/release-plan.ts", "anchor": "export class ReleasePlans" },
+        { "label": "协作回到原聊天、重启恢复和通知去重", "path": "studio/packages/host/src/features/bots/collaboration-report.ts", "anchor": "export function reportCollaboration" },
         { "label": "任务来源和必须验收项", "path": "studio/packages/host/src/features/botdata/task-brief.ts", "anchor": "export function enforceRequired" },
         { "label": "项目授权与接单执行权限", "path": "studio/packages/host/src/features/botdata/data.ts", "anchor": "export function assignedExecutor" },
         { "label": "发布环境检查", "path": "studio/scripts/release-environment.mjs", "anchor": "export async function checkReleaseEnvironment" },

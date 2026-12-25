@@ -36,7 +36,7 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
         window.dispatchEvent(new Event("amo:notifyPrefs"));
       });
       await studio.page.getByTestId("scope-ws-"+name).click();
-      await studio.page.getByTestId("task-card").filter({hasText:title}).click();
+      await studio.page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`).filter({hasText:title}).click();
     };
     const ws=await studio.api<Workspace>("POST","/api/workspaces",{path:studio.workspace("RetryDemo")});
     const fix=await createBot(studio,ws,"公司Codex"), verify=await createBot(studio,ws,"公司Claude","claude-mock");
@@ -112,6 +112,26 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 2/2",{timeout:15000});
     expect((await status())?.stages.map(s=>s.status)).toEqual(["已验收","已验收"]);
     await screenshot(app,"studio","collaboration-retry-accepted",page);
+    const notices=page.getByTestId("msg-notice");
+    await expect(notices.filter({hasText:"请只补充允许提交的文件范围"})).toHaveCount(1);
+    await idle(manager.id);
+    await submitMessage(studio,manager.id,"[[mcp: task_submit_result "+JSON.stringify({
+      summary:"已交付归档修复和验证记录",verification:"中文路径解压验证通过",
+      acceptanceChecks:[{criterion:"检查归档",status:"verified",detail:"已复核两步交付"}]
+    })+"]]");
+    const final=await resultIn(studio,run.managerId!,"submitted",20000);
+    await expect(notices.filter({hasText:"协作待你验收 · 已交付归档修复和验证记录"})).toHaveCount(1);
+    await expect(notices.filter({hasText:"本次修复与验证已验收"})).toHaveCount(0);
+    await idle(manager.id);
+    await studio.close({keepData:true});
+    studio=await launchStudio({root,mockScript});
+    await open(ws.name,task.title);
+    const reopened=studio.page.getByTestId("msg-notice");
+    await expect(reopened.filter({hasText:"协作待你验收"})).toHaveCount(1);
+    await studio.api("POST","/api/tasks/"+run.managerId+"/workflow/user-review",{resultId:final.id,accept:true,review:"已核对"});
+    await expect(reopened.filter({hasText:"本次修复与验证已验收，后续操作未执行"})).toHaveCount(1);
+    await expect(reopened.filter({hasText:"请只补充"})).toHaveCount(1);
+    await screenshot(studio.app,"studio","collaboration-origin-report",studio.page);
   } finally { await studio.close(); }
 });
 
