@@ -224,6 +224,7 @@
         { "label": "待办开始新会话时的补充指令", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function todoOpening" },
         { "label": "消息图片校验", "path": "studio/packages/host/src/features/attachments/service.ts", "anchor": "messageImages(attachments:" },
         { "label": "子会话逐轮回报与退回留言", "path": "studio/packages/host/src/features/sessions/reports.ts", "anchor": "export function reportTurn" },
+        { "label": "普通任务首条派工前同时登记发起会话和回报对象", "path": "studio/packages/host/src/store/store.ts", "anchor": "setSessionStartedBy(id: Id, by: Id, report = false)" },
         { "label": "子会话派工组和路线", "path": "studio/packages/host/src/features/config/routing-resolve.ts", "anchor": "export function sessionRoutes" },
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },

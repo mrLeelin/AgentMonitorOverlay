@@ -76,6 +76,25 @@ const until = async (pred: () => boolean) => {
 const userTexts = (sessionId: string) => store.listItems(sessionId).flatMap((i) => (i.type === "user" ? [i.text] : []));
 
 describe("session_start (开会话)", () => {
+  it.each([true, false])("binds the original caller and the report choice before child input (report=%s)", async report => {
+    const first = new Map<string, { startedBy?: string | null; reportTo?: string | null }>();
+    service.on("event", event => {
+      if (event.type !== "item.appended" || event.item.type !== "user" || event.item.sessionId === caller.id) return;
+      const id = event.item.sessionId;
+      const session = store.getSession(id);
+      if (!first.has(id)) first.set(id, { startedBy: session?.startedBy, reportTo: session?.reportTo });
+    });
+    const child = await service.sessions.startPeer(caller.id, { text: "回报时序检查", report });
+    expect(first.get(child.id)).toEqual({ startedBy: caller.id, reportTo: report ? caller.id : undefined });
+    await until(() => store.getSession(child.id)?.status === "idle");
+    const reports = () => store.listItems(caller.id).filter(i => i.type === "user" && i.delegationReport?.childSessionId === child.id);
+    if (report) await until(() => reports().length === 1);
+    service.publish({ type: "session.upserted", session: store.getSession(child.id)! });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(reports()).toHaveLength(Number(report));
+    await until(() => store.getSession(caller.id)?.status === "idle");
+  });
+
   it("keeps shared verification instructions on the owner and off the helper's actual Codex thread", async () => {
     const lead = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
     const card = store.createTask({ title: "处理", workspaceId: alpha.id, managerTaskId: lead.id });
@@ -551,20 +570,21 @@ describe("session_start (开会话)", () => {
   });
 
   it("rechecks a fast turn when the title is saved before the final session event arrives", async () => {
-    const child = await service.tasks.addSession(task.id, { profileId: "p-ds" });
-    const start = vi.spyOn(service.tasks, "startSession").mockResolvedValueOnce(child);
+    // Keep the real caller/report registration. Only control when the child's first turn ends.
+    const send = vi.spyOn(service.sessions, "sendMessage").mockResolvedValueOnce({ mode: "start" });
     const rename = vi.spyOn(service.sessions, "renameSession").mockImplementationOnce(async (sessionId, title) => {
       const now = new Date().toISOString();
       store.appendItem({ id: "i-fast", sessionId, createdAt: now, type: "turn", turnId: "fast", state: "completed", startedAt: now });
       return store.updateSession(sessionId, { status: "idle", title: String(title) });
     });
     try {
-      const result = await service.sessions.startPeer(caller.id, { text: "核对", title: "快速核对", report: true });
+      const child = await service.sessions.startPeer(caller.id, { text: "核对", title: "快速核对", report: true });
+      expect(send.mock.calls[0]?.[0]).toBe(child.id);
       const id = `i-delegation-report-${child.id}-fast`;
       expect(store.getKv("report-turn:" + child.id)?.value).toBe("i-fast");
       expect(store.getItem(id)).toMatchObject({ sessionId: caller.id, type: "user", text: expect.stringContaining("「快速核对」"),
         messagePurpose: "notification", delegationReport: { childSessionId: child.id, turnId: "fast", outcome: "completed" } });
-      service.publish({ type: "session.upserted", session: result });
+      service.publish({ type: "session.upserted", session: child });
       // The caller starts idle too. Wait for this particular row and the fake runtime's reply before closing the store.
       await until(() => {
         const row = store.getItem(id);
@@ -574,7 +594,7 @@ describe("session_start (开会话)", () => {
       expect(userTexts(caller.id).filter(t => t.includes(child.id))).toHaveLength(1);
       expect(store.listMail({ sessionId: caller.id })).toHaveLength(0);
     } finally {
-      start.mockRestore();
+      send.mockRestore();
       rename.mockRestore();
     }
   });

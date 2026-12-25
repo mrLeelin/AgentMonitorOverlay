@@ -34,7 +34,7 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
 type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => Promise<void>;
-type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: Id; todoMention?: TodoMention };
+type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
@@ -1260,8 +1260,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
       stopTiming?.();
       throw error;
     });
-    // A fast first turn can request plan review before startSession returns to session_start.
-    if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy);
+    // The first turn can request plan review or finish before session_start returns.
+    if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy.id, owner.delegatedBy.report);
     if (todoMention) await todoMention(session.id, images, check);
     else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.

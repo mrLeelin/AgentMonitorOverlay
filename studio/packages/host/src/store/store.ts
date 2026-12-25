@@ -430,9 +430,10 @@ export class Store extends DocumentStore {
     return next;
   }
 
-  /** 委派: marks a main session as started by another (session_start). Only this column is written. */
-  setSessionStartedBy(id: Id, by: Id): Session {
-    this.db.prepare("UPDATE sessions SET started_by = ? WHERE id = ?").run(by, id);
+  /** Record the caller and its opt-in return address atomically before the first work message. */
+  setSessionStartedBy(id: Id, by: Id, report = false): Session {
+    if (report) this.db.prepare("UPDATE sessions SET started_by = ?, report_to = ? WHERE id = ?").run(by, by, id);
+    else this.db.prepare("UPDATE sessions SET started_by = ? WHERE id = ?").run(by, id);
     const s = this.getSession(id);
     if (!s) throw new Error(`session ${id} not found`);
     return s;
