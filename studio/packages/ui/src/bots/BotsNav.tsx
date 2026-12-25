@@ -312,7 +312,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       const autoCount = statusDetail.total - humanCount;
       const animAttr = hasWorking ? (bs.workingAnim !== "none" ? bs.workingAnim : undefined) : (state === "help" && bs.helpPulse ? "pulse" : undefined);
       const active = nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId);
-      const badgeVisual = <>
+      const badgeVisual = (standalone: boolean) => <>
         {bs.style === "ring" && ringBg && <span className="bot-status-ring-glow" aria-hidden="true">
           {ringBg !== "paused" && ringBloom.bloom && <span className="bot-status-ring-bloom"
             data-anim={animAttr}
@@ -340,7 +340,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         </span>}
         <span className="bot-avatar-frame" data-frame={bs.frame} data-active={bot.enabled && state !== "idle" ? "true" : undefined}
           style={bot.enabled && state !== "idle" ? ({ "--bot-frame-accent": primaryCol } as CSSProperties) : undefined}>
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
+          <BotAvatar botId={standalone ? null : bot.id} name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
         </span>
         {bs.style === "dots" && state !== "idle" && <span className="bot-rail-dots" aria-hidden="true">
           {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
@@ -369,7 +369,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         onMouseLeave={railMode === "drawer" ? scheduleCloseDrawer : undefined}
         onScroll={railMode === "dock" ? () => { setDockHover(null); if (dockPeek.length) setDockPeek([]); } : undefined}
       >
-        {railItems.map(({ bot, home, state, multiTip, unreadLabel, suggestion, tall, active, badgeVisual }) => (
+        {railItems.map(({ bot, state, multiTip, unreadLabel, suggestion, tall, active, badgeVisual }) => (
           <button
             type="button"
             key={bot.id}
@@ -392,9 +392,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               setDockHover({ id: bot.id, left: Math.round(rect.right + 4), top: Math.round(rect.top + rect.height / 2) });
             } : undefined}
             onBlur={railMode === "dock" ? () => setDockHover((cur) => (cur?.id === bot.id ? null : cur)) : undefined}
-            onClick={() => { markRead(`bot:${bot.id}`); setDockHover(null); setDockPeek([]); openHome(bot, home); }}
+            onClick={() => { setDockHover(null); setDockPeek([]); openStation(bot.id); }}
           >
-            {badgeVisual}
+            {badgeVisual(true)}
           </button>
         ))}
       </div>
@@ -462,7 +462,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               onContextMenu={(event) => rightClick(event, { kind: "bot", item: bot })}
               onClick={() => { markRead(`bot:${bot.id}`); setDrawerBox(null); openHome(bot, home); }}
             >
-              <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual}</span>
+              <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual(false)}</span>
               <span className="nav-rail-drawer-copy">
                 <span className="nav-rail-drawer-top">
                   <strong className="nav-rail-drawer-name">{bot.name}</strong>
@@ -496,9 +496,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {folded && totalSuggestions > 0 && <span className="bot-suggestion-meta" title={`共有 ${totalSuggestions} 条建议`}><IconSparkle />{totalSuggestions}</span>}
       </button>
       <span className="nav-rule" aria-hidden="true" />
-      {folded ? <div className="bot-nav-avatars" aria-hidden="true" title={avatars.map(({ bot }) => bot.name).join("、")}>
+      {folded ? <div className="bot-nav-avatars" title={avatars.map(({ bot }) => bot.name).join("、")}>
         {avatars.slice(0, 3).map(({ bot, suggestion }) => <span className="bot-nav-folded-av" key={bot.id}>
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={17} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17} />
           {suggestion && <span className="bot-suggestion-ring is-folded" aria-hidden="true"><IconSparkle /></span>}
         </span>)}
         {avatars.length > 3 && <small>+{avatars.length - 3}</small>}
@@ -575,7 +575,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
                 )}
                 <span className="bot-avatar-frame is-expanded" data-frame={bs.frame} data-active={bot.enabled && status !== "idle" ? "true" : undefined}
                   style={bot.enabled && status !== "idle" ? ({ "--bot-frame-accent": status === "unread" ? bs.colors.unread : status === "paused" ? "var(--text-faint)" : bs.colors[status] } as CSSProperties) : undefined}>
-                  <BotAvatar name={bot.name} avatar={bot.avatar} size={26} />
+                  <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={26} />
                 </span>
                 {suggestion && <span className="bot-suggestion-ring is-expanded" aria-hidden="true"><IconSparkle /></span>}
               </span>

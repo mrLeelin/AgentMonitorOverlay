@@ -44,7 +44,7 @@ export function BotDuo({ link, bots, groups, initialIds, onGroup, onBusy, onInvi
         const bot = byId.get(id);
         const title = bot?.name ?? "机器人";
         return <div key={id} className="duo-row">
-          <BotAvatar name={title} avatar={bot?.avatar} size={30} />
+          <BotAvatar botId={id} name={title} avatar={bot?.avatar} size={30} />
           <div className="duo-bio"><b>{title}</b><p title={bot?.purpose}>{unavailable(bot) || bot?.purpose}</p></div>
           <button className="bot-icon-button" type="button" aria-label={`移出${title}`} disabled={busy} onClick={() => setIds(ids.filter(item => item !== id))}><IconX /></button>
         </div>;

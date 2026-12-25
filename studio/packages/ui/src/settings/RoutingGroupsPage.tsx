@@ -621,7 +621,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
                         <span className="rg-grip"><Grip /></span>
                         <span className="rg-card-title">{b.name}</span>
                         <span className="rg-bot-arrow" aria-hidden="true">→</span>
-                        {bot && <BotAvatar name={bot.name} avatar={bot.avatar} size={18} />}
+                        {bot && <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={18} />}
                         <span className="rg-bot-name">{bot?.name ?? "已删除的 Bot"}</span>
                         {model && <span className="rg-bot-model">· {model}</span>}
                       </div>

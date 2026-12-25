@@ -17,7 +17,7 @@ export function RecipientNotice({ text, bots, bound, pick, plain, disabled }: {
   if (!missing.length) return null;
   return <div className="composer-notice bot-recipient-warning" role="status">
     {bound.length ? "只发给已选收件人。" : "仅发送文字时只发给当前会话。"}以下机器人尚未收到请求。
-    {missing.map(bot => <button key={bot.id} aria-label={"选择收件人 · "+bot.name} className="link-btn" type="button" disabled={!pick || disabled} onClick={() => pick?.(bot.id, bot.name)}><BotAvatar name={bot.name} avatar={bot.avatar} size={18}/>选择收件人 · {bot.name}</button>)}
+    {missing.map(bot => <button key={bot.id} aria-label={"选择收件人 · "+bot.name} className="link-btn" type="button" disabled={!pick || disabled} onClick={() => pick?.(bot.id, bot.name)}><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={18}/>选择收件人 · {bot.name}</button>)}
     {!bound.length && <button type="button" className="link-btn" disabled={disabled} onClick={plain}>仅发送文字</button>}
   </div>;
 }

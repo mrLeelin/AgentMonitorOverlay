@@ -52,7 +52,7 @@ export function CheckInfo({ rows, now }: { rows: WorkCheck[]; now: number }) {
     return CHECK_TRIGGERS[r.trigger] + " " + action;
   });
   return <>
-    <span className="focus-sub">{e.project}{e.owner && <> · <BotAvatar name={e.owner} size={15}/> {e.owner}</>}{e.at && ` · ${waitLabel(e.at, now)}`}</span>
+    <span className="focus-sub">{e.project}{e.owner && <> · <BotAvatar botId={e.ownerId} name={e.owner} size={15}/> {e.owner}</>}{e.at && ` · ${waitLabel(e.at, now)}`}</span>
     {detail.map((line, n) => <span key={n} className="focus-sub" title={line}>{line}</span>)}
     <span className="focus-sub">{e.impact.length ? "影响 " + e.impact.join("、") : "暂无已知后续依赖"} · 打开原任务 ↗</span>
   </>;

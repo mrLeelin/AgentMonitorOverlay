@@ -202,6 +202,10 @@ test("Focus shows avatars for concurrent Bot chats and opens the selected conver
     await screenshot(app, "studio", "focus-bot-chats-light", focus, "focus");
 
     const conversation = page.locator(".bot-workspace-conversation");
+    await otherRow.locator(".bot-avatar").click();
+    await expect(page.getByTestId("bot-action")).toHaveAccessibleName("机器人工位 · " + bot.name);
+    await page.keyboard.press("Escape");
+    await expect(conversation).toBeHidden();
     await homeRow.click();
     await expect(conversation.getByTestId("thread-head").locator(".bot-chat-identity")).toHaveText(bot.name);
     await expect(conversation.getByText(homeText, { exact: true })).toBeVisible();

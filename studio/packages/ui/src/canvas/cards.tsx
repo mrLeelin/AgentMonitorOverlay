@@ -158,7 +158,7 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
       <TaskModels sessions={own} profiles={profiles} choices={task.remote ? new Map() : choices} planned={task.plannedModel} />
       {task.managerTaskId && <button type="button" className="link-btn canvas-manager" title="定位直属主控" onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onLocateManager?.(); }}>直属：{manager?.title || "主控不可用"}</button>}
       {task.lead && management && <span className="canvas-management-summary" data-testid="canvas-management-summary">
-        {term && <span className="canvas-lead-identity"><BotAvatar name={term.name} avatar={term.avatar} size={14} /><span title={term.name}>{task.managerTaskId ? "中控" : "总主控"} · {term.name}</span></span>}
+        {term && <span className="canvas-lead-identity"><BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={14} /><span title={term.name}>{task.managerTaskId ? "中控" : "总主控"} · {term.name}</span></span>}
         {management.progress ? <span className="canvas-fold-progress">
           <progress aria-label="执行卡完成进度" value={management.progress.done} max={management.progress.total || 1} />
           {management.progress.done}/{management.progress.total} 执行卡完成 · {management.pending} 项待确认

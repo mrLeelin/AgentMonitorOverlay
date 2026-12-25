@@ -42,7 +42,8 @@ export function NoteWork({ link, page, area, images }: { link: HostLink; page: n
   const task = project?.tasks.find(t => t.id === d?.taskId);
   const bot = project?.bots.find(b => b.id === d?.botId);
   const ordinary = d?.mode === "task";
-  const face = (id: string, name: string) => <BotAvatar name={name} avatar={live?.avatars?.[id]} size={22}/>;
+  const face = (id: string, name: string) => <BotAvatar botId={id} name={name} avatar={live?.avatars?.[id]} size={22}
+    onOpen={botId => void work("station", { botId, scope: live?.scope }).catch(e => fail(String(e)))} />;
   const selected = () => {
     const el = area.current;
     if (!el || !el.value.slice(el.selectionStart, el.selectionEnd).trim()) throw new Error("请先在便签选中要交办的文字。");
@@ -104,7 +105,7 @@ export function NoteWork({ link, page, area, images }: { link: HostLink; page: n
                 <option value="">选择目标项目</option>{targets.map(p => <option key={p.workspaceId} value={p.workspaceId}>{p.project}</option>)}</select>}
               {d.mode === "new" && project && <div className="nw-bots" role="group" aria-label="交办收件人">
                 {!project.bots.length && <small>该项目没有可接收交办的机器人。</small>}
-                {project.bots.map(b => <button type="button" className="btn-ghost" key={b.id} aria-pressed={bot?.id === b.id}
+                {project.bots.map(b => <button type="button" className="btn-ghost" key={b.id} aria-label={b.name} aria-pressed={bot?.id === b.id}
                   onClick={() => change({ botId: b.id })}>{face(b.id,b.name)}{b.name}</button>)}
               </div>}
               {ordinary && live && !live.canFileTask && <p role="alert">当前 Studio 版本不支持从便签新建普通任务。</p>}

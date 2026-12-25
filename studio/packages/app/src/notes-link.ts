@@ -19,7 +19,7 @@ export interface NotesLinkOptions {
   testMode: boolean;
   log(line: string): void;
   /** A 待办's tag was clicked (问题 #10): the workbench shows that task (and session) and comes forward. */
-  openTask(target: { taskId: string; sessionId?: string }): void;
+  openTask(target: { taskId: string; sessionId?: string; botId?: string }): void;
 }
 
 interface Link {
@@ -168,7 +168,7 @@ export function installNotesLink(o: NotesLinkOptions): void {
     retry.unref?.();
   };
   // Narrow bridge. Neither link token crosses into the other program.
-  async function noteWork(link: Link, input: { action: string; draft?: NoteDraft; scope?: string; taskId?: string }): Promise<NoteAnswer> {
+  async function noteWork(link: Link, input: { action: string; draft?: NoteDraft; scope?: string; taskId?: string; botId?: string }): Promise<NoteAnswer> {
     const scope = createHash("sha256").update(o.dataDir).digest("hex");
     if (input.scope && input.scope !== scope || input.draft?.scope && input.draft.scope !== scope) throw new Error("连接的 Studio 已变化，请回到原工作台。");
     const [state, bots] = await Promise.all([request<StateSnapshot>(o.host, "GET", "/api/state"), request<StudioBot[]>(o.host, "GET", "/api/bots")]);
@@ -182,6 +182,12 @@ export function installNotesLink(o: NotesLinkOptions): void {
         status: ({ todo: "待做", doing: "进行中", review: "待验收", done: "已完成" })[t.column],
       })),
     }));
+    if (input.action === "station") {
+      const id = input.botId;
+      if (input.scope !== scope || !id || !targets.some(p => p.bots.some(b => b.id === id) || p.tasks.some(t => t.botId === id))) throw new Error("机器人已移除或无权查看");
+      o.openTask({ taskId: "", botId: id });
+      return { scope, opened: true };
+    }
     if (input.action === "targets") {
       // A custom portrait can be large. Send it once even if the bot works in many projects.
       const visible = new Set(targets.flatMap(p => [...p.bots.map(b => b.id), ...p.tasks.map(t => t.botId)]));

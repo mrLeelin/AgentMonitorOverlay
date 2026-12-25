@@ -199,13 +199,13 @@ function BotSelect({ ariaLabel, placeholder, value, options, missingLabel, avata
     onKeyDown={(event) => { if (event.key === "Escape" && event.currentTarget.matches(":open")) event.stopPropagation(); }}
   >
     <button type="button" title={label}>
-      {selected && <BotAvatar name={selected.name} avatar={avatarOf(selected.id)} size={20} />}
+      {selected && <BotAvatar botId={selected.id} name={selected.name} avatar={avatarOf(selected.id)} size={20} />}
       <span className="gorilla-bot-name">{label}</span>
     </button>
     <option value="" disabled={required}>{placeholder}</option>
     {currentId && !selected && missingLabel && <option value={currentId} disabled>{missingLabel}</option>}
     {options.map((bot) => <option key={bot.id} value={bot.id} title={bot.name}>
-      <BotAvatar name={bot.name} avatar={avatarOf(bot.id)} size={20} />
+      <BotAvatar botId={bot.id} name={bot.name} avatar={avatarOf(bot.id)} size={20} />
       <span className="gorilla-bot-name">{bot.name}</span>
     </option>)}
   </select>;
@@ -374,7 +374,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     if (a.fallback === "fixed") {
       const bot = bots.find((b) => b.id === a.botId);
       return bot
-        ? <span className="intake-pill accent"><BotAvatar name={bot.name} avatar={avatarOf(bot.id)} size={16} /><span>固定：{bot.name}</span></span>
+        ? <span className="intake-pill accent"><BotAvatar botId={bot.id} name={bot.name} avatar={avatarOf(bot.id)} size={16} /><span>固定：{bot.name}</span></span>
         : <span className="intake-pill accent">固定主控（未选）</span>;
     }
     if (a.fallback === "smart") return <span className="intake-pill accent">智能分配（{a.candidateBotIds.length} 候选）</span>;
@@ -438,7 +438,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   return <div className="gc-root" aria-label="团队任务配置">
     <header className="gc-header">
       <div className="gc-identity">
-        <BotAvatar name={board?.robot?.name ?? "猩球接单机器人"} size={34} />
+        <BotAvatar botId={null} name={board?.robot?.name ?? "猩球接单机器人"} size={34} />
         <div className="gc-identity-text">
           <strong>{board?.robot?.name ?? "猩球接单机器人"}</strong>
           <span>{statusText}{scopes.length ? ` · ${scopes.length} 条接单规则` : ""}</span>
@@ -666,7 +666,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
                       const selected = activeAssignment.candidateBotIds.includes(id);
                       return <button key={id} type="button" className={`gc-chip${selected ? " selected" : ""}`} disabled={!!blocked && !selected} aria-pressed={selected}
                         onClick={() => updateAssignment(activeScope.id, { candidateBotIds: toggleId(activeAssignment.candidateBotIds, id) }, true)}>
-                        <BotAvatar name={name} avatar={avatarOf(id)} size={18} />
+                        <BotAvatar botId={id} name={name} avatar={avatarOf(id)} size={18} />
                         <span>{name}{blocked ? `（${blocked}）` : ""}</span>
                       </button>;
                     })}

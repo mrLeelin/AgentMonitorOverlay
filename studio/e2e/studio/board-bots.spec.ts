@@ -91,9 +91,12 @@ test("board cards distinguish the current lead or executor from participating bo
     await helpers(worker.id).hover();
     await expect(roster.locator(".card-bot-row")).toHaveText(["小紫负责", "多语言界面与排版检查员协作", "薄荷协作", "橘子协作"]);
     await expect(roster).toBeInViewport({ ratio: 1 });
-    await helpers(worker.id).click();
+    await helpers(worker.id).locator(".card-bot-role").click();
     await expect(roster).toBeVisible();
     await screenshot(app, "studio", "board-bots-roster", page);
+    await helpers(worker.id).locator(".bot-avatar").nth(1).click();
+    await expect(page.getByTestId("bot-action")).toHaveAccessibleName("机器人工位 · " + mint.name);
+    await expect(roster).toBeHidden();
     await page.keyboard.press("Escape");
     await card(worker.id).locator(".card-title").click();
     await expect(page.getByTestId("task-title")).toContainText(worker.title);

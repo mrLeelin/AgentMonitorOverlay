@@ -183,7 +183,7 @@ export function BoardSettings({ link, enabled, orders, pendingCard, session: con
           {status?.robot && (
             <div className="gorilla-robot-identity">
               <div className="gorilla-robot-meta">
-                <BotAvatar name={status.robot.name} size={34} />
+                <BotAvatar botId={null} name={status.robot.name} size={34} />
                 <div className="gorilla-robot-copy">
                   <strong>{status.robot.name}</strong>
                   <span>本机凭据已加密保存 · 单钥匙连接</span>

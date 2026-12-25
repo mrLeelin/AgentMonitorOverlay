@@ -129,7 +129,7 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
       {entry.repoPath && <><dt>Git 仓库</dt><dd><code>{entry.repoPath}</code></dd></>}
       {entry.remoteUrl && <><dt>远端地址</dt><dd><code>{entry.remoteUrl}</code></dd></>}
       <dt>{entry.kind === "unity" && entry.state !== "using" ? "上次验收" : "关联任务"}</dt><dd>{entry.owner}</dd>
-      {entry.bot && <><dt>{entry.kind === "unity" && entry.state !== "using" ? "上次使用" : "依赖机器人"}</dt><dd><span className="worktree-bot-chip"><BotAvatar name={entry.bot.name} avatar={entry.bot.avatar} size={18} />{entry.bot.name}</span></dd></>}
+      {entry.bot && <><dt>{entry.kind === "unity" && entry.state !== "using" ? "上次使用" : "依赖机器人"}</dt><dd><span className="worktree-bot-chip"><BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />{entry.bot.name}</span></dd></>}
       <dt>类型</dt><dd>{KINDS[entry.kind]}</dd>
       <dt>分支</dt><dd>{entry.branch ?? "分离 HEAD"}</dd>
       <dt>提交</dt><dd title={entry.head}><code>{entry.head.slice(0, 12)}</code></dd>
@@ -356,7 +356,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
         <div role="cell" className="wt-col-deps">
           {entry.bot && (
             <span className="worktree-bot-chip" title={`${entry.kind === "unity" && state !== "using" ? "上次使用" : "依赖机器人"}：${entry.bot.name}`}>
-              <BotAvatar name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
+              <BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
               <span className="worktree-bot-name">{entry.bot.name}</span>
             </span>
           )}

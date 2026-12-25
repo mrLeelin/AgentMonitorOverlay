@@ -180,7 +180,7 @@ function DutyKindAvatar({ item, bot, size = 34 }: { item: DutyItem; bot?: Studio
     const disabled = bot ? !bot.enabled : false;
     return (
       <span className={`duty-page-avatar is-bot${disabled ? " is-bot-off" : ""}`} title={bot ? `${bot.name}${bot.enabled ? "" : "（已停用）"}` : "Bot"}>
-        <BotAvatar name={bot?.name ?? item.title} avatar={bot?.avatar} size={size} />
+        <BotAvatar botId={bot?.id} name={bot?.name ?? item.title} avatar={bot?.avatar} size={size} />
       </span>
     );
   }
@@ -378,7 +378,7 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
                       onClick={() => setBotFilter(botFilter === id ? "all" : id)}
                       title={bot ? `${bot.name}${bot.enabled ? "" : "（已停用）"}` : id}
                     >
-                      <BotAvatar name={bot?.name ?? id} avatar={bot?.avatar} size={18} />
+                      <BotAvatar botId={id} name={bot?.name ?? id} avatar={bot?.avatar} size={18} />
                       <span className="duty-bot-chip-name">{bot?.name ?? id}</span>
                       <small>{count}</small>
                     </button>
@@ -473,13 +473,13 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
                         </span>
                         {bot && (
                           <span className={`duty-bot-pill${bot.enabled ? "" : " is-off"}`} title={bot.enabled ? `由机器人「${bot.name}」执行` : `机器人「${bot.name}」已停用`}>
-                            <BotAvatar name={bot.name} avatar={bot.avatar} size={15} />
+                            <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={15} />
                             <span>{bot.name}{bot.enabled ? "" : " · 已停用"}</span>
                           </span>
                         )}
                         {parent && (
                           <span className="settings-tag duty-parent-tag" title="父值守关掉时它也跟着关">
-                            {parentBot && <BotAvatar name={parentBot.name} avatar={parentBot.avatar} size={14} />}
+                            {parentBot && <BotAvatar botId={parentBot.id} name={parentBot.name} avatar={parentBot.avatar} size={14} />}
                             <span>挂在「{parent.title}」下</span>
                           </span>
                         )}
@@ -675,7 +675,7 @@ function DutyForm({
               aria-label="挂在哪个值守项下面"
             >
               <button type="button">
-                {selectedParentBot && <BotAvatar name={selectedParentBot.name} avatar={selectedParentBot.avatar} size={18} />}
+                {selectedParentBot && <BotAvatar botId={selectedParentBot.id} name={selectedParentBot.name} avatar={selectedParentBot.avatar} size={18} />}
                 <span className="duty-select-text">{selectedParent ? `「${selectedParent.title}」下面` : "不挂，单独一项"}</span>
               </button>
               <option value="">不挂，单独一项</option>
@@ -683,7 +683,7 @@ function DutyForm({
                 const pBot = p.action.kind === "bot" ? botById.get(p.action.botId) : undefined;
                 return (
                   <option key={p.id} value={p.id}>
-                    {pBot && <BotAvatar name={pBot.name} avatar={pBot.avatar} size={18} />}
+                    {pBot && <BotAvatar botId={pBot.id} name={pBot.name} avatar={pBot.avatar} size={18} />}
                     <span>「{p.title}」下面</span>
                   </option>
                 );
@@ -946,7 +946,7 @@ function DutyForm({
                   <span>选择机器人</span>
                   {selectedBot && (
                     <span className={`duty-bot-selected-hint${selectedBot.enabled ? "" : " is-warn"}`}>
-                      <BotAvatar name={selectedBot.name} avatar={selectedBot.avatar} size={16} />
+                      <BotAvatar botId={selectedBot.id} name={selectedBot.name} avatar={selectedBot.avatar} size={16} />
                       <span>已选：{selectedBot.name}{selectedBot.enabled ? "" : "（已停用，到点会被跳过）"}</span>
                     </span>
                   )}
@@ -967,7 +967,7 @@ function DutyForm({
                           onClick={() => setBotId(bot.id)}
                           title={bot.purpose || bot.name}
                         >
-                          <BotAvatar name={bot.name} avatar={bot.avatar} size={28} />
+                          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
                           <span className="duty-bot-option-body">
                             <span className="duty-bot-option-name">{bot.name}</span>
                             <span className="duty-bot-option-sub">

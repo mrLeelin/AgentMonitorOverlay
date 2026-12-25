@@ -312,7 +312,7 @@ function BotWorkspaceIdentity({ bot, online, activity, onSettings, onShare, link
     finally { setSaving(false); }
   }
   return <header className="bot-workspace-identity">
-    <BotAvatar name={bot.name} avatar={bot.avatar} size={36} />
+    <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={36} />
     <div>
       <h2>{bot.name}{!bot.enabled && <small>已暂停</small>}</h2>
       <p title={bot.purpose}>{bot.purpose}</p>

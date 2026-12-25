@@ -5,7 +5,7 @@ import { botTarget, startBotDrag, type BotDrop } from "../bots/botDrag.js";
 import { replaceResources } from "./inlineResources.js";
 import { mentionTargetKind, REF_KIND_TAGS, type RefLinkKind } from "./refKinds.js";
 import { skillTokens } from "./skillTokens.js";
-import { botAvatarHue, botAvatarSrc } from "../bots/BotAvatar.js";
+import { botAvatarHue, botAvatarSrc, openAvatarStation } from "../bots/BotAvatar.js";
 import { enterKey, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { numberedListBreak } from "../lib/numberedList.js";
 
@@ -234,6 +234,21 @@ export function ResourceInput(props: ResourceInputProps) {
             span.title = "点击更改发送方式或聊天";
             const avatar = document.createElement("span");
             avatar.className = "bot-avatar";
+            avatar.title = `打开${name}的机器人工位`;
+            avatar.tabIndex = 0;
+            avatar.setAttribute("role", "button");
+            avatar.setAttribute("aria-label", avatar.title);
+            avatar.onclick = event => {
+              event.stopPropagation();
+              event.preventDefault();
+              openAvatarStation(bot.id);
+            };
+            avatar.onkeydown = event => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.stopPropagation();
+              event.preventDefault();
+              if (!event.repeat) openAvatarStation(bot.id);
+            };
             avatar.style.setProperty("--avatar-hue", String(botAvatarHue(name)));
             const face = document.createElement("span");
             face.className = "bot-avatar-face";

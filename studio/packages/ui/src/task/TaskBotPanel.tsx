@@ -69,7 +69,7 @@ function MemberInfo({ bot, name, onOpen }: {
   bot: StudioBot | undefined; name: string; onOpen: ((id: Id) => void) | undefined;
 }) {
   const content = <>
-    <BotAvatar name={name} avatar={bot?.avatar} size={28} />
+    <BotAvatar botId={bot?.id} name={name} avatar={bot?.avatar} size={28} />
     <span className="tbp-quick-info">
       <strong>{name}</strong>
       <span title={bot?.purpose}>{bot ? bot.purpose || "未填写职责" : "当前不可用"}</span>
@@ -238,14 +238,14 @@ export function TaskBotPanel({
         <div className="tbp-quick-list">
           {candidates.filter(bot => bot.name.toLowerCase().includes(query.trim().toLowerCase())).map(bot =>
             <button key={bot.id} type="button" className="tbp-quick-item" {...botSource(bot)} disabled={busy} aria-label={`添加${bot.name}协作`} onClick={() => void changeMember({ add: bot.id })}>
-              <BotAvatar name={bot.name} avatar={bot.avatar} size={24} />
+              <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={24} />
               <span className="tbp-quick-info"><strong>{bot.name}</strong><span>{bot.purpose}</span></span>
               <span className="tbp-pill">协作</span>
             </button>)}
         </div>
       </>}
       {!!former.length && <details className="side-note"><summary>曾协作 · {former.length}</summary>
-        {former.map(member => <div key={member.id}><BotAvatar name={member.name} avatar={bots.find(bot => bot.id === member.id)?.avatar} size={16}/> {member.name} · {member.resultId ? "已提交交付" : "计入本版交付"}</div>)}
+        {former.map(member => <div key={member.id}><BotAvatar botId={member.id} name={member.name} avatar={bots.find(bot => bot.id === member.id)?.avatar} size={16}/> {member.name} · {member.resultId ? "已提交交付" : "计入本版交付"}</div>)}
       </details>}
     </div>
   </section>;
@@ -271,7 +271,7 @@ export function TaskBotPanel({
       <section className="tbp-section" aria-label={`${botName}负责的任务`} data-testid="task-bot-held-tasks">
         <div className="tbp-section-head">
           <span className="tbp-section-title">
-            <span><BotAvatar name={botName} avatar={activeBot?.avatar} size={16}/> {botName} 负责的任务</span>
+            <span><BotAvatar botId={botId} name={botName} avatar={activeBot?.avatar} size={16}/> {botName} 负责的任务</span>
             <span className="tbp-count">{allHeld.length}</span>
           </span>
           {hasTopicFilter && (
@@ -453,7 +453,7 @@ export function TaskBotPanel({
         <div className="tbp-card" data-kind={handoff ? "switching" : "lead"}>
           <div className="tbp-head">
             <div className="tbp-top">
-              {term && <BotAvatar name={term.name} avatar={term.avatar} size={36} />}
+              {term && <BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={36} />}
               <div className="tbp-identity">
                 <div className="tbp-name-row">
                   <strong className="tbp-name">{term ? term.name : role}</strong>
@@ -535,7 +535,7 @@ export function TaskBotPanel({
               <div className="tbp-rel">
                 <span className="tbp-rel-k">直属上级</span>
                 <span className="tbp-rel-v">
-                  {managerLeadTerm && <BotAvatar name={managerLeadTerm.name} avatar={managerLeadTerm.avatar} size={15} />}
+                  {managerLeadTerm && <BotAvatar botId={managerLeadTerm.botId} name={managerLeadTerm.name} avatar={managerLeadTerm.avatar} size={15} />}
                   <button type="button" className="link-btn" style={{ fontSize: 11.5 }} onClick={() => onOpenTask(managerTask.id)}>
                     {managerLeadTerm ? `${managerLeadTerm.name} · 总主控` : managerTask.title || "直属主控"}
                   </button>
@@ -564,7 +564,7 @@ export function TaskBotPanel({
                   const tone = sub.column === "doing" ? "doing" : sub.column === "review" ? "review" : undefined;
                   return (
                     <button key={sub.id} type="button" className="tbp-fleet-item" onClick={() => onOpenTask(sub.id)}>
-                      {subHolder && <BotAvatar name={subHolder.name} avatar={subHolder.avatar} size={16} />}
+                      {subHolder && <BotAvatar botId={"botId" in subHolder ? subHolder.botId : subHolder.id} name={subHolder.name} avatar={subHolder.avatar} size={16} />}
                       <span className="tbp-fleet-item-title" title={sub.title || "未命名任务"}>{sub.title || "未命名任务"}</span>
                       <span className="tbp-badge" data-tone={tone}>{COLUMN_NAMES[sub.column]}</span>
                     </button>
@@ -695,7 +695,7 @@ export function TaskBotPanel({
         <div className="tbp-card" data-kind={isPending ? "switching" : "worker"}>
           <div className="tbp-head">
             <div className="tbp-top">
-              {execHolder && <BotAvatar name={execHolder.name} avatar={execHolder.avatar} size={36} />}
+              {execHolder && <BotAvatar botId={execHolder.id} name={execHolder.name} avatar={execHolder.avatar} size={36} />}
               <div className="tbp-identity">
                 <div className="tbp-name-row">
                   <strong className="tbp-name">{execHolder?.name ?? "当前由模型执行"}</strong>
@@ -725,7 +725,7 @@ export function TaskBotPanel({
               <div className="tbp-notice-head">
                 <span>
                   {isFailed ? "交接失败" : pendingSwitch.state === "starting" ? "已交接" : "待交接"} → {pendingSwitch.to
-                    ? <><BotAvatar name={pendingSwitch.to.name} avatar={pendingSwitch.to.avatar} size={16}/> {pendingSwitch.to.name}</> : "改由模型执行"}
+                    ? <><BotAvatar botId={pendingSwitch.to.id} name={pendingSwitch.to.name} avatar={pendingSwitch.to.avatar} size={16}/> {pendingSwitch.to.name}</> : "改由模型执行"}
                 </span>
                 {!isFailed && <span>{pendingSwitch.state === "starting" ? "启动中" : "不打断当前回合"}</span>}
               </div>
@@ -756,7 +756,7 @@ export function TaskBotPanel({
               <div className="tbp-rel">
                 <span className="tbp-rel-k">直属主控</span>
                 <span className="tbp-rel-v">
-                  {managerLeadTerm && <BotAvatar name={managerLeadTerm.name} avatar={managerLeadTerm.avatar} size={15} />}
+                  {managerLeadTerm && <BotAvatar botId={managerLeadTerm.botId} name={managerLeadTerm.name} avatar={managerLeadTerm.avatar} size={15} />}
                   <button type="button" className="link-btn" style={{ fontSize: 11.5 }} onClick={() => onOpenTask(managerTask.id)}>
                     {managerLeadTerm ? `${managerLeadTerm.name} · ${managerTask.managerTaskId ? "中控" : "总主控"}` : managerTask.title || "直属主控"}
                   </button>

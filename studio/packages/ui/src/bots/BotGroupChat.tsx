@@ -100,7 +100,7 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
               const alreadyShown = post.kind === "mention" && posts.some((entry) => entry.id === post.mentionFromPostId);
               return <article key={post.id} className="bot-group-message" data-testid="bot-group-post">
                 <div className={author ? "bot-group-user bot-group-forward" : "bot-group-user"}>
-                  {author && <span className="bot-group-forward-label"><BotAvatar name={author.botName} avatar={bots.find((bot) => bot.id === author.botId)?.avatar} size={18} />
+                  {author && <span className="bot-group-forward-label"><BotAvatar botId={author.botId} name={author.botName} avatar={bots.find((bot) => bot.id === author.botId)?.avatar} size={18} />
                     {post.kind === "mention" ? `${author.botName} 提及 ${targetName || "群成员"}`
                       : targetName ? `${author.botName} 向 ${targetName} ${post.kind === "handoff" ? "交接" : "提问"}`
                       : `${author.botName} 发出${post.kind === "handoff" ? "交接" : "提问"}`}</span>}
@@ -110,7 +110,7 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
                 {post.targetIds.map((id) => {
                   const reply = byBot.get(id);
                   const bot = bots.find((entry) => entry.id === id);
-                  if (!reply) return <div className="bot-group-reply-hold" key={id}><BotAvatar name={bot?.name ?? "Bot"} avatar={bot?.avatar} size={24} />
+                  if (!reply) return <div className="bot-group-reply-hold" key={id}><BotAvatar botId={id} name={bot?.name ?? "Bot"} avatar={bot?.avatar} size={24} />
                     <strong>{bot?.name ?? "Bot"}</strong><span>{post.dispatchComplete === false ? "正在分派" : "未分派"}</span></div>;
                   return <GroupReply key={id} reply={reply} bot={bot} onOpen={onOpen}
                     onReply={bot && acceptsBotMessages(bot) && group.memberIds.includes(id) ? () => composer.current?.replyTo(bot) : undefined}
@@ -128,7 +128,7 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
       {overview && <aside className="bot-group-overview" aria-label="群组信息">
         <header><h3>群组成员</h3><button className="bot-icon-button" type="button" aria-label="关闭群组信息" onClick={() => setOverview(false)}><IconX /></button></header>
         <ul>{members.map((member) => <li key={member.id}>
-          <BotAvatar name={member.name} avatar={member.avatar} size={29} /><span><strong>{member.name}</strong>
+          <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={29} /><span><strong>{member.name}</strong>
             {(!acceptsBotMessages(member) || member.purpose) && <small>{!member.enabled ? "已暂停" : acceptsBotMessages(member) ? member.purpose : "消息已关闭"}</small>}</span>
         </li>)}</ul>
         {!members.length && <p>群组还没有成员。</p>}
@@ -152,7 +152,7 @@ function GroupReply({ reply, bot, onOpen, onReply, onStop }: { reply: BotRequest
   }
   return <section className="bot-group-reply" data-testid="bot-request" data-status={reply.status} aria-label={`${name}的回复`}>
     <header>
-      <BotAvatar name={name} avatar={bot?.avatar} size={24} /><strong>{name}</strong>
+      <BotAvatar botId={reply.botId} name={name} avatar={bot?.avatar} size={24} /><strong>{name}</strong>
       <span className="bot-group-reply-status"><i aria-hidden="true" />{stopping ? "正在停止" : BOT_REQUEST_STATUS[reply.status]}</span>
       <div className="bot-group-reply-actions">
         {pending && <button type="button" className="bot-icon-button" aria-label={`停止 ${name} 的回复`} title="停止此回复" disabled={stopping} onClick={() => void stop()}><IconStop /></button>}

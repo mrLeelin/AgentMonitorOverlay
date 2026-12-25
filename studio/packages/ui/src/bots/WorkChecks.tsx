@@ -79,10 +79,10 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
   const recovered = past.filter(e => !open.some(row => row.key === e.key));
   const digest = (events: WorkCheck[]) => unique(events).map(e => <article key={e.key}>
     <div className="wc-rule"><b>{e.title}</b><button type="button" className="link-btn" onClick={() => go(e.taskId)}>打开原任务 ↗</button></div>
-    <small>{e.project} · {e.owner && <><BotAvatar name={e.owner} size={15}/> {e.owner} · </>}{events.filter(row => row.key === e.key).map(row => CHECK_TRIGGERS[row.trigger]).join("、")}</small>
+    <small>{e.project} · {e.owner && <><BotAvatar botId={e.ownerId} name={e.owner} size={15}/> {e.owner} · </>}{events.filter(row => row.key === e.key).map(row => CHECK_TRIGGERS[row.trigger]).join("、")}</small>
   </article>);
   return <Modal portal label={taskId ? "检查与授权" : "每日摘要"} className="wc-panel" busy={busy} onClose={close}>
-    <header><div><strong>{taskId ? "检查与授权" : "每日摘要"}</strong><small><BotAvatar name={bot} avatar={avatar} size={16}/> {bot} · {taskId ? project + " / " + title : date}</small></div>
+    <header><div><strong>{taskId ? "检查与授权" : "每日摘要"}</strong><small><BotAvatar botId={botId} name={bot} avatar={avatar} size={16}/> {bot} · {taskId ? project + " / " + title : date}</small></div>
       <button type="button" className="btn-ghost small" disabled={busy} onClick={close}>关闭</button></header>
     {error && <div role="alert" className="form-error">{error}</div>}
     {board && <div className="wc-body">
@@ -100,7 +100,7 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
         <small>{help[current?.mode ?? mode]} {trigger === "parallel" && "读取当前工作树的 Git 差异，交负责人协调。"}</small>
         {!current && mode === "execute" && <>
           <textarea className="field" aria-label="授权工作内容" placeholder="明确写下允许执行的工作与范围" value={instruction} maxLength={1200} onChange={e => { write(e.target.value); allow(false); }}/>
-          <label><input type="checkbox" checked={authorized} onChange={e => allow(e.target.checked)}/> 授权 <BotAvatar name={bot} avatar={avatar} size={16}/> {bot} 在{project}执行上述工作，包含当前未处理事项</label>
+          <label><input type="checkbox" checked={authorized} onChange={e => allow(e.target.checked)}/> 授权 <BotAvatar botId={botId} name={bot} avatar={avatar} size={16}/> {bot} 在{project}执行上述工作，包含当前未处理事项</label>
         </>}
         <button type="button" className="btn-primary small" disabled={busy || !!current || mode === "execute" && (!instruction.trim() || !authorized)}
           onClick={() => void change({ action: "rule", rule: { trigger, mode, enabled: true, instruction }, authorize: authorized })}>{current ? "已启用，先停止可换规则" : "启用规则"}</button>
@@ -138,7 +138,7 @@ function CheckDetail({ event: e, link, busy, go, change, summary }: {
   return <article>
     <div className="wc-rule"><b>{CHECK_TRIGGERS[e.trigger]} · {summary ? e.title : CHECK_MODES[e.mode]}</b>
       <button type="button" className="link-btn" onClick={() => go(e.taskId)}>打开原任务 ↗</button></div>
-    <small>{e.project} · {e.owner ? <><BotAvatar name={e.owner} size={16}/> {e.owner} 负责</> : "未指定负责机器人"}{e.resultId && " · 交付 " + e.resultId.slice(-8)} {e.at && " · " + new Date(e.at).toLocaleString()}</small>
+    <small>{e.project} · {e.owner ? <><BotAvatar botId={e.ownerId} name={e.owner} size={16}/> {e.owner} 负责</> : "未指定负责机器人"}{e.resultId && " · 交付 " + e.resultId.slice(-8)} {e.at && " · " + new Date(e.at).toLocaleString()}</small>
     {e.mode !== "remind" && e.trigger === "delivery" && <small>按交付人填写的完成标准与证据归类，仍需人工核验。</small>}
     {(!summary && e.mode !== "remind" || e.trigger === "screen") && e.lines.map((l, n) => <div key={n} className="wc-line">
       <b data-status={l.state}>{l.state}</b><div><strong>{l.title}</strong><p>{l.detail}</p>

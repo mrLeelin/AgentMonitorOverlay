@@ -39,19 +39,27 @@ function IconResetSize() {
 }
 
 export function BotActions(props: Props) {
-  const [action, setAction] = useState<ActiveBotAction>();
+  const [actions, setActions] = useState<ActiveBotAction[]>([]);
   useEffect(() => {
     const receive = (event: Event) => {
       const next = (event as CustomEvent<ActiveBotAction>).detail;
       if (next.number === "30" && next.ids[0]) {
         void openBotDesktop(next.ids[0]).catch(error => showError(error instanceof Error ? error.message : "桌面助手打开失败"));
-      } else setAction(current => current ?? next);
+      } else setActions(current => {
+        // 从简报或别人的工位查看成员时保留原表单，关闭后回到原处。
+        const top = current.at(-1);
+        if (top && (!next.station || (!top.items.length && top.ids[0] === next.ids[0]))) return current;
+        return [...current, next];
+      });
     };
     window.addEventListener("amo:bot-action", receive);
     return () => window.removeEventListener("amo:bot-action", receive);
   }, []);
-  return action ? <ActionDialog key={action.serial} {...props} action={action} onClose={() => setAction(undefined)} /> :
-    <BotDesktopDrop link={props.link} bots={props.bots} live={props.live} state={props.context.state} />;
+  return <>
+    <BotDesktopDrop link={props.link} bots={props.bots} live={props.live} state={props.context.state} suspended={actions.length > 0} />
+    {actions.map(action => <ActionDialog key={action.serial} {...props} action={action}
+      onClose={() => setActions(current => current.filter(entry => entry !== action))} />)}
+  </>;
 }
 function ActionDialog({ action, onClose, ...props }: Props & { action: BotAction; onClose(): void }) {
   const { body, leave, confirmation } = useStationLeave();
@@ -73,7 +81,7 @@ function ActionDialog({ action, onClose, ...props }: Props & { action: BotAction
   function reset() { setFull(false); size.reset(); move.reset(); }
   function header(navigation?: ReactNode) {
     return <header className="bot-action-head" {...(station && !full ? move.handle : {})} onDoubleClick={event => { if (station && !(event.target as Element).closest("button")) reset(); }}>
-      {!station && bot && action.ids.length === 1 ? <BotAvatar name={bot.name} avatar={bot.avatar} size={36} /> : <Bot className="station-icon" aria-hidden="true" />}
+      {!station && bot && action.ids.length === 1 ? <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={36} /> : <Bot className="station-icon" aria-hidden="true" />}
       <h2 title={title} aria-label={title}>{station ? "机器人工位" : title}</h2>
       {!station && bot && action.ids.length === 1 && <span className="bot-brief-people brief-recipient" title={bot.name}>{bot.name}</span>}
       {navigation}

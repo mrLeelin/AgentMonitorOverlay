@@ -38,7 +38,7 @@ export function HolderBadge({ task, model, profiles, size = 16 }: { task: Task; 
     return <span className="holder-badge" data-state="switching" data-testid="holder-badge" title={pending.state === "starting" ? "已换好，正在用新 Bot 开会话" : "等这张卡当前的回合和没答的问题结束，再换"}>
       <span className="holder-switching">切换中</span>
       <span aria-hidden="true">→</span>
-      {to ? <><BotAvatar name={to.name} avatar={to.avatar} size={size} /><span className="holder-name">{to.name}</span></> : <span className="holder-name">改由模型执行</span>}
+      {to ? <><BotAvatar botId={to.id} name={to.name} avatar={to.avatar} size={size} /><span className="holder-name">{to.name}</span></> : <span className="holder-name">改由模型执行</span>}
     </span>;
   }
   if (!holder) return null;
@@ -47,7 +47,7 @@ export function HolderBadge({ task, model, profiles, size = 16 }: { task: Task; 
   const strength = (effort?: string | null) => effort === undefined ? "" : ` · 思考强度 ${effort ? effortLabel(effort) : "默认"}`;
   const by = holderSourceLabel(task);
   return <span className="holder-badge" data-testid="holder-badge" data-state={pending?.state === "failed" ? "failed" : undefined}>
-    <BotAvatar name={holder.name} avatar={holder.avatar} size={size} />
+    <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={size} />
     <span className="holder-name" title={holder.name}>{holder.name}</span>
     <TaskModelPill model={model} />
     {override && <span className="holder-mark" data-testid="holder-override" title={`人工调整了这张卡的型号或思考强度\n原来 · ${override.from.model ?? shortModel(profile(override.from.profileId))}${strength(override.from.effort)}\n调整后 · ${override.to.model ?? shortModel(profile(override.to.profileId))}${strength(override.to.effort)}`}>人工改</span>}
@@ -105,7 +105,7 @@ export function LeadHolderTag({ directory, task, model }: { directory: LeadDirec
   return <>
     <button type="button" className="holder-tag" data-testid="holder-tag" aria-label="负责机器人" disabled={!can} title={can ? "更换负责这张主控卡的机器人" : undefined} onClick={() => setOpen(true)}>
       <span className="holder-badge" data-testid="holder-badge">
-        <BotAvatar name={term.name} avatar={term.avatar} size={18} />
+        <BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={18} />
         <span className="holder-name" title={term.name}>{term.name}</span>
         <TaskModelPill model={model} />
         {term.reason && <span className="holder-mark" title={`换人理由：${term.reason}`}>理由</span>}
@@ -155,7 +155,7 @@ export function HolderSwitchDialog({ link, task, tasks, bots, profiles, takeOff 
   };
   return <Modal labelledBy={titleId} className="lead-appointment holder-dialog" testId="holder-dialog" busy={busy} onClose={onClose} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
     <h2 id={titleId}>{takeOff ? "改由模型执行" : holder ? "更换负责机器人" : "交给机器人"}</h2>
-    <p className="drawer-note">{task.title || "这张卡"}{holder ? <> · <BotAvatar name={holder.name} avatar={bots.find(bot => bot.id === holder.id)?.avatar} size={18}/> {holder.name} 负责</> : " · 当前由模型执行"}</p>
+    <p className="drawer-note">{task.title || "这张卡"}{holder ? <> · <BotAvatar botId={holder.id} name={holder.name} avatar={bots.find(bot => bot.id === holder.id)?.avatar} size={18}/> {holder.name} 负责</> : " · 当前由模型执行"}</p>
     {!takeOff && pick !== null && <p className="drawer-note">沿用原任务和历史，交接后使用所选机器人的模型。{task.column === "doing" ? "原会话归档，接手的机器人用新会话继续。" : "未开始的任务保留原来的启动安排。"}</p>}
     {blocked && <p className="holder-warn" role="alert">{blocked}</p>}
     {!blocked && running && <p className="holder-warn" role="status">这张卡有回合在跑，这一轮结束后再换。等待期间可以取消。</p>}
@@ -165,7 +165,7 @@ export function HolderSwitchDialog({ link, task, tasks, bots, profiles, takeOff 
         const model = bot.model ?? shortModel(profile(bot.profileId));
         return <label key={bot.id} className="holder-choice" data-disabled={why ? "" : undefined} title={why}>
           <input type="radio" name={`${titleId}-bot`} checked={pick === bot.id} disabled={!!why || busy} onChange={() => setPick(bot.id)} />
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={24} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={24} />
           <span className="holder-choice-text">
             <strong>{bot.name}<span className="holder-model"> · <Mark profile={profile(bot.profileId)} small /> {model} · 思考 {bot.effort ? effortLabel(bot.effort) : "默认"}</span></strong>
             <span className="drawer-note">{why ?? (holder?.id === bot.id ? "按当前接单权限重新指派，原会话将归档" : bot.purpose.split("\n")[0] || "没写职责")}</span>

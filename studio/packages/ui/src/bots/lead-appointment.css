@@ -78,3 +78,72 @@
 .lead-bot-select > option:not([hidden]) { min-height: 36px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
 .lead-bot-select > option:checked { background: var(--tint); font-weight: 600; }
 .lead-bot-select > option:hover { background: var(--settings-well); }
+
+/* Compact canvas inspector cards for LeadRun & LeadWorkflowPanel (2026-12-25) */
+.canvas-detail-body > .lead-workflow { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; }
+.lead-run-compact {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 10px 11px; border-radius: var(--r-m, 10px);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 2.5%, var(--panel-float));
+}
+.lead-run-compact-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.lead-run-compact-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.lead-run-compact-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lead-run-compact-title > strong { font-size: 12.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-run-role-tag {
+  flex: none; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent);
+  background: var(--tint);
+  color: var(--primary);
+}
+.lead-run-history-btn {
+  flex: none; width: 26px; height: 26px; padding: 0; border: none; border-radius: var(--r-btn);
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.lead-run-history-btn:hover { background: var(--chip); color: var(--text); }
+.lead-run-compact-model { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.lead-run-compact-model .task-models { max-width: 100%; }
+.lead-run-compact-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; min-width: 0; }
+.lead-run-compact-actions > .btn-ghost { flex: 1 1 auto; justify-content: center; padding-inline: 8px; font-size: 12px; }
+.lead-run-chat-btn {
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent) !important;
+  background: var(--tint) !important;
+  color: var(--primary) !important;
+  font-weight: 500;
+}
+.lead-run-chat-btn:hover {
+  background: color-mix(in srgb, var(--primary) 22%, transparent) !important;
+}
+
+.lead-workflow-compact.task-workflow {
+  display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0;
+  border-bottom: 0; margin-bottom: 0; padding-bottom: 0;
+}
+.lead-workflow-compact-card {
+  display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+  padding: 10px 11px; border-radius: var(--r-m, 10px); overflow: hidden;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 2.5%, var(--panel-float));
+}
+.lead-workflow-compact-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.lead-workflow-compact-title { font-size: 12px; font-weight: 650; color: var(--text); flex: none; }
+.lead-workflow-compact-count { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--running-text); font-weight: 600; flex: none; }
+.lead-workflow-compact-list { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.lead-workflow-compact-row {
+  width: 100%; min-width: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 5px; margin: 0; border: none; border-top: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.lead-workflow-compact-row:first-child { border-top: none; }
+.lead-workflow-compact-row:hover { background: var(--chip); }
+.lead-workflow-compact-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.lead-workflow-compact-state { flex: none; font-size: 11px; white-space: nowrap; color: var(--text-dim); }
+.lead-workflow-compact-state[data-tone="ok"] { color: var(--running-text); }
+.lead-workflow-compact-state[data-tone="attention"] { color: var(--attention); }
+.lead-workflow-compact-state[data-tone="error"] { color: var(--error-text); }
+.lead-workflow-compact-item { justify-self: start; text-align: left; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-workflow-compact-more { justify-self: center; font-size: 12px; padding-top: 2px; }

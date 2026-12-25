@@ -79,7 +79,7 @@ export class BotChecks {
             return other && !other.archivedAt && !other.remote && other.workspaceId === project.id && (!other.topicId || !this.store.getTopic(other.topicId)?.archivedAt);
           });
           if (e.related && related?.length !== e.related.length) continue;
-          rows.push({ ...e, related, title: task.title, project: project.name, bot: bot.name, owner: task.holderBot?.name ?? "", impact });
+          rows.push({ ...e, related, title: task.title, project: project.name, bot: bot.name, owner: task.holderBot?.name ?? "", ownerId: task.holderBot?.id, impact });
         }
       } catch { /* Scope changes immediately hide historical text too. */ }
     }

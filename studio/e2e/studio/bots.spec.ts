@@ -20,7 +20,7 @@ async function openBotsWorkbench(page: Page) {
   await page.getByRole("menuitem", { name: "机器人团队总览" }).click();
 }
 
-test("collapsed rail opens bot chats below the merged toolbar", async () => {
+test("collapsed rail opens the bot station below the merged toolbar", async () => {
   studio = await launchStudio();
   const { page, app, api } = studio;
   for (const [name, avatar] of [["小企鹅", "mascot:A1"], ["小助手", "mascot:B1"]]) {
@@ -39,6 +39,9 @@ test("collapsed rail opens bot chats below the merged toolbar", async () => {
   await expect(page.getByTestId("topbar-marks")).toBeHidden();
   const avatar = rail.getByRole("button", { name: "小助手" });
   await avatar.click();
+  const station = page.getByTestId("bot-action");
+  await expect(station).toHaveAccessibleName("机器人工位 · 小助手");
+  await station.getByRole("button", { name: "打开主聊天", exact: true }).click();
   await expect(avatar).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bot-workspace")).toBeVisible();
 });
@@ -81,7 +84,7 @@ test("collapsed rail opens Bot actions from avatars, Alt labels and drawer rows"
   await expect(rail).toHaveAttribute("data-rail-name", "drawer");
   await renamed.hover();
   const drawer = page.getByRole("group", { name: "机器人快捷抽屉" });
-  await drawer.getByRole("button", { name: /小管家/ }).click({ button: "right" });
+  await drawer.locator(".nav-rail-drawer-row").filter({ hasText: "小管家" }).click({ button: "right" });
   await expect(drawer).toBeHidden();
   await menu.getByRole("menuitem", { name: "暂停 Bot" }).click();
   await expect(renamed).toHaveAttribute("data-paused", "true");
@@ -907,6 +910,12 @@ test("two similarly named mentions share one source message and receive distinct
   };
   await pickBoth();
   await screenshot(app, "studio", "bot-multiple-mentions", page);
+  await input.locator(".bot-mention-chip .bot-avatar").last().click();
+  await expect(page.getByTestId("bot-action")).toHaveAccessibleName("机器人工位 · 审核员2");
+  await expect(page.getByTestId("bot-action").locator(".station-portrait strong")).toHaveText("审核员2");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("bot-action")).toHaveCount(0);
+  await expect(input.locator(".bot-mention-chip")).toHaveText(botNames);
   await input.press("Enter");
   await expect(page.getByTestId("msg-user").locator(".bot-mention-chip")).toHaveText(botNames);
   const replies = page.getByTestId("bot-request");

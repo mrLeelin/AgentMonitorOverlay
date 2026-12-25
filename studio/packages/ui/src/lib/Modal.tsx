@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 // Looks as before: the same .modal-backdrop / .modal classes (styles/controls.css).
 
 /** The dialogs open now, the last on top. */
-const stack: Array<{ close(): void }> = [];
+const stack: Array<{ close(): void; layer: HTMLElement | null }> = [];
 
 export function Modal({
   label,
@@ -65,7 +65,14 @@ export function Modal({
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
-    const me = { close: () => close.current() };
+    const layer = box.current?.parentElement ?? null;
+    const previous = stack.at(-1)?.layer;
+    // 工位可能从高层弹窗（如组队）打开。让它和后续详情按打开顺序叠放，关闭后不改动原弹窗。
+    if (portal && layer && previous && (layer.classList.contains("station-layer") || previous.style.zIndex)) {
+      const floor = Number(getComputedStyle(previous).zIndex);
+      if (floor >= Number(getComputedStyle(layer).zIndex)) layer.style.zIndex = String(floor + 1);
+    }
+    const me = { close: () => close.current(), layer };
     stack.push(me);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || stack[stack.length - 1] !== me) return;

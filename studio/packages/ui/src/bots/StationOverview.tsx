@@ -68,7 +68,7 @@ function SkillSky({ bot, open, shared }: { bot: StudioBot; open(): void; shared:
           <circle r={24} fill="#344875" stroke="#779be6"/>
         </g>
       </svg>
-      <BotAvatar name={bot.name} avatar={bot.avatar} size={38}/>
+      <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={38}/>
     </span>
     <span><b>技能星盘</b><small>{active.length} 项生效 · {dormant.length} 项休眠</small>
       <span>进入成长工坊 <ChevronRight size={16}/></span>
@@ -101,7 +101,7 @@ export function StationChatButton({ bot, tasks, context, link, busy, onChat, onB
 export function TeamStationHeader(props: StationProps & { model: string; status: string }) {
   const { bot, model, status, context } = props;
   return <header className="team-station-header">
-    <BotAvatar name={bot.name} avatar={bot.avatar} size={60} />
+    <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={60} />
     <div>
       <h2 title={bot.name}>{bot.name}</h2>
       <span title={model}>{context.online === false ? "离线" : status} · {model}</span>
@@ -171,7 +171,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
                 group === "最近结束" ? "查看产出" : card.activity === "waiting" ? "查看等待原因" : "打开";
               return <div className="station-work-row" key={card.taskId}>
                 <button type="button" onClick={() => onTask(card.taskId)} className="link-btn" aria-label={card.title}>{card.title}</button>
-                <small>{card.project} · {card.owner && <BotAvatar name={card.owner} avatar={props.bots.find(b => b.id === card.ownerId)?.avatar} size={18}/>} {card.owner ?? "未指定负责人"} · {card.status}</small>
+                <small>{card.project} · {card.owner && <BotAvatar botId={card.ownerId} name={card.owner} avatar={props.bots.find(b => b.id === card.ownerId)?.avatar} size={18}/>} {card.owner ?? "未指定负责人"} · {card.status}</small>
                 {status && status !== card.status && <p title={status}>{status}</p>}
                 <div><button type="button" onClick={() => canReview ? setReview(card.taskId) : onTask(card.taskId)} className="link-btn">{action}</button>
                   {question && <button type="button" className="link-btn" onClick={() => setAnswer(answer === question.id ? undefined : question.id)}>{answer === question.id ? "收起问题" : "回答问题"}</button>}

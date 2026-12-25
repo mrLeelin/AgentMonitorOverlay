@@ -79,7 +79,7 @@ export function BotReply({ item }: { item: SessionItem }) {
   const hasFooter = canFollowUp || canOpenSession || !!(row && leadDirectory);
   return <details className="bot-inline-reply" data-testid="bot-request" data-status={tone}>
     <summary>
-      <BotAvatar name={name} avatar={bot?.avatar} size={20} />
+      <BotAvatar botId={row?.botId ?? bot?.id} name={name} avatar={bot?.avatar} size={20} />
       <strong className="bot-reply-name">{name}</strong>
       <span className="bot-reply-badge">{status}</span>
       {row?.peer && <span className="bot-reply-peer">{row.peer.kind === "handoff" ? "交接" : "提问"}</span>}
@@ -135,7 +135,7 @@ export function BotRequestList({ rows, bots, onOpen, leadDirectory, onChanged, t
     {[...rows].reverse().map((row) => {
       const firstLine = row.text.split(/\r\n?|\n/, 1)[0] ?? "";
       return <article key={row.id} className="bot-request" data-testid="bot-request" data-status={row.status}>
-        <div className="bot-request-heading"><strong className="bot-identity"><BotAvatar name={row.botName} avatar={avatars.get(row.botId)} />@{row.botName}</strong><span className="bot-request-status" role="status">{BOT_REQUEST_STATUS[row.status]}</span></div>
+        <div className="bot-request-heading"><strong className="bot-identity"><BotAvatar botId={row.botId} name={row.botName} avatar={avatars.get(row.botId)} />@{row.botName}</strong><span className="bot-request-status" role="status">{BOT_REQUEST_STATUS[row.status]}</span></div>
         {timeline && <small className="settings-hint">{row.sourceSessionId ? "关联任务请求" : "直接请求"}　{new Date(row.createdAt).toLocaleString("zh-CN", { hour12: false })}
           {row.settledAt && "　·　用时 " + (Math.max(0, Date.parse(row.settledAt) - Date.parse(row.createdAt)) / 1000).toFixed(1) + " 秒"}</small>}
         {firstLine !== row.text || firstLine.length > 120

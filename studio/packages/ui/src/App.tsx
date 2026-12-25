@@ -256,10 +256,23 @@ export function App() {
   const viewNow = useRef(view);
   viewNow.current = view;
   useEffect(
+  const [stationRequest, setStationRequest] = useState<string>();
+  useEffect(() => {
+    // 从独立窗口回来时，本机工位可能还在远程桌面或待处理列表后面，等 BotActions 挂载后再打开。
+    if (!stationRequest || remote || computers.inbox || host.kind !== "ready") return;
+    setStationRequest(undefined);
+    if (botsEnabled) openStation(stationRequest);
+    else showToast({ text: "当前工作台未启用机器人。", error: true });
+  }, [stationRequest, remote, computers.inbox, host.kind, botsEnabled]);
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
-      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId }) => {
+      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId }) => {
+        if (botId) {
+          computers.choose("");
+          setStationRequest(botId);
+          return;
+        }
         const was = viewNow.current;
         const modal = document.querySelector<HTMLElement>("[aria-modal='true'], .modal-backdrop");
         window.amo?.trace?.({

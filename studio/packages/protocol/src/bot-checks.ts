@@ -9,7 +9,7 @@ export interface CheckLine {
 }
 export interface WorkCheck {
   id: string; key: string; taskId: string; workspaceId: string; title: string; project: string; botId: string; bot: string;
-  owner: string; impact: string[]; trigger: CheckTrigger; mode: CheckMode; at?: string; resultId?: string;
+  owner: string; ownerId?: string; impact: string[]; trigger: CheckTrigger; mode: CheckMode; at?: string; resultId?: string;
   lines: CheckLine[]; proposal?: string; seen?: boolean; resolvedAt?: string; executionTaskId?: string;
   dispatch?: "queued" | "started" | "blocked"; related?: { taskId: string; title: string }[];
 }

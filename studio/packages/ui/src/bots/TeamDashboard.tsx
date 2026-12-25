@@ -37,7 +37,7 @@ export function TeamDashboard({ context, all, shown, onMember }: {
     if (bot) for (const card of cards) if (ownsBotWork(card)) partners.set(card.taskId, bot);
   }
   const owner = (id: string) => partners.get(id) ?? tasks.get(id)?.holderBot;
-  const identity = (bot?: { name: string; avatar?: string | null }) => bot && <><BotAvatar name={bot.name} avatar={bot.avatar ?? undefined} size={16}/> {bot.name}</>;
+  const identity = (bot?: { id: string; name: string; avatar?: string | null }) => bot && <><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar ?? undefined} size={16}/> {bot.name}</>;
   const alerts = rows.filter(personal).map(c => ({
     id: c.taskId, bot: owner(c.taskId), title: c.title, reason: c.status, action: c.status === "等你验收" ? "去验收" : "去处理", go: () => open(c.taskId),
   }));
@@ -86,7 +86,7 @@ export function TeamDashboard({ context, all, shown, onMember }: {
         return <article key={bot.id} className="team-person" data-category={category} aria-label={`${bot.name}的工作`}>
           <header>
             <button type="button" className="team-person-open" aria-label={`打开${bot.name}的工位`} onClick={() => onMember(bot.id, false)}>
-              <BotAvatar name={bot.name} avatar={bot.avatar} size={40} />
+              <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={40} />
               <span><b>{bot.name}</b><small title={bot.purpose}>{summarizePurpose(bot.purpose, bot.name) || "暂无职责说明"}</small></span>
             </button>
             <span className="bot-team-state" data-category={category}><i/>{statusLabels[status]}</span>

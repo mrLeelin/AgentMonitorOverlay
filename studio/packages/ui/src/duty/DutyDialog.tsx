@@ -126,7 +126,7 @@ function IconBuiltinGlyph() {
 }
 
 function DutyBotAvatar({ bot, fallback, size, onOpen }: { bot: StudioBot | undefined; fallback: string; size: number; onOpen?: (id: Id) => void }) {
-  const avatar = <BotAvatar name={bot?.name ?? fallback} avatar={bot?.avatar} size={size} />;
+  const avatar = <BotAvatar botId={onOpen ? null : bot?.id} name={bot?.name ?? fallback} avatar={bot?.avatar} size={size} />;
   if (!bot || !onOpen) return avatar;
   const label = `打开 ${bot.name} 的工位`;
   return (

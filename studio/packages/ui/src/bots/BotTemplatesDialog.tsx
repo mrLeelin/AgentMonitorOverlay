@@ -25,13 +25,13 @@ export function BotTemplatesDialog({ onUse, onBlank, onImport, onClose }: { onUs
     <div className="bot-template-grid">
       <div className="bot-template-list" role="group" aria-label="Bot 模板列表">
         {rows.map((row) => <button key={row.id} type="button" aria-pressed={row.id === selected?.id} className="bot-template-row" onClick={() => setPicked(row.id)}>
-          <BotAvatar name={row.name} size={33} />
+          <BotAvatar botId={null} name={row.name} size={33} />
           <span><strong>{row.title}</strong><small>{row.description}</small></span>
         </button>)}
         {!rows.length && <p role="status" className="settings-hint">没有符合条件的模板。</p>}
       </div>
       {selected && <aside className="bot-template-info" aria-label="模板详情">
-        <div className="bot-identity"><BotAvatar name={selected.name} size={44} /><div><h3>{selected.title}</h3><span className="settings-hint">{selected.category}</span></div></div>
+        <div className="bot-identity"><BotAvatar botId={null} name={selected.name} size={44} /><div><h3>{selected.title}</h3><span className="settings-hint">{selected.category}</span></div></div>
         <div><strong>职责</strong><p>{selected.purpose}</p></div>
         <div className="bot-template-example"><strong>可以这样问</strong><p>{selected.example}</p></div>
         <button type="button" className="btn-primary" onClick={() => onUse(selected)}>使用模板</button>

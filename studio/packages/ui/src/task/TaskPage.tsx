@@ -812,7 +812,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
               <span className="bot-identity bot-chat-identity" title={ticketChatTitle ? `${chatBot.name} · ${ticketChatTitle}` : chatBot.name}>
-                <BotAvatar name={chatBot.name} avatar={chatBot.avatar} size={20} />
+                <BotAvatar botId={chatBot.id} name={chatBot.name} avatar={chatBot.avatar} size={20} />
                 <span className="bot-chat-name">{chatBot.name}{ticketChatTitle && ` · ${ticketChatTitle}`}</span>
               </span>
               {sessionBadge && <span className="bot-chat-model" data-testid="bot-chat-model"><TaskModelPill model={sessionBadge} /></span>}
@@ -1014,7 +1014,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 </div>
 
                 <h1 className="task-title task-hub-title" data-testid="task-title" {...taskSurface(task, undefined, "松手引用任务名与任务说明")}>
-                  {ownerBot && <BotAvatar name={ownerBot.name} avatar={ownerBot.avatar} size={24} />}
+                  {ownerBot && <BotAvatar botId={ownerBot.id} name={ownerBot.name} avatar={ownerBot.avatar} size={24} />}
                   <EditableName
                     value={task.title}
                     placeholder="未命名任务"

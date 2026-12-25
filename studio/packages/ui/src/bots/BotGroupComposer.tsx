@@ -25,8 +25,8 @@ function ReplyMenu({ trigger, members, choice, onPick, onClose }: { trigger: HTM
   }, [members.length]);
   useLayoutEffect(() => box.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(), []);
   function item(value: GroupReplyChoice, label: string, member?: StudioBot) {
-    return <button key={value} type="button" role="menuitemradio" aria-checked={choice === value} onClick={() => { onPick(value); onClose(); }}>
-      {member ? <BotAvatar name={member.name} avatar={member.avatar} size={21} /> : <IconPeople />}
+    return <button key={value} type="button" role="menuitemradio" aria-label={member?.name} aria-checked={choice === value} onClick={() => { onPick(value); onClose(); }}>
+      {member ? <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={21} /> : <IconPeople />}
       <span>{label}</span>{choice === value && <IconCheck />}
     </button>;
   }
@@ -148,7 +148,7 @@ export function BotGroupComposer({ ref, link, groupId, members, onSend }: {
         <button className="bot-icon-button bot-group-at" type="button" aria-label="提及" title="提及成员" disabled={sending} onClick={() => insertMention("")}>@</button>
         <button type="button" className="bot-group-reply-trigger" aria-label={`回复对象：${choiceLabel}`} aria-haspopup="menu" aria-expanded={!!menu} disabled={sending}
           onClick={(event) => { mentions.track({ selectionStart: null }); setMenu(menu ? undefined : event.currentTarget); }}>
-          <span>回复</span>{selected && <BotAvatar name={selected.name} avatar={selected.avatar} size={17} />}<span className="bot-group-recipient">{choiceLabel}</span><IconChevronDown />
+          <span>回复</span>{selected && <BotAvatar botId={selected.id} name={selected.name} avatar={selected.avatar} size={17} />}<span className="bot-group-recipient">{choiceLabel}</span><IconChevronDown />
         </button>
         <button type="submit" className="btn-primary bot-group-send" aria-label="发送群组消息" title="发送群组消息" disabled={sending || !text.trim()}><IconArrowUp /></button>
       </div>

@@ -9,7 +9,7 @@ import { CalloutDialog, CalloutLayer, calloutFlags, ItemCard, ItemDetail, itemAc
 import { TopicSessionChat } from "./TopicSessionChat.js";
 import { TopicMemoryTab } from "./TopicMemoryTab.js";
 import { CanvasSidebar, sidebarTabs, type SidebarTab } from "./CanvasSidebar.js";
-import { CanvasDetail, type CanvasSelection } from "./CanvasDetail.js";
+import { CanvasDetail, type CanvasSelection, type DetailPrimaryStatus } from "./CanvasDetail.js";
 import { useDragWidth } from "../lib/dragWidth.js";
 import { AgentTab } from "./AgentTab.js";
 import type { HostLink } from "../host/client.js";
@@ -19,6 +19,8 @@ import { RefPicker, type RefChoice } from "./RefPicker.js";
 import { CARD_H, CARD_MIN, CARD_W, managementHeight, NOTE_H, NOTE_MIN, NOTE_W, NoteCard, RefCard, refCardSize, TaskCard, taskCardSize } from "./cards.js";
 import { useChoicesFor } from "../lib/choices.js";
 import { taskModelSource } from "../lib/task-models.js";
+import { TaskModels } from "../lib/TaskModels.js";
+import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { DeleteGroupDialog } from "./DeleteGroupDialog.js";
 import { DeleteSelectionDialog, type CanvasDeletion } from "./DeleteSelectionDialog.js";
 import { canvasLinePolylines, polylineIntersectsRect } from "./selection.js";
@@ -1283,6 +1285,38 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     };
   });
 
+  const selectedPrimaryStatus = useMemo((): DetailPrimaryStatus | undefined => {
+    if (!selectedTask) return undefined;
+    if (selectedTask.archivedAt) return { label: "已归档 · 只读", tone: "idle" };
+    const own = sessionsByTask.get(selectedTask.id) ?? [];
+    const sessStatus = taskStatus(own);
+    const rootPage = selectedRoot ? taskFlow.homes.get(selectedRoot) : undefined;
+    const leadState = selectedTask.botLead;
+    const runState = leadState?.kind === "appointed" ? leadState.term.runState : undefined;
+    if (runState === "failed" || runState === "needs-reconciliation") return { label: leadRunLabel(selectedTask, sessions) || "主控异常", tone: "error" };
+    if (sessStatus === "error" || sessStatus === "interrupted") return { label: sessStatus === "error" ? "出错" : "被中断", tone: "error" };
+    if (sessStatus === "awaiting-approval") return { label: "待批准", tone: "attention", pulse: true };
+    if (sessStatus === "awaiting-answer") return { label: "等你回答", tone: "attention", pulse: true };
+    const publicDecisions = new Set(rootPage?.decisions.map((item) => item.id));
+    const humanCount = rootPage?.rootTaskId === selectedTask.id
+      ? decisions.filter((item) => publicDecisions.has(item.id) && decisionNeedsPerson(item, allTasks)).length
+      : 0;
+    if (humanCount > 0) return { label: `有 ${humanCount} 个问题待回答`, tone: "attention", pulse: true };
+    if (rootPage?.rootTaskId === selectedTask.id && rootPage.pendingUserReviewResultId) return { label: "待你验收", tone: "ok", pulse: true };
+    if (leadState?.kind === "pending-upgrade" || (leadState?.kind === "appointed" && leadState.term.state === "handing-off") || (leadState?.kind === "legacy" && leadState.state === "needs-bot")) {
+      return { label: leadRunLabel(selectedTask, sessions) || "待处理", tone: "attention", pulse: true };
+    }
+    const leadLabel = leadRunLabel(selectedTask, sessions);
+    if (leadLabel) {
+      if (runState === "running" || sessStatus === "running") return { label: leadLabel, tone: "running", pulse: true };
+      if (runState === "paused") return { label: leadLabel, tone: "attention" };
+      return { label: leadLabel, tone: "idle" };
+    }
+    if (sessStatus === "running") return { label: "运行中", tone: "running", pulse: true };
+    if (sessStatus === "awaiting-review") return { label: "待审阅", tone: "attention" };
+    return { label: COLUMN_NAMES[selectedTask.column], tone: selectedTask.column === "done" ? "ok" : selectedTask.column === "review" ? "attention" : "idle" };
+  }, [selectedTask, sessionsByTask, selectedRoot, taskFlow.homes, decisions, allTasks, sessions]);
+
   return (
     <section className="canvas-page" aria-label="画布" data-task-list={taskList || undefined}>
       <div className="toaster">
@@ -1838,6 +1872,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
             topics={topics}
             sessions={sessions}
             workspaces={workspaces}
+            profiles={profiles}
+            choices={modelChoices}
+            primaryStatus={selectedPrimaryStatus}
             stacked={taskList}
             focusDetail={detailFocus}
             onLocateTask={locateTask}
@@ -1845,12 +1882,14 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
             onFold={selectedTask?.lead ? () => toggleFold(selectedTask.id) : undefined}
             folded={foldedBranches.has(selectedTask?.id ?? "")}
             renderWorkflow={selectedTask && (selectedRoot || selectedTask.botLead || selectedTask.leadMode === "local") ? <div className="lead-workflow" key={`${selectedTask.id}:${attentionFromNavigation ? focusTask?.nav : ""}`}>
-              <LeadRun link={link} task={selectedTask} sessions={sessions} botsEnabled={botsEnabled} onOpen={onOpenTask} directory={{
+              <LeadRun link={link} task={selectedTask} sessions={sessions} botsEnabled={botsEnabled} compact modelNode={
+                <TaskModels sessions={sessionsByTask.get(selectedTask.id) ?? []} profiles={profiles} choices={selectedTask.remote ? new Map() : modelChoices} planned={selectedTask.plannedModel} />
+              } onOpen={onOpenTask} directory={{
                 link, bots, tasks: allTasks, topics, workspaces, profiles, onTask: onOpenTask, onCanvas: (_topic, id) => locateTask(id),
               }} onChooseUpgrade={pendingLegacyUpgrade ? () => setLeadSeed({ source: { kind: "manual" }, intent: "upgrade", taskId: selectedTask.id, title: selectedTask.title,
                 topicTitle: pendingLegacyUpgrade.topicTitle, summary: pendingLegacyUpgrade.summary || selectedTask.title }) : undefined} />
               {selectedRoot && <LeadWorkflowPanel link={link} task={selectedTask} root={taskFlow.homes.get(selectedRoot)} pages={taskFlow.selected?.pages ?? []} selectedRow={taskFlow.rows.get(selectedTask.id)} pending={taskFlow.selected?.loading ?? taskFlow.loading} error={taskFlow.selected?.error}
-                decisions={decisions} tasks={allTasks} online={online} focusReview={attentionFromNavigation?.resultId} focusDecision={attentionFromNavigation?.decisionId} onRefresh={() => taskFlow.refresh(selectedRoot)} onMore={taskFlow.more} onLocate={locateTask} onOpen={onOpenTask} />
+                decisions={decisions} tasks={allTasks} online={online} compact focusReview={attentionFromNavigation?.resultId} focusDecision={attentionFromNavigation?.decisionId} onRefresh={() => taskFlow.refresh(selectedRoot)} onMore={taskFlow.more} onLocate={locateTask} onOpen={onOpenTask} />
               }
             </div> : undefined}
             onChange={(next) => persist(next, shown)}

@@ -1,6 +1,7 @@
 import { createContext, useState, type CSSProperties } from "react";
 import { botMascotAvatar, botMascotId, PICKABLE_BOT_MASCOT_IDS, type BotMascotId, type StudioBot } from "@amo-studio/protocol";
 import { IconPeople } from "../chat/icons.js";
+import { openStation } from "./botSurface.js";
 import "./botAvatar.css";
 
 export const TranscriptBots = createContext<readonly StudioBot[]>([]);
@@ -28,20 +29,46 @@ export function botAvatarHue(name: string) {
   return [...name.trim()].reduce((value, char) => (value * 31 + char.codePointAt(0)!) % 360, 88);
 }
 
-export function BotAvatar({ name, avatar, size = 24 }: { name: string; avatar?: string | null; size?: number }) {
+export function openAvatarStation(botId: string) {
+  if (document.body.classList.contains("studio-workbench")) {
+    // 原生看板成员浮层位于浏览器顶层，需在工位打开前收起。
+    document.querySelector<HTMLElement>(".card-bot-list:popover-open")?.hidePopover();
+    openStation(botId);
+  } else void window.amo?.openInWorkbench?.({ botId });
+}
+
+/** 模板、待创建的形象和外部平台账号没有本机工位，显式传 null。 */
+export function BotAvatar({ botId, name, avatar, size = 24, onOpen = openAvatarStation }: {
+  botId: string | null | undefined; name: string; avatar?: string | null; size?: number; onOpen?(id: string): void;
+}) {
   const [broken, setBroken] = useState<string | null>(null);
   const hue = botAvatarHue(name);
   const src = botAvatarSrc(avatar);
   const style = { width: size, height: size, fontSize: Math.round(size * .47), "--avatar-hue": hue } as CSSProperties;
-  return <span className="bot-avatar" aria-hidden="true" style={style}>
+  const title = botId ? `打开${name}的机器人工位` : undefined;
+  return <span className="bot-avatar" aria-hidden={botId ? undefined : true} style={style}
+    role={botId ? "button" : undefined} tabIndex={botId ? 0 : undefined} title={title} aria-label={title}
+    onPointerDown={botId ? e => {
+      // 拖动来源在外层监听 pointerdown，实际拖动后由它捕获指针、取消点击。
+      if (!e.currentTarget.closest("[data-bot-source]")) e.stopPropagation();
+    } : undefined}
+    onMouseDown={botId ? e => { e.stopPropagation(); e.preventDefault(); } : undefined}
+    onDoubleClick={botId ? e => e.stopPropagation() : undefined}
+    onClick={botId ? e => { e.stopPropagation(); e.preventDefault(); onOpen(botId); } : undefined}
+    onKeyDown={botId ? e => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (!e.repeat) onOpen(botId);
+    } : undefined}>
     {src && broken !== src ? <img src={src} alt="" draggable={false} onError={() => setBroken(src)} /> :
       <span className="bot-avatar-face" />}
   </span>;
 }
 
 export function BotGroupAvatar({ members, size = 21 }: { members: readonly StudioBot[]; size?: number }) {
-  return <span className="bot-group-faces" aria-hidden="true">
-    {members.slice(0, 2).map((bot) => <BotAvatar key={bot.id} name={bot.name} avatar={bot.avatar} size={size} />)}
+  return <span className="bot-group-faces">
+    {members.slice(0, 2).map((bot) => <BotAvatar botId={bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={size} />)}
     {!members.length && <span className="bot-group-empty-face" style={{ width: size, height: size }}><IconPeople /></span>}
   </span>;
 }

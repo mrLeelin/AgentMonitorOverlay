@@ -124,7 +124,7 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
               <span className="search-kind">{hit.kind === "task" ? "任务" : hit.kind === "session" ? "会话" : hit.where}</span>
               <span className="search-main">
                 <span className="search-title">
-                  {hit.kind === "bot" && <BotAvatar name={hit.title} avatar={hit.avatar} size={20} />}
+                  {hit.kind === "bot" && <BotAvatar botId={hit.id} name={hit.title} avatar={hit.avatar} size={20} />}
                   {markParts(hit.title, tokens).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : <span key={k}>{p.text}</span>))}
                 </span>
                 <span className="search-where">

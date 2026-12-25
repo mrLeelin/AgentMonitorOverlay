@@ -31,11 +31,11 @@ export async function openBotDesktop(id: string) {
 
 // The sidebar's capture handler imports folders as projects. Leave directories to that path,
 // and intercept only a drop on an actual registered robot, never the rest of the sidebar.
-export function BotDesktopDrop({ link, bots, live, state }: { link: HostLink; bots: readonly StudioBot[]; live: boolean; state: StateSnapshot }) {
+export function BotDesktopDrop({ link, bots, live, state, suspended }: { link: HostLink; bots: readonly StudioBot[]; live: boolean; state: StateSnapshot; suspended: boolean }) {
   const enabled = useLab();
   const [draft, setDraft] = useState<{ botId: string; files: File[] }>();
   useEffect(() => {
-    if (draft) return;
+    if (draft || suspended) return;
     const frame = targetFrame();
     const hint = document.createElement("div");
     hint.className = "robot-desktop-hint";
@@ -78,13 +78,13 @@ export function BotDesktopDrop({ link, bots, live, state }: { link: HostLink; bo
     window.addEventListener("dragend", clear, options);
     window.addEventListener("blur", clear, options);
     return () => { controller.abort(); clear(); };
-  }, [draft, live, enabled]);
+  }, [draft, live, enabled, suspended]);
   const bot = bots.find(b => b.id === draft?.botId);
   const size = useDialogSize("amo.botDesktopDrop.size.v1", 380, 300, true);
   if (!draft || !bot) return null;
   return <Modal portal testId="bot-desktop-drop" className={"bot-action" + (size.customized ? " is-resized" : "")} style={size.style} backdropClassName="bot-action-layer" label="文件提问" onClose={() => setDraft(undefined)}>
     <header className="bot-action-head">
-      <h2><BotAvatar name={bot.name} avatar={bot.avatar} size={22}/> {bot.name}</h2>
+      <h2><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22}/> {bot.name}</h2>
       <div className="bot-action-head-tools">
         <button type="button" className="btn-ghost small" onClick={() => setDraft(undefined)}>关闭</button>
       </div>
@@ -321,7 +321,7 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
       if (!busy) accept(pasted);
     }}>
     {desktop && <header className="robot-desktop-bar titlebar">
-      <BotAvatar name={bot.name} avatar={bot.avatar} size={folded ? 34 : 24} />
+      <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={folded ? 34 : 24} />
       <strong>{folded && hover ? over || "松手加入" : bot.name}</strong>
       {!folded && <><button type="button" title="停靠到屏幕左侧" aria-label="左停靠" onClick={() => dock("left")}>⇤</button>
         <button type="button" title="停靠到屏幕右侧" aria-label="右停靠" onClick={() => dock("right")}>⇥</button></>}
@@ -335,7 +335,7 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
       {video && videos.length > 1 && <small role="status">还有 {videos.length - 1} 段视频排队，关闭当前预览后查看下一段。</small>}
       {video && <OutsideVideo file={video} disabled={busy || processing} beginPreparation={beginPreparation} onClose={()=>setVideos(list=>list.slice(1))} onFrame={(f,t)=>{attach.addImages([f]);append("请分析第 "+t.toFixed(2)+" 秒的画面。");}}/>}
       {((!outside && !video) || hover) && <div className="robot-desktop-drop">
-        <BotAvatar name={bot.name} avatar={bot.avatar} size={42} />
+        <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={42} />
         <div><strong>{hover && over ? over : action}</strong><p>图片以附件发送，{enabled(98) && "视频可选帧，"}其他文件只引用路径。</p></div>
       </div>}
       <div className="robot-desktop-files">

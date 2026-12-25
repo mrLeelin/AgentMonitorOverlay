@@ -127,7 +127,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
   const card = plan.candidates?.find(row => row.taskId === original);
   return <Modal portal labelledBy={heading} busy={busy} onClose={onClose} className="bot-home-work-dialog">
     <h2 id={heading}>{title}</h2>
-    <div className="bot-home-work-identity"><BotAvatar name={bot.name} avatar={bot.avatar} size={30} /><strong>{bot.name}</strong>{model.content}</div>
+    <div className="bot-home-work-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} /><strong>{bot.name}</strong>{model.content}</div>
     {plan.project && <div className="side-note">开工项目 {plan.project.name}</div>}
     <blockquote>{visibleText.trim()}</blockquote>
     {plan.confirmation && <p>确认后，机器人可以在这个项目中{plan.kind === "lead" ? "为复杂需求建主控任务并带队" : "为明确的独立工作建普通任务并开工"}。同类委托不再重复询问，可在「工作范围」撤销授权。</p>}

@@ -1,14 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { projectWorkspaces, taskWhere, type CanvasDoc, type CanvasEdge, type CanvasItem, type Id, type Rect, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { projectWorkspaces, taskWhere, type CanvasDoc, type CanvasItem, type Id, type ModelProfile, type ProfileChoices, type Rect, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { COLUMN_NAMES, taskSessionLook, taskSessions } from "../lib/status.js";
 import { placeBeside, updateGroup } from "./geometry.js";
 import { DeleteButton } from "./DeleteButton.js";
-import { TaskManagement } from "../task/TaskManagement.js";
 import { TaskContext } from "../task/TaskContext.js";
+import { TaskModels } from "../lib/TaskModels.js";
 import { latestMainSession } from "../gitreview/logic.js";
 import type { HostLink } from "../host/client.js";
 
 export type CanvasSelection = { kind: "node"; id: Id } | { kind: "group"; id: Id } | null;
+
+export interface DetailPrimaryStatus {
+  label: string;
+  tone: "ok" | "attention" | "error" | "running" | "idle";
+  pulse?: boolean;
+}
 
 export interface DetailProps {
   link: HostLink;
@@ -21,6 +27,9 @@ export interface DetailProps {
   topics?: readonly Topic[];
   sessions: readonly Session[];
   workspaces: readonly Workspace[];
+  profiles?: readonly ModelProfile[];
+  choices?: ReadonlyMap<string, ProfileChoices | null>;
+  primaryStatus?: DetailPrimaryStatus;
   onChange(next: CanvasDoc): void;
   /** A change made on the canvas as it is when it lands (typed text saved late must not undo a move made meanwhile). */
   onEdit(apply: (doc: CanvasDoc) => CanvasDoc): void;
@@ -43,7 +52,7 @@ export interface DetailProps {
 }
 
 /** The box's width; less on a narrow canvas. */
-const BOX_W = 300;
+const BOX_W = 324;
 /** Kept clear of the tool row at the top and the zoom bar at the bottom of the canvas. */
 const MARGIN = { side: 10, top: 52, bottom: 56 };
 
@@ -97,7 +106,7 @@ export function CanvasDetail({ anchor, avoid, area, hidden, onClose, stacked, fo
   );
 }
 
-function DetailContent({ link, doc, selection, tasks, dependencyCandidates, allTasks = tasks, topics = [], sessions, workspaces, onChange, onEdit, onClearSelection, onDeleteGroup, onOpenTask, onLocateTask, keepTaskCard, onFold, folded, renderWorkflow, onDescribe, newId, renderItem }: DetailProps) {
+function DetailContent({ link, doc, selection, tasks, allTasks = tasks, topics = [], sessions, workspaces, profiles = [], choices = new Map(), primaryStatus, onChange, onEdit, onClearSelection, onDeleteGroup, onOpenTask, onLocateTask, keepTaskCard, onFold, folded, renderWorkflow, onDescribe, renderItem }: DetailProps) {
   const [contextTaskId, setContextTaskId] = useState<Id>();
   if (selection.kind === "group") {
     const group = doc.groups.find((g) => g.id === selection.id);
@@ -226,58 +235,106 @@ function DetailContent({ link, doc, selection, tasks, dependencyCandidates, allT
     );
   }
   if (!task) return null;
-  const look = taskSessionLook(taskSessions(task, sessions));
+  const ownSessions = taskSessions(task, sessions);
+  const look = taskSessionLook(ownSessions);
+  const statusPill: DetailPrimaryStatus = primaryStatus ?? (look
+    ? { label: look.label, tone: look.label === "出错" || look.label === "被中断" ? "error" : look.label === "运行中" ? "running" : look.label === "待批准" || look.label === "等你回答" || look.label === "待审阅" ? "attention" : "idle", pulse: look.label === "运行中" }
+    : { label: COLUMN_NAMES[task.column], tone: task.column === "done" ? "ok" : task.column === "review" ? "attention" : "idle" });
   const title = (id: Id) => allTasks.find((t) => t.id === id)?.title || "未命名任务";
   const before = doc.edges.filter((e) => e.to === task.id);
+  const manager = task.managerTaskId ? allTasks.find((t) => t.id === task.managerTaskId) : undefined;
+  const waitingSessions = !task.remote ? ownSessions.filter((item) => !item.archivedAt && (item.status === "awaiting-approval" || item.status === "awaiting-answer")) : [];
+  const hasContext = !task.remote && !!(task.lead || task.contextHint || task.managerTaskId);
   // Keep the entry visible; the same save guard explains duplicates and the exact cycle path.
 
   return (
-    <div className="side-section" role="group" aria-label="任务详情">
-      <span className="side-heading">{task.title || "未命名任务"}</span>
-      <span className="side-note">
-        {COLUMN_NAMES[task.column]} · <span style={{ color: look?.text }}>{look?.label ?? "未开始"}</span> ·{" "}
-        {taskWhere(task, workspaces)}
-      </span>
-      <TaskDescription task={task} onDescribe={onDescribe} />
-      {!task.remote && sessions.filter((item) => item.taskId === task.id && !item.archivedAt && (item.status === "awaiting-approval" || item.status === "awaiting-answer"))
-        .map((item) => <button key={item.id} type="button" className="link-btn" onClick={() => onOpenTask(task.id, item.id)}>
-          {item.status === "awaiting-approval" ? "处理原生审批" : "回答会话问题"} · {item.title || "原会话"}
-        </button>)}
-      {!task.remote && (task.lead || task.contextHint || task.managerTaskId) && <button type="button" className="link-btn" aria-expanded={contextTaskId === task.id} onClick={() => setContextTaskId(contextTaskId === task.id ? undefined : task.id)}>共同需求详情</button>}
-      {contextTaskId === task.id && <TaskContext link={link} task={task} tasks={allTasks} session={latestMainSession(sessions, task.id) ?? null} onDismiss={() => setContextTaskId(undefined)} />}
-      {renderWorkflow}
-      <TaskManagement link={link} task={task} tasks={allTasks} onOpenTask={onOpenTask} onDescribe={onDescribe} summaryOnly />
-      <button type="button" className="btn-ghost small" onClick={() => onOpenTask(task.id)}>
-        打开任务
-      </button>
-      {keepTaskCard ? <button type="button" className="btn-ghost small" onClick={onFold ?? (() => onOpenTask(task.id))}>{onFold ? folded ? "展开分支" : "收起分支" : "打开任务处理归属或归档"}</button> : <DeleteButton
-        icon="off"
-        title="只拿掉卡片：任务仍在专题里，依赖也保留；在任务页可以再放回来"
-        onClick={() => {
-          onChange({ ...doc, nodes: doc.nodes.filter((n) => n.id !== node.id) });
-          onClearSelection();
-        }}
-      >
-        从画布上拿掉（任务不变）
-      </DeleteButton>}
-      {(before.length > 0 || dependencyCandidates.length > 0) && <span className="side-subheading">前置任务</span>}
-      {before.length === 0 && dependencyCandidates.length > 0 && <span className="side-note">没有前置任务。</span>}
-      {before.map((e) => (
-        <div key={e.id} className="dep-row" data-testid="dependency">
-          {onLocateTask ? <button type="button" className="link-btn name" onClick={() => onLocateTask(e.from)}>{title(e.from)}</button> : <span className="name">{title(e.from)}</span>}
-          <button type="button" className="link-btn" aria-label={`移除前置任务 ${title(e.from)}`} onClick={() => onChange({ ...doc, edges: doc.edges.filter((x) => x.id !== e.id) })}>
-            移除
-          </button>
+    <div className="side-section canvas-detail-task" role="group" aria-label="任务详情">
+      <div className="canvas-detail-head">
+        <span className="side-heading">{task.title || "未命名任务"}</span>
+        <div className="canvas-detail-status-row">
+          <span className="canvas-detail-status-pill" data-tone={statusPill.tone} data-pulse={statusPill.pulse ? "true" : undefined}>
+            <span className="canvas-detail-status-dot" aria-hidden="true" />
+            {statusPill.label}
+          </span>
+          <span className="canvas-detail-where" title={taskWhere(task, workspaces)}>{taskWhere(task, workspaces)}</span>
         </div>
-      ))}
-      {dependencyCandidates.length > 0 && <AddDependency
-        key={task.id}
-        candidates={dependencyCandidates}
-        onAdd={(from) => {
-          const edge: CanvasEdge = { id: newId("e"), kind: "depends", from, to: task.id };
-          onChange({ ...doc, edges: [...doc.edges, edge] });
-        }}
-      />}
+        {!renderWorkflow && profiles.length > 0 && (
+          <div className="canvas-detail-models">
+            <TaskModels sessions={ownSessions} profiles={profiles} choices={task.remote ? new Map() : choices} planned={task.plannedModel} />
+          </div>
+        )}
+        <div className="canvas-detail-meta-row">
+          <TaskDescription task={task} onDescribe={onDescribe} />
+          {hasContext && (
+            <button type="button" className="link-btn canvas-detail-context-btn" aria-expanded={contextTaskId === task.id} onClick={() => setContextTaskId(contextTaskId === task.id ? undefined : task.id)}>
+              共同需求详情
+            </button>
+          )}
+        </div>
+        {contextTaskId === task.id && <TaskContext link={link} task={task} tasks={allTasks} session={latestMainSession(sessions, task.id) ?? null} onDismiss={() => setContextTaskId(undefined)} />}
+      </div>
+
+      <div className="canvas-detail-body">
+        {waitingSessions.map((item) => (
+          <button key={item.id} type="button" className="canvas-detail-action-banner" data-tone="attention" onClick={() => onOpenTask(task.id, item.id)}>
+            <span className="canvas-detail-action-main">
+              <strong>{item.status === "awaiting-approval" ? "处理原生审批" : "回答会话问题"}</strong>
+              <span className="canvas-detail-action-sub">{item.title || "原会话"} · 去任务页处理</span>
+            </span>
+            <span className="canvas-detail-action-arrow" aria-hidden="true">→</span>
+          </button>
+        ))}
+
+        {renderWorkflow}
+
+        {/* 画布详情框里的归属只做只读显示，不提供下拉编辑（2026-12-25 用户定）；改归属统一在任务页进行。 */}
+        {task.managerTaskId && (
+          <div className="canvas-detail-manager" data-testid="task-management">
+            <span className="canvas-detail-manager-label">上级主控</span>
+            {manager ? (
+              <button type="button" className="link-btn canvas-detail-manager-link" onClick={() => (onLocateTask ? onLocateTask(manager.id) : onOpenTask(manager.id))}>
+                {manager.title || "未命名主控"}
+              </button>
+            ) : (
+              <span className="side-note">主控不可用</span>
+            )}
+          </div>
+        )}
+
+        {/* 画布详情框里的前置任务只做只读展示，不允许手动增删（2026-12-25 用户定）。 */}
+        {before.length > 0 && (
+          <div className="canvas-detail-deps">
+            <span className="side-subheading">前置任务</span>
+            {before.map((e) => (
+              <div key={e.id} className="dep-row" data-testid="dependency">
+                {onLocateTask ? <button type="button" className="link-btn name" onClick={() => onLocateTask(e.from)}>{title(e.from)}</button> : <span className="name">{title(e.from)}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="canvas-detail-foot">
+        <button type="button" className="btn-ghost small canvas-detail-foot-primary" onClick={() => onOpenTask(task.id)}>
+          打开任务
+        </button>
+        {keepTaskCard ? (
+          <button type="button" className="btn-ghost small" onClick={onFold ?? (() => onOpenTask(task.id))}>
+            {onFold ? folded ? "展开分支" : "收起分支" : "打开任务处理归属或归档"}
+          </button>
+        ) : (
+          <DeleteButton
+            icon="off"
+            title="只拿掉卡片：任务仍在专题里，依赖也保留；在任务页可以再放回来"
+            onClick={() => {
+              onChange({ ...doc, nodes: doc.nodes.filter((n) => n.id !== node.id) });
+              onClearSelection();
+            }}
+          >
+            从画布上拿掉（任务不变）
+          </DeleteButton>
+        )}
+      </div>
     </div>
   );
 }
@@ -286,39 +343,12 @@ function DetailContent({ link, doc, selection, tasks, dependencyCandidates, allT
 function TaskDescription({ task, onDescribe }: { task: Task; onDescribe?: ((taskId: Id) => void) | undefined }) {
   return (
     <div className="side-desc" data-testid="side-description">
-      {task.description ? <p className="side-desc-text">{task.description}</p> : <span className="side-note">还没有说明。</span>}
+      {task.description ? <p className="side-desc-text" title={task.description}>{task.description}</p> : !onDescribe && <span className="side-note">还没有说明。</span>}
       {onDescribe && (
         <button type="button" className="link-btn" onClick={() => onDescribe(task.id)}>
           {task.description ? "编辑说明" : "添加说明"}
         </button>
       )}
-    </div>
-  );
-}
-
-function AddDependency({ candidates, onAdd }: { candidates: readonly Task[]; onAdd(taskId: Id): void }) {
-  const [value, setValue] = useState("");
-  return (
-    <div className="dep-add">
-      <select value={value} onChange={(e) => setValue(e.target.value)} aria-label="添加前置任务">
-        <option value="">选择前置任务…</option>
-        {candidates.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.title || "未命名任务"}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        className="btn-ghost small"
-        disabled={!value}
-        onClick={() => {
-          onAdd(value);
-          setValue("");
-        }}
-      >
-        添加
-      </button>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export function TaskReminder({ link, task, workspace, bots, disabled }: {
       <p className="employee-note">在 Focus 和所选机器人的工作页提醒。不会交办任务或启动模型。</p>
       <div className="employee-actions" role="group" aria-label="选择提醒机器人">
         {choices.map(b => <button type="button" className="btn-ghost small" key={b.id} aria-pressed={bot?.id === b.id} disabled={disabled}
-          onClick={() => select(b.id)}><BotAvatar name={b.name} avatar={b.avatar} size={18}/>{b.name}{!b.enabled && "（已暂停）"}</button>)}
+          onClick={() => select(b.id)}><BotAvatar botId={b.id} name={b.name} avatar={b.avatar} size={18}/>{b.name}{!b.enabled && "（已暂停）"}</button>)}
       </div>
       {bot && <ReminderChoice key={bot.id + task.id} link={link} bot={bot} task={task} disabled={!!disabled}/>}
     </>}

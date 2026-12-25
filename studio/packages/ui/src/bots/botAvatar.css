@@ -1,3 +1,5 @@
 .bot-avatar { display: inline-grid; flex: none; place-items: center; overflow: hidden; border-radius: 50%; background: hsl(var(--avatar-hue) 39% 87%); color: hsl(var(--avatar-hue) 51% 22%); font-weight: 700; line-height: 1; vertical-align: middle; }
 .bot-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bot-avatar[role="button"] { cursor: pointer; -webkit-app-region: no-drag; }
+.bot-avatar[role="button"]:is(:hover, :focus-visible) { outline: 2px solid var(--primary); outline-offset: 1px; }
 .bot-avatar-face { width: 78%; height: 78%; background: currentColor; mask: url("./bot-face.svg") center / contain no-repeat; }

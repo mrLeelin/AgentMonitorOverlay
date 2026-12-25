@@ -21,15 +21,16 @@ export async function readBotMarkdown(field: BotMarkdownField, file: File): Prom
   return text;
 }
 
-export function BotAvatarPicker({ draft, busy, change, run }: { draft: Pick<BotInput, "name" | "avatar">; busy: boolean; change: ChangeBotDraft; run(action: () => Promise<void>): Promise<void> }) {
+export function BotAvatarPicker({ botId, draft, busy, change, run }: { botId?: string; draft: Pick<BotInput, "name" | "avatar">; busy: boolean; change: ChangeBotDraft; run(action: () => Promise<void>): Promise<void> }) {
   const [open, setOpen] = useState(false);
   const gridId = useId();
   const current = botMascotId(draft.avatar);
   // 形象网格作为同级元素放在名称后面，由外层的 flex-wrap 换到下一整行，窄的头像列放不下它。
   return <>
     <div className="bot-avatar-picker" data-testid="bot-avatar-preview">
-      <button type="button" className="bot-avatar-trigger" aria-expanded={open} aria-controls={gridId} aria-label="选择形象" title="选择形象" disabled={busy} onClick={() => setOpen((value) => !value)}>
-        <BotAvatar name={draft.name} avatar={draft.avatar} size={54} />
+      {botId && <BotAvatar botId={botId} name={draft.name} avatar={draft.avatar} size={54} />}
+      <button type="button" className={botId ? "link-btn" : "bot-avatar-trigger"} aria-expanded={open} aria-controls={gridId} aria-label="选择形象" title="选择形象" disabled={busy} onClick={() => setOpen((value) => !value)}>
+        {botId ? "选择形象" : <BotAvatar botId={null} name={draft.name} avatar={draft.avatar} size={54} />}
       </button>
       <button className="link-btn" type="button" onClick={() => change("avatar", randomBotMascot(draft.avatar))} disabled={busy}>换一个</button>
       <label className="btn-ghost small bot-import">上传图片<input type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传头像图片" disabled={busy} onChange={(event) => {

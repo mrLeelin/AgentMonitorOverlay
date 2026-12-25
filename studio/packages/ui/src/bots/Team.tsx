@@ -49,7 +49,7 @@ export function Team({ taskId, link, openTask, profiles }: { taskId:string; link
   const name = (id: string) => board?.people.find(p => p.id === id)?.name ?? "待选";
   const member = (text: string) => {
     const person = board?.people.find(p => p.name === text);
-    return person ? <span className="tm-member"><BotAvatar name={text} avatar={person.avatar} size={18}/>{text}</span> : text;
+    return person ? <span className="tm-member"><BotAvatar botId={person.id} name={text} avatar={person.avatar} size={18}/>{text}</span> : text;
   };
   const capability = (id: string) => {
     const person = board?.people.find(p => p.id === id);
@@ -106,7 +106,7 @@ export function Team({ taskId, link, openTask, profiles }: { taskId:string; link
                   const kind = e.target.value as TeamKind;
                   change(r, {kind,input:TEAM_ROLES[kind][1],output:TEAM_ROLES[kind][2],returnTo: kind==="check" ? r.needs.at(-1) ?? "" : r.key}, {write:run.write.filter(x => x !== r.key)});
                 }}>{kinds.map(k => <option key={k} value={k}>{TEAM_ROLES[k][0]}</option>)}</select>
-                {who && <BotAvatar name={name(who)} avatar={board.people.find(p=>p.id===who)?.avatar} size={20}/>}
+                {who && <BotAvatar botId={who} name={name(who)} avatar={board.people.find(p=>p.id===who)?.avatar} size={20}/>}
                 <select aria-label={"本次成员 " + r.key} className="field" value={who} onChange={e => {
                   const id = e.target.value; change(r,{candidates: [...new Set([id,...r.candidates].filter(Boolean))]}, {members:{...run.members,[r.key]:id}});
                 }}><option value="">选择成员</option>{board.people.map(p => <option key={p.id} value={p.id} disabled={!p.available}>{p.name}{p.available ? "" : " · 不可用"}</option>)}</select>

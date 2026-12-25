@@ -93,7 +93,7 @@ export function BotsPage({ link, state, settings, startBotId, onOpenChat }: { li
             const status = bot.enabled ? "已启用" : "已停用";
             const selected = bot.id === editingId;
             return <button key={bot.id} type="button" className="bot-settings-bot" aria-pressed={selected} aria-label={bot.name} aria-description={`${profile}，${status}`} title={`${bot.name} · ${profile} · ${status}`} onClick={() => edit(selected ? undefined : bot.id)}>
-              <BotAvatar name={bot.name} avatar={bot.avatar} size={30} />
+              <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} />
               <span><strong>{bot.name}</strong><small><span>{profile}</span><span>· {status}</span></small></span>
               {selected && <IconCheck />}
             </button>;
@@ -331,7 +331,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       {section === "reception" && <BotReceptionSettings only={detail} draft={draft} enabled={enabled} disabled={busy} supportsPlane={supportsPlane} change={change} />}
       {(!workspace || section === "runtime") && <div className="bot-settings-details" hidden={section !== "runtime"}>
         {(!detail || detail === "identity") && <div className="bot-editor-identity">
-          <BotAvatarPicker draft={draft} busy={busy} change={change} run={perform} />
+          <BotAvatarPicker botId={id} draft={draft} busy={busy} change={change} run={perform} />
           <label className="bot-form-field">名称<input className="field" required maxLength={40} disabled={busy} {...textField("name")} /></label>
         </div>}
         {detail !== "identity" && <section className="bot-editor-section" aria-labelledby="bot-editor-runtime-title">

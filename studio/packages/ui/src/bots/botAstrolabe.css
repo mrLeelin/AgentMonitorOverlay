@@ -292,6 +292,7 @@
   pointer-events: none;
 }
 /* 星核外圈虚线环画在 canvas 上（随墙钟时间旋转），这里不再用 ::before。 */
+.astro-core .bot-avatar { pointer-events: auto; }
 .astro-core-active { font: 700 10.5px/1 var(--font-code); color: var(--primary); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .astro-core-dormant { font: 600 9.5px/1 var(--font-code); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 

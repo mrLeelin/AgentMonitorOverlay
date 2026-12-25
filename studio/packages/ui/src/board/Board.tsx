@@ -472,7 +472,7 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
   return <>
     <button type="button" className="card-bots" data-role={role} data-testid="card-bots" {...rosterTrigger(panelId)}
       aria-label={`查看任务机器人，${detail}`}>
-      <BotAvatar name={primary.name} avatar={primary.avatar} size={16} />
+      <BotAvatar botId={primary.id} name={primary.name} avatar={primary.avatar} size={16} />
       <span className="card-bot-name">{primary.name}</span>
       {!owner && members.length > 1 && <span className="card-bot-more">+{members.length - 1}</span>}
       <BotRoleIcon role={role} />
@@ -482,7 +482,7 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
       {open && (owner ? [owner, ...members] : members).map(bot => {
         const memberRole = bot.id === primary.id ? role : "协作";
         return <span key={bot.id} className="card-bot-row">
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={24} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={24} />
           <span>{bot.name}</span>
           <span><BotRoleIcon role={memberRole} />{memberRole}</span>
         </span>;
@@ -770,7 +770,7 @@ function TaskCard({
             aria-label={`查看 ${team.members.length} 位协作机器人`}>
             <BotRoleIcon role="协作" />
             <span className="card-bot-stack">
-              {team.members.slice(0, 3).map(bot => <BotAvatar key={bot.id} name={bot.name} avatar={bot.avatar} size={16} />)}
+              {team.members.slice(0, 3).map(bot => <BotAvatar botId={bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={16} />)}
               {team.members.length > 3 && <span className="card-bot-more">+{team.members.length - 3}</span>}
             </span>
           </button>

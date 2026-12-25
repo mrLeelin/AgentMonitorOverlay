@@ -55,12 +55,12 @@ export default function VideoNote({ link, player, name }: { link: HostLink; play
     </div>
     {frame && <Modal portal className={bot ? "bot-action" : "bot-action fp-video-picker"} backdropClassName="bot-action-layer" label="视频批注草稿" onClose={close}>
       <header className="bot-action-head">
-        <h2>{bot ? <><BotAvatar name={bot.name} avatar={bot.avatar} size={22}/> {bot.name}</> : "选择接收批注的机器人"}</h2>
+        <h2>{bot ? <><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22}/> {bot.name}</> : "选择接收批注的机器人"}</h2>
         <button type="button" className="btn-ghost small" onClick={close}>{bot ? "关闭草稿" : "取消"}</button>
       </header>
       {bot ? <div className="bot-action-body"><DesktopDraft key={bot.id} bot={bot} link={link} live files={frame.files} initialText={frame.text} /></div> :
         <div className="fp-video-bots">{bots.map(item => <button type="button" className="btn-ghost" key={item.id} onClick={() => setTarget(item.id)}>
-          <BotAvatar name={item.name} avatar={item.avatar} size={22}/> {item.name}
+          <BotAvatar botId={item.id} name={item.name} avatar={item.avatar} size={22}/> {item.name}
         </button>)}</div>}
     </Modal>}
   </>;

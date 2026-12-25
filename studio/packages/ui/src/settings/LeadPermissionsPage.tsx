@@ -459,7 +459,7 @@ function LeadPermissionsForm({
                 data-testid={`lp-bot-row-${bot.id}`}
               >
                 <div className="lp-bot-identity">
-                  <BotAvatar name={bot.name} avatar={bot.avatar} size={28} />
+                  <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
                   <div className="lp-item-info">
                     <strong>{bot.name}</strong>
                     <small>{bot.channelNote}</small>

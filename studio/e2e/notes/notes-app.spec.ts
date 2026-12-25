@@ -73,6 +73,12 @@ test("离线选区草稿在重载后经 Studio 核对一次交办，打开原卡
     await panel.getByLabel("交办项目").selectOption(workspace.id);
     const recipient = panel.getByRole("button", { name: bot.name, exact: true });
     await expect(recipient.locator(".bot-avatar img")).toBeVisible();
+    await recipient.locator(".bot-avatar").click();
+    const station = studio.page.getByTestId("bot-action");
+    await expect(station).toHaveAccessibleName("机器人工位 · " + bot.name);
+    await studio.page.keyboard.press("Escape");
+    await expect(station).toHaveCount(0);
+    await expect(recipient).toHaveAttribute("aria-pressed", "false");
     await recipient.click();
     await panel.getByText("预览本次交办").click();
     await expect(panel.locator(".nw-preview")).toContainText("选区助手");
@@ -91,8 +97,8 @@ test("离线选区草稿在重载后经 Studio 核对一次交办，打开原卡
     await pad.reload();
     await pad.getByText("交办草稿").click();
     await panel.getByText("查证原操作 · 不重发").click();
-    await expect(panel.getByText("打开成果")).toBeEnabled({ timeout: 20000 });
-    await panel.getByText("打开成果").click();
+    await expect(panel.getByText("打开产出")).toBeEnabled({ timeout: 20000 });
+    await panel.getByText("打开产出").click();
     await expect(panel.locator("fieldset > pre")).toContainText("暂无正式交付");
     const state = await studio.api<StateSnapshot>("GET","/api/state");
     const created = state.tasks.filter(t => t.holderBot?.id === bot.id);
@@ -103,13 +109,13 @@ test("离线选区草稿在重载后经 Studio 核对一次交办，打开原卡
       acceptanceChecks: [{ criterion: "选区", status: "verified", detail: "已核对" }] });
     await resultIn(studio, created[0]!.id, "submitted", 30000);
     await expect(async () => {
-      await panel.getByText("打开成果").click();
+      await panel.getByText("打开产出").click();
       await expect(panel.locator("fieldset > pre")).toContainText("便签成果", {timeout: 1000});
     }).toPass({timeout: 20000});
     await panel.locator("fieldset > pre").scrollIntoViewIfNeeded();
     await screenshot(notes, "notes", "note-work-bound", pad, "scratchpad");
     await panel.getByText(/解除绑定/).click();
-    await expect(panel.getByText("打开成果")).toHaveCount(0);
+    await expect(panel.getByText("打开产出")).toHaveCount(0);
     const s = state.sessions.find(s => s.taskId === created[0]!.id)!;
     const sent = await studio.api<{type:string;text:string}[]>("GET","/api/sessions/"+s.id+"/items");
     const messages = sent.filter(i => i.type === "user" && i.text.includes(selected));

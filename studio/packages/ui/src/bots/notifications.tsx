@@ -10,7 +10,7 @@ export function useBotNotifications(bots: readonly StudioBot[], localName?: stri
     const avatar = bots.find(bot => bot.id === event.botId)?.avatar;
     const label = { approval: "需要授权", completed: "已回复", failed: "回复失败" }[event.notice];
     showToast({
-      icon: <BotAvatar name={event.botName} avatar={avatar} size={20} />,
+      icon: <BotAvatar botId={event.botId} name={event.botName} avatar={avatar} size={20} />,
       text: (localName ? localName + " · " : "") + `${event.botName} · ${label}`,
       error: event.notice === "failed",
     });

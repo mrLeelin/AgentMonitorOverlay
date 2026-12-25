@@ -101,7 +101,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
   const topicTaskCount = hasTopic && archiveReason ? planeBotTopicTaskCount(tasks, rootTaskId, topicId) : 0;
   const canArchiveTopic = topicTaskCount > 0;
   const plan = job.state === "awaiting-approval";
-  const identity = <span className="plane-job-identity"><BotAvatar name={botName} avatar={botAvatar} size={job.delivery ? 18 : 24} />{botName}</span>;
+  const identity = <span className="plane-job-identity"><BotAvatar botId={job.botId} name={botName} avatar={botAvatar} size={job.delivery ? 18 : 24} />{botName}</span>;
   const ticketLabel = <>{job.item.number} · {identity}</>;
   const status = task?.archivedAt ? "工单已归档" : planeBotStatus(job, task?.column === "done");
   const decisionPreview = job.decisions?.[0]?.question;

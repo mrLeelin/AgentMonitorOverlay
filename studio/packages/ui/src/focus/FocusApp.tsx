@@ -378,7 +378,7 @@ export function FocusApp() {
     const bot = botsById.get(botId);
     const name = bot?.name || title(s);
     const chat = bot ? botChatName(s, bot.homeSessionId) : s.title || "未命名聊天";
-    return { title: `${name} · ${chat}`, avatar: <BotAvatar name={name} avatar={bot?.avatar} size={28} /> };
+    return { title: `${name} · ${chat}`, avatar: <BotAvatar botId={botId} name={name} avatar={bot?.avatar} size={28} /> };
   };
   const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
   /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
@@ -414,7 +414,7 @@ export function FocusApp() {
     addBotRow(bot.id, <div key={session.id} className="focus-entry" data-tone="reply" data-testid="focus-bot-reply">
       <button type="button" className="focus-row" title="在工作台打开机器人主聊天" onClick={() => goTo(session.id, session.taskId)}>
         <span className="focus-avatar-wrap">
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={28} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
           <span className="focus-avatar-badge reply" aria-hidden="true" />
         </span>
         <span className="focus-row-text">
@@ -466,7 +466,7 @@ export function FocusApp() {
       <div className="focus-row-line">
         <button type="button" className="focus-row" title={topic ? "在工作台打开专题" : "在工作台打开主控"} onClick={() => openWorkingRoot(root)}>
           <span className="focus-avatar-wrap">
-            <BotAvatar name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={28} />
+            <BotAvatar botId={bot?.id} name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={28} />
             <span className="focus-avatar-badge run" aria-hidden="true" />
           </span>
           <span className="focus-row-text">
@@ -492,7 +492,7 @@ export function FocusApp() {
       leadRole={leadRole}
       managed={managed}
       managedToggle={managedToggle}
-      avatar={chat?.avatar ?? (holder && <BotAvatar name={holder.name} avatar={holder.avatar} size={24} />)}
+      avatar={chat?.avatar ?? (holder && <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={24} />)}
       brief={chat ? undefined : holder?.name ?? brief(s)}
       subs={runningSubs(s.id, workingSubs)}
       subsOpen={subsOpen.has(s.id)}
@@ -571,7 +571,7 @@ export function FocusApp() {
       <button type="button" className="focus-row" onClick={() => goTo(e.sessionId, e.taskId)} title={`${e.projectName} · ${e.failure!.reason}，在工作台打开任务`}>
         {bot ? (
           <span className="focus-avatar-wrap">
-            <BotAvatar name={bot.name} avatar={bot.avatar} size={28} />
+            <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
             <span className="focus-avatar-badge bad" aria-hidden="true" />
           </span>
         ) : (
@@ -616,7 +616,7 @@ export function FocusApp() {
     groups[category].push(<div key={item.resultId} className="focus-entry" data-tone={tone} data-testid="focus-lead-review">
       <button type="button" className="focus-row" onClick={() => goToLead(item)}>
         <span className="focus-avatar-wrap">
-          <BotAvatar name={term?.name ?? item.task.holderBot?.name ?? "Bot"} avatar={bot?.avatar ?? term?.avatar ?? item.task.holderBot?.avatar} size={28} />
+          <BotAvatar botId={ownerId} name={term?.name ?? item.task.holderBot?.name ?? "Bot"} avatar={bot?.avatar ?? term?.avatar ?? item.task.holderBot?.avatar} size={28} />
           <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
         </span>
         <span className="focus-row-text">
@@ -642,7 +642,7 @@ export function FocusApp() {
     addBotRow(planeBotId(job), <div key={job.id} className="focus-entry" data-tone={tone} data-testid="focus-plane-bot">
       <button type="button" className="focus-row" onClick={() => goToBot(job)}>
         <span className="focus-avatar-wrap">
-          <BotAvatar name={job.botName} avatar={job.botAvatar} size={28} />
+          <BotAvatar botId={tasks.get(job.botTaskId)?.botId ?? botIdsByTask.get(job.botTaskId)} name={job.botName} avatar={job.botAvatar} size={28} />
           <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
         </span>
         <span className="focus-row-text">

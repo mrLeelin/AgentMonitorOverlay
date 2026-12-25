@@ -37,7 +37,7 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
       {visible.map((bot) => {
         const checked = members.includes(bot.id);
         return <label key={bot.id} className="bot-member">
-          <BotAvatar name={bot.name} avatar={bot.avatar} size={30} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} />
           <span><strong>{bot.name}</strong><small>{bot.enabled ? bot.purpose : "已停用"}</small></span>
           <input type="checkbox" aria-label={bot.name} checked={checked} disabled={busy || (!checked && members.length >= 30)} onChange={() => setMembers(checked ? members.filter((id) => id !== bot.id) : [...members, bot.id])} />
         </label>;

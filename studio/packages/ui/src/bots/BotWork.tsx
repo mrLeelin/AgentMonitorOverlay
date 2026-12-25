@@ -80,7 +80,7 @@ export function BotWorkReport({ bot, link, work, sessionId, onOpen, onList }: Pr
   return <section className="employee-report" aria-label={delivery ? "工作汇报" : "任务提醒"}>
     <Bell size={15} />
     <button type="button" title={card.follow.report} onClick={() => onOpen(card.taskId)}>
-      <strong><BotAvatar name={bot.name} avatar={bot.avatar} size={16}/> {bot.name} · {card.title}</strong>
+      <strong><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={16}/> {bot.name} · {card.title}</strong>
       <span>{card.follow.report}</span>
     </button>
     {card.evidence && <Outcomes link={link} taskId={card.taskId} resultId={card.evidence.id}/>}
@@ -182,7 +182,7 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
         <span>{shown}</span><ChevronDown size={13} />
       </button>
       {expanded && <div className="employee-detail">
-        <p>{card.owner && <><BotAvatar name={card.owner} avatar={directory.bots.find(b => b.id === card.ownerId)?.avatar} size={16}/> {card.owner} 负责 · </>}{relativeTime(card.updatedAt)}更新</p>
+        <p>{card.owner && <><BotAvatar botId={card.ownerId} name={card.owner} avatar={directory.bots.find(b => b.id === card.ownerId)?.avatar} size={16}/> {card.owner} 负责 · </>}{relativeTime(card.updatedAt)}更新</p>
         {(card.progress || card.plan && !card.checklist) && <WorkProgress card={card}/>}
         {card.plan?.current && <p>当前步骤 · {card.plan.current}</p>}
         {card.checklist && <div className="employee-checklist">

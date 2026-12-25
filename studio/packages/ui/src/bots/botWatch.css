@@ -34,6 +34,7 @@ button.bot-watch-token:hover { border-color: var(--primary); background: var(--t
 .bot-watch-foot { border-top: 1px solid var(--border); padding-top: 12px; }
 .bot-watch-draw { flex: none; font-size: var(--fs-cap); }
 .bot-watch-stage, .bot-watch-line { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.bot-watch-face .bot-avatar { pointer-events: auto; }
 .bot-watch-line polyline { fill: none; stroke: var(--primary); stroke-dasharray: 3 7; stroke-linecap: round; stroke-width: 2.5px; }
 .bot-watch-pin, .bot-watch-face { position: absolute; display: grid; place-items: center; transform: translate(-50%, -50%); }
 .bot-watch-pin { min-width: 20px; height: 20px; padding-inline: 4px; border-radius: 12px; background: var(--primary); box-shadow: 0 0 0 2px var(--panel); color: var(--on-primary); font: 600 12px/1 var(--font-code); }

@@ -298,7 +298,7 @@ export function ProjectPermissions({ projects, workspaces, peers, busy, onChange
                   {peers.map((bot) => {
                     const selected = !!active.consultBotIds?.includes(bot.id);
                     return <button key={bot.id} type="button" className={`gc-chip${selected ? " selected" : ""}`} disabled={!enabled || (!selected && (active.consultBotIds?.length ?? 0) >= 3)} aria-pressed={selected} onClick={() => togglePeer(active, bot.id)}>
-                      <BotAvatar name={bot.name} avatar={bot.avatar} size={18} />
+                      <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={18} />
                       <span>{bot.name}</span>
                     </button>;
                   })}

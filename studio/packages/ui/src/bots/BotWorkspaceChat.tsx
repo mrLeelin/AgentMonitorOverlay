@@ -50,7 +50,7 @@ export function BotChatEmpty({ bot }: { bot: StudioBot }) {
   const long = isLongPurpose(purpose);
   const showFull = long && expanded;
   return <div className="bot-chat-empty" data-testid="bot-chat-empty">
-    <BotAvatar name={bot.name} avatar={bot.avatar} size={56} />
+    <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={56} />
     <h3>开始与 {bot.name} 聊天</h3>
     {purpose && !showFull && <p className="bot-chat-summary">{long ? summarizePurpose(purpose, bot.name) : purpose}</p>}
     {long && <button type="button" className="bot-chat-purpose-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

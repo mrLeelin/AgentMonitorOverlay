@@ -20,7 +20,7 @@ export function CapabilityChips({ refs, bots, disabled, onRemove, onAdd }: {
       const bot = bots.find(candidate => candidate.id === ref.id);
       const name = bot?.name ?? ref.name;
       return <span key={ref.id} className="bot-identity capability-chip" title={bot?.purpose || name}>
-        <BotAvatar name={name} avatar={bot?.avatar} size={19} />
+        <BotAvatar botId={ref.id} name={name} avatar={bot?.avatar} size={19} />
         <span>{name}{!bot && "（不可用）"}</span>
         <button type="button" className="btn-ghost small" aria-label={`移除${name}`} disabled={disabled} onClick={() => onRemove(ref.id)}>×</button>
       </span>;

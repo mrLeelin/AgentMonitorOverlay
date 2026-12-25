@@ -53,7 +53,7 @@ export function useAssignmentPreview(scope: string | null, targets: ReturnType<t
   const notice = (reopen = open) => prepared && <div className="assignment-ready" role="status">
     {changed ? "草稿或目标已变化，请重新核对交办。" : <>
       <b>待交办 · {prepared.project}</b>
-      {prepared.rows.map(row => <span key={row.id} title={row.title}><BotAvatar name={row.name} avatar={row.avatar} size={20}/>{row.name} · {row.appendTo ? "追加" : "新建"}「{row.title}」</span>)}
+      {prepared.rows.map(row => <span key={row.id} title={row.title}><BotAvatar botId={row.id} name={row.name} avatar={row.avatar} size={20}/>{row.name} · {row.appendTo ? "追加" : "新建"}「{row.title}」</span>)}
       <small>发送将使用已核对的要求和材料</small>
     </>}
     {(!changed || !!targets.recipients.length) && <button type="button" className="link-btn" onClick={changed ? reopen : review}>重新预览</button>}
@@ -285,7 +285,7 @@ export function AssignmentPreview(props: Props) {
       const receipt = row.receipt;
       const images = row.draft.materials.filter(m => m.kind === "图");
       return <article key={row.id} aria-label={row.name}>
-        <header><label>{!props.confirmHere && <input type="checkbox" checked={row.selected} disabled={busy || !!receipt} onChange={e => update(row.id, { selected: e.target.checked })}/>}<BotAvatar name={row.name} avatar={row.avatar} size={28}/>{row.name}</label>
+        <header><label>{!props.confirmHere && <input type="checkbox" checked={row.selected} disabled={busy || !!receipt} onChange={e => update(row.id, { selected: e.target.checked })}/>}<BotAvatar botId={row.id} name={row.name} avatar={row.avatar} size={28}/>{row.name}</label>
           <span>{receipt ? receipt.state === "unknown" ? "待核对送达" : receipt.state === "failed" ? "已建卡 · 启动失败" :
             receipt.state === "carded" ? "已建卡 · 未启动" : receipt.state === "started" ? "等待送达" : "已送达" :
             ready(row) ? (row.appendTo ? "追加到原卡" : "新建任务") + " · " + images.length + " 张图、" + (row.draft.materials.length - images.length) + " 份文件" : valid && !check ? "正在核对…" : "待核对"}</span>
@@ -306,7 +306,7 @@ export function AssignmentPreview(props: Props) {
               const owner = tasks.find(t => t.id === c.taskId)?.holderBot;
               return <div key={c.taskId}>
                 {c.thumbnail && <img src={attachmentUrl(link, c.thumbnail)} alt="原任务图片"/>}
-                <span>{[c.project, c.topic].filter(Boolean).join(" · ")} · {c.owner && <BotAvatar name={c.owner} avatar={owner?.avatar} size={18}/>} {c.owner ?? "未指定负责人"} · {c.status} · {new Date(c.updatedAt).toLocaleString()}</span>
+                <span>{[c.project, c.topic].filter(Boolean).join(" · ")} · {c.owner && <BotAvatar botId={owner?.id} name={c.owner} avatar={owner?.avatar} size={18}/>} {c.owner ?? "未指定负责人"} · {c.status} · {new Date(c.updatedAt).toLocaleString()}</span>
                 <button type="button" className="link-btn" disabled={busy} onClick={() => onTask(c.taskId)}>打开已有任务</button>
                 {c.target ? <label><input type="radio" disabled={busy} checked={row.appendTo === c.taskId} onChange={() => update(row.id, { appendTo: c.taskId })}/>追加到{c.target.label}</label> : <small>{c.reason}</small>}
               </div>;

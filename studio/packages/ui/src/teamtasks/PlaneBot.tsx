@@ -459,7 +459,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
               const meta = botMeta(bot);
               const pressed = botId === bot.id;
               return <button key={bot.id} type="button" className="plane-bot-choice" aria-pressed={pressed} disabled={busy} title={meta ? `${bot.name} · ${meta}` : bot.name} onClick={() => setSelectedBotId(bot.id)} onDoubleClick={() => { setSelectedBotId(bot.id); setStep("project"); }}>
-                <BotAvatar name={bot.name} avatar={bot.avatar} size={38} />
+                <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={38} />
                 <span className="plane-bot-choice-copy">
                   <strong className="plane-bot-choice-name">{bot.name}</strong>
                   {meta && <small className="plane-bot-choice-meta">{meta}</small>}

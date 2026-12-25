@@ -330,6 +330,7 @@ export function MentionList({ mentions, inline = false }: { mentions: ComposerMe
                 type="button"
                 role="option"
                 data-kind={o.kind}
+                aria-label={o.kind === "bot" ? o.name : undefined}
                 title={o.kind === "bot" && mentions.capability ? `给${o.name}发消息` : undefined}
                 aria-selected={i === mentions.highlight}
                 className={[i === mentions.highlight ? "hl" : "", o.sub ? "sub" : ""].filter(Boolean).join(" ") || undefined}
@@ -339,7 +340,7 @@ export function MentionList({ mentions, inline = false }: { mentions: ComposerMe
                   mentions.choose(o);
                 }}
               >
-                {o.kind === "bot" ? <span className="suggest-name bot-identity"><BotAvatar name={o.name} avatar={o.avatar} size={22} /><span>{o.name}</span></span> : <span className="suggest-name">{o.sub ? `└ 会话「${o.name}」` : o.name}</span>}
+                {o.kind === "bot" ? <span className="suggest-name bot-identity"><BotAvatar botId={o.id} name={o.name} avatar={o.avatar} size={22} /><span>{o.name}</span></span> : <span className="suggest-name">{o.sub ? `└ 会话「${o.name}」` : o.name}</span>}
                 <span className="suggest-hint">{o.hint}</span>
               </button>
             );

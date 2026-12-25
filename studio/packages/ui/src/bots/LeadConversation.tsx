@@ -103,7 +103,7 @@ export function BotLeadTopicsDialog({ directory, bot, sessions, canAppoint, onCl
   const canManage = canAppoint && bot.enabled;
   return <Modal portal className="lead-topics-dialog" labelledBy={heading} onClose={onClose}>
     <header className="lead-topics-heading">
-      <h2 className="modal-title bot-identity" id={heading}><BotAvatar name={bot.name} avatar={bot.avatar} />{bot.name} · 带队专题</h2>
+      <h2 className="modal-title bot-identity" id={heading}><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} />{bot.name} · 带队专题</h2>
     </header>
     <div className="lead-topic-list">
       {!led.length && <p className="side-note">还没有负责的专题。</p>}
@@ -118,7 +118,7 @@ export function BotLeadTopicsDialog({ directory, bot, sessions, canAppoint, onCl
         const native = live ? sessions.filter((session) => flow.roots.get(session.taskId ?? "") === task.id && !session.archivedAt && (session.status === "awaiting-approval" || session.status === "awaiting-answer")) : [];
         return <article className="lead-topic-card" key={task.id} data-testid="bot-lead-topic">
           <strong>{leadTargetLabel(task, directory.topics, directory.workspaces)}</strong>
-          <span className="bot-identity side-note"><BotAvatar name={term.name} avatar={term.avatar} size={16} />{task.managerTaskId ? "中控" : "总主控"} · {term.name} · {live ? leadRunLabel(task) : "已归档"}</span>
+          <span className="bot-identity side-note"><BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={16} />{task.managerTaskId ? "中控" : "总主控"} · {term.name} · {live ? leadRunLabel(task) : "已归档"}</span>
           <div className="lead-actions">
             <button type="button" className="btn-ghost small" onClick={() => live ? directory.onCanvas(task.topicId!, task.id) : directory.onTask(task.id)}> {live ? "打开专题画布" : "打开历史任务"}</button>
             {review && <button type="button" className="btn-ghost small" onClick={() => directory.onCanvas(task.topicId!, task.id, { resultId: review })}>待你验收</button>}

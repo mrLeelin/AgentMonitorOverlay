@@ -175,7 +175,7 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
               {...botSurface(() => ({ kind: "partner", key: bot.id, title: bot.name, text: "", hint: "松手与「" + bot.name + "」组队", memberIds: [bot.id], disabled: !bot.enabled || busy }))}
               aria-describedby={`team-status-${bot.id}`} title={`${bot.name} · ${model}\n${summarizePurpose(bot.purpose,bot.name)}`}
               onClick={() => { if (active?.bot.id !== bot.id) { setReport(undefined); setView({kind:"bots", botId:bot.id}); } }}>
-              <BotAvatar name={bot.name} avatar={bot.avatar} size={44} />
+              <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={44} />
               <span className="bot-team-copy"><strong>{bot.name}</strong>
                 <span className="bot-team-state" id={`team-status-${bot.id}`} data-category={category}>
                   <i />{statusLabels[status]}{!!detail.workUpdates?.[bot.id] && <small>· {detail.workUpdates[bot.id]} 条未读通知</small>}{!!tickets.length && <small>· {tickets.length} 张工单</small>}

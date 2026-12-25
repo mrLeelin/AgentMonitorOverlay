@@ -109,10 +109,10 @@ function WatchTrail({ world, rows, bot }: { world: HTMLElement; rows: Activity[]
   const points = trailPoints(rows, cards);
   const latest = points.at(-1);
   if (!latest) return <span>画布暂无关联卡片</span>;
-  return createPortal(<div className="bot-watch-stage" aria-hidden="true">
+  return createPortal(<div className="bot-watch-stage">
     <svg className="bot-watch-line"><polyline points={points.map(p => p.x + "," + p.y).join(" ")} /></svg>
     {points.map(({ id, x, y, waiting }, i) => <span key={id} className="bot-watch-pin" style={{ left: x, top: y }}>{i + 1}{waiting && "✋"}</span>)}
-    <span className="bot-watch-face" style={{ left: latest.x, top: latest.y }}><BotAvatar name={bot.name} avatar={bot.avatar} size={27} /></span>
+    <span className="bot-watch-face" style={{ left: latest.x, top: latest.y }}><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={27} /></span>
   </div>, world);
 }
 
@@ -125,7 +125,7 @@ function Guard({ watch, bot, rows, onTask }: { watch: Watch; bot: StudioBot; row
   const heading = "工作轨迹 · " + bot.name;
   return <>
     <button type="button" className="bot-watch-token" onClick={() => setOpen(true)} aria-label={heading} title={TOPIC_ALERTS}>
-      <BotAvatar name={bot.name} avatar={bot.avatar} size={21} />
+      <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={21} />
       <strong>{bot.name} · 专题提醒</strong><span>{rows.length} 项</span>
       {waiting > 0 && <b className="bot-watch-waiting">✋ {waiting} 项待处理</b>}
       <span className="bot-watch-trace">工作轨迹 ›</span>
@@ -141,7 +141,7 @@ function Guard({ watch, bot, rows, onTask }: { watch: Watch; bot: StudioBot; row
       {world && <WatchTrail world={world} rows={related} bot={bot} />}
     </>}
     {open && <Modal portal label={heading} className="bot-watch-detail" onClose={() => setOpen(false)} testId="bot-watch-detail">
-      <div className="bot-watch-head"><BotAvatar name={bot.name} avatar={bot.avatar} size={32} /><strong>{heading}</strong>
+      <div className="bot-watch-head"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={32} /><strong>{heading}</strong>
         <button className="btn-ghost small" type="button" onClick={() => setOpen(false)}>关闭</button></div>
       <div className="bot-watch-filter">
         <button type="button" aria-pressed={!onlyRelated} onClick={() => setRelated(false)}>专题任务 {rows.length}</button>
@@ -153,7 +153,7 @@ function Guard({ watch, bot, rows, onTask }: { watch: Watch; bot: StudioBot; row
           const role = relation(task, bot.id);
           const title = task.title || "未命名任务";
           return <div key={task.id} className="bot-watch-step" data-related={role || undefined}>
-            <span className="bot-watch-marker">{role && <BotAvatar name={bot.name} avatar={bot.avatar} size={22} />}</span>
+            <span className="bot-watch-marker">{role && <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22} />}</span>
             <button type="button" className="bot-watch-card" title={title} onClick={() => { setOpen(false); onTask(task.id); }}>
               <strong>{title}</strong>
               <span><b className={waiting ? "bot-watch-waiting" : undefined}>{waiting && "✋ "}{label}</b> · {role || "未参与"} · {relativeTime(updatedAt)}</span>
@@ -191,7 +191,7 @@ function Listener({ watch, bot, chat, link }: { watch: Watch; bot: StudioBot; ch
     } finally { if (mounted.current) setBusy(false); }
   }
   return <div className="bot-watch-token" data-testid="bot-listener">
-    <BotAvatar name={bot.name} avatar={bot.avatar} size={21} />
+    <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={21} />
     <strong>{bot.name} · 会话提醒</strong><span className="bot-watch-title" title={chat.title}>{chat.title || "新会话"}</span><span>{SESSION_LOOK[chat.status].label}</span>
     <button type="button" className="link-btn" disabled={busy || !acceptsBotMessages(bot)} onClick={() => void ask()} title={acceptsBotMessages(bot) ? "预览最近一条完整的 AI 回复" : "机器人已关闭消息"}>{busy ? "读取中…" : "请它点评"}</button>
     <button type="button" className="link-btn" onClick={() => save(watch, false)}>关闭会话提醒</button>

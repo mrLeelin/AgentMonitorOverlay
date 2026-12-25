@@ -160,7 +160,7 @@ export function BotBrief({ action, sessions, link, live, bots, tasks, workspaces
   return <div className="bot-brief">
     <div className="brief-scroll">
     {(!recipients[0] || recipients.length > 1) && <div className="bot-brief-people">{recipients.map((bot, i) => <span key={action.ids[i]}>
-      {bot && <BotAvatar name={bot.name} avatar={bot.avatar} size={21} />}{bot?.name ?? (delivered[action.ids[i]!] ? "成员已移除 · 已送达" : "成员已移除")}
+      {bot && <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={21} />}{bot?.name ?? (delivered[action.ids[i]!] ? "成员已移除 · 已送达" : "成员已移除")}
       {bot && delivered[bot.id] && <button type="button" className="link-btn" onClick={() => onChat(bot, delivered[bot.id]!)}>打开聊天</button>}
       {reports[action.ids[i]!] && <small role="alert">{reports[action.ids[i]!]}</small>}
     </span>)}</div>}

@@ -19,8 +19,8 @@ export interface DeliveryIdentity {
   profiles: readonly ModelProfile[];
 }
 
-function BotName({ name, avatar }: { name: string; avatar?: string | null }) {
-  return <span className="root-review-identity"><BotAvatar name={name} avatar={avatar} size={18} />{name}</span>;
+function BotName({ botId, name, avatar }: { botId: string; name: string; avatar?: string | null }) {
+  return <span className="root-review-identity"><BotAvatar botId={botId} name={name} avatar={avatar} size={18} />{name}</span>;
 }
 
 export function DeliveryAuthor({ result, identity }: { result: TaskResult; identity: DeliveryIdentity }) {
@@ -30,7 +30,7 @@ export function DeliveryAuthor({ result, identity }: { result: TaskResult; ident
   const profile = identity.profiles.find(item => item.id === result.profileId);
   const { effort } = result;
   return <span className="root-review-author">
-    {botId && <BotName name={attribution?.name ?? bot?.name ?? "历史机器人"} avatar={bot?.avatar} />}
+    {botId && <BotName botId={botId} name={attribution?.name ?? bot?.name ?? "历史机器人"} avatar={bot?.avatar} />}
     {result.model && <span className="root-review-identity">
       {profile ? <Mark profile={profile} small /> : <span className="root-review-model-icon" aria-hidden="true">◇</span>}
       {result.model} · 思考强度 {effort === undefined ? "未记录" : effort === null ? "默认" : effortLabel(effort)}
@@ -50,7 +50,7 @@ function ReviewRecord({ result, link, identity }: { result: TaskResult; link: Ho
   return <div className="root-review-record">
     {reviewerRole && <div className="root-review-author">
       <strong>{accepted ? "确认人" : result.reopened ? "原审核人" : "退回人"} · {reviewerRole}</strong>
-      {reviewer && <BotName name={reviewer.name} avatar={reviewer.avatar ?? identity.bots.find(bot => bot.id === reviewer.id)?.avatar} />}
+      {reviewer && <BotName botId={reviewer.id} name={reviewer.name} avatar={reviewer.avatar ?? identity.bots.find(bot => bot.id === reviewer.id)?.avatar} />}
       {at && <time dateTime={at}>{new Date(at).toLocaleString("zh-CN")}</time>}
     </div>}
     {result.manuallyCompletedAt && <div>手动完成记录 · {new Date(result.manuallyCompletedAt).toLocaleString("zh-CN")}</div>}
@@ -109,7 +109,7 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         <Markdown source={result.summary} />
         <RootDeliveryArtifacts key={result.id} link={link} result={result} />
         <ReviewRecord result={result} link={link} identity={identity} />
-        {!!result.participatingBots?.length && <div className="root-review-author">参与机器人 {result.participatingBots.map(member => <BotName key={member.id} name={member.name} avatar={identity.bots.find(bot => bot.id === member.id)?.avatar} />)}</div>}
+        {!!result.participatingBots?.length && <div className="root-review-author">参与机器人 {result.participatingBots.map(member => <BotName key={member.id} botId={member.id} name={member.name} avatar={identity.bots.find(bot => bot.id === member.id)?.avatar} />)}</div>}
         {riskCount > 0 && <div className="root-review-risk">
           <strong>本版有 {riskCount} 项需关注</strong>
           <button type="button" className="link-btn" onClick={onDiagnostics}>查看风险与验证记录</button>

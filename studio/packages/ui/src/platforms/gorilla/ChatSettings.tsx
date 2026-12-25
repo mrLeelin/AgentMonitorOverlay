@@ -287,7 +287,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
     {status?.robot && status.state !== "expired" && !pairing && <>
       <header className="gc-header">
         <div className="gc-identity">
-          <BotAvatar name={handler?.name ?? status.robot.name} avatar={handler?.avatar} size={34} />
+          <BotAvatar botId={handler?.id} name={handler?.name ?? status.robot.name} avatar={handler?.avatar} size={34} />
           <div className="gc-identity-text">
             <strong>{status.robot.name}</strong>
             <span>{handler?.name ?? "未选择处理 Bot"} · 已授权 {draft.projects.length} 个项目</span>
@@ -494,12 +494,12 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
                   <select id={`${id}-bot`} className="field gorilla-bot-select" value={handler?.id ?? ""} disabled={busy || !candidates.length} onChange={(event) => mutate((prev) => ({ ...prev, botId: event.target.value }), true)}
                     onKeyDown={(event) => { if (event.key === "Escape" && event.currentTarget.matches(":open")) event.stopPropagation(); }}>
                     <button type="button" title={handler?.name}>
-                      {handler && <BotAvatar name={handler.name} avatar={handler.avatar} size={26} />}
+                      {handler && <BotAvatar botId={handler.id} name={handler.name} avatar={handler.avatar} size={26} />}
                       <span className="gorilla-bot-name">{handler?.name ?? (candidates.length ? "选择 Studio Bot" : "暂无可用的 Bot")}</span>
                     </button>
                     <option value="" disabled hidden>选择 Studio Bot</option>
                     {candidates.map((bot) => <option key={bot.id} value={bot.id} title={bot.name}>
-                      <BotAvatar name={bot.name} avatar={bot.avatar} size={26} />
+                      <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={26} />
                       <span className="gorilla-bot-name">{bot.name}</span>
                     </option>)}
                   </select>

@@ -52,7 +52,7 @@ export function BotShare({ bot, runtime, jobs, onClose }: { bot: StudioBot; runt
   return <Modal portal label="分享 Bot" className="bot-dialog bot-share" backdropClassName="bot-backdrop" onClose={onClose}>
     <BotDialogHeader title="分享机器人" onClose={onClose} />
     <div className="bot-share-card">
-      <div className="bot-share-identity"><BotAvatar avatar={data.avatar} name={data.name} size={42} />
+      <div className="bot-share-identity"><BotAvatar botId={snapshot.bot.id} avatar={data.avatar} name={data.name} size={42} />
         <div><strong>{data.name}</strong><p className="settings-hint">{[data.model?.runtime, data.model?.model, data.model?.effort, data.model?.fast ? "Fast" : ""].filter(Boolean).join(" · ") || "使用接收方的本机模型"}</p></div>
       </div>
       <label className="bot-form-field">职责 · 仅修改此次分享

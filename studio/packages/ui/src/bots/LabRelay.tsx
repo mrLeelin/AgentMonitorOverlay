@@ -96,7 +96,7 @@ export function LabRelay({ bot, onManage, members, bots, profiles, link, onChat,
       <div className="duo-row"><strong>已发起 {letters.length} 条消息</strong>
         <small>关闭面板不停止已发送的请求</small></div>
       {letters.map(item => <article className="duo-turn" key={item.id}>
-        <div className="duo-row"><BotAvatar name={item.name} avatar={bots.find(b => b.id === item.botId)?.avatar} size={20}/><b>{item.name}</b>
+        <div className="duo-row"><BotAvatar botId={item.botId} name={item.name} avatar={bots.find(b => b.id === item.botId)?.avatar} size={20}/><b>{item.name}</b>
           <small role="status">{item.reply ? BOT_REQUEST_STATUS[item.reply.status] : item.error ? "未能确认" : "正在发送"}</small></div>
         {item.error && <p className="form-error">{item.error}</p>}
         {item.reply?.result && <div className="duo-result">{item.reply.result}</div>}
@@ -137,7 +137,7 @@ export function LabRelay({ bot, onManage, members, bots, profiles, link, onChat,
             return <label className="duo-row" key={peer.id}>
               <input type="checkbox" checked={checked} aria-label={peer.name} disabled={busy}
                 onChange={() => select(checked ? selected.filter(id => id !== peer.id) : [...selected, peer.id])} />
-              <BotAvatar name={peer.name} avatar={peer.avatar} size={28} />
+              <BotAvatar botId={peer.id} name={peer.name} avatar={peer.avatar} size={28} />
               <div className="duo-bio"><b>{peer.name}</b><p><Mark profile={profile} small/> {model} · 思考 {peer.effort ? effortLabel(peer.effort) : "默认"}</p><p title={peer.purpose}>{peer.purpose}</p></div>
             </label>;
           })}</div>
@@ -154,7 +154,7 @@ export function LabRelay({ bot, onManage, members, bots, profiles, link, onChat,
       {message.length > 20000 && <p className="form-error">请将发送内容精简至 20,000 字以内。</p>}
       <details><summary>预览消息全文</summary>
         <div className="duo-row">收件人 {!to.length && "尚未选择"}{to.map(({ bot: peer }) =>
-          <span key={peer.id}><BotAvatar name={peer.name} avatar={peer.avatar} size={16}/> {peer.name}</span>)}</div>
+          <span key={peer.id}><BotAvatar botId={peer.id} name={peer.name} avatar={peer.avatar} size={16}/> {peer.name}</span>)}</div>
         <div className="duo-result">{message}</div>
       </details>
       <div className="duo-row duo-footer">

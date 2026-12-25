@@ -502,9 +502,9 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
       const tip = kind === "session" ? (detail ? `${p.text}\n${detail}` : p.text) : detail;
       const body = kind === "session" ? <span className="amo-ref-label">{p.text}</span> : p.text;
       const surface = bot ? mentionSurface("机器人", p.text, bot.id) : mentionSurface(tag, p.text, target?.[2]);
-      if (navigate && bot) return <button type="button" key={i} {...surface} className="mention-link bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot} onClick={() => navigate("机器人", bot.id)}><BotAvatar name={name} avatar={bot.avatar} size={18} />{name}</button>;
+      if (navigate && bot) return <button type="button" key={i} {...surface} className="mention-link bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot} onClick={() => navigate("机器人", bot.id)}><BotAvatar botId={bot.id} name={name} avatar={bot.avatar} size={18} />{name}</button>;
       if (navigate && target) return <button type="button" key={i} {...surface} className="mention-link mention-token amo-ref" data-ref-kind={kind} data-ref-tag={tag} title={tip} data-testid="msg-mention" onClick={() => navigate(target[1]!, target[2]!)}>{body}</button>;
-      return bot ? <span key={i} {...surface} className="bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot}><BotAvatar name={name} avatar={bot.avatar} size={18} />{name}</span>
+      return bot ? <span key={i} {...surface} className="bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot}><BotAvatar botId={bot.id} name={name} avatar={bot.avatar} size={18} />{name}</span>
         : <span key={i} {...surface} className="mention-token amo-ref" data-ref-kind={kind} data-ref-tag={tag} title={tip} data-testid="msg-mention">{body}</span>;
     })
     : renderText(part));

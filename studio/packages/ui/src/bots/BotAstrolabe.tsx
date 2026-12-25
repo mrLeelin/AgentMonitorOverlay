@@ -964,7 +964,7 @@ export function BotAstrolabe({ link, bot, onSaved, onBusy, onAutoSaveStatus, edi
         <div className="astro-drop-callout">✦ 松手将技能点亮并挂载到星盘</div>
 
         <div className="astro-core">
-          <BotAvatar name={serverBot.name} avatar={serverBot.avatar} size={36} />
+          <BotAvatar botId={serverBot.id} name={serverBot.name} avatar={serverBot.avatar} size={36} />
           <span className="astro-core-active">{activeCount} 生效</span>
           <span className="astro-core-dormant">{dormantCount} 休眠</span>
         </div>
