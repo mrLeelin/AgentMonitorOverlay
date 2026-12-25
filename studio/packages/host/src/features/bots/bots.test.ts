@@ -592,6 +592,35 @@ it("stores an Orca mascot avatar and refuses unknown mascot ids", () => {
   expect(() => host.bots.save({ ...input, avatar: "mascot:" }, bot.id)).toThrow("头像格式无效");
 });
 
+it("keeps two queued patrols on independent sessions across a home reset", async () => {
+  const {host,store,runtime,root} = start();
+  const path = join(root,"project");
+  mkdirSync(path);
+  const project = host.projects.addWorkspace({path});
+  const bot = host.bots.save({...input,workspaceId:project.id});
+  const home = await host.bots.home(bot.id);
+  const open = runtime.startSession.bind(runtime);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {release = resolve;});
+  const opening = vi.spyOn(runtime,"startSession").mockImplementationOnce(async (...args) => {await gate; return open(...args);});
+  const patrol = (id:string) => host.bots.request(bot.id,{id,destination:"new",text:id},false,undefined,undefined,false,undefined,true);
+  const first = patrol("patrol-a");
+  await vi.waitFor(() => expect(opening).toHaveBeenCalled());
+  const reset = host.bots.home(bot.id,true);
+  const second = patrol("patrol-b");
+  release();
+  const [a,next,b] = await Promise.all([first,reset,second]);
+  expect(new Set([home.id,next.id,a.sessionId,b.sessionId]).size).toBe(4);
+  for (const request of [a,b]) {
+    await vi.waitFor(() => expect(host.bots.requests(null).find(item => item.id === request.id)).toMatchObject({
+      status:"completed",botId:bot.id,sessionId:request.sessionId,result:expect.any(String),
+    }));
+    expect(store.getSession(request.sessionId!)?.workspaceId).toBe(project.id);
+    expect(store.getSession(request.sessionId!)?.cwd ?? project.path).toBe(project.path);
+    expect(store.findItems(request.sessionId!,"user")).toHaveLength(1);
+  }
+});
+
 it("routes a request to the home once, ties the result to its own turn, and keeps the old chat on reset", async () => {
   const { host, store } = start();
   const bot = host.bots.save(input);

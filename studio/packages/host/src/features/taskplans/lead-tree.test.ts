@@ -14,6 +14,7 @@ import { planeProjectPathBlocked } from "../../store/plane-bot.js";
 import { roleCard } from "../guide/role.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 
 // 总主控的共享执行树 (2026-12-02, plans/lead-shared-worktree.md): only the top lead owns checkouts, one per project.
 
@@ -47,6 +48,21 @@ afterEach(async () => {
   await servers.close();
   store.close();
   removeTempDir(root);
+});
+
+it.each(["full-auto","read-only"])("rechecks the current read-only grant on resume and fork after %s", async permission => {
+  const plan = await service.taskPlans.propose(leadSession.id, {summary:"复验", tasks:[{title:"核验",execution:{kind:"project"}}]});
+  const id = plan.created![0]!.taskId;
+  const session = store.listSessions({taskId:id})[0]!;
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+  setTaskExecutionPermission(store,id,"read-only");
+  store.updateSession(session.id,{ options:{...session.options,permission} });
+  const last = (method:string) => servers.fakes.get("p-ds")!.calls.filter(c => c.method === method).at(-1)?.params;
+  await service.sessions.archive(session.id);
+  await service.sessions.unarchive(session.id);
+  expect(last("thread/resume")).toMatchObject({sandbox:"read-only"});
+  await service.sessions.fork(session.id);
+  expect(last("thread/fork")).toMatchObject({sandbox:"read-only"});
 });
 
 it("runs the top lead and every card it dispatches in one checkout, with no integration wait between them", async () => {
