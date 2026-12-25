@@ -37,3 +37,28 @@ it("shares four lanes across scans, including while several starts arrive togeth
   expect(new Set(seen).size).toBe(20);
   expect(queue.busy).toBe(false);
 });
+
+it("keeps the active work ahead of requested cards and coalesces duplicate requests in place", async () => {
+  const queue = new DispatchQueue(), seen: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  for (const key of ["one", "two", "three", "four"]) void queue.run(key, async () => { await held; });
+  const submit = (key: string, label = key) => queue.run(key, async () => { seen.push(label); });
+  void submit("history");
+  void submit("active");
+  queue.prioritize("active");
+  const first = submit("requested");
+  queue.prioritize("requested");
+  void submit("other");
+  queue.prioritize("other");
+  expect(submit("requested", "updated")).toBe(first);
+  queue.prioritize("requested");
+  queue.prioritize("one");
+  queue.prioritize("unknown");
+  const closed = queue.drain();
+  expect(seen).toEqual([]);
+  release();
+  await closed;
+  expect(seen).toEqual(["active", "updated", "other", "history"]);
+  expect(queue.busy).toBe(false);
+});

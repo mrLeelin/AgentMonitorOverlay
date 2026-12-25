@@ -1327,6 +1327,21 @@ describe("CodexRuntime", () => {
       expect(fakeCalls("turn/start")).toHaveLength(5);
     });
 
+    it("restores an explicitly opened session in the next free slot ahead of idle history", async () => {
+      const rows = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+        runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "stored-" + i })));
+      await until(() => rows.every(row => idle(row.id)()));
+      const selected = store.listSessions({ taskId }).at(-1)!;
+      const { next, release, given, restored } = holdingHost("thread/resume");
+      const goal = next.getGoal(selected.id), duplicate = next.getGoal(selected.id), all = restored();
+      try { await given; } finally { release(); }
+      await Promise.all([goal, duplicate, all]);
+      const calls = fakeCalls("thread/resume");
+      expect(calls).toHaveLength(rows.length);
+      expect(calls[4]?.params).toMatchObject({ threadId: selected.runtimeRef, excludeTurns: true });
+      expect(new Set(calls.map(c => (c.params as { threadId: string }).threadId)).size).toBe(rows.length);
+    });
+
     it("gives the Host an event loop turn between cold checkout validations", async () => {
       const rows = await Promise.all(Array.from({ length: 6 }, (_, i) =>
         runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "saved-" + i })));

@@ -117,7 +117,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private readonly liveClients = new Map<Id, CodexServerHandle["client"]>();
   /** Shutdown and transfer need the whole connection. A turn only depends on its own subscription. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
-  private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], Map<Id, Promise<void>>>();
+  private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], { queue: DispatchQueue; pending: Map<Id, Promise<void>> }>();
   private nextRestoreCheck = Promise.resolve();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
@@ -1759,8 +1759,10 @@ export abstract class CodexRuntime extends RuntimeBase {
           this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
         }
       }));
+      // Keep running work ahead of later requests, even if all four slots are in use.
+      if (priority(s)) queue.prioritize(s.id);
     }
-    this.restoringSessions.set(handle.client, pending);
+    this.restoringSessions.set(handle.client, { queue, pending });
     try { await Promise.all(pending.values()); }
     finally { this.restoringSessions.delete(handle.client); }
   }
@@ -2221,9 +2223,14 @@ export abstract class CodexRuntime extends RuntimeBase {
     const handle = await this.options.servers.ensure(profileId);
     if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     this.attach(handle);
-    const all = this.restore(handle), pending = this.restoringSessions.get(handle.client);
-    if (!pending || scope === "all") await all;
-    else if (scope !== "server") await pending.get(scope.id);
+    const all = this.restore(handle), restoring = this.restoringSessions.get(handle.client);
+    if (!restoring || scope === "all") await all;
+    else if (scope !== "server") {
+      // History is queued oldest first. The conversation just opened or messaged should
+      // not wait behind every idle subscription. Keep the same gate and binding checks.
+      restoring.queue.prioritize(scope.id);
+      await restoring.pending.get(scope.id);
+    }
     if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     return handle;
   }

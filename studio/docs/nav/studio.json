@@ -694,6 +694,7 @@
       "anchors": [
         { "label": "CodexRuntime", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "export abstract class CodexRuntime" },
         { "label": "重连先处理活动回合，空闲线程不拉全量历史", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private async resubscribe(" },
+        { "label": "新打开或收到消息的会话优先于空闲历史恢复", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "restoring.queue.prioritize(scope.id)" },
         { "label": "新派工与模型查询直接使用连接，旧会话等自己的订阅", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private async handleFor(" },
         { "label": "追加前复查原回合与消息归属", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "const steerTurn = st.activeTurnId" },
         { "label": "回合结束后接续未读消息", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private async afterGoalTurn(" },

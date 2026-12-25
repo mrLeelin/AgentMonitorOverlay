@@ -5,13 +5,22 @@ type Dispatch = { start: () => void; work: () => Promise<void>; done: Promise<vo
 /** Keep the concurrency limit across scans without making a late arrival wait for the slowest earlier start.
  * One follow-up per busy task is enough: its work reads the committed intent again when it gets a lane. */
 export class DispatchQueue {
+  private readonly priority = new Map<string, Dispatch>();
   private readonly pending = new Map<string, Dispatch>();
   private readonly running = new Map<string, Promise<void>>();
 
-  get busy(): boolean { return this.running.size > 0 || this.pending.size > 0; }
+  get busy(): boolean { return this.running.size > 0 || this.pending.size > 0 || this.priority.size > 0; }
+
+  /** Move only a waiting job, preserving its promise and the order of earlier requests. */
+  prioritize(key: string): void {
+    const job = this.pending.get(key);
+    if (!job) return;
+    this.pending.delete(key);
+    this.priority.set(key, job);
+  }
 
   run(key: string, work: () => Promise<void>): Promise<void> {
-    const queued = this.pending.get(key);
+    const queued = this.priority.get(key) ?? this.pending.get(key);
     if (queued) {
       queued.work = work;
       return queued.done;
@@ -30,17 +39,17 @@ export class DispatchQueue {
   }
 
   private pump(): void {
-    for (const [key, job] of this.pending) {
-      if (this.running.size === DISPATCH_CONCURRENCY) break;
+    for (const queue of [this.priority, this.pending]) for (const [key, job] of queue) {
+      if (this.running.size === DISPATCH_CONCURRENCY) return;
       if (this.running.has(key)) continue;
-      this.pending.delete(key);
+      queue.delete(key);
       this.running.set(key, job.done);
       job.start();
     }
   }
 
   async drain(): Promise<void> {
-    await Promise.allSettled([...this.running.values(), ...Array.from(this.pending.values(), job => job.done)]);
+    await Promise.allSettled([...this.running.values(), ...Array.from(this.priority.values(), job => job.done), ...Array.from(this.pending.values(), job => job.done)]);
   }
 }
 
