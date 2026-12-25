@@ -347,6 +347,30 @@ describe("放进待办 (2026-11-05)", () => {
     } finally { sent.mockRestore(); }
   });
 
+  it("keeps the filed snapshot and attachment prefix when adding new images and file references", async () => {
+    const [a, b, c] = ["原图", "截图", "补图"].map(name => service.attachments.save(Buffer.from(name), { name: name + ".png", mime: "image/png" }).id) as [string, string, string];
+    const base = "原文【图片 1：原图.png】【资源 1：a.md】";
+    const refs = "\n\n提到的任务：\n- @记录：原单";
+    const files = "\n\n引用文件：\n- a.md（说明：文中资源 1）";
+    const { task } = await service.tasks.createTask({ workspaceId: alpha.id, firstMessage: { text: base + refs + files, attachments: [a] } });
+    const extra = "补充【图片 2：截图.png】【图片 3：补图.png】【资源 2：b.md】";
+    const supplement = extra + "\n\n引用文件：\n- b.md（说明：文中资源 2）";
+    const text = base + "\n\n" + extra + refs + files + "\n- b.md（说明：文中资源 2）";
+    const input = { profileId: "p-ds", text, attachments: [a, b, c], todoStart: { bodyLength: base.length, supplement, addedImages: 2 } };
+    const start = (request = input) => service.tasks.addSession(task.id, request, undefined, undefined, true);
+    await expect(start({ ...input, text: text.replace("原文", "旧文") })).rejects.toThrow(/待办说明/);
+    await expect(start({ ...input, attachments: [b, a, c] })).rejects.toThrow(/待办说明/);
+    await expect(start({ ...input, attachments: [a, b] })).rejects.toThrow(/待办说明/);
+    expect(store.listSessions({ taskId: task.id })).toHaveLength(0);
+    const sent = vi.spyOn(service.sessions, "sendMessage");
+    try {
+      const session = await start();
+      expect(sent).toHaveBeenCalledExactlyOnceWith(session.id, text, [a, b, c], [], expect.objectContaining({ fromPerson: true }));
+      expect(store.getTask(task.id)?.firstMessageAttachments).toBeUndefined();
+      await expect(start()).rejects.toThrow(/待办说明/);
+    } finally { sent.mockRestore(); }
+  });
+
   it("sends a personal first message through the composer with its original checks and deduplicated images", async () => {
     const task = store.createTask({ title: "看图", workspaceId: alpha.id });
     const images = ["第一张.png", "第二张.png"].map(name => service.attachments.save(Buffer.from(name), { name, mime: "image/png" }).id);

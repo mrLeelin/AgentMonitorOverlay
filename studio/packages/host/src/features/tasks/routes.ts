@@ -46,8 +46,13 @@ export function tasksRoutes(service: HostService): Route[] {
     route("POST /api/tasks/:id/sessions", async ({ params, body }) => {
       const input = obj(body);
       const waiting = service.taskPlans.checkPersonStart(params.id!, input.confirmed === true);
-      const session = await service.tasks.addSession(params.id!, input as never, undefined, waiting.map((task) => task.id), true);
-      service.taskPlans.recordPersonEarlyStart(params.id!, session.id, waiting);
+      const todo = input.todoStart;
+      const record = (sessionId: string) => service.taskPlans.recordPersonEarlyStart(params.id!, sessionId, waiting);
+      // The Bot inbox validates prerequisites on delivery, so record this confirmation before it runs.
+      const mention = todo && typeof todo === "object" && "bodyLength" in todo && "recipients" in todo
+        ? service.bots.prepareTodoMention(todo.recipients, input.text, record) : undefined;
+      const session = await service.tasks.addSession(params.id!, input as never, undefined, waiting.map((task) => task.id), true, mention);
+      if (!mention) record(session.id);
       return session;
     }, { remoteCopy: "forward" }),
     route("POST /api/tasks/:id/archive", ({ params }) => service.orchestration.archiveTaskByUser(params.id!), { remoteCopy: "forward" }),

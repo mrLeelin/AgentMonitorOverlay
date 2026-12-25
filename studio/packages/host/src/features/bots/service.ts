@@ -1195,16 +1195,31 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
   mentionMany(raw: Record<string, unknown>) {
     const id = boundedText(raw.id, "提及编号", 80);
     if (!/^[\w-]+$/u.test(id)) throw new HostError("bad_request", "提及编号有误。");
-    if (!Array.isArray(raw.recipients) || !raw.recipients.length) throw new HostError("bad_request", "请选择 Bot。");
-    const recipients = raw.recipients.map((r: unknown) => {
+    const recipients = this.mentionRecipients(raw.recipients);
+    return this.serial(`mention:${id}`, () => this.queueMention(recipients, id, raw));
+  }
+
+  private mentionRecipients(value: unknown) {
+    if (!Array.isArray(value) || !value.length) throw new HostError("bad_request", "请选择 Bot。");
+    const recipients = value.map((r: unknown) => {
       if (!r || typeof r !== "object" || !("botId" in r)) throw new HostError("bad_request", "Bot 无效。");
       return { botId: boundedText(r.botId, "Bot", 200), destination: this.destination("destination" in r ? r.destination : undefined) };
     });
     if (new Set(recipients.map((r) => r.botId)).size !== recipients.length) throw new HostError("bad_request", "Bot 重复。");
-    return this.serial(`mention:${id}`, () => this.queueMention(recipients, id, raw));
+    return recipients;
   }
 
-  private async queueMention(recipients: { botId: Id; destination: BotDestination }[], id: Id, raw: Record<string, unknown>) {
+  prepareTodoMention(value: unknown, message: unknown, record: (sessionId: Id) => void) {
+    assertBotsEnabled(this.store);
+    const recipients = this.mentionRecipients(value);
+    const text = boundedText(message, "消息", 20_000);
+    if (recipients.some(r => !acceptsBotMessages(this.bot(r.botId)))) throw new HostError("bad_request", "提及的机器人不可用，请重新选择。");
+    return async (sourceSessionId: Id, images: readonly Id[], check: () => void) => {
+      await this.queueMention(recipients, randomUUID(), { sourceSessionId, text }, { images, beforeSend: () => { check(); record(sourceSessionId); } });
+    };
+  }
+
+  private async queueMention(recipients: { botId: Id; destination: BotDestination }[], id: Id, raw: Record<string, unknown>, opening?: { images: readonly Id[]; beforeSend(): void }) {
     assertBotsEnabled(this.store);
     const bots = recipients.map((r) => this.bot(r.botId));
     const source = this.requireSession(boundedText(raw.sourceSessionId, "发起会话", 200));
@@ -1220,8 +1235,10 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     if (!source.title && !previous) await this.f.sessions.renameSession(source.id, title);
     const targets = bots.map((bot, i) => `「${bot.name}」的 mentionId 为 ${bots.length === 1 ? id : `${id}:${i + 1}`}`).join("；");
     const message = `${text}\n\n【AMO Bot 提及】${targets}。若本人要求多位机器人接力交付，用 bot_collaborate 按顺序直接派卡，勿并发询问或自行执行。用户仅要求联系时，分别调用 bot_ask，text 写清给该 Bot 的问题和必要背景。仅讨论 Bot 时直接回答。派发完本次需要联系的所有 Bot 后结束本轮，各自的回信会陆续送达。`;
+    const images = opening?.images.length ? this.f.attachments.messageImages(opening.images).map(({ id, path }) => ({ id, path })) : undefined;
+    opening?.beforeSend();
     this.f.sessions.inbox.resume(source.id);
-    await this.f.sessions.inbox.put(source.id, message, undefined, itemId, { fromPerson: true, purpose: "work", botLetter: binding });
+    await this.f.sessions.inbox.put(source.id, message, undefined, itemId, { fromPerson: true, purpose: "work", botLetter: binding, images, queuedSkillText: opening ? text : undefined });
     return { ok: true as const };
   }
 

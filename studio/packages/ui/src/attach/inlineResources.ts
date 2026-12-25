@@ -73,7 +73,7 @@ export function replaceResources(text: string, replace: (r: InlineResource, toke
 export const inlineFileNote = (n: number) => `文中资源 ${n}`;
 const safeLabel = (s: string) => s.replace(/[\r\n【】]/g, " ");
 
-export function resourceMessage(text: string, images: readonly { key: string; id?: string }[]): { text: string; ids: string[] } {
+export function resourceMessage(text: string, images: readonly { key: string; id?: string }[], offset?: { images: number; files: number }): { text: string; ids: string[] } {
   const ids: string[] = [];
   const imageNumbers = new Map<string, number>();
   const files: FileRefItem[] = [];
@@ -83,11 +83,11 @@ export function resourceMessage(text: string, images: readonly { key: string; id
     if (r.kind === "image") {
       const image = images.find((i) => i.key === r.key);
       if (!image?.id) throw new Error(`图片「${r.name}」尚未准备好，请重新添加或移除。`);
-      if (!imageNumbers.has(r.key)) { ids.push(image.id); imageNumbers.set(r.key, ids.length); }
+      if (!imageNumbers.has(r.key)) { ids.push(image.id); imageNumbers.set(r.key, ids.length + (offset?.images ?? 0)); }
       return `【图片 ${imageNumbers.get(r.key)}：${safeLabel(r.name)}】`;
     }
     if (!fileNumbers.has(token)) {
-      const n = files.length + 1;
+      const n = files.length + 1 + (offset?.files ?? 0);
       fileNumbers.set(token, n);
       files.push({ ...r.ref, note: `${inlineFileNote(n)}${r.ref.note ? `；${r.ref.note}` : ""}` });
     }

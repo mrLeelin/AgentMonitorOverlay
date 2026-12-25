@@ -9,7 +9,7 @@ import { Lightbox } from "./MessageAttachments.js";
 import { viewFile, useFileLinks } from "../files/FileLinks.js";
 
 /** The same input for a first message and a running conversation. Uploading never owns the text selection. */
-export function AttachmentInput({ attach, ref, ...props }: Omit<ResourceInputProps, "resources" | "onPaste" | "onOpen" | "onRemove"> & { attach: AttachmentsState }) {
+export function AttachmentInput({ attach, ref, imageOffset = 0, ...props }: Omit<ResourceInputProps, "resources" | "onPaste" | "onOpen" | "onRemove"> & { attach: AttachmentsState; imageOffset?: number }) {
   const local = useRef<ResourceInputHandle>(null);
   const [open, setOpen] = useState<string | null>(null);
   const fileLinks = useFileLinks();
@@ -17,7 +17,7 @@ export function AttachmentInput({ attach, ref, ...props }: Omit<ResourceInputPro
   const resources = resourceSpans(props.value).map(({ token, resource: r }) => {
     if (r.kind === "image") {
       const image = attach.images.find((i) => i.key === r.key);
-      return { token, kind: r.kind, label: `图片 ${imageKeys.indexOf(r.key) + 1} · ${r.name}`, preview: image?.preview || undefined, state: image?.state ?? "failed" as const, title: image?.error || r.name };
+      return { token, kind: r.kind, label: `图片 ${imageOffset + imageKeys.indexOf(r.key) + 1} · ${r.name}`, preview: image?.preview || undefined, state: image?.state ?? "failed" as const, title: image?.error || r.name };
     }
     if (r.kind === "file") return { token, kind: r.kind, label: `${baseName(r.ref.path)}${lineSuffix(r.ref.startLine, r.ref.endLine)}`, title: `${r.ref.path}${lineSuffix(r.ref.startLine, r.ref.endLine)}${r.ref.note ? `\n${r.ref.note}` : ""}` };
     let host = r.url;

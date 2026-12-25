@@ -13,7 +13,8 @@ import type { ChatFileRoutes } from "./chatfiles.js";
 import type { CliRoutes } from "./cli.js";
 import type { DataRoutes } from "./datamgmt.js";
 import type { DutyRoutes } from "./duty.js";
-import type { BotRoutes } from "./bots.js";
+import type { BotRecipient, BotRoutes } from "./bots.js";
+import { splitFileRefItems, withFileRefs } from "./fileRefs.js";
 import type { BotLeadOperationReceipt, BotLeadRoutes, BotLeadTaskState, BotLeadTermSummary } from "./bot-leads.js";
 import type { WorktreeIntegrationRequirement, WorktreeIntegrationRoutes } from "./worktree-integrations.js";
 import type { WorktreeRoutes, WorktreeSettings } from "./worktrees.js";
@@ -70,9 +71,28 @@ export interface StateSnapshot {
   eventSeq: number;
 }
 
+/** Both sides reconstruct the same opening. Keep the filed message and its image order authoritative. */
+export interface TodoSupplement {
+  bodyLength: number | null;
+  supplement: string;
+  addedImages: number;
+  recipients?: BotRecipient[];
+}
+
+export const TODO_CONTEXT = "请根据当前任务的标题和说明开始处理。如有关联原单，请先核对最新要求。";
+
+export function composeTodoOpening(original: string, { bodyLength, supplement }: TodoSupplement): string {
+  const filed = splitAnnotationRefs(bodyLength === null ? TODO_CONTEXT : original);
+  const base = splitFileRefItems(filed.text);
+  const extra = splitFileRefItems(supplement);
+  const at = bodyLength ?? base.text.length;
+  const text = [base.text.slice(0, at), extra.text.trim(), base.text.slice(at).trimStart()].filter(Boolean).join("\n\n");
+  return composeAnnotationRefs(withFileRefs(text, [...base.refs, ...extra.refs]), filed.refs);
+}
+
 export interface NewSessionInput {
   /** Personal todo start. text already includes the supplement before any reference blocks. */
-  todoStart?: "context" | { insertAt: number };
+  todoStart?: "context" | { insertAt: number } | TodoSupplement;
   profileId: Id;
   /** Topic sessions only: one of the topic's projects; the common space when omitted. Task sessions use the task's. */
   workspaceId?: Id;

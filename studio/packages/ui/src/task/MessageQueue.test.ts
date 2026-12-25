@@ -6,7 +6,7 @@ import { MessageQueue } from "./MessageQueue.js";
 import { NewSessionCard, todoOpening } from "./NewSessionCard.js";
 
 vi.mock("../settings/useSettings.js", () => ({ useSettings: () => null }));
-vi.mock("../chat/inputPrefs.js", () => ({ useNewlineShortcut: () => ["shift"] }));
+vi.mock("../chat/inputPrefs.js", () => ({ useNewlineShortcut: () => ["shift"], useTaskEnter: () => ({}) }));
 
 it("shows the filed instruction separately from the optional shared input", () => {
   for (const [firstMessage, value, variant] of [["核对标题", "", "stage"], ["查看截图", "只检查第二张", "stage"], ["查看截图", "只检查第二张", "popover"]] as const) {

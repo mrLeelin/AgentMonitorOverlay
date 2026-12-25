@@ -455,10 +455,11 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const fileLinks = useFileLinks();
   const { text: withoutHandoff } = splitHandoffContext(item.text);
   const { text: sent, update } = splitRoleUpdate(withoutHandoff);
-  const { text: own, refs: annotations } = splitAnnotationRefs(sent);
+  const letter = item.botLetter;
+  // A todo mention carries the original references before the Host's private routing instructions.
+  const { text: own, refs: annotations } = splitAnnotationRefs(letter?.kind === "mention" ? letter.text : sent);
   const { text: withRefs, refs } = splitFileRefItems(own);
   // Its @ names (快速提交 among them) coloured as in the composer; what the message told the model of them on hover.
-  const letter = item.botLetter;
   const navigate = useContext(MentionNavigation);
   const roster = useContext(TranscriptBots);
   const { messageAction } = useContext(BotConversation);
@@ -469,7 +470,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const recipients = letter?.kind === "mention" ? [letter, ...(letter.others ?? [])] : [];
   const botNames = new Map(roster.filter((b) => recipients.some((r) => r.botId === b.id)).map((b) => [b.name, b]));
   const heading = letter && letter.kind !== "mention" ? letter.heading : undefined;
-  const { text, names, commit, blocks } = splitMentionRefs(letter?.text ?? withRefs);
+  const { text, names, commit, blocks } = splitMentionRefs(letter && letter.kind !== "mention" ? letter.text : withRefs);
   const mentionNames = [...names.keys(), ...botNames.keys()];
   // 只使用当前会话实际发现的技能，消息文本不能自行指定要打开的路径。
   function renderText(part: string) {

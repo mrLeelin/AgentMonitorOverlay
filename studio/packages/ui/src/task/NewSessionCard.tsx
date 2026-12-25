@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { ModelProfile, SessionOptions, Task } from "@amo-studio/protocol";
+import type { ModelProfile, NewSessionInput, SessionOptions, Task } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { defaultProfile, pickable, rememberProfile, repick } from "../lib/profiles.js";
@@ -12,18 +12,8 @@ import { IconChevronDown, IconShield, IconX } from "../chat/icons.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { splitMentionRefs } from "../attach/mentions.js";
-import { ResourceInput } from "../attach/ResourceInput.js";
-import { splitFileRefItems } from "../attach/refs.js";
-import { splitAnnotationRefs } from "@amo-studio/protocol";
-
-export function todoOpening(original: string, supplement: string, generated: boolean) {
-  const at = splitMentionRefs(splitFileRefItems(splitAnnotationRefs(original).text).text).text.length;
-  const extra = supplement.trim();
-  return {
-    text: !extra ? original : at === 0 ? extra + "\n\n" + original : original.slice(0, at) + "\n\n" + extra + original.slice(at),
-    todoStart: generated ? "context" as const : { insertAt: at },
-  };
-}
+import { useTodoComposer, type TodoDraft } from "./TodoComposer.js";
+export { todoOpening } from "./TodoComposer.js";
 
 export interface RemoteSessionSpec {
   name: string;
@@ -38,11 +28,11 @@ export interface NewSessionCardProps {
   busy: boolean;
   localLead?: boolean;
   firstMessage?: string;
-  supplement?: { value: string; change(value: string): void };
+  supplement?: TodoDraft;
   remote?: RemoteSessionSpec;
   /** "popover" floats beside the right sidebar; "stage" sits centered in an empty task's main area. */
   variant: "stage" | "popover";
-  onStart(input: { profileId: string; options?: SessionOptions }): void;
+  onStart(input: NewSessionInput): void;
   onCancel?: () => void;
 }
 
@@ -119,6 +109,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
   const modelButton = useRef<HTMLButtonElement>(null);
   const modelPickerId = useId();
   const settings = useSettings(link);
+  const composer = useTodoComposer(link, task, pick.profileId, busy, submit, firstMessage, remote ? undefined : supplement, settings?.routingConfig);
 
   const modelHidden = isHiddenPick(pick.profileId, pick.model);
   useEffect(() => {
@@ -172,8 +163,8 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
   );
   const modelLabel = pickLabel(profile, model?.id ?? pick.model, choices?.models).main;
 
-  const submit = () => {
-    if (busy || !pick.profileId) return;
+  function submit() {
+    if (busy || !pick.profileId || composer?.blocked) return;
     rememberProfile(pick.profileId);
     rememberPick(pick);
     const nextOptions: SessionOptions = {
@@ -182,8 +173,8 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
       ...(options.fast !== undefined && model?.fast ? { fast: options.fast } : {}),
       ...(!localLead && options.permission ? { permission: options.permission } : {}),
     };
-    onStart({ profileId: pick.profileId, ...(Object.keys(nextOptions).length ? { options: nextOptions } : {}) });
-  };
+    onStart({ profileId: pick.profileId, ...(Object.keys(nextOptions).length ? { options: nextOptions } : {}), ...composer?.opening() });
+  }
 
   return (
     <div className={`new-session-card new-session-card--${variant}`} aria-label="新会话" data-testid="new-session-card">
@@ -200,8 +191,8 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
       {firstMessage ? (
         <div className="new-session-body" data-testid="task-first-message">
           <div className="new-session-kicker">待办说明 · 开始新会话后会自动发送</div>
-          <div className="new-session-brief">{splitMentionRefs(firstMessage).text}</div>
-          {supplement && <ResourceInput aria-label="补充指令" placeholder="补充指令（可选），与上方说明一起发送" resources={[]} value={supplement.value} onChange={supplement.change} disabled={busy} />}
+          <div className="new-session-brief">{composer?.brief || splitMentionRefs(firstMessage).text}</div>
+          {composer?.editor}
         </div>
       ) : variant === "stage" && (
         <div className="new-session-body new-session-body--empty">
@@ -272,6 +263,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
 
       <div className="cbar draft-foot new-session-foot">
         <div className="draft-foot-left new-session-controls">
+          {composer?.tools}
           <button
             ref={modelButton}
             type="button"
@@ -335,7 +327,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
         </div>
 
         <div className="draft-foot-right">
-          <button type="button" className="btn-primary small" disabled={busy || !pick.profileId} onClick={submit}>
+          <button type="button" className="btn-primary small" disabled={busy || !pick.profileId || composer?.blocked} onClick={submit}>
             开始新会话
           </button>
         </div>
@@ -390,7 +382,7 @@ export function NewSessionPopover({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
@@ -399,7 +391,7 @@ export function NewSessionPopover({
       // Let the toggle button handle its own toggle click.
       if (target.closest('[data-testid="new-session-toggle"]')) return;
       // EffortPicker or other portaled/top-layer popovers may sit outside boxRef.
-      if (target.closest(".effort-picker, .effort-popover, .context-menu")) return;
+      if (target.closest(".effort-picker, .effort-popover, .context-menu, .ctx-menu, [role=dialog], .file-picker-scrim, [data-bot-source]")) return;
       onClose();
     };
     window.addEventListener("keydown", onKey);

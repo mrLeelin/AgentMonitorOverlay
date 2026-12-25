@@ -1,9 +1,9 @@
 import { workbenchEntries } from "../shell/entries.js";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { useContentFade } from "../shell/motion.js";
-import { planeTicketChatJobId, type Id } from "@amo-studio/protocol";
+import { planeTicketChatJobId, TODO_CONTEXT, type Id } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type NewSessionInput, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { HISTORY_PAGE_SIZE, useReviewItems, useSessionItems } from "../host/useSessionItems.js";
@@ -21,7 +21,8 @@ import { ForkFromReply } from "../chat/Transcript.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { SessionTree } from "./SessionTree.js";
 import { NewSessionCard, NewSessionPopover, todoOpening } from "./NewSessionCard.js";
-import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
+import { draftRoutingPicks, readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
+import type { MentionPick } from "../attach/mentions.js";
 import { Thread } from "./Thread.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { BotReviewCapsule } from "../bots/BotChangesView.js";
@@ -143,9 +144,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   useMarkReviewSeen(task);
   const own = sessions.filter((s) => s.taskId === task.id);
   // Imported todos may only have a title and description. They are task context, not user-authored instructions.
-  const startFromTask = !task.remote && task.column === "todo" && own.length === 0 && !task.firstMessageAttachments?.length &&
-    (task.title.trim() || task.description?.trim());
-  const firstMessage = task.firstMessage || (startFromTask ? "请根据当前任务的标题和说明开始处理。如有关联原单，请先核对最新要求。" : undefined);
+  const startFromTask = !task.remote && task.column === "todo" && own.length === 0 &&
+    (task.title.trim() || task.description?.trim() || task.firstMessageAttachments?.length);
+  const firstMessage = task.firstMessage || (startFromTask ? TODO_CONTEXT : undefined);
   const localLead = task.lead && task.leadMode === "local";
   const localMain = localLeadSession(task, own);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
@@ -335,8 +336,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     if (!inBotWorkspace) writeFlag(SESSIONS_KEY, on);
   };
   const triggerNewSession = () => {
+    const field = conversation.current?.querySelector<HTMLElement>(".thread-empty-stage .todo-composer .resource-input");
+    if (field) {
+      field.focus();
+      return;
+    }
     if (executor && !copy) {
-      void newSession({ profileId: executor.profileId });
+      void newSession({
+        profileId: executor.profileId,
+        ...(firstMessage ? todoOpening(firstMessage, "", !task.firstMessage) : {}),
+        ...(task.firstMessageAttachments?.length ? { attachments: task.firstMessageAttachments } : {}),
+      });
       return;
     }
     const next = !creating;
@@ -438,18 +448,18 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // once confirmed — the Host refuses the first session otherwise.
   const draftKey = `todo-supplement:${task.id}`;
   const [extra, setExtra] = useState(() => readSessionDraft(draftKey));
-  const changeExtra = (text: string) => {
-    setExtra(text);
-    writeSessionDraft(draftKey, text);
+  const [extraPicks, setExtraPicks] = useState<ReadonlyMap<string, MentionPick>>(() => draftRoutingPicks(draftKey));
+  useLayoutEffect(() => {
+    if (firstMessage && !copy) writeSessionDraft(draftKey, extra, Date.now(), false, "", extraPicks);
+  }, [draftKey, extra, extraPicks, firstMessage, copy]);
+  const supplement = {
+    value: extra, change: setExtra, picks: { value: extraPicks, set: setExtraPicks }, tasks, sessions, projects: projectWorkspaces(workspaces),
+    bots: firstMessage && botsEnabled && !botBlock && !executor && !task.botId && !ownerBot && !planeBotJob && !task.archivedAt ? bots : [],
   };
   const [early, setEarly] = useState<{ input: NewSessionInput; waiting: string[] } | null>(null);
   const newSession = async (input: NewSessionInput, confirmed = false) => {
     if (busy) return;
-    const request = confirmed ? { ...input, confirmed } : {
-      ...input,
-      ...(!copy && firstMessage ? todoOpening(firstMessage, extra, !task.firstMessage) : {}),
-      ...(!copy && task.firstMessageAttachments?.length ? { attachments: task.firstMessageAttachments } : {}),
-    };
+    const request = confirmed ? { ...input, confirmed } : input;
     // Disable Start during the prerequisite check too, so a double click cannot launch two first turns.
     return run(starts(input.profileId, async () => {
       if (!confirmed && !copy && own.length === 0) {
@@ -459,7 +469,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       return call(link, "POST /api/tasks/:id/sessions", { id: task.id }, request);
     }), (s) => {
       if (!s) return;
-      if (request.todoStart && readSessionDraft(draftKey) === extra) changeExtra("");
+      if (request.todoStart && readSessionDraft(draftKey) === extra) {
+        writeSessionDraft(draftKey, "");
+        setExtra("");
+        setExtraPicks(new Map());
+      }
       setSelected(s.id);
       if (!copy && s.workspaceId === task.workspaceId) {
         try { movePendingOutcomeDraft(task.workspaceId, task.id, s.id); }
@@ -849,7 +863,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   {...(firstMessage ? { firstMessage } : {})}
                   {...(remoteSpec ? { remote: remoteSpec } : {})}
                   variant="stage"
-                  supplement={{ value: extra, change: changeExtra }}
+                  supplement={firstMessage ? supplement : undefined}
                   onStart={(input) => {
                     void newSession(input);
                     setCreating(false);
@@ -1235,7 +1249,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       {...(remoteSpec ? { remote: remoteSpec } : {})}
                       variant="popover"
                       firstMessage={firstMessage}
-                      supplement={{ value: extra, change: changeExtra }}
+                      supplement={firstMessage ? supplement : undefined}
                       onStart={(input) => {
                         void newSession(input);
                         setCreating(false);

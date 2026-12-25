@@ -130,6 +130,11 @@
 .new-session-body { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 14px; }
 .new-session-body .resource-input { position: relative; flex: none; padding: 8px 10px; max-height: 20vh; border: 1px solid var(--border); border-radius: 8px; }
 .new-session-body .resource-input:focus { border-color: var(--primary); }
+.new-session-body .todo-composer { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.todo-composer .suggest.inline { width: 100%; max-height: min(240px, 28vh); overflow-y: auto; }
+.new-session-card:has(.todo-composer) { max-height: calc(100vh - 40px); }
+.new-session-body:has(.todo-composer) { min-height: 0; overflow-y: auto; }
+.new-session-body:has(.todo-composer) .new-session-brief { flex-shrink: 0; max-height: 24vh; }
 .new-session-body--empty { gap: 4px; padding: 18px 18px 14px; }
 .new-session-stage-title { font-size: var(--fs-body); font-weight: 600; color: var(--text); }
 .new-session-kicker { font-size: var(--fs-cap); color: var(--text-faint); }

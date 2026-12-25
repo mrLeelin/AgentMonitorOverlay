@@ -10,6 +10,7 @@
       "anchors": [
         { "label": "编辑器和选择区", "path": "studio/packages/ui/src/attach/ResourceInput.tsx", "anchor": "export function ResourceInput" },
         { "label": "上传和粘贴接入", "path": "studio/packages/ui/src/attach/AttachmentInput.tsx", "anchor": "export function AttachmentInput" },
+        { "label": "待办首次开启新会话、补充指令和首条消息", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function useTodoComposer" },
         { "label": "输入框添加菜单", "path": "studio/packages/ui/src/attach/ComposerAddMenu.tsx", "anchor": "export function ComposerAddMenu" },
         { "label": "Bot 新聊天的首条消息与职责摘要", "path": "studio/packages/ui/src/bots/BotWorkspaceChat.tsx", "anchor": "export function BotWorkspaceChat" },
         { "label": "@ 提及、文件搜索与提示词模板", "path": "studio/packages/ui/src/attach/useMentions.tsx", "anchor": "export function useComposerMentions" },

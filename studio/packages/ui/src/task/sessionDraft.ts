@@ -8,7 +8,7 @@ import { hasOutcomePins, savedOutcomeDraft } from "../bots/outcomeDraftPins.js";
 const KEY = "amo.sessionDrafts";
 const MAX = 50;
 
-type Drafts = Record<string, { text: string; at: number; goal?: boolean; goalBudget?: string; routing?: [string, string][]; bots?: [string,string][] }>;
+type Drafts = Record<string, { text: string; at: number; goal?: boolean; goalBudget?: string; routing?: [string, string][]; bots?: [string,string][]; refs?: [string, MentionPick][] }>;
 
 function readAll(): Drafts {
   const v = readStoredJson(KEY);
@@ -28,6 +28,15 @@ export function noLocalOutcomeDraft(versionId: string, image?: string) {
 export function draftRoutingPicks(sessionId: string | null | undefined): Map<string, MentionPick> {
   const draft = sessionId && readAll()[sessionId];
   const picks = new Map<string, MentionPick>();
+  if (draft && typeof draft.text === "string" && Array.isArray(draft.refs)) {
+    for (const entry of draft.refs) {
+      if (!Array.isArray(entry)) continue;
+      const [name, ref] = entry;
+      if (typeof name !== "string" || !draft.text.includes(`@${name}`) || !ref || typeof ref !== "object" || !("id" in ref) || typeof ref.id !== "string") continue;
+      if (ref.kind === "topic" || ref.kind === "task" || (ref.kind === "project" && typeof ref.path === "string") ||
+          (ref.kind === "session" && (ref.taskId === null || typeof ref.taskId === "string"))) picks.set(name, ref);
+    }
+  }
   if (draft && typeof draft.text === "string" && Array.isArray(draft.routing)) {
     for (const pair of draft.routing) {
       if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && draft.text?.includes(`@${pair[0]}`)) picks.set(pair[0], { kind: "routing", id: pair[1] });
@@ -58,7 +67,8 @@ export function writeSessionDraft(sessionId: string | null | undefined, text: st
     const all = readAll();
     const routing = picks ? [...picks].flatMap(([name, p]): [string, string][] => p.kind === "routing" && text.includes(`@${name}`) ? [[name, p.id]] : []) : [];
     const bots = picks ? [...picks].flatMap(([name, p]): [string, string][] => p.kind === "bot" && text.includes(`@${name}`) ? [[name, p.id]] : []) : [];
-    if (text.trim() || goal) all[sessionId] = { text, at: now, ...(routing.length ? { routing } : {}), ...(bots.length ? { bots } : {}), ...(goal ? { goal, goalBudget } : {}) };
+    const refs = sessionId.startsWith("todo-supplement:") && picks ? [...picks].filter(([name, p]) => p.kind !== "routing" && p.kind !== "bot" && p.kind !== "commit" && text.includes(`@${name}`)) : [];
+    if (text.trim() || goal) all[sessionId] = { text, at: now, ...(routing.length ? { routing } : {}), ...(bots.length ? { bots } : {}), ...(refs.length ? { refs } : {}), ...(goal ? { goal, goalBudget } : {}) };
     else if (sessionId in all) delete all[sessionId];
     else {
       // An active composer can receive and erase a reference before the first debounced save.

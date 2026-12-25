@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { composeTodoOpening } from "@amo-studio/protocol";
 import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -32,7 +33,8 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
-type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: Id };
+type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => Promise<void>;
+type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: Id; todoMention?: TodoMention };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
@@ -925,7 +927,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     return this.store.getTask(id)!;
   }
 
-  async addSession(taskId: Id, input: NewSessionInput, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
+  async addSession(taskId: Id, input: NewSessionInput, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false, todoMention?: TodoMention): Promise<Session> {
     this.leadPromotion.assertAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt) throw new HostError("read_only", "archived tasks cannot get new sessions");
@@ -943,17 +945,23 @@ export class TasksFeature extends Feature<TaskDependencies> {
       const original = task.firstMessage ?? "";
       const text = input.text ?? "";
       const images = task.firstMessageAttachments ?? [];
-      const at = typeof todo === "object" ? todo?.insertAt : undefined;
-      const matches = todo === "context"
-        ? !original && task.column === "todo" && !this.store.listSessions({ taskId }).length
+      const rich = todo && typeof todo === "object" && "bodyLength" in todo ? todo : undefined;
+      const at = todo && typeof todo === "object" && "insertAt" in todo ? todo.insertAt : undefined;
+      const context = !original && task.column === "todo" && !this.store.listSessions({ taskId }).length;
+      const matches = rich
+        ? (rich.bodyLength === null ? context : !!original && Number.isInteger(rich.bodyLength) && rich.bodyLength >= 0 && rich.bodyLength <= original.length) &&
+          typeof rich.supplement === "string" && Number.isInteger(rich.addedImages) && rich.addedImages >= 0 &&
+          text === composeTodoOpening(original, rich)
+        : todo === "context"
+        ? context
         : !!original && typeof at === "number" && Number.isInteger(at) && at >= 0 && at <= original.length &&
           typeof text === "string" && text.length >= original.length && text.startsWith(original.slice(0, at)) && text.endsWith(original.slice(at));
-      if (!matches || this.hasStartingSession(taskId) || images.length !== (input.attachments?.length ?? 0) || images.some((id, i) => id !== input.attachments?.[i])) {
+      if (!matches || this.hasStartingSession(taskId) || images.length + (rich?.addedImages ?? 0) !== (input.attachments?.length ?? 0) || images.some((id, i) => id !== input.attachments?.[i])) {
         throw new HostError("conflict", "待办说明已变更或正在启动，请核对后重试。");
       }
     }
     const start = async () => {
-      const session = await this.startSession({ taskId: task.id, topicId: null }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly, fromPerson);
+      const session = await this.startSession({ taskId: task.id, topicId: null, todoMention }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly, fromPerson);
       // Keep first-turn initialization active through the column event: the same frozen requirement is already
       // in the initial input, so the inbox must not race it with another automatic notification.
       if (first && input.purpose !== "inquiry" && (input.text?.trim() || input.attachments?.length)) {
@@ -962,7 +970,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
       if (fromPerson && input.purpose !== "inquiry" && (task.firstMessage || task.firstMessageAttachments?.length)) {
         const current = this.requireTask(taskId);
         const images = current.firstMessageAttachments ?? [];
-        if (current.firstMessage === (todo !== undefined ? task.firstMessage : input.text) && images.length === (input.attachments?.length ?? 0) && images.every((id, index) => id === input.attachments?.[index])) {
+        const filedImages = (todo !== undefined ? task.firstMessageAttachments : input.attachments) ?? [];
+        if (current.firstMessage === (todo !== undefined ? task.firstMessage : input.text) && images.length === filedImages.length && images.every((id, index) => id === filedImages[index])) {
           this.updateTask(taskId, { firstMessage: "" });
         }
       }
@@ -1149,7 +1158,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
   moveLeadHome?: (rootId: Id) => void;
 
-  private async startPreparedSession({ commitResume, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
+  private async startPreparedSession({ commitResume, todoMention, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
@@ -1233,6 +1242,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     // Scheduled starts and task-plan messages also pass through here. Only the Studio route
     // attests that the first message came from the person, never a field on the request body.
     const personalFirst = fromPerson && original && !plane && (original.leadMode === "local" ? !original.managerTaskId : !original.lead && !executor && !original.botId);
+    if (todoMention && (!personalFirst || (purpose && purpose !== "work"))) throw new HostError("bad_request", "当前会话不能代为派发机器人请求。");
     const deferredFirst = !!owner.delegatedBy || personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
@@ -1242,7 +1252,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
     });
     // A fast first turn can request plan review before startSession returns to session_start.
     if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy);
-    if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
+    if (todoMention) await todoMention(session.id, images, check);
+    else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });
