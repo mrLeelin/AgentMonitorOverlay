@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem } from "@amo-studio/protocol";
@@ -148,7 +148,7 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     while (cleanups.length) await cleanups.pop()!();
   });
 
-  function setup(extraEnv: Record<string, string> = {}) {
+  function setup(extraEnv: Record<string, string> = {}, agent = { command: process.execPath, args: [MOCK_AGENT] }) {
     const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-rt-"));
     const wsDir = join(root, "ws");
     mkdirSync(wsDir, { recursive: true });
@@ -159,7 +159,7 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
       store,
       profiles: [PROFILE],
       dir: join(root, "antigravity"),
-      agent: { command: process.execPath, args: [MOCK_AGENT] },
+      agent,
       env: { ...process.env, ...extraEnv },
       cwd: wsDir,
     });
@@ -468,19 +468,25 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(await missing.usage("antigravity", true)).toBeNull();
   });
 
-  it("offline probe against local agy.exe returns real models and Gemini usage without spending turns", async () => {
-    const localBin = resolveAgyCommand();
-    if (!localBin) return;
-    const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-real-probe-"));
-    const wsDir = join(root, "ws");
-    mkdirSync(wsDir, { recursive: true });
-    const store = new Store(join(root, "studio.db"));
-    const runtime = new AntigravityRuntime({ store, profiles: [PROFILE], dir: join(root, "antigravity"), cwd: wsDir });
-    cleanups.push(async () => {
-      await runtime.closeAll();
-      store.close();
-      removeTempDir(root);
-    });
+  it("reports the AMO guard exit and usage error without caching a successful probe", async () => {
+    const { runtime } = setup({ MOCK_AGY_BLOCKED: "1" });
+    await expect(runtime.choices("antigravity")).rejects.toThrow(/（64）.*AMO: model processes are blocked/);
+    const usage = await runtime.usage("antigravity", true);
+    expect(usage).toMatchObject({ windows: [], updatedAt: null, note: expect.stringContaining("AMO: model processes are blocked") });
+    expect(runtime.cachedUsage("antigravity")).toBeNull();
+    expect(await runtime.usage("antigravity", false)).toEqual(usage);
+  });
+
+  // guardModelEnv shadows agy on PATH. Never search past it or turn an arbitrary CLI failure into a fixture run.
+  const localBin = resolveAgyCommand();
+  const guarded = localBin && /[\\/]agent-tools[\\/][a-f0-9]{16}$/i.test(dirname(localBin.command));
+  const probe = guarded ? "mock ACP (AMO guard)" : localBin ? "local agy.exe" : "mock ACP (agy not installed)";
+  it("offline probe against " + probe + " returns models and Gemini usage without spending turns", async () => {
+    if (guarded) {
+      const script = process.platform === "win32" ? join(dirname(localBin.command), "agy.cmd") : localBin.command;
+      expect(readFileSync(script, "utf8")).toContain("AMO: model processes are blocked");
+    }
+    const { runtime } = setup({}, guarded ? undefined : localBin ?? undefined);
     const choices = await runtime.choices("antigravity");
     expect(choices.source).toBe("cli");
     expect(choices.models.length).toBeGreaterThan(0);

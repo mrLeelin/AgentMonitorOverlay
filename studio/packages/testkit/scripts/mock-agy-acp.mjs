@@ -7,6 +7,11 @@ const skipPermissions = args.includes("--dangerously-skip-permissions");
 const sandboxed = args.includes("--sandbox");
 const failAuth = process.env.MOCK_AGY_AUTH_FAIL === "1";
 
+if (process.env.MOCK_AGY_BLOCKED === "1") {
+  await new Promise(resolve => process.stderr.write("AMO: model processes are blocked. Use session_start with model, or report the failure.\n", resolve));
+  process.exit(64);
+}
+
 if (args[0] === "usage") {
   if (failAuth) {
     process.stderr.write("Authentication required: run agy to sign in.\n");
