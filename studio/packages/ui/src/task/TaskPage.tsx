@@ -684,6 +684,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     }
   };
 
+  const worktreeBar = session?.cwd && !copy ? <WorktreeBar key={session.id + session.cwd} link={link} session={session} onArchiveSession={() => void archive(session.id)} /> : null;
   return (
     <section className="taskpage" aria-label="任务" data-bot-workspace={inBotWorkspace || undefined}>
       {inBotWorkspace && <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1>}
@@ -820,6 +821,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <SessionHead
               link={link}
               session={session}
+              worktreeBar={worktreeBar}
               {...(!inBotWorkspace ? {
                 sessions: own,
                 profiles,
@@ -842,7 +844,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             />
           )}
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
-          {session && session.cwd && !copy && <WorktreeBar link={link} session={session} onArchiveSession={() => void archive(session.id)} />}
+          {chatBot && worktreeBar}
           {!session && !copy && pendingOutcomeDraft(task.workspaceId, task.id) && <div className="task-outcome-pending" role="status">
             任务草稿已引用产出。新建会话后可在输入框查看和编辑。
             <button type="button" className="link-btn" onClick={() => {

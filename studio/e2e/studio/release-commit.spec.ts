@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
 import type { Task, Session, TaskResult, Topic, ReleaseProgress } from "@amo-studio/protocol";
@@ -46,9 +46,18 @@ test("已有主控验收后 Git 持卡机器人仅在无远端的测试仓库提
     expect(git("rev-list","--count","HEAD")).toBe("1");
     const s=await firstSession(studio,a!.taskId,15000);
     await idle(s.id);
-    writeFileSync(join(ws.path,"sample.txt"),"verified\n");
+    const required=(await snapshot(studio)).tasks.find(t=>t.id===a!.taskId)!.requiredChecks ?? [];
+    const file=join(ws.path,"sample.txt");
+    const before=readFileSync(file,"utf8");
+    expect(before).not.toBe("verified\n");
+    writeFileSync(file,"verified\n");
+    expect(readFileSync(file,"utf8")).toBe("verified\n");
+    expect(git("diff","--name-only")).toBe("sample.txt");
     const result=await studio.api<TaskResult>("POST","/api/tasks/"+a!.taskId+"/workflow/submit",{
-      sessionId:s.id,summary:"已修复",verification:"本地验证通过",acceptanceChecks:[{criterion:"文件正确",status:"verified",detail:"验证通过"}]
+      sessionId:s.id,summary:"已修复",verification:"本地验证通过",acceptanceChecks:[
+        ...required.map(c=>({requiredId:c.id,criterion:c.criterion,status:"verified",detail:`隔离仓库 ${start.base} 的 sample.txt 原内容为 ${JSON.stringify(before)}，修改后通过 readFileSync 回读 verified，git diff --name-only 仅含 sample.txt。`})),
+        {criterion:"文件正确",status:"verified",detail:"验证通过"}
+      ]
     });
     await idle(manager.id);
     await studio.api("POST","/api/tasks/"+lead.id+"/workflow/review",{sessionId:manager.id,resultId:result.id,accept:true,review:"通过"});
@@ -64,6 +73,7 @@ test("已有主控验收后 Git 持卡机器人仅在无远端的测试仓库提
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 1/2");
     await expect(card.locator(".collaboration-step").first()).toHaveAttribute("data-tone","done");
     await expect(card.getByText("核对并恢复")).toHaveCount(0);
+    await card.getByRole("button",{name:/展开协作详情/}).click();
     await card.getByText("原要求与授权记录").click();
     await expect(card).toContainText(status.sha!);
     await screenshot(app,"studio","release-local-commit",page);

@@ -1,6 +1,6 @@
-import { ArrowUpRight, Check, CircleAlert, CircleCheck, CirclePause, CircleStop, Clock3, Hourglass, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleCheck, CirclePause, CircleStop, Clock3, Hourglass, LoaderCircle, X } from "lucide-react";
 import { collaborationStatus, type StepTone } from "./collaborationStatus.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type ReleaseDelegationRoutes, type ReleaseProgress, type Session } from "@amo-studio/protocol";
 import { call } from "../host/client.js";
 import { BotAvatar } from "./BotAvatar.js";
@@ -60,56 +60,117 @@ const publicationTone:Record<string,StepTone>={waiting:"waiting",uploading:"revi
 function CollaborationProgress({row,directory,busy,act,source}:{source:boolean;row:ReleaseProgress;directory:LeadDirectory;busy:boolean;act:(text:string)=>void}) {
   const {bots,onTask}=directory;
   const {request:r,stopped}=row;
+  const panelId=useId();
+  const panel=useRef<HTMLDivElement>(null);
+  const [open,setOpen]=useState(false);
+  const [confirmStop,setConfirmStop]=useState(false);
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>{
+    if (!open || !panel.current) return;
+    const drawer=panel.current;
+    const rail=drawer.parentElement!;
+    const transcript=rail.closest(".thread-col")?.querySelector(".thread-wrap");
+    const resize=()=>{
+      const top=transcript?.getBoundingClientRect().top ?? 0;
+      drawer.style.setProperty("--collaboration-space",Math.max(160,rail.getBoundingClientRect().top-top-10)+"px");
+    };
+    const observer=new ResizeObserver(resize);
+    if (transcript) observer.observe(transcript);
+    if (rail.parentElement) observer.observe(rail.parentElement);
+    resize();
+    return ()=>observer.disconnect();
+  },[open]);
   const {steps,current,count,complete,tone,label,error,canRetry}=collaborationStatus(row);
   const Icon=icons[tone];
+  const first=Math.max(0,current);
+  const active=steps[first], next=steps[first+1];
+  const stepText=current>=0 && !row.queued ? `第 ${current+1} 步` : "";
+  const meter=<span className="collaboration-meter" aria-hidden>{steps.map(s=><span key={s.role} data-tone={s.tone}/>)}</span>;
+  const retry=canRetry && <button type="button" disabled={busy} className="collaboration-retry" onClick={()=>act("恢复协作")}>核对并恢复</button>;
+  function member(role:typeof steps[number]["role"],size:number) {
+    const bot=bots.find(b=>b.id===r.members[role]);
+    const name=bot?.name??"成员不可用";
+    return <span className="bot-identity" title={name}><BotAvatar name={name} avatar={bot?.avatar} size={size}/><span>{name}</span></span>;
+  }
+  function navigate(taskId:string,sessionId?:string) {
+    panel.current?.hidePopover();
+    onTask(taskId,sessionId);
+  }
   return <section className="chat-collaboration" aria-label="协作进度" data-tone={tone}>
-    <header>
-      <div className="collaboration-headline" role="status">
-        <Icon aria-hidden size={17}/>
-        <strong>{label}</strong>
-        {current>=0 && !row.queued && <span>第 {current+1} 步</span>}
-      </div>
-      <span className="collaboration-count">已验收 {count}/{steps.length}</span>
-      {row.managerId && <button type="button" className="link-btn" onClick={()=>onTask(row.managerId!)}>查看主控</button>}
-      {!source && <button type="button" className="link-btn" onClick={()=>onTask(row.original,row.source)}>原任务</button>}
-    </header>
-    <div className="collaboration-meter" aria-hidden>{steps.map(s=><span key={s.role} data-tone={s.tone}/>)}</div>
-    {error && <p className="collaboration-reason" role={stopped?"status":"alert"}>{error}</p>}
-    {steps.map(({role,stage,tone:state,label:status,detail},i)=>{
-      const bot=bots.find(b=>b.id===r.members[role]),job=r.jobs?.[i];
-      const title=job?.instruction??(role==="fix"?"修复与验证":role==="git"?r.push?"提交并推送同名分支":"仅本地提交":"发布与回读");
-      const StateIcon=icons[state];
-      const badge=<><StateIcon size={14} aria-hidden/>{status}</>;
-      return <div key={role} className="collaboration-step" data-tone={state} aria-current={i===current?"step":undefined}>
-        <div className="collaboration-line">
-          <span className="collaboration-index" aria-hidden>{state==="done"?<Check size={14}/>:i+1}</span>
-          <span className="bot-identity"><BotAvatar name={bot?.name??"成员不可用"} avatar={bot?.avatar} size={21}/>{bot?.name??"成员不可用"}</span>
-          <span className="collaboration-work">{title}{job && <small> · {job.write?"可写项目":"只读"}</small>}</span>
-          {stage ? <button type="button" className="collaboration-badge" title={stage.status+" · 打开任务"} onClick={()=>onTask(stage.taskId,stage.sessionId)}>{badge}<ArrowUpRight size={12} aria-hidden/></button> :
-            <span className="collaboration-badge">{badge}</span>}
+    <div className="collaboration-pill">
+      <button type="button" className="collaboration-trigger" popoverTarget={panelId} aria-controls={panelId} aria-haspopup="dialog" aria-expanded={open}
+        title={error || label} aria-label={`${open?"收起":"展开"}协作详情 · ${label} ${stepText} · 已验收 ${count}/${steps.length}`}>
+        <span className="collaboration-state" role="status"><Icon size={14} aria-hidden/><strong>{label}</strong></span>
+        {meter}
+        <span className="collaboration-progress">{stepText && <span>{stepText} · </span>}<span className="collaboration-count"><span>已验收 </span>{count}/{steps.length}</span></span>
+        {active && <span className="collaboration-relay">
+          {member(active.role,18)}
+          {next && !error && <span className="collaboration-next">{complete || stopped?"·":"→"}{member(next.role,16)}</span>}
+          {steps.length>first+2 && !error && <small>+{steps.length-first-2}</small>}
+        </span>}
+        {error && <span className="collaboration-alert" role="alert">{error}</span>}
+        <span className="collaboration-toggle"><span>{open?"收起":"详情"}</span><ChevronUp size={13} aria-hidden/></span>
+      </button>
+      {retry}
+    </div>
+    <div id={panelId} ref={panel} popover="auto" role="dialog" aria-label="协作详情" className="collaboration-drawer"
+      onToggle={event=>{const shown=event.newState==="open";setOpen(shown);if(!shown)setConfirmStop(false);}}>
+      <header>
+        <div className="collaboration-headline">
+          <Icon aria-hidden size={15}/>
+          <strong>{label}</strong>
+          <span>{stepText && stepText+" · "}已验收 {count}/{steps.length}</span>
         </div>
-        {detail && detail!==error && <p className="collaboration-reason">{detail}</p>}
-        {stage?.evidence && <details><summary>验证证据</summary><pre>{stage.evidence}</pre></details>}
-      </div>;
-    })}
-    {r.releases.map((release,i)=>{
-      const proof=row.publications[i];
-      return <p className="collaboration-publication" key={release.product}>{release.product==="studio"?"Studio":"Android"} {release.version} · {release.promote?"公开测试版并转正式":"仅公开测试版"}
-        {proof && <><span data-tone={publicationTone[proof.status]}>{labels[proof.status]}</span>{proof.url && <a target="_blank" rel="noreferrer" href={proof.url}>查看发布</a>}</>}</p>;
-    })}
-    <footer>
-      <details><summary>原要求与授权记录</summary>
-        <p>{r.request}</p>
-        {r.paths.length>0 && <><p>{row.repository || "本地"} / {row.branch} · {row.base.slice(0,10)}</p><p>修复范围 · {r.paths.join("、")}</p></>}
-        {r.notes && <p>公开说明 · {r.notes}</p>}
-        {row.authorizedAt && <p>安排时间 · {new Date(row.authorizedAt).toLocaleString()}</p>}
-        {row.sha && <p>提交 · {row.sha}</p>}{row.pushed && <p>远端回读 · {row.pushed}</p>}
-        <small>协作编号 · {row.operation}</small>
-      </details>
-      {!stopped && !complete && <div className="collaboration-actions">
-        <button type="button" disabled={busy} className="link-btn" onClick={()=>act("停止协作")}>停止后续工作</button>
-        {canRetry && <button type="button" disabled={busy} className="link-btn" onClick={()=>act("恢复协作")}>核对并恢复</button>}
-      </div>}
-    </footer>
+        {!!r.jobs?.length && <button type="button" className="link-btn" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"收起指令":"展开指令"}</button>}
+        {row.managerId && <button type="button" className="link-btn" onClick={()=>navigate(row.managerId!)}>查看主控</button>}
+        {!source && <button type="button" className="link-btn" onClick={()=>navigate(row.original,row.source)}>原任务</button>}
+        <button type="button" className="link-btn" aria-label="关闭协作详情" onClick={()=>panel.current?.hidePopover()}><X size={14}/></button>
+      </header>
+      {meter}
+      <div className="collaboration-body">
+        {error && <p className="collaboration-reason" role={stopped?"status":"alert"}>{error}</p>}
+        {steps.map(({role,stage,tone:state,label:status,detail},i)=>{
+          const job=r.jobs?.[i];
+          const title=job?.instruction??(role==="fix"?"修复与验证":role==="git"?r.push?"提交并推送同名分支":"仅本地提交":"发布与回读");
+          const StateIcon=icons[state];
+          const badge=<><StateIcon size={14} aria-hidden/>{status}</>;
+          return <div key={role} className="collaboration-step" data-tone={state} aria-current={i===current?"step":undefined}>
+            <div className="collaboration-line">
+              <span className="collaboration-index" aria-hidden>{state==="done"?<Check size={14}/>:i+1}</span>
+              {member(role,20)}
+              {job && <small className="collaboration-access">{job.write?"可写项目":"只读"}</small>}
+              {stage ? <button type="button" className="collaboration-badge" title={stage.status+" · 打开任务"} onClick={()=>navigate(stage.taskId,stage.sessionId)}>{badge}<ArrowUpRight size={12} aria-hidden/></button> :
+                <span className="collaboration-badge">{badge}</span>}
+            </div>
+            {job ? <button type="button" className="collaboration-work" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><span>{title}</span></button> :
+              <div className="collaboration-work">{title}</div>}
+            {detail && detail!==error && <p className="collaboration-reason">{detail}</p>}
+            {stage?.evidence && <details><summary>验证证据</summary><pre>{stage.evidence}</pre></details>}
+          </div>;
+        })}
+        {r.releases.map((release,i)=>{
+          const proof=row.publications[i];
+          return <p className="collaboration-publication" key={release.product}>{release.product==="studio"?"Studio":"Android"} {release.version} · {release.promote?"公开测试版并转正式":"仅公开测试版"}
+            {proof && <><span data-tone={publicationTone[proof.status]}>{labels[proof.status]}</span>{proof.url && <a target="_blank" rel="noreferrer" href={proof.url}>查看发布</a>}</>}</p>;
+        })}
+      </div>
+      <footer>
+        <details><summary>原要求与授权记录</summary>
+          <p>{r.request}</p>
+          {r.paths.length>0 && <><p>{row.repository || "本地"} / {row.branch} · {row.base.slice(0,10)}</p><p>修复范围 · {r.paths.join("、")}</p></>}
+          {r.notes && <p>公开说明 · {r.notes}</p>}
+          {row.authorizedAt && <p>安排时间 · {new Date(row.authorizedAt).toLocaleString()}</p>}
+          {row.sha && <p>提交 · {row.sha}</p>}{row.pushed && <p>远端回读 · {row.pushed}</p>}
+          <small>协作编号 · {row.operation}</small>
+        </details>
+        {!stopped && !complete && <div className="collaboration-actions">
+          {confirmStop ? <>
+            <span>停止后续工作？</span>
+            <button type="button" className="link-btn" disabled={busy} onClick={()=>setConfirmStop(false)}>取消</button>
+            <button type="button" className="link-btn" disabled={busy} onClick={()=>{setConfirmStop(false);act("停止协作");}}>确认停止</button>
+          </> : <>{retry}<button type="button" disabled={busy} className="link-btn" onClick={()=>setConfirmStop(true)}>停止后续工作</button></>}
+        </div>}
+      </footer>
+    </div>
   </section>;
 }

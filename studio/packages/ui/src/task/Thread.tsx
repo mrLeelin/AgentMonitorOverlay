@@ -1054,7 +1054,6 @@ ${d}` : restored));
               </TranscriptBots.Provider>
             </AttachLink.Provider>
             </LeadPatchSession.Provider>
-            {collaboration.card}
           </div>
           {bar && !bubble && (
             <SelectionBar
@@ -1159,6 +1158,7 @@ ${d}` : restored));
           {composerNotice}
           {!archived && !botChat && goal.goal && <SessionGoalBar key={session.id} control={goal} disabled={readOnly || !!blocked} />}
           {!archived && !botChat && generating && session.runtime === "codex" && <PersistentTimer items={items} effort={session.options.effort} />}
+          {collaboration.card}
           {!archived && (
           <div className={`composer-card${readOnly ? " disabled" : ""}${dragging ? " dropping" : ""}`}>
             {goalMode && !isRevising && <div className="goal-tag-row">

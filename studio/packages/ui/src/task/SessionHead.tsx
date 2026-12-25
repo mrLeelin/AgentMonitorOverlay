@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Zap } from "lucide-react";
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
@@ -36,6 +36,7 @@ export function SessionHead({
   model,
   badge,
   workdir,
+  worktreeBar,
   busy,
   tracked,
   onTrack,
@@ -61,6 +62,7 @@ export function SessionHead({
   badge?: TaskModelBadge;
   /** The folder the session works in. */
   workdir: string | undefined;
+  worktreeBar?: ReactNode;
   busy: boolean;
   /** 追踪 (2026-11-03, 问题 #15): the task is pinned in Focus (focus/pins.ts), the same list Focus's own 置顶 keeps. */
   tracked?: boolean;
@@ -87,6 +89,8 @@ export function SessionHead({
   // 远程 (step 2): a copy of another computer's session — its folder, terminal and branches are there
   // (its name and 归档 too, but they are done from here: sent there, 2026-10-30).
   const remote = session.runtime === "remote";
+  const compact = !!worktreeBar && !remote;
+  const modelInfo = useId();
   const vscode = useVsCode(link);
   const fail = (err: unknown) => onError(err instanceof HostApiError ? err.message : String(err));
   const dir = remote ? undefined : workdir;
@@ -128,24 +132,25 @@ export function SessionHead({
           />
         </span>
         <span className="thread-dot" aria-hidden="true" />
-        <span className="thread-model" title={badge?.title}>
-          {badge?.profile && <Mark profile={badge.profile} small />}
+        <button type="button" className="thread-model" title={badge?.title} popoverTarget={modelInfo} aria-haspopup="dialog">
+          <Mark profile={badge?.profile ?? currentProfile} small />
           <span className="thread-model-name" data-testid="thread-model">{model}</span>
-          {badge && (
-            <>
-              <span className="thread-model-chip thread-model-effort"><span className="thread-model-key">思考 </span>{badge.effort}</span>
-              <span className="thread-model-chip thread-model-fast" data-fast={badge.fast}><Zap size={11} aria-hidden="true" />{badge.fast}</span>
-            </>
-          )}
-        </span>
-        <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
-        {session.cwd && !remote && <span className="thread-pill" title={session.cwd} data-testid="session-worktree">独立工作目录</span>}
+          <span className="thread-model-chip thread-model-effort"><span className="thread-model-key">思考 </span>{badge?.effort ?? "未知"}</span>
+          {badge && (!compact || badge.fast === "开") && <span className="thread-model-chip thread-model-fast" data-fast={badge.fast}><Zap size={11} aria-hidden="true" />{badge.fast}</span>}
+        </button>
+        <div key={session.id} id={modelInfo} className="thread-model-info" popover="auto" role="dialog" aria-label="会话信息">
+          <div><Mark profile={badge?.profile ?? currentProfile} small />{model}</div>
+          <div>思考 {badge?.effort ?? "未知"} · 快速模式 {badge?.fast ?? "未知"}</div>
+          <div>会话编号 <CopyId id={session.id} label="会话" className="thread-id" {...(compact ? { testId: "session-id" } : {})} /></div>
+        </div>
+        {!compact && <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />}
         {/* 仅工作台 is the usual case and says nothing; the other writers matter. */}
         {writer && !session.archivedAt && session.writer !== "workbench" && (
           <span className="writer" style={{ color: writer.color }} data-testid="writer">
             {writer.label}
           </span>
         )}
+        {worktreeBar}
       </div>
       <span className="spacer" />
       <div className="thread-island thread-island-right">
