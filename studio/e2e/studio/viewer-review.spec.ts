@@ -75,12 +75,14 @@ test("comments in the viewer's 文件 mode survive switching views, keep their p
   // down), sized by its corner.
   const float = code.getByTestId("comment-float");
   await expect(float).toContainText("批注第 335 行");
+  // The entrance animation translates the box by 6 px. Measure its resting position and resize handle.
+  await float.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)).then(() => undefined));
   const line335 = (await code.locator('[data-line="new:335"]').boundingBox())!;
   const line336 = (await code.locator('[data-line="new:336"]').boundingBox())!;
   expect(Math.round(line336.y)).toBe(Math.round(line335.y + line335.height));
   const box = (await float.boundingBox())!;
-  // Right under the line, at most 1 CSS px of subpixel layout off (measured 313.55 against a line bottom of 314).
-  expect(Math.abs(box.y - (line335.y + line335.height))).toBeLessThanOrEqual(1);
+  // .float-anchor > .float-note leaves a 2 px gap without moving the next line.
+  expect(box.y - (line335.y + line335.height)).toBeCloseTo(2, 0);
   expect(Math.round((await code.locator('[data-line="new:336"]').boundingBox())!.y)).toBe(Math.round(line336.y));
   const corner = (await float.getByTestId("comment-float-resize").boundingBox())!;
   await viewer.mouse.move(corner.x + 7, corner.y + 7);
