@@ -12,6 +12,8 @@ import type { CredentialReader } from "../credentials.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
+import { communicationEpoch } from "../../core/communication.js";
+import { bindCommunicationTurn } from "../../store/communication.js";
 import { currentMessagePurpose, isBotConversationInput, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { AcpConnection, AcpError } from "./acp.js";
 import { allTurnStats, dshLogText, dshTurnStats, type DshTurnStats } from "./session-log.js";
@@ -464,7 +466,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     live.mcpKey = extra.key;
     this.reportSkipped(session.id, extra);
     await this.applyOptions(session.id, live);
-    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
+    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;
   }
 
@@ -476,7 +478,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
     const shown = images.map((a) => ({ id: a.id, path: a.path }));
     return this.deliver(session, blocks, text, options, (mode, live, delivery) => {
-      const item = { type: "user" as const, text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) };
+      const item = { type: "user" as const, text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) };
       // Queued: shown in the running turn (as Claude's queued messages are), so that turn still reads as running.
       return this.appendItem(sessionId, item, mode === "queue" ? { method: "user/queued", ...live.transcript.turnRef() } : { method: "user" }).id;
     });
@@ -1234,7 +1236,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     const context = turn?.type === "turn" ? turn.usage?.context : undefined;
     let last: { version?: string; context?: number } = {};
     try { last = JSON.parse(this.store.getKv(key)?.value ?? "{}") as typeof last; } catch { /* resend below */ }
-    const version = createHash("sha256").update(JSON.stringify([session.runtimeRef, content])).digest("hex");
+    const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(content).digest("hex");
     const compacted = context !== undefined && last.context !== undefined && context < last.context;
     const value = JSON.stringify({ version, ...(context !== undefined ? { context } : {}) });
     this.store.setKv(key, value);
@@ -1323,6 +1325,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     });
     for (const id of sent) this.messagePurposeConsumed(sessionId, id);
     live.transcript.openTurn();
+    bindCommunicationTurn(this.store, sessionId, sent, live.transcript.turnItemId());
     for (const id of sent.filter(tracksInboxTurn)) {
       this.updateItem(id, (it) => ({ ...it, raw: { runtime: "dsh", method: it.raw?.method ?? "user/inbox", itemId: id, ...live.transcript.turnRef() } }));
     }

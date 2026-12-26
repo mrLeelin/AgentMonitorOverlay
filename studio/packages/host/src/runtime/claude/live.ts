@@ -67,6 +67,7 @@ export interface Live {
    * Still here when the process goes: those items become `unsent`.
    */
   undelivered: Map<string, Id>;
+  contextReceipts?: Map<string, () => void>;
   /**
    * Of those, the ones in the CLI's queue (command_lifecycle `queued`), and who waits for one to get there: Send now
    * finds nothing waiting for a message the CLI is still taking in (2026-11-02, seen right after sending it).

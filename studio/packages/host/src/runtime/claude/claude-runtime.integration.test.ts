@@ -77,6 +77,31 @@ afterAll(async () => {
 });
 
 describe("ClaudeRuntime", () => {
+  it("keeps the latest Bot reminder once per confirmed CLI context", async () => {
+    const isolated = startRuntime();
+    try {
+      let persona = "测试职责甲";
+      isolated.setBotContextResolver(async () => [persona]);
+      const s = await isolated.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace });
+      const send = async (body: string) => {
+        const before = mock.requests.length;
+        await isolated.sendMessage(s.id, body);
+        await until(() => status(s.id) === "idle" && mock.requests.length > before, "Bot prompt");
+        const last = mock.requests.slice(before).find(r => r.tools.length && JSON.stringify(r.body.messages).includes(body))!;
+        // Some CLI versions append their environment block after the actual user message.
+        const message = (last.body.messages as unknown[]).find(m => JSON.stringify(m).includes(body));
+        expect(message).toBeDefined();
+        return JSON.stringify(message);
+      };
+      expect(await send("第一轮问候")).toContain(persona);
+      expect(await send("第二轮问候")).not.toContain(persona);
+      persona = "测试职责乙";
+      expect(await send("第三轮问候")).toContain(persona);
+      store.appendItem({ id: "compact-bot", type: "compaction", state: "completed", sessionId: s.id, createdAt: new Date().toISOString() });
+      expect(await send("压缩后问候")).toContain(persona);
+    } finally { await isolated.closeAll(); }
+  }, 90_000);
+
   it("records the native Claude checklist through the SDK", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "native checklist" });
     await until(() => agentTexts(s.id).includes("checklist reply") && status(s.id) === "idle", "native plan reply", 20_000);

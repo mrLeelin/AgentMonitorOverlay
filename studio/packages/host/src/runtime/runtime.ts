@@ -13,6 +13,8 @@ import { TASK_CAPABILITY_GUIDANCE } from "../guidance/task-capability.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 import { PendingWork, StopOnce, stopInOrder } from "../core/lifecycle.js";
+import { recordCommunication } from "../store/communication.js";
+import { communicationEpoch } from "../core/communication.js";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
 // belongs to. Codex and Claude implement the same operations; a few are runtime-specific (see the comments).
@@ -52,6 +54,8 @@ export interface ForkTarget {
 
 /** `now` (立即发送, 2026-11-02): while a turn runs, the model reads the message at once (the turn's step gives way). */
 export interface SendOptions {
+  /** Host-prepared business data only, never accepted as a composer field. */
+  communication?: import("@amo-studio/protocol").CommunicationInput;
   /** One direct send, bound to the missing native history the person agreed to leave behind. */
   restartClaudeRef?: string;
   /** Set by the authenticated user's composer route, never by model or HTTP body. */
@@ -126,7 +130,7 @@ export interface SessionRuntimeApi {
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   moveWorktreeThread?(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; commitResume?: (write: (taskId: Id) => Session) => Session; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id; chatSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; commitResume?: (write: (taskId: Id) => Session) => Session; firstMessagePurpose?: MessagePurpose; communication?: SendOptions["communication"]; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id; chatSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */
@@ -1025,9 +1029,30 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   setExecutionValidation(validate: NonNullable<RuntimeBase["executionValidation"]>): void { this.executionValidation = validate; }
   setBotContextResolver(resolve: BotContextResolver): void { this.botContextResolver = resolve; }
 
-  protected async botContextText(sessionId: Id): Promise<string | undefined> {
-    const parts = await this.botContextResolver?.(sessionId);
-    return parts ? formatBotContext(parts) : undefined;
+  // A fresh CLI/ACP process may restore a different prompt. Never reuse another process's acknowledgement.
+  private readonly liveContext = new WeakMap<object, string>();
+  private pendingContext(session: Session, live: object, value: string) {
+    const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(value).digest("hex");
+    if (this.liveContext.get(live) === version) return;
+    return () => { this.liveContext.set(live, version); };
+  }
+
+  protected async liveBotContext(session: Session, live: object) {
+    const parts = await this.botContextResolver?.(session.id);
+    if (!parts?.length) return;
+    const text = formatBotContext(parts);
+    const delivered = this.pendingContext(session, live, text);
+    if (delivered) return { text, delivered };
+  }
+
+  /** Pi and Antigravity persist user prompts. Keep the user text separate from the Host's identity and skill block. */
+  protected livePrompt(session: Session, live: object, ids: readonly Id[], text: string, parts?: readonly string[]) {
+    const prompt = this.sessionPolicy.botPromptText(this.store, session.id, session.taskId, ids, text);
+    const prefix = prompt.slice(0, prompt.length - text.length);
+    const bot = botContextBlock(parts, prefix);
+    if ((!prefix && !bot) || (!parts?.length && !this.sessionPolicy.isBotTask(this.store, session.taskId))) return { prompt, bot };
+    const delivered = this.pendingContext(session, live, JSON.stringify([prefix, bot]));
+    return delivered ? { prompt, bot, delivered } : { prompt: text };
   }
 
   /** The current Bot data, resolved before dispatch; pass it to botContextBlock with the text actually going out. */
@@ -1036,16 +1061,16 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   }
 
   protected async pendingBotContext(sessionId: Id): Promise<{ text: string; delivered: () => void } | undefined> {
-    const ref = this.store.getSession(sessionId)?.runtimeRef;
+    const session = this.store.getSession(sessionId);
     const parts = await this.botContextResolver?.(sessionId);
-    if (!parts) return undefined;
+    if (!parts || !session) return undefined;
     const key = `bots.deliveredContext:${sessionId}`;
     const compaction = this.store.findItems(sessionId, "compaction", { state: "completed" }, { newest: true, limit: 1 })[0]?.id;
     const delivered = this.store.getKv(key)?.value;
     const launch = this.sessionPolicy.botSessionPrompt(this.store, sessionId);
     if (!delivered && !compaction && launch && parts.every((part) => launch.includes(part))) return undefined;
     const text = formatBotContext(parts);
-    const version = createHash("sha256").update(JSON.stringify([ref, compaction, text])).digest("hex");
+    const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(text).digest("hex");
     if (delivered === version) return undefined;
     return { text, delivered: () => this.store.setKv(key, version) };
   }
@@ -1196,7 +1221,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     const item = this.store.appendItem({
       ...body,
       ...purpose,
-      id: newId("i"),
+      id: body.type === "user" && body.communication ? body.communication.id : newId("i"),
       sessionId,
       createdAt: this.now().toISOString(),
       ...(raw ? { raw: { runtime: this.runtimeName, ...raw } } : {}),
@@ -1219,6 +1244,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     const row = this.store.getItem(itemId);
     if (row?.type !== "user" || row.delivery === "expired" || row.sessionId !== sessionId) return;
     const [turn] = this.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 });
+    if (row.communication) recordCommunication(this.store, row, turn?.id);
     const purpose = consumeMessagePurpose(this.store, sessionId, row.messagePurpose ?? "work", running, !!turn && !isBotConversationInput(row));
     if (turn?.type === "turn" && turn.messagePurpose !== purpose) this.publish({ type: "item.updated", item: this.store.replaceItem({ ...turn, messagePurpose: purpose }) });
     const session = this.store.getSession(sessionId);

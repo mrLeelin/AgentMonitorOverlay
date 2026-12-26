@@ -574,9 +574,10 @@ export type SessionItem =
   /**
    * `images`: pictures sent with the message (stage 11). `delivery` (立即发送, 2026-11-02): `waiting` — sent while a turn
    * ran and not read by the model yet (Claude reads it after the next tool call or at the turn's end, Codex at its next
-   * step); `unsent` — its process went before it was read (it can be sent again). Absent: it reached the model.
+   * step); `unsent` — its process went before it was read (it can be sent again). Absent: it reached the model, except
+   * for a display-only botLetter.recordOnly that does not start a turn.
    */
-  | (ItemBase & { type: "user"; text: string; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
+  | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })
@@ -1019,6 +1020,8 @@ export type MailRecipient = { kind: "session"; sessionId: Id } | { kind: "task";
  */
 export interface MailMessage {
   id: Id;
+  /** Only the receiving session may reopen a preview. The original recipient scope is checked again. */
+  receivedBy?: Id;
   /** null: from the person (e.g. the answer to a decision request). */
   fromSessionId: Id | null;
   fromTaskId: Id | null;

@@ -12,6 +12,7 @@ import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
 import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { queueMessagePurpose } from "../message-purpose.js";
+import { tracksInboxTurn } from "../items.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
 import { deepSeekClient, deepSeekFailure, listDeepSeekModels } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
@@ -136,7 +137,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, ...input.managedPeer, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.supplementalInstructions);
     if (session.taskId && this.store.getTask(session.taskId)?.lead) this.store.setKv(`deepseek-lead-readonly:${session.id}`, session.runtimeRef!);
     if (input.developerInstructions || input.supplementalInstructions) this.store.setKv(instructionsKey(session.id), [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n"));
-    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
+    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.requireSession(session.id);
   }
 
@@ -160,7 +161,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     this.verifiedAmoTools(session, options.purpose);
     const blocks = readImages(images);
     const busy = this.running.has(id);
-    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
+    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
     this.enqueue(id, { itemId: item.id, images: blocks, text, options });
     if (options.now && busy) this.running.get(id)?.controller.abort();
     return { mode: busy ? "queue" : "start" };
@@ -247,7 +248,8 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       const history = this.loadHistory(id);
-      const promptText = this.sessionPolicy.botPromptText(this.store, id, session.taskId, [pending.itemId], pending.text);
+      // API requests replay history. Keep the live persona in system once per request, never in every saved user turn.
+      const promptText = pending.text;
       queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false);
       const nativeTurn = randomUUID();
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;
@@ -272,7 +274,8 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       this.store.setKv(historyKey(id), JSON.stringify(history));
       recorded = true;
       const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
-      const system = [base, botContextBlock(botParts, `${base}\n\n${promptText}`), skillNote].filter(Boolean).join("\n\n");
+      const persona = botParts ? undefined : this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
+      const system = [base, persona && !base.includes(persona) ? persona : undefined, botContextBlock(botParts, base), skillNote].filter(Boolean).join("\n\n");
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
       const effort = session.options.effort === "max" ? "max" : "high";
@@ -292,7 +295,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
           this.updateItem(pending.itemId, (row) => {
             if (row.type !== "user") return row;
             const sent = { ...row, delivery: undefined, deliveryReason: undefined, ...(row.images?.length ? { images: row.images.map((image) => ({ ...image, visionOrigin: visionOrigin(session) })) } : {}) };
-            return row.delegationReport && row.raw ? { ...sent, raw: { ...row.raw, turnId: nativeTurn } } : sent;
+            return tracksInboxTurn(row.id) ? { ...sent, raw: { runtime: "deepseek", method: row.raw?.method ?? "user/inbox", itemId: row.id, turnId: nativeTurn } } : sent;
           });
           this.messagePurposeConsumed(id, pending.itemId);
           this.emit("message-delivered", id, pending.text);

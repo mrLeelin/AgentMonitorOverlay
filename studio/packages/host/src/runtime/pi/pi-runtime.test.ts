@@ -38,6 +38,22 @@ beforeEach(() => {
 afterEach(async () => { await runtime.closeAll(); store.close(); removeTempDir(root); });
 
 describe("Pi sessions against a subprocess RPC peer", () => {
+  it("delivers a Bot reminder once, refreshes on edits and replays after compaction", async () => {
+    let rules = "项目约定甲";
+    runtime.setBotContextResolver(async () => [rules]);
+    const s = await start("一");
+    await ended(s);
+    expect(replies(s).at(-1)?.markdown).toContain(rules);
+    await runtime.sendMessage(s.id, "二"); await ended(s);
+    expect(replies(s).at(-1)?.markdown).not.toContain(rules);
+    rules = "项目约定乙";
+    await runtime.sendMessage(s.id, "三"); await ended(s);
+    expect(replies(s).at(-1)?.markdown).toContain(rules);
+    store.appendItem({ id: "compact", type: "compaction", state: "completed", sessionId: s.id, createdAt: new Date().toISOString() });
+    await runtime.sendMessage(s.id, "四"); await ended(s);
+    expect(replies(s).at(-1)?.markdown).toContain(rules);
+  });
+
   it("returns the native skill source path and omits synthetic or unknown sources", () => {
     const file = join(root, "skill", "SKILL.md");
     expect(piCommands({ commands: [

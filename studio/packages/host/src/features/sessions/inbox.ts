@@ -11,6 +11,8 @@ import { managesTask } from "../../core/role.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { ORDER_CHAT_INSTRUCTION, orderChatForRoot } from "../../store/work-order-identity.js";
 import { isBotHome } from "../botdata/data.js";
+import { prepareCommunication, prepareForSession, type CommunicationSpec } from "../../core/communication.js";
+import { recordCommunication } from "../../store/communication.js";
 
 // 会话收件箱 (2026-11-04, plans/done/message-delivery.md): messages from agents and from Studio itself — a 中转 reply, 值守
 // going on in a session, 传话 (task_message), a forwarded mail, session_send, session_start's report — go into the
@@ -30,8 +32,12 @@ const SYSTEM_PAUSE = "sessions.inbox.systemPause:";
 const PEER_QUEUE_KEY = "sessions.peer-queue";
 /** How long the next held message waits for the turn the first one started to show (see deliver). */
 const TURN_SEEN_MS = 3000;
+const replyHint = (id: Id) => `\n附带的回复仅供参考，按需用 task_read_reply({itemId:"${id}",part:"reply"}) 读取。`;
 
 interface InboxMessageOptions {
+  communication?: CommunicationSpec;
+  prepared?: import("@amo-studio/protocol").CommunicationInput;
+  replyRef?: Extract<SessionItem, { type: "user" }>["replyRef"];
   reportSources?: Extract<SessionItem, { type: "user" }>["reportSources"];
   botLetter?: import("@amo-studio/protocol").BotLetter;
   delegationReport?: DelegationReport;
@@ -152,6 +158,21 @@ export class SessionInbox extends Feature<"sharedContext"> {
     return this.pending.track(() => this.enqueue(sessionId, text, relayFromSessionId, messageId, options));
   }
 
+  /** A visible receipt only. Never bind it to the current turn, enqueue it or acknowledge a role/context update. */
+  recordBotProgress(sessionId: Id, id: Id, letter: Extract<import("@amo-studio/protocol").BotLetter, { heading: string }>): void {
+    const session = this.requireSession(sessionId);
+    if (session.archivedAt || isRemoteCopy(session) || letter.kind !== "reply" || !letter.peerRequestId ||
+        (letter.peerStage !== "accepted" && letter.peerStage !== "progress")) throw new HostError("bad_request", "只能记录本机会话的接单和进度。");
+    const item = this.store.transaction(() => {
+      const saved = this.store.appendItem({ id, sessionId, type: "user", text: `【Bot 协作回报】${letter.heading}`, messagePurpose: "notification",
+        communication: prepareCommunication(letter.text, { kind: "progress" }, id).communication,
+        createdAt: new Date().toISOString(), raw: { runtime: session.runtime, method: "user/inbox" }, botLetter: { ...letter, recordOnly: true } });
+      if (saved.type === "user") recordCommunication(this.store, saved);
+      return saved;
+    });
+    this.publish({ type: "item.appended", item });
+  }
+
   private async enqueue(sessionId: Id, text: string, relayFromSessionId: Id | undefined, messageId: Id | undefined, options: InboxMessageOptions) {
     const s = this.requireSession(sessionId);
     if (s.archivedAt || s.writer === "archived") throw new HostError("read_only", "这个会话已归档，不能再往里发消息");
@@ -162,11 +183,24 @@ export class SessionInbox extends Feature<"sharedContext"> {
       return { delivered: true, waiting: 0 };
     }
     // Durable producers may retry after a Host restart: the same inbox row must not start another turn.
+    messageId ??= options.prepared?.id;
     const existing = messageId ? this.store.getItem(messageId) : undefined;
     if (existing && (existing.sessionId !== sessionId || existing.type !== "user")) throw new HostError("conflict", "inbox message id belongs to another message");
     // SessionsFeature has already prepared the person's message. Claude attaches its card when dispatching the row.
     const role = options.fromPerson || options.roleIncluded ? undefined : this.sessions.roleUpdate(sessionId);
     // A durable id freezes its text, purpose and requirement. A replacement always has a new id and source link.
+    if (options.replyRef) {
+      messageId ??= newId("i");
+      text += replyHint(messageId);
+    }
+    if (!existing && !options.fromPerson && !options.prepared && !options.answersDecisionId && !options.queuedFromDevice) {
+      const spec = options.communication ?? { kind: options.botLetter ? "bot" : options.delegationReport || options.reportSources ? "report"
+        : messageId?.startsWith("i-context-") ? "context" : "notice" };
+      const ready = prepareForSession(this.store, s, text, spec, messageId);
+      text = ready.text;
+      messageId = ready.communication.id;
+      options = { ...options, prepared: ready.communication };
+    }
     const item = existing ?? this.append(s, this.sessions.withContext(sessionId, role ? this.sessions.withRole(text, role.lines) : text), relayFromSessionId, messageId, options);
     if (!existing) role?.told();
     this.remember(sessionId);
@@ -557,8 +591,12 @@ export class SessionInbox extends Feature<"sharedContext"> {
         this.expire(item.id, sourceError ?? "共同需求已升级或原绑定已失效；此通知保留为历史。");
         if (replace && !session.archivedAt && session.writer !== "archived") {
           const start = item.text.search(/^\[AMO_SHARED_CONTEXT:/m);
-          const business = start < 0 ? item.text : item.text.slice(0, start).trimEnd();
-          void this.put(sessionId, business, item.relayFromSessionId, `${item.id}-context-${view.binding!.id}`, { purpose: automatic ? "notification" : item.messagePurpose, replacesItemId: item.id, afterTurn: item.afterTurn, images: item.images, delegationReport: item.delegationReport, ...(automatic ? { rebaseOnContextUpgrade: true } : {}) }).catch((error: unknown) => this.log(`replacement inbox: ${String(error)}`));
+          const original = start < 0 ? item.text : item.text.slice(0, start).trimEnd();
+          const replacementId = `${item.id}-context-${view.binding!.id}`;
+          const body = item.replyRef ? original.replace(replyHint(item.id), "") : original;
+          const business = item.communication?.original ? body.replaceAll(`itemId:"${item.id}"`, `itemId:"${replacementId}"`) : body;
+          const prepared = item.communication && { ...item.communication, id: replacementId };
+          void this.put(sessionId, business, item.relayFromSessionId, replacementId, { purpose: automatic ? "notification" : item.messagePurpose, replacesItemId: item.id, afterTurn: item.afterTurn, images: item.images, delegationReport: item.delegationReport, replyRef: item.replyRef, prepared, ...(automatic ? { rebaseOnContextUpgrade: true } : {}) }).catch((error: unknown) => this.log(`replacement inbox: ${String(error)}`));
         }
       });
     }
@@ -567,7 +605,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
   private append(s: Session, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): SessionItem {
     const { images, replacesItemId, rebaseOnContextUpgrade, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport } = options;
     const row = this.row(s, { type: "user", text, delivery: "held", messagePurpose: options.purpose ?? "work", images: images?.length ? images : undefined, replacesItemId, rebaseOnContextUpgrade, relayFromSessionId, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport, reportSources: options.reportSources, ...(options.botLetter ? { botLetter: options.botLetter } : {}) }, "user/inbox");
-    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}) });
+    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}), ...(options.replyRef ? { replyRef: options.replyRef } : {}), ...(options.prepared ? { communication: options.prepared } : {}) });
     this.publish({ type: "item.appended", item });
     return item;
   }

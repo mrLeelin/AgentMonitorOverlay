@@ -432,6 +432,16 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     const reply = store.listItems(session.id).find((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent");
     expect(reply?.markdown).toContain("只回复中文");
     expect(reply?.markdown).toContain("你好");
+    await runtime.sendMessage(session.id, "只传变化");
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    const [second] = store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
+    expect(second?.type === "agent" && second.markdown).toContain("只传变化");
+    expect(second?.type === "agent" && second.markdown).not.toContain("只回复中文");
+    store.appendItem({ type: "compaction", state: "completed", id: "compressed", sessionId: session.id, createdAt: new Date().toISOString() });
+    await runtime.sendMessage(session.id, "重新获取资料");
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    const [restored] = store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
+    expect(restored?.type === "agent" && restored.markdown).toContain("只回复中文");
   });
 
   it("reads Gemini subscription usage on refresh, caches it, and returns null when agy is not installed", async () => {

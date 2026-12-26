@@ -468,4 +468,17 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX IF NOT EXISTS items_plan ON items (session_id, seq)
   WHERE (type = 'tool' AND instr(body, '"update_plan"')) OR (type = 'agent' AND instr(body, 'amo-plan'));
   `,
+  // Count only confirmed input and successful reads. Never store prompt text in the ledger.
+  `
+  CREATE TABLE IF NOT EXISTS communication_events (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    at TEXT NOT NULL, kind TEXT NOT NULL, event TEXT NOT NULL, ref TEXT, bot_id TEXT, turn_item_id TEXT,
+    epoch TEXT, digest TEXT, original INTEGER NOT NULL, projected INTEGER NOT NULL,
+    chars INTEGER NOT NULL, estimated INTEGER NOT NULL, over_budget INTEGER NOT NULL, repeated INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS communication_time ON communication_events(at);
+  CREATE INDEX IF NOT EXISTS communication_seen ON communication_events(session_id, epoch, digest);
+  CREATE INDEX IF NOT EXISTS items_compaction ON items(session_id, seq) WHERE type='compaction';
+  `,
 ];

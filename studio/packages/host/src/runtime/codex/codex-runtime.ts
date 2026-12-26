@@ -309,7 +309,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
     if (token) this.options.identities!.bind(token, session.id);
     if (role) this.options.roleGiven?.(session.id);
-    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly, ...(input.skillText !== undefined ? { skillText: input.skillText } : {}) });
+    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly, ...(input.skillText !== undefined ? { skillText: input.skillText } : {}) });
     return this.store.getSession(session.id)!;
   }
 
@@ -606,7 +606,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
@@ -637,7 +637,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       }
     }
     // A row shown already goes with an id, so its echo settles it rather than adding another.
-    if (!row && options.fromPerson) row = this.appendItem(sessionId, { type: "user", text, fromPerson: true, messagePurpose: options.purpose ?? "work",
+    if (!row && (options.fromPerson || options.communication)) row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.communication ? { communication: options.communication } : {}), messagePurpose: options.purpose ?? "work",
       ...(images.length ? { images: images.map((a) => ({ id: a.id, path: a.path })) } : {}), delivery: "waiting" }, { method: "user" }).id;
     const clientId = row ? randomUUID() : undefined;
     if (row && clientId) {

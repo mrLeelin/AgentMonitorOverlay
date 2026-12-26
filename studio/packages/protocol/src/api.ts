@@ -619,6 +619,8 @@ export interface TokenStatsModel {
 }
 
 export interface TokenStats {
+  /** Counted locally. No task information or conversation text is sent to the usage plugin. */
+  communication?: import("./communication.js").CommunicationStats;
   /** Turn start in [from, to), UTC ISO timestamps at minute precision. Absent for all history. */
   range?: { from: Timestamp; to: Timestamp };
   generatedAt: Timestamp;

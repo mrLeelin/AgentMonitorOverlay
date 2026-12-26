@@ -14,7 +14,7 @@ import { ANTIGRAVITY_DEFAULT_PERMISSION, ANTIGRAVITY_PERMISSIONS, antigravityPer
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { acpServer, type McpSource } from "../mcp-launch.js";
 import { currentMessagePurpose, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
-import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { agyUnavailable, resolveAgyCommand, type AgyCommand } from "./launch.js";
 import { antigravitySkillCommands } from "./skills.js";
 import { AntigravityTranscript, type AgyAcpUpdate } from "./transcript.js";
@@ -530,6 +530,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       });
       session = this.createSession({
         id: input.leadSessionId ?? input.chatSessionId,
+        ...input.managedPeer,
         taskId: input.taskId,
         topicId: input.topicId,
         parentId: null,
@@ -558,7 +559,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     await this.applyOptions(session.id, live);
     if (input.text) {
       await this.sendMessage(session.id, input.text, [], {
-        purpose: input.firstMessagePurpose,
+        purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}),
         beforeDispatch: input.beforeDispatch,
         confirmedEarly: input.confirmedEarly,
       });
@@ -735,7 +736,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
           type: "user" as const,
           text,
           ...(options.fromPerson ? { fromPerson: true } : {}),
-          ...(options.purpose ? { messagePurpose: options.purpose } : {}),
+          ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}),
           ...(shown.length ? { images: shown } : {}),
           ...(delivery ? { delivery } : {}),
         };
@@ -838,12 +839,11 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       this.messagePurposeConsumed(sessionId, id, true);
     }
     const session = this.requireSession(sessionId);
-    const promptText = this.sessionPolicy.botPromptText(this.store, sessionId, session.taskId, itemIds, text);
+    const { prompt: promptText, bot, delivered } = this.livePrompt(session, live, itemIds, text, botParts);
     this.emit("message-delivered", sessionId, promptText);
 
     const content: unknown[] = [];
     if (promptText) content.push({ type: "text", text: live.permission === "read-only" && promptText.trimStart().startsWith("/") ? `用户消息：\n${promptText}` : promptText });
-    const bot = botContextBlock(botParts, promptText);
     if (bot) content.push({ type: "text", text: bot });
     const guidance = live.amoMcp && !isManagedPeer(this.store, session) && !text.trimStart().startsWith("/") && missingWorkGuidance("antigravity", readExecutionPlanMode(this.store), promptText);
     if (guidance) content.push({ type: "text", text: guidance });
@@ -855,7 +855,10 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
 
     void live.conn
       .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: content }, 0)
-      .then((res) => this.finishTurn(sessionId, live, res?.stopReason ?? "end_turn"))
+      .then((res) => {
+        if (!live.stopping && res?.stopReason !== "cancelled") delivered?.();
+        this.finishTurn(sessionId, live, res?.stopReason ?? "end_turn");
+      })
       .catch((err) => this.finishTurn(sessionId, live, "error", this.explain(err).message));
   }
 

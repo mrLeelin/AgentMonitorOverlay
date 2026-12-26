@@ -2,6 +2,7 @@ import type { TokenStats } from "@amo-studio/protocol";
 import { WorkspaceFeature, type WorkspaceHost, type HostCore } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import type { InternalPluginManager } from "../../plugins/manager.js";
+import { communicationStats } from "../../store/communication.js";
 
 type StatsHost = WorkspaceHost & Pick<HostCore, "profiles"> & { internalPlugins: Pick<InternalPluginManager, "call"> };
 
@@ -19,6 +20,6 @@ export class StatsFeature extends WorkspaceFeature<StatsHost> {
       profiles: this.host.profiles.map(({ id, label, runtime, model }) => ({ profileId: id, label, runtime, model, removed: false })),
       range,
     }));
-    return { ...result, ms: Math.round(performance.now() - started) };
+    return { ...result, communication: communicationStats(this.store, range), ms: Math.round(performance.now() - started) };
   }
 }

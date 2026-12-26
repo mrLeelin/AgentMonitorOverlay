@@ -16,8 +16,8 @@ export interface DirectTool {
 
 export function amoDirectTool(tool: AmoTool): DirectTool {
   const schema = z.object(tool.inputSchema);
-  return { name: `mcp__amo__${tool.name}`, description: tool.description, schema: z.toJSONSchema(schema), run: async (args) => {
-    const result = await tool.run(schema.parse(args));
+  return { name: `mcp__amo__${tool.name}`, description: tool.description, schema: z.toJSONSchema(schema), run: async (args, signal) => {
+    const result = await tool.run(schema.parse(args), signal);
     if (result.isError) throw new Error(result.content.map((block) => block.text).join("\n"));
     return JSON.stringify(result);
   } };

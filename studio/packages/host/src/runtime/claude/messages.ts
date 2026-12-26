@@ -216,6 +216,8 @@ export class ClaudeMessages {
       return;
     }
     if (m.state !== "started" && m.state !== "cancelled" && m.state !== "completed") return;
+    if (m.state !== "cancelled") live.contextReceipts?.get(uuid)?.();
+    live.contextReceipts?.delete(uuid);
     live.undelivered.delete(uuid);
     live.atCli.delete(uuid);
     live.onAtCli.get(uuid)?.();

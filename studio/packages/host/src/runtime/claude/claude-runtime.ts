@@ -276,7 +276,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       options: this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "claude", input.options),
     }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
     rememberSessionLogin(this.store, session.id, home.login);
-    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
+    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;
   }
 
@@ -377,7 +377,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       }
       throw error;
     }
-    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
+    if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;
   }
 
@@ -393,7 +393,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
     return this.deliver(session, content, options, (mode, delivery) => {
       const shown = images.map((a) => ({ id: a.id, path: a.path }));
-      return this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) }, { method: mode === "queue" ? "user/queued" : "user" }).id;
+      return this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) }, { method: mode === "queue" ? "user/queued" : "user" }).id;
     });
   }
 
@@ -421,9 +421,8 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const live = this.ensureLive(this.writable(sessionId), options.fromPerson && !again ? options.restartClaudeRef : undefined);
     await this.verifyDeliveryTools(sessionId, live, options.purpose);
     const text = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
-    // Claude can resume an older system prompt, and proxies can replace it. Send current Bot data with each model input.
-    // Native CLI commands (including /compact) still need their original input.
-    const bot = text && parseSlashCommand(text) ? undefined : await this.botContextText(sessionId);
+    // A resumed process must see the live Bot once. CLI commands (including /compact) retain their original input.
+    const bot = text && parseSlashCommand(text) ? undefined : await this.liveBotContext(session, live);
     this.writable(sessionId);
     if (this.live.get(sessionId) !== live || live.finished) {
       const required = requiredDeliveryTools(this.store, this.requireSession(sessionId), options.purpose);
@@ -467,14 +466,17 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
         return mode === "start" && live.turn && tracksInboxTurn(itemId)
           ? { ...sent, raw: { runtime: "claude", method: row.raw?.method ?? "user/inbox", itemId: uuid, turnId: live.turn.id } } : sent;
       });
-      live.push({ content: bot ? appendSystemReminder(outbound, bot) : outbound, uuid });
+      if (bot && live.capabilities.has("msg_lifecycle_v1")) (live.contextReceipts ??= new Map()).set(uuid, bot.delivered);
+      live.push({ content: bot ? appendSystemReminder(outbound, bot.text) : outbound, uuid });
       // Older CLIs have no consumed-message acknowledgement: report transport delivery only after the process is ready.
       if (!live.capabilities.has("msg_lifecycle_v1")) {
+        if (mode === "start") bot?.delivered();
         const row = this.store.getItem(itemId);
         if (mode === "start") this.messagePurposeConsumed(sessionId, itemId);
         if (row?.type === "user") this.emit("message-delivered", sessionId, row.text);
       }
     }).catch((error: unknown) => {
+      live.contextReceipts?.delete(uuid);
       live.undelivered.delete(uuid);
       const row = this.store.getItem(itemId);
       if (row?.type !== "user" || row.delivery !== "expired") {
@@ -1315,7 +1317,10 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       instructions: bot ? botInstructions(typeof this.options.teamPlatform === "function" ? this.options.teamPlatform() : this.options.teamPlatform !== false) : this.options.roleInstructions
         ? "AMO Studio 工具。使用 amo_whoami 查看当前完整角色卡，使用 amo_guide 查询操作说明。"
         : AMO_MCP_INSTRUCTIONS,
-      tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),
+      tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args, extra) => {
+        const signal = extra && typeof extra === "object" && "signal" in extra ? extra.signal : undefined;
+        return t.run(args as Record<string, unknown>, signal instanceof AbortSignal ? signal : undefined);
+      }, { annotations: { readOnlyHint: t.readOnly } })),
       // Claude Code 2.1.304 (SDK 0.3.304) defers MCP tools behind ToolSearch by default: the agent would have to look
       // AMO's few, always-used tools up before every first use. They stay in the prompt (2026-10-20).
       alwaysLoad: true,

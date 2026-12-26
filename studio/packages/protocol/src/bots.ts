@@ -162,7 +162,7 @@ export interface BotPeerRequest {
 /** Display and routing metadata stored with the inbox item, independent of model-visible prose. */
 export type BotLetter =
   | { kind: "mention"; botId: Id; destination: BotDestination; text: string; others?: BotRecipient[] }
-  | { kind: "request" | "reply"; heading: string; text: string; peerRequestId?: Id; peerStage?: BotPeerReplyStage };
+  | { kind: "request" | "reply"; heading: string; text: string; peerRequestId?: Id; peerStage?: BotPeerReplyStage; /** Display only. Never sent as a model input. */ recordOnly?: true };
 
 export interface BotRequest {
   id: Id;

@@ -5,6 +5,7 @@ export * from "./execution-plan.js";
 export * from "./script-targets.js";
 export * from "./goals.js";
 export * from "./context-usage.js";
+export * from "./communication.js";
 export * from "./task-management.js";
 export * from "./task-workflow.js";
 export * from "./team-board.js";

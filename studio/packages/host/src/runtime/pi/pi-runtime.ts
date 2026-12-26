@@ -5,7 +5,7 @@ import { inTurn, storedAnswers, type ApprovalDecision, type Attachment, type Id,
 import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
-import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
@@ -96,12 +96,12 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
     this.checkAccess(input.taskId, options);
     if (input.resumeFrom) throw unsupported("Pi 暂不支持接续 Studio 外的会话。");
     input.beforeStart?.();
-    const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
+    const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, ...input.managedPeer, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
     const stopVersion = this.stopVersions.get(session.id) ?? 0;
     try {
       await this.ensureLive(session);
       this.checkStopVersion(session.id, stopVersion);
-      if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
+      if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
       return this.requireSession(session.id);
     } catch (error) {
       this.setStatus(session.id, (this.stopVersions.get(session.id) ?? 0) !== stopVersion ? "idle" : "error");
@@ -143,7 +143,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       options.beforeDispatch?.();
       this.checkAccess(session.taskId, this.writable(sessionId).options, options.purpose);
       if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
-      const item = this.appendItem(sessionId, { type: "user", text, delivery: live.inflight ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) }, { method: live.inflight ? "user/queued" : "user", ...live.transcript.turnRef() });
+      const item = this.appendItem(sessionId, { type: "user", text, delivery: live.inflight ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) }, { method: live.inflight ? "user/queued" : "user", ...live.transcript.turnRef() });
       const queued: Queued = { itemId: item.id, text, images: blocks, stopVersion, beforeDispatch: options.beforeDispatch, confirmedEarly: options.confirmedEarly };
       if (live.inflight) {
         live.queue.push(queued);
@@ -507,9 +507,10 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined);
-      const promptText = this.sessionPolicy.botPromptText(this.store, sessionId, current.taskId, [queued.itemId], queued.text);
+      const { prompt: promptText, bot, delivered } = this.livePrompt(current, live, [queued.itemId], queued.text, botParts);
       const guidance = live.amoMcp && !isManagedPeer(this.store, current) && !queued.text.trimStart().startsWith("/") ? missingWorkGuidance("pi", readExecutionPlanMode(this.store), promptText) : undefined;
-      const accepted = await live.conn.request<Value>("prompt", { message: [promptText, botContextBlock(botParts, promptText), guidance].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
+      const accepted = await live.conn.request<Value>("prompt", { message: [promptText, bot, guidance].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
+      delivered?.();
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);
       this.messagePurposeConsumed(sessionId, queued.itemId);
       this.emit("message-delivered", sessionId, promptText);

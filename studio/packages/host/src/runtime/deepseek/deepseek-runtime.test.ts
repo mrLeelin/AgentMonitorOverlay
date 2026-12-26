@@ -64,6 +64,24 @@ function testImage() {
   return { id: "image-1", name: "sample.png", mime: "image/png", size: bytes.length, path, createdAt: new Date().toISOString() };
 }
 
+it("keeps current Bot data out of replayed user turns and binds collaboration to the native answer", async () => {
+  let persona = "第一版职责";
+  runtime.setBotContextResolver(async () => [persona]);
+  const s = await start("普通消息");
+  await ended(s);
+  expect(JSON.stringify(mock.requests[0]?.body.system)).toContain(persona);
+  persona = "第二版职责";
+  const itemId = "bot-request:dedup";
+  store.appendItem({ id: itemId, sessionId: s.id, type: "user", text: "核对分支", delivery: "held", createdAt: new Date().toISOString(),
+    raw: { runtime: "deepseek", method: "user/inbox" } });
+  await runtime.resend(s.id, itemId, []); await ended(s);
+  const request = mock.requests.at(-1)!;
+  expect(JSON.stringify(request.body.system)).toContain(persona);
+  expect(JSON.stringify(request.body.messages)).not.toMatch(/第一版职责|第二版职责/);
+  const turn = store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0]!;
+  expect(store.getItem(itemId)).toMatchObject({ raw: { itemId, turnId: turn.type === "turn" && turn.turnId } });
+});
+
 it("keeps native images for Flash, strips historical pixels for Pro and lets Pro revisit a prior image", async () => {
   const s = await start("");
   const image = testImage();
