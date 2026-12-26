@@ -135,25 +135,29 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       else if (target?.scope === scopeOf(owner)) project = editorProject(owner.path, target.project);
     }
     if (!project) return;
-    const prepared = await this.prepareSnapshots!(project, files?.length ? [undefined, files] : [undefined]);
-    if (!prepared.head || !Array.isArray(prepared.versions)) return;
+    const prepared = await this.prepareSnapshots!(project, files?.length ? [undefined, files] : [undefined]).catch(() => undefined);
+    if (action === "acquire" && current?.attemptId && !current.acquired && !this.pendingAttempt(current.attemptId))
+      throw new HostError("conflict", "检查期间排队已取消或会话已变化，请核对任务。");
+    if (!prepared?.head || !Array.isArray(prepared.versions)) return;
     const { head, versions } = prepared;
     const fileKey = JSON.stringify(files);
-    let verifiedHead: boolean | undefined;
     return (path: string, allowed?: string[]) => {
       if (project !== path || (allowed?.length && JSON.stringify(allowed) !== fileKey)) return;
       const version = versions[allowed?.length ? 1 : 0];
       // The worker reads HEAD before computing both snapshots. A checkout can change between those reads.
       if (typeof version !== "string" || !version.startsWith(head + "/")) return;
-      verifiedHead ??= localGit(path, "rev-parse", "--verify", "HEAD^{commit}") === head;
-      return verifiedHead ? version : undefined;
+      return localGit(path, "rev-parse", "--verify", "HEAD^{commit}") === head ? version : undefined;
     };
   }
 
   /** Missing evidence must not synchronously rescan the project or prevent a safe release. */
   async withPreparedSnapshot<T>(sessionId: Id, action: Action, projectPath: string | undefined, options: Options, run: () => T): Promise<T> {
     if (!this.prepareSnapshots || !["acquire", "begin", "result", "retest", "release", "reuse"].includes(action)) return run();
-    const read = await this.prepareVersions(sessionId, action, projectPath, options).catch(() => undefined);
+    return this.usingSnapshot(await this.prepareVersions(sessionId, action, projectPath, options).catch(() => undefined), run);
+  }
+
+  // Only install the request's readers for a synchronous queue operation. Other sessions can run during the idle probe.
+  private usingSnapshot<T>(read: ((path: string, allowed?: string[]) => string | undefined) | undefined, run: () => T): T {
     const origVersion = this.version;
     const origBaseline = this.baseline;
     this.version = read ?? (() => undefined);
@@ -168,7 +172,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
 
   constructor(host: QueueHost) {
     super(host, { provider: UNITY_PROVIDER,
-      guide: { version: 11, text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
+      guide: { version: 11, tool: "unity_editor_slot", text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
         discovery: { applies: needsEditorDiscovery, text: discoveryHint, version: 1 } }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
       wakePrefix: "i-unity-editor-slot-", lifetime: "turn", legacyReceipts: true, resolve: editorProject,
       wake: name => `【编辑器排队】已轮到本会话，请在 2 分钟内重新调用 unity_editor_slot(action=acquire) 核实。多工程时请指定对应的 projectPath（${name}）。只有收到 acquired 后才可继续原授权范围的操作，结束恢复后 release。不再需要请 cancel。`,
@@ -271,18 +275,21 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     if (options.newTest) options = this.planDraft(sessionId, options);
     // A queued request can reclaim its original frozen inputs with just action=acquire.
     const needsSnapshot = !!this.prepareSnapshots && !!(options.reuseScope || this.hasTicket(sessionId));
-    const reply = needsSnapshot
-      ? await this.withPreparedSnapshot(sessionId, "acquire", projectPath, options, () => this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true }))
-      : this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true });
+    // A second scan after the probe can outlast the 3-second ready window on every claim.
+    const read = needsSnapshot ? await this.prepareVersions(sessionId, "acquire", projectPath, options) : undefined;
+    const claim = (path: string | undefined, inputs?: Options) => {
+      if (originalTurn !== turn()) throw new HostError("conflict", "检查期间会话已变化，请核对任务。");
+      const run = () => this.request(sessionId, "acquire", path, inputs);
+      return needsSnapshot ? this.usingSnapshot(read, run) : run();
+    };
+    const reply = claim(projectPath, { ...options, checkIdle: true });
     if (reply.state !== "queued" || !("project" in reply)) return reply;
     const probe = this.probes.get(this.probeKey(sessionId, reply.project));
     if (!probe?.pending) return reply;
     await probe.pending;
     if (probe.status === "unknown") throw new HostError("conflict", "原工程 Editor 状态无法确认，未启动测试。请核对现有实例、编译和 Unity CLI。");
-    if (!this.pendingAttempt(probe.id) || originalTurn !== turn()) throw new HostError("conflict", "检查期间排队已取消或会话已变化，请核对任务。");
-    return needsSnapshot
-      ? this.withPreparedSnapshot(sessionId, "acquire", reply.project, options, () => this.request(sessionId, "acquire", reply.project))
-      : this.request(sessionId, "acquire", reply.project);
+    if (!this.pendingAttempt(probe.id)) throw new HostError("conflict", "检查期间排队已取消或会话已变化，请核对任务。");
+    return claim(reply.project);
   }
 
   protected grant(t: Ticket): void {

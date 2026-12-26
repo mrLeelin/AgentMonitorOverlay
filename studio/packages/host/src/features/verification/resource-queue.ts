@@ -237,7 +237,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
       // Inbox can record a dispatch rejection on the item while put() itself resolves.
       const message = t.messageId && this.host.store.getItem(t.messageId);
       if (message && message.type === "user" && message.delivery === "unsent") return this.failed(t, "唤醒通知未送达");
-      return this.expired(t) ? this.failed(t, "唤醒超时，已超过 2 分钟") : t;
+      return this.expired(t) ? this.failed(t, "领取超时，发出通知后 2 分钟内未取得使用权。请重新排队。") : t;
     });
   }
 

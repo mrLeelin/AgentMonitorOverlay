@@ -493,7 +493,7 @@ it("projects waiting positions per resource and retains an idle card through tim
   expect(slots.entries()[0]).toMatchObject({ state: "offered", expiresAt: Date.now() + 120000 });
   await vi.advanceTimersByTimeAsync(120001);
   const failure = slots.entries()[0]!;
-  expect(failure.state).toBe("failed");
+  expect(failure).toMatchObject({ state: "failed", failure: { reason: expect.stringContaining("领取超时") } });
   expect(history().map(t => t.endReason)).toEqual(["release", "timeout"]);
   expect(slots.entries()[1]!.state).toBe("offered");
   expect(slots.holdsTask(b.taskId!)).toBe(true);
@@ -1298,6 +1298,50 @@ function plannedFixture() {
   };
   return { a, slots, call, acquire, begin, setVersion: (v: string) => { version = v; } };
 }
+
+it("claims a frozen change list after a slow snapshot without aging out the fresh idle check", async () => {
+  vi.useFakeTimers();
+  const { a, slots, call } = plannedFixture(), wake = spy();
+  instance("game", process.pid);
+  const probe = vi.spyOn(idle, "probeEditor").mockResolvedValue("compiling");
+  const changes = [{ path: "Assets/Only.prefab", before: null, after: "a".repeat(64) }];
+  const prepare = vi.fn(async () => {
+    vi.setSystemTime(Date.now() + 3265);
+    return { head: "head", versions: ["head/tree", "head/baseline"] };
+  });
+  slots.prepareSnapshots = prepare;
+  expect(await call({ action: "acquire", ...scoped, changes, plannedSamples })).toMatchObject({ state: "queued", waitReason: "compiling" });
+  status(a.id, "idle");
+  probe.mockResolvedValue("ready");
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(wake).toHaveBeenCalledTimes(1);
+  status(a.id, "running");
+  expect(await call({ action: "acquire" })).toMatchObject({ state: "acquired", next: "begin", changes });
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenLastCalledWith(expect.any(String), [undefined, ["Assets/Only.prefab"]]);
+  expect(probe.mock.invocationCallOrder.at(-1)).toBeGreaterThan(prepare.mock.invocationCallOrder.at(-1)!);
+  await call({ action: "release" });
+  expect(history().map(t => t.endReason)).toEqual(["release"]);
+});
+
+it.each(["cancel", "new turn"])("rejects an in-flight claim after %s during the snapshot", async change => {
+  const { a, slots, call, acquire } = plannedFixture();
+  const holder = worker();
+  slots.request(holder.id, "acquire", undefined, prepared);
+  expect(await acquire()).toMatchObject({ state: "queued" });
+  slots.request(holder.id, "release");
+  const prepare = slots.prepareSnapshots!;
+  slots.prepareSnapshots = async (project, files) => {
+    if (change === "cancel") slots.request(a.id, "cancel");
+    else {
+      const id = randomUUID();
+      store.appendItem({ id, sessionId: a.id, createdAt: a.createdAt, type: "turn", state: "running", turnId: id, startedAt: a.createdAt });
+    }
+    return prepare(project, files);
+  };
+  await expect(call({ action: "acquire" })).rejects.toThrow(/取消|会话已变化/);
+  expect(slots.entries().map(t => t.state)).toEqual(change === "cancel" ? [] : ["queued"]);
+});
 
 it("does not scan the Host checkout after a worker failure, and a controlled request can retry", async () => {
   const { a, slots, acquire, begin, call } = plannedFixture();
