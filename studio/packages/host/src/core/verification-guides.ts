@@ -4,6 +4,7 @@ import type { Store } from "../store/store.js";
 export interface VerificationGuide {
   version: number;
   text: string;
+  tool?: string;
   applies(store: Store, sessionId: Id): boolean;
   preview(path: string, task: Task): boolean;
   legacyReceipts?: boolean;
@@ -30,7 +31,7 @@ export function verificationGuides(store: Store, sessionId: Id | null, preview?:
     if (sessionId ? guide.applies(store, sessionId) : !!preview && guide.preview(preview.path, preview.task))
       result.push([key, guide]);
     else if (sessionId && guide.discovery?.applies(store, sessionId))
-      result.push([key + ".discovery", { ...guide.discovery, preview: guide.preview }]);
+      result.push([key + ".discovery", { ...guide.discovery, tool: guide.tool, preview: guide.preview }]);
   }
   return result;
 }

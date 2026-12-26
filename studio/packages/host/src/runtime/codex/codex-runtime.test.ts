@@ -12,7 +12,7 @@ import { EXECUTION_PLAN_MODE_KEY } from "../../core/plan-guidance.js";
 import { fallbackQueue, modelFailure } from "./failover.js";
 import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
-import { McpIdentities } from "../../mcp/identity.js";
+import { McpIdentities, MCP_SESSION_HEADER } from "../../mcp/identity.js";
 import { writeChatSettings } from "../chat-settings.js";
 
 const PROFILES: ModelProfile[] = [
@@ -76,6 +76,44 @@ function blockApprovalLookup() {
 }
 
 describe("CodexRuntime", () => {
+  it("binds the existing session before a channel handoff can cache its AMO catalog", async () => {
+    const identities = new McpIdentities(store);
+    const local = new CodexRuntime({ store, servers, profiles: PROFILES, identities });
+    const s = store.createSession({ taskId, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-default",
+      workspaceId: workspace.id, title: "切换渠道", status: "idle", writer: "workbench", runtimeRef: null });
+    const handle = await servers.ensure(s.profileId);
+    const request = handle.client.request.bind(handle.client);
+    let seen: string | null = null;
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "thread/start") {
+        const { config } = params as { config: Record<string, Record<string, string>> };
+        seen = identities.sessionFor(config["mcp_servers.amo.http_headers"]?.[MCP_SESSION_HEADER]);
+      }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    await local.sendMessage(s.id, "继续验收");
+    await until(idle(s.id));
+    expect(seen).toBe(s.id);
+  });
+
+  it("only waits for the starting thread's catalog and never grants an unbound identity", async () => {
+    vi.useFakeTimers();
+    try {
+      const identities = new McpIdentities(store);
+      const pending = identities.issueForThread(false);
+      const ready = identities.catalogReady(pending);
+      expect(ready).toBeInstanceOf(Promise);
+      expect(identities.catalogReady(identities.issue())).toBeUndefined();
+      expect(identities.sessionFor(pending)).toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      await ready;
+      expect(identities.catalogReady(pending)).toBeUndefined();
+      expect(identities.sessionFor(pending)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([["p-default", "smart"], ["p-ds", "smart"], ["p-default", "off"], ["p-ds", "required"]] as const)("sets native plan updates on start, fork and resume for %s in %s mode", async (profileId, mode) => {
     store.setKv(EXECUTION_PLAN_MODE_KEY, mode);
     const s = await runtime.startSession({ taskId, topicId: null, profileId, workspace, text: "inspect" });

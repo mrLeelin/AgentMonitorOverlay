@@ -440,6 +440,26 @@ describe("AMO MCP", () => {
     }
   });
 
+  it("withdraws the suggestion tool while keeping historical statuses and the Bot chat available", async () => {
+    const bot = service.bots.save({ name: "巡视开关测试", purpose: "机器人自动化", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
+    const chat = await service.bots.home(bot.id);
+    const client = await connect(MCP_TOKEN, identities.tokenFor(chat.id, true));
+    const suggestion = { title: "核对版本", reason: "版本号已更新", action: "查看版本" };
+    try {
+      const first = await call(client, "bot_suggest", suggestion);
+      const ids = [first.data.suggestionId];
+      await service.internalPlugins.change("automation", { action: "disable" });
+      expect((await client.listTools()).tools.map(t => t.name)).not.toContain("bot_suggest");
+      expect(() => service.bots.suggest(chat.id, suggestion)).toThrow(/停用/);
+      expect((await call(client, "bot_suggestion_status", { ids })).data.suggestions).toMatchObject([{ status: "open" }]);
+      expect((await call(client, "bot_peers", {})).data).toEqual(expect.any(Array));
+    } finally {
+      await service.internalPlugins.change("automation", { action: "enable" });
+      await client.close();
+      await service.tasks.archiveTask(chat.taskId!);
+    }
+  });
+
   it("limits Bot identities to the chat tools before and after binding", async () => {
     const token = identities.issue(true);
     const client = await connect(MCP_TOKEN, token);

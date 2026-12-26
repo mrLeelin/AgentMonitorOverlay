@@ -17,6 +17,7 @@ const bySession = (sessionId: Id) => MCP_SESSION_PREFIX + sessionId;
 export type McpDiscovery = "vision" | "plan";
 
 export class McpIdentities {
+  private readonly starting = new Map<string, { ready: Promise<void>; finish: () => void }>();
   // ACP clients can cache tools/list during session/new. Only discovery is allowed before binding.
   private readonly pending = new Map<string, McpDiscovery>();
   constructor(private readonly store: Store) {}
@@ -31,10 +32,31 @@ export class McpIdentities {
   discovery(token?: string): McpDiscovery | undefined { return token ? this.pending.get(token) : undefined; }
   finishDiscovery(token?: string): void { if (token) this.pending.delete(token); }
 
+  // Codex can cache tools/list before thread/start or thread/fork returns the new thread id.
+  // Only the catalog waits. An unbound token never authorizes a tool call.
+  issueForThread(bot: boolean): string {
+    const token = this.issue(bot);
+    let resolve!: () => void;
+    const ready = new Promise<void>(done => { resolve = done; });
+    const finish = () => {
+      clearTimeout(timer);
+      this.starting.delete(token);
+      resolve();
+    };
+    // Bound the wait if startup fails or a client waits for its MCP servers before returning.
+    const timer = setTimeout(finish, 5000);
+    timer.unref();
+    this.starting.set(token, { ready, finish });
+    return token;
+  }
+
+  catalogReady(token?: string) { return token ? this.starting.get(token)?.ready : undefined; }
+
   bind(token: string, sessionId: Id): void {
     this.finishDiscovery(token);
     this.store.setKv(byToken(token), sessionId);
     this.store.setKv(bySession(sessionId), token);
+    this.starting.get(token)?.finish();
   }
 
   /** The session's token, created on first use (sessions from before stage 5 have none yet). */

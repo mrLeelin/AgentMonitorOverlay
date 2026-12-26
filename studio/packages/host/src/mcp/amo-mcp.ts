@@ -48,8 +48,10 @@ ${card}`;
 export async function handleMcpRequest(service: HostService, req: IncomingMessage, res: ServerResponse, body: unknown, identities?: McpIdentities): Promise<void> {
   const header = req.headers[MCP_SESSION_HEADER.toLowerCase()];
   const token = Array.isArray(header) ? header[0] : header;
+  const method = (body as { method?: unknown } | null)?.method;
+  if (method === "tools/list") await identities?.catalogReady(token);
   const sessionId = identities?.sessionFor(token) ?? null;
-  const connecting = !!body && typeof body === "object" && (body as { method?: unknown }).method === "initialize";
+  const connecting = method === "initialize";
   const server = createAmoMcpServer(service, sessionId ? { sessionId } : null, connecting, McpIdentities.isBotToken(token), identities?.discovery(token));
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {

@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
+import { verificationGuides } from "../../core/verification-guides.js";
 import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -120,6 +121,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], { queue: DispatchQueue; pending: Map<Id, Promise<void>> }>();
   private nextRestoreCheck = Promise.resolve();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
+  private readonly checkedCatalogs = new WeakMap<CodexServerHandle["client"], Set<Id>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
   private readonly modelCache = new Map<Id, { at: number; models: ModelOption[] }>();
   private readonly listingModels = new Map<string, Promise<ModelOption[]>>();
@@ -257,19 +259,20 @@ export abstract class CodexRuntime extends RuntimeBase {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id, input.reopenSessionId ? { id: input.reopenSessionId } : "server");
     const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
-    const token = isolatedOrderOwner(this.store, input.taskId) ? undefined : this.options.identities?.issue(bot);
+    const identities = isolatedOrderOwner(this.store, input.taskId) ? undefined : this.options.identities;
     const options = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "codex", input.options);
-    const role = token && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer }) : undefined;
+    const role = identities && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer }) : undefined;
     const executor = !input.leadSessionId && this.sessionPolicy.taskExecutor(this.store, input.taskId);
     const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? this.sessionPolicy.botTaskInstructions(this.store, input.taskId));
     const worker = workerGuidance(this.store, { taskId: input.taskId, ...input.managedPeer }, persona);
     // Bot chats supply their own persona in place of the standard role card.
-    const developerInstructions = [persona, input.supplementalInstructions, worker?.text, token && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
+    const developerInstructions = [persona, input.supplementalInstructions, worker?.text, identities && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
     const cwd = input.cwd ?? input.workspace.path;
-    const params = this.threadParams(profile, token, cwd);
     const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id, false, !!input.managedPeer);
     const permissions = this.permissions(options, input.taskId);
     input.beforeStart?.();
+    const token = identities?.issueForThread(bot);
+    const params = this.threadParams(profile, token, cwd);
     const started = await handle.client.request("thread/start", {
       cwd,
       ...permissions,
@@ -451,6 +454,38 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
   }
 
+  // A retained app-server can still have the anonymous tool list from a pre-fix thread.
+  // A hot resume keeps that list. Only detach this idle subscription, once it has persisted history.
+  private async refreshVerificationTools(handle: CodexServerHandle, session: Session, purpose: SendOptions["purpose"]) {
+    const threadId = session.runtimeRef;
+    if (!threadId || !this.options.identities || session.kind !== "main" || purpose !== "work" || this.checkedCatalogs.get(handle.client)?.has(threadId)) return;
+    const st = this.sessionState(session.id);
+    const idle = () => {
+      const latest = this.writable(session.id);
+      return this.stillBound(session, st) && !st.activeTurnId && !st.unconfirmedActive && !inTurn(latest.status) && latest.goal?.status !== "active" &&
+        latest.taskId === session.taskId && latest.cwd === session.cwd && latest.workspaceId === session.workspaceId && isDeepStrictEqual(latest.options, session.options);
+    };
+    if (!idle()) return;
+    const expected = () => verificationGuides(this.store, session.id).flatMap(([, guide]) => guide.tool ? [guide.tool] : []);
+    const tools = expected();
+    if (!tools.length || !this.store.findItems(session.id, "turn", {}, { limit: 1 }).length) return;
+    const inventory = await handle.client.request("mcpServerStatus/list", { threadId, serverName: AMO_MCP_SERVER_NAME, detail: "toolsAndAuthOnly" }, { timeoutMs: 5000 }).catch(() => null);
+    const amo = inventory?.data.find(server => server.name === AMO_MCP_SERVER_NAME);
+    if (!amo || amo.toolsError || !amo.tools.amo_whoami) return;
+    if (tools.some(name => !amo.tools[name])) {
+      const { thread } = await handle.client.request("thread/read", { threadId, includeTurns: false }, { timeoutMs: 5000 });
+      if (thread.id !== threadId || thread.status.type !== "idle" || !idle()) return;
+      if ((await this.readGoal(handle, session)).goal?.status === "active" || !idle() || !isDeepStrictEqual(tools, expected())) return;
+      this.blockedRestores.add(session.id);
+      await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
+      if (!idle() || !await this.resumeThread(handle, session, purpose) || !idle()) throw Object.assign(new Error("会话在刷新验收工具时已变化，请重试。"), { code: "conflict" });
+      await this.verifyDeliveryTools(handle, session, threadId, purpose, tools);
+    }
+    let checked = this.checkedCatalogs.get(handle.client);
+    if (!checked) this.checkedCatalogs.set(handle.client, checked = new Set());
+    checked.add(threadId);
+  }
+
   private async verifyDeliveryTools(handle: CodexServerHandle, session: Session, threadId: Id, purpose?: SendOptions["purpose"],
     required: readonly string[] = requiredDeliveryTools(this.store, session, purpose)): Promise<void> {
     if (!required.length) return;
@@ -522,12 +557,14 @@ export abstract class CodexRuntime extends RuntimeBase {
         await this.verifyDeliveryTools(handle, this.writable(sessionId), threadId, options.purpose, required);
       }
     }
+    const existingThread = session.runtimeRef;
     if (!session.runtimeRef) {
       const profile = this.profile(session.profileId);
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
       const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
-      const token = isolatedOrderOwner(this.store, session.taskId) ? undefined : this.options.identities?.issue(bot);
+      // A channel handoff already has a Studio session. Codex may fetch the catalog inside thread/start.
+      const token = isolatedOrderOwner(this.store, session.taskId) ? undefined : this.options.identities?.tokenFor(sessionId, bot);
       const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id, startedBy: session.startedBy }) : undefined;
       const cwd = session.cwd ?? workspace.path;
       const params = this.threadParams(profile, token, cwd);
@@ -551,7 +588,6 @@ export abstract class CodexRuntime extends RuntimeBase {
       }
       session = this.updateSession(sessionId, { runtimeRef: started.thread.id });
       this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
-      if (token) this.options.identities!.bind(token, sessionId);
       this.blockedRestores.delete(sessionId);
     }
     if (this.blockedRestores.has(sessionId) || (!inTurn(session.status) && this.staleThreadPolicy(handle, session))) {
@@ -567,6 +603,7 @@ export abstract class CodexRuntime extends RuntimeBase {
         if (!recovered) throw error;
       }
     }
+    if (existingThread && this.sameBinding(session)) await this.refreshVerificationTools(handle, session, options.purpose ?? "work");
     session = this.writable(sessionId);
     this.requireLeadThread(session);
     this.checkGoalPurpose(session, options.purpose);
@@ -1448,11 +1485,11 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!parent.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const profile = this.profile(profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId, parent);
-    const token = this.options.identities?.issue(this.sessionPolicy.isBotTask(this.store, parent.taskId));
     const cwd = target?.cwd ?? parent.cwd;
     const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path, parent.workspaceId);
     const options = target ? this.sessionPolicy.updatedChatOptions(this.store, parent, target.options ?? parent.options) : parent.options;
     const permissions = this.permissions(options, parent.taskId);
+    const token = this.options.identities?.issueForThread(this.sessionPolicy.isBotTask(this.store, parent.taskId));
     const params = this.threadParams(profile, token, cwd);
     const forkConfig = target && options.effort ? { model_reasoning_effort: options.effort } : undefined;
     const storedPrompt = this.sessionPolicy.botSessionPrompt(this.store, parent.id);
