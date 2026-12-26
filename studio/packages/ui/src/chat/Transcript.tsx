@@ -534,6 +534,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
             {inline.parts}
           </span>
         )}
+        {item.communication?.original && <OriginalMessage body={item.communication.original} />}
         <MessageFiles files={inline.files} />
         {blocks && (
           <span className={commit ? "msg-role-update quick-commit" : "msg-role-update"} title={blocks} data-testid="msg-mention-brief">
@@ -546,13 +547,21 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
           </span>
         )}
         {copyable && (
-          <CopyMessageButton label="复制消息" copy={() => copySentMessage({ text, refs, images: item.images ?? [], annotations }, link, fileLinks?.workspaceId ?? undefined, fileLinks?.remote)} />
+          <CopyMessageButton label="复制消息" copy={() => copySentMessage({ text: item.communication?.original ?? text, refs, images: item.images ?? [], annotations }, link, fileLinks?.workspaceId ?? undefined, fileLinks?.remote)} />
         )}
       </div>
       {item.delivery && <DeliveryLine item={item} />}
       {messageAction?.(item)}
     </div>
   );
+}
+
+function OriginalMessage({ body }: { body: string }) {
+  const [open, setOpen] = useState(false);
+  return <details className="message-original" onToggle={e => setOpen(e.currentTarget.open)} data-testid="message-original">
+    <summary>{open ? "收起原文" : "查看完整原文"} · {body.length.toLocaleString("zh-CN")} 字符</summary>
+    {open && <pre>{body}</pre>}
+  </details>;
 }
 
 /**

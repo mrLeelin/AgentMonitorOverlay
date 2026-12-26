@@ -90,6 +90,23 @@
 .stats-share { display: inline-block; width: 60px; height: 6px; margin-right: 6px; vertical-align: middle; border-radius: 3px; background: var(--chip); overflow: hidden; }
 .stats-share i { display: block; height: 100%; border-radius: 3px; background: var(--text-faint); }
 
+.stats-communication { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.stats-communication .stats-tile, .stats-communication .stats-tile:hover { background: var(--settings-card, var(--panel)); border-color: var(--settings-border, var(--border)); cursor: default; }
+.stats-communication-volume { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--fs-cap); color: var(--text-dim); }
+.stats-communication-volume b { color: var(--text); font-variant-numeric: tabular-nums; }
+.stats-communication .stats-share i { background: var(--stat-s1); }
+.stats-communication .stats-table th { position: sticky; top: 0; background: var(--settings-panel, var(--panel)); z-index: 1; }
+.stats-communication .stats-table td:first-child { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.stats-communication .stats-table td { height: 32px; }
+.stats-communication .stats-table td.stats-communication-ref { white-space: normal; overflow-wrap: anywhere; text-align: left; user-select: text; }
+.stats-communication .stats-table th:nth-child(2):has(+ th:nth-last-child(2)) { text-align: left; }
+.stats-communication .stats-table td.stats-communication-ref code { font-size: inherit; }
+.stats-communication .stats-seg { flex-wrap: wrap; }
+@container (max-width: 740px) {
+  .stats-communication .stats-share { display: none; }
+  .stats-communication .stats-table td:first-child { max-width: 170px; }
+}
+
 @container (max-width: 620px) {
   .stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

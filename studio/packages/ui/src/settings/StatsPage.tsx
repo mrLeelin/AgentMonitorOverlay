@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import type { TokenStats } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { SettingsPageActions } from "./PageActions.js";
+import { CommunicationUsage } from "./CommunicationUsage.js";
 import { watchStatsRefresh } from "./statsRefresh.js";
 import {
   activeModels, addDays, byDate, columns, firstDate, fmtTokens, mondayOf, niceMax, rangeStart, smoothPath, statModels, sumRange, value, ymd,
@@ -75,6 +76,7 @@ export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPl
   const [stats, setStats] = useState<TokenStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [section, setSection] = useState<"models" | "messages">("models");
   const [selectedGrain, setGrain] = useState(last.grain);
   const range = stats?.range;
   const grain = range ? "total" : selectedGrain;
@@ -159,6 +161,7 @@ export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPl
         </span>
       )}
       <div className="stats-filters">
+        <Seg<"models" | "messages"> items={[{ id: "models", label: "模型用量" }, { id: "messages", label: "协作消息" }]} value={section} onChange={setSection} label="统计内容" />
         <span className="stats-seg" role="group" aria-label="统计范围">
           <button type="button" disabled={busy} aria-pressed={!custom} onClick={() => range ? void load() : setCustom(false)}>常规统计</button>
           <button type="button" disabled={busy} aria-pressed={custom} onClick={() => setCustom(true)}>自定义时段</button>
@@ -175,10 +178,15 @@ export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPl
         <label>开始<input type="datetime-local" className="field" aria-label="开始时间" disabled={busy} value={from} onChange={e => setFrom(e.target.value)} /></label>
         <label>结束<input type="datetime-local" className="field" aria-label="结束时间" disabled={busy} value={to} onChange={e => setTo(e.target.value)} /></label>
         <button type="button" className="btn-primary small" disabled={busy || !valid} onClick={() => void load({ from: fromTime.toISOString(), to: toTime.toISOString() })}>查询</button>
-        <span className="stats-note">{valid ? "按每轮开始时间统计，使用本机时间，包含开始、不含结束。" : "请填写有效的起止时间，结束时间要晚于开始时间。"}</span>
+        <span className="stats-note">{valid ? (section === "messages" ? "按消息送达或读取时间统计，使用本机时间，包含开始、不含结束。" : "按每轮开始时间统计，使用本机时间，包含开始、不含结束。") : "请填写有效的起止时间，结束时间要晚于开始时间。"}</span>
       </div>}
     </>
   );
+  if (section === "messages" && stats) return <section className="settings-section stats" aria-label="统计">
+    {head}
+    {error && <span className="form-error" role="alert">{error}</span>}
+    <CommunicationUsage stats={stats.communication} range={range ? rangeLabel : "全部记录"} />
+  </section>;
   if (!stats || !models.length) {
     return (
       <section className="settings-section stats" aria-label="统计">

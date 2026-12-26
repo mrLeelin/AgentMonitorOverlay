@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "topics": [{
+    "id": "studio.messageContext",
+    "label": "跨会话消息引用和群聊增量上下文",
+    "aliases": ["节省上下文", "消息去重", "主控传话", "群聊历史", "静默进度", "协作用量", "协作消息", "长计划送审", "原文读取", "交付按项读取", "验收证据", "中断通知", "replyItemId", "task_read_reply", "task_read_result", "bot_read_message", "needsReply"],
+    "category": "host",
+    "purpose": "保留消息原文。主控和子会话按编号附带回复，机器人单独记录接单和进度。群组只补本会话在当前线程和压缩边界内还未收到的近期内容。",
+    "steps": [
+      "首轮派工、续发和收件箱共用 core/communication。保留原有启动路径，收件确认后再统计。不得从消息文本或 HTTP 参数授予读取资格。",
+      "长计划通过前，必须连续提供全部内容。回读时检查调用会话、原始接收范围、当前归属和版本。更换来源或退出群组后复测。",
+      "交付证据按会话、任务、任期和实际版本记录读取范围。只在完整通知确认送达或相应内容连续读完后计入。模型验收在准备前和写入时都检查缺项。",
+      "群聊分别核对原帖、各个回复、取消、补发和压缩。只把已有运行时回执的历史当作已经送达。",
+      "用本地模拟模型统计实际输入，另测原文末尾能否经 MCP 读出。不能把字符数直接换算为计费 token。"
+    ],
+    "anchors": [
+      { "label": "软预算和原文引用", "path": "studio/packages/host/src/core/communication.ts", "anchor": "export function prepareCommunication(" },
+      { "label": "收件箱冻结原文", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "const ready = prepareForSession(" },
+      { "label": "任务首次派工", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "prepareCommunication(input.text, collaboration)" },
+      { "label": "长计划完整读取检查", "path": "studio/packages/host/src/features/sessions/plan-reviews.ts", "anchor": "through !== original.length" },
+      { "label": "共同需求分章读取", "path": "studio/packages/host/src/features/sharedcontext/service.ts", "anchor": "readSection(sessionId:" },
+      { "label": "运行时确认收件", "path": "studio/packages/host/src/runtime/runtime.ts", "anchor": "protected messagePurposeConsumed(" },
+      { "label": "会话和模型变化后重新提供资料", "path": "studio/packages/host/src/runtime/runtime.ts", "anchor": "private pendingContext(" },
+      { "label": "用量统计和去重", "path": "studio/packages/host/src/store/communication.ts", "anchor": "export function communicationStats(" },
+      { "label": "设置中的协作消息", "path": "studio/packages/ui/src/settings/CommunicationUsage.tsx", "anchor": "export function CommunicationUsage(" },
+      { "label": "聊天里展开原文", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "function OriginalMessage(" },
+      { "label": "机器人预览及群聊历史", "path": "studio/packages/host/src/features/bots/message-context.ts", "anchor": "export function groupHistory" },
+      { "label": "同群的实际送达记录", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "private groupInput(" },
+      { "label": "机器人按范围读取原文", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "readMessage(sessionId:" },
+      { "label": "进度是否需要对方处理", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async replyToPeer(" },
+      { "label": "仅界面显示的进度", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "recordBotProgress(" },
+      { "label": "受管任务、协作会话和留言引用", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "readReply(sessionId:" },
+      { "label": "按交付状态生成清单", "path": "studio/packages/host/src/features/orchestration/evidence.ts", "anchor": "export function evidenceBrief(" },
+      { "label": "按项分页与重复读取", "path": "studio/packages/host/src/features/orchestration/evidence.ts", "anchor": "export function modelEvidencePage(" },
+      { "label": "模型通过验收前检查证据", "path": "studio/packages/host/src/features/orchestration/evidence.ts", "anchor": "export function assertEvidenceProvided(" },
+      { "label": "下级状态和错误通知", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "export function turnNotice(" },
+      { "label": "共同需求换版提示", "path": "studio/packages/host/src/features/sharedcontext/service.ts", "anchor": "sessionContext(sessionId:" },
+      { "label": "模拟输入对照", "path": "studio/packages/host/src/features/bots/bots.test.ts", "anchor": "AMO_MESSAGE_BENCHMARK" }
+    ],
+    "related": ["studio.bots", "studio.sessions", "studio.relays", "studio.collab", "studio.managedWorkflow", "studio.sharedContext", "studio.settingsMisc", "runtime.common"],
+    "next": ["studio/plans/done/message-context.md", "studio/e2e/studio/message-context.spec.ts", "studio/e2e/studio/managed-workflow.spec.ts", "studio/packages/host/src/features/orchestration/manager-wakes.test.ts"]
+  }]
+}

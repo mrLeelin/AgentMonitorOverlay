@@ -162,6 +162,9 @@
 .msg-text { white-space: pre-wrap; }
 /* A sent 快速提交 (2026-10-28): the tag in the composer's mention colour; its instructions on hover. */
 .msg-role-update.quick-commit { border-style: solid; border-color: color-mix(in srgb, var(--chat-mention) 45%, transparent); background: color-mix(in srgb, var(--chat-mention) 12%, transparent); color: var(--chat-mention); font-weight: 600; }
+.message-original { margin-top: 8px; min-width: 0; border-top: 1px solid var(--divider); padding-top: 6px; font-size: var(--fs-cap); }
+.message-original summary { color: var(--chat-mention); cursor: pointer; width: fit-content; }
+.message-original pre { overflow: auto; max-height: 32vh; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; margin: 6px 0 0; user-select: text; }
 
 /* ---- replies --------------------------------------------------------------------------------------------------- */
 
