@@ -97,7 +97,7 @@ function keepLeadReadOnly(service: HostService, caller: McpCaller | null, tool: 
   return {
     ...tool,
     autoApprove: tool.autoApprove || (wasLead && leadMayUse(tool)),
-    run: (args) => {
+    run: (args, signal) => {
       if (caller) {
         if (!tool.readOnly && currentMessagePurpose(service.store, caller.sessionId) === "inquiry") return fail("本轮是只读询问，不能修改任务、提交交付或执行其他写操作；需要继续工作时由主控明确派工。");
         const session = service.store.getSession(caller.sessionId);
@@ -121,7 +121,7 @@ function keepLeadReadOnly(service: HostService, caller: McpCaller | null, tool: 
       if (wasLead && !lead && !tool.readOnly) return fail("主控身份已取消，旧工具的自动批准已失效；请刷新会话工具后按执行任务权限操作。");
       return lead && !leadMayUse(tool)
         ? fail("主控可以管理任务和画布，本地文件只读，不能在主控任务里另开执行会话或修改执行设置。请把具体实现和文件修改分配给执行任务。")
-        : tool.run(args);
+        : tool.run(args, signal);
     },
   };
 }
@@ -134,9 +134,9 @@ function keepLeadReadOnly(service: HostService, caller: McpCaller | null, tool: 
 function keepOffRemoteCopies(service: HostService, tool: AmoTool): AmoTool {
   return {
     ...tool,
-    run: (args) => {
+    run: (args, signal) => {
       const copy = remoteCopyNamed(service, args);
-      if (!copy?.remote) return tool.run(args);
+      if (!copy?.remote) return tool.run(args, signal);
       return fail(`「${copy.title || "未命名任务"}」是 ${copy.remote.name}（${copy.remote.account}）授权给这台电脑的远程任务，在那台电脑上运行：这里的 AMO 工具不读也不改它（只能由人在 Studio 里打开它操作）。`);
     },
   };

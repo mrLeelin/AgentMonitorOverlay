@@ -18,6 +18,6 @@ export interface AmoTool {
    * `tools.<name>.approval_mode = "approve"` for these; Claude lists them in allowedTools.
    */
   autoApprove: boolean;
-  /** A write that waits for the runtime (session_start) answers with a promise. */
-  run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
+  /** Long reads can stop when the MCP request is cancelled. */
+  run(args: Record<string, unknown>, signal?: AbortSignal): ToolResult | Promise<ToolResult>;
 }

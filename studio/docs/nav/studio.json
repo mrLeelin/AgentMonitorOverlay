@@ -205,7 +205,7 @@
     {
       "id": "studio.sessions",
       "label": "会话：发消息、收件箱、子会话",
-      "aliases": ["session", "SessionsFeature", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "会话回报", "委派", "session_start", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
+      "aliases": ["session", "SessionsFeature", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
       "category": "host",
       "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（值守、传话）统一走会话收件箱；session_start 在同一任务内开子会话，用户点名模型时直接传 model，自动派工先用 session_routes 查询路线。普通本地 Codex 任务可用 session_switch_worktree 按用户指定的本地分支和检出类型（稀疏或全量）新建工作树，待本轮结束后在原线程切换目录。具体怎么跑交给 runtime。",
       "steps": [
@@ -224,6 +224,8 @@
         { "label": "待办开始新会话时的补充指令", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function todoOpening" },
         { "label": "消息图片校验", "path": "studio/packages/host/src/features/attachments/service.ts", "anchor": "messageImages(attachments:" },
         { "label": "子会话逐轮回报与退回留言", "path": "studio/packages/host/src/features/sessions/reports.ts", "anchor": "export function reportTurn" },
+        { "label": "按编号查自己开启的子会话、等待任一或全部结束（不取走自动回报）", "path": "studio/packages/host/src/features/sessions/peer-wait.ts", "anchor": "export class PeerWaits" },
+        { "label": "普通任务与直连 Codex 的原生协作工具对照（模拟模型）", "path": "studio/packages/host/src/runtime/codex/delegation-parity.integration.test.ts", "anchor": "keeps native collaboration tools" },
         { "label": "普通任务首条派工前同时登记发起会话和回报对象", "path": "studio/packages/host/src/store/store.ts", "anchor": "setSessionStartedBy(id: Id, by: Id, report = false)" },
         { "label": "子会话派工组和路线", "path": "studio/packages/host/src/features/config/routing-resolve.ts", "anchor": "export function sessionRoutes" },
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },

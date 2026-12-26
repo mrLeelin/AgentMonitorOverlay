@@ -12,6 +12,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
+import { prepareCommunication } from "../../core/communication.js";
 import { saveTaskExecutor, taskExecutor } from "../botdata/data.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 import { HostService } from "../../service.js";
@@ -74,6 +75,133 @@ const until = async (pred: () => boolean) => {
   expect(pred()).toBe(true);
 };
 const userTexts = (sessionId: string) => store.listItems(sessionId).flatMap((i) => (i.type === "user" ? [i.text] : []));
+
+describe("session_wait", () => {
+  const child = () => store.createSession({ ...caller, id: undefined, startedBy: caller.id, status: "running", runtimeRef: null });
+  const change = (id: string, status: Session["status"]) => service.publish({ type: "session.upserted", session: store.updateSession(id, { status }) });
+  const end = (sessionId: string, state: "completed" | "failed" | "interrupted", markdown?: string) => {
+    const at = new Date().toISOString();
+    const id = sessionId + "-" + store.lastItemSeq(sessionId);
+    store.appendItem({ id, type: "turn", sessionId, turnId: id, state, startedAt: at, endedAt: at, createdAt: at, ...(state === "failed" ? { error: "校验出错" } : {}) });
+    if (markdown) store.appendItem({ id: id + "-reply", type: "agent", sessionId, markdown, streaming: false, createdAt: at });
+    change(sessionId, state === "completed" ? "idle" : state === "interrupted" ? "interrupted" : "error");
+  };
+
+  it("waits for any or all, keeps the requested order and shares one listener without polling", async () => {
+    const [a, b] = [child(), child()];
+    const listeners = service.listenerCount("event");
+    const args = { sessionIds: [b.id, a.id, b.id], timeoutMs: 2000 };
+    const waits = service.sessions.peerWaits;
+    const any = waits.read(caller.id, args);
+    const all = waits.read(caller.id, { ...args, mode: "all" });
+    expect(service.listenerCount("event")).toBe(listeners + 1);
+    end(a.id, "completed", "校".repeat(600));
+    expect(await any).toMatchObject({ ready: true, timedOut: false, sessions: [
+      { sessionId: b.id, done: false }, { sessionId: a.id, done: true, outcome: "completed", truncated: true },
+    ] });
+    expect(service.listenerCount("event")).toBe(listeners + 1);
+    end(b.id, "failed", "尚未完成的回答");
+    expect(await all).toMatchObject({ ready: true, sessions: [
+      { sessionId: b.id, done: true, outcome: "failed", preview: "校验出错" }, { sessionId: a.id, done: true },
+    ] });
+    expect(service.listenerCount("event")).toBe(listeners);
+  });
+
+  it("does not attach an earlier answer to a queued, empty or interrupted turn", async () => {
+    const s = child();
+    const read = () => service.sessions.peerWaits.read(caller.id, { sessionIds: [s.id] });
+    end(s.id, "completed", "上一轮结果");
+    expect((await read()).sessions[0]).toMatchObject({ preview: "上一轮结果", done: true });
+    end(s.id, "completed");
+    expect((await read()).sessions[0]).not.toHaveProperty("preview");
+    end(s.id, "interrupted", "局部输出");
+    const interrupted = await read();
+    expect(interrupted.sessions[0]).toMatchObject({ outcome: "interrupted" });
+    expect(interrupted.sessions[0]).not.toHaveProperty("preview");
+    store.appendItem({ id: "held", type: "user", sessionId: s.id, text: "再查一轮", createdAt: new Date().toISOString(), delivery: "held" });
+    expect(await read()).toMatchObject({ ready: false, timedOut: false, sessions: [{ done: false, queued: true }] });
+  });
+
+  it("keeps a single result bounded independently of sibling count without building the tree", async () => {
+    const tools = amoToolsFor(service, { sessionId: caller.id });
+    const selected = child();
+    end(selected.id, "completed", "已核对来源文件。".repeat(50));
+    const query = async () => (await tools.find(t => t.name === "session_wait")!.run({ sessionIds: [selected.id] })).content[0]!.text;
+    const one = await query();
+    for (let i = 1; i < 68; i++) end(child().id, "completed", "其他模块的回复。".repeat(50));
+    const tree = await tools.find(t => t.name === "session_tree")!.run({ taskId: caller.taskId });
+    const list = vi.spyOn(store, "listSessions");
+    try {
+      const result = await query();
+      expect(list).not.toHaveBeenCalled();
+      expect(result).toBe(one);
+      expect(result).not.toContain("其他模块");
+      expect(result.length).toBeLessThan(tree.content[0]!.text.length / 10);
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it("returns on a question or deadline and does not stop the child", async () => {
+    const s = child();
+    const args = { sessionIds: [s.id] };
+    const waits = service.sessions.peerWaits;
+    const listeners = service.listenerCount("event");
+    expect(await waits.read(caller.id, args)).toMatchObject({ ready: false, timedOut: false });
+    expect(await waits.read(caller.id, { ...args, timeoutMs: 10 })).toMatchObject({ ready: false, timedOut: true, sessions: [{ status: "running" }] });
+    const pending = waits.read(caller.id, { ...args, timeoutMs: 2000 });
+    change(s.id, "awaiting-answer");
+    expect(await pending).toMatchObject({ needsInput: true, ready: false, timedOut: false });
+    expect(service.listenerCount("event")).toBe(listeners);
+  });
+
+  it("waits through the gap between releasing a queued follow-up and the new turn starting", async () => {
+    const s = child();
+    end(s.id, "completed", "旧答案");
+    const communication = prepareCommunication("继续", { kind: "relay", sender: caller.id }).communication;
+    const held = store.appendItem({ id: communication.id, sessionId: s.id, type: "user", text: "继续", delivery: "held", communication,
+      createdAt: new Date().toISOString(), raw: { runtime: "codex", method: "user/inbox", turnId: "old-turn" } });
+    if (held.type !== "user") throw new Error("expected a user row");
+    const pending = service.sessions.peerWaits.read(caller.id, { sessionIds: [s.id], timeoutMs: 2000 });
+    service.publish({ type: "item.updated", item: store.replaceItem({ ...held, delivery: undefined }) });
+    change(s.id, "running");
+    end(s.id, "completed", "新答案");
+    expect(await pending).toMatchObject({ ready: true, sessions: [{ preview: "新答案" }] });
+  });
+
+  it("rejects unknown, self, unrelated and archived sessions without returning a partial batch", async () => {
+    const a = child(), b = child();
+    const other = store.createSession({ ...caller, id: undefined, runtimeRef: null });
+    const waits = service.sessions.peerWaits;
+    for (const id of ["missing", caller.id, other.id]) {
+      await expect(waits.read(caller.id, { sessionIds: [a.id, id] })).rejects.toThrow(/同卡/);
+    }
+    await expect(waits.read(other.id, { sessionIds: [a.id] })).rejects.toThrow(/同卡/);
+    const pending = waits.read(caller.id, { sessionIds: [a.id, b.id], timeoutMs: 2000 });
+    service.publish({ type: "session.upserted", session: store.archiveSubtree(b.id)[0]! });
+    await expect(pending).rejects.toThrow(/未归档/);
+    await expect(waits.read(caller.id, { sessionIds: [a.id], timeoutMs: 30001 })).rejects.toThrow(/30000/);
+  });
+
+  it("cleans up when the request, caller or host stops", async () => {
+    const tool = amoToolsFor(service, { sessionId: caller.id }).find(t => t.name === "session_wait")!;
+    const args = { sessionIds: [child().id], timeoutMs: 30000 };
+    const listeners = service.listenerCount("event");
+    const controller = new AbortController();
+    const pending = tool.run(args, controller.signal);
+    controller.abort();
+    expect(await pending).toMatchObject({ isError: true });
+    expect(service.listenerCount("event")).toBe(listeners);
+    change(caller.id, "running");
+    const stopped = tool.run(args);
+    change(caller.id, "interrupted");
+    expect(await stopped).toMatchObject({ isError: true });
+    const shuttingDown = tool.run(args);
+    await service.stopWorkflows();
+    expect(await shuttingDown).toMatchObject({ isError: true });
+    expect(service.listenerCount("event")).toBeLessThanOrEqual(listeners);
+  });
+});
 
 describe("session_start (开会话)", () => {
   it.each([true, false])("binds the original caller and the report choice before child input (report=%s)", async report => {
@@ -200,6 +328,9 @@ describe("session_start (开会话)", () => {
     for (const peer of peers) expect(amoToolsFor(service, { sessionId: peer.id }).every(t => t.readOnly)).toBe(true);
     const reports = () => store.findItems(owner.id, "user", {}).filter(item => item.type === "user" && item.delegationReport);
     await until(() => reports().length === 2 && peers.every(peer => store.getSession(peer.id)?.status === "idle"));
+    const observed = await service.sessions.peerWaits.read(owner.id, { sessionIds: peers.map(peer => peer.id), mode: "all" });
+    expect(observed.ready).toBe(true);
+    expect(observed.sessions).toHaveLength(2);
     expect(reports().every(item => item.type === "user" && item.delivery === "held")).toBe(true);
     const early = await deliver();
     expect(early.isError).toBe(true);

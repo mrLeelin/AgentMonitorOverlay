@@ -13,6 +13,7 @@ import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { buildHandoffDigest } from "./handoff.js";
 import { SessionInbox } from "./inbox.js";
+import { PeerWaits } from "./peer-wait.js";
 import { prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { childSelection, eligibleChildren } from "./archive-children.js";
 import { resolveRouteAssignment, sessionRoutes, sessionRoutingGroup } from "../config/routing-resolve.js";
@@ -49,6 +50,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** Messages from agents and from Studio: held until the session is free (inbox.ts). */
   readonly inbox = new SessionInbox(this.host, this);
+  readonly peerWaits = new PeerWaits(this.host);
   // A cold model process discovers its MCP schema before sendMessage resolves.
   // The inbox stays paused until the runtime accepts the person's work message.
   private readonly workResumes = new Set<{ sessionId: Id; pause: number }>();

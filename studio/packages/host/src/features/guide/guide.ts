@@ -45,7 +45,8 @@ const GUIDE: Record<GuideSection, string> = {
 - 移动专题或无专题项目须先解除上下级归属；取消主控须先处理全部直属任务；用户归档主控时会一并归档各级子任务；永久删除也不能留下指向它的归属。
 - task_note_add：在自己的任务上记一条进度，人让你记时才用，平时不用主动记。handoff_submit：交接摘要（做了什么、还剩什么），工作要交给下一个会话或人接手时用。
 - checklist_check：勾自己任务的清单项（较早的任务上可能有）。
-- session_tree：一个任务的会话树（主会话、分支、子 agent）。`,
+- session_tree：一个任务的会话树（主会话、分支、子 agent）。
+- session_wait：按 sessionIds 查询自己开的同卡子会话。timeoutMs 默认 0 立即返回，最多等待 30000 毫秒。mode 为 any 或 all，分别等待任一或全部结束。需要人处理时提前返回。done 包括失败和中断，具体结果见 outcome。带 itemId 的回复可用 task_read_reply 读取全文。自动回报不受影响。`,
   topics: `# 专题
 
 - topic_list / topic_get：专题、它的项目、任务和状态、它自己的会话、画布大纲。

@@ -333,6 +333,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.ensureStructure();
     this.lifecycle.onStop(() => this.pendingWorkflows.drain());
     this.lifecycle.onStop(() => this.sessions.inbox.stop());
+    this.lifecycle.onStop(() => this.sessions.peerWaits.stop());
     this.lifecycle.onStop(() => router.beginShutdown());
     if (!options.deferWorkflows) this.startWorkflows();
   }

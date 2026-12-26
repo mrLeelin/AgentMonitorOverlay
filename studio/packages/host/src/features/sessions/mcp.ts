@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { answer, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { answer, fail, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { PEER_PERMISSION_LEVELS } from "../../runtime/permissions.js";
 import { dshPermissionMode } from "../../runtime/choices.js";
 import { MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
+import { peerWaitInput } from "./peer-wait.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[] {
@@ -15,6 +16,15 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
       readOnly: true,
       autoApprove: true,
       run: (args) => answer(() => model.sessionTree(String(args.taskId))),
+    },
+    {
+      name: "session_wait",
+      title: "查询或等待子会话结果",
+      description: "Read the latest turn of 1–16 active session_start children of this caller. timeoutMs: 0 (default) returns now, 1–30000 waits for any (default) or all to finish. Pending human input returns early. done includes failure and interruption. An itemId links to task_read_reply for reporting sessions. Automatic reports are unchanged.",
+      inputSchema: peerWaitInput.shape,
+      readOnly: true,
+      autoApprove: true,
+      run: (args, signal) => caller ? writeAsync(caller, c => service.sessions.peerWaits.read(c.sessionId, args, signal)) : fail("查询子会话需要发起会话的身份。"),
     },
     {
       name: "session_routes",
