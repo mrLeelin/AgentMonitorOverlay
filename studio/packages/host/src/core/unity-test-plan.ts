@@ -1,11 +1,18 @@
-import { UNITY_PLAYMODE_TEST_NAME, type TaskAcceptanceCheck, type UnityCriterion } from "@amo-studio/protocol";
+import { UNITY_PLAYMODE_TEST_NAME, type PlaneUnityRun, type TaskAcceptanceCheck, type UnityCriterion } from "@amo-studio/protocol";
 import { z } from "zod";
 import { HostError } from "./shared.js";
 
+/** Only the stored run selects the file. An artifact URL cannot supply a path or extension. */
+export function unityVisualFile(run: Pick<PlaneUnityRun, "image" | "video">) {
+  if (run.image === "png") return "runtime.png";
+  if (run.image === "gif") return "runtime.gif";
+  return run.video === true ? "runtime.mp4" : undefined;
+}
+
 export const additionalTests = z.array(z.string().trim().max(230).regex(UNITY_PLAYMODE_TEST_NAME)).min(1).max(31)
-  .describe("Additional independent NUnit PlayMode methods, namespace.class.method without UnityTests.PlayMode. For visual batches the primary method alone must emit the AMO checks and recording and mirror all READY/CHECK/COMPLETE lines in its NUnit output. Otherwise run that method alone. Every listed test must pass in this single batch.");
+  .describe("Additional independent NUnit PlayMode methods, namespace.class.method without UnityTests.PlayMode. For visual batches the primary method alone must emit the AMO checks and rendered PNGs and mirror all READY/CHECK/COMPLETE lines in its NUnit output. Otherwise run that method alone. Every listed test must pass in this single batch.");
 export const unityReuse = z.object({ sampleVersion: z.string().trim().min(1).max(200), environment: z.string().trim().min(1).max(300) }).strict()
-  .describe("Opt in to reuse and share this run's NUnit, logs and recording within the workspace, only for deterministic offline tests independent of run id and commit metadata. Identify exact sample data and environment. Omit for a fresh, private or nondeterministic run.");
+  .describe("Opt in to reuse and share this run's NUnit, logs and PNG or GIF within the workspace, only for deterministic offline tests independent of run id and commit metadata. Identify exact sample data and environment. Omit for a fresh, private or nondeterministic run.");
 
 export function parseUnityPlan(primary: string | undefined, extra: unknown, reuse: unknown) {
   const methods = additionalTests.optional().safeParse(extra), policy = unityReuse.optional().safeParse(reuse);

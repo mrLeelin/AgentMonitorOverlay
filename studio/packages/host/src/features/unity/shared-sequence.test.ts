@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
 import * as sequence from "./shared-sequence.js";
@@ -11,6 +12,7 @@ import * as generatedOutput from "./generated.js";
 import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./generated.js";
 import { readUnityChecks, readUnityTimings, runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
 import unityPlugin from "../../plugins/packages/unity.js";
+import { inspectVisual } from "./visual-review.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";
 function fixtureLaunch(input: Pick<UnityLaunch, "cwd" | "commit"> & Partial<Omit<UnityLaunch, "recipe">>): UnityLaunch {
@@ -132,6 +134,44 @@ it("requires the sequence positions, Unity frames and timestamps to describe one
     expect(() => validateSequenceIndex([header, rows[1], last + "\t1999800\t2M"].join("\n"))).toThrow();
   }
 });
+
+it("never turns a missing, truncated or inconsistent multi-frame index into a passing screenshot", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-image-list-"));
+  try {
+    const folder = join(dir, "frames");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "frame-0000.png"), "not a PNG");
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("图片格式");
+    writeFileSync(join(folder, "frame-0001.png"), "another");
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("frame-index.tsv");
+    writeFileSync(join(dir, "frame-index.tsv"), header + "\n0\t42\t0\n");
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("数量或文件名");
+    expect(existsSync(join(dir, "runtime.png"))).toBe(false);
+    expect(existsSync(join(dir, "runtime.gif"))).toBe(false);
+  } finally { removeTempDir(dir); }
+});
+
+const localDecoder = spawnSync("ffmpeg", ["-version"], { windowsHide: true, timeout: 5000, stdio: "ignore" }).status === 0;
+it.skipIf(!localDecoder).each([1, 2, 18])("publishes only a decoded screenshot or GIF for %i real PNGs", async count => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-images-"));
+  try {
+    const original = readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url)));
+    const folder = join(dir, "frames");
+    mkdirSync(folder);
+    for (let i = 0; i < count; i++) writeFileSync(join(folder, `frame-${String(i).padStart(4, "0")}.png`), original);
+    if (count > 1) writeFileSync(join(dir, "frame-index.tsv"), [header, ...Array.from({ length: count },
+      (_, i) => [i, 400 + i * 4, (i / 15).toFixed(8)].join("\t"))].join("\n"));
+    const receive = vi.fn();
+    const kind = await sequence.encodeSequence(dir, receive);
+    expect(kind).toBe(count === 1 ? "png" : "gif");
+    const result = join(dir, "runtime." + kind);
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining({ frames: count }));
+    expect(await inspectVisual(result, count)).toEqual(receive.mock.calls[0]![0]);
+    if (count === 1) expect(readFileSync(result)).toEqual(original);
+    else expect(readFileSync(result).subarray(0, 3).toString()).toBe("GIF");
+    expect(readdirSync(dir).filter(name => /\.(mp4|webm|mov)$|partial\./i.test(name))).toEqual([]);
+  } finally { removeTempDir(dir); }
+}, 20_000);
 
 it("requires one ordered PlayMode assertion sequence from ready to complete", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-checks-"));
@@ -330,7 +370,8 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
   const generated = settings.replace("    - Base.Runtime\n", "    - Base.Runtime\n    - Tests.Runtime\n");
   const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
   const encode = vi.spyOn(sequence, "encodeSequence").mockImplementation(async (output) => {
-    writeFileSync(join(output, "runtime.mp4"), "diagnostic video fixture");
+    writeFileSync(join(output, "runtime.gif"), "diagnostic image fixture");
+    return "gif" as const;
   });
   const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
     await started(process.pid);
@@ -353,10 +394,11 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
     writeFileSync(join(report, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(report);
     expect(JSON.parse(readFileSync(join(report, "status.json"), "utf8"))).toEqual({ state: "failed", message: "Unity 测试退出码为 2",
-      ...(complete && { video: true }), timings: { editorMs: expect.any(Number) },
-      evidence: { nunitPassed: false, logVerified: false, video: complete, completion: false, assertions: null } });
+      ...(complete && { image: "gif" }), timings: { editorMs: expect.any(Number) },
+      evidence: { nunitPassed: false, logVerified: false, video: false, ...(complete && { image: "gif" }), completion: false, assertions: null } });
     expect(encode).toHaveBeenCalledTimes(complete ? 1 : 0);
-    expect(existsSync(join(report, "runtime.mp4"))).toBe(complete);
+    expect(existsSync(join(report, "runtime.gif"))).toBe(complete);
+    expect(existsSync(join(report, "runtime.mp4"))).toBe(false);
     expect(git("status", "--porcelain", "--ignored=matching")).toBe("");
     expect(readFileSync(es3File, "utf8").replaceAll("\r\n", "\n")).toBe(settings);
     expect(readFileSync(join(report, "editor-regenerated", es3), "utf8")).toBe(generated);
@@ -405,13 +447,13 @@ it("retains diagnostic frames on a verifier failure without reporting a candidat
     writeFileSync(join(dir, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"complete"}\nAMO_UNITY_RUN_COMPLETE\n');
   });
   const nunit = vi.spyOn(sequence, "verifySequenceResults").mockRejectedValue(new sequence.NUnitInspectionError("核验进程不可用"));
-  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
+  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue("gif");
   const cleanup = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
   try {
     writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method, expectedChecks: 1 })));
     await runUnityReviewProcess(dir);
     const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
-    expect(status).toMatchObject({ state: "failed", failureStage: "environment", video: true, evidence: { nunitPassed: false, completion: false } });
+    expect(status).toMatchObject({ state: "failed", failureStage: "environment", image: "gif", evidence: { nunitPassed: false, completion: false } });
     expect(status.message).toContain("核验进程不可用");
     expect(encode).toHaveBeenCalledOnce();
   } finally {
@@ -428,7 +470,7 @@ it.each([true, false])("classifies an archive failure without masking the PlayMo
     if (!passed) throw new Error("PlayMode assertion failed");
   });
   const nunit = vi.spyOn(sequence, "verifySequenceResults").mockResolvedValue(undefined);
-  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
+  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue("gif");
   const cleanup = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockRejectedValue(new Error("archive unavailable"));
   try {
     writeFileSync(join(dir, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method })));
@@ -456,7 +498,7 @@ it.each(["compile", "test", "visual", "compile-error", "test-batch", "visual-bat
     writeFileSync(join(dir, "editor.log"), scenario === "compile-error" ? "Assets/Test.cs(1,2): error CS1002: ; expected" : "Batchmode quit successfully invoked - shutting down!");
   });
   const nunit = vi.spyOn(sequence, "verifySequenceResults").mockResolvedValue(undefined);
-  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
+  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue("gif");
   const archive = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
   const restore = vi.spyOn(generatedOutput, "restoreTrackedEditorModifications").mockResolvedValue([]);
   try {

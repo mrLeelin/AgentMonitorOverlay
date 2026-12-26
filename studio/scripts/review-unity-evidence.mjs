@@ -3,7 +3,8 @@ import { join, relative, resolve } from "node:path";
 import { readUnityChecks, readUnityTimings } from "../packages/host/dist/features/unity/shared-process.js";
 import { encodeSequence, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "../packages/host/dist/features/unity/shared-sequence.js";
 import { kitReceipt } from "../packages/host/dist/features/unity/acceptance-kit.js";
-import { inspectVideo } from "../packages/host/dist/features/unity/visual-review.js";
+import { inspectVisual } from "../packages/host/dist/features/unity/visual-review.js";
+import { unityVisualFile } from "../packages/host/dist/core/unity-test-plan.js";
 
 async function main() {
   const [directory, commit, count, ...rest] = process.argv.slice(2);
@@ -21,34 +22,38 @@ async function main() {
   const test = sequenceTestName(launch.method);
   if (!test) throw new Error("本轮未使用指定 PlayMode 用例的序列帧验收。");
   const status = JSON.parse(await read("status.json"));
-  if (!recheck && (status.state !== "ready" || !status.video)) throw new Error(status.message || "本轮没有生成可核对的回放。");
+  const artifact = unityVisualFile(status);
+  if (!recheck && (status.state !== "ready" || !artifact)) throw new Error(status.message || "本轮没有生成可核对的图片。");
   if (recheck && !["ready", "failed"].includes(status.state)) throw new Error("本轮尚未结束。");
   if (launch.requireFramework && !launch.kit) throw new Error("缺少框架的启动记录。");
   const loaded = launch.kit && await kitReceipt(dir, launch.kit, launch.runId, commit, test, !!launch.requireFramework || !!status.kitLoaded);
-  const [timings, index, video, from, to, checks] = await Promise.all([
-    readUnityTimings(dir), read("frame-index.tsv"), recheck && !status.video ? null : stat(file("runtime.mp4")), stat(file("launch.json")), stat(file("status.json")),
+  const [timings, index, from, to, checks] = await Promise.all([
+    readUnityTimings(dir), status.image === "png" ? null : read("frame-index.tsv").catch(error => {
+      if (error.code === "ENOENT" && rebuild) return null;
+      throw error;
+    }), stat(file("launch.json")), stat(file("status.json")),
     readUnityChecks(file("editor.log"), true, Number(count)), verifySequenceResults(file("tests.xml"), test, launch.additionalTests, true),
   ]);
-  const frames = validateSequenceIndex(index);
-  if (video && (!video.isFile() || !video.size)) throw new Error("本轮回放文件为空或类型不符。");
-  const audit = video && (recheck || status.visualAudit) ? await inspectVideo(file("runtime.mp4"), frames) : undefined;
-  if (status.visualAudit && JSON.stringify(status.visualAudit) !== JSON.stringify(audit)) throw new Error("录像与原始画面核验记录不匹配。");
+  const frames = index === null ? 1 : validateSequenceIndex(index);
+  const audit = artifact ? await inspectVisual(file(artifact), frames) : undefined;
+  if (status.visualAudit && JSON.stringify(status.visualAudit) !== JSON.stringify(audit)) throw new Error("文件与原始画面核验记录不匹配。");
   if (!checks.complete || checks.checks.length !== Number(count) || checks.checks.some((row) => !row.passed)) {
     throw new Error(`本轮缺少完整的通过断言（记录 ${checks.checks.length} 项，预期 ${count} 项）。`);
   }
   let rebuilt;
   if (rebuild) {
-    if (video || status.state !== "failed" || launch.recipe?.kind !== "sequence") throw new Error("只为已失败且没有成片的序列帧运行另存诊断录像。");
+    if (artifact || status.state !== "failed" || launch.recipe?.kind !== "sequence") throw new Error("只为已失败且没有图片产物的序列帧运行另存诊断图片。");
     const base = resolve(import.meta.dirname, "../test-results");
     await mkdir(base, { recursive: true });
     if (relative(base, await realpath(base))) throw new Error("诊断目录不能指向其他位置。");
     const out = await mkdtemp(join(base, "unity-diagnostic-"));
-    await encodeSequence(dir, scan => { rebuilt = { path: join(out, "runtime.mp4"), frames: scan.frames, warnings: scan.warnings }; }, out);
+    const format = await encodeSequence(dir, scan => { rebuilt = { frames: scan.frames, warnings: scan.warnings }; }, out);
+    if (rebuilt) rebuilt.path = join(out, "runtime." + format);
     if (rebuilt?.frames !== frames) throw new Error("重新编码期间帧索引已变化。");
   }
   console.log(JSON.stringify({ commit, test, additionalTests: launch.additionalTests, frames, checks: checks.checks, rebuilt,
     frameworkLoaded: loaded, visualWarnings: audit?.warnings,
-    ...(recheck && { diagnosticOnly: true, originalState: status.state, videoChecked: !!video, note: "只读重核，不改变原结论。未核对的录像、工作树及审批仍须单独确认。" }), timings: {
+    ...(recheck && { diagnosticOnly: true, originalState: status.state, imageChecked: !!status.image && !!audit, videoChecked: !!status.video && !!audit, note: "只读重核，不改变原结论。未核对的画面、工作树及审批仍须单独确认。" }), timings: {
     launchToArtifactsSeconds: Math.round((to.mtimeMs - from.mtimeMs) / 1000),
     nunitSeconds: timings.testMs === undefined ? null : timings.testMs / 1000,
     initialAssetRefreshSeconds: timings.importMs === undefined ? null : timings.importMs / 1000,

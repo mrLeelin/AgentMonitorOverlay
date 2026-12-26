@@ -93,7 +93,7 @@ export function TaskWorkflow({ link, task, tasks, directory, onOpenTask, onRevie
       const review = planeBot && canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} waitingForBot={pendingBot(result)} hint={inSidebar ? reviewHint : undefined} unified={splitDelivery} originalReview={splitDelivery ? originalReview : undefined} onJobChange={onJobChange} />;
       const failedUnityRun = unityRun?.resultId === result.id && unityRun.state === "failed";
       const checks = (failedUnityRun ? undefined : result.planeBotVerification?.acceptanceChecks) ?? result.acceptanceChecks;
-      const splitEvidence = !!(result.verification.trim() || (!splitDelivery && result.worktrees?.length) || (unityRun?.resultId === result.id && (unityRun.video || unityRun.evidenceFiles?.length)));
+      const splitEvidence = !!(result.verification.trim() || (!splitDelivery && result.worktrees?.length) || (unityRun?.resultId === result.id && (unityRun.image || unityRun.video || unityRun.evidenceFiles?.length)));
       const pairedEvidence = !!(planeBot && (checks?.length || splitEvidence));
       const summaryBadge = failedUnityRun ? { tone: "error", text: "Unity 验收未通过" }
         : pendingBot(result) ? { tone: "pending", text: "机器人验收中" }
@@ -197,7 +197,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   const canIntegrate = !waitingForBot && !!matchingOriginal?.evidence
     && (matchingOriginal.state === "ready" || matchingOriginal.state === "testing" || matchingOriginal.state === "integrating")
     && !!matchingOriginal.commit
-    && !(matchingOriginal.unity?.requiresRecording && matchingOriginal.unity.current?.state !== "ready");
+    && !((matchingOriginal.unity?.requiresVisual || matchingOriginal.unity?.requiresRecording) && matchingOriginal.unity.current?.state !== "ready");
   const confirmGit = !!matchingOriginal && (matchingOriginal.state !== "integrating" || matchingOriginal.needsCheckoutConfirmation !== false);
   const canOriginalReturn = !!matchingOriginal && matchingOriginal.state !== "integrating" && matchingOriginal.state !== "integrated";
   const preserveLocal = !!matchingOriginal?.preserveLocal;

@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { unityVisualFile } from "../../core/unity-test-plan.js";
 import { inTurn } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { hasTeamTaskData } from "../../store/team-data.js";
@@ -9,6 +10,7 @@ import { git } from "../repository/git.js";
 import { markerGlob, markerDirectories } from "../unityproject/unity-project.js";
 import { readyToRemove } from "../checkout/snapshot.js";
 import { unityEditorPresent } from "../checkout/occupancy.js";
+import { isUnityImage } from "./visual-review.js";
 import type { UnityReviewRun } from "./shared-review.js";
 
 const day = 86_400_000;
@@ -54,7 +56,8 @@ async function expiredTree(dir: string, cutoff: number): Promise<boolean> {
 export async function expireUnityRun(root: string, run: UnityReviewRun, now: number, days: number, eligible: () => boolean) {
   if (!finished(run) || !/^[a-f0-9]{24}$/.test(run.key) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(run.id)) return;
   const failed = run.state === "failed";
-  if (!failed && (!days || !run.video)) return;
+  const artifact = unityVisualFile(run);
+  if (!failed && (!days || !artifact)) return;
   const cutoff = now - (failed ? 7 : days) * day;
   if (typeof run.finishedAt === "number" && run.finishedAt > cutoff) return;
   const dir = join(root, run.key, "runs", run.reusedFrom ? run.id + ".evidence" : run.id);
@@ -71,8 +74,9 @@ export async function expireUnityRun(root: string, run: UnityReviewRun, now: num
     await rm(dir, { recursive: true, force: false });
     return "expired";
   }
-  const video = await lstat(join(dir, "runtime.mp4")).catch(() => null);
-  if (!video?.isFile() || !video.size) return;
+  if (!artifact) return;
+  const proof = await lstat(join(dir, artifact)).catch(() => null);
+  if (!proof?.isFile() || !proof.size || run.image && !isUnityImage(join(dir, artifact), run.image)) return;
   let count = 0;
   for (const sub of ["frames", "frames-after-gap"]) {
     const frames = join(dir, sub);

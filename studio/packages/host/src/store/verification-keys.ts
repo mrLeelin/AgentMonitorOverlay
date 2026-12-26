@@ -7,7 +7,7 @@ export const UNITY_RETENTION = unityKeys([
 ]);
 
 export const UNITY_REVIEWS = unityKeys([
-  { key: "plane-unity.runs", scope: "global", owner: "store/review-checkouts.ts", what: "本地任务和工单共用的 Unity 验收队列、占用和录像记录" },
+  { key: "plane-unity.runs", scope: "global", owner: "store/review-checkouts.ts", what: "本地任务和工单共用的 Unity 验收队列、占用和图片证据" },
 ]);
 
 // The generic resource history and editor-specific state have different owners and lifetimes.

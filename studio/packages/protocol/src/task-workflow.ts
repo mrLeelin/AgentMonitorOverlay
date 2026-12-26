@@ -31,7 +31,7 @@ export interface TaskAcceptanceCheck {
   detail: string;
   /** Only a shared candidate can resolve this pending runtime check. Sources are assigned by Host. */
   deferTo?: "shared" | "shared-unity";
-  /** A visual step in a shared recording. The lead must cite this run's sampled frames. */
+  /** Legacy key for a visual check. Cite this run’s screenshot or GIF frames. */
   videoStep?: string;
   deferredFrom?: { resultId: Id; index: number }[];
   nonBindingReason?: string;

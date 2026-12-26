@@ -18,8 +18,8 @@ it("preserves visible steps through aggregation and rejects relabeling or taking
   carryPendingChecks(summary, [child("worker", rows)], true);
   expect(summary[0]?.videoStep).toBe("拖动合并");
   expect(verifiedRunCheck(summary[0]!, "已合并")?.videoStep).toBe("拖动合并");
-  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [child("worker", rows)], true)).toThrow(/录像步骤/);
-  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [], true)).toThrow(/录像步骤/);
+  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [child("worker", rows)], true)).toThrow(/画面步骤/);
+  expect(() => carryPendingChecks([{ ...pending, videoStep: "点击" }], [], true)).toThrow(/画面步骤/);
   expect(() => carryPendingChecks(rows, [], false)).toThrow(/不能挂起/);
 });
 

@@ -1,4 +1,4 @@
-import { DEFAULT_BOARD_REPLIES, GORILLA_FILE_ID_PATTERN, gorillaCardUrl, type BoardReplySettings } from "@amo-studio/protocol";
+import { DEFAULT_BOARD_REPLIES, GORILLA_FILE_ID_PATTERN, gorillaCardUrl, type BoardReplySettings, type UnityImageFormat } from "@amo-studio/protocol";
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,12 +14,12 @@ export { GORILLA_BOARD_CREDENTIAL };
 const PLUGIN_ID = "gorilla";
 const ROBOT_CACHE_KEY = "team-board:gorilla-robot";
 const TIMEOUT = 12_000;
-const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
+const MAX_VISUAL_BYTES = 100 * 1024 * 1024;
 export const GORILLA_SUMMARY_LIMIT = 40_100;
 export type GorillaDelivery = {
   resultId: string;
   summary: string;
-  recording?: { runId: string; size?: number; media: () => { path: string; size: number } };
+  image?: { runId: string; format: UnityImageFormat; size?: number; media: () => { path: string; size: number } };
   reconcile: boolean;
   beforeSubmit: () => void;
 };
@@ -305,19 +305,19 @@ export class GorillaTeamBoard extends PlatformFeature {
   }
 
   private async agentFetch(key: string, path: string, accept: string, method: "GET" | "POST" = "GET", body?: Record<string, unknown> | Blob): Promise<Response> {
-    const video = body instanceof Blob;
+    const attachment = body instanceof Blob;
     try {
       const response = await platformRequest({
-        base: `${gorillaOrigin()}/ai/api/board/agent/`, relativePath: path, timeoutMs: video ? 300_000 : TIMEOUT,
+        base: `${gorillaOrigin()}/ai/api/board/agent/`, relativePath: path, timeoutMs: attachment ? 300_000 : TIMEOUT,
         authorize: () => this.requirePlugin(),
         prepare: () => ({
           method,
           headers: {
             authorization: `Bearer ${key}`,
             accept,
-            ...(method === "POST" ? { "content-type": video ? "video/mp4" : "application/json" } : {}),
+            ...(method === "POST" ? { "content-type": attachment ? body.type : "application/json" } : {}),
           },
-          ...(method === "POST" ? { body: video ? body : JSON.stringify(body ?? {}) } : {}),
+          ...(method === "POST" ? { body: attachment ? body : JSON.stringify(body ?? {}) } : {}),
         }),
       });
       if (response.status === 401) throw new HostError("bad_request", "猩球办公钥匙无效或已收回，请更新钥匙。");
@@ -481,7 +481,7 @@ export class GorillaTeamBoard extends PlatformFeature {
     });
   }
 
-  async submitCardForRobot({ itemId, projectId, robotId, resultId, summary, reconcile, recording, check, beforeSubmit }: CardSubmission): Promise<string> {
+  async submitCardForRobot({ itemId, projectId, robotId, resultId, summary, reconcile, image, check, beforeSubmit }: CardSubmission): Promise<string> {
     return withPluginWork(this.store, PLUGIN_ID, async () => {
       const key = this.key();
       if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
@@ -494,23 +494,24 @@ export class GorillaTeamBoard extends PlatformFeature {
       checkCurrent();
       const reviewed = detail.card.role === "review" || detail.card.role === "done";
       if (reviewed && !reconcile) throw new HostError("conflict", "原单已在待验收或完成列，AMO 尚未提交本版交付，请核对原单。");
-      if (recording) {
-        // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机录像。
-        const name = `AMO-Unity-${recording.runId}.mp4`;
+      if (image) {
+        if (image.format !== "png" && image.format !== "gif") throw new HostError("bad_request", "验收图片仅支持 PNG 或 GIF。");
+        // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机图片。
+        const name = `AMO-Unity-${image.runId}.${image.format}`;
         const attached = detail.files?.find(file => file.name === name);
-        if (attached && (!attached.size || recording.size !== undefined && attached.size !== recording.size)) {
-          throw new HostError("conflict", "原单中同名录屏的大小与本版不符，请核对附件。");
+        if (attached && (!attached.size || image.size !== undefined && attached.size !== image.size)) {
+          throw new HostError("conflict", "原单中同名图片的大小与本版不符，请核对附件。");
         }
-        const oversized = recording.size !== undefined && recording.size > MAX_RECORDING_BYTES;
-        if (reviewed && !attached && !oversized) throw new HostError("conflict", "原单已在待验收或完成列，但没有本版验收录屏，请核对附件。");
-        const file = !attached && !oversized ? recording.media() : undefined;
-        if (oversized || file && file.size > MAX_RECORDING_BYTES) {
-          summary = "验收录屏超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
+        const oversized = image.size !== undefined && image.size > MAX_VISUAL_BYTES;
+        if (reviewed && !attached && !oversized) throw new HostError("conflict", "原单已在待验收或完成列，但没有本版验收图片，请核对附件。");
+        const file = !attached && !oversized ? image.media() : undefined;
+        if (oversized || file && file.size > MAX_VISUAL_BYTES) {
+          summary = "验收图片超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
         } else if (file) {
-          const video = await openAsBlob(file.path).catch(() => null);
-          if (!video || !video.size || video.size !== file.size) throw new HostError("conflict", "验收录屏已变更或无法读取，请检查后重试。");
+          const picture = await openAsBlob(file.path, { type: "image/" + image.format }).catch(() => null);
+          if (!picture || !picture.size || picture.size !== file.size) throw new HostError("conflict", "验收图片已变更或无法读取，请检查后重试。");
           checkCurrent();
-          const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", video);
+          const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", picture);
           await response.body?.cancel();
         }
       }

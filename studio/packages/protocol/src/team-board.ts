@@ -48,6 +48,7 @@ export type UnityVisualAudit = { frames: number; changes: string; warnings: { fi
 export type UnityReuse = { sampleVersion: string; environment: string };
 export type UnityCriterion = { criterion: string; entry?: string; sameDisplayReason?: string; videoStep?: string; nonBindingReason?: string };
 export type UnityTestPlan = { additionalTests?: string[]; reuse?: UnityReuse; criteria?: UnityCriterion[]; requireFramework?: true };
+export type UnityImageFormat = "png" | "gif";
 export type PlaneUnityRun = {
   visualAudit?: UnityVisualAudit;
   framework?: { version: string; id: string; loaded: boolean; required: boolean };
@@ -55,7 +56,10 @@ export type PlaneUnityRun = {
   reusedFrom?: { runId: string; commit: string };
   mode?: TaskUnityMode;
   id: string; resultId: string; commit: string; item: string; state: "queued" | "preparing" | "opening" | "recording" | "playing" | "ready" | "failed";
-  seconds: number; method?: string; editor: string; buildTarget?: PlaneUnityBuildTarget; project?: string; video?: true; awaitingRecord?: true; message?: string;
+  seconds: number; method?: string; editor: string; buildTarget?: PlaneUnityBuildTarget; project?: string; awaitingRecord?: true; message?: string;
+  image?: UnityImageFormat;
+  /** Older runs only. No new capture requires or produces a video. */
+  video?: true;
   failureStage?: "environment" | "candidate";
   waitReason?: "preflight" | "checkout" | "externalEditor";
   position?: number;
@@ -63,13 +67,13 @@ export type PlaneUnityRun = {
   evidenceFiles?: PlaneUnityEvidenceFile[];
   timings?: PlaneUnityTimings;
 };
-export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
+export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresVisual?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
 export type PlaneUnityReviewInput = UnityTestPlan & { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };
 export type PlaneOriginalReview = {
   resultId: string; branch: string; target: string | null; commit?: string;
   state: "pending" | "blocked" | "ready" | "testing" | "stale" | "integrating" | "integrated";
   message?: string; canReturn?: boolean; needsCheckoutConfirmation?: boolean; localEdits?: string[]; evidence?: PlaneReviewEvidence;
-  /** Local business commit. The full candidate remains the identity of the Unity recording and report. */
+  /** Local business commit. The full candidate remains the identity of the Unity proof and report. */
   integrationCommit?: string;
   /** Frozen repository-relative changes excluded from the business delivery by the target's fixture policy. */
   fixtureFiles?: string[];

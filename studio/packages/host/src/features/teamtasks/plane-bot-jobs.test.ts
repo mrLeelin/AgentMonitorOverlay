@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice, type TaskResult } from "@amo-studio/protocol";
-import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
+import { removeTempDir, startFakeAppServer, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../repository/git.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -269,7 +269,7 @@ it("keeps both saved Unity order modes protected across plugin disable and enabl
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/装配 Unity/);
   await host.internalPlugins.change("unity", { action: "enable" });
   expect(jobs.unityReviews).toBe(reviews);
-  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/保存对应录像/);
+  expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/保存对应截图或 GIF/);
   store.setKv(mode, "2");
   expect(jobs.canVerifyUnity(session.id)).toBe(true);
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/生成验收文档/);
@@ -650,7 +650,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       return view!.originalReview!;
     }, later);
     expect(review.selfTest).toBeUndefined();
-    if (!conflict) expect(review.unity).toMatchObject({ usesSharedRunner: true, requiresRecording: true, botVerification: true, projectDirectory: "JellybeanUnity" });
+    if (!conflict) expect(review.unity).toMatchObject({ usesSharedRunner: true, requiresVisual: true, botVerification: true, projectDirectory: "JellybeanUnity" });
     expect(() => host.orchestration.reviewByUser(rootTaskId, result.id, true, "通过")).toThrow("生成验收文档");
     await expect(jobs.originalReview(rootTaskId, { action: "switch", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
     if (!conflict) await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
@@ -663,8 +663,11 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const launches: string[] = [];
   const phase = (path: string, value: import("../unity/shared-process.js").UnityProcessState) =>
     writeFileSync(join(path, "status.json"), JSON.stringify(value));
+  const evidencePng = Buffer.from(TINY_PNG_BASE64, "base64");
+  // The second ticket checks three indexed frames and retries the GIF upload. The repaired first ticket has one PNG.
+  const evidenceGif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAAHAAAALAAAAAABAAEAAAICRAEAIfkEAAcAAAAsAAAAAAEAAQAAAgJMAQAh+QQABwAAACwAAAAAAQABAAACAkQBADs=", "base64");
   const sequenceEvidence = {
-    nunitPassed: true, logVerified: false, video: true, completion: false, assertions: { complete: true, count: 1, passed: true },
+    nunitPassed: true, logVerified: false, image: "png" as const, completion: false, assertions: { complete: true, count: 1, passed: true },
   };
   Object.assign(host.unity!.reviews, { startProcess: (path: string) => {
     launches.push(path);
@@ -748,12 +751,13 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(readFileSync(join(current.cwd, "Assets", "Second.bytes"), "utf8")).toBe("Second");
   expect(readFileSync(join(current.cwd, "Assets", "Second-second.bytes"), "utf8")).toBe("Second");
   expect(readFileSync(join(current.cwd, "Assets/MagicWarrior/Tests/Probe.cs"), "utf8")).toBe(probe + " // revised");
-  writeFileSync(join(launches[1]!, "runtime.mp4"), "second isolated video fixture");
+  writeFileSync(join(launches[1]!, "runtime.gif"), evidenceGif);
   writeFileSync(join(launches[1]!, "frame-index.tsv"), "index\tunityFrame\tseconds\n0\t32\t0\n1\t36\t0.066667\n2\t40\t0.133333\n");
   const samples = [{ input: "1", expected: "实际游戏中显示了目标内容", display: "实际游戏中显示了目标内容" }, { input: "2", expected: "另一项", display: "另一项" }];
   const observed = JSON.stringify({ entry: "Panel.Bind", samples });
   writeFileSync(join(launches[1]!, "editor.log"), "AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK " + JSON.stringify({ index: 1, passed: true, observed }) + "\nAMO_UNITY_RUN_COMPLETE\n");
-  phase(launches[1]!, { state: "ready", video: true, evidence: sequenceEvidence });
+  phase(launches[1]!, { state: "ready", image: "gif", evidence: { ...sequenceEvidence, image: "gif" },
+    visualAudit: { frames: 3, changes: "Bg==", warnings: [] } });
   await waitForRun(b, "ready");
   await vi.waitFor(async () => expect((await jobs.forTask(b.rootTaskId))?.originalReview?.evidenceSource).toBe("unity"), later);
   expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks?.[0]?.status).toBe("unverified");
@@ -865,19 +869,20 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const recoveredSpec = JSON.parse(readFileSync(join(launches[2]!, "launch.json"), "utf8"));
   expect(recoveredSpec).toMatchObject({ commit: frozenRepair, method });
   expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ id: repaired.id, state: "submitted" });
-  writeFileSync(join(launches[2]!, "runtime.mp4"), "recovered candidate video fixture");
+  writeFileSync(join(launches[2]!, "runtime.png"), evidencePng);
   writeFileSync(join(launches[2]!, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"修复通过"}\nAMO_UNITY_RUN_COMPLETE\n');
-  phase(launches[2]!, { state: "ready", video: true, evidence: sequenceEvidence });
+  phase(launches[2]!, { state: "ready", image: "png", evidence: sequenceEvidence });
   await waitForRun({ ...a, resultId: repaired.id, commit: frozenRepair }, "ready");
   const recoveredRun = await vi.waitFor(async () => {
     const status = await jobs.verifyUnityByBot(a.leadId, { action: "status" }) as { outcome?: { id: string; state: string } };
     expect(status.outcome?.state).toBe("ready");
+    expect(status).toMatchObject({ imagePath: join(launches[2]!, "runtime.png"), outcome: { frameCount: 1, image: "png" } });
     return status.outcome!.id;
   }, later);
   await jobs.verifyUnityByBot(a.leadId, { action: "report", runId: recoveredRun, passed: true, verdict: "修复候选实测通过" });
   expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ state: "review", delivery: { resultId: repaired.id } });
 
-  expect(() => host.orchestration.reviewByUser(b.rootTaskId, b.resultId, true, "只有录像")).toThrow("生成验收文档");
+  expect(() => host.orchestration.reviewByUser(b.rootTaskId, b.resultId, true, "只有图片")).toThrow("生成验收文档");
   const scope = await jobs.verifyUnityByBot(b.leadId, { action: "status" });
   expect(scope).toMatchObject({ fixtureScope: expect.stringContaining("1 个验收专用文件") });
   expect(scope).toMatchObject({ incrementalReview: { state: "waiting" } });
@@ -886,7 +891,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   finishReview();
   await vi.waitFor(async () => expect(await jobs.verifyUnityByBot(b.leadId, { action: "status" })).toMatchObject({ incrementalReview: { state: "passed", summary: "隔离夹具与原断言均已核对。" } }), later);
   expect(inquiries).toEqual([b.commit]);
-  expect(scope).toMatchObject({ videoSteps: [{ index: 1, step: "加载主界面" }], outcome: { frameCount: 3 } });
+  expect(scope).toMatchObject({ imagePath: join(launches[1]!, "runtime.gif"), videoSteps: [{ index: 1, step: "加载主界面" }], outcome: { frameCount: 3, image: "gif" } });
   await expect(jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bRun.runId, passed: true, verdict: "没有帧段" })).rejects.toThrow(/videoRanges/);
   await jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bRun.runId, passed: true, verdict: "游戏实测符合完成条件",
     videoRanges: [{ index: 1, first: 0, last: 2, observed: "场景出现目标内容" }] });
@@ -915,10 +920,10 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(git("rev-parse", "HEAD")).toBe(base);
   const finish = vi.spyOn(board, "finishPlaneBotItem").mockResolvedValue("unity-review-comment");
   const attemptKey = `plane-bot.writeback-attempt:${b.rootTaskId}`;
-  const recordingPaths: string[] = [];
+  const picturePaths: string[] = [];
   jobs.writebackRetryDelaysMs = [30, 30];
-  finish.mockImplementationOnce(async ({ recording }) => {
-    recordingPaths.push(recording!.media().path);
+  finish.mockImplementationOnce(async ({ image }) => {
+    picturePaths.push(image!.media().path);
     throw new HostError("runtime_error", "模拟上传回执丢失");
   }).mockImplementationOnce(async ({ beforeSubmit }) => {
     beforeSubmit();
@@ -936,9 +941,9 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   gitAt(origin, "config", "core.bare", "true");
   await jobs.originalReview(b.rootTaskId, { action: "integrate", resultId: b.resultId, commit: b.commit });
   await vi.waitFor(async () => expect(await jobs.forTask(b.rootTaskId)).toMatchObject({ state: "sent", requesterReview: "waiting" }), later);
-  expect(recordingPaths).toEqual([join(launches[1]!, "runtime.mp4")]);
+  expect(picturePaths).toEqual([join(launches[1]!, "runtime.gif")]);
   expect(finish.mock.calls.map(([delivery]) => delivery.reconcile)).toEqual([false, false, true]);
-  expect(finish.mock.calls[2]![0].recording).toMatchObject({ runId: legacyReceipt.runId, size: Buffer.byteLength("second isolated video fixture") });
+  expect(finish.mock.calls[2]![0].image).toMatchObject({ format: "gif", runId: legacyReceipt.runId, size: evidenceGif.length });
   expect(store.getKv(attemptKey)).toBeUndefined();
   expect(git("rev-parse", "HEAD")).toBe(base);
   expect(git("branch", "--show-current")).toBe("feature-in-progress");

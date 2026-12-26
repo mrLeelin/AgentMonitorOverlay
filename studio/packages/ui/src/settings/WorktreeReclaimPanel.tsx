@@ -333,7 +333,7 @@ export function WorktreeReclaimPanel({
             {frameDays !== undefined && <div className="worktree-rule-row">
               <div>
                 <div className="worktree-rule-label">Unity 验收通过后的逐帧截图</div>
-                <div className="worktree-muted">保留录像和报告。失败验收文件保留 7 天{retentionDays !== undefined && "，在办工单暂不清理"}。</div>
+                <div className="worktree-muted">保留验收图片和报告。失败验收文件保留 7 天{retentionDays !== undefined && "，在办工单暂不清理"}。</div>
               </div>
               <div className="worktree-rule-ctrl">
                 <select className="field" aria-label="成功验收截图保留时间" value={frameDays ?? ""} disabled={saving}

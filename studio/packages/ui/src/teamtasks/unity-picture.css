@@ -1,0 +1,5 @@
+.unity-picture { display: grid; gap: 6px; min-width: 0; margin: 10px 0 0; }
+.unity-picture img { display: block; width: 100%; max-height: min(42vh, 360px); object-fit: contain; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); }
+.unity-picture figcaption { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; color: var(--text-dim); font-size: var(--fs-sm); }
+.unity-picture a { display: inline-flex; align-items: center; gap: 5px; }
+.unity-picture [role="status"] { padding: 16px; text-align: center; background: var(--panel-raised); border-radius: 8px; }

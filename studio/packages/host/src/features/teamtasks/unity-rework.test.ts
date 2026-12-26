@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import { bindingIssues, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
 
+it("accepts a single real screenshot for a visible step, keeping missing or out-of-range evidence blocked", () => {
+  const checks = [{ criterion: "弹窗状态", videoStep: "点击后显示弹窗", status: "unverified" as const, detail: "待测" }];
+  const range = { index: 1, first: 0, last: 0, observed: "弹窗标题已显示" };
+  const audit = { frames: 1, changes: "AA==", warnings: [] };
+  expect(videoDocument(checks, 1, [range], audit)).toContain("本轮截图 · 弹窗标题已显示");
+  expect(() => videoDocument(checks, 1, [], audit)).toThrow();
+  expect(() => videoDocument(checks, 1, [{ ...range, last: 1 }], audit)).toThrow();
+  expect(() => videoDocument(checks, 1, [range], { ...audit, warnings: [{ first: 0, last: 0, issue: "flat" }] })).toThrow(/visualReview/);
+});
+
 it("requires an explicit review of flagged frames even without declared steps, and checks motion inside each step", () => {
   const audit = { frames: 10, changes: Buffer.from([0b00010010, 0]).toString("base64"), warnings: [{ issue: "white" as const, first: 2, last: 6 }] };
   const checks = [{ criterion: "按下", videoStep: "点击", status: "unverified" as const, detail: "待测" }];

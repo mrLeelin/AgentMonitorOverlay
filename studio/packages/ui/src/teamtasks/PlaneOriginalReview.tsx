@@ -8,7 +8,7 @@ import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneUnityReview } from "./PlaneUnityReview.js";
 import { planeIntegrateAction, PlaneRemoteNotice, usePlaneRemotePush } from "./PlaneRemotePush.js";
 
-const fields = { environment: "验证环境", tested: "已测操作、预期和实际结果", untested: "未测项目和原因", artifacts: "截图、视频或测试记录链接" };
+const fields = { environment: "验证环境", tested: "已测操作、预期和实际结果", untested: "未测项目和原因", artifacts: "截图、GIF 或测试记录链接" };
 const noEvidence = { environment: "", tested: "", untested: "", artifacts: "" };
 const labels = { pending: "待准备", blocked: "准备受阻", ready: "待验收", testing: "正在验证", stale: "需要复测", integrating: "接入待核对", integrated: "已接入" };
 
@@ -20,7 +20,7 @@ function Evidence({ evidence, separateEnvironment = false, method }: { evidence:
     {!separateEnvironment && <div><dt>验证环境</dt><dd>{evidence.environment}</dd></div>}
     <div><dt>已测</dt><dd>{tested}</dd></div>
     <div><dt>未测</dt><dd>{evidence.untested || "无记录"}</dd></div>
-    {evidence.artifacts && <div><dt>截图、视频和测试记录</dt><dd><Markdown source={evidence.artifacts} /></dd></div>}
+    {evidence.artifacts && <div><dt>截图、GIF 和测试记录</dt><dd><Markdown source={evidence.artifacts} /></dd></div>}
     {evidence.commandLog && <div><dt>实测输出</dt><dd><details><summary>查看命令和退出码</summary><pre className="plane-bot-evidence">{evidence.commandLog}</pre></details></dd></div>}
   </dl>;
 }
@@ -74,7 +74,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     : review.preserveLocal && review.state === "integrating" ? "远端推送待核对" : review.preserveLocal && review.state === "integrated" ? "已推送远端" : labels[review.state];
   const reviewTone = failedUnity || review.state === "blocked" ? "error" : review.state === "integrated" ? "ok" : "pending";
   // Only the job detail owns a preview. The review dialog already has its own player in the runtime tab.
-  const replay = unity && showReplay && !!review.unity?.current?.video;
+  const replay = unity && showReplay && !!(review.unity?.current?.image || review.unity?.current?.video);
   const record = review.evidence ?? selfTest?.evidence;
   const findings = record ? <Evidence evidence={record} separateEnvironment={replay} method={replay && review.evidenceSource === "unity" ? review.unity?.current?.method : undefined} />
     : commit && !selfTest && <p className="side-note">这版还没有实测记录。执行工作树的验证见交付记录。</p>;
@@ -101,7 +101,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     {selfTest?.state === "unverified" && <strong>功能未验证</strong>}
     {selfTestBlocked && <p className="form-error">{selfTest.message}</p>}
     {review.evidenceSource === "manual" && <strong>人工实测</strong>}
-    {review.evidenceSource === "unity" && !review.unity && <strong>Unity 运行录像</strong>}
+    {review.evidenceSource === "unity" && !review.unity && <strong>Unity 运行画面</strong>}
     {unity && review.unity && <PlaneUnityReview key={commit ?? resultId} link={link} review={review.unity} taskId={taskId} topicId={job.topicId} resultId={resultId} commit={commit} available={canTest} onUpdate={onJobChange}
       pendingDecision={submitted && job.state === "review" && review.state !== "integrated"}
       preview={replay ? { summary: <>{findings}{version}</>, environment: record?.environment } : undefined} />}

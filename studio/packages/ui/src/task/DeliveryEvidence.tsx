@@ -3,6 +3,7 @@ import type { PlaneUnityRun, Task, TaskResult } from "@amo-studio/protocol";
 import { openReview } from "../gitreview/open.js";
 import type { HostLink } from "../host/client.js";
 import { planeUnityArtifactUrl } from "../teamtasks/planeUnityArtifact.js";
+import { UnityPicture } from "../teamtasks/UnityPicture.js";
 
 /** A long-running task can have many revisions. Materialize path lists only for the expanded evidence. */
 export function DeliveryWorktrees({ result, tasks }: { result: TaskResult; tasks: readonly Task[] }) {
@@ -60,14 +61,15 @@ export function DeliveryArtifacts({ link, result, run }: { link: HostLink; resul
 export function DeliveryEvidence({ link, result, run, showWorktrees = true, compact = false }: { link: HostLink; result: TaskResult; run?: PlaneUnityRun; showWorktrees?: boolean; compact?: boolean }) {
   const [failedVideoId, setFailedVideoId] = useState<string>();
   const current = run?.resultId === result.id ? run : undefined;
-  const video = current?.video ? current : undefined;
+  const video = current?.video && !current.image ? current : undefined;
   const videoLabel = video?.state === "failed" ? "诊断录像" : "验收回放";
   const worktrees = showWorktrees ? result.worktrees : undefined;
   return <section className="workflow-evidence-panel" aria-label="交付证据" data-has-video={!!video}>
     <div className="workflow-evidence-head">
-      <strong>{video ? videoLabel : "交付证据"}</strong>
-      {video && <code className="workflow-evidence-commit" title={`本次运行提交 ${video.commit}`}>{video.commit.slice(0, 12)}</code>}
+      <strong>{current?.image ? current.state === "failed" ? "诊断图片" : "验收图片" : video ? videoLabel : "交付证据"}</strong>
+      {current && (video || current.image) && <code className="workflow-evidence-commit" title={`本次运行提交 ${current.commit}`}>{current.commit.slice(0, 12)}</code>}
     </div>
+    {current?.image && <UnityPicture key={current.id} link={link} taskId={result.taskId} run={current} />}
     {video && <figure className="workflow-evidence-video">
       {failedVideoId === video.id
         ? <p className="side-note" role="status">回放加载失败。请到「诊断与日志」查看验证记录，或<a href={planeUnityArtifactUrl(link, result.taskId, video.id, "video")} download="runtime.mp4">下载回放</a>。</p>
@@ -87,7 +89,7 @@ export function DeliveryEvidence({ link, result, run, showWorktrees = true, comp
         {tree.headCommit && <dd><span className="dim">实际 HEAD</span> <code title={tree.headCommit}>{tree.headCommit.slice(0, 12)}</code>{tree.workingTreeDirty && <span className="dim"> · 含未提交改动</span>}</dd>}
       </div>)}
     </dl>}
-    {result.verification.trim() && (video || worktrees?.length
+    {result.verification.trim() && (current?.image || video || worktrees?.length
       ? !compact && <details className="workflow-evidence-record"><summary>验证记录</summary><p className="workflow-text">{result.verification}</p></details>
       : <div className="workflow-evidence-record"><span className="dim">验证记录</span><p className="workflow-text">{result.verification}</p></div>)}
   </section>;

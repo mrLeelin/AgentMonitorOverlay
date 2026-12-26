@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleCheck, CircleX, Clock3, Download, FileText, Film, History, Play } from "lucide-react";
+import { ChevronDown, CircleCheck, CircleX, Clock3, Download, FileText, Film, History, Image as ImageIcon, Play } from "lucide-react";
 import { PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget, type PlaneUnityReview as Review, type PlaneUnityRun } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { planeUnityArtifactUrl } from "./planeUnityArtifact.js";
+import { UnityPicture } from "./UnityPicture.js";
 
 const labels: Record<PlaneUnityRun["state"], string> = {
-  queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在录制",
-  playing: "试玩占用中", ready: "录像已保存", failed: "运行未通过",
+  queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在保存图片",
+  playing: "试玩占用中", ready: "验证完成", failed: "运行未通过",
 };
 const timingLabels = {
   freezeMs: "冻结候选", queueMs: "排队", checkoutMs: "准备工作树", editorMs: "Editor 总耗时", importMs: "首次导入", testMs: "PlayMode 用例",
@@ -49,11 +50,11 @@ function Replay({ src, failed }: { src: string; failed: boolean }) {
 function RunEvidence({ link, taskId, run, preview, directory }: {
   link: HostLink; taskId: string; run: PlaneUnityRun; preview?: Preview | undefined; directory?: string | undefined;
 }) {
-  const [showVideo, setShowVideo] = useState<boolean>();
+  const [showVisual, setShowVisual] = useState<boolean>();
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const [copyStatus, setCopyStatus] = useState("");
-  const expanded = showVideo ?? !!preview;
+  const expanded = showVisual ?? !!preview;
   const url = (kind: "video" | "log" | "capture") => planeUnityArtifactUrl(link, taskId, run.id, kind);
   const label = run.failureStage === "environment" ? "环境受阻" : run.failureStage === "candidate" ? "候选预检失败" : labels[run.state];
   const tone = run.state === "failed" || run.failureStage ? "error" : run.state === "ready" ? "ok" : "pending";
@@ -69,19 +70,20 @@ function RunEvidence({ link, taskId, run, preview, directory }: {
   };
   const logs = run.project && <div className="plane-unity-run-links">
     <a href={url("log")} download="Unity-Editor.log"><Download size={14} aria-hidden="true" />Unity 日志</a>
-    <a href={url("capture")} download="capture.log"><Download size={14} aria-hidden="true" />录制日志</a>
+    {run.mode !== "compile" && run.mode !== "test" && <a href={url("capture")} download="capture.log"><Download size={14} aria-hidden="true" />画面采集日志</a>}
   </div>;
   const meta = <div className="plane-unity-run-meta">
-    {preview && <strong><Film size={15} aria-hidden="true" />{run.state === "failed" ? "Unity 诊断录像" : "Unity 运行录像"}</strong>}
+    {preview && <strong><ImageIcon size={15} aria-hidden="true" />{run.state === "failed" ? "Unity 诊断画面" : "Unity 运行画面"}</strong>}
     {run.buildTarget && <span>{PLANE_UNITY_BUILD_TARGETS[run.buildTarget]}</span>}
     {!preview && <code title={run.commit}>{run.commit.slice(0, 10)}</code>}
     <span data-tone={tone}>{label}</span>
-    {run.state === "recording" && <span>计划录制 {run.seconds} 秒</span>}
   </div>;
-  const toggle = run.video && <button type="button" className="link-btn" aria-expanded={expanded} onClick={() => setShowVideo(!expanded)}>
-    {expanded ? "收起视频" : run.state === "failed" ? "查看诊断录像" : "查看视频"}
+  const toggle = (run.image || run.video) && <button type="button" className="link-btn" aria-expanded={expanded} onClick={() => setShowVisual(!expanded)}>
+    {run.image ? expanded ? "收起图片" : run.state === "failed" ? "查看诊断图片" : "查看图片"
+      : expanded ? "收起视频" : run.state === "failed" ? "查看诊断录像" : "查看视频"}
   </button>;
-  const player = expanded && run.video && <Replay src={url("video")} failed={run.state === "failed"} />;
+  const player = expanded && (run.image ? <UnityPicture key={run.id} link={link} taskId={taskId} run={run} />
+    : run.video && <Replay src={url("video")} failed={run.state === "failed"} />);
   const details = <>
     {!!timings.length && <dl className="plane-unity-timings" aria-label="运行耗时">
       {timings.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
@@ -130,7 +132,6 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
   const [editor, setEditor] = useState(current?.editor ?? review.history[0]?.editor ?? review.editorHint ?? "");
   const [buildTarget, setBuildTarget] = useState<PlaneUnityBuildTarget | "">(current?.buildTarget ?? review.buildTargetHint ?? "");
   const [method, setMethod] = useState(current?.method ?? "");
-  const [seconds, setSeconds] = useState(current?.seconds ?? 20);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -157,7 +158,7 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
   const queue = async () => {
     if (!commit) return;
     setBusy(true); setError("");
-    try { onUpdate(await queueReview(link, taskId, { resultId, commit, editor: editor.trim(), buildTarget: buildTarget || undefined, method: method.trim() || undefined, seconds })); setEditing(false); }
+    try { onUpdate(await queueReview(link, taskId, { resultId, commit, editor: editor.trim(), buildTarget: buildTarget || undefined, method: method.trim() || undefined })); setEditing(false); }
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   };
@@ -194,8 +195,8 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
     {current && <RunEvidence key={current.id} link={link} taskId={taskId} run={current} directory={directory}
       preview={preview && { ...preview, summary }} />}
     {showingDoc && document && <div className="plane-unity-doc" ref={docRef}><Markdown source={document.body} /></div>}
-    {!review.botVerification && current?.awaitingRecord && available && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void record(current.id)}>开始录制</button>}
-    {!review.botVerification && review.requiresRecording && current?.state !== "ready" && <p className="side-note">请保存本版的共享验收录像，再通过交付。</p>}
+    {!review.botVerification && current?.awaitingRecord && available && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void record(current.id)}>保存截图</button>}
+    {!review.botVerification && (review.requiresVisual || review.requiresRecording) && current?.state !== "ready" && <p className="side-note">请先保存本版的共享验收截图或 GIF。</p>}
     {!review.botVerification && !current && !review.blocked && <p className="side-note">本版待运行。验收用独立完整工作树和私有 Library。</p>}
     {!review.botVerification && available && !review.blocked && (!current || current.state === "failed") && (editing ? <div className="plane-original-review-form">
       <label>Unity.exe 的完整路径<input value={editor} onChange={(event) => setEditor(event.target.value)} /></label>
@@ -205,10 +206,9 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
       </select></label>
       <label>项目运行入口（选填）<input value={method} onChange={(event) => setMethod(event.target.value)} placeholder="类名.方法名" /></label>
       <p className="side-note">留空可手动试玩。指定入口时，项目就绪后须在 Unity 日志输出 AMO_UNITY_RUN_READY。</p>
-      <label>录制秒数<input type="number" min={3} max={600} value={seconds} onChange={(event) => setSeconds(event.target.valueAsNumber)} /></label>
-      <button type="button" className="btn-primary small" disabled={busy || !editor.trim() || !Number.isInteger(seconds) || seconds < 3 || seconds > 600} onClick={() => void queue()}>加入验收队列</button>
+      <button type="button" className="btn-primary small" disabled={busy || !editor.trim()} onClick={() => void queue()}>加入验收队列</button>
       <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditing(false)}>取消</button>
-    </div> : <button type="button" className="btn-ghost small" onClick={() => setEditing(true)}>{current ? "重新排队运行" : "在共享验收树运行并录制"}</button>)}
+    </div> : <button type="button" className="btn-ghost small" onClick={() => setEditing(true)}>{current ? "重新排队运行" : "在共享验收树运行并截图"}</button>)}
     {error && <p className="form-error" role="alert">{error}</p>}
     {!!review.history.length && <details className="plane-unity-history" onToggle={event => {
       if (!event.currentTarget.open) event.currentTarget.querySelectorAll("video").forEach(player => player.pause());

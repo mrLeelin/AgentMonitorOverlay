@@ -135,9 +135,9 @@ export class UnityVerification {
       if (input.commit !== candidate.commit) throw new HostError("conflict", "候选提交与本会话的当前 Git 提交不一致。请先用 status 核对完整提交号。");
       const mode = input.mode ?? "visual";
       if (mode === "compile") {
-        if (input.method || input.seconds || input.playModeFile) throw new HostError("bad_request", "仅编译不接受测试方法、测试源码和录制时长。");
+        if (input.method || input.seconds || input.playModeFile) throw new HostError("bad_request", "仅编译不接受测试方法、测试源码和旧版时长参数。");
       } else {
-        if (mode === "test" && input.seconds) throw new HostError("bad_request", "自动化测试不接受录制时长。");
+        if (mode === "test" && input.seconds) throw new HostError("bad_request", "自动化测试不接受旧版时长参数。");
         try {
           if (!sequenceTestName(input.method)) throw new Error();
         } catch {
@@ -152,17 +152,19 @@ export class UnityVerification {
     }
     const review = this.reviews.view(candidate), outcome = await this.reviews.botOutcome(candidate);
     if (input.runId && outcome?.id !== input.runId) throw conflict("候选或运行已变化，请重新查询 status。");
-    let blocked: string | undefined, videoPath: string | undefined;
+    let blocked: string | undefined, imagePath: string | undefined, videoPath: string | undefined;
     try { this.reviews.assertTaskWorktree(candidate); }
     catch (error) {
       blocked = error instanceof Error ? error.message : "共享验收树不可用。";
       if (!this.orders) blocked += " 普通任务只复用已登记的共享验收树。请确认工作台的验收目录，或使用已配置的完整工作台。";
     }
-    if (outcome?.video) {
+    if (outcome?.image) {
+      try { imagePath = this.reviews.media(candidate.taskId, outcome.id, "image").path; } catch { /* A failed capture may only have logs. */ }
+    } else if (outcome?.video) {
       try { videoPath = this.reviews.media(candidate.taskId, outcome.id, "video").path; } catch { /* The run may have no saved recording to open. */ }
     }
-    return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "test", "visual"], outcome, videoPath,
-      screenshotPaths: videoPath && outcome ? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
+    return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "test", "visual"], outcome, imagePath, videoPath,
+      screenshotPaths: (imagePath || videoPath) && outcome ? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
       history: review?.history.slice(0, 20), dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)),
       ...(changes.length ? { message: "任务执行目录有未提交改动，当前提交不包含这些改动。请保留现场并请用户确认候选版本。" } : {}) };
   }

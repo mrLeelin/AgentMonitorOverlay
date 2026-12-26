@@ -812,7 +812,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       // An agent must prepare one before its submission closes the implementation cards.
       const requireEntry = sourceKind === "agent" && botVerification;
       if (requireEntry && !unityPlayModeTest && !unityEditorMethod)
-        throw new HostError("bad_request", "尚未提交。共享 Unity 工单即使仅填静态检查，也要先核实运行入口。用 team_unity_verification(action=plan) 读取 fixtures。缺少用例时重开原实现卡在批准目录内补齐，提交 unityPlayModeTest、playModeFile 和 playModeCheckCount。已有可录像的 Editor 静态入口才填 unityEditorMethod。技术准备由机器人完成。");
+        throw new HostError("bad_request", "尚未提交。共享 Unity 工单即使仅填静态检查，也要先核实运行入口。用 team_unity_verification(action=plan) 读取 fixtures。缺少用例时重开原实现卡在批准目录内补齐，提交 unityPlayModeTest、playModeFile 和 playModeCheckCount。已有可截图的 Editor 静态入口才填 unityEditorMethod。技术准备由机器人完成。");
       const unityReviewTaskId = input?.unityReviewTaskId;
       if (unityReviewTaskId !== undefined) {
         const check = typeof unityReviewTaskId === "string" && unityReviewTaskId && this.store.getTask(unityReviewTaskId);

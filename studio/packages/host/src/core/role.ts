@@ -154,7 +154,7 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
-    testIsolation: 4,
+    testIsolation: 5,
     editorWorkflow: guideStamp(host.store, f.sessionId),
     amoDelegation: true,
     leadRequest: 2,
@@ -216,7 +216,7 @@ export function roleUpdate(host: RoleStampHost, sessionId: Id): { lines: string[
       (before || (runtime === "codex" && (kind === "fork" || facts.task?.lead || facts.task?.botId)))) {
     lines.push(planGuidance(runtime, readExecutionPlanMode(host.store)));
   }
-  if (before?.testIsolation !== now.testIsolation && (before || kind === "fork") && runtime === "codex" && kind !== "sub") {
+  if (before?.testIsolation !== now.testIsolation && (before || kind === "fork") && runtime !== "remote" && kind !== "sub") {
     lines.push(TEST_DATA_GUIDANCE);
     if (facts.role === "lead") lines.push(TEST_REVIEW_GUIDANCE);
   }

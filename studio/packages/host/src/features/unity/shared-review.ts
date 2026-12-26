@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLANE_UNITY_BUILD_TARGETS, type PlaneReviewEvidence, type PlaneUnityEvidenceFile, type PlaneUnityReview, type PlaneUnityReviewInput, type PlaneUnityRun } from "@amo-studio/protocol";
+import { unityVisualFile } from "../../core/unity-test-plan.js";
 import { HostError } from "../../core/shared.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { unityRunEvidence, type UnityRecipe } from "../../plugins/unity.js";
@@ -24,6 +25,7 @@ import { sequenceTestName, validateSequenceIndex } from "./shared-sequence.js";
 import { reclaimUnityStorage } from "./shared-retention.js";
 import { batchIdentity, editorStamp, evidenceIntact, requestStamp, reuseIdentity, testPlan, UnityReuseCache, type EvidenceFile } from "./shared-reuse.js";
 import { KitError, kitId, kitVersion, kitMatches, prepareKit, kitReceipt, type Kit } from "./acceptance-kit.js";
+import { isUnityImage } from "./visual-review.js";
 import { preflightFrozenTest } from "./frozen-test.js";
 
 import { REVIEW_RUNS_KEY as KEY, reviewCheckouts, reviewCheckoutRoot } from "../../store/review-checkouts.js";
@@ -36,7 +38,7 @@ const evidenceError = {
   log: "本轮没有可核对的 Editor 日志。",
   count: "本轮实测断言数量与候选交付固定的数量不一致。",
   assertions: "本轮 Editor 日志缺少完整且通过的逐项实测回执。",
-  video: "没有保存可播放录像，请查看录制日志。",
+  video: "未保存本轮截图或 GIF，请查看画面采集日志。",
   completion: "游戏运行未输出完成回执 AMO_UNITY_RUN_COMPLETE，请查看 Unity 日志。",
 };
 type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; waitingEditor?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number; releasedAt?: string; recoveredFrom?: string; finishedAt?: number; expired?: true;
@@ -273,13 +275,13 @@ export class SharedUnityReviews {
     return join(this.root(), run.key, "runs", run.reusedFrom ? run.id + ".evidence" : run.id);
   }
   private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
-    const { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message, failureStage, timings } = run;
+    const { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, message, failureStage, timings } = run;
     if (run.expired) return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, failureStage, timings,
       message: [message, "诊断文件已按保留期限清理。"].filter(Boolean).join(" ") };
     const evidenceFiles = includeEvidence && (state === "ready" || state === "failed") && method
       ? (Object.keys(EVIDENCE_FILES) as PlaneUnityEvidenceFile[]).filter((kind) => this.evidenceFile(run, EVIDENCE_FILES[kind]))
       : [];
-    return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message,
+    return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, message,
       ...(state === "queued" && { waitReason: run.screeningAt !== undefined ? "preflight" as const : run.waitingEditor ? "externalEditor" as const : "checkout" as const }),
       ...(run.automated && method?.startsWith("UnityTests.PlayMode.") && (!run.unityTestSource ? { sourcePreflight: "undeclared" as const }
         : run.screenedCommit === commit ? { sourcePreflight: "checked" as const } : {})),
@@ -325,7 +327,7 @@ export class SharedUnityReviews {
     if (this.stopped) throw conflict("工作台正在关闭，请稍后重试。");
     this.requireRun(candidate);
     if (mode && (!candidate.executionSessionId || !automated)) throw conflict("普通任务的验证模式仅适用于本地执行会话。");
-    if (process.platform !== "win32") throw conflict("共享 Unity 录像目前支持 Windows。");
+    if (process.platform !== "win32") throw conflict("共享 Unity 截图目前支持 Windows。");
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("批准的 Git 版本在登记目录内没有 Unity 工程。");
     const { editor, method, buildTarget: requestedTarget, seconds = 20 } = input;
@@ -338,7 +340,7 @@ export class SharedUnityReviews {
       throw new HostError("bad_request", "请选择本机已安装的 Unity.exe 的完整路径。");
     }
     if (method !== undefined && (typeof method !== "string" || method.length > 250 || !/^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/.test(method)) ||
-        !Number.isInteger(seconds) || seconds < 3 || seconds > 600) throw new HostError("bad_request", "请填写 3 至 600 秒的录制时长，以及可选的 Unity 类名.方法名。");
+        !Number.isInteger(seconds) || seconds < 3 || seconds > 600) throw new HostError("bad_request", "请核对 Unity 类名.方法名。旧版 seconds 参数如有填写须在 3 至 600 之间。");
     if (requestedTarget !== undefined && (typeof requestedTarget !== "string" || !Object.hasOwn(PLANE_UNITY_BUILD_TARGETS, requestedTarget))) {
       throw new HostError("bad_request", "请选择支持的 Unity 构建目标。");
     }
@@ -464,8 +466,10 @@ export class SharedUnityReviews {
     if (run.mode === "compile" || run.mode === "test") return { ...empty, complete: run.state === "ready", ...(diagnostics ? { diagnostics } : {}) };
     try {
       const ordered = !!sequenceTestName(run.method);
-      let frameCount: number | undefined;
-      if (ordered && run.state === "ready" && run.video) {
+      let frameCount = run.image === "png" ? 1 : undefined;
+      if (run.image && !this.savedImage(run))
+        return { ...empty, state: "failed" as const, failureStage: "environment" as const, message: "本轮截图或 GIF 缺失或格式异常，请核对原始画面。" };
+      if (ordered && run.state === "ready" && run.image !== "png" && unityVisualFile(run)) {
         const file = this.evidenceFile(run, EVIDENCE_FILES["frame-index"]);
         if (file && file.size <= 4 * 1024 * 1024) {
           try { frameCount = validateSequenceIndex(await readFile(file.path, "utf8")); }
@@ -497,12 +501,12 @@ export class SharedUnityReviews {
 
   proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">): PlaneReviewEvidence | undefined {
     const run = this.runs().findLast((row) => same(candidate, row));
-    if (run?.state !== "ready" || !run.video || run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence)) return;
-    try { this.media(run.taskId, run.id, "video"); } catch { return; }
+    if (run?.state !== "ready" || !unityVisualFile(run) || run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence)) return;
+    try { this.media(run.taskId, run.id, run.image ? "image" : "video"); } catch { return; }
     const target = run.buildTarget ? ` · ${PLANE_UNITY_BUILD_TARGETS[run.buildTarget]}` : "";
     return { environment: `共享隔离验收树${target} · ${run.editor}\n验收提交 ${run.commit}`,
-      tested: run.reusedFrom ? `已核对同一代码树的 ${run.method}，录像来自运行 ${run.reusedFrom.runId}（${run.reusedFrom.commit}）。` : run.method ? `Unity 已运行 ${run.method}，并保存了本次运行录像。` : "已启动隔离工程并保存试玩录像，请查看实际操作。",
-      untested: "录像外的功能及平台需按工单要求另行检查。", artifacts: "" };
+      tested: run.reusedFrom ? `已核对同一代码树的 ${run.method}，图片证据来自运行 ${run.reusedFrom.runId}（${run.reusedFrom.commit}）。` : run.method ? `Unity 已运行 ${run.method}，并保存了本次运行画面。` : "已启动隔离工程并保存试玩画面，请查看实际操作。",
+      untested: "图片未覆盖的功能及平台需按工单要求另行检查。", artifacts: "" };
   }
 
   async record(taskId: string, runId: string): Promise<void> {
@@ -515,7 +519,7 @@ export class SharedUnityReviews {
       const dir = this.directory(run), marker = join(dir, "record");
       if (existsSync(marker)) return;
       const status = read<UnityProcessState>(join(dir, "status.json"));
-      if (!status?.awaitingRecord || !pidAlive(status.editorPid)) throw conflict("请等共享验收 Editor 打开后再开始录制。");
+      if (!status?.awaitingRecord || !pidAlive(status.editorPid)) throw conflict("请等共享验收 Editor 打开后再保存截图。");
       this.requireRun(run);
       writeFileSync(marker, "");
     });
@@ -527,9 +531,20 @@ export class SharedUnityReviews {
     return stat?.isFile() ? { path, size: stat.size } : undefined;
   }
 
+  private savedImage(run: Run) {
+    const name = unityVisualFile(run);
+    if (!name || !run.image || name === "runtime.mp4") return;
+    const file = this.evidenceFile(run, name);
+    if (file && isUnityImage(file.path, run.image)) return file;
+  }
+
   screenshots(taskId: string, runId: string): string[] {
-    const run = this.runs().find((row) => row.taskId === taskId && row.id === runId && row.video && !row.expired);
+    const run = this.runs().find((row) => row.taskId === taskId && row.id === runId && unityVisualFile(row) && !row.expired);
     if (!run) return [];
+    if (run.image === "png") {
+      const image = this.savedImage(run);
+      return image ? [image.path] : [];
+    }
     const dir = join(this.directory(run), "frames");
     try {
       if (!lstatSync(dir).isDirectory()) return [];
@@ -538,11 +553,11 @@ export class SharedUnityReviews {
     } catch { return []; } // Retention may have already reclaimed the frames.
   }
 
-  media(taskId: string, runId: string, kind: "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number } {
+  media(taskId: string, runId: string, kind: "image" | "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number } {
     const run = this.runs().find((row) => row.taskId === taskId && row.id === runId);
-    if (!run || kind === "video" && !run.video) throw new HostError("not_found", "找不到这版运行证据。");
-    const file = this.evidenceFile(run, { video: "runtime.mp4", log: "editor.log", capture: "capture.log", ...EVIDENCE_FILES }[kind]);
-    if (!file) throw new HostError("not_found", "运行证据未保存。");
+    if (!run || run.expired || kind === "video" && (!run.video || run.image)) throw new HostError("not_found", "找不到这版运行证据。");
+    const file = kind === "image" ? this.savedImage(run) : this.evidenceFile(run, { video: "runtime.mp4", log: "editor.log", capture: "capture.log", ...EVIDENCE_FILES }[kind]);
+    if (!file?.size) throw new HostError("not_found", "运行证据未保存。");
     return file;
   }
 
@@ -677,7 +692,7 @@ export class SharedUnityReviews {
     if (!this.canAdvance(run)) return true;
     if (!this.current(run) || !this.shareable(source)) throw conflict("候选或来源已换版，请重新核对。");
     lockEditor(cwd);
-    this.save({ ...run, state: "ready", project: cwd, preparingAt, video: source.video, reusedEvidence: files, framework: source.framework, visualAudit: source.visualAudit,
+    this.save({ ...run, state: "ready", project: cwd, preparingAt, image: source.image, video: source.video, reusedEvidence: files, framework: source.framework, visualAudit: source.visualAudit,
       reusedFrom, message: "已核对同一代码树、测试环境及证据，复用实测记录 " + source.id + "。本轮未启动 Unity。",
       timings: { ...timings, editorMs: 0 } });
     return true;
@@ -772,10 +787,13 @@ export class SharedUnityReviews {
       }
       if (state === "ready") {
         try {
+          if ((status.image || status.evidence?.image) &&
+              (status.image !== status.evidence?.image || !this.savedImage({ ...run, image: status.image })))
+            throw new UnityReviewFailure("environment", "截图或 GIF 与本轮回执不一致，请检查证据文件。");
           const { source, directory, checkout, cwd } = this.runTree(run);
-          if (!run.project || relative(cwd, run.project)) throw conflict("录制使用的 Unity 工程目录与这版验收记录不匹配。");
+          if (!run.project || relative(cwd, run.project)) throw conflict("验收使用的 Unity 工程目录与这版验收记录不匹配。");
           this.assertSharedCheckout(source, checkout);
-          if (reviewRef(checkout) !== run.commit || reviewBranch(checkout)) throw conflict("录制期间共享验收树的提交已变化。");
+          if (reviewRef(checkout) !== run.commit || reviewBranch(checkout)) throw conflict("验收期间共享验收树的提交已变化。");
           await this.cleanCheckout(run, checkout, cwd, join(directory, "environment-recovery", run.id));
           if (run.framework && (run.framework.required || status.kitLoaded)) {
             if (!run.kitDigest || !status.kitLoaded) throw new UnityReviewFailure("environment", "未取得本轮框架加载回执，不能确认通过。");
@@ -783,7 +801,7 @@ export class SharedUnityReviews {
             run.framework = { ...run.framework, loaded: true };
           }
           if (!this.canAdvance(run)) return;
-          if (!this.current(run)) throw conflict(run.executionSessionId ? "录制期间任务候选已变化，视频保留为历史。" : "录制期间工单已换版，视频保留为历史。");
+          if (!this.current(run)) throw conflict(run.executionSessionId ? "验收期间任务候选已变化，画面保留为历史。" : "验收期间工单已换版，画面保留为历史。");
         } catch (error) {
           state = "failed";
           failureStage = error instanceof KitError ? "environment" : error instanceof UnityReviewFailure ? error.stage : undefined;
@@ -792,17 +810,17 @@ export class SharedUnityReviews {
       }
       if (!this.canAdvance(run)) return;
       if (state === "ready" && run.identity && run.project && this.sameEditor(run)) {
-        await this.reuseCache.remember({ ...run, state, video: status.video }, dir);
+        await this.reuseCache.remember({ ...run, state, image: status.image, video: status.video }, dir);
         if (!this.canAdvance(run)) return;
         if (!this.current(run)) { state = "failed"; message = "验收候选已变化，请重新核对。"; }
       }
-      this.save({ ...run, state, message, failureStage, video: status.video, visualAudit: status.visualAudit, awaitingRecord: undefined,
+      this.save({ ...run, state, message, failureStage, image: status.image, video: status.video, visualAudit: status.visualAudit, awaitingRecord: undefined,
         timings: { ...run.timings, ...status.timings, ...(run.started !== undefined && status.timings?.editorMs === undefined && { editorMs: Date.now() - run.started }) } });
       return;
     }
     if (status && ["opening", "recording", "playing"].includes(status.state) &&
-        (status.state !== run.state || status.message !== run.message || status.video !== run.video || status.awaitingRecord !== run.awaitingRecord)) {
-      this.save({ ...run, state: status.state, message: status.message, video: status.video, awaitingRecord: status.awaitingRecord });
+        (status.state !== run.state || status.message !== run.message || status.image !== run.image || status.video !== run.video || status.awaitingRecord !== run.awaitingRecord)) {
+      this.save({ ...run, state: status.state, message: status.message, image: status.image, video: status.video, awaitingRecord: status.awaitingRecord });
     }
     if (pidAlive(owner?.pid) || pidAlive(status?.editorPid)) return;
     if (Date.now() - (run.started ?? 0) < 12_000) return;
@@ -824,7 +842,7 @@ export class SharedUnityReviews {
       const followup = owner && run.automated && !run.executionSessionId && !run.recoveredFrom && run.base && sequenceTestName(run.method) && this.current(run)
         ? this.crashRecovery(run) : undefined;
       const message = followup ? "运行进程已中断，Host 已按同一冻结提交自动重排一次。" : "运行进程已中断。请确认共享验收 Editor 已退出，再重试。";
-      this.save({ ...run, state: "failed", failureStage: "environment", message, video: status?.video, awaitingRecord: undefined }, followup);
+      this.save({ ...run, state: "failed", failureStage: "environment", message, image: status?.image, video: status?.video, awaitingRecord: undefined }, followup);
     }
   }
 

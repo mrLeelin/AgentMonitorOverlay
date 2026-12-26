@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "topics": [{
+    "id": "studio.visualEvidence",
+    "label": "视觉验收、图片和 GIF 交付",
+    "aliases": ["截图", "录屏", "录像", "验收图片", "GIF", "画面证据", "截图验收", "videoStep", "videoRanges", "imagePath"],
+    "category": "host",
+    "purpose": "主控、普通任务、机器人与共享验收统一用本版实测图片或 GIF 核对操作。保留历史证据，不再要求录屏。",
+    "steps": [
+      "修改通用要求时同步检查派工、验收和旧会话的角色版本。保持测试隔离和两组动态绑定实测。",
+      "共享 Unity 单张渲染图直接保留 PNG。多帧用 frame-index.tsv 核对时序，再直接生成 GIF。手动试玩只截隔离 Editor 窗口。",
+      "更新证据格式时核对插件、运行记录、任务范围、复用、回收、工单图片上传和两个查看入口。原有 MP4 仅供历史查看。"
+    ],
+    "anchors": [
+      { "label": "通用交付和主控核对要求", "path": "studio/packages/host/src/core/test-isolation.ts", "anchor": "export const TEST_REVIEW_GUIDANCE" },
+      { "label": "验收图片与历史文件选择", "path": "studio/packages/host/src/core/unity-test-plan.ts", "anchor": "export function unityVisualFile" },
+      { "label": "批处理和窗口截图流程", "path": "studio/packages/host/src/features/unity/shared-process.ts", "anchor": "export async function runUnityReviewProcess" },
+      { "label": "工单按文件类型投递并核对回执", "path": "studio/packages/host/src/features/gorilla/board.ts", "anchor": "async submitCardForRobot" },
+      { "label": "按任务和运行编号读取图片", "path": "studio/packages/host/src/features/teamtasks/routes.ts", "anchor": "function unityRoutes" },
+      { "label": "任务验收图片", "path": "studio/packages/ui/src/task/DeliveryEvidence.tsx", "anchor": "export function DeliveryEvidence" }
+    ],
+    "related": ["studio.managedWorkflow", "studio.managedExecution", "studio.teamTasks"],
+    "next": ["studio/docs/unity-acceptance.md", "studio/e2e/studio/unity-picture.spec.ts"]
+  }]
+}

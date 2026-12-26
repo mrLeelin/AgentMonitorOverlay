@@ -36,7 +36,7 @@ const finding = z.string().trim().min(1).max(800);
 export const videoRanges = z.array(z.object({
   index: z.number().int().positive(), first: z.number().int().nonnegative(), last: z.number().int().nonnegative(),
   observed: z.string().trim().min(1).max(360),
-}).strict()).max(100).describe("For a passing report supply one range per videoStep, in order. index is the 1-based check. first and last are inclusive 0-based frame-index.tsv indices from this run. Describe visible action and result.");
+}).strict()).max(100).describe("For a passing report supply one range per videoStep, in order. index is the 1-based check. For one PNG set first and last to 0. For GIFs use inclusive 0-based frame-index.tsv indices from this run. Describe visible action and result.");
 export type VideoRanges = z.infer<typeof videoRanges>;
 
 export function videoRequirements(checks: readonly TaskAcceptanceCheck[]) {
@@ -46,25 +46,26 @@ export function videoRequirements(checks: readonly TaskAcceptanceCheck[]) {
 export function videoDocument(checks: readonly TaskAcceptanceCheck[], frames?: number, ranges?: VideoRanges, audit?: import("@amo-studio/protocol").UnityVisualAudit, review?: string) {
   const required = videoRequirements(checks);
   if (!required.length && !ranges?.length && !audit?.warnings.length) return "";
-  if (!frames) throw new HostError("conflict", "缺少本轮有效的 frame-index.tsv，不能核对录像步骤。");
+  if (!frames) throw new HostError("conflict", "缺少本轮截图或有效的 frame-index.tsv，不能核对画面步骤。");
   const changes = audit && Buffer.from(audit.changes, "base64");
   if (audit && (audit.frames !== frames || changes?.length !== Math.ceil(frames / 8)))
-    throw new HostError("conflict", "录像画面分析与本轮帧数不一致。");
+    throw new HostError("conflict", "画面分析与本轮帧数不一致。");
   const warnings = (audit?.warnings ?? []).map(w => ({ first: w.first, last: w.last, text: w.issue === "white" ? "大面积高亮" : "近纯色" }));
   const parsed = videoRanges.safeParse(ranges ?? []);
   if (!parsed.success || parsed.data.length !== required.length)
-    throw new HostError("bad_request", `请按顺序在 videoRanges 中标出全部 ${required.length} 个录像步骤的帧段和实测。`);
+    throw new HostError("bad_request", `请按顺序在 videoRanges 中标出全部 ${required.length} 个画面步骤的帧号和实测。`);
   let end = -1;
   const rows = parsed.data.map(({ index, first, last, observed }, i) => {
     const step = required[i]!;
-    if (index !== step.index || first <= end || first >= last || last >= frames)
-      throw new HostError("bad_request", `CHECK ${step.index} 的录像帧段须按顺序、不重叠且至少两帧。本轮范围 0–${frames - 1}。`);
+    if (index !== step.index || first <= end || first > last || first === last && frames > 1 || last >= frames)
+      throw new HostError("bad_request", `CHECK ${step.index} 的画面帧号须按顺序且不重叠。单图填 0–0，连续动作至少两帧。本轮范围 0–${frames - 1}。`);
     end = last;
-    if (changes) {
+    if (changes && first < last) {
       let changed = false;
       for (let frame = first + 1; frame <= last; frame++) if (changes[frame >> 3]! & (1 << (frame & 7))) { changed = true; break; }
       if (!changed) warnings.push({ first, last, text: "该操作未检测到明显画面变化" });
     }
+    if (frames === 1) return `- CHECK ${index} · ${step.step} · 本轮截图 · ${observed}`;
     return `- CHECK ${index} · ${step.step} · 第 ${first}–${last} 帧（${(first / 15).toFixed(2)}–${(last / 15).toFixed(2)} 秒） · ${observed}`;
   });
   if (warnings.length) {
@@ -74,7 +75,7 @@ export function videoDocument(checks: readonly TaskAcceptanceCheck[], frames?: n
       throw new HostError("conflict", "请查看原始画面，缺图、白块或漏步应退回。符合设计时在 visualReview 逐段写明起止帧和依据。" + list);
     rows.push("画面复核范围　" + list, "复核说明　" + review.trim());
   }
-  return ["## 逐步录像核对", ...rows].join("\n");
+  return ["## 逐步画面核对", ...rows].join("\n");
 }
 
 export const reworkReview = z.object({
@@ -87,7 +88,7 @@ export function reworkInstruction(count: number) {
   if (count < 2) return "";
   const prefix = `本计划已连续 ${count} 次验收失败（不含环境故障）。`;
   if (count === 2) return prefix + "排查同类问题和后续依赖，一次补齐。";
-  return prefix + "先整体复核，失败报告的 reworkReview 逐项填 fixture（夹具依赖）、resources（资源及隔离）、timing（采样时序与精度）、reporting（断言顺序、长度和录像）。" +
+  return prefix + "先整体复核，失败报告的 reworkReview 逐项填 fixture（夹具依赖）、resources（资源及隔离）、timing（采样时序与精度）、reporting（断言顺序、长度和图片）。" +
     (count >= 4 ? "优先引用已有独立只读复核的实际回报和结论。报告前不要新建任务卡或重新打开执行卡，这会使当前候选失效。若缺少独立回报，independent 填实际限制和替代交叉验证，先保存失败报告，再安排独立只读复核，收到结论后由原卡修复。后续仅需增量复核时保留已验收的直属只读卡，提交新版 PlayMode 候选时传 unityReviewTaskId，按冻结提交与 Test 并行复核。遵守派工权限和指定模型，不要重复派写入卡。" : "");
 }
 

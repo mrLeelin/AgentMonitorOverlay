@@ -208,57 +208,57 @@ it.each([false, true])("rejects protected entry points without an enabled Host b
   expect(fetch).not.toHaveBeenCalled();
 });
 
-function recordingDelivery() {
+function imageDelivery(format: "png" | "gif" = "png") {
   let key = "fixture";
   const { gorilla } = boardFixture(() => key);
   const detail = card([]);
   vi.spyOn(gorilla, "readCardForRobot").mockResolvedValue({ robot, detail });
-  const path = fileURLToPath(new URL("../../../../../e2e/fixtures/viewer-video.mp4", import.meta.url));
+  const path = fileURLToPath(new URL("../../../../../design/" + (format === "gif" ? "claude-runner-preview/preview.gif" : "icon/viewfinder-512.png"), import.meta.url));
   const bytes = readFileSync(path);
   const media = vi.fn(() => ({ path, size: bytes.length }));
-  const recording = { runId: "run-2", size: bytes.length, media };
-  const file = { id: "bf_1", name: "AMO-Unity-run-2.mp4", size: bytes.length, mime: "video/mp4" };
+  const image = { format, runId: "run-2", size: bytes.length, media };
+  const file = { id: "bf_1", name: "AMO-Unity-run-2." + format, size: bytes.length, mime: "image/" + format };
   const beforeSubmit = vi.fn();
   const delivery = { itemId: "cd_1", projectId: "pj_1", robotId: robot.id, resultId: "result", summary: "交付",
-    reconcile: false, recording, check: vi.fn(), beforeSubmit };
+    reconcile: false, image, check: vi.fn(), beforeSubmit };
   const send = (changes: Partial<Parameters<GorillaTeamBoard["submitCardForRobot"]>[0]> = {}) =>
     gorilla.submitCardForRobot({ ...delivery, ...changes });
   const post = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "ok" }));
   onTestFinished(() => post.mockRestore());
-  return { send, detail, post, recording, file, bytes, beforeSubmit, switchRobot: () => { key = "other"; } };
+  return { send, detail, post, image, file, bytes, beforeSubmit, switchRobot: () => { key = "other"; } };
 }
 
-it("uploads the exact MP4 before the summary and reuses the attachment without opening a deleted local file", async () => {
-  const { send, detail, post, recording, file, bytes, beforeSubmit } = recordingDelivery();
+it.each(["png", "gif"] as const)("uploads the exact %s before the summary and reuses the attachment without opening a deleted local file", async format => {
+  const { send, detail, post, image, file, bytes, beforeSubmit } = imageDelivery(format);
   post.mockResolvedValueOnce(Response.json({})).mockRejectedValueOnce(new Error("timeout"));
   await expect(send()).rejects.toThrow("无法连接");
   const [url, init] = post.mock.calls[0]!;
-  expect(String(url)).toContain("/tasks/cd_1/files?name=AMO-Unity-run-2.mp4");
-  expect(init).toMatchObject({ method: "POST", headers: { "content-type": "video/mp4" } });
+  expect(String(url)).toContain("/tasks/cd_1/files?name=AMO-Unity-run-2." + format);
+  expect(init).toMatchObject({ method: "POST", headers: { "content-type": "image/" + format } });
   expect(Buffer.from(await (init!.body as Blob).arrayBuffer())).toEqual(bytes);
   expect(String(post.mock.calls[1]![0])).toContain("/tasks/cd_1/submit");
   expect(beforeSubmit).toHaveBeenCalledTimes(1);
   post.mockClear();
-  recording.media.mockImplementation(() => { throw new Error("removed"); });
+  image.media.mockImplementation(() => { throw new Error("removed"); });
   detail.files = [file];
   await expect(send({ reconcile: true })).resolves.toBe("ok");
   expect(post).toHaveBeenCalledTimes(1);
   expect(String(post.mock.calls[0]![0])).toContain("/submit");
   detail.card.role = "review";
   await expect(send({ reconcile: true })).resolves.toBe("gorilla-submit:result");
-  expect(recording.media).toHaveBeenCalledTimes(1);
+  expect(image.media).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledTimes(1);
 });
 
 it.each(["review", "done"])("does not accept a manual move to %s after a failed upload or with a missing attachment", async (role) => {
-  const { send, detail, post, file, beforeSubmit } = recordingDelivery();
+  const { send, detail, post, file, beforeSubmit } = imageDelivery();
   post.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await expect(send()).rejects.toThrow("503");
   detail.card.role = role;
   await expect(send()).rejects.toThrow("尚未提交");
-  await expect(send({ reconcile: true })).rejects.toThrow("录屏");
+  await expect(send({ reconcile: true })).rejects.toThrow("图片");
   detail.files = [{ ...file, size: file.size - 1 }];
-  await expect(send({ reconcile: true })).rejects.toThrow("录屏");
+  await expect(send({ reconcile: true })).rejects.toThrow("图片");
   detail.files = [file];
   await expect(send()).rejects.toThrow("尚未提交");
   await expect(send({ reconcile: true })).resolves.toBe("gorilla-submit:result");
@@ -267,34 +267,34 @@ it.each(["review", "done"])("does not accept a manual move to %s after a failed 
 });
 
 it("stops writes if the robot key changes before or during the upload", async () => {
-  const { send, post, beforeSubmit, switchRobot } = recordingDelivery();
+  const { send, post, beforeSubmit, switchRobot } = imageDelivery();
   post.mockImplementationOnce(async () => { switchRobot(); return Response.json({}); });
   await expect(send()).rejects.toThrow("钥匙已更换");
   expect(beforeSubmit).not.toHaveBeenCalled();
   expect(post).toHaveBeenCalledTimes(1);
 });
 
-it("checks the original robot key after resolving the recording and before uploading", async () => {
-  const { send, recording, post, switchRobot } = recordingDelivery();
-  const media = recording.media();
-  recording.media.mockImplementation(() => { switchRobot(); return media; });
+it("checks the original robot key after resolving the image and before uploading", async () => {
+  const { send, image, post, switchRobot } = imageDelivery();
+  const media = image.media();
+  image.media.mockImplementation(() => { switchRobot(); return media; });
   await expect(send()).rejects.toThrow("钥匙已更换");
   expect(post).not.toHaveBeenCalled();
 });
 
 it("keeps text-only deliveries and counts the oversize notice against the full summary limit", async () => {
-  const { send, detail, post, recording } = recordingDelivery();
-  await send({ recording: undefined });
-  const tooLarge = { ...recording, size: 100 * 1024 * 1024 + 1 };
-  await send({ recording: tooLarge, summary: "摘".repeat(40_100) });
+  const { send, detail, post, image } = imageDelivery();
+  await send({ image: undefined });
+  const tooLarge = { ...image, size: 100 * 1024 * 1024 + 1 };
+  await send({ image: tooLarge, summary: "摘".repeat(40_100) });
   expect(post).toHaveBeenCalledTimes(2);
   const [plain, limited] = post.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).summary);
   expect(plain).toBe("交付");
   expect(limited).toContain("超过 100 MB");
   expect(limited.length).toBeLessThanOrEqual(40_100);
   detail.card.role = "done";
-  await expect(send({ recording: tooLarge, reconcile: true })).resolves.toBe("gorilla-submit:result");
-  expect(recording.media).not.toHaveBeenCalled();
+  await expect(send({ image: tooLarge, reconcile: true })).resolves.toBe("gorilla-submit:result");
+  expect(image.media).not.toHaveBeenCalled();
   expect(post).toHaveBeenCalledTimes(2);
 });
 

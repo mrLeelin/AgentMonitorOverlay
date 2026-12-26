@@ -5,12 +5,12 @@ import { dirname, join, relative, resolve } from "node:path";
 import type { PlaneUnityReviewInput } from "@amo-studio/protocol";
 import type { UnityRecipe } from "../../plugins/unity.js";
 import { HostError } from "../../core/shared.js";
-import { parseUnityPlan } from "../../core/unity-test-plan.js";
+import { parseUnityPlan, unityVisualFile } from "../../core/unity-test-plan.js";
 import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./shared-sequence.js";
 import { readUnityChecks } from "./shared-process.js";
 import type { UnityReviewRun } from "./shared-review.js";
 import { kitReceipt } from "./acceptance-kit.js";
-import { inspectVideo } from "./visual-review.js";
+import { inspectVisual } from "./visual-review.js";
 
 const hash = (values: unknown) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
 
@@ -68,9 +68,10 @@ export function requestStamp(run: UnityReviewRun, dir: string) {
     const names = ["editor.log"];
     if (sequenceTestName(run.method)) {
       names.push("tests.xml");
-      if (run.mode !== "test") names.push("frame-index.tsv");
+      if (run.mode !== "test" && run.image !== "png") names.push("frame-index.tsv");
     }
-    if (run.video) names.push("runtime.mp4");
+    const image = unityVisualFile(run);
+    if (image) names.push(image);
     if (run.framework?.loaded) names.push("kit.started", "kit.complete");
     return hash([stamp(run.editor), ...names.map(name => stamp(join(dir, name)))]);
   } catch { return; }
@@ -118,7 +119,10 @@ export async function reuseIdentity(run: UnityReviewRun, cwd: string, recipe: Un
 async function inspectedFiles(dir: string, run: UnityReviewRun) {
   if (relative(resolve(dir), await realpath(dir))) throw new Error("证据目录已变化");
   const visual = run.mode !== "test";
-  const names = ["tests.xml", "editor.log", ...(visual ? ["runtime.mp4", "frame-index.tsv"] : []), ...(run.framework?.loaded ? ["kit.started", "kit.complete"] : [])];
+  const image = unityVisualFile(run);
+  if (visual && !image) throw new Error("本轮缺少可复用的图片证据。");
+  const names = ["tests.xml", "editor.log", ...(visual && image ? [image] : []),
+    ...(visual && run.image !== "png" ? ["frame-index.tsv"] : []), ...(run.framework?.loaded ? ["kit.started", "kit.complete"] : [])];
   const files: EvidenceFile[] = [];
   for (const name of names) files.push({ name, ...await digest(join(dir, name)) });
   return files;
@@ -129,7 +133,7 @@ export class UnityReuseCache {
 
   async remember(run: UnityReviewRun, dir: string) {
     if (!run.identity || run.reusedFrom || run.state !== "ready" || !run.sharing ||
-        (run.mode !== "test" && !run.video)) return;
+        (run.mode !== "test" && !unityVisualFile(run))) return;
     try {
       const files = await inspectedFiles(dir, run);
       this.seals.set(run.id, { identity: run.identity, files });
@@ -158,9 +162,11 @@ export class UnityReuseCache {
       await verifySequenceResults(join(temp, "tests.xml"), sequenceTestName(run.method)!, run.additionalTests, run.mode !== "test");
       if (run.mode !== "test") {
         const index = join(temp, "frame-index.tsv");
-        if ((await lstat(index)).size > 4 * 1024 * 1024) return;
-        const frames = validateSequenceIndex(await readFile(index, "utf8"));
-        if (source.visualAudit && JSON.stringify(await inspectVideo(join(temp, "runtime.mp4"), frames)) !== JSON.stringify(source.visualAudit)) return;
+        if (source.image !== "png" && (await lstat(index)).size > 4 * 1024 * 1024) return;
+        const frames = source.image === "png" ? 1 : validateSequenceIndex(await readFile(index, "utf8"));
+        const visual = unityVisualFile(source);
+        if (!visual || (source.image && !source.visualAudit)) return;
+        if (source.visualAudit && JSON.stringify(await inspectVisual(join(temp, visual), frames)) !== JSON.stringify(source.visualAudit)) return;
         const result = await readUnityChecks(join(temp, "editor.log"), true, run.expectedChecks);
         if (!result.complete || result.checks.length !== run.expectedChecks || !result.checks.every(row => row.passed)) return;
       }

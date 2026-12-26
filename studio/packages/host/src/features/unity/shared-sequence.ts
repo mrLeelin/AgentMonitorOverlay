@@ -1,12 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
+import { UNITY_PLAYMODE_TEST_NAME, type UnityImageFormat } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./shared-process.js";
 import { watchUnityBuild, type UnityBuildFailure } from "./diagnostics.js";
-import { inspectVideo } from "./visual-review.js";
+import { inspectVisual } from "./visual-review.js";
 
 const exec = promisify(execFile);
 const methodPrefix = "UnityTests.PlayMode.";
@@ -46,7 +47,7 @@ export async function ensureUnityShortPath(target: string, aliasBase?: string): 
 }
 
 export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string | undefined, started: (pid: number) => Promise<void>): Promise<void> {
-  if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或录制产物，请重新排队。");
+  if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或图片产物，请重新排队。");
   const cwd = await ensureUnityShortPath(spec.cwd);
   await runEditor(dir, spec, cwd, test, started);
 }
@@ -217,8 +218,8 @@ try {
 
 export function validateSequenceIndex(index: string): number {
   const [header, ...rows] = index.trimEnd().split(/\r?\n/);
-  if (header?.replace(/^\uFEFF/, "").split("\t").slice(0, 3).join("\t") !== "index\tunityFrame\tseconds" || rows.length < 2) {
-    throw new Error("序列帧索引缺少表头或连续画面。");
+  if (header?.replace(/^\uFEFF/, "").split("\t").slice(0, 3).join("\t") !== "index\tunityFrame\tseconds" || !rows.length) {
+    throw new Error("截图索引缺少表头或画面。");
   }
   let first = 0;
   for (const [i, line] of rows.entries()) {
@@ -234,29 +235,46 @@ export function validateSequenceIndex(index: string): number {
   return rows.length;
 }
 
-export async function encodeSequence(dir: string, report?: (audit: Awaited<ReturnType<typeof inspectVideo>>) => void, output = dir): Promise<void> {
+/** A single screenshot is already the deliverable. Multiple rendered PNGs form a GIF directly, with no screen recorder or intermediate video. */
+export async function encodeSequence(dir: string, report?: (audit: Awaited<ReturnType<typeof inspectVisual>>) => void, output = dir): Promise<UnityImageFormat> {
   const index = join(dir, "frame-index.tsv"), frames = join(dir, "frames");
-  await regularFile(index);
-  const count = validateSequenceIndex(await readFile(index, "utf8"));
   if (!(await lstat(frames)).isDirectory()) throw new Error("序列帧目录无效。");
   const entries = await readdir(frames, { withFileTypes: true });
+  // A standalone screenshot has no timeline. If an index is supplied, even a one-frame index must be valid.
+  const indexed = await lstat(index).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (!indexed && entries.length !== 1) throw new Error("请提供一张原始截图，或多帧 PNG 和对应的 frame-index.tsv。");
+  if (indexed) await regularFile(index);
+  const count = indexed ? validateSequenceIndex(await readFile(index, "utf8")) : 1;
   const actual = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
   if (entries.length !== count || Array.from({ length: count }, (_, i) => `frame-${String(i).padStart(4, "0")}.png`).some((name) => !actual.has(name))) {
     throw new Error("序列帧数量或文件名与本轮索引不一致。");
   }
-  const partial = join(output, "runtime.partial.mp4");
-  const options = { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 };
-  // Measure decoded source frames before compression so codec noise in a static image cannot qualify as movement.
-  const stats = "format=yuv420p,signalstats,metadata=print:key=lavfi.signalstats.YMAX,metadata=print:key=lavfi.signalstats.YDIF";
-  const encode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-n", "-xerror", "-framerate", String(fps), "-start_number", "0",
-    "-i", join(frames, "frame-%04d.png"), "-map", "0:v:0", "-frames:v", String(count), "-vf", stats, "-an", "-c:v", "libx264", "-threads", "4",
-    "-pix_fmt", "yuv420p", "-movflags", "+faststart", partial], options);
-  await writeFile(join(output, "capture.log"), encode.stderr, "utf8");
-  if (![...encode.stderr.matchAll(/lavfi\.signalstats\.YMAX=([\d.]+)/g)].some((m) => Number(m[1]) > 24) ||
-      ![...encode.stderr.matchAll(/lavfi\.signalstats\.YDIF=([\d.eE+-]+)/g)].some((m) => Number(m[1]) > 0)) {
-    throw new Error("序列帧没有可核对的可见运动。");
+  const format = count === 1 ? "png" : "gif";
+  const partial = join(output, "runtime.partial." + format);
+  if (format === "png") {
+    await copyFile(join(frames, "frame-0000.png"), partial, constants.COPYFILE_EXCL);
+    await writeFile(join(output, "capture.log"), "已保存本轮原始 PNG 截图。\n");
+  } else {
+    // Sample only the palette, never the frame indices. A stable palette keeps unchanged UI pixels compressible,
+    // without buffering the entire sequence while palettegen waits for EOF.
+    const samples = Math.min(16, count);
+    const picks = Array.from({ length: samples }, (_, i) => Math.round(i * (count - 1) / (samples - 1)));
+    const inputs = picks.flatMap(i => ["-threads", "1", "-i", join(frames, `frame-${String(i).padStart(4, "0")}.png`)]);
+    const scale = (edge: number) => `scale='min(iw,${edge})':'min(ih,${edge})':force_original_aspect_ratio=decrease:flags=area`;
+    const filter = picks.map((_, i) => `[${i + 1}:v]`).join("") +
+      `concat=n=${samples}:v=1:a=0,${scale(320)},palettegen=stats_mode=full[p];` +
+      `[0:v]${scale(720)}[s];[s][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle[out]`;
+    const encode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-n", "-xerror", "-filter_complex_threads", "2", "-threads", "2",
+      "-framerate", String(fps), "-start_number", "0", "-i", join(frames, "frame-%04d.png"), ...inputs,
+      "-filter_complex", filter, "-map", "[out]", "-frames:v", String(count), "-loop", "0", "-threads", "2", partial],
+      { windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+    await writeFile(join(output, "capture.log"), encode.stderr, "utf8");
   }
-  const audit = await inspectVideo(partial, count);
-  await rename(partial, join(output, "runtime.mp4"));
+  const audit = await inspectVisual(partial, count);
+  await rename(partial, join(output, "runtime." + format));
   report?.(audit);
+  return format;
 }

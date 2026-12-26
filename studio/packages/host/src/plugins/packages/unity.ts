@@ -26,7 +26,8 @@ const plugin: InternalPlugin<"unity.planRun" | "unity.assessRun"> = {
         if (checks && expectedChecks !== undefined && checks.count !== expectedChecks) return { ready: false, reason: "count" };
         if (!checks?.complete || !checks.count || !checks.passed) return { ready: false, reason: "assertions" };
       }
-      if (!evidence.video) return { ready: false, reason: "video" };
+      // Old runners report video. New runners attach the format of the screenshot or GIF.
+      if (!evidence.image && !evidence.video) return { ready: false, reason: "video" };
       if (waitForCompletion && !evidence.completion) return { ready: false, reason: "completion" };
       return { ready: true };
     },

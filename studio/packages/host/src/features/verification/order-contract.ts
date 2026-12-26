@@ -43,7 +43,7 @@ export interface OrderReviews {
   readRunLog(candidate: Pick<UnityCandidate, "jobId" | "taskId" | "resultId" | "commit" | "executionSessionId">, input: RunLogInput):
     Promise<RunLogPage & Pick<PlaneUnityRun, "resultId" | "commit" | "state"> & { runId: string; file: NonNullable<RunLogInput["file"]> }>;
   record(taskId: string, runId: string): Promise<void>;
-  media(taskId: string, runId: string, kind: "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number };
+  media(taskId: string, runId: string, kind: "image" | "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number };
 }
 
 export interface OrderVerification {

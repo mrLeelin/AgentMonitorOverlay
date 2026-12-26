@@ -20,7 +20,7 @@ const checkRow = z.object({
   criterion: z.string().trim().min(1, "完成条件不能为空。").max(1000, "每条完成条件最多 1000 字符。"),
   status: z.enum(["verified", "failed", "unverified", "needs-human"]),
   deferTo: z.enum(["shared", "shared-unity"]).optional().describe("Only for unverified runtime checks awaiting shared candidate acceptance. Preserve the exact criterion through summary."),
-  videoStep: z.string().trim().min(1).max(160).optional().describe("For a multi-step PlayMode interaction, name the visible action and expected change on each relevant row. A passing report must identify that step's frame range in the frozen recording."),
+  videoStep: z.string().trim().min(1).max(160).optional().describe("For a multi-step PlayMode interaction, name the visible action and expected change on each relevant row. Use the frozen PNG or GIF as evidence. The report identifies the screenshot (0–0) or the actual frame range."),
   nonBindingReason: evidenceText.optional().describe("On mixed dynamic-ui tasks explain why a specific check concerns static design or another non-binding condition."),
   detail: z.string().trim().min(1, "请写明验证证据、失败表现、未验证原因或需要人工执行的动作。").max(4000, "每条核对说明最多 4000 字符。"),
   testEvidence: testEvidence.optional().describe("On the relevant check include isolation and diffReview for test or preview data. Include binding for dynamic UI. Required for cards with testScope. Keep fixed design assets out of the samples."),
@@ -93,7 +93,7 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
         throw new HostError("conflict", "请在汇总中原样保留一条待正式验证项，不能提前标为通过：" + origin.criterion);
       }
       if (origin.videoStep) {
-        if (match.videoStep && match.videoStep !== origin.videoStep) throw new HostError("conflict", "录像步骤已变化，请保留执行卡的操作与预期：" + origin.videoStep);
+        if (match.videoStep && match.videoStep !== origin.videoStep) throw new HostError("conflict", "画面步骤已变化，请保留执行卡的操作与预期：" + origin.videoStep);
         match.videoStep = origin.videoStep;
       }
       const position = checks.indexOf(match);
@@ -113,7 +113,7 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
     }
   }
   if (checks.some(row => row.videoStep && (!row.deferTo || row.status !== "unverified")))
-    throw new HostError("bad_request", "录像步骤须标为 unverified 并随共享验收运行（deferTo=shared）。");
+    throw new HostError("bad_request", "画面步骤须标为 unverified 并随共享验收运行（deferTo=shared）。");
   // Keep the visible summary consistent with the frozen evidence on a read-back or identical retry.
   for (const [index, row] of checks.entries()) {
     if (!row.deferredFrom) continue;

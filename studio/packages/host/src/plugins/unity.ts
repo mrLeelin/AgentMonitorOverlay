@@ -14,7 +14,7 @@ const assessment = z.discriminatedUnion("ready", [
 
 export type UnityRecipe = z.infer<typeof recipe>;
 export const unityRunEvidence = z.strictObject({
-  nunitPassed: z.boolean(), logVerified: z.boolean(), video: z.boolean(), completion: z.boolean(),
+  nunitPassed: z.boolean(), logVerified: z.boolean(), image: z.enum(["png", "gif"]).optional(), video: z.boolean().optional(), completion: z.boolean(),
   assertions: z.strictObject({ complete: z.boolean(), count: z.number().int().min(0).max(100), passed: z.boolean() }).nullable(),
 });
 export type UnityRunEvidence = z.infer<typeof unityRunEvidence>;

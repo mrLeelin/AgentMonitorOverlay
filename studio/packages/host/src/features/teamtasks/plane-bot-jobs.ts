@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, gorillaBoardSource, gorillaProjectFromSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
+import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, gorillaBoardSource, gorillaProjectFromSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type UnityImageFormat, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -9,7 +9,7 @@ import { readReview, reviewBrief, reviewKey } from "./unity-incremental.js";
 import { unityFixturePlan } from "./unity-fixtures.js";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, PENDING_DELIVERY_DECISION, textPreview } from "../../core/shared.js";
-import { unityCriteria } from "../../core/unity-test-plan.js";
+import { unityCriteria, unityVisualFile } from "../../core/unity-test-plan.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import type { OrderDispatchInput } from "../../plugins/orders.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
@@ -52,7 +52,7 @@ type JobRow = {
 };
 type ApprovalRow = { plan_hash: string; operation_id: string; plan: string; base_commit: string; workspace_id: string; project_path: string; target: string };
 type WritebackRow = { result_id: string; comment_id: string | null; started_at: string; sent_at: string | null };
-type WritebackAttempt = { resultId: string; runId?: string; size?: number; submitStarted: boolean };
+type WritebackAttempt = { resultId: string; runId?: string; image?: UnityImageFormat; size?: number; submitStarted: boolean };
 type Item = Pick<PlaneWorkItemDetail, "id" | "number" | "title" | "creator" | "creatorAvatarUrl"> & { scopeHash?: string };
 type WorkerQuestions = Pick<PlaneBotJob, "decisions" | "requests" | "requestTaskIds"> & { awaitingSession?: boolean };
 type WorkerProgress = WorkerQuestions & {
@@ -117,7 +117,7 @@ function allRepairPaths(paths: UnityRepairPaths): string[] {
 const repairBlockPrefix = (runId: string) => "上轮失败 " + runId + " 对应的返工文件没有变化，已停止重复排队";
 
 function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<OrderReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
-  if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !checks.length ||
+  if (!outcome || outcome.state !== "ready" || !outcome.complete || !unityVisualFile(outcome) || !checks.length ||
       outcome.checks.length !== checks.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
   const verified: TaskAcceptanceCheck[] = [];
   for (const [index, row] of outcome.checks.entries()) {
@@ -140,7 +140,7 @@ const projectPathBlockedMessage = (path: string) => `Git 基准里的「${path}�
 
 function planeExecutionInstruction(job: JobRow, leadTree = false, unity = false): string {
   return job.use_worktree
-    ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、视频或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
+    ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、GIF 或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
     : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。此工单不暂存、不提交，不要求执行卡操作 Git 索引。涉及同一文件的任务应串行执行。需独占工具时由可写执行卡负责人按该工具的指引排队。";
 }
 
@@ -502,7 +502,7 @@ export class PlaneBotJobs {
       return;
     }
     if (!job || !review?.commit || !this.unityReviews.proof({ jobId: job.id, taskId, resultId: result.id, commit: review.commit })) {
-      throw new HostError("conflict", "这版改动需要先通过「共享 Unity 验收」保存对应录像，再验收通过。");
+      throw new HostError("conflict", "这版改动需要先通过「共享 Unity 验收」保存对应截图或 GIF，再验收通过。");
     }
   }
 
@@ -647,7 +647,7 @@ export class PlaneBotJobs {
         !receipt?.passed || receipt.docId !== result.planeBotVerification?.documentId) return;
     const candidate = this.unityCandidate(job, result, review.commit);
     const run = (review.unity ?? this.unityReviews.view(candidate))?.current;
-    if (run?.id !== receipt.runId || run.state !== "ready" || !run.video) return;
+    if (run?.id !== receipt.runId || run.state !== "ready" || !unityVisualFile(run)) return;
     if (receipt.acceptanceChecks) return receipt.acceptanceChecks;
     const outcome = await this.unityReviews.botOutcome(candidate);
     return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks ?? [], outcome) : undefined;
@@ -832,6 +832,7 @@ export class PlaneBotJobs {
     const fixtures = input.action === "status" && !result.unityPlayModeTest && !result.unityEditorMethod && !outcome && !previous
       ? await loadFixtures() : undefined;
     if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous,
+      ...(outcome?.image && outcome.state === "ready" && { imagePath: this.unityReviews.media(result.taskId, outcome.id, "image").path }),
       ...(fixtures && { fixtures, canReworkEntry: fixtures.fixturePaths.length > 0 && fixtures.target === review.target && canReworkEntry() }),
       ...(result.unityEditorMethod ? { method: result.unityEditorMethod } : {}),
       ...(steps.length && { videoSteps: steps }),
@@ -885,7 +886,7 @@ export class PlaneBotJobs {
       ...(incremental?.itemId ? [`## 冻结版本增量复核\n\n回报 ${incremental.itemId} · ${incremental.state === "passed" ? "通过" : "有阻断问题"}\n\n${incremental.summary}`] : []),
       ...(repairPaths.length ? ["## 返工文件\n" + repairPaths.map((path) => "- " + path).join("\n")] : []),
       ...(newRepairPaths.length ? ["## 返工需新增的文件\n" + newRepairPaths.map((path) => "- " + path).join("\n")] : []),
-      outcome.video ? "本版录像和 Unity 日志在工单的「共享 Unity 验收」中查看。" : "本轮未保存有效录像，请查看运行日志。"].join("\n\n");
+      unityVisualFile(outcome) ? "本版画面和 Unity 日志在工单的「共享 Unity 验收」中查看。" : "本轮未保存有效画面，请查看运行日志。"].join("\n\n");
     return this.host.transaction(() => {
       const doc = this.host.topicDocs.create(topicId, { title: `${candidate.item} · 机器人验收 ${candidate.commit.slice(0, 8)}`, body });
       const receipt: BotReportReceipt = { runId: outcome.id, docId: doc.id, passed: input.passed, verdict: input.verdict,
@@ -904,7 +905,7 @@ export class PlaneBotJobs {
     const job = this.taskJob(taskId), scope = job && this.originalScope(job);
     if (!job || !scope || scope.taskId !== taskId) throw new HostError("not_found", "找不到这张使用独立工作树的 猩球工单。");
     this.originalReviews.assertUnityCandidate(scope, input.resultId, input.commit);
-    if (this.botUnityReport(job.id, input.resultId, input.commit)) throw new HostError("conflict", "本版已有验收报告，请查看本版录像或提交新版复测。");
+    if (this.botUnityReport(job.id, input.resultId, input.commit)) throw new HostError("conflict", "本版已有验收报告，请查看本版画面或提交新版复测。");
     this.unityReviews.enqueue({ jobId: job.id, taskId, path: scope.path, base: scope.base, item: (JSON.parse(job.item_data) as Item).number, resultId: input.resultId, commit: input.commit }, input);
     return this.view(this.job(job.id));
   }
@@ -1063,7 +1064,7 @@ export class PlaneBotJobs {
       ? run.state === "ready"
         ? "【机器人验收运行结束】调用 team_unity_verification(action=status) 核对本版提交、运行 ID 和逐项实测，再调用 action=report。业务断言失败时在原执行树修复。" +
           (result.unityReviewTaskId ? "核对 incrementalReview。waiting 时结束本轮等待回报，blocked 或 failed 时记录未通过及原因，退回修复。复核与实测均通过才可报告成功。" : "") +
-          (result.acceptanceChecks?.some(c => c.videoStep) ? "逐项核对 status.videoSteps 的实际可见操作和结果，按本轮 frame-index.tsv 在通过报告中填写 videoRanges。不得推算或填造帧号。" : "") +
+          (result.acceptanceChecks?.some(c => c.videoStep) ? "逐项核对 status.videoSteps 的实际可见操作和结果，在通过报告中填写 videoRanges。单张 PNG 填 0–0，GIF 按本轮 frame-index.tsv 填写。不得推算或填造帧号。" : "") +
           (issues.length ? "\n动态绑定证据未通过：" + issues.join("，").slice(0, 700) + "\n" + escalation : "")
         : run.failureStage === "environment"
           ? `【共享 Unity 验收环境受阻】${run.message ?? "共享验收树暂不可用。"} 当前候选仍有效。用 action=status 核对运行 ID、候选提交和失败阶段。主控对 Host 验收树只读取证。仍受阻时，提供运行 ID、候选提交、受阻路径和所需的环境恢复操作，交由 Host 管理方处理。确认恢复后，用 action=start、method=${run.method} 重试同一候选，并核对新的运行 ID。`
@@ -1075,7 +1076,7 @@ export class PlaneBotJobs {
         : `【共享 Unity 验收未能自动排队】${startError}。排除阻塞后用 team_unity_verification(action=start, method=UnityTests.PlayMode.${result.unityPlayModeTest}) 重试。`
       : needsEntry
         ? "【机器人验收版本已准备】先调用 team_unity_verification(action=status) 核对 fixtures 和本单入口。有已核实的 Editor 静态入口或完整 PlayMode 主用例时用 action=start 和 method 运行。确认没有可用入口且 canReworkEntry 为真时，调用 action=rework-entry，传入 status 的 resultId 和 commit。收到 returned 后重开原实现卡，仅补齐隔离用例。不要要求用户提供 Host 已识别的目录、程序集或方法名。"
-        : `【机器人验收版本已准备】用 team_unity_verification(action=start) 和已登记的 method 运行游戏并录制。检查以本版 acceptanceChecks 顺序为准。入口 ${result.unityEditorMethod}`, undefined, id, { purpose: "notification", afterTurn: true });
+        : `【机器人验收版本已准备】用 team_unity_verification(action=start) 和已登记的 method 运行游戏并保存截图。检查以本版 acceptanceChecks 顺序为准。入口 ${result.unityEditorMethod}`, undefined, id, { purpose: "notification", afterTurn: true });
   }
 
   constructor(private readonly host: PlatformHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics" | "topicDocs">, private readonly board: TeamBoardHost,
@@ -2716,7 +2717,8 @@ export class PlaneBotJobs {
       const run = original?.commit && original.resultId === result.id
         ? this.verification?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
       // 旧版仅保留回写行，沿用原来的对账方式。新版单独记录是否已经开始提交摘要。
-      const pending = { resultId: result.id, runId: run?.state === "ready" && run.video ? run.id : undefined, submitStarted: !fresh };
+      // Only attach pictures from this exact run. Keep legacy recordings available locally.
+      const pending = { resultId: result.id, ...(run?.state === "ready" && run.image && { runId: run.id, image: run.image }), submitStarted: !fresh };
       this.store.setKv(attemptKey, JSON.stringify(pending));
       return pending;
     });
@@ -2724,10 +2726,10 @@ export class PlaneBotJobs {
     const key = writebackRetryKey(taskId);
     let comment: string;
     try {
-      const { runId, size } = attempt;
-      const recording = runId ? { runId, size, media: () => {
-        const file = this.unityReviews.media(taskId, runId, "video");
-        if (size !== undefined && size !== file.size) throw new HostError("conflict", "本机验收录屏大小已变更，请核对后重试。");
+      const { runId, size, image: format } = attempt;
+      const image = runId && format ? { runId, format, size, media: () => {
+        const file = this.unityReviews.media(taskId, runId, "image");
+        if (!file.path.endsWith("." + format) || size !== undefined && size !== file.size) throw new HostError("conflict", "本机验收图片格式或大小已变更，请核对后重试。");
         if (size === undefined) {
           attempt.size = file.size;
           this.store.setKv(attemptKey, JSON.stringify(attempt));
@@ -2735,7 +2737,7 @@ export class PlaneBotJobs {
         return file;
       } } : undefined;
       comment = await this.board.finishPlaneBotItem({ taskId, source: job.source, viewerId: job.viewer_id, itemId: job.item_id,
-        resultId: result.id, summary: text, current: currentResult, recording, reconcile: attempt.submitStarted,
+        resultId: result.id, summary: text, current: currentResult, image, reconcile: attempt.submitStarted,
         beforeSubmit: () => {
           attempt.submitStarted = true;
           this.store.setKv(attemptKey, JSON.stringify(attempt));
@@ -2941,7 +2943,7 @@ export class PlaneBotJobs {
     const verifying = !managedIdle && view.state === "review" && usesBotVerification && (!receipt?.passed || !review || !["ready", "integrating"].includes(review.state));
     if (this.verification && originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
       base: originalScope.base, item: number, resultId: originalReview.resultId, commit: originalReview.commit ?? "" });
-    if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresRecording = true;
+    if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresVisual = true;
     if (originalReview?.unity && usesBotVerification) {
       originalReview.unity.botVerification = true;
       if (receipt) originalReview.unity.botReport = { docId: receipt.docId, passed: receipt.passed, verdict: receipt.verdict };

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { UNITY_FRAME_RETENTION_KEY } from "../../store/retention.js";
 import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
@@ -11,6 +12,7 @@ import { reclaimUnityArchives } from "./shared-retention.js";
 import { git } from "../repository/git.js";
 import { readyToRemove } from "../checkout/snapshot.js";
 import { HostService } from "../../service.js";
+import { startHostServer } from "../../http/server.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
@@ -54,6 +56,62 @@ function fixture() {
   }, true);
   return { store, checkout, add, scan, changed, queue };
 }
+
+it("binds the current PNG to its run, retains it after cleanup and refuses a missing image or a leftover MP4", async () => {
+  const { store, queue, add, scan } = fixture();
+  const { run, dir } = add("ready");
+  delete run.video;
+  run.image = "png";
+  store.setKv("plane-unity.runs", JSON.stringify([run]));
+  const path = join(dir, "runtime.png");
+  expect(queue.proof(run)).toBeUndefined();
+  expect(() => queue.media(run.taskId, run.id, "video")).toThrow();
+  writeFileSync(path, Buffer.from(TINY_PNG_BASE64, "base64"));
+  expect(queue.proof(run)?.tested).toContain("保存试玩画面");
+  expect(queue.screenshots(run.taskId, run.id)).toEqual([path]);
+  expect(() => queue.media("another-task", run.id, "image")).toThrow();
+  expect(queue.media(run.taskId, run.id, "image").path).toBe(path);
+  store.setKv(UNITY_FRAME_RETENTION_KEY, "14");
+  await scan(16);
+  expect(existsSync(path)).toBe(true);
+  expect(existsSync(join(dir, "frames", "frame-0001.png"))).toBe(false);
+  writeFileSync(path, "wrong bytes");
+  expect(queue.proof(run)).toBeUndefined();
+  expect(() => queue.media(run.taskId, run.id, "image")).toThrow();
+});
+
+it.each(["png", "gif"] as const)("serves the correct %s from the current review only and keeps old video links readable", async format => {
+  const { store, add } = fixture();
+  const servers = new FakeServers([]);
+  const host = new HostService(store, new CodexRuntime({ store, servers, profiles: [] }), [], { deferWorkflows: true });
+  const http = await startHostServer({ service: host, port: 0, token: "ui-fixture" });
+  try {
+    host.config.updateSettings({ teamTasksEnabled: true });
+    const { run, dir } = add("ready"), old = add("ready");
+    delete run.video;
+    run.image = format;
+    const bytes = readFileSync(fileURLToPath(new URL("../../../../../design/" + (format === "gif" ? "claude-runner-preview/preview.gif" : "icon/viewfinder-512.png"), import.meta.url)));
+    writeFileSync(join(dir, "runtime." + format), bytes);
+    store.setKv("plane-unity.runs", JSON.stringify([run, old.run]));
+    const get = (task: string, id: string, kind: string, token = "ui-fixture") =>
+      fetch(`${http.url}/api/team-board/local/${task}/bot/unity-review/${id}/${kind}?token=${token}`, { headers: { connection: "close" } });
+    const image = await get(run.taskId, run.id, "image");
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/" + format);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(bytes);
+    expect((await get(run.taskId, run.id, "image", "invalid")).status).toBe(401);
+    expect((await get(old.run.taskId, run.id, "image")).status).toBe(404);
+    expect((await get(run.taskId, run.id, "video")).status).toBe(404);
+    expect((await get(old.run.taskId, old.run.id, "image")).status).toBe(404);
+    const history = await get(old.run.taskId, old.run.id, "video");
+    expect(history.headers.get("content-type")).toBe("video/mp4");
+    expect(await history.text()).toBe("evidence");
+  } finally {
+    await http.close();
+    await host.stopWorkflows();
+    await servers.close();
+  }
+});
 
 it("expires failed diagnostics after seven days, keeps active work and does not wake completed jobs", async () => {
   const { store, checkout, add, scan, changed, queue } = fixture();
