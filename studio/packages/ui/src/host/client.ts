@@ -20,6 +20,7 @@ declare global {
       host(): Promise<{ url: string; token: string } | null>;
       restart?(): Promise<void>;
       workbenchReady?(url: string): void;
+      desktopAccess?(url: string, revision: number, enabled: boolean): void;
       openOutcome?(target: OutcomeWindowTarget): Promise<void>;
       currentOutcome?(): Promise<OutcomeWindowTarget | null>;
       onOutcome?(cb: (target: OutcomeWindowTarget | null) => void): () => void;

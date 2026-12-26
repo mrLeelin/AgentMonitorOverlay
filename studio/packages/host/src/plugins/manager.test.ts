@@ -7,6 +7,7 @@ import { Store } from "../store/store.js";
 import { definePlugins, internalCatalog } from "./catalog.js";
 import { InternalPluginManager } from "./manager.js";
 import { PluginProcess } from "./process.js";
+import { desktopPlan } from "./desktop.js";
 
 const launches = vi.hoisted(() => [] as { child: ChildProcess; args: string[]; options: ForkOptions }[]);
 const fixture = vi.hoisted(() => ({ next: undefined as ChildProcess | undefined }));
@@ -75,6 +76,26 @@ it("rejects ambiguous entries, unsupported APIs, forged grants and arbitrary pat
   await expect(manager.call("usage", "session_token_usage", read)).rejects.toThrow(/授权/);
   expect(read).not.toHaveBeenCalled();
   expect(launches).toHaveLength(0);
+});
+
+it("plans desktop gestures without window data, refuses capture escalation and invalidates old plans", async () => {
+  const plan = (action: string, capture = false) => desktopPlan(manager, { action, capture });
+  await expect(plan("region")).rejects.toThrow(/截图授权/);
+  await expect(desktopPlan(manager, { action: "open", capture: false, path: "private" })).rejects.toThrow(/检查/);
+  expect(launches).toHaveLength(0);
+  const first = await plan("open", true);
+  expect(first).toMatchObject({ hide: false, capture: false, maxBytes: 0 });
+  expect(await plan("point")).toMatchObject({ hide: true, capture: false, timeoutMs: 15000 });
+  expect(await plan("drop", true)).toMatchObject({ hide: false, capture: true, timeoutMs: 2800 });
+  expect(await plan("region-hidden", true)).toMatchObject({ hide: true, capture: true, timeoutMs: 30000 });
+  expect(await plan("media", true)).toMatchObject({ capture: false, maxBytes: 64 * 1024 * 1024 });
+  expect(launches).toHaveLength(1);
+  await manager.change("desktop", { action: "uninstall" });
+  await expect(plan("open")).rejects.toThrow(/停用/);
+  await manager.change("desktop", { action: "install" });
+  await expect(plan("open")).rejects.toThrow(/停用/);
+  await manager.change("desktop", { action: "enable" });
+  expect((await plan("open")).version).toBeGreaterThan(first.version);
 });
 
 it("installs from the local package, persists disabled and uninstalled choices, and verifies before activating", async () => {

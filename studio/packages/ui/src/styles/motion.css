@@ -44,7 +44,7 @@
   }
   @keyframes wb-menu-in { from { opacity: .2; } }
   .studio-workbench :where(.view-tab, .canvas-side-tab, .srow, .tb-btn, .nav-settings, .nav-rail-btn,
-    .bar-btn, .btn-primary, .btn-ghost, .task-hub-icon-btn, .rail-quick-btn, .ctx-menu button, .search-row) {
+    .bar-btn, .btn-primary, .btn-ghost, .task-hub-icon-btn, .rail-quick-btn, .rail-status-btn, .ctx-menu button, .search-row) {
     transition: background-color 125ms ease-out, border-color 125ms ease-out, color 125ms ease-out, box-shadow 145ms ease-out;
   }
 }

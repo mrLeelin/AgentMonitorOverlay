@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { DUTY_DONE_MARK, projectWorkspaces, type DutyAction, type DutyCheckOne, type DutyItem, type DutyItemInput, type DutyRun, type DutySchedule, type DutyState, type ModelProfile, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { useBots } from "../bots/roster.js";
+import { useAutomationAccess } from "../bots/automationAccess.js";
 import { IconPlus, IconSearch, IconTerminal, IconX } from "../chat/icons.js";
 import { dutyTree, setDuty, useDuty } from "../duty/duty.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
@@ -76,10 +77,6 @@ function isMemoryJob(item: DutyItem): boolean {
 
 function isFailed(run: DutyRun | undefined): boolean {
   return !!run && run.ok === false && !run.skipped;
-}
-
-function isAttention(item: DutyItem, run: DutyRun | undefined): boolean {
-  return !item.enabled || isFailed(run);
 }
 
 function IconClock() {
@@ -199,6 +196,7 @@ function DutyKindAvatar({ item, bot, size = 34 }: { item: DutyItem; bot?: Studio
  */
 export function DutyPage({ link, state: snapshot }: { link: HostLink; state: StateSnapshot }) {
   const state = useDuty();
+  const { pauseReason } = useAutomationAccess(link);
   const bots = useBots(link);
   const [editing, setEditing] = useState<DutyItem | "new" | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -227,7 +225,8 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
   }, [state?.runs]);
 
   const totalCount = entries.length;
-  const enabledCount = entries.filter(({ item }) => item.enabled).length;
+  const isAttention = (item: DutyItem, run: DutyRun | undefined) => !item.enabled || !!pauseReason(item) || isFailed(run);
+  const enabledCount = entries.filter(({ item }) => item.enabled && !pauseReason(item)).length;
   const runningCount = state?.running.length ?? 0;
   const attentionCount = entries.filter(({ item }) => isAttention(item, runMap.get(item.id))).length;
   const failedCount = entries.filter(({ item }) => isFailed(runMap.get(item.id))).length;
@@ -246,7 +245,7 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
     const q = query.trim().toLowerCase();
     return entries.filter(({ item, parent }) => {
       const run = runMap.get(item.id);
-      if (statusFilter === "on" && !item.enabled) return false;
+      if (statusFilter === "on" && (!item.enabled || pauseReason(item))) return false;
       if (statusFilter === "attention" && !isAttention(item, run)) return false;
       if (typeFilter === "active" && isMemoryJob(item)) return false;
       if (typeFilter === "memory" && !isMemoryJob(item)) return false;
@@ -262,7 +261,7 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
       }
       return true;
     });
-  }, [entries, runMap, statusFilter, typeFilter, botFilter, query, botById, ctx]);
+  }, [entries, runMap, statusFilter, typeFilter, botFilter, query, botById, ctx, pauseReason, isAttention]);
 
   function resetFilters() {
     setStatusFilter("all");
@@ -441,7 +440,8 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
               const collapsible = desc.length > 92 || desc.includes("\n");
               const isExpanded = !!expanded[item.id];
               const isEditingThis = editing !== "new" && editing?.id === item.id;
-              const nextIso = item.enabled && !running ? state.next[item.id] : undefined;
+              const paused = pauseReason(item);
+              const nextIso = !paused && item.enabled && !running ? state.next[item.id] : undefined;
 
               return (
                 <li
@@ -456,7 +456,7 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
                       <input
                         type="checkbox"
                         checked={item.enabled}
-                        disabled={held}
+                        disabled={held || (!!paused && !item.enabled)}
                         onChange={(e) => act(() => call(link, "PATCH /api/duty/items/:id", { id: item.id }, { enabled: e.target.checked }))}
                         aria-label={`开启「${item.title}」`}
                       />
@@ -467,6 +467,7 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
                     <div className="duty-item-main">
                       <div className="duty-item-head">
                         <b className="duty-item-title">{item.title}</b>
+                        {paused && <span className="settings-hint">{paused}</span>}
                         <span className="duty-schedule-pill">
                           <IconClock />
                           <span>{scheduleText(item.schedule)}</span>
@@ -505,7 +506,8 @@ export function DutyPage({ link, state: snapshot }: { link: HostLink; state: Sta
                       <button
                         type="button"
                         className="btn-ghost small duty-act-btn"
-                        disabled={running}
+                        disabled={running || !!paused}
+                        title={paused || undefined}
                         onClick={() => act(() => call(link, "POST /api/duty/items/:id/run", { id: item.id }))}
                       >
                         {running ? <IconSpinner /> : <IconPlay />}
@@ -602,6 +604,8 @@ function DutyForm({
   const [unit, setUnit] = useState<number>(startUnit[1]);
   const [mode, setMode] = useState<"every" | "daily">(item && "daily" in item.schedule ? "daily" : "every");
   const [kind, setKind] = useState<DutyAction["kind"]>(a?.kind ?? "session");
+  const access = useAutomationAccess(link);
+  const botAllowed = a?.kind === "bot" && a.job === "memory" ? access.memory : access.patrol;
   const [botId, setBotId] = useState(a?.kind === "bot" ? a.botId : "");
   const [profileId, setProfileId] = useState(a?.kind === "session" ? a.profileId : (ctx.profiles[0]?.id ?? ""));
   const [model, setModel] = useState(a?.kind === "session" ? (a.options?.model ?? "") : "");
@@ -730,7 +734,7 @@ function DutyForm({
               <button type="button" role="radio" className="chip" aria-checked={kind === "command"} aria-pressed={kind === "command"} onClick={() => setKind("command")}>
                 跑命令
               </button>
-              {(bots.length > 0 || kind === "bot") && (
+              {(bots.length > 0 && botAllowed || kind === "bot") && (
                 <button type="button" role="radio" className="chip" aria-checked={kind === "bot"} aria-pressed={kind === "bot"} onClick={() => setKind("bot")}>
                   运行 Bot
                 </button>
@@ -941,6 +945,7 @@ function DutyForm({
 
           {kind === "bot" && (
             <div className="duty-bot-fields">
+              {!botAllowed && <span className="settings-hint">计划已暂停。请在「设置 → 插件管理」中检查{a?.kind === "bot" && a.job === "memory" ? "智能记忆" : "机器人自动化"}。</span>}
               <div className="stack-field">
                 <span className="duty-field-head">
                   <span>选择机器人</span>
@@ -1000,7 +1005,7 @@ function DutyForm({
 
       {error && <span className="settings-hint error">{error}</span>}
       <div className="duty-form-foot">
-        <button type="button" className="btn-primary small" onClick={save} data-testid="duty-save">
+        <button type="button" className="btn-primary small" disabled={kind === "bot" && !botAllowed && a?.kind !== "bot"} onClick={save} data-testid="duty-save">
           保存
         </button>
         <button type="button" className="btn-ghost small" onClick={() => onDone(null)}>

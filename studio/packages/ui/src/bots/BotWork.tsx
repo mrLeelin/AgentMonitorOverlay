@@ -14,6 +14,7 @@ import { WorkThread, RunClock, WorkControls, WorkProgress, CommissionRetry, Orig
 import { finished as closed, personal, problem, roleText, stepText, unreadReport as unread, workGroup, workSections } from "./workDisplay.js";
 import { Outcomes } from "./Outcomes.js";
 import { useCheckSummary, WorkChecks } from "./WorkChecks.js";
+import { useAutomationAccess } from "./automationAccess.js";
 import { saveWatch, useWatches } from "./localWatches.js";
 import { watchKey } from "./watchActivity.js";
 export { workGroup } from "./workDisplay.js";
@@ -95,7 +96,8 @@ export function BotWorkReport({ bot, link, work, sessionId, onOpen, onList }: Pr
 export function BotWorkList(props: Props & { station?: boolean; directory: LeadDirectory; focus?: { taskId: string } | { mode: "find" } }) {
   const details = useContext(WorkThread);
   const { work, bot, link, sessionId, onOpen, items = [], directory, focus } = props;
-  const summary = useCheckSummary(link, bot.id);
+  const { checks } = useAutomationAccess(link);
+  const summary = useCheckSummary(link, bot.id, checks);
   const pending = summary?.events.filter(e => !e.resolvedAt) ?? [];
   const pendingKeys = new Set(pending.map(e => e.key));
   const recoveredKeys = new Set(summary?.events.filter(e => e.resolvedAt && !pendingKeys.has(e.key)).map(e => e.key));
@@ -213,7 +215,7 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
           {details && mode === "list" && <CommissionRetry card={card} details={details}/>}
           {details && mode === "list" && <WorkControls card={card} details={details}/>}
         </div>
-        {!!card.roles.length && !(mode === "alerts" && rules.some(r => r.taskId === card.taskId)) && <details className="employee-refollow">
+        {checks && !!card.roles.length && !(mode === "alerts" && rules.some(r => r.taskId === card.taskId)) && <details className="employee-refollow">
           <summary>自动工作与检查记录</summary>
           <WorkChecks link={link} botId={bot.id} bot={bot.name} avatar={bot.avatar} taskId={card.taskId} title={card.title} project={card.project} onOpen={onOpen}/>
         </details>}
@@ -229,7 +231,7 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
   return <section className="employee-work" aria-label="机器人工作清单">
     <div className="employee-head">
       <h3><BriefcaseBusiness size={15}/>{mode === "list" ? "工作清单" : mode === "alerts" ? "提醒与自动工作" : "查找原任务"}</h3>
-      {mode === "alerts" && <WorkChecks link={link} botId={bot.id} bot={bot.name} avatar={bot.avatar} onOpen={onOpen}/>}
+      {mode === "alerts" && checks && <WorkChecks link={link} botId={bot.id} bot={bot.name} avatar={bot.avatar} onOpen={onOpen}/>}
       {mode === "list" ?
         <button className="employee-op" type="button" onClick={() => navigate("find")}><Search size={13}/>找任务</button>
       : <button type="button" className="employee-op" aria-label="返回工作清单" disabled={busy} onClick={() => navigate("list")}><X size={15}/>返回</button>}

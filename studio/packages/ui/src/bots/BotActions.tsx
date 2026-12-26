@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { desktopAccess } from "../modules/desktopAccess.js";
+import { useSettings } from "../settings/useSettings.js";
 import { Bot, Maximize2, Minimize2 } from "lucide-react";
 import { type ModelProfile, type Session, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import { IconX } from "../chat/icons.js";
@@ -40,11 +42,17 @@ function IconResetSize() {
 
 export function BotActions(props: Props) {
   const [actions, setActions] = useState<ActiveBotAction[]>([]);
+  const { desktop } = desktopAccess(useSettings(props.link));
+  // Drags can start outside React's Bot tree, including on a composer chip.
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-desktop-assistant", desktop);
+    return () => document.documentElement.removeAttribute("data-desktop-assistant");
+  }, [desktop]);
   useEffect(() => {
     const receive = (event: Event) => {
       const next = (event as CustomEvent<ActiveBotAction>).detail;
       if (next.number === "30" && next.ids[0]) {
-        void openBotDesktop(next.ids[0]).catch(error => showError(error instanceof Error ? error.message : "桌面助手打开失败"));
+        void openBotDesktop(props.link, next.ids[0]).catch(error => showError(error instanceof Error ? error.message : "桌面助手打开失败"));
       } else setActions(current => {
         // 从简报或别人的工位查看成员时保留原表单，关闭后回到原处。
         const top = current.at(-1);
@@ -54,7 +62,7 @@ export function BotActions(props: Props) {
     };
     window.addEventListener("amo:bot-action", receive);
     return () => window.removeEventListener("amo:bot-action", receive);
-  }, []);
+  }, [props.link]);
   return <>
     <BotDesktopDrop link={props.link} bots={props.bots} live={props.live} state={props.context.state} suspended={actions.length > 0} />
     {actions.map(action => <ActionDialog key={action.serial} {...props} action={action}

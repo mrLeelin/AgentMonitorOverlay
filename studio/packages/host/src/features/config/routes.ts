@@ -2,11 +2,13 @@ import type { HostService } from "../../service.js";
 import { route, type Route, obj } from "../../http/route.js";
 import { checkNetwork, testNetwork } from "../../runtime/network.js";
 import { HostError } from "../../core/shared.js";
+import { desktopPlan } from "../../plugins/desktop.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function configRoutes(service: HostService): Route[] {
   return [
     route("GET /api/settings", () => service.config.settings()),
+    route("POST /api/desktop-assistant/plan", ({ body }) => desktopPlan(service.internalPlugins, body)),
     route("POST /api/external-plugins/preview", ({ body }) => service.externalPlugins.preview(body)),
     route("PUT /api/external-plugins/:id", async ({ params, body }) => {
       await service.externalPlugins.change(params.id!, body);

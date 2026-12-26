@@ -4,6 +4,7 @@ import type { Task, MemoryKind, ModelProfile, TopicMemoryAction, TopicMemoryEntr
 import { call, type HostLink, type Passage } from "../host/client.js";
 import { MemoryPreferencesForm, memoryPreferencesChanged } from "../settings/TopicMemoryPage.js";
 import { formatWhen } from "../attach/refs.js";
+import { useAutomationAccess } from "../bots/automationAccess.js";
 
 const kinds = { decision: "决定", lesson: "经验", progress: "进展", question: "待解决" };
 const sources = { manual: "手动记录", user: "用户消息", agent: "会话回复", decision: "任务决策", result: "任务交付", task: "看板", suggestion: "Agent 建议" };
@@ -18,6 +19,7 @@ type Props = {
 };
 
 export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, tasks, prerequisites }: Props) {
+  const { memory } = useAutomationAccess(link);
   // Use the same live task facts as the canvas. No new scan of task histories when the panel refreshes.
   const snapshot = useMemo(() => {
     const counts = { todo: 0, doing: 0, review: 0, done: 0 };
@@ -110,7 +112,7 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
       <div className="memory-legend">{stages.map(([key,title]) => snapshot.counts[key] > 0 && <span key={key}><i data-stage={key} />{title} <b>{snapshot.counts[key]}</b></span>)}</div>
     </section>}
     <div className="memory-row">
-      <strong><i className={readOnly || data?.paused ? "off" : ""} />{readOnly ? "已归档" : data?.paused ? "自动整理已暂停" : data?.running ? "正在整理…" : data ? "每 " + data.intervalMinutes + " 分钟整理" : "专题记忆"}</strong>
+      <strong><i className={readOnly || !memory || data?.paused ? "off" : ""} />{readOnly ? "已归档" : !memory ? "智能记忆不可用" : data?.paused ? "自动整理已暂停" : data?.running ? "正在整理…" : data ? "每 " + data.intervalMinutes + " 分钟整理" : "专题记忆"}</strong>
       {!readOnly && <button className="link-btn" aria-expanded={settings} onClick={() => setSettings(!settings)}>整理方式</button>}
     </div>
     {data && <div className="memory-status">
@@ -118,18 +120,18 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
       {data.checked && <span title={new Date(data.checked).toLocaleString()}>上次检查 · {formatWhen(data.checked)}</span>}
     </div>}
     {settings && data && !readOnly && <div className="memory-options">
-      <label><input type="checkbox" checked={!data.paused} disabled={busy} onChange={e => void act({ action: "settings", paused: !e.target.checked })} /> 自动整理本专题新增消息</label>
+      <label><input type="checkbox" checked={!data.paused} disabled={busy || (!memory && data.paused)} onChange={e => void act({ action: "settings", paused: !e.target.checked })} /> 自动整理本专题新增消息</label>
       {data.paused && <span>暂停期间保留待整理消息。</span>}
       <MemoryPreferencesForm compact link={link} topicId={topicId} profiles={profiles} saved={data} onSave={prefs => setData(prev => prev && { ...prev, ...prefs })} onBusy={setBusy} />
-      <div className="memory-row">
+      {memory && <div className="memory-row">
         <select className="field" aria-label="补记范围" value={days} onChange={e => setDays(Number(e.target.value))}>{[1,7,30].map(n => <option key={n} value={n}>最近 {n} 天</option>)}</select>
         <button className="btn-ghost small" disabled={disabled} onClick={() => void act({ action: "backfill", days })}>补记历史</button>
-      </div>
+      </div>}
     </div>}
     {(error || data?.lastError) && <div className="memory-alert" role="alert">{error || data?.lastError}</div>}
     {!readOnly && !draft && <div className="memory-row">
       <button type="button" className="btn-primary small" disabled={busy} onClick={() => start()}>＋ 添加记忆</button>
-      <button type="button" className="btn-ghost small" disabled={disabled} onClick={() => void act({ action: "run" })}>{disabled ? "处理中…" : "立即整理"}</button>
+      {memory && <button type="button" className="btn-ghost small" disabled={disabled} onClick={() => void act({ action: "run" })}>{disabled ? "处理中…" : "立即整理"}</button>}
     </div>}
     {draft && !readOnly && <form className="memory-options" onSubmit={event => {
       event.preventDefault();
@@ -160,7 +162,7 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
     {data && !draft && !settings && !data.entries.length && (query || !(filter === "question" && snapshot.issues.length)) && <div className="memory-empty">
       <BookOpen size={22} aria-hidden="true" />
       <strong>{query || filter ? "没有匹配的记忆" : "还没有专题记忆"}</strong>
-      {!query && !filter && <><span>在对话里说「记住：…」即可记录决定。新会话会自动读取相关记忆。</span>
+      {!query && !filter && memory && <><span>在对话里说「记住：…」即可记录决定。新会话会自动读取相关记忆。</span>
         {!readOnly && !data.pending && <button className="btn-ghost small" onClick={() => setSettings(true)}><History size={14} aria-hidden="true" />选择补记范围</button>}</>}
     </div>}
     {data?.entries.map(n => <article className="memory-note" data-pinned={n.pinned} key={n.id} data-testid="memory-note">

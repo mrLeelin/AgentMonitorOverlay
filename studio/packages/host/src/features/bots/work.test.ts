@@ -3,7 +3,7 @@ import { withFileRefs } from "@amo-studio/protocol";
 import { validateMaterials } from "./assignment.js";
 import { BotChecks } from "./checks.js";
 import { workSearch } from "./work-search.js";
-import { repeatedFailure, parallelSignal, screenSignal } from "./checkSignals.js";
+import { failureSignal, stepsOf, parallelSignal, screenSignal } from "./checkSignals.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -25,7 +25,7 @@ function fixture() {
   const profiles: ModelProfile[] = [{ id: "work-mock", label: "本机模拟", runtime: "codex", provider: null, model: null }];
   const servers = new FakeServers(profiles);
   const host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
-  dispose.push(async () => { host.duty.stop(); await servers.close(); store.close(); await removeTempDir(root); });
+  dispose.push(async () => { await host.stopWorkflows(); await servers.close(); store.close(); await removeTempDir(root); });
   const project = host.projects.addWorkspace({ path: root, name: "Jellybean" });
   const input = { name: "项目助理", purpose: "跟进验收", workspaceId: project.id, enabled: true, profileId: "work-mock", memory: "" };
   const bot = host.bots.save(input);
@@ -910,6 +910,44 @@ it("checks each result once, keeps a seen alert active, and resets evidence only
   expect(board().events).toHaveLength(2);
 });
 
+it("pauses checks and summaries without deleting rules or history, then resumes without a duplicate", async () => {
+  const { host, board, scope, rule, task, change } = checkFixture();
+  rule("propose");
+  await host.checks.scan(task.id);
+  const event = board().events[0]!;
+  const summary = { botId: scope.botId };
+  const daily = await host.checks.changeBoard({ ...summary, revision: host.checks.board(summary).revision, action: "daily", enabled: true });
+  expect(daily.events[0]?.id).toBe(event.id);
+  await host.internalPlugins.change("automation", { action: "disable" });
+  expect(host.checks.focus()).toEqual([]);
+  expect(() => change({ action: "confirm", eventId: event.id })).toThrow(/机器人自动化/);
+  expect(board().events[0]?.id).toBe(event.id);
+  expect(board().rules[0]?.enabled).toBe(true);
+  await host.checks.scan(task.id);
+  expect(host.internalPlugins.list().find(p => p.id === "automation")?.state).toBe("disabled");
+  await host.internalPlugins.change("automation", { action: "enable" });
+  await host.checks.scan(task.id);
+  expect(host.checks.focus().map(row => row.id)).toEqual([event.id]);
+  change({ action: "resolve", eventId: event.id });
+  expect((await host.checks.dailyBoard(summary)).events[0]?.id).toBe(event.id);
+  expect(host.checks.board(summary).events).toEqual([]);
+});
+
+it("does not dispatch after a worker error or an authorization change during the handshake", async () => {
+  const { host, store, rule, task, board } = checkFixture();
+  rule("execute");
+  const before = store.listTasks().length;
+  vi.spyOn(host.internalPlugins, "call").mockRejectedValueOnce(new Error("worker unavailable"));
+  await expect(host.checks.scan(task.id)).rejects.toThrow("worker unavailable");
+  const pending = host.checks.scan(task.id);
+  const disable = host.internalPlugins.change("automation", { action: "disable" });
+  rule("execute", false);
+  await expect(disable).rejects.toThrow(/使用/);
+  await expect(pending).rejects.toThrow(/检查条件或授权/);
+  expect(board().events).toEqual([]);
+  expect(store.listTasks()).toHaveLength(before);
+});
+
 it("does not dispatch a second delivery check to a Bot already assigned the original recheck", async () => {
   const {host,store,task,rule,board} = checkFixture();
   rule("execute");
@@ -924,7 +962,12 @@ it.each(["stop", "revoke", "manual", "transfer", "return"])("rechecks queued exe
   const { host, store, task, project, rule, change, board, move } = checkFixture();
   expect(() => change({ action: "rule", rule: { trigger: "delivery", mode: "execute", enabled: true } })).toThrow(/本人确认/);
   rule("execute");
-  const queued = host.checks.scan(task.id);
+  // Hold the serial work queue until the user change races with the already recorded dispatch.
+  const start = host.bots.work.start.bind(host.bots.work);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(host.bots.work, "start").mockImplementationOnce(async (...args) => { await held; return start(...args); });
+  await host.checks.scan(task.id);
   const e = board().events[0]!;
   expect(e.dispatch).toBe("queued");
   if (action === "stop") rule("execute", false);
@@ -939,7 +982,7 @@ it.each(["stop", "revoke", "manual", "transfer", "return"])("rechecks queued exe
     const get = store.getTask.bind(store);
     vi.spyOn(store, "getTask").mockImplementation(key => key === task.id ? { ...get(key)!, holderGeneration: 2 } : get(key));
   }
-  await queued;
+  release();
   await host.checks.scan(task.id);
   await new Promise(resolve => setImmediate(resolve));
   expect(store.listTasks()).toHaveLength(1);
@@ -998,7 +1041,7 @@ it("requires confirmation for proposals and never starts twice on recovery", asy
   expect(host.orchestration.results(task.id)[0]?.state).toBe("submitted");
 });
 
-it("ties screenshot gaps to the submitted version and a specific size and state", () => {
+it("ties screenshot gaps to the submitted version and a specific size and state", async () => {
   const { host, task, store, project } = checkFixture();
   const result = host.orchestration.results(task.id)[0]!;
   result.acceptanceChecks = [{ criterion: "界面 320×350 深色", status: "verified", detail: "见深色.png" }];
@@ -1007,24 +1050,27 @@ it("ties screenshot gaps to the submitted version and a specific size and state"
   const blob = host.attachments.save(png, { mime: "image/png" }).id;
   const add = (resultId: string, path: string) => store.setKv("outcomes:" + task.id, JSON.stringify([{ resultId, path, blob, kind: "image", workspaceId: project.id }]));
   add("older", "深色.png");
-  expect(screenSignal(host, task, result)?.lines[0]?.title).toContain("深色");
+  const signal = () => screenSignal(host, task, result, () => {});
+  expect((await signal())?.lines[0]?.title).toContain("深色");
   add(result.id, "浅色.png");
-  expect(screenSignal(host, task, result)).toBeTruthy();
+  expect(await signal()).toBeTruthy();
   add(result.id, "深色.png");
-  expect(screenSignal(host, task, result)).toBeUndefined();
+  expect(await signal()).toBeUndefined();
   result.acceptanceChecks[0]!.criterion = "界面 640×700 深色";
-  expect(screenSignal(host, task, result)).toBeTruthy();
+  expect(await signal()).toBeTruthy();
 });
 
-it("distinguishes a repeated step from unrelated errors and reports the affected patch and owner", () => {
+it("distinguishes a repeated step from unrelated errors and reports the affected patch and owner", async () => {
+  const { host } = checkFixture();
   const failed = (id: string, summary: string) => ({ id, type: "tool" as const, name: "shell", summary, status: "failed" as const,
     sessionId: "s", seq: 1, createdAt: "2026-12-21", detail: "错误 " + id });
   const first = failed("a", "build"), last = failed("b", "build");
-  expect(repeatedFailure([first, failed("other", "test")])).toBeUndefined();
-  expect(repeatedFailure([first, last])?.lines.map(l => l.detail).join()).toMatch(/错误 a.*错误 b/);
-  expect(repeatedFailure([first, last, { ...last, status: "completed" }])).toBeUndefined();
+  const repeated = (items: Parameters<typeof stepsOf>[0]) => failureSignal(host, stepsOf(items), () => {});
+  expect(await repeated([first, failed("other", "test")])).toBeUndefined();
+  expect((await repeated([first, last]))?.lines.map(l => l.detail).join()).toMatch(/错误 a.*错误 b/);
+  expect(await repeated([first, last, { ...last, status: "completed" }])).toBeUndefined();
   const piece = { path: "x.ts", line: 7, patch: "-a\n+b", sources: ["a", "b"].map(taskId => ({ taskId, title: taskId, sessionId: "s", itemId: "tool" })) };
-  const result = parallelSignal("a", { unchanged: true, branch: "main", root: ".", head: "abc", parts: [{ ...piece, status: "record" }, { ...piece, status: "overlap" }] });
+  const result = await parallelSignal(host, "a", { unchanged: true, branch: "main", root: ".", head: "abc", parts: [{ ...piece, status: "record" }, { ...piece, status: "overlap" }] }, () => {});
   expect(result?.related?.map(t => t.taskId)).toEqual(["a", "b"]);
   expect(result?.lines[0]?.detail).toContain("+b");
 });

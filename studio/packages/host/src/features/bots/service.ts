@@ -6,6 +6,7 @@ import { supportsFast, acceptsBotMessages, activeWorkSession, botCanSeeProject, 
 import { autoIntakeRules } from "./auto-intake.js";
 import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPage, textPreview } from "../../core/shared.js";
+import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { botExcerpt, groupHistory, type GroupContext } from "./message-context.js";
 import { recordReferenceRead } from "../../store/communication.js";
 import { assignmentContext, businessPreview, communicationEpoch, type CommunicationSpec } from "../../core/communication.js";
@@ -249,6 +250,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
 
   /** bot_suggest: only the Bot's own local chats file suggestions, and only into that Bot's home page. */
   suggest(sessionId: Id, raw: Record<string, unknown>) {
+    if (!pluginEnabled(this.store, "automation")) throw new HostError("read_only", "机器人自动化已停用。");
     return this.suggestions.add(this.ownBot(sessionId, "提交建议"), sessionId, raw);
   }
 
@@ -453,6 +455,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
    * acceptance order. A note that is full or was changed while writing keeps the lesson in 待确认经验 with the reason.
    */
   acceptedLessons(task: Task, result: TaskResult): void {
+    if (!pluginEnabled(this.store, "memory")) return;
     for (const id of deliveryMembers(result)) {
       try { this.acceptMemberLessons(id, task, result); }
       catch (error) { this.log(`delivery lessons ${result.id} for ${id}: ${String(error)}`); }
@@ -530,7 +533,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     if (after.length > BOT_PROJECT_NOTE_MAX) throw new HostError("conflict", "工程笔记已满，请先整理再写入。");
     writeProjectNote(folder, workspaceId, after, before);
     this.publish({ type: "bot-files.changed", botId });
-    this.suggestPromotions(botId, folder, workspaceId, added);
+    if (pluginEnabled(this.store, "memory")) this.suggestPromotions(botId, folder, workspaceId, added);
   }
 
   /** A line now in two or more of the Bot's project notes, and not yet in MEMORY.md, is suggested for 通用经验. */
@@ -592,27 +595,31 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
             this.memoryRuns.delete(bot.id);
           }
         }
-        if (bot.preferences?.autonomousWork === false) return { ok: true, skipped: true, summary: "自主工作已关闭。" };
-        const work = this.work.board(bot.id);
-        if (work.load.running > 0) return { ok: true, skipped: true, summary: "正在执行已交办的任务，本次巡视暂缓。" };
-        const id = createHash("sha256").update(`${run.itemId}:${run.startedAt}`).digest("hex");
-        // 主动发现待办 (2026-12-10): the 巡视 starts from what the Host already knows is open, and files findings with bot_suggest.
-        // The clues are a help, never a reason for the 巡视 not to run; they take only what is left of the message limit.
-        let clues = "";
-        // A damaged item record costs only the items' lines, not the other clues.
-        let items: BotItem[] = [];
-        try { items = this.items.list(bot.id); } catch (error) { this.log(`Bot patrol items for ${bot.id} skipped: ${String(error)}`); }
-        try { clues = await patrolClues(this.store, bot, { ...this.suggestions.titles(bot.id), items, work: work.cards }, 20_000 - action.prompt.length - 2); }
-        catch (error) { this.log(`Bot patrol clues for ${bot.id} skipped: ${String(error)}`); }
-        const current = this.findBot(bot.id);
-        const workspace = bot.workspaceId && this.store.getWorkspace(bot.workspaceId);
-        if (!current?.enabled || current.preferences?.autonomousWork === false || current.workspaceId !== bot.workspaceId ||
-            !isDeepStrictEqual(current.preferences?.workProjectIds, bot.preferences?.workProjectIds) ||
-            bot.workspaceId && (!workspace || !botCanSeeProject(current, workspace)))
-          return { ok: true, skipped: true, summary: "默认项目或自主工作授权已变化，本次巡视未启动。" };
-        const request = await this.request(bot.id, { id, destination: "new", text: clues ? `${action.prompt}\n\n${clues}` : action.prompt }, false, undefined, undefined, false, undefined, true);
-        if (request.status === "failed" || !request.sessionId) return { ok: false, summary: request.result ?? "未能启动 Bot。" };
-        return { ok: true, summary: `已派给「${bot.name}」`, sessionId: request.sessionId, taskId: request.taskId };
+        return withPluginWork(this.store, "automation", async () => {
+          if (bot.preferences?.autonomousWork === false) return { ok: true, skipped: true, summary: "自主工作已关闭。" };
+          const work = this.work.board(bot.id);
+          if (work.load.running > 0) return { ok: true, skipped: true, summary: "正在执行已交办的任务，本次巡视暂缓。" };
+          const id = createHash("sha256").update(`${run.itemId}:${run.startedAt}`).digest("hex");
+          // 主动发现待办 (2026-12-10): the 巡视 starts from what the Host already knows is open, and files findings with bot_suggest.
+          // A damaged item record costs only the items' lines, not the other clues.
+          let items: BotItem[] = [];
+          try { items = this.items.list(bot.id); } catch (error) { this.log(`Bot patrol items for ${bot.id} skipped: ${String(error)}`); }
+          const authorized = () => {
+            signal.throwIfAborted();
+            const current = this.findBot(bot.id);
+            const workspace = bot.workspaceId && this.store.getWorkspace(bot.workspaceId);
+            return pluginEnabled(this.store, "automation") && botsEnabled(this.store) && current?.enabled === true &&
+              current.preferences?.autonomousWork !== false && current.workspaceId === bot.workspaceId &&
+              isDeepStrictEqual(current.preferences?.workProjectIds, bot.preferences?.workProjectIds) &&
+              (!bot.workspaceId || !!workspace && botCanSeeProject(current, workspace));
+          };
+          const clues = await patrolClues(this.store, bot, { ...this.suggestions.titles(bot.id), items, work: work.cards }, 20_000 - action.prompt.length - 2, authorized);
+          if (!authorized())
+            return { ok: true, skipped: true, summary: "默认项目或自主工作授权已变化，本次巡视未启动。" };
+          const request = await this.request(bot.id, { id, destination: "new", text: clues ? `${action.prompt}\n\n${clues}` : action.prompt }, false, undefined, undefined, false, undefined, true);
+          if (request.status === "failed" || !request.sessionId) return { ok: false, summary: request.result ?? "未能启动 Bot。" };
+          return { ok: true, summary: `已派给「${bot.name}」`, sessionId: request.sessionId, taskId: request.taskId };
+        });
       },
     };
   }

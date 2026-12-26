@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import type { DutyItem, DutyRun, DutyState, Id, StateSnapshot, StudioBot } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { useBots } from "../bots/roster.js";
+import { useAutomationAccess } from "../bots/automationAccess.js";
 import { IconOpenWindow, IconSearch, IconTerminal, IconX } from "../chat/icons.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
@@ -80,10 +81,6 @@ function isMemoryJob(item: DutyItem): boolean {
 
 function isFailed(run: DutyRun | undefined): boolean {
   return !!run && run.ok === false && !run.skipped;
-}
-
-function isAttention(item: DutyItem, run: DutyRun | undefined): boolean {
-  return !item.enabled || isFailed(run);
 }
 
 function isTodayIso(iso: string | null | undefined): boolean {
@@ -167,6 +164,7 @@ export function DutyDialog({
   onSettings(): void;
 }) {
   const duty = useDuty();
+  const { pauseReason } = useAutomationAccess(link);
   const bots = useBots(link);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<DutyViewMode>(() => readViewMode());
@@ -207,7 +205,8 @@ export function DutyDialog({
   const runningSet = useMemo(() => new Set(duty?.running ?? []), [duty?.running]);
   const nextMap = duty?.next ?? {};
 
-  const enabledCount = entries.filter(({ item }) => item.enabled).length;
+  const isAttention = (item: DutyItem, run: DutyRun | undefined) => !item.enabled || !!pauseReason(item) || isFailed(run);
+  const enabledCount = entries.filter(({ item }) => item.enabled && !pauseReason(item)).length;
   const attentionCount = entries.filter(({ item }) => isAttention(item, runMap.get(item.id))).length;
   const activeCount = entries.filter(({ item }) => !isMemoryJob(item)).length;
   const memoryCount = entries.filter(({ item }) => isMemoryJob(item)).length;
@@ -319,7 +318,7 @@ export function DutyDialog({
   }
 
   const groupedEntries = entries.filter(({ item }) => {
-    if (onlyEnabled && !item.enabled) return false;
+    if (onlyEnabled && (!item.enabled || pauseReason(item))) return false;
     if (!matchesQuery(item)) return false;
     if (groupedNav === "attention") return isAttention(item, runMap.get(item.id));
     if (groupedNav === "active") return !isMemoryJob(item);
@@ -355,10 +354,11 @@ export function DutyDialog({
     const run = runMap.get(item.id);
     const running = runningSet.has(item.id);
     const held = !!parent && !parent.enabled && !item.enabled;
+    const paused = pauseReason(item);
     const failed = isFailed(run);
     const mark = runMark(run, running);
     const hasSession = !!(run?.sessionId && live(run.taskId));
-    const nextText = item.enabled && nextMap[item.id] && !running ? when(nextMap[item.id]) : "";
+    const nextText = !paused && item.enabled && nextMap[item.id] && !running ? when(nextMap[item.id]) : "";
 
     return (
       <div
@@ -378,7 +378,7 @@ export function DutyDialog({
             type="checkbox"
             className="duty-card-switch"
             checked={item.enabled}
-            disabled={held}
+            disabled={held || (!!paused && !item.enabled)}
             onChange={(event) => act(() => call(link, "PATCH /api/duty/items/:id", { id: item.id }, { enabled: event.target.checked }))}
             aria-label={`开启「${item.title}」`}
           />
@@ -389,6 +389,7 @@ export function DutyDialog({
         <div className="duty-card-main">
           <div className="duty-card-top">
             <strong className="duty-card-title" title={item.title}>{item.title}</strong>
+            {paused && <span className="duty-card-tag">{paused}</span>}
             <span className="duty-card-schedule">{scheduleText(item.schedule)}</span>
             {parent && <span className="duty-card-tag" title="父值守关掉时它也跟着关">挂在「{parent.title}」下</span>}
             {item.by === "agent" && <span className="duty-card-tag" title="AI 用 duty_save 建的或最后改的（你批准过）">AI 建的</span>}
@@ -418,8 +419,8 @@ export function DutyDialog({
         <button
           type="button"
           className="duty-card-run"
-          disabled={running}
-          title="立即运行"
+          disabled={running || !!paused}
+          title={paused || "立即运行"}
           onClick={(event) => { event.stopPropagation(); act(() => call(link, "POST /api/duty/items/:id/run", { id: item.id })); }}
         >
           {running ? <IconSpinner /> : <IconPlay />}
@@ -432,6 +433,7 @@ export function DutyDialog({
   function renderInspectorPane() {
     if (!selectedEntry) return null;
     const { item, parent } = selectedEntry;
+    const paused = pauseReason(item);
     const run = runMap.get(item.id);
     const running = runningSet.has(item.id);
     const failed = isFailed(run);
@@ -440,7 +442,7 @@ export function DutyDialog({
     const hasRunSession = !!(run?.sessionId && live(run.taskId));
     const hasTask = live(taskId);
     const hasSetBy = !!(item.setBy && live(setBySession?.taskId));
-    const nextText = item.enabled && nextMap[item.id] && !running ? when(nextMap[item.id]) : "";
+    const nextText = !paused && item.enabled && nextMap[item.id] && !running ? when(nextMap[item.id]) : "";
 
     return (
       <aside className="duty-inspector-pane" aria-label="值守详情">
@@ -452,7 +454,7 @@ export function DutyDialog({
               <div className="duty-inspector-meta">
                 <span>{scheduleText(item.schedule)}</span>
                 <span>·</span>
-                <span className={item.enabled ? "is-on" : ""}>{item.enabled ? "已开启" : "已停用"}</span>
+                <span className={item.enabled && !paused ? "is-on" : ""}>{paused || (item.enabled ? "已开启" : "已停用")}</span>
                 {item.builtin && <><span>·</span><span>Studio 自带</span></>}
               </div>
               {parent && <div className="duty-inspector-parent">挂在「{parent.title}」下</div>}
@@ -479,7 +481,7 @@ export function DutyDialog({
           <button
             type="button"
             className="btn-primary small duty-inspector-run"
-            disabled={running}
+            disabled={running || !!paused}
             onClick={() => act(() => call(link, "POST /api/duty/items/:id/run", { id: item.id }))}
           >
             {running ? <IconSpinner /> : <IconPlay />}

@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { call, type HostLink } from "../host/client.js";
+import { desktopAccess } from "../modules/desktopAccess.js";
+import { useSettings } from "../settings/useSettings.js";
 import type { ShortcutItem } from "../shell/WorkbenchShortcuts.js";
 import { cardsFor, reason, type Bridge, type Connection } from "./model.js";
 import { aliasFor, desktopMemory, home, reminders, scopedRunner, visit, type Place, type Trail } from "./desktopModel.js";
 import { useDevices } from "./useDevices.js";
 
 const aliasKey = "studio.deviceNames.v1";
+const noLink = { url: "", token: "" };
 function readNames(): Record<string, string> {
   try {
     const names: unknown = JSON.parse(localStorage.getItem(aliasKey) ?? "{}");
@@ -15,28 +18,45 @@ function readNames(): Record<string, string> {
 }
 
 export function useDeviceDesk(link: HostLink | null) {
+  const settings = useSettings(link ?? noLink);
+  const enabled = !!link && desktopAccess(settings).remote;
+  const revision = settings?.internalPlugins?.find(p => p.id === "remote")?.revision;
   const memory = useMemo(desktopMemory, []);
-  const manager = useMemo<Bridge>(() => ({
-    state: () => call(link!, "GET /api/devices", {}),
-    change: input => call(link!, "POST /api/devices", {}, input),
-    run: (id, action) => call(link!, "POST /api/devices/command", {}, { id, action }),
-    vault: memory.vault, desktop: true,
-  }), [link?.url, link?.token, memory]);
-  const sync = useDevices(manager, !!link);
+  const manager = useMemo<Bridge>(() => {
+    // The peer list may be awaiting a response when the person switches off remote control.
+    const current = (host: HostLink) => {
+      const latest = useSettings.peek(host);
+      return desktopAccess(latest).remote && latest?.internalPlugins?.find(p => p.id === "remote")?.revision === revision;
+    };
+    const checked = async <T,>(request: (host: HostLink) => Promise<T>) => {
+      if (!link || !current(link)) throw new Error("远程控制插件不可用");
+      const value = await request(link);
+      if (!current(link)) throw new Error("远程控制授权已变化");
+      return value;
+    };
+    return {
+      state: () => checked(host => call(host, "GET /api/devices", {})),
+      change: input => checked(host => call(host, "POST /api/devices", {}, input)),
+      run: (id, action) => checked(host => call(host, "POST /api/devices/command", {}, { id, action })),
+      vault: memory.vault, desktop: true,
+    };
+  }, [link?.url, link?.token, memory, revision]);
+  const sync = useDevices(manager, enabled);
   const { devices, connections, read, resync, notify } = sync;
   const [names, setNames] = useState(readNames);
   const [selected, select] = useState("");
   const [inbox, setInbox] = useState(false);
   const [trails, setTrails] = useState<Record<string, Trail>>({});
-  const peers = useMemo(() => Object.values(connections).map(c => ({
+  const peers = useMemo(() => !enabled ? [] : Object.values(connections).map(c => ({
     ...c, peer: { ...c.peer, name: aliasFor(devices?.peers.find(p => p.id === c.peer.id) ?? c.peer, devices?.peers ?? [], names) },
-  })), [connections, devices, names]);
+  })), [enabled, connections, devices, names]);
   const current = peers.find(c => c.peer.id === selected);
   const selectedNow = useRef<Connection | undefined>(undefined);
   const scope = current?.data?.scope;
   const last = useRef(connections);
   useLayoutEffect(() => {
     selectedNow.current = current;
+    if (!enabled) { select(""); setInbox(false); }
     // Remove navigation to previously accessible content as soon as a grant is lost.
     for (const [id, old] of Object.entries(last.current)) {
       const next = connections[id];
@@ -53,19 +73,20 @@ export function useDeviceDesk(link: HostLink | null) {
       });
     }
     last.current = connections;
-  }, [connections, current]);
+  }, [connections, current, enabled]);
 
   const reload = useCallback(async () => {
-    if (!link) return;
+    if (!enabled) return;
     try {
       const next = await manager.state();
       if (!devices || JSON.stringify(devices.peers) !== JSON.stringify(next.peers)) await resync(next);
     } catch (e) { notify(reason(e)); }
-  }, [link?.url, link?.token, manager, devices, resync, notify]);
+  }, [enabled, manager, devices, resync, notify]);
   useEffect(() => {
+    if (!enabled) return;
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
-  }, [reload]);
+  }, [reload, enabled]);
   const refreshPeer = useCallback(() => {
     const c = selectedNow.current;
     if (c && c.peer.id === selected) void read(c.peer, true);
@@ -114,9 +135,10 @@ export function useDeviceDesk(link: HostLink | null) {
   const cards = useMemo(() => cardsFor(peers), [peers]);
   const notices = useMemo(() => reminders(cards), [cards]);
   return {
-    ...sync, manager, bridge, names, remember, selected, current, peers, choose,
+    ...sync, manager, bridge, names, remember, selected: enabled ? selected : "", current, peers, choose,
+    enabled, settingsLoaded: !!settings,
     localName: names.local ? "本机 · " + names.local : "本机",
-    reload, refreshPeer, cards, notices, inbox, setInbox, step, trail, place: trail.places[trail.index]!,
+    reload, refreshPeer, cards, notices, inbox: enabled && inbox, setInbox, step, trail, place: trail.places[trail.index]!,
     visit: (place: Place, replace = false) => go(selected, place, replace),
   };
 }

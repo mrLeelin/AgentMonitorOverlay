@@ -90,7 +90,7 @@ class InstalledPlugin {
     const { operations: _, ...manifest } = this.spec;
     const { installed, enabled, preferences } = this.record;
     return {
-      ...manifest, installed, enabled, preferences: { ...preferences },
+      ...manifest, installed, enabled, revision: this.revision, preferences: { ...preferences },
       state: !installed ? "uninstalled" : !enabled ? "disabled" : this.worker.state,
       ...(this.invalid ? { error: "本地安装记录损坏或来自不兼容版本，请检查工作台版本。" } :
         this.worker.error ? { error: this.worker.error } : {}),
@@ -271,6 +271,8 @@ export class InternalPluginManager {
   }
 
   list() { return [...this.entries.values()].map(entry => entry.status()); }
+
+  revision(id: string) { return this.get(id).revision; }
 
   enabled(id: string) {
     return !this.closed && this.entries.get(id)?.enabled === true;

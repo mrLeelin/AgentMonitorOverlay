@@ -53,13 +53,13 @@ export class DeviceError extends Error {}
 
 /** The first request contains only a single-use code and a digest. No request bytes leave the
  * client on subsequent connections until secureConnect verifies the saved certificate. */
-export function exchange(address: string, pin: string | undefined, data: unknown, secret?: string, testing = false) {
+export function exchange(address: string, pin: string | undefined, data: unknown, secret?: string, testing = false, signal?: AbortSignal) {
   const [ip, port] = address.split(":");
   if (!ip || !port || !((privateIP(ip) && port === "47862") || (testing && ip === "127.0.0.1" && /^\d{1,5}$/.test(port))) || address !== ip + ":" + port || (secret && !pin)) return fail("请输入电脑上显示的内网地址和端口");
   return new Promise<{ pin: string; value: unknown }>((resolve, reject) => {
     let actual = "";
     const req = request({ host: ip, port, method: "POST", path: secret ? "/v1/command" : "/v1/pair", agent: false,
-      minVersion: "TLSv1.2", rejectUnauthorized: false, signal: AbortSignal.timeout(20000) }, res => {
+      minVersion: "TLSv1.2", rejectUnauthorized: false, signal: AbortSignal.any([AbortSignal.timeout(20000), ...(signal ? [signal] : [])]) }, res => {
       const parts: Buffer[] = [];
       let size = 0;
       res.on("data", part => {
@@ -76,6 +76,7 @@ export function exchange(address: string, pin: string | undefined, data: unknown
       });
     });
     req.on("socket", socket => socket.once("secureConnect", () => {
+      if (signal?.aborted) return;
       const cert = (socket as TLSSocket).getPeerCertificate();
       if (!cert?.raw || Date.parse(cert.valid_to) <= Date.now() || Date.parse(cert.valid_from) > Date.now() || (pin && pinOf(cert.raw) !== pin)) {
         reject(new HostError("conflict", "电脑证书已改变，已阻止连接。请重新配对。"));

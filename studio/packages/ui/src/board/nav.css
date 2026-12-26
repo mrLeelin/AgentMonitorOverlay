@@ -1,7 +1,13 @@
-/* Match the fixed shortcuts to the scrolling rows even when the scrollbar appears. */
-.nav-top, .nav-scroll { padding-inline: 10px; scrollbar-width: thin; scrollbar-gutter: stable; }
-.nav-top { display: grid; gap: 2px; padding-bottom: 8px; overflow: hidden; }
-.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+/* Unified sidebar scroll with sleek hover-only custom scrollbar (no native Windows arrows or horizontal bar, 2026-12-26). */
+.nav-top { padding-inline: 8px; display: grid; gap: 2px; padding-bottom: 8px; overflow: hidden; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 2px 12px 8px; display: flex; flex-direction: column; gap: 10px; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar { width: 6px; height: 6px; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar-track { background: transparent; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar-thumb { border: 1.5px solid transparent; border-radius: 999px; background: transparent; background-clip: padding-box; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer):hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent) padding-box; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, transparent) padding-box; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+:is(.nav-scroll, .usage-list, .nav-rail-bots-drawer)::-webkit-scrollbar-corner { background: transparent; }
 .nav-row { width: 100%; min-width: 0; height: 33px; display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 0; border-radius: 8px; cursor: pointer; font-size: var(--fs-sm); text-align: left; color: var(--text); background: transparent; }
 .nav-row:hover:not(:disabled) { background: var(--chip); }
 .nav-row:is([aria-current="true"], .nav-shortcut[aria-expanded="true"], .nav-shortcut[aria-pressed="true"]) { background: var(--selected); color: var(--primary); font-weight: 600; box-shadow: inset 3px 0 0 var(--primary); }
@@ -116,7 +122,7 @@
 @media (prefers-reduced-motion: no-preference) {
   :is(.nav-footer, .usage-rail-popover) :is(.usage-action, .usage-toggle, .usage-others-toggle) { transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out; }
 }
-.usage-list { display: flex; flex-direction: column; gap: 11px; min-height: 0; padding: 8px 10px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.usage-list { display: flex; flex-direction: column; gap: 11px; min-height: 0; padding: 8px 10px 10px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .usage-group { flex: none; min-width: 0; }
 .usage-group h3 { margin: 0 0 5px; color: var(--text-dim); font-size: 11px; font-weight: 600; }
 .usage-group-body { border: 1px solid var(--divider); border-radius: var(--r-m); background: var(--panel-raised); }
@@ -349,7 +355,7 @@
   border: 1px solid var(--border-strong); border-left: 0;
   border-radius: 0 12px 12px 0;
   box-shadow: 10px 4px 28px rgba(0, 0, 0, 0.42);
-  overflow-y: auto; scrollbar-width: thin;
+  overflow-y: auto; overflow-x: hidden;
   animation: nav-rail-drawer-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .nav-rail-drawer-row {

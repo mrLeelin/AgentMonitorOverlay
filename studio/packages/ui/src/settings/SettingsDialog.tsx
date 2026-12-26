@@ -355,7 +355,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "quota" && <QuotaPage link={link} settings={settings} />}
                   {page === "plugins" && settings && <>
                     {settings.externalPlugins && pluginFilter !== "internal-plugins"
-                      ? <PluginInstaller key={link.url} link={link} plugins={settings.externalPlugins}>{pluginSources}</PluginInstaller>
+                      ? <PluginInstaller key={"installer:" + link.url} link={link} plugins={settings.externalPlugins}>{pluginSources}</PluginInstaller>
                       : pluginSources}
                     {pluginFilter !== "external-plugins" && (settings.internalPlugins
                       ? <InternalPluginsPage link={link} plugins={settings.internalPlugins} onOpenPage={id => open(id)} />

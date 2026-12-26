@@ -7,10 +7,11 @@ import { fail, privateIP } from "./transport.js";
 
 /** A phone with no client yet cannot speak our pinned protocol. Serve only the bundled, checked APK and
  * its static landing page for five minutes. It never shares a listener or credentials with Studio. */
-export async function offerPhone(ip:string) {
+export async function offerPhone(ip:string, signal?:AbortSignal) {
   const meta=await companion().catch(()=>fail("此版本未附带手机安装包，请使用配套 Windows 预览包"));
   const chunks:Buffer[]=[];
   for(let offset=0;offset<meta.size;){
+    signal?.throwIfAborted();
     const part=await companion(offset,meta.sha256);
     const bytes=Buffer.from(part.content,"base64");
     if(!bytes.length) return fail("安装包不完整");
@@ -19,6 +20,7 @@ export async function offerPhone(ip:string) {
   }
   const apk=Buffer.concat(chunks);
   if(apk.length!==meta.size||createHash("sha256").update(apk).digest("hex")!==meta.sha256) return fail("安装包校验失败");
+  signal?.throwIfAborted();
   return startOffer(ip,apk,meta.versionName,meta.sha256);
 }
 

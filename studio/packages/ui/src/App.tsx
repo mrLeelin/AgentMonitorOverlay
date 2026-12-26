@@ -90,6 +90,11 @@ export function App() {
   const remote = !!computers.selected;
   const paired = computers.peers.length > 0;
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
+  const assistant = settings?.internalPlugins?.find(plugin => plugin.id === "desktop");
+  useEffect(() => {
+    if (draftHost && assistant?.revision !== undefined)
+      window.amo?.desktopAccess?.(draftHost.url, assistant.revision, assistant.installed && assistant.enabled);
+  }, [draftHost, assistant?.revision, assistant?.installed, assistant?.enabled]);
   usePluginNotifications(!remote ? draftHost : null);
   const views = visibleViews(VIEWS, settings);
   const teamTasksEnabled = viewAvailable(views, "team");

@@ -18,6 +18,7 @@ import { RelayCard, useRelays } from "../relays/Relays.js";
 import { useWaitingQuestionList } from "../canvas/useCallouts.js";
 import { workflowRoots } from "../canvas/useTaskFlow.js";
 import { useSettings } from "../settings/useSettings.js";
+import { automationAccess } from "../bots/automationAccess.js";
 import { workbenchEntries } from "../shell/entries.js";
 import { ANGRY_AFTER_MS, attentionKeys, longestWait, PASSTHROUGH_INTERACTIVE, pruneSeen, trackFirstSeen, readFocusLocked, readFocusPassthrough, shouldAlert, writeFocusLocked, writeFocusPassthrough } from "./attention.js";
 import { PixelBot, type BotMood } from "./PixelBot.js";
@@ -168,7 +169,7 @@ export function FocusApp() {
   const { waiting, asks, planeNeeds, planeWorkers, plain, dismiss } = useFocusPrompts(host.kind === "ready" ? host.link : null, live, decisions, planeJobs, reviews);
   const leadReviews = reviews.filter((item) => !planeWorkers.has(item.task.id));
   const reminders = useBotReminders(host.kind === "ready" && botsEnabled ? host.link : null, live, bots);
-  const checks = useCheckAttention(host.kind === "ready" && botsEnabled ? host.link : null, live, leadReviews, planeWorkers);
+  const checks = useCheckAttention(host.kind === "ready" && botsEnabled && automationAccess(settings).checks ? host.link : null, live, leadReviews, planeWorkers);
   // A granted task's sessions: what they had before the grant is not to review here (lib/sessionSeen.ts withGrants).
   const seenData = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
   // 置顶 and which sessions show their subagents (2026-10-21); forgotten once their task or session is gone.

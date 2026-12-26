@@ -35,11 +35,11 @@ function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render,
 /** The Host selects compiled entries. Only an installed, enabled owner can contribute its declared page. */
 export const internalPluginPages = [
   pluginSettingsPage({
-    id: "stats", group: "models", layout: "stats", label: "用量统计", keywords: "用量 token 费用 花费 消耗 图表",
+    id: "stats", group: "models", layout: "stats", label: "数据统计", keywords: "用量统计 交付分析 机器人 验收 退回 token 费用 花费 消耗 图表",
     pluginId: "usage", legacy: true,
-    render({ link }, plugin) {
+    render({ link, state }, plugin) {
       const refreshPluginId = plugin?.preferences.autoRefresh && plugin.permissions.includes("usage.events") ? plugin.id : undefined;
-      return <Suspense fallback={<p className="settings-hint" role="status">正在加载用量统计…</p>}><StatsPage link={link} refreshPluginId={refreshPluginId} /></Suspense>;
+      return <Suspense fallback={<p className="settings-hint" role="status">正在加载数据统计…</p>}><StatsPage link={link} profiles={state.profiles} refreshPluginId={refreshPluginId} deliveryEnabled={plugin?.permissions.includes("delivery.read")} /></Suspense>;
     },
   }),
 ] as const;

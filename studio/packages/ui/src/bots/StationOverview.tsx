@@ -1,4 +1,5 @@
 import { useWorkbenchEntry } from "../lib/features.js";
+import { useAutomationAccess } from "./automationAccess.js";
 import { botItemClosed, ownsBotWork, independentBotReview, type Task, type StudioBot } from "@amo-studio/protocol";
 import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { RootDeliveryReviewDialog, useRootDelivery } from "../task/RootDeliveryReview.js";
@@ -118,6 +119,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
   const orders = useWorkbenchEntry("orders");
   const jobs = usePlaneJobs(link, bot.id, context.teamTasksEnabled);
   const duties = useDuty()?.items.filter(d => d.action.kind === "bot" && d.action.botId === bot.id);
+  const { memory } = useAutomationAccess(link);
   const [expanded, expand] = useState(false);
   const purpose = summarizePurpose(bot.purpose, bot.name);
   const pending = items?.filter(item => !botItemClosed(item.status));
@@ -210,7 +212,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
           {long && <button type="button" className="purpose-toggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>{expanded ? "收起职责" : "查看完整职责"}</button>}
           {expanded && <section className="station-card" aria-label="完整职责说明"><Markdown source={bot.purpose}/></section>}
           <Entry icon={NotebookText} title="长期记忆" status={`MEMORY.md · ${bot.memory.length} 字`} open={() => edit("memory")}/>
-          <Entry icon={CalendarClock} title="自动整理" status={tidy?.enabled ? scheduleText(tidy.schedule) : tidy ? "已关闭" : "未设置"} open={() => go("自动化")}/>
+          <Entry icon={CalendarClock} title="自动整理" status={!memory ? "已暂停" : tidy?.enabled ? scheduleText(tidy.schedule) : tidy ? "已关闭" : "未设置"} open={() => go("自动化")}/>
         </section>
         <section>
           <h3><FolderOpen/>资料</h3>

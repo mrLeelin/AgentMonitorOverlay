@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { startHost, StaticCredentialReader, Store } from "@amo-studio/host";
 import { removeTempDir } from "@amo-studio/testkit";
-import type { StudioSettings } from "@amo-studio/protocol";
+import type { DeviceState, StudioBot, StudioSettings } from "@amo-studio/protocol";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 import { selectSettingsPage } from "../support/settings.js";
 
@@ -28,12 +28,14 @@ async function manage(studio: Studio) {
   const dialog = studio.page.getByRole("dialog", { name: "设置", exact: true });
   await studio.page.getByRole("button", { name: "设置", exact: true }).click();
   await selectSettingsPage(dialog, "内部插件");
+  await expect(dialog.getByRole("group", { name: "插件来源" })).toHaveCount(1);
+  await expect(dialog.getByTestId("external-file")).toHaveCount(0);
   const group = dialog.getByRole("button", { name: "模型与会话", exact: true });
   if (await group.getAttribute("aria-expanded") === "false") await group.click();
   const card = dialog.getByTestId("internal-plugin-usage");
-  await expect(card).toContainText("版本 1.0.0 · 接口版本 1");
+  await expect(card).toContainText("版本 1.1.0 · 接口版本 1");
   await expect(card).toContainText("读取统计所需的用量和渠道信息");
-  return { dialog, card, state: card.getByTestId("internal-plugin-state"), tab: dialog.getByRole("tab", { name: "用量统计" }) };
+  return { dialog, card, state: card.getByTestId("internal-plugin-state"), tab: dialog.getByRole("tab", { name: "数据统计" }) };
 }
 
 async function totals(dialog: Locator, values: string[]) {
@@ -66,7 +68,7 @@ test("本机安装、停用和卸载跨重启保留选择和用量", async () =>
     await tool.click();
     await expect(tool).toBeChecked();
     await screenshot(studio.app, "studio", "internal-plugins-enabled", studio.page);
-    await card.getByRole("button", { name: "打开用量统计" }).click();
+    await card.getByRole("button", { name: "打开数据统计" }).click();
     await totals(dialog, ["70", "30", "12", "112", "100%", "1"]);
     await selectSettingsPage(dialog, "内部插件");
     await expect(state).toHaveText("运行中");
@@ -103,6 +105,112 @@ test("本机安装、停用和卸载跨重启保留选择和用量", async () =>
   } finally {
     if (studio) await studio.close();
     else removeTempDir(root);
+  }
+});
+
+test("停用桌面助手前可取消并保留草稿，关闭远程控制后需手动重新监听", async () => {
+  const studio = await launchStudio();
+  const { page, app, api } = studio;
+  try {
+    const bot = await api<StudioBot>("POST", "/api/bots", { name: "助手测试", purpose: "检查", profileId: "codex-mock", enabled: true, workspaceId: null, memory: "" });
+    await expect(page.locator("html")).toHaveAttribute("data-desktop-assistant", "");
+    const open = () => page.evaluate(id => (window as unknown as { amo: { openBotDesktop(id: string): Promise<void> } }).amo.openBotDesktop(id), bot.id);
+    const assistants = () => app.windows().filter(w => w.url().includes("#bot-desktop?"));
+    await open();
+    await expect.poll(() => assistants().length).toBe(1);
+    const field = assistants()[0]!.getByLabel("向桌面助手提问");
+    await field.fill("保留草稿");
+    const { dialog } = await manage(studio);
+    const desktop = dialog.getByTestId("internal-plugin-desktop");
+    const remote = dialog.getByTestId("internal-plugin-remote");
+    await remote.evaluate(el => el.scrollIntoView({ block: "start" }));
+    await screenshot(app, "studio", "internal-remote-desktop", page);
+    const disable = desktop.getByRole("button", { name: "停用" });
+    await disable.click();
+    const confirm = page.getByTestId("internal-plugin-disable-confirm");
+    await expect(confirm).toContainText("暂存的草稿");
+    await confirm.getByRole("button", { name: "取消" }).click();
+    await expect(field).toHaveValue("保留草稿");
+    await disable.click();
+    await confirm.getByTestId("confirm-action").click();
+    await expect(desktop.getByTestId("internal-plugin-state")).toHaveText("已停用");
+    await expect.poll(() => assistants().length).toBe(0);
+    await expect(open()).rejects.toThrow(/桌面助手/);
+    await expect(api("POST", "/api/desktop-assistant/plan", { action: "open", capture: false })).rejects.toThrow(/停用/);
+    await desktop.getByRole("button", { name: "启用" }).click();
+    await expect(desktop.getByTestId("internal-plugin-state")).toHaveText("运行中");
+    await expect(page.locator("html")).toHaveAttribute("data-desktop-assistant", "");
+    await open();
+    await expect.poll(() => assistants().length).toBe(1);
+    const state = () => api<DeviceState>("GET", "/api/devices");
+    const connect = () => api("POST", "/api/devices", { op: "enable", address: "127.0.0.1" });
+    await connect();
+    expect((await state()).address).toMatch(/^127\.0\.0\.1:/);
+    await remote.getByRole("button", { name: "停用" }).click();
+    await expect(remote.getByTestId("internal-plugin-state")).toHaveText("已停用");
+    expect((await state()).address).toBeUndefined();
+    await expect(connect()).rejects.toThrow(/停用/);
+    await selectSettingsPage(dialog, "设备连接");
+    await expect(dialog.getByTestId("devices-unavailable")).toContainText("远程控制插件不可用");
+    await screenshot(app, "studio", "internal-remote-paused", page);
+    await selectSettingsPage(dialog, "内部插件");
+    await remote.getByRole("button", { name: "启用" }).click();
+    await expect(remote.getByTestId("internal-plugin-state")).toHaveText("运行中");
+    expect((await state()).address).toBeUndefined();
+    expect(assistants()).toHaveLength(1);
+  } finally { await studio.close(); }
+});
+
+test("自动化和记忆分别启停，数据统计可按机器人、项目和模型分析交付", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-internal-analysis-"));
+  const host = await startHost({
+    dataDir: join(root, "data"), uiDir: join(studioRoot, "packages/ui/dist"), port: 0,
+    profiles: [{ id: "codex-mock", label: "验收渠道", runtime: "codex", model: null, provider: null }],
+    credentials: new StaticCredentialReader({}), localClaudeHome: join(root, "claude"), claudeConfigFile: join(root, "claude.json"),
+    claudeAccountsDir: join(root, "accounts"), codexEnv: { CODEX_HOME: join(root, "codex") },
+  });
+  let studio: Studio | undefined;
+  try {
+    const { store, bots, duty } = host.service;
+    seed(store, root);
+    const workspaceId = store.listWorkspaces().find(w => w.name === "用量验收")!.id;
+    const bot = bots.save({ name: "项目检查员", profileId: "codex-mock", purpose: "检查交付", memory: "", workspaceId, enabled: true });
+    const patrol = duty.create({ title: "检查待审阅任务", enabled: true, schedule: { every: 3600 }, action: { kind: "bot", botId: bot.id, prompt: "巡视" } })
+      .items.find(i => i.title === "检查待审阅任务")!;
+    store.setKv("bots.stats:" + bot.id, JSON.stringify([{ workspaceId, profileId: bot.profileId, model: "mock", accepted: 2, returned: 1, lastAt: new Date().toISOString() }]));
+    studio = await launchStudio({ root, mockModel: false });
+    const { dialog, tab } = await manage(studio);
+    const automation = dialog.getByTestId("internal-plugin-automation");
+    const memory = dialog.getByTestId("internal-plugin-memory");
+    await expect(dialog.getByTestId("internal-plugin-state")).toHaveCount(9);
+    await automation.getByRole("button", { name: "停用" }).click();
+    await expect(automation.getByTestId("internal-plugin-state")).toHaveText("已停用");
+    expect(duty.nextRun(patrol)).toBeNull();
+    expect(() => duty.runNow(patrol.id)).toThrow(/机器人自动化/);
+    expect(host.service.internalPlugins.enabled("memory")).toBe(true);
+    await memory.getByRole("button", { name: "停用" }).click();
+    await expect(memory.getByTestId("internal-plugin-state")).toHaveText("已停用");
+    await automation.getByRole("button", { name: "启用" }).click();
+    await expect(automation.getByTestId("internal-plugin-state")).toHaveText("运行中");
+    expect(duty.nextRun(patrol)).not.toBeNull();
+    await selectSettingsPage(dialog, "专题记忆");
+    await expect(dialog.getByText(/整理已暂停/)).toBeVisible();
+    await screenshot(studio.app, "studio", "internal-memory-paused", studio.page);
+    await tab.click();
+    await dialog.getByRole("button", { name: "交付分析", exact: true }).click();
+    const report = dialog.getByTestId("delivery-stats");
+    await expect(report.locator("tbody tr")).toContainText("项目检查员");
+    await expect(report.locator("tbody tr")).toContainText("66.7%");
+    await screenshot(studio.app, "studio", "internal-delivery-analysis", studio.page);
+    await report.getByRole("button", { name: "按项目" }).click();
+    await expect(report.locator("tbody tr")).toContainText("用量验收");
+    await report.getByRole("button", { name: "按模型" }).click();
+    await expect(report.locator("tbody tr")).toContainText("思考等级未记录");
+    await report.getByRole("button", { name: "主控", exact: true }).click();
+    await expect(report.getByText(/还没有该角色/)).toBeVisible();
+  } finally {
+    try { await studio?.close({ keepData: true }); }
+    finally { await host.shutdown(); removeTempDir(root); }
   }
 });
 

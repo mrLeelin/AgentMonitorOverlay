@@ -42,9 +42,90 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   host.topicMemory.stop();
+  await host.internalPlugins.stop();
   await servers.close();
   store.close();
   removeTempDir(root);
+});
+
+describe("智能记忆插件", () => {
+  it("停用后不运行机器人定时或即时整理，重新启用后去重并保留已有内容", async () => {
+    const bot = host.bots.save({ name:"整理助手", profileId:"p", purpose:"校对", memory:"- 首行写结论。", workspaceId:null, enabled:true });
+    const home = await host.bots.home(bot.id);
+    const job = host.duty.items().find(i => i.id === "duty-bot-memory:" + bot.id)!;
+    const due = host.duty.nextRun(job)!;
+    const evidence = "首行写结论，并保留原始依据。";
+    say(home.id, evidence);
+    const reply = vi.spyOn(runtime,"replyOnly").mockResolvedValue(JSON.stringify(["首行写结论","保留原始依据","保留原始依据。"].map(text => ({source:1,evidence,text}))));
+    await host.internalPlugins.change("memory",{action:"disable"});
+    expect(host.duty.nextRun(job)).toBeNull();
+    host.duty.now = () => due;
+    host.duty.tick();
+    expect(() => host.duty.runNow(job.id)).toThrow("智能记忆");
+    expect(host.duty.runs()).toHaveLength(0);
+    expect(reply).not.toHaveBeenCalled();
+    await host.internalPlugins.change("memory",{action:"enable"});
+    expect(host.duty.nextRun(job)).toBe(due);
+    const result = await host.duty.runNow(job.id);
+    expect(result.runs[0]).toMatchObject({ok:true,summary:"已写入 1 条长期记忆。"});
+    expect(host.bots.bot(bot.id).memory).toMatch(/^- 首行写结论。\n[\s\S]+- 保留原始依据\n$/u);
+    expect(reply).toHaveBeenCalledOnce();
+  });
+
+  it("停用和卸载智能记忆保留队列和手动编辑，重新启用后按原配置继续", async () => {
+    const spy = vi.spyOn(runtime,"replyOnly").mockResolvedValue("[]");
+    const s = session(task("交接"));
+    await model();
+    say(s.id,"以后统一用短标题。");
+    await host.internalPlugins.change("memory",{ action:"disable" });
+    await host.topicMemory.tick();
+    await expect(run()).rejects.toThrow("智能记忆");
+    await expect(host.topicMemory.change(a,{ action:"backfill",days:1 })).rejects.toThrow("智能记忆");
+    await host.internalPlugins.change("memory",{ action:"uninstall" });
+    await host.topicMemory.change(a,{ action:"add",kind:"lesson",text:"人工验证优先" });
+    expect(host.topicMemory.view(a)).toMatchObject({ pending:1,entries:[{text:"人工验证优先"}] });
+    await host.internalPlugins.change("memory",{ action:"install" });
+    await host.topicMemory.tick();
+    expect(spy).not.toHaveBeenCalled();
+    await host.internalPlugins.change("memory",{ action:"enable" });
+    await host.topicMemory.tick();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(host.topicMemory.view(a)).toMatchObject({ pending:0,entries:[{text:"人工验证优先"}] });
+  });
+
+  it("机器人整理时切换渠道，旧回复不能写入或消费原消息", async () => {
+    const input = { name:"检查助手", profileId:"p", purpose:"审查", memory:"", workspaceId:null, enabled:true };
+    const bot = host.bots.save(input);
+    const home = await host.bots.home(bot.id);
+    const job = "duty-bot-memory:" + bot.id;
+    const text = "以后先说明结论。";
+    say(home.id,text);
+    const draft = JSON.stringify([{source:1,evidence:text,text}]);
+    const reply = vi.spyOn(runtime,"replyOnly").mockImplementationOnce(async () => {
+      host.bots.save({...input,profileId:"second"},bot.id);
+      return draft;
+    }).mockResolvedValueOnce(draft);
+    expect((await host.duty.runNow(job)).runs[0]).toMatchObject({ok:false,summary:expect.stringContaining("模型已变化")});
+    expect(host.bots.bot(bot.id).memory).toBe("");
+    expect((await host.duty.runNow(job)).runs[0]?.ok).toBe(true);
+    expect(reply.mock.calls[1]?.[0].profileId).toBe("second");
+    expect(host.bots.bot(bot.id).memory).toContain(text);
+  });
+
+  it("专题整理中阻止停用，模型返回后仍由宿主核对原文", async () => {
+    const s = session(task("核对"));
+    await model();
+    say(s.id,"以后统一用短标题。");
+    let blocked: unknown;
+    vi.spyOn(runtime,"replyOnly").mockImplementation(async () => {
+      blocked = await host.internalPlugins.change("memory",{action:"disable"}).catch(error => error);
+      return JSON.stringify([{index:0, kind:"decision", text:"虚构决定", evidence:"无记录"}]);
+    });
+    await run();
+    expect(blocked).toMatchObject({ code:"conflict" });
+    expect(host.topicMemory.view(a)).toMatchObject({pending:1,entries:[]});
+    await host.internalPlugins.change("memory",{action:"disable"});
+  });
 });
 
 describe("专题记忆", () => {
@@ -78,6 +159,7 @@ describe("专题记忆", () => {
     expect(reply).toHaveBeenCalledTimes(1);
     expect(reply.mock.calls[0]![0]).toMatchObject({profileId:"p",options:{model:"small",effort:"high"}});
     expect(memory.view(a).pending).toBe(0);
+    await host.internalPlugins.stop();
     store.close();
     open();
     expect(host.topicMemory.preferences(a)).toEqual({...custom,inherited:false});
@@ -135,7 +217,7 @@ describe("专题记忆", () => {
     await vi.advanceTimersByTimeAsync(299999);
     expect(host.topicMemory.view(b).pending).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(host.topicMemory.view(b).pending).toBe(0);
+    await vi.waitFor(() => expect(host.topicMemory.view(b).pending).toBe(0));
     expect(host.topicMemory.view(a).pending).toBe(270);
     host.topicMemory.stop();
   });
@@ -157,6 +239,7 @@ describe("专题记忆", () => {
     say(child.id,"记住：不能删除旧存档");
     say(child.id,"必须兼容旧版本");
     expect(host.topicMemory.view(a)).toMatchObject({pending:3,entries:[{text:"不能删除旧存档",confirmed:true}]});
+    await host.internalPlugins.stop();
     store.close();
     open();
     await host.topicMemory.tick();

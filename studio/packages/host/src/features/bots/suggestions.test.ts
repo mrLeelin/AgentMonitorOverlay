@@ -6,6 +6,8 @@ import { expect, it } from "vitest";
 import { BOT_SUGGESTION_OPEN_LIMIT, DEFAULT_BOT_PREFERENCES, gorillaBoardSource, type BotItem, type StudioBot } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { bindPluginManager } from "../../plugins/ports.js";
+import { InternalPluginManager } from "../../plugins/manager.js";
 import { BOT_SUGGESTION_MEMORY_MS, BotSuggestions, patrolClues } from "./suggestions.js";
 
 it("does not guess a colliding prefix, old status or a record from a different project", () => {
@@ -88,9 +90,16 @@ it("keeps one open suggestion per title, suppresses what the person handled rece
   }
 });
 
+function patrolPlugins(store: Store) {
+  const manager = new InternalPluginManager({ store, changed() {}, refresh() {}, subscribe: () => () => {} });
+  const unbind = bindPluginManager(store, manager);
+  return { manager, async stop() { unbind(); await manager.stop(); } };
+}
+
 it("attaches uncommitted changes, tasks awaiting review and failed or reviewed tickets to a patrol", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-bot-patrol-"));
   const store = new Store(join(root, "studio.db"));
+  const plugins = patrolPlugins(store);
   try {
     const repo = join(root, "repo");
     mkdirSync(repo);
@@ -147,9 +156,11 @@ it("attaches uncommitted changes, tasks awaiting review and failed or reviewed t
     // Without a default project nothing is read from disk and no project's tasks are listed; an empty board still says so.
     expect(await patrolClues(store, { ...bot, id: "bot-none", workspaceId: null })).not.toContain("等验收的改动");
     const empty = new Store(join(root, "empty.db"));
+    const emptyPlugins = patrolPlugins(empty);
     try { expect(await patrolClues(empty, { ...bot, workspaceId: null })).toContain("暂时没有现成的线索"); }
-    finally { empty.close(); }
+    finally { await emptyPlugins.stop(); empty.close(); }
   } finally {
+    await plugins.stop();
     store.close();
     removeTempDir(root);
   }
@@ -158,6 +169,7 @@ it("attaches uncommitted changes, tasks awaiting review and failed or reviewed t
 it("puts a Bot's open items first in a patrol, with what each waits on, and asks it to update them", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-bot-patrol-items-"));
   const store = new Store(join(root, "studio.db"));
+  const plugins = patrolPlugins(store);
   try {
     const bot = { id: "bot-a", taskId: null, workspaceId: null } as unknown as StudioBot;
     const at = "2026-12-10T08:00:00.000Z";
@@ -187,7 +199,12 @@ it("puts a Bot's open items first in a patrol, with what each waits on, and asks
     const none = await patrolClues(store, bot, { open: [], handled: [], items: items.filter((entry) => entry.status === "done") });
     expect(none).not.toContain("bot_item_set");
     expect(none).toContain("暂时没有现成的线索");
+    let reads = 0;
+    await expect(patrolClues(store, bot, undefined, 20000, () => ++reads === 1)).rejects.toThrow(/授权已变化/);
+    await plugins.manager.change("automation", { action: "disable" });
+    await expect(patrolClues(store, bot)).rejects.toThrow(/停用/);
   } finally {
+    await plugins.stop();
     store.close();
     removeTempDir(root);
   }

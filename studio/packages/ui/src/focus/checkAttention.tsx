@@ -27,7 +27,7 @@ export function useCheckAttention(link: HostLink | null, live: StateSnapshot | n
     reloadOn: e => e.type === "bots.changed" || e.type === "workspace.upserted" || e.type === "workspace.removed" ||
       e.type === "data.purged" || e.type === "topic.upserted" || e.type === "task.upserted" || e.type === "settings.updated",
   }, [link?.url, link?.token]);
-  return checkGroups(events.filter(e => live?.tasks.some(t => t.id === e.taskId && !t.archivedAt && t.workspaceId === e.workspaceId &&
+  return checkGroups(events.filter(e => link && live?.tasks.some(t => t.id === e.taskId && !t.archivedAt && t.workspaceId === e.workspaceId &&
     t.column !== "done" && (!e.resultId || t.column === "review" && (!t.commissionedReview || t.commissionedReview.resultId === e.resultId)))), reviews, covered);
 }
 

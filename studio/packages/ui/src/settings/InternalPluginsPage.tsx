@@ -21,6 +21,12 @@ const PREFERENCES = [
 
 const PERMISSIONS: Readonly<Record<string, string>> = {
   "usage.read": "读取统计所需的用量和渠道信息",
+  "delivery.read": "按项目、机器人和模型汇总交付验收记录",
+  "automation.patrol": "整理已授权项目的巡视线索，允许机器人提交建议",
+  "automation.checks": "检查交付、截图、失败和并行修改，汇总每日提醒",
+  "memory.organize": "从筛选后的专题消息和机器人记录中提取记忆与经验",
+  "remote.control": "判断设备连接条件和远程操作所需权限，配对密钥由工作台保管",
+  "desktop.assistant": "根据操作和截图授权决定取景方式、等待时间和媒体大小上限",
   "session.usage": "仅读取当前会话用量",
   "usage.events": "接收用量变更通知",
   "unity.verify": "运行 Unity 验收",
@@ -36,6 +42,22 @@ const PLUGIN_VISUALS: Readonly<Record<string, { tone: SettingIconTone; group: st
     tone: "green",
     group: "本机工具",
     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18" /><rect x="7" y="10" width="3" height="7" rx="1" /><rect x="12" y="6" width="3" height="11" rx="1" /><rect x="17" y="13" width="3" height="4" rx="1" /></svg>,
+  },
+  automation: {
+    tone: "purple", group: "本机工具",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="4"/><path d="M12 7V3H9M8 12v2m8-2v2M1 12v3m22-3v3"/></svg>,
+  },
+  memory: {
+    tone: "amber", group: "本机工具",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 18V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M10 3v8l2.5-2 2.5 2V3"/></svg>,
+  },
+  remote: {
+    tone: "cyan", group: "本机工具",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="14" y="8" width="8" height="14" rx="2"/><path d="M18 5V4a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8M8 15v4H5m3 0h3m7 0h.01"/></svg>,
+  },
+  desktop: {
+    tone: "green", group: "本机工具",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="15" rx="2"/><path d="M12 18v3m-4 0h8M6 11h2l3-5 2 9 3-5h2"/></svg>,
   },
   unity: {
     tone: "cyan",
@@ -86,7 +108,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   const [drawerId, setDrawerId] = useState<string | null>(initialDrawerId);
   const [busyById, setBusyById] = useState<Record<string, boolean>>({});
   const [errorById, setErrorById] = useState<Record<string, string | null>>({});
-  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; action: "disable" | "uninstall" } | null>(null);
   const inFlight = useRef<Record<string, boolean>>({});
 
   const summary = useMemo(() => {
@@ -113,15 +135,17 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   }, [plugins, filter, query]);
 
   const drawerPlugin = drawerId ? plugins.find(p => p.id === drawerId) ?? null : null;
-  const confirmPlugin = confirmUninstallId ? plugins.find(p => p.id === confirmUninstallId) ?? null : null;
-  const confirmAllowed = confirmPlugin && confirmPlugin.installed && !pluginActions(confirmPlugin, plugins).blockers.uninstall;
+  const confirmPlugin = confirm && plugins.find(p => p.id === confirm.id);
+  const confirmAllowed = confirm && confirmPlugin?.installed && (confirm.action === "uninstall" || confirmPlugin.enabled) &&
+    !pluginActions(confirmPlugin, plugins).blockers[confirm.action];
+  const verb = confirm?.action === "disable" ? "停用" : "卸载";
 
   useEffect(() => {
-    if (confirmUninstallId && !confirmAllowed) setConfirmUninstallId(null);
-  }, [confirmUninstallId, confirmAllowed]);
+    if (confirm && !confirmAllowed) setConfirm(null);
+  }, [confirm, confirmAllowed]);
 
   useEffect(() => {
-    if (!drawerPlugin) return;
+    if (!drawerPlugin || confirm) return;
     // Close the slide-over drawer first on Escape so SettingsDialog stays open.
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -132,7 +156,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [drawerPlugin]);
+  }, [drawerPlugin, confirm]);
 
   async function runChange(plugin: InternalPluginStatus, body: InternalPluginChange) {
     const { blockers } = pluginActions(plugin, plugins);
@@ -143,7 +167,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
     try {
       // settings.updated also updates the sidebar and other settings windows.
       await call(link, "PUT /api/internal-plugins/:id", { id: plugin.id }, body);
-      setConfirmUninstallId(curr => curr === plugin.id ? null : curr);
+      setConfirm(curr => curr?.id === plugin.id ? null : curr);
     } catch (err) {
       setErrorById(prev => ({ ...prev, [plugin.id]: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -152,9 +176,13 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
     }
   }
 
-  function requestUninstall(plugin: InternalPluginStatus) {
+  function requestChange(plugin: InternalPluginStatus, body: InternalPluginChange) {
+    if (body.action !== "uninstall" && !(body.action === "disable" && plugin.id === "desktop")) {
+      void runChange(plugin, body);
+      return;
+    }
     setErrorById(prev => ({ ...prev, [plugin.id]: null }));
-    setConfirmUninstallId(plugin.id);
+    setConfirm({ id: plugin.id, action: body.action });
   }
 
   return (
@@ -231,11 +259,11 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
               busy={!!busyById[plugin.id]}
               error={errorById[plugin.id] ?? null}
               selected={drawerId === plugin.id}
-              showingConfirm={confirmUninstallId === plugin.id && !!confirmAllowed}
+              showingConfirm={confirm?.id === plugin.id && !!confirmAllowed}
               onOpenPage={onOpenPage}
               onOpenDrawer={() => setDrawerId(plugin.id)}
-              onChange={body => void runChange(plugin, body)}
-              onRequestUninstall={() => requestUninstall(plugin)}
+              onChange={body => requestChange(plugin, body)}
+              onRequestUninstall={() => requestChange(plugin, { action: "uninstall" })}
             />
           ))}
         </div>
@@ -250,22 +278,23 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
           onClose={() => setDrawerId(null)}
           onSelectPlugin={id => setDrawerId(id)}
           onOpenPage={onOpenPage}
-          onChange={body => void runChange(drawerPlugin, body)}
-          onRequestUninstall={() => requestUninstall(drawerPlugin)}
+          onChange={body => requestChange(drawerPlugin, body)}
+          onRequestUninstall={() => requestChange(drawerPlugin, { action: "uninstall" })}
         />
       )}
 
-      {confirmPlugin && confirmAllowed && (
+      {confirm && confirmPlugin && confirmAllowed && (
         <ConfirmDialog
-          testId="internal-plugin-uninstall-confirm"
-          title={`卸载「${confirmPlugin.name}」？`}
-          action="确认卸载"
+          testId={`internal-plugin-${confirm.action}-confirm`}
+          title={`${verb}「${confirmPlugin.name}」？`}
+          action={`确认${verb}`}
           danger
           busy={!!busyById[confirmPlugin.id]}
-          onCancel={() => setConfirmUninstallId(null)}
-          onConfirm={() => void runChange(confirmPlugin, { action: "uninstall" })}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void runChange(confirmPlugin, { action: confirm.action })}
         >
-          <p className="settings-hint">卸载后会保留{confirmPlugin.id === "usage" ? "原始用量记录和插件偏好" : "插件偏好"}。需要时可再次安装。</p>
+          {confirmPlugin.id === "desktop" && confirmPlugin.enabled && <p className="settings-hint">将关闭所有桌面助手和取景窗口。未发送的内容和窗口内暂存的草稿都会丢失，请先另行保存。</p>}
+          {confirm.action === "uninstall" && <p className="settings-hint">卸载后会保留{confirmPlugin.id === "usage" ? "原始用量记录和插件偏好" : confirmPlugin.id === "remote" ? "设备配对记录和授权" : "插件偏好"}。需要时可再次安装。</p>}
           {errorById[confirmPlugin.id] && <p className="settings-hint error" role="alert" data-testid="internal-plugin-action-error">{errorById[confirmPlugin.id]}</p>}
         </ConfirmDialog>
       )}

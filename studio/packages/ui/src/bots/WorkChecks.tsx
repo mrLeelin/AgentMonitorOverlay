@@ -20,21 +20,21 @@ const help = {
   execute: "符合条件时，按下方授权内容开独立任务。沿用此机器人的项目权限，同一事项只开一次。",
 };
 
-export function useCheckSummary(link: HostLink, botId: string) {
+export function useCheckSummary(link: HostLink, botId: string, enabled: boolean) {
   const [summary, set, reload] = useLiveResource<CheckBoard | null>({
     initial: null, reset: true, reloadDelay: 250,
-    load: () => call(link, "POST /api/bot-checks/board", {}, { botId }),
+    load: enabled ? () => call(link, "POST /api/bot-checks/board", {}, { botId }) : null,
     onError: () => set(null),
     reloadOn: e => e.type === "bots.changed" || e.type === "data.purged" || e.type === "workspace.upserted" || e.type === "topic.upserted",
-  }, [link.url, link.token, botId]);
+  }, [link.url, link.token, botId, enabled]);
   useEffect(() => {
-    if (!summary?.daily) return;
+    if (!enabled || !summary?.daily) return;
     const midnight = new Date();
     midnight.setHours(24, 0, 1, 0);
     const timer = setTimeout(reload, midnight.getTime() - Date.now());
     return () => clearTimeout(timer);
-  }, [summary, reload]);
-  return summary;
+  }, [summary, reload, enabled]);
+  return enabled ? summary : null;
 }
 
 const unique = (events: WorkCheck[]) => [...new Map(events.map(e => [e.key, e])).values()];

@@ -21,8 +21,8 @@ function setup() {
   hosts.push(service);
   return service;
 }
-afterEach(() => {
-  for (const h of hosts.splice(0)) { h.devices.stop(); h.store.close(); }
+afterEach(async () => {
+  for (const h of hosts.splice(0)) { await h.stopWorkflows(); h.store.close(); }
   vi.restoreAllMocks();
 });
 
@@ -51,6 +51,59 @@ async function connect(rights: DeviceRight[]) {
   }
   return { command, server, client, devices, seed, store, id: pending.id, address, peer:peer! };
 }
+
+it("stops both sides on plugin removal, keeps grants and requires a fresh local listener", async () => {
+  const { server, client, devices, command, peer, id, seed } = await connect(["reading", "screen"]);
+  const s = seed();
+  await command({ op: "mobile", command: { type: "screen", start: true, ticket: randomUUID() } });
+  await devices.configure({ op: "invite" });
+  expect(devices.state().invitation).toBeDefined();
+  expect(devices.reading({ session: s.id }).enabled).toBe(true);
+  await server.internalPlugins.change("remote", { action: "uninstall" });
+  expect(devices.state()).toMatchObject({ trusted: [{ id, rights: ["reading", "screen"] }], screenRequests: [] });
+  expect(devices.state().address).toBeUndefined();
+  expect(devices.state().invitation).toBeUndefined();
+  expect(devices.reading({ session: s.id }).enabled).toBe(false);
+  await expect(devices.configure({ op: "enable", address: "127.0.0.1" })).rejects.toThrow("停用");
+  await expect(command({ op: "list" })).rejects.toThrow("连接");
+  await server.internalPlugins.change("remote", { action: "install" });
+  await server.internalPlugins.change("remote", { action: "enable" });
+  expect(devices.state().address).toBeUndefined();
+  const reopened = await devices.configure({ op: "enable", address: "127.0.0.1" });
+  await client.devices.configure({ op: "relocate", id: peer.id, address: reopened.address });
+  expect((await command({ op: "list" })).sessions).toHaveLength(1);
+  await client.internalPlugins.change("remote", { action: "disable" });
+  expect(client.devices.state().peers).toHaveLength(1);
+  await expect(command({ op: "list" })).rejects.toThrow("停用");
+  await client.internalPlugins.change("remote", { action: "enable" });
+  expect((await command({ op: "list" })).sessions).toHaveLength(1);
+});
+
+it("sends only command discriminators and flags to the two remote workers", async () => {
+  const { server, client, command, seed } = await connect(["send"]);
+  const session = seed();
+  const outbound = vi.spyOn(client.internalPlugins, "call");
+  const inbound = vi.spyOn(server.internalPlugins, "call");
+  vi.spyOn(server.sessions, "sendMessage").mockResolvedValue({ mode: "start" });
+  await command({ op: "send", text: "只交给会话", sessionId: session.id, requestId: randomUUID() });
+  for (const spy of [outbound, inbound]) {
+    const entry = spy.mock.calls.find(([id, op]) => id === "remote" && op === "remote.command");
+    expect(entry?.[2]()).toEqual({ kind: "session", op: "send", upload: false, watch: false });
+  }
+});
+
+it("cancels a pending client watch when the plugin is disabled without blocking shutdown", async () => {
+  const { command, client, server, seed } = await connect([]);
+  const a = seed();
+  const seq = server.publish({ type: "session.upserted", session: a }).seq;
+  const list = { op: "list", edition: 2, directory: true, focus: true } as const;
+  const view = await command(list);
+  const seen = vi.spyOn(server.internalPlugins, "call");
+  const waiting = expect(command({ ...list, watch: { since: seq, scope: view.scope! } })).rejects.toThrow();
+  await vi.waitFor(() => expect(seen.mock.calls.some(([, op]) => op === "remote.command")).toBe(true));
+  await client.internalPlugins.change("remote", { action: "disable" });
+  await waiting;
+});
 
 it("searches earlier user and agent messages within the grant and transfers a reading position in both directions",async()=>{
   const {command,store,seed,devices}=await connect(["reading"]);
@@ -519,4 +572,27 @@ it("cannot reauthorize a device by finishing a model lookup after revocation",as
   await expect(pending).rejects.toThrow("授权已变化");
   expect(create).not.toHaveBeenCalled();
   expect(devices.state().trusted).toEqual([]);
+});
+
+it("rejects a deferred write from the previous listener after disabling and re-enabling the plugin", async () => {
+  const { server, client, peer, devices, command, seed } = await connect(["create"]);
+  const session = seed();
+  let finish!: (value: ReturnType<typeof channelOptions>) => void;
+  const result = new Promise<ReturnType<typeof channelOptions>>(resolve => { finish = resolve; });
+  const choices = vi.spyOn(server.config, "choices").mockReturnValue(result);
+  const create = vi.spyOn(server.tasks, "createTask").mockResolvedValue({ task: server.store.getTask(session.taskId!)!, session });
+  const action = { op: "create", text: "task", options: { model: "astra", effort: "high" }, requestId: randomUUID() } as const;
+  const pending = expect(command(action)).rejects.toThrow(/连接/);
+  await vi.waitFor(() => expect(choices).toHaveBeenCalled());
+  await server.internalPlugins.change("remote", { action: "disable" });
+  await pending;
+  await server.internalPlugins.change("remote", { action: "enable" });
+  const reopened = await devices.configure({ op: "enable", address: "127.0.0.1" });
+  await client.devices.configure({ op: "relocate", id: peer.id, address: reopened.address });
+  finish(channelOptions());
+  // Finishing the stale lookup cannot reserve the request ID or open a task.
+  expect((await command({ op: "receipt", checkId: action.requestId })).confirmed).toBe(false);
+  expect(create).not.toHaveBeenCalled();
+  await command(action);
+  expect(create).toHaveBeenCalledTimes(1);
 });

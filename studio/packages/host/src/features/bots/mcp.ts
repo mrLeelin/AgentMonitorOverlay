@@ -9,6 +9,7 @@ import { proposalSchema } from "./release-plan.js";
 import { workSearchKey } from "./work.js";
 
 export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
+  const canSuggest = service.internalPlugins.enabled("automation") && service.internalPlugins.guard(["automation"]);
   const session = caller && service.store.getSession(caller.sessionId);
   const operationId = z.string().min(1).max(80).regex(/^[\w-]+$/u);
   const botId = z.string().min(1).max(80);
@@ -76,16 +77,17 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       if (!caller) throw new HostError("read_only", "请在本机任务或机器人主会话中核对建议。");
       return service.bots.suggestionStatus(caller.sessionId, args.bot, args.ids);
     }),
-  }, {
+  }, ...(canSuggest ? [{
     name: BOT_SUGGEST_TOOL, title: "给用户提建议", readOnly: false, autoApprove: true,
     description: "File one suggestion on your Bot home page: something the person should look at or that is worth doing, found on a patrol (巡视) or while working. One matter per call. action is written as the message the person would send you to do it. links are URLs or project paths. The person adopts it (it prefills a new chat with you) or dismisses it; a suggestion with the same title updates the open one, and one the person handled recently is not shown again. Do not use it to report progress.",
     inputSchema: { title: z.string().min(1).max(80), reason: z.string().min(1).max(2000), action: z.string().min(1).max(4000),
       links: z.array(z.string().min(1).max(500)).max(BOT_SUGGESTION_LINK_LIMIT).optional() },
     run: (args) => write(caller, (c) => {
+      if (!canSuggest()) throw new HostError("read_only", "机器人自动化已停用或已重新启用，请刷新工具列表。");
       const { suggestion, outcome } = service.bots.suggest(c.sessionId, args);
       return { suggestionId: suggestion.id, outcome, note: outcome === "suppressed" ? "用户最近处理过同样的建议，这次不再显示。" : "已显示在你的主页，由用户决定采纳或忽略。" };
     }),
-  }, {
+  } satisfies AmoTool] : []), {
     name: BOT_TOPIC_PROPOSE_TOOL, title: "提议开专题", readOnly: false, autoApprove: true,
     description: "Propose a new topic (专题) that you would lead as its root lead (主控), when the person's request in this chat is big enough to split into several execution cards. Nothing is built yet: a card with 「同意，开专题」 and 「不用了」 appears under your reply. On agree, Studio creates the topic and a lead card from exactly what you filed here and starts you there read-only with your own model; you then split the work with task_plan_propose. Use a project id from bot_work_find in the direct home chat. If you cannot find it, ask the person to select a project. goal says what the topic must deliver; split is how you plan to divide it into cards. useWorktree false works in the project folder itself instead of a new shared worktree. Reuse operationId only to retry the same proposal. Tell the person in your reply what you proposed and wait for their click.",
     inputSchema: { operationId, workspaceId: z.string().min(1).max(200), topicTitle: z.string().min(1).max(100),

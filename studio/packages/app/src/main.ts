@@ -18,6 +18,7 @@ import { installMarksWindow } from "./marks-window.js";
 import { installOutcomeWindow } from "./outcome-window.js";
 import { installCanvasWindow } from "./canvas-window.js";
 import { installBotDesktop } from "./bot-desktop.js";
+import { desktopAccess } from "./desktop-access.js";
 import { ResizeTrace } from "./resize-trace.js";
 import { setupBotFlight } from "./bot-window.js";
 import { installFolderIpc } from "./folders.js";
@@ -649,10 +650,19 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
   // 主窗口回到屏幕中央 (Focus's menu, 2026-10-19): the workbench, at its size, in the middle of the display Focus is on
   // (where the person is looking), and in front — for a window dragged off every screen. Tests only record where.
   // Only locally selected windows are eligible. The phone never sees the picker or window names.
-  ipcMain.handle("amo:mobile-window",async(event,id?:string)=>{
+  ipcMain.handle("amo:mobile-window",async(event,id?:string,ticket?:string)=>{
     const sender=event.sender;
-    if(!host||event.senderFrame!==sender.mainFrame||new URL(sender.getURL()).origin!==new URL(process.env.AMO_STUDIO_DEV_URL??host.url).origin)throw new Error("无法读取窗口");
+    const server = host;
+    if (!server || !ticket || sender !== mainWindow?.webContents || event.senderFrame !== sender.mainFrame ||
+        new URL(sender.getURL()).origin !== new URL(process.env.AMO_STUDIO_DEV_URL ?? server.url).origin) throw new Error("无法读取窗口");
+    const verify = async () => {
+      const state = await readHostJson<import("@amo-studio/protocol").DeviceState>(server, "/api/devices");
+      if (server !== host || !state?.address || !state.screenRequests?.some(r => r.ticket === ticket &&
+          state.trusted.some(p => p.id === r.peer && p.rights.includes("screen")))) throw new Error("远程截图请求已失效。");
+    };
+    await verify();
     const sources=await desktopCapturer.getSources({types:["window"],thumbnailSize:id?{width:1600,height:1050}:{width:0,height:0}});
+    await verify();
     if(!id)return sources.map(s=>({id:s.id,name:s.name}));
     const shot=sources.find(s=>s.id===id)?.thumbnail;
     if(!shot||shot.isEmpty())throw new Error("请重新选择未最小化的窗口");
@@ -821,7 +831,8 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
       installMarksWindow({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
       installOutcomeWindow({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
       installCanvasWindow({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
-      installBotDesktop({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
+      installBotDesktop({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow,
+        access: desktopAccess(mainWindow, ipcMain, () => host) });
       if (!testMode) {
         // Displays unplugged, rearranged or rescaled: keep both windows reachable.
         const refit = () => {

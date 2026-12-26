@@ -1,6 +1,16 @@
 import { BrowserWindow, ipcMain, screen, type Size } from "electron";
 import { placeBotDesktop } from "./placement.js";
 import { installOutside } from "./outside.js";
+import type { DesktopAssistantPlan, DesktopAssistantRequest } from "@amo-studio/protocol";
+
+export type DesktopPlan = DesktopAssistantPlan;
+
+export interface DesktopAccess {
+  plan(action: DesktopAssistantRequest["action"], capture: boolean): Promise<DesktopPlan>;
+  current(version: number): boolean;
+  enabled(): boolean;
+  onRevoke(cancel: () => void): void;
+}
 
 interface Options {
   url: string;
@@ -8,10 +18,11 @@ interface Options {
   icon: string;
   testMode: boolean;
   mainWindow: BrowserWindow;
+  access: DesktopAccess;
 }
 
 // One window per robot. Reopening it preserves any draft, including its in-memory picture previews.
-export function installBotDesktop({ url, preload, icon, testMode, mainWindow }: Options) {
+export function installBotDesktop({ url, preload, icon, testMode, mainWindow, access }: Options) {
   const windows = new Map<string, BrowserWindow>();
   const expanded = new WeakMap<BrowserWindow, Size>();
 
@@ -43,10 +54,14 @@ export function installBotDesktop({ url, preload, icon, testMode, mainWindow }: 
 
   ipcMain.handle("amo:open-bot-desktop", async (event, id: unknown) => {
     if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || typeof id !== "string" || !/^[\w-]{1,80}$/u.test(id)) throw new Error("无法打开这个机器人。");
-    await openAssistant(id);
+    const { version } = await access.plan("open", false);
+    await openAssistant(id, version);
   });
-  installOutside(mainWindow,preload,testMode,openAssistant,win=>[...windows.values()].includes(win));
-  async function openAssistant(id:string) {
+  const owns = (win: BrowserWindow) => access.enabled() && !win.isDestroyed() && [...windows.values()].includes(win);
+  const cancelOutside = installOutside(mainWindow, preload, testMode, openAssistant, owns, access);
+  async function openAssistant(id: string, version: number) {
+    const available = () => !mainWindow.isDestroyed() && access.current(version);
+    if (!available()) throw new Error("桌面助手已停用或授权已变化。");
     const existing = windows.get(id);
     if (existing && !existing.isDestroyed()) {
       resize(existing, "expand");
@@ -66,13 +81,16 @@ export function installBotDesktop({ url, preload, icon, testMode, mainWindow }: 
       webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !testMode },
     });
     windows.set(id, win);
-    win.on("closed", () => windows.delete(id));
+    win.on("closed", () => { if (windows.get(id) === win) windows.delete(id); });
     win.setMenuBarVisibility(false);
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", event => event.preventDefault());
-    win.once("ready-to-show", () => win.showInactive());
+    win.once("ready-to-show", () => {
+      if (available() && windows.get(id) === win && !win.isDestroyed()) win.showInactive();
+    });
     try {
       await win.loadURL(url + "#bot-desktop?id=" + id);
+      if (!available() || windows.get(id) !== win || win.isDestroyed()) throw new Error("桌面助手窗口已关闭。");
       return win;
     } catch (error) {
       if (!win.isDestroyed()) win.destroy();
@@ -82,11 +100,14 @@ export function installBotDesktop({ url, preload, icon, testMode, mainWindow }: 
 
   ipcMain.handle("amo:dock-bot-desktop", (event, action: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || ![...windows.values()].includes(win) || event.senderFrame !== win.webContents.mainFrame) return;
+    if (!win || !owns(win) || event.senderFrame !== win.webContents.mainFrame) return;
     if (action === "left" || action === "right" || action === "fold" || action === "expand") resize(win, action);
   });
-  mainWindow.once("closed", () => {
+  function closeAll() {
+    cancelOutside();
     for (const win of windows.values()) if (!win.isDestroyed()) win.destroy();
     windows.clear();
-  });
+  }
+  access.onRevoke(closeAll);
+  mainWindow.once("closed", closeAll);
 }

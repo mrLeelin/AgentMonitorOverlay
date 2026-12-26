@@ -1,4 +1,7 @@
 import { useWorkbenchEntry } from "../lib/features.js";
+import { useAutomationAccess } from "./automationAccess.js";
+import { desktopAccess } from "../modules/desktopAccess.js";
+import { useSettings } from "../settings/useSettings.js";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, type BotFiles, type BotInput, type BotProjectNote, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconChevronRight, IconPlus, IconTrash } from "../chat/icons.js";
@@ -117,6 +120,7 @@ export function BotSettingsOverview({ link, bot, draft, state, shared, chats, op
 }) {
   const chat = useWorkbenchEntry("chat");
   const duty = useDuty();
+  const access = useAutomationAccess(link);
   const jobs = duty?.items.filter((item) => item.action.kind === "bot" && item.action.botId === bot.id) ?? [];
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
   const lastChat = chats.reduce((latest, chat) => Math.max(latest, Date.parse(chat.updatedAt)), 0);
@@ -125,6 +129,7 @@ export function BotSettingsOverview({ link, bot, draft, state, shared, chats, op
   const summary = useModelSummary(link, draft, profile);
   const workspace = state.workspaces.find((value) => value.id === draft.workspaceId);
   const schedule = (memory: boolean) => {
+    if (!(memory ? access.memory : access.patrol)) return "插件不可用";
     const active = jobs.filter((item) => item.enabled && item.action.kind === "bot" && (item.action.job === "memory") === memory);
     return active.length === 1 ? scheduleText(active[0]!.schedule) : active.length > 1 ? `${active.length} 项已开启` : "未开启";
   };
@@ -178,14 +183,15 @@ export const stationDetails = {
 } as const;
 export type StationDetail = keyof typeof stationDetails;
 
-function MaterialOptions() {
+function MaterialOptions({ link }: { link: HostLink }) {
   const enabled = useLab();
+  const { desktop } = desktopAccess(useSettings(link));
   return <details className="station-options">
     <summary>拖拽与取材</summary>
-    <p className="settings-hint">本机所有机器人共用。窗外取材会读取落点信息，贴图取景会截取附近画面。两项都开启后可用右键轮盘框选截图。</p>
+    <p className="settings-hint">本机所有机器人共用。{desktop ? "窗外取材会读取落点信息，贴图取景会截取附近画面。两项都开启后可用右键轮盘框选截图。" : "桌面助手插件不可用，已保留取材偏好。请在「设置 → 插件管理」中启用桌面助手。"}</p>
     <div className="lab-switches">
       {materialOptions.map(([id, name]) => <label key={id}>
-        <input type="checkbox" checked={enabled(id)} onChange={e => { if (!setLab(id, e.target.checked)) showError("本机无法保存取材设置。"); }} />{name}
+        <input type="checkbox" disabled={!desktop && id >= 94 && id <= 98} checked={enabled(id)} onChange={e => { if (!setLab(id, e.target.checked)) showError("本机无法保存取材设置。"); }} />{name}
       </label>)}
       <label><input type="checkbox" defaultChecked={readStored(toyKey) !== "0"} onChange={e => writeStored(toyKey, e.target.checked ? "1" : "0")} />拖动动画与气泡</label>
     </div>
@@ -248,6 +254,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
   const ordersAvailable = useWorkbenchEntry("orders");
   const chat = useWorkbenchEntry("chat");
   const duty = useDuty();
+  const access = useAutomationAccess(link);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const profile = state.profiles.find((value) => value.id === draft.profileId);
@@ -303,11 +310,11 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     const items = jobs.filter((item) => item.action.kind === "bot" && (item.action.job === "memory") === (kind === "memory"));
     const supported = kind === "patrol" || memorySupported;
     const single = supported && items.length === 1 ? items[0] : undefined;
-    const value = !supported ? "此渠道不支持" : !duty ? "读取中…" : single ? scheduleText(single.schedule)
+    const value = !access[kind] ? "插件不可用" : !supported ? "此渠道不支持" : !duty ? "读取中…" : single ? scheduleText(single.schedule)
       : items.length ? `${items.filter((item) => item.enabled).length} 项已启用` : "未设置";
     const key = kind === "patrol" ? "patrol" : "tidy";
     return row(key, value, "自动化 计划与提醒", single && <input type="checkbox" className="bot-setting-switch" role="switch"
-      aria-label={`启用${stationDetails[key][0]}`} checked={single.enabled} disabled={disabled || savingSchedule}
+      aria-label={`启用${stationDetails[key][0]}`} checked={single.enabled} disabled={disabled || savingSchedule || (!access[kind] && !single.enabled)}
       onChange={(event) => void toggleSchedule(single.id, event.currentTarget.checked)} />);
   }
 
@@ -326,7 +333,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     </select></label>;
   const autoWork = match("访问与协作 自主工作 跟进 直接开工 手动交办") && <div key="auto" className="bot-workspace-settings-schedule">
     <button type="button" className="bot-workspace-settings-row" aria-label="自主工作" aria-haspopup="dialog" onClick={() => open("scope")}>
-      <Activity aria-hidden="true" /><span>自主工作</span><small>{preferences.autonomousWork === false ? "已暂停" : "巡视与授权续办"}</small><IconChevronRight />
+      <Activity aria-hidden="true" /><span>自主工作</span><small>{preferences.autonomousWork === false ? "已暂停" : access.patrol ? "巡视与授权续办" : "授权续办"}</small><IconChevronRight />
     </button>
     <input type="checkbox" className="bot-setting-switch" role="switch" aria-label="启用自主工作" checked={preferences.autonomousWork !== false}
       disabled={disabled} onChange={e => change("preferences", { ...preferences, autonomousWork: e.currentTarget.checked })} />
@@ -406,7 +413,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     </div>}
     {(settings || collaboration) && <div className="station-config-grid">{groups}</div>}
     {settings && !groups.some(Boolean) && !showMaterials && <p className="settings-hint">未找到匹配的配置。<button type="button" className="link-btn" onClick={() => setQuery("")}>清空搜索</button></p>}
-    {settings && showMaterials && <MaterialOptions />}
+    {settings && showMaterials && <MaterialOptions link={link} />}
     {settings && page === "设置" && !search && <div className="station-extra">
       {onShare && <button className="link-btn" type="button" aria-label="分享 Bot" onClick={onShare}><Share2 size={15}/>分享机器人</button>}
       <button className="link-btn bot-settings-delete bot-workspace-settings-delete" type="button" disabled={!canDelete} onClick={onDelete}><IconTrash/>删除 Bot…</button>
@@ -432,6 +439,7 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
   bot: StudioBot; link: HostLink; preferences: BotPreferences; disabled: boolean; memorySupported: boolean; onChange(value: BotPreferences): void; onManage(): void;
 }) {
   const duty = useDuty();
+  const access = useAutomationAccess(link);
   const [editingPatrol, editPatrol] = useState(false);
   const [editingTime, editTime] = useState<{ jobId: string; value: string }>();
   const [period, setPeriod] = useState("4");
@@ -460,6 +468,7 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
   }
 
   function renderJob(item: DutyItem) {
+    const paused = !!access.pauseReason(item);
     const latest = duty?.runs.find((run) => run.itemId === item.id && run.endedAt);
     const running = pending?.runningItemId === item.id || duty?.running.includes(item.id);
     const daily = item.action.kind === "bot" && item.action.job === "memory" && "daily" in item.schedule ? item.schedule.daily : undefined;
@@ -467,9 +476,9 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
       <div className="bot-settings-scheduled">
         <div><strong>{item.title}</strong><small className="settings-hint">{scheduleText(item.schedule)}{latest && ` · ${latest.summary}`}</small></div>
         {daily && <button type="button" className="btn-ghost small" disabled={busy || disabled} onClick={() => editTime({ jobId: item.id, value: daily })}>修改时间</button>}
-        <button type="button" className="btn-ghost small" disabled={busy || disabled || !bot.enabled || running}
+        <button type="button" className="btn-ghost small" disabled={paused || busy || disabled || !bot.enabled || running}
           onClick={() => void runJob(item)}>{running ? "运行中…" : "运行一次"}</button>
-        <input aria-label={`启用${item.title}`} className="bot-setting-switch" type="checkbox" role="switch" checked={item.enabled} disabled={busy || disabled}
+        <input aria-label={`启用${item.title}`} className="bot-setting-switch" type="checkbox" role="switch" checked={item.enabled} disabled={busy || disabled || (paused && !item.enabled)}
           onChange={(event) => { const enabled = event.target.checked; void change(async () => setDuty(await call(link, "PATCH /api/duty/items/:id", { id: item.id }, { enabled }))); }} />
       </div>
       {editingTime?.jobId === item.id && <form className="bot-settings-schedule-form" onSubmit={(event) => {
@@ -492,7 +501,8 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
     <div className="settings-row"><button className="btn-ghost small" type="button" onClick={onManage}>管理值守</button></div>
     {(["patrol", "memory"] as const).filter(kind => !only || only === kind).map((kind) => <section key={kind} className="bot-settings-card">
       <h4>{kind === "patrol" ? "巡视" : "记忆整理"}</h4>
-      <p className="settings-hint">{kind === "patrol" ? "按计划在独立聊天里发送巡视指令。"
+      <p className="settings-hint">{!access[kind] ? `已暂停执行，保留原计划。请在「设置 → 插件管理」中检查${kind === "patrol" ? "机器人自动化" : "智能记忆"}。`
+        : kind === "patrol" ? "按计划在独立聊天里发送巡视指令。"
         : memorySupported ? "由 Bot 的 Codex 或 Claude 模型回顾近期直接聊天，将长期偏好、决定和纠正里体现的约定写入 MEMORY.md。"
         : "切换到 Codex 或 Claude 渠道后可整理记忆。"}</p>
       {(kind === "patrol" || memorySupported) && jobs.filter((item) => item.action.kind === "bot" && (item.action.job === "memory") === (kind === "memory")).map(renderJob)}
@@ -501,7 +511,7 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
         <label className="bot-form-field">巡视指令<textarea className="field" data-unsaved={!!prompt || period !== "4" || undefined} value={prompt} rows={3} maxLength={20_000} onChange={(event) => setPrompt(event.target.value)} /></label>
         <div className="settings-row">
           <button type="button" className="btn-ghost small" disabled={busy} onClick={() => editPatrol(false)}>取消</button>
-          <button type="button" className="btn-primary small" disabled={busy || disabled || !prompt.trim()} onClick={() => void change(async () => {
+          <button type="button" className="btn-primary small" disabled={!access.patrol || busy || disabled || !prompt.trim()} onClick={() => void change(async () => {
             setDuty(await call(link, "POST /api/duty/items", {}, {
               title: `${bot.name} · 巡视`, enabled: true, schedule: { every: Number(period) * 3600 },
               action: { kind: "bot", botId: bot.id, prompt: prompt.trim() },
@@ -510,7 +520,7 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
             setPrompt("");
           })}>保存计划</button>
         </div>
-      </div> : <button className="link-btn bot-settings-add" type="button" disabled={disabled || busy || !duty} onClick={() => editPatrol(true)}><IconPlus />新建巡视</button>)}
+      </div> : <button className="link-btn bot-settings-add" type="button" disabled={!access.patrol || disabled || busy || !duty} onClick={() => editPatrol(true)}><IconPlus />新建巡视</button>)}
     </section>)}
     {!only && <section className="bot-settings-card"><label className="bot-settings-summary-row"><span>多久算长期未活动</span><select className="field" value={preferences.inactiveDays} disabled={disabled}
       onChange={(event) => onChange({ ...preferences, inactiveDays: Number(event.target.value) as BotPreferences["inactiveDays"] })}>

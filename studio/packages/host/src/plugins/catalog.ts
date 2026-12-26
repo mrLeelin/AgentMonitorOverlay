@@ -2,6 +2,10 @@ import { INTERNAL_PLUGIN_API, type HostEvent, type InternalPluginPermission } fr
 import type { z } from "zod";
 import type { Operation, Output, PluginRegistration, RefreshEvent } from "./sdk.js";
 import { usageOperations, usagePlugin } from "./usage.js";
+import { automationOperations, automationPlugin } from "./automation.js";
+import { memoryOperations, memoryPlugin } from "./memory.js";
+import { remoteOperations, remotePlugin } from "./remote.js";
+import { desktopOperations, desktopPlugin } from "./desktop.js";
 import { unityOperations, unityPlugin } from "./unity.js";
 import { gorillaOperations, gorillaPlugin } from "./gorilla.js";
 import { ordersOperations, ordersPlugin } from "./orders.js";
@@ -11,7 +15,8 @@ import { chatOperations, chatPlugin } from "./chat.js";
 type Grant<K extends Operation> = { permission: InternalPluginPermission; reply: z.ZodType<Output<K>> } &
   (K extends RefreshEvent ? { kind: "event"; matches(event: HostEvent): boolean } : { kind: "request" | "tool" });
 export const operations = Object.freeze({
-  ...usageOperations, ...unityOperations, ...gorillaOperations, ...ordersOperations, ...chatOperations,
+  ...usageOperations, ...automationOperations, ...memoryOperations, ...unityOperations, ...gorillaOperations, ...ordersOperations, ...chatOperations,
+  ...remoteOperations, ...desktopOperations,
 } satisfies { [K in Operation]: Grant<K> });
 
 export function definePlugins(entries: readonly PluginRegistration[]): readonly PluginRegistration[] {
@@ -64,4 +69,4 @@ export function definePlugins(entries: readonly PluginRegistration[]): readonly 
 }
 
 // Only the reviewed payloads included in the application can be installed. Settings never supply executable code.
-export const internalCatalog = definePlugins([usagePlugin, unityPlugin, gorillaPlugin, ordersPlugin, chatPlugin]);
+export const internalCatalog = definePlugins([usagePlugin, automationPlugin, memoryPlugin, remotePlugin, desktopPlugin, unityPlugin, gorillaPlugin, ordersPlugin, chatPlugin]);

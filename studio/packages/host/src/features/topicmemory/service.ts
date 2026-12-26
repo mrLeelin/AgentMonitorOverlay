@@ -4,6 +4,7 @@ import { readModelPrefs } from "../../core/model-prefs.js";
 import { supportsIsolatedReply, type TopicMemoryOptions, type TopicMemoryPreferences, type MemoryKind, type TopicMemoryAction, type TopicMemoryQuery, type TopicMemoryView } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
+import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { clean, eligible, memories, memoryText, normalize, remember } from "../../store/topic-memory.js";
 import { localFindings, modelFindings, type Finding, type Part } from "./extract.js";
 
@@ -126,6 +127,8 @@ export class TopicMemoryFeature extends Feature<"config"> {
 
   async change(id: string, action: TopicMemoryAction) {
     this.requireLiveTopic(id);
+    if ((action.action === "run" || action.action === "backfill") && !pluginEnabled(this.store,"memory"))
+      throw new HostError("read_only", "请先在插件管理中启用智能记忆。");
     if (action.action === "run") {
       if (this.running.has(id)) return { ok: true as const };
       if (this.running.size >= maxConcurrent) throw new HostError("conflict", "已有两个专题在整理，稍后再试。");
@@ -187,7 +190,7 @@ export class TopicMemoryFeature extends Feature<"config"> {
 
   /** One batch per topic, then rotate. Older work gets a reserved slot even under sustained interactive traffic. */
   async tick(scheduled = false) {
-    if (this.sweeping || this.stopped) return;
+    if (this.sweeping || this.stopped || !pluginEnabled(this.store,"memory")) return;
     this.sweeping = true;
     try {
       // One shared clock, even with thousands of topics. Only pending queues compete for a slot.
@@ -199,7 +202,7 @@ export class TopicMemoryFeature extends Feature<"config"> {
         ORDER BY s.checked,min(q.queued)`).all(time,Number(scheduled),this.resolved(null).intervalMinutes,Math.floor(time / minute));
       const extra = new Map<string,number>();
       const next = async () => {
-        while (topics.length && !this.stopped && this.running.size < maxConcurrent) {
+        while (topics.length && !this.stopped && this.running.size < maxConcurrent && pluginEnabled(this.store,"memory")) {
           const id = String(topics.shift()!.topic);
           if (!this.running.has(id)) {
             await this.run(id, false);
@@ -254,7 +257,11 @@ export class TopicMemoryFeature extends Feature<"config"> {
     return parts;
   }
 
-  private async run(topic: string, manual: boolean) {
+  private run(topic: string, manual: boolean) {
+    return withPluginWork(this.store,"memory",() => this.organize(topic,manual));
+  }
+
+  private async organize(topic: string, manual: boolean) {
     const startedAt = now();
     const control = new AbortController();
     const config = this.settings(topic);
@@ -268,13 +275,17 @@ export class TopicMemoryFeature extends Feature<"config"> {
       if (parts.length && config.profileId) {
         this.checkChannel(config.profileId);
         const model = config.model ?? readModelPrefs(this.store)[config.profileId]?.model ?? this.requireProfile(config.profileId).model;
-        findings = await modelFindings(config.profileId,model,config.effort,parts,prior,AbortSignal.any([control.signal, AbortSignal.timeout(120000)]),input => this.runtime.replyOnly!(input));
-      } else findings = localFindings(parts);
+        findings = await modelFindings(this.store,config.profileId,model,config.effort,parts,prior,AbortSignal.any([control.signal, AbortSignal.timeout(120000)]),input => {
+          // A cold plugin start can overlap a channel, scope or source change.
+          if (!this.valid(topic,config) || !this.current(topic,parts)) throw new Error("专题或整理材料已变化。");
+          this.checkChannel(input.profileId);
+          return this.runtime.replyOnly!(input);
+        });
+      } else if (parts.length) findings = await localFindings(this.store,parts,control.signal);
       if (control.signal.aborted || !this.valid(topic,config)) return;
       this.store.transaction(() => {
         // A model saw all the inputs together. Discard the whole reply if even one moved or changed.
-        const stillCurrent = this.db.prepare("SELECT 1 FROM tm_queue WHERE revision=? AND topic=? AND position=?");
-        if (parts.some(p => !stillCurrent.get(p.revision,topic,p.position))) return;
+        if (!this.current(topic,parts)) return;
         for (const [index,part] of parts.entries()) {
           for (const finding of findings.filter(d => d.index === index)) {
             if (this.db.prepare("SELECT 1 FROM tm_suppressed WHERE topic=? AND norm=?").get(topic,normalize(clean(finding.text)))) continue;
@@ -302,8 +313,14 @@ export class TopicMemoryFeature extends Feature<"config"> {
   }
 
   private valid(topic: string, config: Settings) {
+    if (!pluginEnabled(this.store,"memory")) return false;
     const p = this.store.getTopic(topic);
     return !!p && !p.archivedAt && this.settings(topic).generation === config.generation;
+  }
+
+  private current(topic: string, parts: Part[]) {
+    const stillCurrent = this.db.prepare("SELECT 1 FROM tm_queue WHERE revision=? AND topic=? AND position=?");
+    return parts.every(p => stillCurrent.get(p.revision,topic,p.position));
   }
 
   private checked(topic: string, startedAt: string, error: string | null) {

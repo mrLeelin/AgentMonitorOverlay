@@ -20,6 +20,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
   restart: (): Promise<void> => electron.ipcRenderer.invoke("amo:restart"),
   workbenchReady: (url: string) => electron.ipcRenderer.send("amo:workbench-ready", url),
+  desktopAccess: (url: string, revision: number, enabled: boolean) => electron.ipcRenderer.send("amo:desktop-access", url, revision, enabled),
   openOutcome: (target: OutcomeWindowTarget) => electron.ipcRenderer.invoke("amo:open-outcome", target),
   currentOutcome: () => electron.ipcRenderer.invoke("amo:outcome-current"),
   onOutcome: (cb: (target: OutcomeWindowTarget | null) => void) => onDesktopEvent("amo:outcome-target", cb),
@@ -184,7 +185,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
   openViewer: (target: { path: string; pack?: string; item?: string; workspaceId?: string; line?: number; endLine?: number; mode?: "file" | "changes"; sessionId?: string; remote?: string; cwd?: string }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-viewer", target),
   /** Viewer windows only: 固定 this window (the next file opens another), and whether it is. */
-  mobileWindow: (id?:string) => electron.ipcRenderer.invoke("amo:mobile-window",id),
+  mobileWindow: (id?:string, ticket?:string) => electron.ipcRenderer.invoke("amo:mobile-window",id,ticket),
   captureOutcome: (rect: Electron.Rectangle): Promise<string> => electron.ipcRenderer.invoke("amo:outcome-frame", rect),
   pinViewer: (): Promise<boolean> => electron.ipcRenderer.invoke("amo:viewer-pin"),
   viewerState: (): Promise<{ pinned: boolean }> => electron.ipcRenderer.invoke("amo:viewer-state"),

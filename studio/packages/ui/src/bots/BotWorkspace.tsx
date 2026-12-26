@@ -14,6 +14,7 @@ import { ActionMenu } from "../lib/ActionMenu.js";
 import { needsPerson, relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import { scheduleText } from "../settings/DutyPage.js";
+import { useAutomationAccess } from "./automationAccess.js";
 import { useStationRequests } from "./stationData.js";
 import { openStation, openWorkAccess } from "./botSurface.js";
 import { Activity, Orbit, BookOpen, Users, ArrowUpRight, History, Files } from "lucide-react";
@@ -75,6 +76,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
   const collapsed = useRef<HTMLButtonElement>(null);
   const id = useId();
   const duty = useDuty();
+  const access = useAutomationAccess(link);
   const { tasks, workspaces, profiles, sessions } = state;
   const chats = sessions.filter((session) => session.taskId === bot.taskId && !!bot.taskId && session.kind === "main" && !session.parentId)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -213,8 +215,8 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
             <button type="button" onClick={() => openWorkAccess(bot.id)} title="工作范围与自主工作">{workspace?.name ?? "工作范围"} · {work.board?.projects.length ?? "—"} 个可见项目</button>
             <button type="button" onClick={() => openStation(bot.id, "设置")} title="机器人设置中的执行权限">权限 · {permission ? permissionLabels[permission] ?? "自定义" : "待核对"}</button>
             {bot.preferences?.autonomousWork !== false && <button type="button" onClick={() => openWorkAccess(bot.id)}>自主工作已开</button>}
-            {inspection && <button type="button" onClick={() => openStation(bot.id, "自动化")}>巡视{bot.preferences?.autonomousWork === false ? "已暂停" : "已开"} · {patrols.length} 项</button>}
-            {memory?.enabled && <button type="button" onClick={() => openStation(bot.id, "自动化")}>记忆整理已开</button>}
+            {inspection && <button type="button" onClick={() => openStation(bot.id, "自动化")}>巡视{!access.patrol || bot.preferences?.autonomousWork === false ? "已暂停" : "已开"} · {patrols.length} 项</button>}
+            {memory?.enabled && <button type="button" onClick={() => openStation(bot.id, "自动化")}>记忆整理{access.memory ? "已开" : "已暂停"}</button>}
             {teamTasksEnabled && bot.preferences?.allowPlaneIntake !== false && <button type="button" onClick={() => openStation(bot.id, "接收与接单")}>允许接单</button>}
           </div>
         </div>
@@ -280,7 +282,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
             <BotWorkspaceFiles link={link} bot={bot} />
           </details>
           <button type="button" className="bot-workspace-line" onClick={() => openStation(bot.id, "自动化")}><IconClock/>自动化
-            <small>{bot.preferences?.autonomousWork !== false && inspection?.enabled ? "巡视 " + scheduleText(inspection.schedule) : "巡视未开启"}{memory?.enabled && " · 记忆整理 " + scheduleText(memory.schedule)}</small></button>
+            <small>{bot.preferences?.autonomousWork !== false && inspection?.enabled ? access.patrol ? "巡视 " + scheduleText(inspection.schedule) : "巡视已暂停" : "巡视未开启"}{memory?.enabled && (access.memory ? " · 记忆整理 " + scheduleText(memory.schedule) : " · 记忆整理已暂停")}</small></button>
         </div>}
         {tab === "changes" && <BotChangesView link={link} session={activeSession} summary={reviewSummary} workspaces={workspaces} variant="panel" />}
       </div>

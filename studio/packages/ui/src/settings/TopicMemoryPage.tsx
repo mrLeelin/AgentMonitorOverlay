@@ -7,6 +7,7 @@ import { EffortPicker } from "../chat/EffortPicker.js";
 import { ModelRow } from "../newtask/ModelRow.js";
 import { pickable } from "../lib/profiles.js";
 import { SettingActions, SettingCard, SettingField } from "./SettingField.js";
+import { useAutomationAccess } from "../bots/automationAccess.js";
 
 type Props = { link: HostLink; profiles: readonly ModelProfile[] };
 export const memoryPreferencesChanged = "amo-topic-memory-preferences";
@@ -62,6 +63,7 @@ type FormProps = Props & {
 };
 
 export function MemoryPreferencesForm({ link, profiles, topicId, saved, compact, onSave, onBusy }: FormProps) {
+  const { memory } = useAutomationAccess(link);
   const id = useId();
   const [minutes, setMinutes] = useState(String(saved.intervalMinutes));
   const [channel, setChannel] = useState(saved.profileId ?? "");
@@ -128,6 +130,7 @@ export function MemoryPreferencesForm({ link, profiles, topicId, saved, compact,
       onChange={next => { changed(); setEffort(next ?? ""); }} onOpen={() => setOpen(false)} onModel={() => setOpen(true)} />
   ) : null;
   const fields = <>
+    {!memory && <div className={compact ? "memory-row" : "settings-card-row"}><span className="settings-hint" role="status">整理已暂停，已有记忆和设置会保留。请在「设置 → 插件管理」中检查智能记忆。</span></div>}
     {field("整理间隔","minutes","可选 1 至 1440 分钟。没有新增内容时不调用模型。",<div className="memory-interval">
       {!compact && <div className="memory-presets" role="group" aria-label="常用间隔">
         {[1,5,10,30,60].map(n => <button type="button" key={n} disabled={busy} aria-label={n + " 分钟"} aria-pressed={n === interval} onClick={() => { changed(); setMinutes(String(n)); }}>{n}</button>)}

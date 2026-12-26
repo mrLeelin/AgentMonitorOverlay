@@ -9,20 +9,27 @@ const rights = {send:"发送消息和回答问题", create:"新建并执行任�
 export function DevicesPage({ state }: {state:StateSnapshot}) {
   const desk = useDesk();
   const [remote,setRemote]=useState(desk.managePeers);
+  if (!desk.enabled) return <section className="device-shell dc dc-desktop" data-testid="devices-unavailable">
+    <div className="dc-host" role="status">{desk.settingsLoaded ? <>
+      <h2>远程控制插件不可用</h2>
+      <p>已保留配对记录。请在「设置 → 插件管理 → 内部插件」中启用远程控制。</p>
+      <p>若要允许其他设备访问本机，启用插件后请在此重新开启连接。</p>
+    </> : "正在读取插件状态…"}</div>
+  </section>;
   return <section className="device-shell dc dc-desktop">
     <nav><button aria-pressed={!remote} onClick={()=>setRemote(false)}>允许连接本机</button><button aria-pressed={remote} onClick={()=>setRemote(true)}>连接其他电脑</button></nav>
     {remote ? <ComputerList/> : <Hosting bridge={desk.manager} snapshot={state}/>}
   </section>;
 }
-function WindowRequest({peer,submit}:{peer?:string;submit:(image?:string)=>void}){
+function WindowRequest({peer,ticket,submit}:{peer?:string;ticket:string;submit:(image?:string)=>void}){
   const [rows,set]=useState<{id:string;name:string}[]>([]),[image,show]=useState(""),[error,warn]=useState("");
   const [selected,select]=useState("");
-  const capture=(window.amo as {mobileWindow?:(id?:string)=>Promise<unknown>}|undefined)?.mobileWindow;
+  const capture=(window.amo as {mobileWindow?:(id:string|undefined,ticket:string)=>Promise<unknown>}|undefined)?.mobileWindow;
   async function pick(id?:string){
     show("");warn("");select(id??"");
     try{
       if(!capture)throw new Error("请使用已更新的 Studio 桌面端");
-      const result=await capture(id);
+      const result=await capture(id,ticket);
       if(!id)set(result as typeof rows);
       else if(typeof result==="string"&&result.length<=1500000)show(result);
       else warn("图片过大，请缩小窗口后重试");
@@ -96,7 +103,7 @@ function Hosting({bridge,snapshot}:{bridge:Bridge;snapshot:StateSnapshot}) {
     </div>}
     {pending && <GrantEditor key={pending.id} snapshot={snapshot} busy={busy} label={pending.name+" 请求连接 · "+pending.address}
       cancel={()=>void act({op:"cancel"})} submit={(grant,check)=>void act({op:"allow",id:pending.id,grant,check,personalConfirmed:grant.mode==='personal'})}/>}
-    {state.screenRequests?.map(r=><WindowRequest key={r.ticket} peer={state.trusted.find(p=>p.id===r.peer)?.name} submit={image=>void act({op:"shareWindow",id:r.peer,ticket:r.ticket,image})}/>)}
+    {state.screenRequests?.map(r=><WindowRequest key={r.ticket} ticket={r.ticket} peer={state.trusted.find(p=>p.id===r.peer)?.name} submit={image=>void act({op:"shareWindow",id:r.peer,ticket:r.ticket,image})}/>)}
     <h3>已授权设备 · {state.trusted.length}</h3>
     {!state.trusted.length && <p>配对后可在这里撤销访问权限。</p>}
     {state.trusted.map(t=>editing===t.id ? <GrantEditor key={t.id} label={"修改 "+t.name+" 的权限"} snapshot={snapshot} initial={t} busy={busy}

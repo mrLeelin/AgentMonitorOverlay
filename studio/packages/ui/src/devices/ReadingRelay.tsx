@@ -1,14 +1,17 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { AttachLink } from "../attach/MessageAttachments.js";
 import { call } from "../host/client.js";
+import { desktopAccess } from "../modules/desktopAccess.js";
+import { useSettings } from "../settings/useSettings.js";
 
 // Offer a jump rather than moving a live transcript under the reader.
 export function ReadingRelay({session,reveal}:{session:string;reveal:string}){
   const link=useContext(AttachLink),anchor=useRef<HTMLSpanElement>(null);
+  const enabled=desktopAccess(useSettings(link ?? {url:"", token:""})).remote;
   const [item,show]=useState("");
   useEffect(()=>{
     show("");
-    if(!link||!anchor.current)return;
+    if(!enabled||!link||!anchor.current)return;
     const container=anchor.current.parentElement;
     let el=container;
     while(el&&!["scroll","auto"].includes(getComputedStyle(el).overflowY))el=el.parentElement;
@@ -33,7 +36,7 @@ export function ReadingRelay({session,reveal}:{session:string;reveal:string}){
       scroll.addEventListener("scroll",remember);
     }).catch(()=>{});
     return ()=>{active=false;clearTimeout(timer);scroll.removeEventListener("scroll",remember);};
-  },[link,session]);
+  },[link,session,enabled]);
   function jump(){
     show("");window.dispatchEvent(new CustomEvent(reveal,{detail:item}));
     let attempts=0;

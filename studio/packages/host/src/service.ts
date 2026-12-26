@@ -237,6 +237,13 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       },
     });
     const unbind = bindPluginManager(store, this.internalPlugins);
+    const refreshDuty = () => this.duty.changed();
+    this.internalPlugins.attach("memory", { pause: refreshDuty, resume: refreshDuty });
+    this.internalPlugins.attach("remote", { pause: () => this.devices.stop() });
+    this.internalPlugins.attach("automation", {
+      pause: () => { this.checks.pause(); refreshDuty(); },
+      resume: () => { this.checks.resume(); refreshDuty(); },
+    });
     this.lifecycle.onStop(unbind);
     this.hooks = installModules(this, this.integrations.installed);
     this.retention = moduleRetention(this, this.integrations.installed);

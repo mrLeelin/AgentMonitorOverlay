@@ -18,6 +18,7 @@ import { BotEntityDialog } from "./BotEntityDialog.js";
 import { botSettingsSave } from "./BotSettingsSave.js";
 import { BotAutomation, BotMemoryFiles, BotNotificationSettings, BotPreference, BotReceptionSettings, BotSettingsOverview, BotWorkspaceSettingsOverview, botSettingsTabs, stationDetails, type StationSurface, type StationDetail, type BotMemoryPage, type BotSettingsTab } from "./BotSettingsSections.js";
 import { useSettings } from "../settings/useSettings.js";
+import { automationAccess } from "./automationAccess.js";
 import { useLiveResource } from "../host/live.js";
 import "./BotWorkspaceSettings.css";
 
@@ -365,7 +366,9 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
               {!preferences.workProjectIds.length && <p className="settings-hint">未选择任何项目，无法查找或交办。</p>}
             </div>}
           </div>
-          <BotPreference label="允许自主工作" hint="按已设置的巡视计划工作，也可在前置任务验收后执行你授权的工作。关闭后保留提醒、私聊、记忆整理和已开始的工作。"
+          <BotPreference label="允许自主工作" hint={automationAccess(liveSettings).patrol
+            ? "按已设置的巡视计划工作，也可在前置任务验收后执行你授权的工作。关闭后保留提醒、私聊、记忆整理和已开始的工作。"
+            : "可在前置任务验收后执行你授权的工作。巡视已暂停，请在「设置 → 插件管理」中检查机器人自动化。"}
             checked={preferences.autonomousWork !== false} disabled={busy} onChange={autonomousWork => change("preferences", { ...preferences, autonomousWork })} />
           {section === "access" && <HomeWorkGrants link={link} id={id} state={state}/>}
           {preferences.directWork && !("homeWorkMode" in preferences) && <button type="button" className="link-btn" disabled={busy}

@@ -12,6 +12,7 @@ import { useDialogSize } from "../lib/dialogSize.js";
 import { Modal } from "../lib/Modal.js";
 import { SESSION_LOOK } from "../lib/status.js";
 import { useSettings } from "../settings/useSettings.js";
+import { desktopAccess } from "../modules/desktopAccess.js";
 import { WindowControls, WindowPlaceholder } from "../shell/WindowControls.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { targetFrame } from "./botFlight.js";
@@ -24,7 +25,8 @@ import { useBots } from "./roster.js";
 import "./botDrag.css";
 import "./botDesktop.css";
 
-export async function openBotDesktop(id: string) {
+export async function openBotDesktop(link: HostLink, id: string) {
+  if (!desktopAccess(useSettings.peek(link)).desktop) throw new Error("请先在插件管理中启用桌面助手。");
   if (!window.amo?.openBotDesktop) throw new Error("桌面助手需要新版 Studio 桌面端。");
   await window.amo.openBotDesktop(id);
 }
@@ -99,11 +101,12 @@ export function BotDesktopDrop({ link, bots, live, state, suspended }: { link: H
 export function BotDesktop({ link, bot, state, onClose, onCollect, compact }: { link: HostLink; bot: StudioBot; state: StateSnapshot; onClose: () => void; onCollect(): void; compact?: boolean }) {
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(false);
+  const { desktop } = desktopAccess(useSettings(link));
   return <section className="robot-desktop-entry">
     <button type="button" className="btn-ghost" onClick={onCollect}>{compact && <Folder />}资料收集</button>
-    <button type="button" className="btn-ghost" aria-label={compact ? "打开桌面助手" : undefined} disabled={opening || !bot.enabled} onClick={() => {
+    <button type="button" className="btn-ghost" aria-label={compact ? "打开桌面助手" : undefined} disabled={opening || !bot.enabled || !desktop} title={desktop ? undefined : "请先在插件管理中启用桌面助手"} onClick={() => {
       setOpening(true);
-      void openBotDesktop(bot.id).then(onClose, reason => { setOpening(false); setError(String(reason)); });
+      void openBotDesktop(link, bot.id).then(onClose, reason => { setOpening(false); setError(String(reason)); });
     }}>{compact ? <><Monitor />桌面助手</> : "打开桌面助手"}</button>
     <details><summary><Paperclip /> 拖入文件或粘贴截图</summary>
       <DesktopDraft bot={bot} link={link} live state={state}/>
@@ -121,13 +124,16 @@ export function BotDesktopApp() {
   const link = host.kind === "ready" ? host.link : previous;
   useLayoutEffect(() => { setPrevious(link); }, [link]);
   const settings = useSettings(link);
-  const bots = useBots(link, settings?.botsEnabled !== false);
+  // A fault can be retried. Keep an already open local draft mounted until explicit revocation.
+  const plugin = settings?.internalPlugins?.find(p => p.id === "desktop");
+  const available = desktopAccess(settings).desktop || (plugin?.state === "faulted" && plugin.installed && plugin.enabled && plugin.permissions.includes("desktop.assistant"));
+  const bots = useBots(link, available && settings?.botsEnabled !== false);
   const id = new URLSearchParams(location.hash.split("?")[1]).get("id");
   const draftKey = useMemo(() => crypto.randomUUID(), [link.url, link.token, id]);
   const bot = bots.find(b => b.id === id);
   useEffect(() => { document.title = bot ? bot.name + " · 桌面助手" : "桌面助手"; }, [bot?.name]);
-  if (!bot || settings?.botsEnabled === false) return <WindowPlaceholder title="桌面助手" maximize={false}>
-    {host.kind === "offline" ? host.reason : host.kind === "connecting" ? "正在连接工作台…" : settings?.botsEnabled === false ? "已关闭机器人功能" : "正在查找机器人，请确认它仍在侧栏中。"}
+  if (!available || !bot || settings?.botsEnabled === false) return <WindowPlaceholder title="桌面助手" maximize={false}>
+    {host.kind === "offline" ? host.reason : host.kind === "connecting" || !settings ? "正在连接工作台…" : !available ? "桌面助手插件不可用" : settings.botsEnabled === false ? "已关闭机器人功能" : "正在查找机器人，请确认它仍在侧栏中。"}
   </WindowPlaceholder>;
   return <DesktopDraft key={draftKey} bot={bot} link={link} live={host.kind === "ready" && host.live} desktop state={host.kind === "ready" ? host.state : undefined} />;
 }
@@ -141,14 +147,17 @@ function videoFile(file: File) {
 export function DesktopDraft({ bot, link, live, desktop, state, files, initialText }: { bot: StudioBot; link: HostLink; live: boolean; desktop?: boolean; state?: StateSnapshot; files?: File[]; initialText?: string }) {
   const attach = useAttachments(link);
   const enabled = useLab();
+  const assistant = desktopAccess(useSettings(link)).desktop;
+  const canPreviewVideo = assistant && enabled(98);
+  const canPreviewLink = assistant && enabled(95);
   const [outside,setOutside] = useState<OutsideDrop>();
   const [screenshots,setScreenshots] = useState<File[]>([]);
   const [videos, setVideos] = useState<File[]>([]);
-  const video = enabled(98) ? videos[0] : undefined;
+  const video = canPreviewVideo ? videos[0] : undefined;
   const [over,setOver] = useState("");
   const body = useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    if (!desktop || !window.amo?.onOutside) return;
+    if (!desktop || !assistant || !window.amo?.onOutside) return;
     let live=true;
     async function receive() {
       try {
@@ -165,7 +174,7 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
     const off=window.amo.onOutside(()=>void receive());
     queueMicrotask(()=>{if(live) void receive();});
     return ()=>{live=false;off();};
-  },[desktop]);
+  },[desktop,assistant]);
   function append(value:string) {
     setDraft(old=>old.trim() ? old+"\n"+value : value);
   }
@@ -178,12 +187,13 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
   const accept = useCallback((list: File[]) => {
     const movies = list.filter(videoFile);
     if (movies.length) {
-      if (enabled(98)) queueVideos(movies);
+      if (canPreviewVideo) queueVideos(movies);
+      else if (!assistant) setError("请先在插件管理中启用桌面助手，再使用视频选帧。");
       else setError("视频选帧已关闭，未加入视频。可在机器人配置的「拖拽与取材」中开启。");
     }
     const rest = list.filter(f => !videoFile(f));
     if (rest.length) attach.addDropped(rest);
-  }, [enabled, queueVideos, attach.addDropped]);
+  }, [assistant, canPreviewVideo, queueVideos, attach.addDropped]);
   const imported = useRef<File[] | undefined>(undefined);
   useEffect(() => {
     if (!files || imported.current === files) return;
@@ -296,9 +306,9 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
       e.preventDefault();
       if (busy) return;
       if (attach.onDragOver(e)) {
-        setOver(enabled(98) && [...e.dataTransfer.items].some(i=>i.type.startsWith("video/")) ? "松手在本机选帧" : "");
+        setOver(canPreviewVideo && [...e.dataTransfer.items].some(i=>i.type.startsWith("video/")) ? "松手在本机选帧" : "");
         setHover(true);
-      } else if (enabled(95) && e.dataTransfer.types.includes("text/uri-list")) {
+      } else if (canPreviewLink && e.dataTransfer.types.includes("text/uri-list")) {
         e.dataTransfer.dropEffect="copy";setOver("松手预览网页链接");setHover(true);
       }
     }}
@@ -307,7 +317,7 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
       e.preventDefault(); setHover(false); setOver("");
       if (busy) return;
       if (e.dataTransfer.files.length) accept([...e.dataTransfer.files]);
-      else if (enabled(95) && e.dataTransfer.types.includes("text/uri-list")) {
+      else if (canPreviewLink && e.dataTransfer.types.includes("text/uri-list")) {
         const url=outsideLink(e.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(row=>row && !row.startsWith("#")) || "");
         if (!url) {setError("仅支持 HTTP 或 HTTPS 网页链接。");return;}
         setOutside({kind:"web",url,title:"拖入的链接",token:crypto.randomUUID()});body.current?.scrollTo(0,0);
@@ -330,13 +340,13 @@ export function DesktopDraft({ bot, link, live, desktop, state, files, initialTe
     </header>}
     <div ref={body} className="robot-desktop-body" hidden={folded}>
       {desktop && <div className="robot-desktop-label">桌面助手 <span>拖动标题栏移动</span></div>}
-      {outside && <OutsideCard entry={outside} key={outside.token} disabled={busy || processing} beginPreparation={beginPreparation} dismiss={()=>setOutside(undefined)} append={append}
+      {assistant && outside && <OutsideCard entry={outside} key={outside.token} disabled={busy || processing} beginPreparation={beginPreparation} dismiss={()=>setOutside(undefined)} append={append}
         addImage={f=>attach.addImages([f])} addPath={p=>attach.addFiles([p])} preview={f=>queueVideos([f])}/>}
       {video && videos.length > 1 && <small role="status">还有 {videos.length - 1} 段视频排队，关闭当前预览后查看下一段。</small>}
       {video && <OutsideVideo file={video} disabled={busy || processing} beginPreparation={beginPreparation} onClose={()=>setVideos(list=>list.slice(1))} onFrame={(f,t)=>{attach.addImages([f]);append("请分析第 "+t.toFixed(2)+" 秒的画面。");}}/>}
-      {((!outside && !video) || hover) && <div className="robot-desktop-drop">
+      {((!assistant || !outside && !video) || hover) && <div className="robot-desktop-drop">
         <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={42} />
-        <div><strong>{hover && over ? over : action}</strong><p>图片以附件发送，{enabled(98) && "视频可选帧，"}其他文件只引用路径。</p></div>
+        <div><strong>{hover && over ? over : action}</strong><p>图片以附件发送，{canPreviewVideo && "视频可选帧，"}其他文件只引用路径。</p></div>
       </div>}
       <div className="robot-desktop-files">
         {attach.images.map(image => <div key={image.key} data-state={image.state}><img src={image.preview} alt={image.name} />

@@ -7,6 +7,7 @@ import { choicesFor, verified, forNewSession, tuningSchema } from "./models.js";
 import { deskSchema, executeDesk } from "./desk.js";
 import { sessionMoving } from "../../core/shared.js";
 import { DeviceError, hash } from "./transport.js";
+import { deviceRight } from "../../plugins/remote.js";
 import { missed } from "./watch.js";
 import { history, projectItem } from "./projection.js";
 import { companion, readDocument } from "./documents.js";
@@ -22,7 +23,7 @@ const offset = z.number().int().min(0).max(20*1024*1024);
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/).optional();
 export const grantSchema = z.object({
   mode:z.enum(["selected","personal"]).optional(),workspaceId:z.string().max(160),profileId:z.string().max(160),extraWorkspaces:z.array(id).max(50).optional(),extraProfiles:z.array(id).max(50).optional(),
-  rights:z.array(z.enum(["send","create","stop","approve","files","details","documents","manage","organize","dispatch","configureBots","reviewWork","upload","source","board","screen","reading"])).max(17),
+  rights:z.array(deviceRight).max(17),
 });
 export const actionSchema = z.discriminatedUnion("op", [
   deskSchema,

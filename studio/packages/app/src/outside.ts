@@ -7,6 +7,7 @@ import { inspectOutside } from "./outside-target.js";
 import { beside, outsideClip, regionArea, regionClip, regionOutline, releaseFrame, reviewPoint, type DragFace, type OutsideDelivery, type OutsideDrop, type ReviewMaterial } from "./outside-view.js";
 import { outsideGhost } from "./outside-ghost.js";
 import { reviewDrag } from "./review-drag.js";
+import type { DesktopAccess, DesktopPlan } from "./bot-desktop.js";
 
 const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <style>body{margin:0;overflow:hidden;user-select:none}body.picking{background:#101d3210;height:100vh;cursor:crosshair}
@@ -73,7 +74,7 @@ async function scene(point: Point, preview?: Promise<string | undefined>): Promi
   return { ...target, token:randomUUID(), preview: await preview };
 }
 
-export function installOutside(main: BrowserWindow, preload:string, testing:boolean, openAssistant:(id:string)=>Promise<BrowserWindow>, owns:(win:BrowserWindow)=>boolean) {
+export function installOutside(main: BrowserWindow, preload:string, testing:boolean, openAssistant:(id:string,version:number)=>Promise<BrowserWindow>, owns:(win:BrowserWindow)=>boolean, access: DesktopAccess) {
   const pending = new WeakMap<BrowserWindow,OutsideDelivery>();
   const active = new WeakMap<BrowserWindow,OutsideDrop>();
   const pickers = new Set<BrowserWindow>();
@@ -83,7 +84,8 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
   let selecting: ((at?: Point) => void) | undefined;
   type RegionChoice = { display?: Electron.Display; area: ReturnType<typeof regionArea>; at:Point };
   let region: { screens:Map<BrowserWindow,Electron.Display | undefined>; finish:(choice?:RegionChoice)=>void } | undefined;
-  let working = false, hidden = false, capture = false, escRegistered = false;
+  let working: symbol | undefined;
+  let hidden = false, escRegistered = false;
   const owner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => !main.isDestroyed() && event.sender===main.webContents && event.senderFrame===event.sender.mainFrame;
   const desk = (event: Electron.IpcMainInvokeEvent) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -112,7 +114,7 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
     for (const win of pickers) if (!win.isDestroyed()) win.destroy();
     pickers.clear();
   }
-  function cancel() { clearGhost(); ghost.destroy(); selecting?.(); region?.finish(); clearPickers(); restore(); }
+  function cancel() { working=undefined; clearGhost(); ghost.destroy(); selecting?.(); region?.finish(); clearPickers(); restore(); }
   function overlay(bounds:Electron.Rectangle, icon?:string, outline = false) {
     const picking = icon !== undefined || outline;
     const win = new BrowserWindow({ ...bounds, ...(testing ? { x:-32000,y:-32000 } : {}), frame:false, transparent:true, hasShadow:false, show:false,
@@ -143,10 +145,11 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
     void win.loadURL("data:text/html;charset=utf-8,"+encodeURIComponent(outline ? regionHtml : html)).catch(()=>{ if (!win.isDestroyed()) cancel(); });
     return win;
   }
-  async function showDraft(id:string, at:Point, clip:OutsideDelivery) {
+  async function showDraft(id:string, at:Point, clip:OutsideDelivery, plan:DesktopPlan, current:()=>boolean) {
+    if (!current()) return;
     restore();
-    if (main.isDestroyed()) return;
-    const win = await openAssistant(id);
+    const win = await openAssistant(id,plan.version);
+    if (!current() || !owns(win)) return;
     if (!testing) {
       const pos = beside(at,screen.getDisplayNearestPoint(at).workArea,win.getBounds());
       win.setPosition(pos.x,pos.y);
@@ -154,20 +157,19 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
     pending.set(win,clip);
     win.webContents.send("outside:available");
   }
-  async function deliver(id:string, at:Point): Promise<ReviewMaterial | undefined> {
-    working = true;
-    try {
-      const shot = !testing && capture ? () => capturePreview(at) : undefined;
-      const { item, preview } = await releaseFrame(reviews.covered(at), identified => reviews.drop(at, identified), shot);
-      if (item) return item;
-      // The test renderer must never read the user's real screen or inspect other apps.
-      const fixture = (globalThis as {__amoOutside?:OutsideDrop}).__amoOutside;
-      const clip = testing ? { ...(fixture ?? {kind:"window" as const,title:"窗外取景"}), preview:capture ? fixture?.preview : undefined, token:randomUUID() } :
-        await Promise.race([scene(at,preview),new Promise<OutsideDrop>(resolve=>setTimeout(async()=>{
-          resolve({ kind:"window", title:"窗外取景", token:randomUUID(), preview: await preview?.catch(()=>undefined) });
-        },2800).unref())]);
-      await showDraft(id,at,clip);
-    } finally { working=false; restore(); }
+  async function deliver(id:string, at:Point, plan:DesktopPlan, current:()=>boolean): Promise<ReviewMaterial | undefined> {
+    if (!current()) return;
+    const shot = !testing && plan.capture ? async () => current() ? capturePreview(at) : undefined : undefined;
+    const { item, preview } = await releaseFrame(reviews.covered(at), identified => reviews.drop(at, identified), shot);
+    if (!current()) return;
+    if (item) return item;
+    // The test renderer must never read the user's real screen or inspect other apps.
+    const fixture = (globalThis as {__amoOutside?:OutsideDrop}).__amoOutside;
+    const clip = testing ? { ...(fixture ?? {kind:"window" as const,title:"窗外取景"}), preview:plan.capture ? fixture?.preview : undefined, token:randomUUID() } :
+      await Promise.race([scene(at,preview),new Promise<OutsideDrop>(resolve=>setTimeout(async()=>{
+        resolve({ kind:"window", title:"窗外取景", token:randomUUID(), preview: await preview?.catch(()=>undefined) });
+      },plan.timeoutMs).unref())]);
+    await showDraft(id,at,clip,plan,current);
   }
   ipcMain.on("outside:ghost",(event,icon:unknown,name:unknown,style:unknown)=>{
     if (!owner(event) || selecting || region || working) return;
@@ -186,7 +188,7 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
       // The native cursor can re-enter before the renderer's pointermove reaches the bridge.
       if (!testing && reviewPoint(at,workbench,1)) { reviews.leave(); ghost.hide(); overReview = false; return; }
       const inside = reviews.move(at,face);
-      if (inside) ghost.hide();
+      if (inside || !access.enabled()) ghost.hide();
       else if (moved || overReview) ghost.move(at,face,zoom);
       overReview = inside;
     };
@@ -196,7 +198,7 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
   });
   // Like the point picker, the region picker owns a fresh mouse gesture. Each
   // sandboxed window reports local coordinates only for its own display.
-  async function selectRegion(id:string, hide:boolean) {
+  async function selectRegion(id:string, plan:DesktopPlan, current:()=>boolean) {
     const screens = new Map<BrowserWindow,Electron.Display | undefined>();
     const selection = new Promise<RegionChoice | undefined>(resolve=>{ region = {screens,finish:resolve}; });
     try {
@@ -205,29 +207,27 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
         screens.set(win,display);
         pickers.add(win);
       }
-      if (!testing && hide && main.isVisible()) { hidden=true;main.hide(); }
+      if (!testing && plan.hide && main.isVisible()) { hidden=true;main.hide(); }
       if (!testing) {
         try { escRegistered = globalShortcut.register("Escape", cancel); } catch { escRegistered = false; }
       }
-      idle = setTimeout(cancel,30000);
+      idle = setTimeout(cancel,plan.timeoutMs);
       const choice = await selection;
       if (!choice || region?.screens !== screens) return;
       const {display,at,area} = choice;
       // Remove every tint before asking for the current frame, including on mirrored screens.
-      working = true;
       clearPickers();
       if (!testing) await delay(32);
-      if (main.isDestroyed()) return;
+      if (!current()) return;
       const image = display ? await captureDisplay(display) :
         nativeImage.createFromDataURL((globalThis as {__amoOutside?:OutsideDrop}).__amoOutside?.preview ?? "");
+      if (!current()) return;
       if (!image || image.isEmpty()) throw new Error("无法截取屏幕，请重试或粘贴截图。");
       const rect = regionClip(area,image.getSize());
       if (!rect) throw new Error("选区太小，请重新框选。");
-      await showDraft(id,at,{screenshot:image.crop(rect).toPNG()});
+      await showDraft(id,at,{screenshot:image.crop(rect).toPNG()},plan,current);
     } finally {
       if (region?.screens === screens) cancel();
-      working = false;
-      restore();
     }
   }
   ipcMain.on("outside:region-update",(event,start:unknown,end:unknown,finish:unknown)=>{
@@ -248,28 +248,46 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
   ipcMain.handle("outside:drop",async(event,id:unknown,pick:unknown,icon:unknown,allowCapture:unknown)=>{
     if (!owner(event) || typeof id!=="string" || !/^[\w-]{1,80}$/.test(id) || typeof icon!=="string" || icon.length>60000 || (icon && !icon.startsWith("data:image/png;base64,"))) throw new Error("无法识别机器人。");
     if (working || selecting || region) throw new Error("请先完成上一次取景。");
-    if (typeof pick !== "boolean") {
-      if (allowCapture !== true || (pick !== "region" && pick !== "region-hidden")) throw new Error("无法开始框选截图。");
-      clearGhost();
-      ghost.destroy();
-      return selectRegion(id,pick === "region-hidden");
-    }
-    capture = allowCapture===true;
+    if (typeof pick !== "boolean" && (allowCapture !== true || (pick !== "region" && pick !== "region-hidden"))) throw new Error("无法开始框选截图。");
+    // Record the pointer on release, before the plugin's cold handshake. No capture or inspection is allowed until it returns.
     const at = point();
     if (!pick && !testing && reviewPoint(at,main.getContentBounds(),1)) { clearGhost(); return; }
     clearGhost(!pick);
-    if (!pick) return deliver(id,at);
-    ghost.destroy();
+    if (pick) ghost.destroy();
+    const request = working = Symbol();
     try {
+      // Transfers between Studio windows belong to Git Review. An unrecognized target must never fall back to screen capture here.
+      if (!pick && !access.enabled()) {
+        const item = await reviews.drop(at);
+        return working === request ? item : undefined;
+      }
+      const action = typeof pick === "boolean" ? pick ? "point" : "drop" : pick;
+      const plan = await access.plan(action,allowCapture === true);
+      const current = () => working === request && owner(event) && access.current(plan.version);
+      if (!current()) return;
+      if (plan.capture && allowCapture !== true) throw new Error("未授权截图。");
+      if (typeof pick !== "boolean") {
+        if (!plan.capture || (plan.hide && pick !== "region-hidden")) throw new Error("无法开始框选截图。");
+        return await selectRegion(id,plan,current);
+      }
+      if (!pick) return await deliver(id,at,plan,current);
       for(const display of screen.getAllDisplays()) pickers.add(overlay(display.bounds,icon));
-      if (!testing && main.isVisible()) { hidden=true;main.hide(); }
+      if (!testing && plan.hide && main.isVisible()) { hidden=true;main.hide(); }
       if (!testing) {
         try { escRegistered = globalShortcut.register("Escape", cancel); } catch { escRegistered = false; }
       }
-      idle=setTimeout(cancel,15000);
+      idle=setTimeout(cancel,plan.timeoutMs);
       const chosen = await new Promise<Point | undefined>(resolve => { selecting = resolve; });
-      if (chosen) return deliver(id,chosen);
-    } catch (e) { cancel();throw e; }
+      if (chosen && current()) return await deliver(id,chosen,plan,current);
+    } finally {
+      // Cancellation can already have admitted a new picker while an older capture was finishing.
+      if (working === request) {
+        working = undefined;
+        clearPickers();
+        reviews.clear();
+        restore();
+      }
+    }
   });
   ipcMain.on("outside:choose",(event,ok:unknown)=>{
     const win=BrowserWindow.fromWebContents(event.sender);
@@ -292,17 +310,26 @@ export function installOutside(main: BrowserWindow, preload:string, testing:bool
   // The renderer can request only the last file positively identified beneath this drop,
   // never a renderer-supplied path. Large videos stay available through the native file picker.
   ipcMain.handle("outside:media",async(event,token:unknown)=>{
-    const entry=active.get(desk(event));
+    const win=desk(event), entry=active.get(win);
     if (!entry || token!==entry.token || !entry.path || !/^[a-z]:[\\/]/i.test(entry.path) ||
       !/\.(png|jpe?g|webp|gif|mp4|webm|mov|m4v|mkv)$/i.test(entry.path)) throw new Error("请使用添加文件选择本机图片或视频。");
+    const plan = await access.plan("media",false);
+    const verify = () => {
+      if (!access.current(plan.version) || !owns(win) || active.get(win)!==entry) throw new Error("桌面助手或取材内容已变化。");
+    };
+    verify();
     const file=await open(entry.path,"r");
     try {
       const stat=await file.stat();
-      if (!stat.isFile() || stat.size>64*1024*1024) throw new Error("请用添加文件选择大视频，支持直接在本机预览。");
-      return await file.readFile();
+      verify();
+      if (!stat.isFile() || !Number.isSafeInteger(plan.maxBytes) || stat.size>Math.min(plan.maxBytes,64*1024*1024)) throw new Error("请用添加文件选择大视频，支持直接在本机预览。");
+      const bytes = await file.readFile();
+      verify();
+      if (bytes.length > stat.size) throw new Error("文件已变化，请重新取材。");
+      return bytes;
     } finally { await file.close(); }
   });
-  main.on("closed",cancel);
   main.webContents.on("render-process-gone",cancel);
   main.webContents.on("did-start-loading",cancel);
+  return cancel;
 }

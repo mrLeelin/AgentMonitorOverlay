@@ -6,6 +6,7 @@ import { Feature } from "../../core/feature.js";
 import { withoutHostEnv } from "../../runtime/agent-env.js";
 import { guardModelEnv, modelCommandProblem } from "../../runtime/agent-shell.js";
 import { lowerAgentPriority } from "../../runtime/priority.js";
+import { pluginEnabled } from "../../plugins/ports.js";
 
 // 值守 (duty, 2026-10-31, plans/issues.md): items that run at set times — every so many seconds, or once a day — and do
 // one thing: start a session with a set prompt (in a task, or a new task each time), run a command line, or run one of
@@ -153,7 +154,7 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
     };
   }
 
-  private changed(): void {
+  changed(): void {
     // Not kept in the event log: the settings page reads GET /api/duty when it opens.
     this.host.emit("event", { type: "duty.updated", duty: this.state(), seq: this.store.lastEventSeq() });
   }
@@ -336,6 +337,8 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
     const item = this.items().find((i) => i.id === id);
     if (!item) throw new HostError("not_found", `值守项 ${id} 不在了`);
     if (this.running.has(id)) throw new HostError("conflict", "它正在运行，等这次结束");
+    const missing = this.disabledPlugin(item);
+    if (missing) throw new HostError("read_only", missing + "插件已停用，请在插件管理中启用。");
     if (!this.canRunOnChannel(item)) throw new HostError("bad_request", "记忆整理支持 Codex 和 Claude 渠道。");
     const run = this.launch(item);
     // Memory finishes inside the Host. Return its final state so the response cannot replace a newer live update with “running”.
@@ -432,7 +435,7 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
 
   /** When the item runs next (ms), from its last start (or when it was last changed). */
   nextRun(item: DutyItem): number | null {
-    if (!this.canRunOnChannel(item)) return null;
+    if (this.disabledPlugin(item) || !this.canRunOnChannel(item)) return null;
     const last = this.runs().find((r) => r.itemId === item.id);
     const base = Math.max(last ? Date.parse(last.startedAt) : 0, Date.parse(item.updatedAt));
     if ("every" in item.schedule) return base + item.schedule.every * 1000;
@@ -441,6 +444,12 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
     d.setHours(h!, m!, 0, 0);
     if (d.getTime() <= base) d.setDate(d.getDate() + 1);
     return d.getTime();
+  }
+
+  private disabledPlugin({ action }: DutyItem) {
+    if (action.kind !== "bot") return;
+    const memory = action.job === "memory";
+    if (!pluginEnabled(this.store, memory ? "memory" : "automation")) return memory ? "智能记忆" : "机器人自动化";
   }
 
   private canRunOnChannel({ action }: DutyItem): boolean {
@@ -480,7 +489,7 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
 
   /** Starts a run; a session's run goes on until the session stops (tick). */
   async launch(item: DutyItem): Promise<void> {
-    if (this.running.has(item.id)) return;
+    if (this.running.has(item.id) || this.disabledPlugin(item)) return;
     const run: DutyRun = { itemId: item.id, startedAt: new Date(this.now()).toISOString(), endedAt: null, ok: null, summary: "运行中…" };
     const r: Running = { abort: new AbortController(), run };
     this.running.set(item.id, r);

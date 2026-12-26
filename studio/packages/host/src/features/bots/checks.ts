@@ -5,7 +5,8 @@ import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { botsEnabled } from "../botdata/data.js";
-import { deliverySignal, screenSignal, failureSignal, parallelSignal, fingerprint, type Signal } from "./checkSignals.js";
+import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
+import { deliverySignal, screenSignal, failureSteps, failureSignal, parallelSignal, fingerprint, type Signal } from "./checkSignals.js";
 
 const prefix = "bot.checks:";
 const daily = "bots.daily:";
@@ -20,6 +21,10 @@ type Saved = { rules: Rule[]; events: Entry[] };
 export class BotChecks {
   constructor(private host: FeatureHost<"attachments" | "bots" | "gitReview" | "orchestration">) {}
   private get store() { return this.host.store; }
+  private enabled() { return !this.stopped && pluginEnabled(this.store, "automation"); }
+  private requireEnabled() {
+    if (!this.enabled()) throw conflict("请先启用机器人自动化插件。");
+  }
   private active = new Set<string>();
   private stopped = false;
   private timers = new Map<string, NodeJS.Timeout>();
@@ -85,15 +90,36 @@ export class BotChecks {
     }
     return rows;
   }
-  focus() { return this.active.size ? this.rows() : []; }
-  board(raw: Input): CheckBoard {
+  focus() { return this.enabled() && this.active.size ? this.rows() : []; }
+  async dailyBoard(raw: Input): Promise<CheckBoard> {
+    const botId = id(raw.botId);
+    if (raw.taskId || !this.enabled() || this.store.getKv(daily + botId)?.value !== "1") return this.board(raw);
+    this.host.bots.bot(botId);
+    let candidates: WorkCheck[] = [];
+    const indices = await callPlugin(this.store, "automation", "automation.daily", () => {
+      if (this.store.getKv(daily + botId)?.value !== "1") throw conflict("每日摘要已关闭。");
+      candidates = this.rows(botId);
+      return { resolved: candidates.map(e => e.resolvedAt ?? null), today: new Date().toDateString() };
+    });
+    // Re-read visibility after IPC. A roster or project change can revoke individual records.
+    const selected = new Set(indices.map(index => {
+      if (!candidates[index]) throw conflict("每日摘要的检查记录无效。");
+      return candidates[index]!.id;
+    }));
+    return this.board(raw, selected);
+  }
+  changeBoard(raw: Input) {
+    const board = this.change(raw);
+    return raw.taskId || !board.daily ? board : this.dailyBoard(raw);
+  }
+  board(raw: Input, selected?: ReadonlySet<string>): CheckBoard {
     const botId = id(raw.botId), taskId = raw.taskId ? id(raw.taskId) : undefined;
     this.host.bots.bot(botId);
     const project = taskId ? this.scope(taskId, botId).project : undefined;
     const doc = taskId ? this.read(taskId) : undefined;
     const enabled = this.store.getKv(daily + botId)?.value === "1";
     const rules = (doc?.rules ?? []).filter(r => r.botId === botId && r.workspaceId === project?.id).map(({ trigger, mode, enabled, instruction }) => ({ trigger, mode, enabled, instruction }));
-    const events = this.rows(botId, taskId).filter(e => taskId || !e.resolvedAt || enabled && new Date(e.resolvedAt).toDateString() === new Date().toDateString());
+    const events = this.rows(botId, taskId).filter(e => taskId || !e.resolvedAt || enabled && selected?.has(e.id));
     const scheduled = taskId ? [] : [...this.active].flatMap(key => this.read(key).rules.flatMap(rule => {
       if (!rule.enabled || rule.botId !== botId) return [];
       const scope = this.valid(key, rule);
@@ -106,6 +132,7 @@ export class BotChecks {
     if (board.revision !== raw.revision) throw conflict("检查记录已更改，请刷新后确认。");
     const botId = id(raw.botId);
     if (raw.action === "daily" && typeof raw.enabled === "boolean") {
+      if (raw.enabled) this.requireEnabled();
       this.store.setKv(daily + botId, raw.enabled ? "1" : "0");
       this.host.publish({ type: "bots.changed" });
       return this.board(raw);
@@ -120,6 +147,7 @@ export class BotChecks {
           typeof input.enabled !== "boolean") throw conflict("检查规则无效。");
       const old = doc.rules.find(r => r.trigger === trigger && r.botId === botId);
       if (input.enabled) {
+        this.requireEnabled();
         if (!available || task.column === "done") throw conflict("请先核对任务状态、机器人接收开关与自主工作权限。");
         if (!this.host.bots.work.hasCheckRole(botId, task)) throw conflict("请先跟进这项工作。");
         if (mode === "execute" && raw.authorize !== true) throw conflict("授权执行需要本人确认具体工作。");
@@ -141,6 +169,7 @@ export class BotChecks {
         e.resolvedAt = now();
         if (e.dispatch === "queued") e.dispatch = "blocked";
       } else if (raw.action === "confirm" && e.mode === "propose" && !e.dispatch && e.proposal) {
+        this.requireEnabled();
         this.queue(doc, e);
       } else if (raw.action === "supplement" && e.trigger === "screen" && typeof raw.line === "number" && Number.isInteger(raw.line)) {
         const line = e.lines[raw.line];
@@ -202,13 +231,20 @@ export class BotChecks {
       this.schedule(taskId);
     }
   }
-  shutdown() {
-    this.stopped = true;
+  pause() {
+    this.dirty.clear();
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }
+  resume() {
+    if (!this.stopped) this.recover();
+  }
+  shutdown() {
+    this.stopped = true;
+    this.pause();
+  }
   private schedule(taskId: string) {
-    if (this.stopped || this.timers.has(taskId)) return;
+    if (!this.enabled() || this.timers.has(taskId)) return;
     const timer = setTimeout(() => {
       this.timers.delete(taskId);
       if (this.store.db.isOpen) void this.scan(taskId).catch(err => this.host.log("Bot check failed: " + String(err)));
@@ -216,46 +252,62 @@ export class BotChecks {
     timer.unref();
     this.timers.set(taskId, timer);
   }
-  private async parallel(task: Task): Promise<Signal | undefined> {
+  private async parallel(task: Task, verify: () => void): Promise<Signal | undefined> {
     const session = this.store.listSessions({ taskId: task.id }).filter(s => !s.archivedAt && s.runtime !== "remote" && s.kind === "main")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    try {
-      const report = await this.host.gitReview.rehearsal(task.workspaceId, task.id, session?.cwd ? session.id : undefined);
-      return parallelSignal(task.id, report);
-    } catch {
+    let report;
+    try { report = await this.host.gitReview.rehearsal(task.workspaceId, task.id, session?.cwd ? session.id : undefined); }
+    catch {
       return { key: "git:unavailable:" + task.id, lines: [{ title: "预演不可用", state: "未验证", detail: "请核对仓库、工作树和差异大小，交负责人处理。" }] };
     }
+    return parallelSignal(this.host, task.id, report, verify);
   }
   async scan(taskId: string) {
+    if (!this.enabled()) return;
     if (this.scanning.has(taskId)) { this.dirty.add(taskId); return; }
+    // Bulk recovery may involve hundreds of tasks. Reserve room for patrols and interactive requests.
+    if (this.scanning.size >= 4) { this.schedule(taskId); return; }
     this.scanning.add(taskId);
-    try {
-      this.invalidate(taskId);
-      const initial = this.read(taskId);
-      for (const r of initial.rules) {
-        const scope = this.valid(taskId, r);
-        if (!scope) continue;
-        const { task } = scope;
-        const result = this.currentResult(task);
-        const current = initial.events.find(e => e.version === r.version && !e.resolvedAt);
-        let signal: Signal | undefined;
-        if (r.trigger === "delivery" || r.trigger === "screen") {
-          if (result && current?.resultId === result.id) {
-            if (current.dispatch === "queued") this.dispatch(current);
-            continue;
-          }
-          if (result) signal = r.trigger === "screen" ? screenSignal(this.host, task, result) : deliverySignal(result);
-        } else if (r.trigger === "failures") {
-          if (task.column === "doing") signal = failureSignal(this.host, task);
-        } else {
-          signal = await this.parallel(task);
-        }
-        if (!this.store.db.isOpen) return;
-        this.apply(taskId, r, signal);
-      }
-    } finally {
+    try { await withPluginWork(this.store, "automation", () => this.scanRules(taskId)); }
+    finally {
       this.scanning.delete(taskId);
       if (this.dirty.delete(taskId)) this.schedule(taskId);
+    }
+  }
+  private async scanRules(taskId: string) {
+    this.invalidate(taskId);
+    const initial = this.read(taskId);
+    for (const r of initial.rules) {
+      const scope = this.valid(taskId, r);
+      if (!scope) continue;
+      const { task } = scope;
+      const result = this.currentResult(task);
+      const current = initial.events.find(e => e.version === r.version && !e.resolvedAt);
+      let failed: ReturnType<typeof failureSteps> | undefined;
+      const currentRule = () => {
+        if (!this.store.db.isOpen || !this.enabled()) return false;
+        const fresh = this.valid(taskId, r);
+        return fresh && this.read(taskId).rules.some(rule => rule.enabled && rule.version === r.version) &&
+          this.currentResult(fresh.task)?.id === result?.id && fresh.task.column === task.column &&
+          (!failed || fingerprint(failed) === fingerprint(failureSteps(this.host, fresh.task)));
+      };
+      const verify = () => { if (!currentRule()) throw conflict("检查条件或授权已变化。"); };
+      let signal: Signal | undefined;
+      if (r.trigger === "delivery" || r.trigger === "screen") {
+        if (result && current?.resultId === result.id) {
+          if (current.dispatch === "queued") this.dispatch(current);
+          continue;
+        }
+        if (result) signal = await (r.trigger === "screen" ? screenSignal(this.host, task, result, verify) : deliverySignal(this.host, result, verify));
+      } else if (r.trigger === "failures") {
+        if (task.column === "doing") {
+          failed = failureSteps(this.host, task);
+          signal = await failureSignal(this.host, failed, verify);
+        }
+      } else {
+        signal = await this.parallel(task, verify);
+      }
+      if (currentRule()) this.apply(taskId, r, signal);
     }
   }
 
@@ -292,10 +344,12 @@ export class BotChecks {
   }
 
   private dispatch(entry: Entry) {
-    if (this.running.has(entry.id)) return;
+    if (!this.enabled() || this.running.has(entry.id)) return;
     this.running.add(entry.id);
     const { taskId, botId } = entry;
+    let failedRevision: string | undefined;
     const verify = () => {
+      this.requireEnabled();
       const doc = this.read(taskId);
       const e = doc.events.find(x => x.id === entry.id);
       const r = doc.rules.find(x => x.version === entry.version);
@@ -304,14 +358,21 @@ export class BotChecks {
         throw conflict("原检查卡已安排复验，不重复创建任务。");
       if (!s || !r || !e || e.resolvedAt || e.dispatch !== "queued" || !e.proposal ||
           (e.resultId && this.currentResult(s.task)?.id !== e.resultId) ||
-          (r.trigger === "failures" && (s.task.column !== "doing" || failureSignal(this.host, s.task)?.key !== e.key)))
+          (r.trigger === "failures" && (s.task.column !== "doing" || failedRevision && fingerprint(failureSteps(this.host, s.task)) !== failedRevision)))
         throw conflict("任务、检查结果或授权已变化，已停止开工。");
-      return { doc, e };
+      return { doc, e, task: s.task };
     };
     const start = async () => {
-      verify();
+      const { task } = verify();
+      if (entry.trigger === "failures") {
+        const failed = failureSteps(this.host, task);
+        failedRevision = fingerprint(failed);
+        const fresh = await failureSignal(this.host, failed, verify);
+        if (fresh?.key !== entry.key) throw conflict("失败记录已变化，请重新检查。");
+        verify();
+      }
       if (entry.trigger === "parallel") {
-        const fresh = await this.parallel(this.store.getTask(taskId)!);
+        const fresh = await this.parallel(task, verify);
         if (!fresh?.related?.length || fresh.key !== entry.key) throw conflict("差异已变化，请重新预演。");
         verify();
       }
@@ -334,7 +395,7 @@ export class BotChecks {
         this.write(taskId, doc);
       }
     };
-    void start().catch(() => {
+    void withPluginWork(this.store, "automation", start).catch(() => {
       if (!this.store.db.isOpen) return;
       const doc = this.read(taskId);
       const e = doc.events.find(x => x.id === entry.id);

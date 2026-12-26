@@ -76,16 +76,22 @@ export function useDevices(bridge:Bridge,enabled=true) {
     setConnections(peers.current);setDevices(next);
   },[bridge,discard]);
   useEffect(()=>{
-    if(!enabled)return;
+    if(!enabled){
+      // A suspended desktop keeps its pairings in the Host, never a live peer session in this window.
+      peers.current={};
+      setConnections(peers.current);setDevices(undefined);notify("");
+      return;
+    }
     let live=true;
     void (async()=>{
       const p=await bridge.vault?.read<Prefs>("prefs").catch(()=>undefined);
+      if(!live)return;
       const state=await bridge.state();
       if(!live)return;
       config.current={...initial,...p};
       setPrefs(config.current);
       await resync(state,true);
-    })().catch(err=>notify(reason(err)));
+    })().catch(err=>{if(live)notify(reason(err));});
     return ()=>{live=false;configuration.current++;requests.current.clear();};
   },[bridge,resync,enabled]);
   useEffect(()=>{

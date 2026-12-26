@@ -795,6 +795,7 @@ export interface HostRoutes
   "GET /api/credentials": { req: void; res: CredentialStatus[] };
   "GET /api/stats/tokens": { req: void; res: TokenStats };
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
+  "POST /api/desktop-assistant/plan": { req: import("./internal-plugins.js").DesktopAssistantRequest; res: import("./internal-plugins.js").DesktopAssistantPlan };
   "POST /api/external-plugins/preview": { req: { source: string }; res: ExternalPreview };
   "PUT /api/external-plugins/:id": { req: ExternalChange; res: StudioSettings };
   "POST /api/external-plugins/:id/invoke": { req: ExternalInvocation; res: ExternalResponse };

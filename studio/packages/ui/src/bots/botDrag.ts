@@ -89,7 +89,8 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
   const team = origin.getAttribute("data-bot-team");
   const ids: string[] = team ? JSON.parse(team) : [id];
   const paused = !!origin.closest('[data-paused="true"]');
-  const canSnip = () => !team && !paused && !!window.amo?.outsideDrop && labEnabled(94) && labEnabled(96);
+  const assistant = () => root.hasAttribute("data-desktop-assistant");
+  const canSnip = () => assistant() && !team && !paused && !!window.amo?.outsideDrop && labEnabled(94) && labEnabled(96);
   const selection = document.getSelection();
   const selected = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
   const excerpt = selected?.toString().trim();
@@ -142,9 +143,11 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
     } catch { return ""; }
   }
   function takeOutside(pick:OutsidePick) {
+    // A plain release can still land in Git Review when the assistant is off.
+    if (pick && !assistant()) return;
     landed = true;
     const current = beginBotIntent();
-    void window.amo?.outsideDrop?.(id, pick, icon(), labEnabled(96)).then(item => {
+    void window.amo?.outsideDrop?.(id, pick, icon(), assistant() && labEnabled(96)).then(item => {
       if (item && current()) openBotAction({ ids: [id], number: "07", items: [item] });
     }).catch(error => {
       if (current()) showError(String(error).replace(/^Error: Error invoking remote method 'outside:drop': Error: /,""));
@@ -180,10 +183,10 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       ];
     }
     const items: WheelItem[] = [];
-    if (!team && !paused && window.amo?.openBotDesktop) {
+    if (assistant() && !team && !paused && window.amo?.openBotDesktop) {
       items.push({ id: "desktop", label: "桌面助手", short: "桌宠", sub: "打开独立小窗" });
     }
-    if (!team && !paused && window.amo?.outsideDrop && labEnabled(94)) {
+    if (assistant() && !team && !paused && window.amo?.outsideDrop && labEnabled(94)) {
       items.push({ id: "outside", label: "窗外取材", short: "取材", sub: "取景其他窗口", tone: "violet" });
     }
     if (!loop.length && canSnip()) items.push({ id: "snip", label: "框选截图", short: "截图", sub: "移入后框选", tone: "violet" });
@@ -208,7 +211,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       window.addEventListener("pointerdown",()=>release.abort(),untilRelease);
       effects?.outside(true);
       takeOutside(shift ? "region-hidden" : "region");
-    } else if (picked.id === "desktop") action("30", []);
+    } else if (picked.id === "desktop" && assistant()) action("30", []);
     else if (picked.id === "outside") takeOutside(true);
     else if (picked.id === "pocket") action("03", []);
     else if (picked.id === "bag") action("14", bag);
@@ -270,7 +273,8 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       stopCollecting(); frame.clear();
       if (!outside && !drop) window.amo.outsideGhost?.(icon(), name, root.dataset.botDragStyle);
       outside = true;
-      label("94","松手取景预览 · 不自动发送");
+      if (assistant()) label("94","松手取景预览 · 不自动发送");
+      else label("07","拖到 Git Review 窗口可引用文件");
       if (drop) takeOutside(false);
       return;
     }
@@ -280,9 +284,9 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       stopCollecting();
       const desktop = pad.dataset.flightPad === "30";
       const pick = pad.dataset.flightPad === "94";
-      const blocked = (desktop || pick) && (pocket || !!bag.length || !!loop.length);
+      const blocked = (desktop || pick) && (!assistant() || pocket || !!bag.length || !!loop.length);
       frame.show(pad, blocked ? "blocked" : "message", drop);
-      label(pick ? "94" : desktop ? "30" : "32", blocked ? "先松手核对资料" : pick ? "松手隐藏工作台，再点目标取景" : desktop ? "松手打开桌面助手" : "松手取消 · 不暂停工作", blocked ? "blocked" : "message");
+      label(pick ? "94" : desktop ? "30" : "32", blocked ? (!assistant() ? "桌面助手插件不可用" : "先松手核对资料") : pick ? "松手隐藏工作台，再点目标取景" : desktop ? "松手打开桌面助手" : "松手取消 · 不暂停工作", blocked ? "blocked" : "message");
       if (drop && !blocked) {
         if (pick) takeOutside(true);
         else if (desktop) action("30", []);

@@ -203,7 +203,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
     const platformNav = platform.getByRole("navigation", { name: "猩球办公平台功能" });
     const chatTab = platformNav.getByRole("button", { name: /^机器人聊天/ });
     const boardTab = platformNav.getByRole("button", { name: /^(团队任务|看板与连接)/ });
-    const stats = dialog.getByRole("tab", { name: "用量统计" });
+    const stats = dialog.getByRole("tab", { name: "数据统计" });
     const card = (id: Plugin) => dialog.getByTestId("internal-plugin-" + id);
     const action = (id: Plugin, name: string) => card(id).getByRole("button", { name, exact: true });
     const state = (id: Plugin) => card(id).getByTestId("internal-plugin-state");
@@ -229,7 +229,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
     };
     const manage = async () => {
       await selectSettingsPage(dialog, "内部插件");
-      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(5);
+      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(9);
     };
     const openPlatform = async () => {
       await platformButton.click();
@@ -355,7 +355,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await expect(change("gorilla", "uninstall")).rejects.toThrow(/请先卸载/);
       await card("usage").getByRole("switch", { name: "统计页自动刷新" }).click();
       await expect(card("usage").getByRole("switch", { name: "统计页自动刷新" })).toBeChecked();
-      await selectSettingsPage(dialog, "用量统计");
+      await selectSettingsPage(dialog, "数据统计");
       await totals(samples[0]);
       await page.getByRole("button", { name: "最近一小时", exact: true }).click();
       const from = await dialog.getByLabel("开始时间", { exact: true }).inputValue();
@@ -508,7 +508,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await expect(card("orders")).toContainText("请先安装");
       await expect(change("orders", "install")).rejects.toThrow(/请先安装/);
       await captured(desktop, info, "dependencies-uninstalled");
-      await selectSettingsPage(dialog, "用量统计");
+      await selectSettingsPage(dialog, "数据统计");
       await change("usage", "disable");
       await expect(stats).toHaveCount(0);
       await expect(dialog.getByTestId("stats-detail")).toHaveCount(0);
@@ -543,7 +543,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await boardIdentity(samples[1]);
       await chatIdentity(1);
       await reclaim(samples[1], true, true);
-      await selectSettingsPage(dialog, "用量统计");
+      await selectSettingsPage(dialog, "数据统计");
       await totals(samples[1]);
       await captured(desktop, info, "restored-after-reload");
       await close();
