@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
+import { defaultTurnScript, removeTempDir, startFakeAppServer, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { splitRoleUpdate, DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { Store } from "../../store/store.js";
 import { cardMemory, botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "../botdata/data.js";
 
@@ -571,6 +572,7 @@ it("allows Antigravity and Pi Bots to coordinate with isolated permissions, with
   store.setKv(botSessionPromptKey(session.id), `${persona}\n\n【Bot 技能】\n- "demo"`);
   expect(botPromptText(store, session.id, botTask.id, ["user-1"], "你好")).toBe(`${persona}\n\n【Bot 技能】\n- "demo"\n\n你好`);
   expect(botPromptText(store, session.id, botTask.id, ["bot-request:req-1"], `${persona}\n\n【本次请求】\n帮我看下`)).toBe(`【Bot 技能】\n- "demo"\n\n${persona}\n\n【本次请求】\n帮我看下`);
+  expect(botPromptText(store, session.id, botTask.id, ["bot-request:req-2"], "帮我看下")).toBe(`${persona}\n\n【Bot 技能】\n- "demo"\n\n帮我看下`);
 });
 
 it("stores a square PNG avatar, preserves it on older input and resets it with null", () => {
@@ -1018,7 +1020,12 @@ it("keeps saved chats and blocks new Bot work while Bots is disabled", async () 
 });
 
 it("lets only the originating agent dispatch a mention and delivers one reply back to its inbox", async () => {
-  const { host, store } = start();
+  const { host, store, servers } = start();
+  const response = "复核通过，证据如下。" + "证据".repeat(3500) + "结束";
+  servers.fakes.set("mock", await startFakeAppServer({ script: async ctx => {
+    if (ctx.userText.includes("【Bot 来信】")) await ctx.agentMessage(response);
+    else await defaultTurnScript(ctx);
+  } }));
   const bot = host.bots.save(input);
   const { session } = await host.tasks.createTask({ title: "来源任务", firstSession: { profileId: "mock" } });
   const source = session!.id;
@@ -1030,6 +1037,9 @@ it("lets only the originating agent dispatch a mention and delivers one reply ba
   const question = "第二个方案是复用已有会话，请核对它的恢复逻辑。" + "具体问题".repeat(1600);
   const request = await host.bots.ask(source, mention.id, question);
   expect(store.getItem(`bot-request:${request.id}`)).toMatchObject({ text: expect.stringContaining("来源任务") });
+  const asking = store.getItem(`bot-request:${request.id}`);
+  expect(asking?.type === "user" && asking.text).not.toContain(question);
+  expect(asking?.type === "user" && asking.text).toContain("bot_read_message");
   const itemId = `bot-reply:${request.id}`;
   await vi.waitFor(() => expect(store.getItem(itemId)).toMatchObject({ sessionId: source, text: expect.stringContaining(question.slice(0, 60)) }));
   // The inbox item is visible before inbox.put resolves and the sender records its delivery.
@@ -1039,6 +1049,8 @@ it("lets only the originating agent dispatch a mention and delivers one reply ba
   if (letter?.type !== "user" || !letter.botLetter) throw new Error("Missing Bot reply");
   expect(letter.text).not.toContain(question);
   expect(letter.botLetter.text.length).toBeGreaterThan(6000);
+  expect(letter.botLetter.text).toBe(response);
+  expect(host.bots.readMessage(request.sessionId!, `bot-request:${request.id}`, 6000).text).toBe(question.slice(6000));
   expect(host.orchestration.readReply(source, itemId, 6000).text).toBe(letter.botLetter.text.slice(6000));
   expect(() => host.orchestration.readReply(request.sessionId!, itemId)).toThrow();
   await host.bots.ask(source, mention.id, question);
@@ -1182,13 +1194,22 @@ it("delivers an allowed Bot question once, refuses a handoff, acknowledges it an
   await host.bots.replyToPeer(target, first!.id, "accepted", "已接手修复", "accept");
   await host.bots.replyToPeer(target, first!.id, "accepted", "已接手修复", "retry");
   await host.bots.replyToPeer(target, first!.id, "progress", "正在验证", "progress");
+  await expect(host.bots.replyToPeer(target, first!.id, "progress", "正在验证", "progress", true)).rejects.toThrow("已送达");
   const [accepted, progress] = store.findItems(home.id, "user", { "botLetter.peerRequestId": first!.id });
   expect(accepted).toMatchObject({ botLetter: { kind: "reply", peerStage: "accepted", text: "已接手修复" } });
   expect(progress).toMatchObject({ botLetter: { kind: "reply", peerStage: "progress", text: "正在验证" } });
+  expect(() => host.bots.readMessage(home.id, progress!.id)).toThrow("已送达本会话");
   expect(store.findItems(home.id, "user", { "botLetter.peerRequestId": first!.id })).toHaveLength(2);
+  expect(host.sessions.inbox.held(home.id)).toHaveLength(0);
+  await host.bots.replyToPeer(target, first!.id, "progress", "需要选择目标版本", "blocker", true);
+  const [blocker] = host.sessions.inbox.held(home.id);
+  expect(blocker).toMatchObject({ text: expect.stringContaining("需要你处理") });
+  const pending = host.bots.replyToPeer(target, first!.id, "progress", "排队时撤销", "revoked");
   host.bots.save({ changes: { preferences: { ...preferences, allowPeerCollaboration: false } } }, beta.id);
-  expect(() => host.sessions.inbox.checkSource(progress!)).toThrow("已失效");
-  expect(store.getItem(progress!.id)).toMatchObject({ delivery: "expired" });
+  await expect(pending).rejects.toThrow("已失效");
+  expect(store.findItems(home.id, "user", { "botLetter.text": "排队时撤销" })).toHaveLength(0);
+  expect(() => host.sessions.inbox.checkSource(blocker!)).toThrow("已失效");
+  expect(store.getItem(blocker!.id)).toMatchObject({ delivery: "expired" });
 });
 
 it("keeps accepted peer work open and reports the final result from a later turn", async () => {
@@ -1211,6 +1232,117 @@ it("keeps accepted peer work open and reports the final result from a later turn
   expect(host.bots.requests(source.id)[0]).toMatchObject({ status: "completed", peerStage: "completed", result: "复测通过" });
   expect(store.findItems(source.id, "user", { "botLetter.peerStage": "completed" })).toHaveLength(1);
 }, 12_000);
+
+it("measures repeated group context and peer notifications at the model boundary", async () => {
+  const { host, store, servers } = start();
+  const bots = ["甲", "乙"].map(name => host.bots.save({ ...input, name, purpose: "负责复核".repeat(70), memory: "核对证据".repeat(100) }));
+  const sender = await host.bots.home(bots[0]!.id);
+  const targetIds = bots.map(b => b.id);
+  const group = host.bots.saveGroup({ name: "对照组", memberIds: targetIds });
+  const turns = () => servers.fakes.get("mock")!.calls.filter(c => c.method === "turn/start").map(call => {
+    const { input } = call.params as { input: { text?: string }[] };
+    return input.flatMap(entry => entry.text ?? []).join("\n");
+  });
+  for (let n = 1; n <= 6; n++) {
+    await host.bots.post(group.id, { id: "round-" + n, text: "第" + n + "轮，复核这一项。" + "背景".repeat(100), targetIds });
+    await vi.waitFor(() => expect(host.bots.posts(group.id).find(p => p.id === "round-" + n)?.replies.map(r => r.status)).toEqual(["completed", "completed"]));
+  }
+  const groupTurns = turns();
+  expect(groupTurns).toHaveLength(12);
+  await host.sessions.sendMessage(sender.id, "请协作 [[slow]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(sender.id)?.status).toBe("running"));
+  const request = (await host.bots.contactPeer(sender.id, { botId: bots[1]!.id, kind: "question", text: "请复核 [[slow]]" }))!;
+  const receiver = request.sessionId!;
+  await vi.waitFor(() => expect(store.getSession(receiver)?.status).toBe("running"));
+  await host.bots.replyToPeer(receiver, request.id, "accepted", "已收到", "ack");
+  await host.bots.replyToPeer(receiver, request.id, "progress", "核对中", "check");
+  await host.bots.replyToPeer(receiver, request.id, "completed", "通过。" + "证据".repeat(4000), "done");
+  await vi.waitFor(() => {
+    expect(turns().slice(14).some(text => text.includes("通过。"))).toBe(true);
+    expect(host.sessions.inbox.isDispatching(sender.id)).toBe(false);
+    expect(host.sessions.inbox.held(sender.id)).toHaveLength(0);
+    expect(store.getSession(sender.id)?.status).toBe("idle");
+    expect(store.getSession(receiver)?.status).toBe("idle");
+  }, { timeout: 10_000 });
+  const reports = turns().slice(14);
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ groupChars: groupTurns.join("").length, reportChars: reports.join("").length, reportTurns: reports.length });
+  expect(reports).toHaveLength(1);
+  expect(reports[0]!.length).toBeLessThan(650);
+  expect(groupTurns.join("").length).toBeLessThan(15_000);
+  const [final] = store.findItems(sender.id, "user", { "botLetter.peerStage": "completed" });
+  expect(reports[0]).toContain(final!.id);
+  expect(host.bots.readMessage(sender.id, final!.id, 8000).text).toBe("据证据");
+  expect(() => host.bots.readMessage(receiver, final!.id)).toThrow("本会话");
+  expect(() => host.bots.readMessage(sender.id, final!.id, 8004)).toThrow("读取位置");
+  host.bots.patch(bots[1]!.id, { enabled: false });
+  expect(() => host.bots.readMessage(sender.id, final!.id)).toThrow("已失效");
+}, 20_000);
+
+it("pages long peer questions and automatic replies through the addressed Bot tool, never a different chat", async () => {
+  const { host, store } = start();
+  const a = host.bots.save(input), b = host.bots.save({ ...input, name: "复核" });
+  const source = await host.bots.home(a.id);
+  await host.sessions.sendMessage(source.id, "请核对 [[slow]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("running"));
+  const text = "请核对。" + "原文".repeat(4000) + "末尾标记";
+  const request = (await host.bots.contactPeer(source.id, { botId: b.id, kind: "question", text }))!;
+  const itemId = "bot-request:" + request.id;
+  const read = (sessionId: string) => amoToolsFor(host, { sessionId }).find(t => t.name === "bot_read_message")!;
+  await vi.waitFor(() => expect(host.bots.requests(source.id)[0]?.reported).toBe(true));
+  const item = store.getItem(itemId);
+  expect(item).toMatchObject({ text: expect.stringContaining("bot_read_message"), botLetter: { text } });
+  expect(item?.type === "user" && item.text).not.toContain("末尾标记");
+  expect((await read(source.id).run({ itemId })).isError).toBe(true);
+  const page = await read(request.sessionId!).run({ itemId, offset: text.length - 4, limit: 2 });
+  expect(JSON.parse(page.content[0]!.text)).toMatchObject({ text: "末尾", nextOffset: text.length - 2 });
+  const replyId = "bot-reply:" + request.id;
+  await vi.waitFor(() => {
+    const delivered = store.getItem(replyId);
+    expect(delivered?.type === "user" && !delivered.delivery && !!delivered.raw?.itemId).toBe(true);
+  }, { timeout: 8000 });
+  const reply = store.getItem(replyId);
+  if (reply?.type !== "user" || !reply.botLetter) throw new Error("missing reply");
+  expect(reply.text).toContain("bot_read_message");
+  expect(JSON.parse((await read(source.id).run({ itemId: replyId })).content[0]!.text).text).toBe(reply.botLetter.text);
+  expect(() => host.orchestration.readReply(source.id, replyId)).toThrow();
+  host.bots.patch(b.id, { enabled: false });
+  expect((await read(source.id).run({ itemId: replyId })).isError).toBe(true);
+}, 15_000);
+
+it("tracks consumed group history by post and reply, resets on compaction and checks room membership on read", async () => {
+  const { host, store } = start();
+  const a = host.bots.save(input), b = host.bots.save({ ...input, name: "同伴" });
+  const room = host.bots.saveGroup({ name: "群聊", memberIds: [a.id, b.id] });
+  const post = (id: string, text: string, targetIds = [a.id]) => host.bots.post(room.id, { id, text, targetIds });
+  const done = (id: string) => vi.waitFor(() => expect(host.bots.posts(room.id).find(p => p.id === id)?.replies[0]?.status).toBe("completed"));
+  const earlier = "仅群内线索" + "证据".repeat(4000) + "线索尾部";
+  await post("background", earlier, []);
+  const [first] = (await post("initial", "第一次提问")).replies;
+  await done("initial");
+  const session = first!.sessionId!;
+  const id = "bot-request:" + first!.id;
+  expect(store.getItem(id)).toMatchObject({ text: expect.stringContaining("仅群内线索") });
+  expect(host.bots.readMessage(session, id, earlier.length - 4, 4, 1).text).toBe("线索尾部");
+  expect(() => host.bots.readMessage(session, id, 0, 50, 2)).toThrow("本会话");
+  const [second] = (await post("additional", "第二次提问")).replies;
+  await done("additional");
+  const item = store.getItem("bot-request:" + second!.id);
+  expect(item?.type === "user" && item.text).not.toContain("同群记录");
+  store.appendItem({ id: "group-compaction", sessionId: session, type: "compaction", state: "completed", createdAt: new Date().toISOString() });
+  const [third] = (await post("third", "压缩后提问")).replies;
+  await done("third");
+  expect(store.getItem("bot-request:" + third!.id)).toMatchObject({ text: expect.stringContaining("仅群内线索") });
+  host.sessions.inbox.pause(session);
+  const [queued] = (await post("pending", "不能当作已读")).replies;
+  expect(() => host.bots.readMessage(session, "bot-request:" + queued!.id)).toThrow("本会话");
+  await host.bots.stopGroupReply(room.id, "pending", a.id);
+  const [later] = (await post("later", "下一条提问")).replies;
+  expect(store.getItem("bot-request:" + later!.id)).toMatchObject({ text: expect.stringContaining("不能当作已读") });
+  host.bots.patchGroup(room.id, { memberIds: [b.id] });
+  expect(() => host.bots.readMessage(session, id, 0, 20, 1)).toThrow("失效");
+  host.sessions.inbox.resume(session);
+  await vi.waitFor(() => expect(store.getItem("bot-request:" + later!.id)).toMatchObject({ delivery: "expired" }));
+});
 
 it("fans out to group members, keeps separate conversations and does not repeat on retry", async () => {
   const { host, store } = start();

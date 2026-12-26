@@ -27,7 +27,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: args => writeAsync(caller,c=>service.releasePlans.step(c.sessionId,String(args.operation))),
   } satisfies AmoTool] : []), {
     name: "bot_ask", title: "联系提到的 Bot", readOnly: false, autoApprove: true,
-    description: "Ask a Bot selected by the person in this conversation. Use that recipient's mentionId and include relevant context and a concrete question. When several Bots are asked, call once per requested recipient before ending your turn. Each reply arrives separately in this session.",
+    description: "Ask a Bot selected by the person. Use its mentionId and put the question and constraints first (200 characters shown, rest on demand). Call once per recipient before ending your turn. Replies arrive here separately.",
     inputSchema: { mentionId: z.string().max(96), text: z.string().min(1).max(20000) },
     run: (args) => writeAsync(caller, async (c) => {
       const request = await service.bots.ask(c.sessionId, String(args.mentionId), String(args.text));
@@ -48,8 +48,13 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     inputSchema: { forWorkItem: z.boolean().optional() },
     run: (args) => write(caller, (c) => service.bots.peerCandidates(c.sessionId, args.forWorkItem === true)),
   }, {
+    name: "bot_read_message", title: "读取机器人协作消息", readOnly: true, autoApprove: true,
+    description: "Read a delivered question or reply by itemId. For quoted group history include its part number. Use offset/limit or follow nextOffset. Check the original for omitted constraints or evidence.",
+    inputSchema: { itemId: z.string().max(120), part: z.number().int().positive().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(6000).optional() },
+    run: args => write(caller, c => service.bots.readMessage(c.sessionId, String(args.itemId), args.offset as number | undefined, args.limit as number | undefined, args.part as number | undefined)),
+  }, {
     name: "bot_contact", title: "向 Bot 提问", readOnly: false, autoApprove: true,
-    description: "Ask a peer a concrete question within your collaboration scope. Questions only: when another Bot must deliver work, the lead dispatches a card to it. Choose the botId using bot_peers. Contact in a group stays in the group. In a direct chat the destination defaults to home. The peer starts its own turn and replies arrive asynchronously here. Do not call again just to check progress.",
+    description: "Ask a peer from bot_peers. Put the question and constraints first (200 characters shown, rest on demand). For deliverables use lead dispatch. Group questions stay in the room. Direct chats default to home. Replies arrive asynchronously. Do not poll.",
     inputSchema: { botId, kind: z.literal("question").optional(), text,
       destination: z.union([z.literal("home"), z.literal("new"), z.object({ sessionId: z.string().min(1).max(200) })]).optional() },
     run: (args) => writeAsync(caller, async (c) => {
@@ -59,10 +64,10 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     }),
   }, {
     name: "bot_peer_reply", title: "回报 Bot 协作进度或结果", readOnly: false, autoApprove: true,
-    description: "Reply to an incoming Bot collaboration request in this chat. Acknowledge taking responsibility with accepted, report a meaningful change with progress, or send the final result with completed. The original sender resumes when the reply is delivered. Reuse operationId on retry.",
-    inputSchema: { requestId: z.string().regex(/^[a-f0-9]{64}$/u), stage: z.enum(["accepted", "progress", "completed"]), text, operationId },
+    description: "Reply to a peer. accepted and progress are visible without waking the sender. For blockers or decisions use progress with needsReply=true. completed resumes them. Put conclusions, failures and unverified items first (300 characters shown). Reuse operationId on retry.",
+    inputSchema: { requestId: z.string().regex(/^[a-f0-9]{64}$/u), stage: z.enum(["accepted", "progress", "completed"]), text, operationId, needsReply: z.boolean().optional() },
     run: (args) => writeAsync(caller, (c) => service.bots.replyToPeer(c.sessionId, String(args.requestId),
-      args.stage as "accepted" | "progress" | "completed", String(args.text), String(args.operationId))),
+      args.stage as "accepted" | "progress" | "completed", String(args.text), String(args.operationId), args.needsReply === true)),
   }, {
     name: "bot_suggestion_status", title: "核对指定的机器人建议", readOnly: true, autoApprove: true,
     description: "Check known suggestion IDs together via Studio, never via text searches of studio.db or logs. Supply bot (exact name or id) in this project, or omit in the Bot's own chat. Returns title, id, updatedAt and open/adopted/dismissed. For ambiguous use the full ID. Unknown is unverified, not proof of completion or removal. Read only, does not accept, dismiss or run suggestions.",

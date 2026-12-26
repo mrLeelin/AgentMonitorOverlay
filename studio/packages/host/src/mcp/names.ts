@@ -8,7 +8,7 @@
 // session_send (2026-11-01): the same sessions; telling them more is as free as starting them.
 export const BOT_GROUP_ASK_TOOL = "bot_group_ask";
 export const PLAN_TOOL = "session_update_plan";
-export const BOT_PEER_TOOLS = ["bot_peers", "bot_contact", "bot_peer_reply"] as const;
+export const BOT_PEER_TOOLS = ["bot_peers", "bot_contact", "bot_peer_reply", "bot_read_message"] as const;
 export const BOT_WORK_ITEM_REASSIGN_TOOL = "bot_work_item_reassign";
 export const isBotPeerTool = (name: string) => BOT_PEER_TOOLS.some((tool) => tool === name);
 export const BOT_TASK_GET_TOOL = "bot_task_get";

@@ -279,13 +279,14 @@ export function botSessionPrompt(store: Store, id: Id): string | undefined {
 
 /** Prepend Bot instructions and session skill prompt for runtimes that carry Bot context in prompt text. */
 export function botPromptText(store: Store, sessionId: Id, taskId: Id | null, itemIds: readonly Id[], text: string): string {
-  const isRequest = itemIds.some((id) => id.startsWith("bot-request:"));
   const persona = botTaskInstructions(store, taskId);
+  // Old frozen requests carried their own persona. New ones rely on the same live instructions as direct chat.
+  const carriesPersona = !!persona && itemIds.some((id) => id.startsWith("bot-request:")) && text.includes(persona);
   const saved = botSessionPrompt(store, sessionId);
   const parts: string[] = [];
-  if (persona && !isRequest && !(saved && saved.includes(persona))) parts.push(persona);
+  if (persona && !carriesPersona && !(saved && saved.includes(persona))) parts.push(persona);
   if (saved) {
-    const trimmed = isRequest && persona && saved.startsWith(persona) ? saved.slice(persona.length).trim() : saved;
+    const trimmed = carriesPersona && saved.startsWith(persona) ? saved.slice(persona.length).trim() : saved;
     if (trimmed) parts.push(trimmed);
   }
   return parts.length ? `${parts.join("\n\n")}\n\n${text}` : text;

@@ -87,6 +87,7 @@ describe("buildHandoffDigest", () => {
     const base = () => ({ id: `i-${seq}`, sessionId: "s1", seq: seq++, createdAt: "2026-12-07T00:00:00.000Z" });
     const items: SessionItem[] = [
       { ...base(), type: "user", text: "最初需求：把跨渠道切换改成同会话无缝交接" },
+      { ...base(), type: "user", text: "已收到（仅展示）", botLetter: { kind: "reply", heading: "甲", text: "已收到", recordOnly: true, peerStage: "accepted" } },
       { ...base(), type: "reasoning", text: "内部思考过程不应进入前情", streaming: false },
       { ...base(), type: "tool", name: "edit", kind: "edit", summary: "edit service.ts", status: "completed", files: [{ path: "src/service.ts", change: "update", added: 24, removed: 10 }] },
       { ...base(), type: "tool", name: "command", kind: "command", summary: "npm test", status: "failed", exitCode: 1, detail: "AssertionError: expected 1 to be 2" },
@@ -113,6 +114,7 @@ describe("buildHandoffDigest", () => {
     expect(digest.text).toContain("src/service.ts");
     expect(digest.text).toContain("npm test (exit 1)");
     expect(digest.text).not.toContain("内部思考过程不应进入前情");
+    expect(digest.text).not.toContain("仅展示");
     expect(digest.text).not.toContain("旧的嵌套前情不应重复出现");
     expect(digest.text).toContain("第二轮：继续补完 UI");
   });

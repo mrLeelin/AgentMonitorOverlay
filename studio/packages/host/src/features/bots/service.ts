@@ -5,7 +5,10 @@ import { isDeepStrictEqual } from "node:util";
 import { supportsFast, acceptsBotMessages, activeWorkSession, botCanSeeProject, hasFormalReview, botWorkLoads, DEFAULT_BOT_PREFERENCES, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotLesson, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task, type TaskResult } from "@amo-studio/protocol";
 import { autoIntakeRules } from "./auto-intake.js";
 import { Feature } from "../../core/feature.js";
-import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
+import { boundedText, handoffReference, HostError, isRemoteCopy, textPage, textPreview } from "../../core/shared.js";
+import { botExcerpt, groupHistory, type GroupContext } from "./message-context.js";
+import { recordReferenceRead } from "../../store/communication.js";
+import { assignmentContext, businessPreview, communicationEpoch, type CommunicationSpec } from "../../core/communication.js";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../checkout/fork-worktree.js";
@@ -40,7 +43,7 @@ interface BotRow {
 }
 
 type GroupRequest = { groupId: Id; postId: Id };
-type SavedRequest = BotRequest & { group?: GroupRequest; planningWorkspace?: Id; direct?: true; duty?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true };
+type SavedRequest = BotRequest & { group?: GroupRequest; groupContext?: GroupContext; planningWorkspace?: Id; direct?: true; duty?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true };
 type WorkerTarget = { workspaceId: Id; topicId?: Id; title: string; commit?: string; text: string; link(task: Task): void };
 
 interface RequestRow {
@@ -55,7 +58,6 @@ function readRequest(row: RequestRow): SavedRequest {
 
 const inboxId = (id: Id) => `bot-request:${id}`;
 const peerId = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-// The DSH runtime adds its Bot persona to direct messages. Requests carry their own.
 const chatMessageId = (id: Id) => `bot-chat:${id}`;
 const AVATAR_PREFIX = "data:image/png;base64,";
 const PNG_HEADER = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -1323,11 +1325,17 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
 
   /** A peer grant must still be valid when the durable inbox actually starts the receiving turn. */
   validatePeerMessage(item: SessionItem): void {
-    if (item.type !== "user" || !item.botLetter || item.botLetter.kind === "mention" || !item.botLetter.peerRequestId) return;
-    const request = this.getRequest(item.botLetter.peerRequestId);
+    if (item.type !== "user") return;
+    const peerRequestId = item.botLetter?.kind !== "mention" && item.botLetter?.peerRequestId;
+    const id = peerRequestId || (item.id.startsWith("bot-request:") && item.id.slice("bot-request:".length));
+    if (!id) return;
+    const request = this.getRequest(id);
+    if (!peerRequestId && !request?.group) return;
     try {
+      if (request?.group && item.id === inboxId(request.id)) this.checkGroupAccess(item.sessionId, request);
+      if (!peerRequestId) return;
       if (!request?.peer || !request.sessionId || !request.sourceSessionId) throw new Error();
-      if (item.sessionId !== (item.botLetter.kind === "request" ? request.sessionId : request.sourceSessionId)) throw new Error();
+      if (item.sessionId !== (item.botLetter?.kind === "request" ? request.sessionId : request.sourceSessionId)) throw new Error();
       const from = this.peerActor(request.sourceSessionId).bot;
       const to = this.peerActor(request.sessionId).bot;
       if (from.id !== request.peer.senderBotId || to.id !== request.botId) throw new Error();
@@ -1340,6 +1348,52 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       this.f.sessions.inbox.expire(item.id, reason);
       throw new HostError("read_only", reason);
     }
+  }
+
+  private checkGroupAccess(sessionId: Id, request: SavedRequest) {
+    const session = this.requireSession(sessionId), bot = this.bot(request.botId);
+    const group = request.group && this.group(request.group.groupId);
+    if (!group?.memberIds.includes(bot.id) || !acceptsBotMessages(bot) || bot.taskId !== session.taskId ||
+        session.id !== request.sessionId || session.archivedAt || session.writer !== "workbench" || !this.localPeerTask(session.taskId)) {
+      throw new HostError("read_only", "本会话已不能读取该群消息。");
+    }
+  }
+
+  /** Resolve only references attached to an input that reached this local session, never an arbitrary chat ID. */
+  readMessage(sessionId: Id, itemId: Id, offset = 0, limit = 6000, part?: number) {
+    const page = this.messagePage(sessionId, itemId, offset, limit, part);
+    recordReferenceRead(this.store, sessionId, part ? "group" : "bot", part ? itemId + "/" + part : itemId, page.text);
+    return page;
+  }
+
+  private messagePage(sessionId: Id, itemId: Id, offset: number, limit: number, part?: number) {
+    assertBotsEnabled(this.store);
+    const session = this.requireSession(sessionId), item = this.store.getItem(itemId);
+    const denied = new HostError("read_only", "只能读取已送达本会话的机器人协作消息。");
+    if (session.archivedAt || session.writer !== "workbench" || session.kind !== "main" || !this.localPeerTask(session.taskId) ||
+        item?.type !== "user" || item.sessionId !== session.id || item.delivery) throw denied;
+    this.validatePeerMessage(item);
+    if (item.id.startsWith("bot-request:")) {
+      const request = this.getRequest(item.id.slice("bot-request:".length));
+      if (!request || (!request.reportToSource && !request.group) || request.sessionId !== sessionId || !item.raw?.itemId) throw denied;
+      const owner = this.bot(request.botId);
+      if (!acceptsBotMessages(owner) || owner.taskId !== session.taskId) throw denied;
+      if (part === undefined) return textPage(request.text, offset, limit);
+      const key = request.groupContext?.references[part - 1];
+      if (!request.group || !key || !Number.isSafeInteger(part) || part < 1) throw denied;
+      const id = key.slice(2);
+      if (key.startsWith("p:")) {
+        const post = this.groupPost(request.group.groupId, id);
+        if (post) return textPage(post.text, offset, limit);
+      } else if (key.startsWith("r:")) {
+        const reply = this.getRequest(id);
+        if (reply?.group?.groupId === request.group.groupId && reply.status === "completed") return textPage(this.replyText(reply) ?? "", offset, limit);
+      }
+      throw denied;
+    }
+    if (part !== undefined || item.botLetter?.kind !== "reply" || item.botLetter.recordOnly || !item.botLetter.peerRequestId ||
+        !(itemId.startsWith("bot-reply:") || itemId.startsWith("bot-peer-reply:"))) throw denied;
+    return textPage(item.botLetter.text, offset, limit);
   }
 
   peerCandidates(sessionId: Id, forWorkItem = false) {
@@ -1398,31 +1452,49 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     });
   }
 
-  async replyToPeer(sessionId: Id, requestId: Id, stage: BotPeerReplyStage, rawText: string, operationId: Id) {
+  async replyToPeer(sessionId: Id, requestId: Id, stage: BotPeerReplyStage, rawText: string, operationId: Id, needsReply = false) {
     const { session, bot } = this.peerActor(sessionId);
     this.peerTurn(session);
     const request = this.getRequest(requestId);
     if (!request?.peer || !request.reportToSource || request.sessionId !== session.id || request.botId !== bot.id || !request.sourceSessionId
-      || !this.store.getItem(inboxId(request.id)) || request.status === "failed" || request.status === "stopped") {
+      || request.status === "failed" || request.status === "stopped") {
       throw new HostError("not_found", "找不到发到当前会话的 Bot 协作请求。");
     }
     const source = this.peerActor(request.sourceSessionId);
     if (source.bot.id !== request.peer.senderBotId) throw new HostError("conflict", "原发送 Bot 的会话已变更。");
     const text = boundedText(rawText, "回报内容", 20_000);
+    if (needsReply && stage !== "progress") throw new HostError("bad_request", "只有进度回报可以要求对方立即处理。");
     const itemId = `bot-peer-reply:${peerId(request.id, stage, stage === "progress" ? operationId : stage)}`;
     const heading = `${bot.name} · ${stage === "accepted" ? "已接单" : stage === "completed" ? "已回报结果" : "进度回报"}`;
     return this.serial(`peer-reply:${request.id}`, async () => {
+      // The serial queue can outlive a membership change. A display-only receipt skips normal inbox dispatch.
+      const original = this.store.getItem(inboxId(request.id));
+      if (original?.type !== "user" || original.sessionId !== sessionId || original.delivery || !original.raw?.itemId) {
+        throw new HostError("read_only", "只能回报已经送达当前会话的协作请求。");
+      }
+      this.validatePeerMessage(original);
       const saved = this.store.getItem(itemId);
-      if (saved?.type === "user" && saved.botLetter?.kind === "reply" && saved.botLetter.text !== text) {
+      const silent = stage !== "completed" && !needsReply;
+      if (saved?.type === "user" && saved.botLetter?.kind === "reply" && (saved.botLetter.text !== text ||
+          (stage === "progress" && !!saved.botLetter.recordOnly !== silent))) {
         throw new HostError("conflict", "此回报已送达，请新增一条进度。");
       }
       if (!saved && stage !== "completed" && this.store.getItem(`bot-peer-reply:${peerId(request.id, "completed", "completed")}`)) {
         throw new HostError("conflict", "这次协作已回报结果。");
       }
-      if (!saved) await this.f.sessions.inbox.put(source.session.id, `【Bot 协作回报】${heading}\n请求编号：${request.id}\n\n${text}`, undefined, itemId,
-        { afterTurn: true, purpose: "notification", botLetter: { kind: "reply", heading, text, peerRequestId: request.id, peerStage: stage } });
+      const botLetter = { kind: "reply" as const, heading, text, peerRequestId: request.id, peerStage: stage };
+      if (!saved) {
+        if (silent) this.f.sessions.inbox.recordBotProgress(source.session.id, itemId, botLetter);
+        else {
+          const header = `【Bot 协作回报】${heading}${needsReply ? "（需要你处理）" : ""}\n请求编号：${request.id}\n\n`;
+          const excerpt = botExcerpt(text, itemId, 300);
+          await this.f.sessions.inbox.put(source.session.id, header + excerpt, undefined, itemId,
+            { afterTurn: true, purpose: "notification", botLetter, communication: { kind: "bot", content: text, payloadChars: excerpt === text ? text.length : 300, originalChars: header.length + text.length } });
+        }
+      }
       if (!saved) this.publish({ type: "bots.changed" });
-      return { requestId, stage, status: "queued" as const };
+      const recorded = saved?.type === "user" && saved.botLetter?.kind === "reply" ? !!saved.botLetter.recordOnly : silent;
+      return { requestId, stage, status: recorded ? "recorded" as const : "queued" as const };
     });
   }
 
@@ -1520,6 +1592,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if (!workspace || isCommon(workspace)) throw new HostError("bad_request", "请在 Git 项目中发起审核，或设置 Bot 的默认 Git 项目。");
       const title = target?.title ?? `处理${bot.name}的结论 · ${request.text}`.slice(0, 80);
       const description = target?.text ?? `【原请求】\n${request.text}\n\n【Bot 结论】\n${request.result}`;
+      const collaboration: CommunicationSpec = { kind: target ? "assignment" : "handoff" };
       const firstSession: NewSessionInput = {
         profileId: bot.profileId, options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: this.requireProfile(bot.profileId).runtime === "claude" ? "acceptEdits" : "workspace-write" },
         text: target?.text ?? `在这个独立 worktree 核实并处理 Bot 的结论，保留验证证据。\n${handoffReference(description, request.id)}`,
@@ -1531,7 +1604,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           promptHint: title,
         });
         try {
-          const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null }, workspace, firstSession, worktree.cwd);
+          const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null, collaboration }, workspace, firstSession, worktree.cwd);
           rememberDirectWorktree(this.store, worktree, workspace, previousTask.id, "task");
           return { task: this.requireTask(previousTask.id), session };
         } catch (error) {
@@ -1550,7 +1623,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         this.store.db.prepare("INSERT INTO studio_bot_workers (request_id, task_id) VALUES (?, ?)").run(id, task.id);
         target?.link(task);
       };
-      const result = await this.f.tasks.createTask({ title, workspaceId: workspace.id, topicId: target?.topicId, worktree: { commit: target?.commit, sparse: false }, description: description.slice(0, TASK_DESCRIPTION_MAX), firstSession }, register);
+      const result = await this.f.tasks.createTask({ title, workspaceId: workspace.id, topicId: target?.topicId, worktree: { commit: target?.commit, sparse: false }, description: description.slice(0, TASK_DESCRIPTION_MAX), firstSession, [assignmentContext]: collaboration }, register);
       const receipt = !target ? leads.operation(operationId)?.receipt : null;
       if (receipt?.action === "worker") this.publish({ type: "bots.changed" });
       return { ...result, ...(receipt?.action === "worker" ? { receipt } : {}) };
@@ -1772,15 +1845,25 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         return this.settled({ ...request, status: "completed" });
       }
       const cwd = !peer && source && (source.cwd ?? this.store.getWorkspace(source.workspaceId)?.path);
-      const peerInput = peer && request.reportToSource && `【Bot 协作${peer.kind === "handoff" ? "交接" : "提问"}】来自 ${peer.senderName}。请求编号 ${request.id}。需先确认接单或稍后继续时，用 bot_peer_reply 回报；直接完成时正常回复即可。\n\n${request.text}`;
-      const input = request.group ? [this.groupInput(request, request.group), peerInput].filter(Boolean).join("\n\n") : peerInput || `【本次请求】\n${request.text}`;
-      const text = [`你是 ${bot.name}。`, `【职责】\n${bot.purpose}`, ...(bot.memory ? [`【记忆】\n${bot.memory}`] : []), ...(cwd ? [`【本次任务的工作目录】\n${cwd}`] : []), input].join("\n\n");
+      const peerHeader = peer && request.reportToSource && `【Bot 协作${peer.kind === "handoff" ? "交接" : "提问"}】来自 ${peer.senderName}。请求编号 ${request.id}。直接回答即可，需分阶段处理时用 bot_peer_reply。`;
+      const group = request.group && this.groupInput(request, request.group, session);
+      if (group) {
+        request = { ...request, groupContext: group.context };
+        this.store.db.prepare("UPDATE studio_bot_requests SET data = ? WHERE id = ?").run(JSON.stringify(request), request.id);
+      }
+      const question = !group && request.reportToSource ? botExcerpt(request.text, messageId, 200) : request.text;
+      const input = group ? [group.text, peerHeader].filter(Boolean).join("\n\n") : peerHeader ? `${peerHeader}\n\n${question}` : `【本次请求】\n${question}`;
+      // The runtime supplies the live persona and skills. A frozen copy here also replays stale memory after a queued edit.
+      const text = [`你是 ${bot.name}。`, ...(cwd ? [`【本次任务的工作目录】\n${cwd}`] : []), input].join("\n\n");
       const origin = source ? (source.taskId && this.store.getTask(source.taskId)?.title) || source.title || "项目会话" : null;
       const heading = peer ? `${peer.senderName} · ${peer.kind === "handoff" ? "交接" : "提问"}` : `来自「${origin}」的请求`;
       const letter = origin ? `【Bot 来信】${heading}\n\n${text}` : text;
       // Requests need their own turns so stopping or attributing a reply affects only that request.
       await this.f.sessions.inbox.put(session.id, letter, undefined, messageId,
-        { afterTurn: true, ...(origin ? { botLetter: { kind: "request", heading, text: request.text, ...(peer ? { peerRequestId: request.id } : {}) } } : {}) });
+        { afterTurn: true, communication: { kind: group ? "group" : request.reportToSource ? "inquiry" : "bot", content: request.text,
+            payloadChars: group ? group.historyChars : question === request.text ? question.length : 200,
+            originalChars: letter.length + (group ? group.omitted : request.text.length - question.length) },
+          ...(origin ? { botLetter: { kind: "request", heading, text: request.text, ...(peer ? { peerRequestId: request.id } : {}) } } : {}) });
       this.store.db.prepare("UPDATE studio_bot_requests SET delivered = 1 WHERE id = ?").run(request.id);
       return this.status(request);
     } catch (error) {
@@ -1790,26 +1873,27 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     }
   }
 
-  private groupInput(request: BotRequest, { groupId, postId }: GroupRequest): string {
+  private groupInput(request: BotRequest, { groupId, postId }: GroupRequest, session: Session) {
     const group = this.group(groupId);
     const post = this.groupPost(groupId, postId);
     if (!post || !group.memberIds.includes(request.botId)) throw new HostError("conflict", "群组消息或成员已不可用。");
     const rows = this.store.db.prepare(`SELECT data, dispatched FROM studio_bot_group_posts
       WHERE group_id = ? AND rowid < (SELECT rowid FROM studio_bot_group_posts WHERE id = ?)
       ORDER BY rowid DESC LIMIT 10`).all(groupId, postId) as unknown as PostRow[];
-    const history = rows.flatMap(({ data, dispatched }) => {
-      const item = this.readPost(groupId, JSON.parse(data) as SavedPost, !!dispatched);
-      const replies = item.replies.flatMap((reply) => reply.status === "completed" && reply.result ? [{ from: reply.botName, text: reply.result }] : []);
-      return [...replies.reverse(), { from: item.author?.botName ?? "用户", text: item.text }];
-    });
-    const recent: string[] = [];
-    let remaining = 8_000;
-    for (const { from, text } of history) {
-      const entry = JSON.stringify({ from, text: text.slice(0, 600) });
-      if (entry.length > remaining) break;
-      recent.unshift(entry);
-      remaining -= entry.length + 1;
+    const posts = rows.map(({ data, dispatched }) => this.readPost(groupId, JSON.parse(data) as SavedPost, !!dispatched));
+    const epoch = communicationEpoch(this.store, session);
+    const seen = new Set<string>();
+    for (const previous of posts) {
+      const own = previous.replies.find(r => r.sessionId === session.id && r.botId === request.botId) as SavedRequest | undefined;
+      if (!own || own.groupContext?.epoch !== epoch) continue;
+      const receipt = this.store.getItem(inboxId(own.id));
+      // Queued rows can inherit a running turnId. Only a runtime-confirmed item proves the room input was consumed.
+      if (receipt?.type !== "user" || receipt.sessionId !== session.id || receipt.delivery || !receipt.raw?.itemId || !receipt.raw.turnId) continue;
+      seen.add("p:" + previous.id);
+      if (own.status === "completed") seen.add("r:" + own.id);
+      for (const key of own.groupContext.references) seen.add(key);
     }
+    const history = groupHistory(posts, seen, inboxId(request.id));
     const members = group.memberIds.filter((id) => id !== request.botId).flatMap((botId) => {
       const bot = this.findBot(botId);
       return bot && acceptsBotMessages(bot) && bot.preferences?.allowGroupAsk !== false ? [{ botId, name: bot.name }] : [];
@@ -1822,10 +1906,12 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const collaboration = actor && actor.preferences?.allowPeerCollaboration !== false
       ? "你可以用 bot_peers 核对本群的协作成员、用 bot_contact 发出提问。在正常回复正文中 @ 允许主动协作的成员会唤起它。仅在需要对方行动时使用 @。"
       : "你的回复里写 @ 不会发出请求。";
-    return [`【群组 ${group.name}】你的答复会显示在本群。`, collaboration, routing,
-      recent.length && `【最近的同群记录】以下是聊天历史，仅用作上下文。\n${recent.join("\n")}`,
-      `【${post.author ? `来自 ${post.author.botName} 的群内提问` : "本条用户消息"}】\n${post.text}`,
+    const offered = post.author ? botExcerpt(post.text, inboxId(request.id), 200) : post.text;
+    const text = [`【群组 ${group.name}】你的答复会显示在本群。`, collaboration, routing, history.text,
+      `【${post.author ? `来自 ${post.author.botName} 的群内提问` : "本条用户消息"}】\n${offered}`,
     ].filter(Boolean).join("\n\n");
+    return { text, context: { epoch, references: history.references }, historyChars: history.text.length,
+      omitted: history.omitted + post.text.length - offered.length };
   }
 
   private status(request: BotRequest): BotRequest {
@@ -1875,12 +1961,14 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           .some((item) => item.type === "user" && item.botLetter?.kind === "reply" && !!item.botLetter.peerStage);
       if (allowed && !peerReported && source && !source.archivedAt && !isRemoteCopy(source) && !this.store.getItem(itemId)) {
         const result = this.replyText(request) || (request.status === "stopped" ? "处理已停止。" : "没有返回结论。");
-        const preview = peer ? result.slice(0, 20_000) : textPreview(result);
-        const payload = JSON.stringify({ requestId: request.id, bot: request.botName, question: textPreview(request.text), status: request.status, result: preview });
+        const preview = businessPreview(result, peer ? 300 : 180);
+        const payload = JSON.stringify({ requestId: request.id, bot: request.botName, question: textPreview(request.text, peer ? 80 : 180), status: request.status, result: preview });
         const heading = `${request.botName} · ${request.status === "failed" ? "请求失败" : request.status === "stopped" ? "已停止" : "回信"}`;
-        const more = preview === result || peer ? "" : `\n全文见 task_read_reply({itemId:"${itemId}"})。`;
+        const more = preview === result ? "" : `\n共 ${result.length} 字符，采纳前请用 ${peer ? "bot_read_message" : "task_read_reply"}({itemId:"${itemId}"}) 核对原文。`;
         await this.f.sessions.inbox.put(sourceId, `【Bot 回信】${payload}${more}\n请结合用户要求核对反馈并继续答复。`, undefined, itemId,
-          { purpose: peer ? "notification" : "work", ...(peer ? { afterTurn: true } : {}), botLetter: { kind: "reply", heading, text: result, ...(peer ? { peerRequestId: request.id } : {}) } });
+          { purpose: peer ? "notification" : "work", ...(peer ? { afterTurn: true } : {}), communication: { kind: "bot", content: result, payloadChars: preview.length,
+            originalChars: `【Bot 回信】${payload}\n请结合用户要求核对反馈并继续答复。`.length + JSON.stringify(result).length - JSON.stringify(preview).length },
+            botLetter: { kind: "reply", heading, text: result, ...(peer ? { peerRequestId: request.id } : {}) } });
       }
       if (!peer && request.status === "completed" && request.sessionId && this.store.getItem(itemId)?.sessionId === sourceId) {
         // Recovery can deliver an old reply after a new conversation has already finished.

@@ -30,7 +30,7 @@ export function buildHandoffDigest(items: readonly SessionItem[], meta: HandoffD
   // Collect cleaned dialogue entries (user & agent only; reasoning / raw tool payloads omitted).
   const entries: Array<{ role: "user" | "agent"; text: string }> = [];
   for (const it of items) {
-    if (it.type === "user" && !it.queueCancelled) {
+    if (it.type === "user" && !it.queueCancelled && !(it.botLetter?.kind === "reply" && it.botLetter.recordOnly)) {
       const cleaned = cleanUserText(it.text);
       if (cleaned) entries.push({ role: "user", text: cleaned });
     } else if (it.type === "agent") {
