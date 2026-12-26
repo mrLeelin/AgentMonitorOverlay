@@ -22,6 +22,13 @@
 .rail-quick-btn.primary { background: var(--action-fill, var(--primary)); color: var(--on-primary); }
 .rail-quick-btn.primary:hover { background: var(--action-fill-hover, var(--primary-hover)); border-color: transparent; color: var(--on-primary); }
 .rail-quick-btn svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rail-status-btn[data-column="todo"] { color: var(--muted-dot); }
+.rail-status-btn[data-column="doing"] { background: var(--tint); border-color: color-mix(in srgb, var(--primary) 36%, var(--border)); color: var(--primary); }
+.rail-status-btn[data-column="doing"]:hover:not(:disabled) { background: var(--tint); border-color: var(--primary); color: var(--primary); }
+.rail-status-btn[data-column="review"] { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+.rail-status-btn[data-column="review"]:hover:not(:disabled) { background: var(--attention-bg); border-color: var(--attention); color: var(--attention); }
+.rail-status-btn[data-column="done"] { background: var(--chip); border-color: var(--border); color: var(--completed-text, var(--text-dim)); }
+.rail-status-btn[data-column="archived"] { color: var(--text-faint); }
 
 .task-sidebar { border-left: 1px solid var(--border); flex-direction: column; background: var(--panel-raised); }
 /* 1B Right Command Hub (2026-12-04): task identity, 2x2 actions, governance and sessions live in the right sidebar. */

@@ -35,6 +35,24 @@ test("status, topic and project from the line under the title; the right column 
   await expect(page.getByTestId("switch-permission")).toBeVisible();
 
   await expect(page.getByTestId("sidebar-toggle")).toHaveAttribute("aria-pressed", "false");
+  // Collapsed right rail shows the task status button below + and lets you switch status directly.
+  const railStatus = page.getByTestId("task-status");
+  await expect(railStatus).toBeVisible();
+  await expect(railStatus).toHaveAttribute("aria-label", "状态：进行中");
+  await expect(railStatus).toHaveAttribute("data-column", "doing");
+  const plusBox = (await page.getByTestId("new-session-toggle").boundingBox())!;
+  const statusBox = (await railStatus.boundingBox())!;
+  expect(statusBox.y).toBeGreaterThan(plusBox.y);
+  await railStatus.click();
+  await expect(page.getByTestId("status-menu")).toBeVisible();
+  await page.getByTestId("status-review").click();
+  await expect(railStatus).toHaveAttribute("aria-label", "状态：待审阅");
+  await expect(railStatus).toHaveAttribute("data-column", "review");
+  await screenshot(app, "studio", "task-rail-status-review", page);
+  await railStatus.click();
+  await expect(page.getByTestId("status-menu")).toBeVisible();
+  await page.getByTestId("status-doing").click();
+  await expect(railStatus).toHaveAttribute("aria-label", "状态：进行中");
   await page.getByTestId("sidebar-toggle").click();
   const meta = page.getByTestId("task-meta");
   await expect(page.getByTestId("task-status")).toHaveText("进行中");

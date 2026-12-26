@@ -1388,6 +1388,43 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
               </button>
             )}
+            {!inBotWorkspace && (
+              <button
+                type="button"
+                className="rail-quick-btn rail-status-btn"
+                data-column={task.archivedAt ? "archived" : task.column}
+                disabled={!!task.archivedAt || busy || !!copy}
+                title={task.archivedAt ? "状态：已归档" : `状态：${COLUMN_NAMES[task.column]}（点击切换）`}
+                aria-label={`状态：${task.archivedAt ? "已归档" : COLUMN_NAMES[task.column]}`}
+                onClick={(e) => setStatusAt(below(e.currentTarget))}
+                data-testid="task-status"
+                {...taskInfoSurface(task, "任务状态", `当前状态 · ${COLUMN_NAMES[task.column]}`, `松手引用状态 · ${COLUMN_NAMES[task.column]}（不更改）`)}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  {task.archivedAt ? (
+                    <circle cx="8" cy="8" r="4.5" strokeDasharray="2.5 2.5" />
+                  ) : task.column === "todo" ? (
+                    <circle cx="8" cy="8" r="5" />
+                  ) : task.column === "doing" ? (
+                    <>
+                      <circle cx="8" cy="8" r="5.5" opacity="0.35" />
+                      <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" />
+                      <circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" />
+                    </>
+                  ) : task.column === "review" ? (
+                    <>
+                      <circle cx="8" cy="8" r="5.5" fill="currentColor" fillOpacity="0.2" stroke="none" />
+                      <circle cx="8" cy="8" r="3.2" fill="currentColor" stroke="none" />
+                    </>
+                  ) : (
+                    <>
+                      <circle cx="8" cy="8" r="5.5" />
+                      <path d="M5.6 8.2 7.3 9.9 10.6 6.4" />
+                    </>
+                  )}
+                </svg>
+              </button>
+            )}
             {!inBotWorkspace && !copy && (gitRepo || reviewSession?.cwd) && (
               <button type="button" className="rail-quick-btn" aria-label="Review" title="Git Review" {...reviewTarget} onClick={() => openReview({ workspaceId: reviewWorkspaceId, ...(reviewSession ? { sessionId: reviewSession.id } : {}), ...(reviewSession?.cwd ? { worktreeSessionId: reviewSession.id } : {}) })} data-testid="task-review">
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7l3 3v8H3zM6 7.5h4M8 5.5v4M6 11.5h4" /></svg>
