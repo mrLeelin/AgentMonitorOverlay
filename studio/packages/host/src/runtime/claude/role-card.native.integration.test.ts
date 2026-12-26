@@ -179,7 +179,7 @@ it("sends current Claude role cards in real CLI HTTP input, including when legac
   }
 }, 180_000);
 
-it("sends the Claude Bot's identity and skill in the current user message on launch, resume and after compaction", async () => {
+it("sends Claude Bot identity and skills once per confirmed context, then refreshes on resume, edits and compaction", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-native-bot-card-"));
   const cwd = join(root, "project"), home = join(root, "empty-home"), dataDir = join(root, "data");
   const skillDir = join(cwd, ".agents", "skills", "design-review");
@@ -212,7 +212,7 @@ it("sends the Claude Bot's identity and skill in the current user message on lau
     expect(initial).toContain("你是 美化大师");
     expect(initial).toContain(skillPath);
 
-    const send = async (prompt: string, purpose = bot.purpose) => {
+    const send = async (prompt: string) => {
       await host!.service.sessions.sendMessage(session.id, prompt);
       await vi.waitFor(() => {
         expect(host!.service.store.getSession(session.id)?.status).toBe("idle");
@@ -220,28 +220,41 @@ it("sends the Claude Bot's identity and skill in the current user message on lau
       }, { timeout: 25_000 });
       const request = mock.requests.find((req) => req.stream && !req.subagent && req.tools.length && req.lastUserText.trim() === prompt);
       expect(request).toBeDefined();
-      const users = (request!.body.messages as Array<{ role: string; content: unknown }>).filter(({ role }) => role === "user");
-      const current = textOf(users.at(-1)?.content);
+      // The CLI can append an environment message. Inspect the prompt's own block separately from replayed history.
+      const users = (request!.body.messages as Array<{ role: string; content: unknown }>).filter(({ role }) => role === "user").map(({ content }) => textOf(content));
+      const index = users.findLastIndex(message => message.includes(prompt));
+      expect(index).toBeGreaterThanOrEqual(0);
+      return { prompt, current: users[index]!, previous: users.slice(0, index).join("\n"), system: textOf(request!.body.system) };
+    };
+    const identity = ["你是 美化大师", "遵循项目视觉规范", "design-review", skillPath];
+    const expectCard = ({ current, prompt }: Awaited<ReturnType<typeof send>>, purpose: string) => {
       expect(current).toContain(`${prompt}\n<system-reminder>`);
-      for (const expected of ["你是 美化大师", purpose, "遵循项目视觉规范", "design-review", skillPath, "</system-reminder>"]) {
-        expect(current).toContain(expected);
-      }
-      return request!;
+      for (const expected of [...identity, purpose, "</system-reminder>"]) expect(current).toContain(expected);
     };
     const first = await send("Bot role on first native request");
-    expect(textOf(first.body.system)).toContain("你是 美化大师");
-    await send("Bot role on the next unchanged turn");
+    expect(first.system).toContain("你是 美化大师");
+    expectCard(first, bot.purpose);
+    const unchanged = await send("Bot role on the next unchanged turn");
+    expect(unchanged.previous).toContain(first.prompt);
+    for (const expected of [...identity, bot.purpose]) {
+      expect(unchanged.previous).toContain(expected);
+      expect(unchanged.current).not.toContain(expected);
+    }
 
+    // No edit before resuming: the previous CLI's receipt alone must not suppress the first reminder.
     await host.shutdown();
     host = await boot();
+    expectCard(await send("Bot role on revived native session"), bot.purpose);
     host.service.bots.save({ ...bot, purpose: "复核设计方案" }, bot.id);
-    await send("Bot role on revived native session", "复核设计方案");
+    const edited = await send("Bot role after editing the current purpose");
+    expectCard(edited, "复核设计方案");
+    expect(edited.current).not.toContain(bot.purpose);
     await host.service.runtime.runCommand!(session.id, "compact", "");
     await vi.waitFor(() => {
       expect(host!.service.store.getSession(session.id)?.status).toBe("idle");
       expect(host!.service.store.findItems(session.id, "compaction", { state: "completed", trigger: "manual" })).toHaveLength(1);
     }, { timeout: 25_000 });
-    await send("Bot role after native compaction", "复核设计方案");
+    expectCard(await send("Bot role after native compaction"), "复核设计方案");
   } finally {
     await host?.shutdown();
     vi.unstubAllEnvs();
