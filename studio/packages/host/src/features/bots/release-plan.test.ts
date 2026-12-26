@@ -139,7 +139,9 @@ it("preserves the original release session and resumes it once after two accepte
   await accept(session);
   await vi.waitFor(()=>expect(store.findItems(source,"user",{},{}).filter(i=>i.id.startsWith("i-release-"))).toHaveLength(1));
   await cmd("retry");
-  expect(store.findItems(source,"user",{},{}).filter(i=>i.id.startsWith("i-release-"))).toHaveLength(1);
+  const resumes=store.findItems(source,"user",{},{}).filter(i=>i.id.startsWith("i-release-"));
+  expect(resumes).toHaveLength(1);
+  expect(store.latestWorkTurn(source)?.seq).toBeGreaterThan(resumes[0]!.seq);
   const recovered=new ReleasePlans(host);
   await recovered.step(source,input.operation);
   expect(release).toHaveBeenCalledTimes(1);
@@ -159,6 +161,24 @@ it("preserves the original release session and resumes it once after two accepte
   expect(reports(store,source).filter(m=>m.includes("协作已完成"))).toEqual([expect.stringContaining("已交付两个安装包。验证记录：两端核对通过")]);
   expect(reports(store,source).at(-1)).toContain("https://example.invalid/android");
   expect(store.getSession(source)?.collaborationNoticeAt).toEqual(expect.any(String));
+},30000);
+it("does not publish from a queued continuation while the original session is paused",async()=>{
+  const {host,plan,source,accept,fixSession,push,idle,release,store}=await fixture();
+  await accept(fixSession);
+  const git=await idle(push);
+  await plan.step(git,input.operation);
+  host.sessions.inbox.pause(source);
+  await accept(git);
+  const queued=()=>store.findItems(source,"user").filter(item=>item.id.startsWith("i-release-"));
+  await vi.waitFor(()=>expect(queued()).toMatchObject([{delivery:"held"}]));
+  await expect(plan.step(source,input.operation)).rejects.toThrow(/启动回执/);
+  expect(release).not.toHaveBeenCalled();
+  expect(host.sessions.inbox.isPaused(source)).toBe(true);
+  host.sessions.inbox.resume(source);
+  await vi.waitFor(()=>expect(store.latestWorkTurn(source)?.seq).toBeGreaterThan(queued()[0]!.seq),{timeout:6000});
+  await plan.step(source,input.operation);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(queued()).toHaveLength(1);
 },30000);
 it("stops a queued Git card after a member loses permission",async()=>{
   const {host,plan,progress,fixSession,accept,push,store}=await fixture();

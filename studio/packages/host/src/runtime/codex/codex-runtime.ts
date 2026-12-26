@@ -451,8 +451,8 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
   }
 
-  private async verifyDeliveryTools(handle: CodexServerHandle, session: Session, threadId: Id, purpose?: SendOptions["purpose"]): Promise<void> {
-    const required = requiredDeliveryTools(this.store, session, purpose);
+  private async verifyDeliveryTools(handle: CodexServerHandle, session: Session, threadId: Id, purpose?: SendOptions["purpose"],
+    required: readonly string[] = requiredDeliveryTools(this.store, session, purpose)): Promise<void> {
     if (!required.length) return;
     let catalog: codex.v2.ListMcpServerStatusResponse;
     try {
@@ -502,6 +502,26 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (session.runtimeRef) this.requireLeadThread(session);
     const handle = await this.handleFor(session.profileId, session);
     if (this.exclusiveTurn(sessionId)) throw Object.assign(new Error("Codex 正在压缩上下文或审阅代码，请等这一轮结束后再发。"), { code: "conflict" });
+    // A different thread on the same profile may have reattached this one while
+    // it was paused. Refresh only this idle thread if its cached catalog is stale.
+    if (options.resumingLead && options.fromPerson && this.options.identities && session.runtimeRef && this.leadTask(session.taskId) &&
+        !inTurn(session.status) && !this.sessionState(sessionId).activeTurnId && session.goal?.status !== "active") {
+      const required = ["task_message", "task_review_result", "task_submit_result", "task_workflow"];
+      const threadId = session.runtimeRef;
+      try {
+        await this.verifyDeliveryTools(handle, session, threadId, options.purpose, required);
+      } catch (error) {
+        if (!(error instanceof DeliveryToolsError) && !(error instanceof RpcError && error.method === "mcpServerStatus/list")) throw error;
+        const current = this.writable(sessionId);
+        if (current.runtimeRef !== threadId || current.profileId !== session.profileId || current.taskId !== session.taskId ||
+            inTurn(current.status) || this.sessionState(sessionId).activeTurnId || current.goal?.status === "active" || !this.leadTask(current.taskId) ||
+            !this.store.findItems(sessionId, "turn", {}, { limit: 1 }).length) throw error;
+        this.requireLeadThread(current);
+        this.appliedThreadPolicies.get(handle.client)?.delete(threadId);
+        await this.resumeThread(handle, current, options.purpose ?? "work");
+        await this.verifyDeliveryTools(handle, this.writable(sessionId), threadId, options.purpose, required);
+      }
+    }
     if (!session.runtimeRef) {
       const profile = this.profile(session.profileId);
       const workspace = this.store.getWorkspace(session.workspaceId);

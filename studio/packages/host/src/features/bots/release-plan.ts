@@ -86,7 +86,7 @@ export class ReleasePlans {
   private scheduled = false;
   private originPending = new Map<string, boolean>();
   get keepsHostAlive() { return this.active.size>0 || this.resuming.size>0; }
-  private resuming = new Set<string>();
+  private resuming = new Map<string,Promise<void>>();
   constructor(private host:Host, private ops = {releaseCheckout, snapshot, executeGit, executeRelease}) {}
   private get store() { return this.host.store; }
   private all(): Run[] { return JSON.parse(this.store.getKv(key)?.value ?? "[]"); }
@@ -656,10 +656,16 @@ export class ReleasePlans {
     });
   }
   private async resume(run:Run) {
-    if (!run.reused || !run.cards.publish || run.stopped || this.resuming.has(run.request.operation)) return;
-    this.resuming.add(run.request.operation);
-    try { await this.wakeOriginal(run,run.cards.publish); }
-    finally { this.resuming.delete(run.request.operation); }
+    const operation=run.request.operation, card=run.cards.publish;
+    if (!run.reused || !card || run.stopped) return;
+    const pending=this.resuming.get(operation);
+    if (pending) return pending;
+    // A retry can see the durable inbox row before the original turn starts.
+    // Join that dispatch so its eventual turn cannot reopen an accepted delivery.
+    const work=Promise.resolve().then(()=>this.wakeOriginal(run,card));
+    this.resuming.set(operation,work);
+    try { await work; }
+    finally { this.resuming.delete(operation); }
   }
   private async wakeOriginal(run:Run,taskId:string) {
     const accepted=this.host.orchestration.results(run.cards.git!).at(-1);
@@ -678,6 +684,7 @@ export class ReleasePlans {
     if (!this.store.getItem(itemId)) await this.host.sessions.inbox.put(target.id,this.instruction(run,"publish")+" 推送验收编号 "+basis+"，提交 "+run.pushed,undefined,itemId,{purpose:"work"});
     const item=this.store.getItem(itemId);
     if (item?.type!=="user" || item.delivery==="expired" || item.delivery==="unsent") throw fail("原卡续办未送达，请核对原会话。");
+    if (!item.delivery) await this.host.sessions.inbox.turnSeen(target.id,item.seq);
     const live=this.all().find(r=>r.request.operation===run.request.operation);
     if (live && !live.stopped && live.gitBasis===run.gitBasis) { live.resumed=basis;this.save(live); }
   }
@@ -692,6 +699,19 @@ export class ReleasePlans {
     if (session.parentId || sessionId!==run.source && this.store.listSessions({taskId:session.taskId!}).find(s=>s.kind==="main"&&!s.archivedAt)?.id!==sessionId)
       throw fail("请从当前持卡主会话核验本次操作。");
     const basis=this.upstream(run,role)!;
+    if (run.reused && role==="publish") {
+      const id="i-release-"+operation+"-"+basis;
+      const started=()=>{
+        const row=this.store.getItem(id), turn=this.store.latestWorkTurn(sessionId);
+        return row?.type==="user" && row.sessionId===sessionId && !row.delivery && !!turn && turn.seq>row.seq;
+      };
+      if (!started()) {
+        const pending=this.resuming.get(operation);
+        if (pending) await pending;
+        if (!started()) throw fail("原会话尚未收到本次续办指令，请等待实际启动回执。");
+      }
+      run.resumed=basis;
+    }
     const lock=run.repository || run.cwd;
     if (this.active.has(lock)) throw fail("同一仓库已有操作在执行，请先核对实际状态。");
     if (this.store.getTask(session.taskId!)?.column!=="doing") throw fail("该执行卡已交付或尚未启动，请核对卡片状态。");

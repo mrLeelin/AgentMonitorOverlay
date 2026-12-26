@@ -263,7 +263,8 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (resume) this.workResumes.add(resume);
     let result: { mode: SendMode };
     try {
-      result = await this.wrap(() => this.runtime.sendMessage(sessionId, outboundText, images, { ...options, skillText: options.skillText ?? text }));
+      const resumingLead = !!resume && !!session.taskId && this.store.getTask(session.taskId)?.leadMode === "local";
+      result = await this.wrap(() => this.runtime.sendMessage(sessionId, outboundText, images, { ...options, ...(resumingLead && { resumingLead }), skillText: options.skillText ?? text }));
     } catch (err) {
       if (pendingHandoff && !this.store.getSession(sessionId)?.runtimeRef) {
         const restored = this.store.updateSession(sessionId, { pendingHandoff });

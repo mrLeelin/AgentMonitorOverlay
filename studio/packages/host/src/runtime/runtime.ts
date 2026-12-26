@@ -56,6 +56,8 @@ export interface SendOptions {
   restartClaudeRef?: string;
   /** Set by the authenticated user's composer route, never by model or HTTP body. */
   fromPerson?: boolean;
+  /** Host-only. A paused coordinator may already be attached with a read-only MCP catalog. */
+  resumingLead?: boolean;
   /** Host-only original composer text, before role/shared context is appended. */
   skillText?: string;
   now?: boolean;

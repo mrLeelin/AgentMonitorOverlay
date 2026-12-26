@@ -483,7 +483,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
    * Until the turn the message at `afterSeq` started shows: the session in a turn, or a turn row after the message (a
    * short turn may be over already) — or TURN_SEEN_MS passed (none started).
    */
-  private async turnSeen(sessionId: Id, afterSeq: number): Promise<void> {
+  async turnSeen(sessionId: Id, afterSeq: number): Promise<void> {
     const end = Date.now() + TURN_SEEN_MS;
     while (!this.stopped && Date.now() < end) {
       const s = this.store.getSession(sessionId);

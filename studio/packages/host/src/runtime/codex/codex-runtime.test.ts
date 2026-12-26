@@ -942,6 +942,25 @@ describe("CodexRuntime", () => {
     expect(starts[1]!.config).not.toHaveProperty("mcp_servers.extra.enabled");
   });
 
+  it("does not send a paused lead's work if the refreshed thread still lacks management tools", async () => {
+    const local = new CodexRuntime({ store, servers, profiles: PROFILES, identities: new McpIdentities(store) });
+    const lead = store.createTask({ title: "本地主控", workspaceId: workspace.id, lead: true, leadMode: "local" });
+    const s = await local.startSession({ taskId: lead.id, topicId: null, profileId: "p-ds", workspace, text: "首次派工" });
+    await until(() => !!lastAgent(s.id) && idle(s.id)(), "prior turn saved before pausing");
+    const handle = await servers.ensure("p-ds"), request = handle.client.request.bind(handle.client);
+    const calls: string[] = [];
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      calls.push(method);
+      if (method === "mcpServerStatus/list") return Promise.resolve({ data: [{ name: "amo", runtimeStatus: "ready", tools: { task_get: { name: "task_get" } } }], nextCursor: null });
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    await expect(local.sendMessage(s.id, "接续原卡", [], { purpose: "work", fromPerson: true, resumingLead: true })).rejects.toThrow(/task_message/);
+    expect(calls).toContain("thread/unsubscribe");
+    expect(calls).not.toContain("turn/start");
+    expect(calls).not.toContain("turn/steer");
+    expect(store.getSession(s.id)?.runtimeRef).toBe(s.runtimeRef);
+  });
+
   it("resumes an unloaded managed worker thread when mcpServerStatus/list reports thread not found", async () => {
     const manager = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
     store.updateTask(taskId, { managerTaskId: manager.id });

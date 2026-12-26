@@ -16,7 +16,7 @@ const requestRow = (page: Page) => page.getByTestId("bot-request").filter({ hasT
 const canvasCard = (page: Page, title: string) => page.getByTestId("canvas-card").filter({ hasText: title });
 const originalLink = (page: Page) => requestRow(page).getByRole("button", { name: "打开专题画布", exact: true });
 
-test("a paused local Codex lead can relay on its first work turn after a cold restart", async () => {
+for (const warm of [false, true]) test(`a paused local Codex lead can relay after restart with ${warm ? "a reattached profile" : "a cold profile"}`, async () => {
   test.setTimeout(90_000);
   studio = await launchStudio();
   const before = studio, root = before.root;
@@ -39,6 +39,14 @@ test("a paused local Codex lead can relay on its first work turn after a cold re
   studio = undefined;
   studio = await launchStudio({ root });
   const resumed = studio;
+  if (warm) {
+    // A different session on this profile can reconnect all its threads before
+    // the person explicitly resumes the paused lead.
+    const other = await resumed.api<{ session: Session }>("POST", "/api/tasks", {
+      title: "同一渠道的另一任务", workspaceId: workspace.id, firstSession: { profileId: "codex-mock", text: "核对其他任务 [[slow]]" },
+    });
+    await expect.poll(() => done(resumed, other.session.id), { timeout: 20_000 }).toBe("completed");
+  }
   const proof = "原执行卡复验回执-481";
   const text = `[[mcp: task_message ${JSON.stringify({ purpose: "work", taskId: child.id, text: proof })}]]`;
   await resumed.api("POST", `/api/sessions/${session.id}/messages`, { text, purpose: "work" });
