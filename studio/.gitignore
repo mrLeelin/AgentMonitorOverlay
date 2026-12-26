@@ -5,6 +5,18 @@ out/
 *.tsbuildinfo
 screenshots/**/tmp-*
 test-results/
+# Parallel Playwright runs use --output=test-results-<run>. Keep reports
+# out of task snapshots without ignoring scripts or arbitrary fixture folders.
+/test-results-*/.last-run.json
+/test-results-*/*/error-context.md
+/test-results-*/*/test-failed-*.png
+/test-results-*/*/attachments/*.png
+/test-results-*/*/attachments/*.gif
+/test-results-*/*/attachments/*.json
+/test-results-*/*-studio/*.json
+/test-results-*/*-studio-retry*/*.json
+/test-results-*/*-notes/*.json
+/test-results-*/*-reviewer/*.json
 playwright-report/
 release/
 
