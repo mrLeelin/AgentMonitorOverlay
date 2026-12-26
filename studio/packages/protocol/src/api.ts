@@ -28,7 +28,7 @@ import type { OpenInRoutes } from "./openin.js";
 import type { PromptTemplateRoutes } from "./prompt-templates.js";
 import type { QuestionRoutes } from "./questions.js";
 import type { RemoteRoutes } from "./remote.js";
-import type { TeamBoardHostRoutes } from "./team-board.js";
+import type { TeamBoardBadgeSettings, TeamBoardHostRoutes } from "./team-board.js";
 import type { GorillaRoutes } from "./gorilla.js";
 import type { ViewPackRoutes } from "./viewpacks.js";
 import type { SessionGoal, SessionGoalState, SessionGoalUpdate } from "./goals.js";
@@ -353,6 +353,8 @@ export interface StudioSettings {
   disabledFeatures: OptionalFeature[];
   /** This installation shows the team board and allows its Host routes and MCP tools. */
   teamTasksEnabled?: boolean;
+  /** 左栏「团队任务」数字角标设置（我的 / 当前连接机器人 / 自定义列）。 */
+  teamBoardBadge?: TeamBoardBadgeSettings;
   /** Days after local topic archive. Null means retain the execution worktrees. */
   planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null;
   /** Only generated PNGs from successful Unity reviews. null keeps them indefinitely. */
@@ -781,7 +783,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; teamBoardBadge?: TeamBoardBadgeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
     /** AI-assisted generation of a lead routing group from a natural-language description (2026-12-05). */
   "POST /api/routing/generate": { req: RoutingGenerateInput; res: RoutingGenerateResult };
   /** AI-assisted generation of a custom appearance skin from a natural-language description (2026-12-15). */

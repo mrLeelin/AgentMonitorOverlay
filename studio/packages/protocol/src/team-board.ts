@@ -239,6 +239,165 @@ export interface GorillaRobotStatus {
   error: string;
 }
 
+export const TEAM_BOARD_BADGE_ROLES = ["todo", "doing", "review", "done"] as const;
+export type TeamBoardBadgeRole = (typeof TEAM_BOARD_BADGE_ROLES)[number];
+
+/** 左栏「团队任务」数字角标设置（2026-12-26 用户定：我的 + 当前连接机器人，合并显示数字，支持按看板自定义列）。 */
+export interface TeamBoardBadgeSettings {
+  enabled: boolean;
+  includeMine: boolean;
+  includeRobot: boolean;
+  /** 未单独配置自定义列的看板，按这里勾选的列角色统计。 */
+  roles: TeamBoardBadgeRole[];
+  /** 按看板覆盖统计列：projectId -> 选中的列 id 列表；存在该 key 时按自定义列统计，空数组表示忽略该看板。 */
+  projectColumns: Record<string, string[]>;
+}
+
+export const DEFAULT_TEAM_BOARD_BADGE: TeamBoardBadgeSettings = {
+  enabled: true,
+  includeMine: true,
+  includeRobot: true,
+  roles: ["todo", "doing"],
+  projectColumns: {},
+};
+
+const VALID_BADGE_ROLES = new Set<string>(TEAM_BOARD_BADGE_ROLES);
+
+export function normalizeTeamBoardBadge(raw: unknown): TeamBoardBadgeSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_TEAM_BOARD_BADGE, roles: [...DEFAULT_TEAM_BOARD_BADGE.roles], projectColumns: {} };
+  }
+  const input = raw as Record<string, unknown>;
+  const enabled = typeof input.enabled === "boolean" ? input.enabled : DEFAULT_TEAM_BOARD_BADGE.enabled;
+  const includeMine = typeof input.includeMine === "boolean" ? input.includeMine : DEFAULT_TEAM_BOARD_BADGE.includeMine;
+  const includeRobot = typeof input.includeRobot === "boolean" ? input.includeRobot : DEFAULT_TEAM_BOARD_BADGE.includeRobot;
+  const roles = Array.isArray(input.roles)
+    ? TEAM_BOARD_BADGE_ROLES.filter((role) => input.roles instanceof Array && input.roles.includes(role))
+    : [...DEFAULT_TEAM_BOARD_BADGE.roles];
+  const projectColumns: Record<string, string[]> = {};
+  if (input.projectColumns && typeof input.projectColumns === "object" && !Array.isArray(input.projectColumns)) {
+    for (const [projectId, cols] of Object.entries(input.projectColumns as Record<string, unknown>)) {
+      if (!GORILLA_PROJECT_ID_PATTERN.test(projectId) || !Array.isArray(cols)) continue;
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const col of cols) {
+        if (typeof col !== "string") continue;
+        const id = col.trim();
+        if (!id || id.length > 120 || seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push(id);
+      }
+      projectColumns[projectId] = cleaned;
+    }
+  }
+  return { enabled, includeMine, includeRobot, roles, projectColumns };
+}
+
+export function validateTeamBoardBadgeInput(raw: unknown): TeamBoardBadgeSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("团队任务角标设置格式无效。");
+  const input = raw as Record<string, unknown>;
+  if (input.enabled !== undefined && typeof input.enabled !== "boolean") throw new Error("enabled 必须是布尔值。");
+  if (input.includeMine !== undefined && typeof input.includeMine !== "boolean") throw new Error("includeMine 必须是布尔值。");
+  if (input.includeRobot !== undefined && typeof input.includeRobot !== "boolean") throw new Error("includeRobot 必须是布尔值。");
+  if (input.roles !== undefined && (!Array.isArray(input.roles) || input.roles.some((r) => typeof r !== "string" || !VALID_BADGE_ROLES.has(r)))) {
+    throw new Error("默认统计列角色无效。");
+  }
+  if (input.projectColumns !== undefined) {
+    if (!input.projectColumns || typeof input.projectColumns !== "object" || Array.isArray(input.projectColumns)) {
+      throw new Error("按看板自定义列设置格式无效。");
+    }
+    for (const [projectId, cols] of Object.entries(input.projectColumns as Record<string, unknown>)) {
+      if (!GORILLA_PROJECT_ID_PATTERN.test(projectId)) throw new Error(`看板 ID 无效：${projectId}`);
+      if (!Array.isArray(cols) || cols.some((c) => typeof c !== "string" || !c.trim() || c.trim().length > 120)) {
+        throw new Error(`看板 ${projectId} 的列选择格式无效。`);
+      }
+    }
+  }
+  return normalizeTeamBoardBadge(raw);
+}
+
+export interface GorillaBoardColumn {
+  id: string;
+  name: string;
+  role?: string;
+}
+
+export interface GorillaBoardProjectColumns {
+  id: string;
+  name: string;
+  columns: GorillaBoardColumn[];
+}
+
+export interface GorillaBoardCardSnapshot {
+  id: string;
+  columnId?: string;
+  role?: string;
+  archived?: boolean;
+  assignee?: { id: string; kind?: string; name?: string } | null;
+}
+
+export interface GorillaBoardSnapshot {
+  id: string;
+  name: string;
+  columns: GorillaBoardColumn[];
+  cards: GorillaBoardCardSnapshot[];
+}
+
+export interface GorillaBadgeQuery {
+  settings: TeamBoardBadgeSettings;
+  robotId?: string | null;
+}
+
+export interface GorillaBadgeSummary {
+  status: "ready" | "login" | "unavailable";
+  total: number;
+  mine: number;
+  robot: number;
+  projects: GorillaBoardProjectColumns[];
+}
+
+export function countGorillaBadge(
+  boards: readonly GorillaBoardSnapshot[],
+  opts: { settings: TeamBoardBadgeSettings; meId?: string | null; robotId?: string | null },
+): { total: number; mine: number; robot: number } {
+  const { settings, meId, robotId } = opts;
+  if (!settings.enabled || (!settings.includeMine && !settings.includeRobot)) return { total: 0, mine: 0, robot: 0 };
+  const roleSet = new Set<string>(settings.roles);
+  const totalIds = new Set<string>();
+  const mineIds = new Set<string>();
+  const robotIds = new Set<string>();
+
+  for (const board of boards) {
+    const hasCustom = Object.prototype.hasOwnProperty.call(settings.projectColumns, board.id);
+    const customCols = hasCustom ? new Set(settings.projectColumns[board.id] ?? []) : null;
+    if (customCols && customCols.size === 0) continue;
+    const columnRoleById = new Map(board.columns.map((col) => [col.id, col.role]));
+
+    for (const card of board.cards) {
+      if (!card.id || card.archived === true) continue;
+      if (customCols) {
+        if (!card.columnId || !customCols.has(card.columnId)) continue;
+      } else {
+        const effectiveRole = (card.columnId ? columnRoleById.get(card.columnId) : undefined) ?? card.role;
+        if (!effectiveRole || !roleSet.has(effectiveRole)) continue;
+      }
+      const assignee = card.assignee;
+      if (!assignee?.id) continue;
+      const isMine = settings.includeMine && !!meId && assignee.id === meId && assignee.kind !== "robot";
+      const isRobot = settings.includeRobot && !!robotId && assignee.id === robotId && assignee.kind === "robot";
+      if (isMine) {
+        mineIds.add(card.id);
+        totalIds.add(card.id);
+      }
+      if (isRobot) {
+        robotIds.add(card.id);
+        totalIds.add(card.id);
+      }
+    }
+  }
+  return { total: totalIds.size, mine: mineIds.size, robot: robotIds.size };
+}
+
 /** Studio decides what enters the inbox and which checkout to use before consulting any Bot. */
 export interface IntakeScope {
   id: string;

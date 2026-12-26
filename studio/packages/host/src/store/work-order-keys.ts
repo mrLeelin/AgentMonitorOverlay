@@ -8,8 +8,10 @@ export const GORILLA_CHAT_CREDENTIAL = "gorilla-chat";
 
 // Keep the persisted names and purge scopes independent of which services a program starts.
 export const TEAM_TASKS_ENABLED_KEY = "settings:team-tasks-enabled";
+export const TEAM_BOARD_BADGE_KEY = "settings:team-board-badge";
 export const TEAM_SETTINGS = platformKeys([
   { key: TEAM_TASKS_ENABLED_KEY, scope: "global", owner: "store/work-order-keys.ts", what: "团队任务的本机开关，首次使用按已有连接判断" },
+  { key: TEAM_BOARD_BADGE_KEY, scope: "global", owner: "features/config/service.ts", what: "左栏团队任务数字角标设置（我的、当前机器人、默认状态与按看板自定义列）" },
   { key: "settings:plane-worktree-retention-days", scope: "global", owner: "store/retention.ts", what: "已接入的 猩球工单专题归档后，保留执行工作树的天数" },
 ]);
 

@@ -1,7 +1,7 @@
-import { TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
+import { TEAM_BOARD_BADGE_KEY, TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, normalizeTeamBoardBadge, validateTeamBoardBadgeInput, type TeamBoardBadgeSettings, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
 import { MAX_ROUTING_GROUPS, ROUTING_PROMPT_MAX, supportsIsolatedReply } from "@amo-studio/protocol";
 import { readLeadPolicy, saveLeadPolicy } from "../../store/lead-policy.js";
 import { EXECUTION_PLAN_MODE_KEY, isExecutionPlanMode, readExecutionPlanMode } from "../../core/plan-guidance.js";
@@ -59,7 +59,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       internalPlugins: this.internalPlugins?.(),
       externalPlugins: this.externalPlugins?.(),
       teamTasksEnabled: this.host.teamTasksEnabled(),
-      ...(this.host.hasTeamPlatform ? { planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store) } : {}),
+      ...(this.host.hasTeamPlatform ? { teamBoardBadge: this.teamBoardBadge(), planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store) } : {}),
       ...(this.host.modules.unity ? { unityFrameRetentionDays: unityFrameRetentionDays(this.store) } : {}),
       worktrees: readWorktreeSettings(this.store),
       botsEnabled: botsEnabled(this.store),
@@ -86,6 +86,14 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       routingConfig: this.routingConfig(),
       leadFilePolicy: readLeadPolicy(this.store),
     };
+  }
+
+  /** 左栏团队任务数字角标设置。 */
+  teamBoardBadge(): TeamBoardBadgeSettings {
+    const raw = this.store.getKv(TEAM_BOARD_BADGE_KEY)?.value;
+    if (!raw) return normalizeTeamBoardBadge(undefined);
+    try { return normalizeTeamBoardBadge(JSON.parse(raw)); }
+    catch { return normalizeTeamBoardBadge(undefined); }
   }
 
   /** 设置 → 主控派工组: shared behavior pool & lead routing groups. */
@@ -272,9 +280,9 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; teamBoardBadge?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
     // A stale settings window must not rewrite preferences belonging to an absent integration.
-    if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
+    if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.teamBoardBadge !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
       throw new HostError("read_only", "当前工作台未装配团队工单。");
     }
     if (!this.host.modules.unity && input.unityFrameRetentionDays !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
@@ -354,6 +362,13 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     if (input.teamTasksEnabled !== undefined) {
       if (typeof input.teamTasksEnabled !== "boolean") throw new HostError("bad_request", "teamTasksEnabled must be true or false");
       this.store.setKv(TEAM_TASKS_ENABLED_KEY, input.teamTasksEnabled ? "1" : "0");
+    }
+    if (input.teamBoardBadge !== undefined) {
+      try {
+        this.store.setKv(TEAM_BOARD_BADGE_KEY, JSON.stringify(validateTeamBoardBadgeInput(input.teamBoardBadge)));
+      } catch (err) {
+        throw new HostError("bad_request", (err as Error).message);
+      }
     }
     if ("network" in input) {
       try { this.store.setKv(NETWORK_KEY, JSON.stringify(checkNetwork(input.network))); }

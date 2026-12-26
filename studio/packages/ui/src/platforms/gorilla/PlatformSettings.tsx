@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GorillaChatStatus, GorillaRobotStatus, ModelProfile, Session, Workspace } from "@amo-studio/protocol";
+import type { GorillaChatStatus, GorillaRobotStatus, ModelProfile, Session, TeamBoardBadgeSettings, Workspace } from "@amo-studio/protocol";
 import { IconAgent, IconPlan } from "../../chat/icons.js";
 import type { HostLink } from "../../host/client.js";
 import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
@@ -93,11 +93,12 @@ function IconRefresh() {
   );
 }
 
-export function GorillaPlatformSettings({ link, orders, chatEnabled, teamTasksEnabled, target, onConnected, profiles, workspaces, currentSession }: {
+export function GorillaPlatformSettings({ link, orders, chatEnabled, teamTasksEnabled, badgeSettings, target, onConnected, profiles, workspaces, currentSession }: {
   link: HostLink;
   orders: boolean;
   chatEnabled: boolean;
   teamTasksEnabled: boolean;
+  badgeSettings?: TeamBoardBadgeSettings;
   target?: GorillaSettingsTarget;
   onConnected?: GorillaSettingsTarget["onConnected"];
   profiles: readonly ModelProfile[];
@@ -186,7 +187,7 @@ export function GorillaPlatformSettings({ link, orders, chatEnabled, teamTasksEn
 
   const locked = platformSession !== "ready";
   const connectionPanel = <BoardSettings link={link} enabled={teamTasksEnabled} orders={orders}
-    pendingCard={teamTasksEnabled ? target?.pendingCard : undefined} session={teamGorilla ? "ready" : undefined}
+    badgeSettings={badgeSettings} pendingCard={teamTasksEnabled ? target?.pendingCard : undefined} session={teamGorilla ? "ready" : undefined}
     onConnected={target?.pendingCard && !teamTasksEnabled ? undefined : onConnected} onStatus={setBoard} />;
   const statusBadge = platformSession === "checking"
     ? { tone: "loading", text: "检查登录中" }

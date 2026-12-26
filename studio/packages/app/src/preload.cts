@@ -40,6 +40,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
   teamGorilla: {
     readLinkedCard: (requestId: string): void => electron.ipcRenderer.send("amo:gorilla-read-linked", requestId),
     checkSession: (): Promise<"ready" | "login" | "unavailable"> => electron.ipcRenderer.invoke("amo:gorilla-check-session"),
+    badgeSummary: (query: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:gorilla-badge-summary", query),
     signIn: (): Promise<void> => electron.ipcRenderer.invoke("amo:gorilla-sign-in"),
     openCard: (id: string, target: Required<GorillaTarget>, theme: TeamBoardTheme): Promise<boolean> => electron.ipcRenderer.invoke("amo:gorilla-open-card", id, target, theme),
     closeCard: (id: string): void => electron.ipcRenderer.send("amo:gorilla-close-card", id),

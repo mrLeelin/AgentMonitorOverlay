@@ -830,3 +830,114 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     fixture.close();
   }
 });
+
+test("左栏团队任务数字红点合并统计我的与当前连接机器人，并支持按看板自定义列", async () => {
+  const robot = { id: "rb_badge_main", name: "角标测试机器人" };
+  const fixture = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/ai/api/board/me") {
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        visible: true,
+        me: { id: "u_owner_1", name: "李林" },
+        projects: [
+          { id: "pj_badge01", name: "核心客户端" },
+          { id: "pj_badge02", name: "自定义研发看板" },
+        ],
+      }));
+    }
+    if (url.pathname === "/ai/api/board/projects/pj_badge01") {
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        me: { id: "u_owner_1", name: "李林" },
+        project: {
+          id: "pj_badge01",
+          name: "核心客户端",
+          columns: [
+            { id: "col_todo", name: "待办", role: "todo" },
+            { id: "col_doing", name: "进行中", role: "doing" },
+            { id: "col_review", name: "待验收", role: "review" },
+          ],
+        },
+        cards: [
+          { id: "cd_mine0001", columnId: "col_todo", role: "todo", assignee: { id: "u_owner_1", kind: "person", name: "李林" } },
+          { id: "cd_robot001", columnId: "col_doing", role: "doing", assignee: { id: robot.id, kind: "robot", name: robot.name } },
+          { id: "cd_otherbot", columnId: "col_todo", role: "todo", assignee: { id: "rb_other_bot", kind: "robot", name: "其他机器人" } },
+          { id: "cd_review01", columnId: "col_review", role: "review", assignee: { id: "u_owner_1", kind: "person", name: "李林" } },
+        ],
+      }));
+    }
+    if (url.pathname === "/ai/api/board/projects/pj_badge02") {
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        me: { id: "u_owner_1", name: "李林" },
+        project: {
+          id: "pj_badge02",
+          name: "自定义研发看板",
+          columns: [
+            { id: "col_pool", name: "需求池" },
+            { id: "col_dev", name: "研发中" },
+            { id: "col_qa", name: "测试中" },
+          ],
+        },
+        cards: [
+          { id: "cd_c_mine01", columnId: "col_pool", assignee: { id: "u_owner_1", kind: "person", name: "李林" } },
+          { id: "cd_c_robot1", columnId: "col_dev", assignee: { id: robot.id, kind: "robot", name: robot.name } },
+          { id: "cd_c_qa0001", columnId: "col_qa", assignee: { id: "u_owner_1", kind: "person", name: "李林" } },
+        ],
+      }));
+    }
+    return response.writeHead(404).end();
+  });
+  const port = await listenInStudioRange(fixture);
+  const studio = await launchStudio({ env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } });
+  try {
+    const { page, app } = studio;
+    const cors = { "access-control-allow-origin": "*" };
+    await page.route("**/api/team-board/gorilla/status", (route) =>
+      route.fulfill({ headers: cors, json: { robot, projects: [{ id: "pj_badge01", name: "核心客户端" }, { id: "pj_badge02", name: "自定义研发看板" }], error: "" } }),
+    );
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+
+    // 展开态左栏应显示合并后的红色数字 2（我的 1 · 机器人 1）
+    const expandedBadge = page.getByTestId("nav-team-badge");
+    await expect(expandedBadge).toHaveText("2", { timeout: 15_000 });
+    await expect(page.getByTestId("nav-team")).toHaveAttribute("title", /我的 1 · 机器人 1/);
+
+    // 切换到收起态，检查红色数字角标并截图（深浅主题）
+    await page.getByTestId("nav-collapse").click();
+    const railBadge = page.getByTestId("nav-rail-team-badge");
+    await expect(railBadge).toHaveText("2");
+    await screenshot(app, "studio", "team-board-badge-rail-dark", page);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await screenshot(app, "studio", "team-board-badge-rail-light", page);
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+
+    // 打开设置 -> 平台接入 -> 看板与连接，配置自定义看板列
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    await settings.getByRole("button", { name: "平台接入", exact: true }).click();
+    const customBoard = settings.getByTestId("team-badge-board-pj_badge02");
+    await expect(customBoard).toBeVisible({ timeout: 15_000 });
+    await customBoard.getByRole("button", { name: "选列", exact: true }).click();
+    await customBoard.getByLabel("需求池").check();
+    await customBoard.getByLabel("研发中").check();
+    await expect(customBoard).toContainText("自定义 · 已选 2 列");
+
+    await screenshot(app, "studio", "team-board-badge-settings-dark", page);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await screenshot(app, "studio", "team-board-badge-settings-light", page);
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+
+    // 关闭设置后左栏红点应实时变为 4
+    await page.keyboard.press("Escape");
+    await expect(railBadge).toHaveText("4", { timeout: 10_000 });
+    await expect(page.getByTestId("nav-rail-team")).toHaveAttribute("title", /我的 2 · 机器人 2/);
+
+    // 关闭红点开关后角标消失
+    await studio.api("PUT", "/api/settings", {
+      teamBoardBadge: { enabled: false, includeMine: true, includeRobot: true, roles: ["todo", "doing"], projectColumns: {} },
+    });
+    await expect(railBadge).toHaveCount(0);
+  } finally {
+    await studio.close();
+    fixture.close();
+  }
+});

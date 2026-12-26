@@ -66,7 +66,7 @@ interface ScopeNavProps {
   hasUpdate?: boolean;
   /** Opens 设置 → 工作树管理 pre-filtered to a project. */
   onOpenWorktrees?: (workspaceId: string) => void;
-  teamBoard?: { open: boolean; toggle(): void };
+  teamBoard?: { open: boolean; toggle(): void; badge?: { total: number; mine: number; robot: number } };
   bots?: BotsNavActions;
   shortcuts?: ReactNode;
   /** Icon-only shortcuts for the 48px collapsed rail (2026-12-04). */
@@ -449,10 +449,22 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
     setDroppedFolders(folders);
   }
 
+  const teamBadgeTotal = teamBoard?.badge?.total ?? 0;
+  const teamBadgeDetail = teamBoard?.badge && teamBadgeTotal > 0
+    ? [teamBoard.badge.mine > 0 ? `我的 ${teamBoard.badge.mine}` : "", teamBoard.badge.robot > 0 ? `机器人 ${teamBoard.badge.robot}` : ""].filter(Boolean).join(" · ")
+    : "";
+  const teamBadgeText = teamBadgeTotal > 99 ? "99+" : String(teamBadgeTotal);
+  const teamLabel = teamBadgeTotal > 0 ? `团队任务（${teamBadgeTotal}${teamBadgeDetail ? `：${teamBadgeDetail}` : ""}）` : "团队任务";
   const teamButton = teamBoard && (
-    <button type="button" className={collapsed ? "nav-rail-btn" : "nav-row nav-shortcut wb-nav-team"} aria-label="团队任务" aria-pressed={teamBoard.open}
-      title={teamBoard.open ? "返回本地任务" : "团队任务"} onClick={teamBoard.toggle}>
-      <UserRoundCheck aria-hidden="true" />{!collapsed && <span className="name">团队任务</span>}
+    <button type="button" className={collapsed ? "nav-rail-btn" : "nav-row nav-shortcut wb-nav-team"} aria-label={teamLabel} aria-pressed={teamBoard.open}
+      title={teamBoard.open ? "返回本地任务" : teamLabel} onClick={teamBoard.toggle} data-testid={collapsed ? "nav-rail-team" : "nav-team"}>
+      <UserRoundCheck aria-hidden="true" />
+      {!collapsed && <span className="name">团队任务</span>}
+      {teamBadgeTotal > 0 && (
+        collapsed
+          ? <span className="nav-rail-pip badge-red" data-testid="nav-rail-team-badge">{teamBadgeText}</span>
+          : <span className="nav-count badge-red" data-testid="nav-team-badge">{teamBadgeText}</span>
+      )}
     </button>
   );
 

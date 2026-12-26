@@ -213,6 +213,11 @@
 }
 .nav-rail-pip.attention { background: var(--attention); color: var(--on-attention); }
 .nav-rail-pip.running { background: var(--running); color: light-dark(#fff, #09090b); }
+.nav-rail-pip.badge-red { background: #ef4444; color: #fff; }
+.nav-count.badge-red {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px;
+  background: #ef4444; color: #fff; font-weight: 700; font-size: 10.5px; line-height: 18px; text-align: center;
+}
 .nav-rail-dot {
   position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none;
 }

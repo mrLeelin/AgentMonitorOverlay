@@ -25,6 +25,7 @@ it("renders connection, order and chat controls from separate settings capabilit
   const ordersOnly = render(true, false, true);
   expect(ordersOnly).toContain('aria-label="团队任务功能"');
   expect(ordersOnly).toMatch(/<input[^>]*data-testid="feature-teamtasks"[^>]*checked=""/);
+  expect(ordersOnly).toContain("左栏数字红点");
   expect(ordersOnly).toContain("待分配工单");
   expect(ordersOnly).not.toContain('aria-label="机器人聊天设置"');
 

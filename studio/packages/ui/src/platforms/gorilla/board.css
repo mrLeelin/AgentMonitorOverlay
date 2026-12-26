@@ -108,6 +108,48 @@
 .gorilla-dispatch-tip { display: flex; align-items: flex-start; gap: 7px; padding: 2px 2px 0; font-size: 12px; line-height: 1.55; color: var(--text-dim); }
 .gorilla-dispatch-tip svg { flex: none; margin-top: 3px; color: var(--text-faint); }
 
+.gorilla-badge-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.gorilla-badge-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+.gorilla-badge-check input { margin: 0; accent-color: var(--primary); }
+
+.gorilla-badge-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gorilla-badge-chip {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text-dim); font-size: 12.5px; line-height: 1.4; cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.gorilla-badge-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+.gorilla-badge-chip.is-active {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background: color-mix(in srgb, var(--primary) 14%, var(--panel));
+  color: var(--primary); font-weight: 550;
+}
+
+.gorilla-badge-boards { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.gorilla-badge-boards-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.gorilla-badge-boards-head strong { display: block; font-size: 13px; font-weight: 600; color: var(--text); }
+.gorilla-badge-boards-head span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
+.gorilla-badge-empty { margin: 0; font-size: 12px; color: var(--text-dim); }
+.gorilla-badge-board-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.gorilla-badge-board-item { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 9px 11px; display: grid; gap: 8px; }
+.gorilla-badge-board-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.gorilla-badge-board-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.gorilla-badge-board-meta strong { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.gorilla-badge-board-meta span { font-size: 12px; color: var(--text-dim); }
+.gorilla-badge-board-meta span.is-custom { color: var(--primary); font-weight: 500; }
+.gorilla-badge-board-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.gorilla-badge-col-list { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--divider); }
+.gorilla-badge-col {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); font-size: 12px; color: var(--text); cursor: pointer;
+}
+.gorilla-badge-col.is-checked {
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+  background: color-mix(in srgb, var(--primary) 10%, var(--panel));
+}
+.gorilla-badge-col input { margin: 0; accent-color: var(--primary); }
+.gorilla-badge-col small { color: var(--text-dim); font-size: 11px; }
+
 @media (max-width: 460px) {
   .gorilla-robot-identity { flex-wrap: wrap; }
 }

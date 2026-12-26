@@ -1,10 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { GORILLA_GUIDE_URL, type GorillaCardSelection, type GorillaRobotStatus } from "@amo-studio/protocol";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { GORILLA_GUIDE_URL, normalizeTeamBoardBadge, TEAM_BOARD_BADGE_ROLES, type GorillaBoardProjectColumns, type GorillaCardSelection, type GorillaRobotStatus, type TeamBoardBadgeRole, type TeamBoardBadgeSettings } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { BotAvatar } from "../../bots/BotAvatar.js";
 import { SettingCard, SettingField, SettingSwitch } from "../../settings/SettingField.js";
 import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
+import { notifyTeamBoardBadgeRefresh } from "./useTeamBoardBadge.js";
 import "./board.css";
+
+const BADGE_ROLE_LABEL: Record<TeamBoardBadgeRole, string> = {
+  todo: "待办",
+  doing: "进行中",
+  review: "待验收",
+  done: "已完成",
+};
 
 function IconRobot() {
   return (
@@ -61,10 +69,11 @@ function IconTip() {
   );
 }
 
-export function BoardSettings({ link, enabled, orders, pendingCard, session: controlledSession, onConnected, onStatus }: {
+export function BoardSettings({ link, enabled, orders, badgeSettings, pendingCard, session: controlledSession, onConnected, onStatus }: {
   link: HostLink;
   enabled: boolean | undefined;
   orders: boolean;
+  badgeSettings?: TeamBoardBadgeSettings;
   pendingCard?: GorillaCardSelection;
   session?: "ready" | "login" | "unavailable";
   onConnected?(status: GorillaRobotStatus): void;
@@ -81,10 +90,86 @@ export function BoardSettings({ link, enabled, orders, pendingCard, session: con
   const [toggleBusy, setToggleBusy] = useState(false);
   const [toggleError, setToggleError] = useState("");
   const [shownEnabled, setShownEnabled] = useState(enabled);
+  const [badge, setBadge] = useState<TeamBoardBadgeSettings>(() => normalizeTeamBoardBadge(badgeSettings));
+  const [badgeBusy, setBadgeBusy] = useState(false);
+  const [badgeError, setBadgeError] = useState("");
+  const [boardColumns, setBoardColumns] = useState<GorillaBoardProjectColumns[] | null>(null);
+  const [columnsLoading, setColumnsLoading] = useState(false);
+  const [columnsError, setColumnsError] = useState("");
+  const [expandedBoards, setExpandedBoards] = useState<Record<string, boolean>>({});
   const [localSession, setLocalSession] = useState<"ready" | "login" | "unavailable">();
   const session = controlledSession ?? localSession;
   const pending = useRef(false);
   useEffect(() => setShownEnabled(enabled), [enabled]);
+  useEffect(() => setBadge(normalizeTeamBoardBadge(badgeSettings)), [badgeSettings]);
+
+  const loadBoardColumns = useCallback(async () => {
+    const api = window.amo?.teamGorilla;
+    if (!api?.badgeSummary) return;
+    setColumnsLoading(true);
+    setColumnsError("");
+    try {
+      const summary = await api.badgeSummary({ settings: badge, robotId: status?.robot?.id ?? null });
+      if (summary.status === "ready") {
+        setBoardColumns(summary.projects);
+      } else if (summary.status === "login") {
+        setBoardColumns([]);
+        setColumnsError("请先登录猩球办公后再读取看板列。");
+      } else {
+        setColumnsError("暂时无法读取猩球看板列，请稍后重试。");
+      }
+    } catch (cause) {
+      setColumnsError(teamBoardMessage(cause));
+    } finally {
+      setColumnsLoading(false);
+    }
+  }, [badge, status?.robot?.id]);
+
+  useEffect(() => {
+    if (!orders || session !== "ready" || !window.amo?.teamGorilla?.badgeSummary) return;
+    void loadBoardColumns();
+  }, [orders, session]);
+
+  async function saveBadge(next: TeamBoardBadgeSettings) {
+    const prev = badge;
+    setBadge(next);
+    setBadgeBusy(true);
+    setBadgeError("");
+    try {
+      const updated = await call(link, "PUT /api/settings", {}, { teamBoardBadge: next });
+      if (updated.teamBoardBadge) setBadge(normalizeTeamBoardBadge(updated.teamBoardBadge));
+      notifyTeamBoardBadgeRefresh();
+    } catch (cause) {
+      setBadge(prev);
+      setBadgeError(teamBoardMessage(cause));
+    } finally {
+      setBadgeBusy(false);
+    }
+  }
+
+  function toggleBadgeRole(role: TeamBoardBadgeRole) {
+    const has = badge.roles.includes(role);
+    const nextRoles = has
+      ? badge.roles.filter((r) => r !== role)
+      : TEAM_BOARD_BADGE_ROLES.filter((r) => r === role || badge.roles.includes(r));
+    void saveBadge({ ...badge, roles: nextRoles });
+  }
+
+  function toggleProjectColumn(project: GorillaBoardProjectColumns, columnId: string) {
+    const hasCustom = Object.prototype.hasOwnProperty.call(badge.projectColumns, project.id);
+    const base = hasCustom
+      ? (badge.projectColumns[project.id] ?? [])
+      : project.columns.filter((c) => c.role && badge.roles.includes(c.role as TeamBoardBadgeRole)).map((c) => c.id);
+    const nextCols = base.includes(columnId) ? base.filter((c) => c !== columnId) : [...base, columnId];
+    void saveBadge({ ...badge, projectColumns: { ...badge.projectColumns, [project.id]: nextCols } });
+  }
+
+  function resetProjectColumns(projectId: string) {
+    if (!Object.prototype.hasOwnProperty.call(badge.projectColumns, projectId)) return;
+    const nextMap = { ...badge.projectColumns };
+    delete nextMap[projectId];
+    void saveBadge({ ...badge, projectColumns: nextMap });
+  }
 
   useEffect(() => {
     let live = true;
@@ -131,6 +216,7 @@ export function BoardSettings({ link, enabled, orders, pendingCard, session: con
       setShowKey(false);
       setChangingKey(false);
       setNotice(next.robot ? `已连接并自动保存 · ${next.robot.name}` : "已自动保存钥匙。");
+      notifyTeamBoardBadgeRefresh();
       onConnected?.(next);
     } catch (cause) {
       setError(teamBoardMessage(cause));
@@ -154,6 +240,109 @@ export function BoardSettings({ link, enabled, orders, pendingCard, session: con
             <SettingSwitch id={`${id}-enabled`} testId="feature-teamtasks" checked={shownEnabled === true} disabled={enabled === undefined || toggleBusy} onChange={(next) => void toggle(next)} />
           </SettingField>
           {toggleError && <p className="form-error" role="alert">{toggleError}</p>}
+        </SettingCard>}
+        {orders && <SettingCard title="左栏数字红点">
+          <SettingField label="显示未处理任务数" htmlFor={`${id}-badge-enabled`} hint="在左栏「团队任务」图标上显示合并后的红色数字角标，悬停可看各自数量。">
+            <SettingSwitch id={`${id}-badge-enabled`} testId="team-badge-enabled" checked={badge.enabled} disabled={badgeBusy} onChange={(next) => void saveBadge({ ...badge, enabled: next })} />
+          </SettingField>
+          <SettingField label="统计对象" hint={status?.robot ? `「我的机器人」统计当前连接的 ${status.robot.name}。` : "「我的机器人」需要先在下方连接猩球机器人钥匙。"}>
+            <div className="gorilla-badge-checks">
+              <label className="gorilla-badge-check">
+                <input type="checkbox" checked={badge.includeMine} disabled={badgeBusy} onChange={(e) => void saveBadge({ ...badge, includeMine: e.target.checked })} />
+                <span>我的</span>
+              </label>
+              <label className="gorilla-badge-check">
+                <input type="checkbox" checked={badge.includeRobot} disabled={badgeBusy} onChange={(e) => void saveBadge({ ...badge, includeRobot: e.target.checked })} />
+                <span>我的机器人{status?.robot ? `（${status.robot.name}）` : ""}</span>
+              </label>
+            </div>
+          </SettingField>
+          <SettingField label="默认统计列" hint="未单独配置自定义列的看板，按这里勾选的列类型统计。">
+            <div className="gorilla-badge-chips">
+              {TEAM_BOARD_BADGE_ROLES.map((role) => {
+                const active = badge.roles.includes(role);
+                return (
+                  <button key={role} type="button" className={`gorilla-badge-chip${active ? " is-active" : ""}`} aria-pressed={active} disabled={badgeBusy}
+                    data-testid={`team-badge-role-${role}`} onClick={() => toggleBadgeRole(role)}>
+                    {BADGE_ROLE_LABEL[role]}
+                  </button>
+                );
+              })}
+            </div>
+          </SettingField>
+          <div className="gorilla-badge-boards">
+            <div className="gorilla-badge-boards-head">
+              <div>
+                <strong>按看板自定义列</strong>
+                <span>看板列为自定义名称、没有标准「待办 / 进行中」时，可在这里逐个勾选要计入红点的列。</span>
+              </div>
+              {window.amo?.teamGorilla?.badgeSummary && (
+                <button type="button" className="btn-ghost small" disabled={columnsLoading} onClick={() => void loadBoardColumns()}>
+                  {columnsLoading ? "读取中…" : "刷新列列表"}
+                </button>
+              )}
+            </div>
+            {columnsError && <p className="form-error" role="alert">{columnsError}</p>}
+            {!window.amo?.teamGorilla?.badgeSummary && (
+              <p className="gorilla-badge-empty">请在 AMO Studio 桌面客户端中读取猩球看板列。</p>
+            )}
+            {window.amo?.teamGorilla?.badgeSummary && !columnsLoading && boardColumns && boardColumns.length === 0 && !columnsError && (
+              <p className="gorilla-badge-empty">当前账号下没有可见的猩球看板。</p>
+            )}
+            {boardColumns && boardColumns.length > 0 && (
+              <ul className="gorilla-badge-board-list" aria-label="猩球看板自定义列配置">
+                {boardColumns.map((project) => {
+                  const hasCustom = Object.prototype.hasOwnProperty.call(badge.projectColumns, project.id);
+                  const selectedIds = hasCustom
+                    ? (badge.projectColumns[project.id] ?? [])
+                    : project.columns.filter((c) => c.role && badge.roles.includes(c.role as TeamBoardBadgeRole)).map((c) => c.id);
+                  const expanded = !!expandedBoards[project.id];
+                  const summaryText = hasCustom
+                    ? (selectedIds.length === 0 ? "已忽略此看板" : `自定义 · 已选 ${selectedIds.length} 列`)
+                    : "跟随默认规则";
+                  return (
+                    <li key={project.id} className="gorilla-badge-board-item" data-testid={`team-badge-board-${project.id}`}>
+                      <div className="gorilla-badge-board-row">
+                        <div className="gorilla-badge-board-meta">
+                          <strong>{project.name}</strong>
+                          <span className={hasCustom ? "is-custom" : undefined}>{summaryText}</span>
+                        </div>
+                        <div className="gorilla-badge-board-actions">
+                          {hasCustom && (
+                            <button type="button" className="gorilla-link-btn" disabled={badgeBusy} onClick={() => resetProjectColumns(project.id)}>
+                              恢复默认
+                            </button>
+                          )}
+                          <button type="button" className="btn-ghost small" aria-expanded={expanded}
+                            onClick={() => setExpandedBoards((prev) => ({ ...prev, [project.id]: !prev[project.id] }))}>
+                            {expanded ? "收起" : "选列"}
+                          </button>
+                        </div>
+                      </div>
+                      {expanded && (
+                        <div className="gorilla-badge-col-list">
+                          {project.columns.length === 0 ? (
+                            <span className="gorilla-badge-empty">该看板暂无列信息</span>
+                          ) : project.columns.map((col) => {
+                            const checked = selectedIds.includes(col.id);
+                            const roleTag = col.role && col.role in BADGE_ROLE_LABEL ? BADGE_ROLE_LABEL[col.role as TeamBoardBadgeRole] : null;
+                            return (
+                              <label key={col.id} className={`gorilla-badge-col${checked ? " is-checked" : ""}`}>
+                                <input type="checkbox" checked={checked} disabled={badgeBusy} onChange={() => toggleProjectColumn(project, col.id)} />
+                                <span>{col.name}</span>
+                                {roleTag && roleTag !== col.name && <small>{roleTag}</small>}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          {badgeError && <p className="form-error" role="alert">{badgeError}</p>}
         </SettingCard>}
         {pendingCard && (
           <div className="gorilla-pending-banner" role="status">

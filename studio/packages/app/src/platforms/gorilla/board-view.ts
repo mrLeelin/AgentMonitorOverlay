@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, session, WebContentsView, type MenuItemConstructorOptions, type Rectangle } from "electron";
-import { GORILLA_BOARD_ORIGIN, GORILLA_BOARD_PATH, GORILLA_GUIDE_PATH, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, gorillaCardIds, type GorillaCardBinding, type GorillaCardSelection } from "@amo-studio/protocol";
+import { countGorillaBadge, GORILLA_BOARD_ORIGIN, GORILLA_BOARD_PATH, GORILLA_GUIDE_PATH, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, gorillaCardIds, normalizeTeamBoardBadge, type GorillaBadgeQuery, type GorillaBadgeSummary, type GorillaBoardCardSnapshot, type GorillaBoardColumn, type GorillaBoardSnapshot, type GorillaCardBinding, type GorillaCardSelection } from "@amo-studio/protocol";
 import { answerLinkedRead } from "./linked-read.js";
 import { createGorillaCardWindow } from "./card-window.js";
 import type { HostConnection } from "../../host-link.js";
@@ -252,6 +252,133 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     return { projectId: card.projectId, itemId, title: card.title, key: card.key, role: card.role, assignee: card.assignee ?? null,
       ...(typeof card.description === "string" ? { description: card.description } : {}) };
   }
+
+  function extractId(value: unknown): string | null {
+    if (!value || typeof value !== "object") return null;
+    const id = (value as { id?: unknown }).id;
+    return typeof id === "string" && id.trim() ? id.trim() : null;
+  }
+
+  function parseColumns(raw: unknown): GorillaBoardColumn[] {
+    if (!Array.isArray(raw)) return [];
+    const out: GorillaBoardColumn[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as { id?: unknown; name?: unknown; title?: unknown; role?: unknown };
+      const id = typeof entry.id === "string" ? entry.id.trim() : "";
+      const name = typeof entry.name === "string" && entry.name.trim()
+        ? entry.name.trim()
+        : typeof entry.title === "string" && entry.title.trim()
+          ? entry.title.trim()
+          : "";
+      if (!id || !name) continue;
+      const role = typeof entry.role === "string" && entry.role.trim() ? entry.role.trim() : undefined;
+      out.push({ id, name, ...(role ? { role } : {}) });
+    }
+    return out;
+  }
+
+  function parseCards(raw: unknown): GorillaBoardCardSnapshot[] {
+    if (!Array.isArray(raw)) return [];
+    const out: GorillaBoardCardSnapshot[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as {
+        id?: unknown; columnId?: unknown; role?: unknown; archived?: unknown;
+        assignee?: { id?: unknown; kind?: unknown; name?: unknown } | null;
+      };
+      const id = typeof entry.id === "string" ? entry.id.trim() : "";
+      if (!id) continue;
+      const columnId = typeof entry.columnId === "string" && entry.columnId.trim() ? entry.columnId.trim() : undefined;
+      const role = typeof entry.role === "string" && entry.role.trim() ? entry.role.trim() : undefined;
+      const archived = entry.archived === true;
+      const rawAssignee = entry.assignee;
+      const assignee = rawAssignee && typeof rawAssignee === "object" && typeof rawAssignee.id === "string" && rawAssignee.id.trim()
+        ? {
+          id: rawAssignee.id.trim(),
+          ...(typeof rawAssignee.kind === "string" ? { kind: rawAssignee.kind } : {}),
+          ...(typeof rawAssignee.name === "string" ? { name: rawAssignee.name } : {}),
+        }
+        : null;
+      out.push({ id, ...(columnId ? { columnId } : {}), ...(role ? { role } : {}), archived, assignee });
+    }
+    return out;
+  }
+
+  async function readBadgeSummary(rawQuery: unknown): Promise<GorillaBadgeSummary> {
+    const query = rawQuery && typeof rawQuery === "object" ? (rawQuery as Partial<GorillaBadgeQuery>) : {};
+    const settings = normalizeTeamBoardBadge(query.settings);
+    const robotId = typeof query.robotId === "string" && robotPattern.test(query.robotId) ? query.robotId : null;
+    const meRes = await profileOf().fetch(`${origin}/ai/api/board/me`, { credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(7000) });
+    if (meRes.status === 401) return { status: "login", total: 0, mine: 0, robot: 0, projects: [] };
+    if (!meRes.ok) return { status: "unavailable", total: 0, mine: 0, robot: 0, projects: [] };
+    const meBody = await meRes.json().catch(() => null) as {
+      me?: unknown; user?: unknown;
+      projects?: Array<{ id?: unknown; name?: unknown }>;
+    } | null;
+    let meId = extractId(meBody?.me) ?? extractId(meBody?.user);
+    const projectList = Array.isArray(meBody?.projects)
+      ? meBody.projects.flatMap((p) => {
+        if (!p || typeof p !== "object") return [];
+        const id = typeof p.id === "string" ? p.id : "";
+        const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : id;
+        return projectPattern.test(id) ? [{ id, name }] : [];
+      })
+      : [];
+
+    const boards: GorillaBoardSnapshot[] = [];
+    let unauthorized = false;
+    let failedCount = 0;
+    const concurrency = 4;
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < projectList.length && !unauthorized) {
+        const index = cursor++;
+        const project = projectList[index]!;
+        try {
+          const res = await profileOf().fetch(`${origin}/ai/api/board/projects/${encodeURIComponent(project.id)}`, {
+            credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+          });
+          if (res.status === 401) { unauthorized = true; return; }
+          if (!res.ok) { failedCount++; continue; }
+          const data = await res.json().catch(() => null) as {
+            me?: unknown;
+            project?: { id?: unknown; name?: unknown; columns?: unknown };
+            columns?: unknown;
+            cards?: unknown;
+            workshop?: { cards?: unknown } | null;
+          } | null;
+          if (!meId) meId = extractId(data?.me);
+          const columns = parseColumns(data?.project?.columns ?? data?.columns);
+          const cards = [...parseCards(data?.cards), ...parseCards(data?.workshop?.cards)];
+          const name = typeof data?.project?.name === "string" && data.project.name.trim() ? data.project.name.trim() : project.name;
+          boards[index] = { id: project.id, name, columns, cards };
+        } catch {
+          failedCount++;
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, projectList.length) }, () => worker()));
+    if (unauthorized) return { status: "login", total: 0, mine: 0, robot: 0, projects: [] };
+    const loaded = boards.filter((b): b is GorillaBoardSnapshot => !!b);
+    if (projectList.length > 0 && loaded.length === 0 && failedCount > 0) {
+      return { status: "unavailable", total: 0, mine: 0, robot: 0, projects: [] };
+    }
+    const counts = countGorillaBadge(loaded, { settings, meId, robotId });
+    return {
+      status: "ready",
+      ...counts,
+      projects: loaded.map(({ id, name, columns }) => ({ id, name, columns })),
+    };
+  }
+
+  ipcMain.handle("amo:gorilla-badge-summary", async (event, rawQuery: unknown): Promise<GorillaBadgeSummary> => {
+    if (!ownerOf(event) || (testMode && origin === officialOrigin)) return { status: "unavailable", total: 0, mine: 0, robot: 0, projects: [] };
+    try { return await readBadgeSummary(rawQuery); }
+    catch { return { status: "unavailable", total: 0, mine: 0, robot: 0, projects: [] }; }
+  });
 
   ipcMain.on("amo:gorilla-read-linked", (event, requestId: unknown) => {
     const link = host();

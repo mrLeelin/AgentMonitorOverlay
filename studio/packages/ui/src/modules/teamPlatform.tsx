@@ -40,7 +40,7 @@ export const teamPlatform = {
     render({ link, state, settings, currentSession, targets }: ModuleSettingsContext) {
       const { orders, chat, teamTasksEnabled } = workbenchEntries(settings);
       return <Suspense fallback="正在加载平台设置…"><GorillaPlatformSettings link={link} orders={orders} chatEnabled={chat} teamTasksEnabled={teamTasksEnabled}
-        {...targets.gorilla} profiles={state.profiles} workspaces={state.workspaces} currentSession={currentSession} /></Suspense>;
+        badgeSettings={settings?.teamBoardBadge} {...targets.gorilla} profiles={state.profiles} workspaces={state.workspaces} currentSession={currentSession} /></Suspense>;
     },
   }],
 } as const;

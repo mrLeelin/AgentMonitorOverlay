@@ -32,7 +32,7 @@ export function listenForGorillaJump(hostUrl: string, canOpen: (target: GorillaS
   return () => channel.close();
 }
 
-export const GORILLA_SETTINGS_PAGE = { id: "gorilla", group: null, layout: "split", label: "平台接入", keywords: "猩球办公 团队任务 看板 接单 聊天 机器人 配对码 钥匙" } as const;
+export const GORILLA_SETTINGS_PAGE = { id: "gorilla", group: null, layout: "split", label: "平台接入", keywords: "猩球办公 团队任务 看板 接单 聊天 机器人 配对码 钥匙 红点 角标 提醒 未处理 待办 进行中" } as const;
 export const OPEN_GORILLA_SETTINGS = "amo:open-gorilla-settings";
 
 export interface GorillaSettingsTarget {

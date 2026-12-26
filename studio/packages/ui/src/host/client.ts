@@ -1,4 +1,4 @@
-import type { GorillaCardBinding, GorillaCardSelection, HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
+import type { GorillaBadgeQuery, GorillaBadgeSummary, GorillaCardBinding, GorillaCardSelection, HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
 import type { UpdateAction, ReleaseCatalog, ReleaseJob, ReleaseLogPart, ReleasePreview, ReleaseRequest, VersionStatus } from "../../../app/src/version-view.js";
 import type { OutcomeReferenceRequest, OutcomeWindowTarget } from "@amo-studio/protocol";
 
@@ -53,6 +53,7 @@ declare global {
       teamGorilla?: {
         readLinkedCard?(requestId: string): void;
         checkSession(): Promise<"ready" | "login" | "unavailable">;
+        badgeSummary?(query: GorillaBadgeQuery): Promise<GorillaBadgeSummary>;
         signIn(): Promise<void>;
         openCard(id: string, target: { projectId: string; itemId: string }, theme: TeamBoardTheme): Promise<boolean>;
         closeCard(id: string): void;

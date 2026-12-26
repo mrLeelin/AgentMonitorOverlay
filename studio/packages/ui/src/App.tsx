@@ -24,6 +24,7 @@ import { QuickStart } from "./newtask/QuickStart.js";
 import { BellGlyph, NeedsGlyph, RecentGlyph, ShortcutMenu, pendingItems, recentSessions } from "./shell/WorkbenchShortcuts.js";
 import { useWorkOrderAttention } from "./teamtasks/planeBotAttention.js";
 import { useGorillaWorkbench } from "./platforms/gorilla/useGorillaWorkbench.js";
+import { useTeamBoardBadge } from "./platforms/gorilla/useTeamBoardBadge.js";
 import { useBotNotifications } from "./bots/notifications.js";
 import { useUnreadMail } from "./collab/useInbox.js";
 import { useOpenDecisions } from "./collab/DecisionPanel.js";
@@ -175,6 +176,11 @@ export function App() {
   const checklist = useChecklist(host.kind === "ready" ? host.link : NO_LINK);
   const proposals = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const { todos } = useTodos(host.kind === "ready" ? host.link : NO_LINK);
+  const teamBadge = useTeamBoardBadge(host.kind === "ready" ? host.link : NO_LINK, {
+    enabled: !remote && teamTasksEnabled && host.kind === "ready",
+    settings: settings?.teamBoardBadge,
+    teamOpen: view.kind === "team",
+  });
   // 值守 (2026-10-31): kept live for the top bar, its dialog and the marks on tasks and sessions.
   useDutyWatch(host.kind === "ready" ? host.link : null);
   const duty = useDuty();
@@ -524,7 +530,7 @@ export function App() {
           profiles={state.profiles}
           scope={scope}
           live={live}
-          teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? fallback ?? { kind: "board" } : { kind: "team" }) } : undefined}
+          teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? fallback ?? { kind: "board" } : { kind: "team" }), badge: teamBadge ?? undefined } : undefined}
           bots={botsEnabled ? {
             current: shown.kind === "bots" || (shown.kind === "task" && (shown.back?.kind === "bots" || state.tasks.some((task) => task.id === shown.taskId && task.botId))),
             ...(shown.kind === "bots" ? { botId: shown.botId, groupId: shown.groupId } : {}),

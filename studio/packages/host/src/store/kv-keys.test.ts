@@ -75,8 +75,9 @@ describe("kv keys", () => {
   });
 
   it("keeps each owner path live after a module moves", () => {
-    const definitions = readFileSync(join(SRC, "store/kv-keys.ts"), "utf8");
-    const constants = new Map([...definitions.matchAll(/export const (\w+_PREFIX) = "([^"]+)"/g)].map(match => [match[2], match[1]]));
+    // A feature may reference an exported key from the shared or a module-specific registry.
+    const definitions = ["kv-keys", "work-order-keys", "verification-keys"].map(name => readFileSync(join(SRC, "store", name + ".ts"), "utf8")).join("\n");
+    const constants = new Map([...definitions.matchAll(/export const (\w+_(?:PREFIX|KEY)) = "([^"]+)"/g)].map(match => [match[2], match[1]]));
     const stale = KV_KEYS.filter(({ key, owner }) => {
       const source = readFileSync(join(SRC, owner), "utf8");
       const prefix = constants.get(key);
@@ -87,7 +88,8 @@ describe("kv keys", () => {
 
   it("keeps shared resource state out of task cleanup and retains legacy cleanup prefixes", () => {
     const grouped = [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS];
-    expect(grouped).toHaveLength(23);
+    expect(grouped).toHaveLength(24);
+    expect(TEAM_SETTINGS.map(k => k.key)).toContain("settings:team-board-badge");
     expect(KV_KEYS.filter(k => k.module === "teamPlatform").map(k => k.key)).toEqual(
       [...TEAM_SETTINGS, ...ORDER_JOBS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT].map(k => k.key));
     expect(KV_KEYS.filter(k => k.module === "unity").map(k => k.key)).toEqual(
