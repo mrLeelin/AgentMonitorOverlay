@@ -53,7 +53,7 @@ test("peer question and answer use scoped range reads through the installed MCP 
     const { page, app } = studio;
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "设置" });
-    await selectSettingsPage(dialog, "用量统计");
+    await selectSettingsPage(dialog, "数据统计");
     await dialog.getByRole("button", { name: "协作消息", exact: true }).click();
     const usage = dialog.getByTestId("communication-stats");
     await expect(usage.getByRole("row")).toHaveCount(3);

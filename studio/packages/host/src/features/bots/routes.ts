@@ -6,13 +6,14 @@ import { team } from "./team.js";
 
 export function botsRoutes(host: HostService): Route[] {
   return [
+    route("GET /api/sessions/:id/release-plans", ({params}) => host.releasePlans.history(params.id!)),
     route("POST /api/sessions/:id/release-plan", ({params,body}) => host.releasePlans.command(params.id!, obj(body))),
     route("POST /api/tasks/:id/team", ({ params, body }) => team(host, params.id!, obj(body))),
     route("POST /api/work-search", ({ body }) => workSearch(host, obj(body))),
     route("GET /api/bot-reminders", () => host.bots.work.reminders()),
     route("GET /api/bot-checks", () => host.checks.focus()),
-    route("POST /api/bot-checks/board", ({ body }) => host.checks.board(obj(body))),
-    route("POST /api/bot-checks/change", ({ body }) => host.checks.change(obj(body))),
+    route("POST /api/bot-checks/board", ({ body }) => host.checks.dailyBoard(obj(body))),
+    route("POST /api/bot-checks/change", ({ body }) => host.checks.changeBoard(obj(body))),
     route("POST /api/practices/library", ({ body }) => host.practices.library(obj(body))),
     route("POST /api/practices/copy", ({ body }) => host.practices.copy(obj(body))),
     route("POST /api/practices/save", ({ body }) => host.practices.practice(obj(body))),

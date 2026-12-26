@@ -21,6 +21,8 @@ export interface ReleaseRequest {
 }
 export interface ReleaseProgress {
   operation: string;
+  /** User message or composer-only receipt in the source transcript. */
+  messageId?: string;
   source: string;
   original: string;
   authorizedAt: string;
@@ -39,6 +41,7 @@ export interface ReleaseProgress {
   queued?: boolean;
 }
 export interface ReleaseDelegationRoutes {
+  "GET /api/sessions/:id/release-plans": { req: void; res: ReleaseProgress[] };
   "POST /api/sessions/:id/release-plan": {
     req: { action:"preview" | "confirm"; input: ReleaseRequest; preview?: string } |
       { action:"chat"; text:string; operation:string; members:ReleaseRequest["members"] } |

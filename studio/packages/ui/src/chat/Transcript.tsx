@@ -28,6 +28,7 @@ import { skillTokens } from "../attach/skillTokens.js";
 import type { SlashCommand } from "@amo-studio/protocol";
 import { BotAvatar, TranscriptBots } from "../bots/BotAvatar.js";
 import { BotConversation, BotReply } from "../bots/BotRequests.js";
+import { DecisionCard } from "../collab/DecisionPanel.js";
 import { botSurface } from "../bots/botSurface.js";
 import { mentionSurface, replySurface } from "./materials.js";
 
@@ -275,7 +276,7 @@ const TurnView = memo(function TurnView({
   onJump(id: string): void;
 }) {
   // Bot 开专题提案 (2026-12-11): a Bot chat shows the cards filed in this turn under its reply.
-  const { turnAction } = useContext(BotConversation);
+  const { turnAction, collaborations } = useContext(BotConversation);
   const work = useContext(WorkThread);
   const canFold = foldable(seg) && view !== "verbose";
   const folded = canFold && !unfolded;
@@ -333,7 +334,7 @@ const TurnView = memo(function TurnView({
       {/* What the person answered stays in sight when the turn's work folds away (like their messages). */}
       {folded &&
         seg.rows.map((row) =>
-          row.kind === "item" && row.item.id.startsWith("bot-reply:") ? (
+          row.kind === "item" && (row.item.id.startsWith("bot-reply:") || collaborations?.has(row.item.id) || row.item.id.startsWith("i-collaboration-")) ? (
             <StandaloneItem key={row.key} item={row.item} busy={busy} highlights={highlights} onApprove={onApprove} />
           ) : row.kind === "item" && row.item.type === "question" ? (
             <QuestionRecord key={row.key} item={row.item} />
@@ -410,6 +411,7 @@ function RowView({
 }
 
 function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionItem; busy: boolean; highlights(id: string): Annotation[]; onApprove: TranscriptProps["onApprove"] }) {
+  const { collaborations, leadDirectory } = useContext(BotConversation);
   switch (item.type) {
     case "user":
       return <UserBubble item={item} />;
@@ -430,6 +432,11 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
     case "notice":
       if (item.leadPatch) return <LeadPatchCard item={item} patch={item.leadPatch} />;
       if (item.id.startsWith("bot-assignment:")) return <TurnWork inputs={[item]} />;
+      if (item.collaborationDecisionId && leadDirectory && collaborations) {
+        const decision=leadDirectory.decisions?.find(d=>d.id===item.collaborationDecisionId && d.state==="open" && !d.routedToTaskId && d.audience!=="plane-requester");
+        if (decision) return <DecisionCard link={leadDirectory.link} decision={decision} sessionTitle="协作主控" />;
+      }
+      if (item.id.startsWith("i-collaborate-") && collaborations?.has(item.id)) return <>{collaborations.get(item.id)}</>;
       return item.id.startsWith("bot-reply:") ? <BotReply item={item} /> : <NoticeRow item={item} />;
     case "compaction":
       return <CompactionRow item={item} />;
@@ -462,7 +469,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   // Its @ names (快速提交 among them) coloured as in the composer; what the message told the model of them on hover.
   const navigate = useContext(MentionNavigation);
   const roster = useContext(TranscriptBots);
-  const { messageAction } = useContext(BotConversation);
+  const { messageAction, collaborations } = useContext(BotConversation);
   if (letter?.kind === "reply" || item.id.startsWith("bot-reply:")) return <>
     <BotReply item={item} />
     {item.delivery && <DeliveryLine item={item} />}
@@ -510,7 +517,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
     : renderText(part));
   const copyable = !!(text.trim() || item.images?.length || refs.length || annotations.length);
   return (
-    <div className="msg-user-row" data-bot-letter={heading ? true : undefined}>
+    <><div className="msg-user-row" data-bot-letter={heading ? true : undefined}>
       <div className="msg-user" data-testid="msg-user" data-item-id={item.id} data-copyable={copyable ? "" : undefined}
         {...(text.trim() && botSurface(hit => hit.closest(".msg-image, .file-chip, .icon-btn") ? null : ({ kind: "text", key: item.id, title: "消息正文", text, hint: "松手讨论这段文字" })))}>
         {heading && <strong className="bot-letter-heading">{heading}</strong>}
@@ -552,7 +559,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
       </div>
       {item.delivery && <DeliveryLine item={item} />}
       {messageAction?.(item)}
-    </div>
+    </div>{collaborations?.get(item.id)}</>
   );
 }
 

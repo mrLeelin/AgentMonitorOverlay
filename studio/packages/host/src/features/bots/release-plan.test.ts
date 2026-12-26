@@ -369,6 +369,10 @@ it("recovers a missed blocker only in the originating Bot chat and leaves approv
   const progress=await plan.command(home.id,{action:"status"});
   const manager=await idle(progress!.managerId!);
   const userItems=store.findItems(home.id,"user");
+  expect(plan.history(home.id)).toEqual([progress]);
+  expect(plan.history(source)).toEqual([]);
+  expect(plan.history(manager)).toEqual([]);
+  expect(plan.history(worker)).toEqual([]);
   store.appendItem({id:randomUUID(),sessionId:worker,type:"error",message:"目录不可写\nAuthorization: Bearer sensitive",createdAt:new Date().toISOString()});
   store.updateSession(worker,{status:"error"});
   const restart=new ReleasePlans(host);
@@ -382,8 +386,9 @@ it("recovers a missed blocker only in the originating Bot chat and leaves approv
   host.publish({type:"session.upserted",session:store.updateSession(worker,{status:"awaiting-approval"})});
   await vi.waitFor(()=>expect(reports(store,home.id).at(-1)).toContain("需要操作审批"));
   expect(store.getSession(worker)?.status).toBe("awaiting-approval");
-  host.collab.requestDecisionFromSession(manager,"是否允许处理指定范围？",[]);
+  const decision=host.collab.requestDecisionFromSession(manager,"是否允许处理指定范围？",[]);
   await vi.waitFor(()=>expect(reports(store,home.id).at(-1)).toContain("是否允许处理指定范围"));
+  expect(store.findItems(home.id,"notice").at(-1)).toMatchObject({collaborationDecisionId:decision.id});
   expect(store.findItems(home.id,"user")).toEqual(userItems);
   expect(reports(store,source)).toEqual([]);
   await plan.command(home.id,{action:"stop",operation:receipt.operation});
@@ -409,7 +414,7 @@ it("retries a failed collaboration once with the original diagnosis and no Git o
   send(goal);
   failed();
   answer("派单失败，请重新说明。");
-  send("再来一次");
+  const retry=send("再来一次");
   store.updateSession(source,{status:"running"});
   await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths})).rejects.toThrow(/jobs/);
   const receipt=await plan.propose(source,{jobs:retryJobs});
@@ -424,6 +429,7 @@ it("retries a failed collaboration once with the original diagnosis and no Git o
     return progress!;
   },{timeout:6000});
   expect(run.request).toMatchObject({request:goal,commit:false,push:false,releases:[]});
+  expect(plan.history(source)).toMatchObject([{messageId:retry.id,operation:receipt.operation}]);
   expect(store.getTask(run.stages[0]!.taskId!)?.originBrief).toMatchObject({goal,itemId:diagnosis.id,summary:"tar.exe 解压中文路径失败"});
   expect(git).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();

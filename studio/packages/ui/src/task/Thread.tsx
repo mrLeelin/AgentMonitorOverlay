@@ -676,7 +676,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   useEffect(() => () => { currentComposer.current = null; }, []);
 
   const collaborationSession=task && session?.kind==="main" && leadDirectory && !remote && !readOnly && session.writer==="workbench" ? session : undefined;
-  const collaboration=useChatCollaboration(leadDirectory,collaborationSession,items.at(-1)?.id,onError);
+  const collaboration=useChatCollaboration(leadDirectory,collaborationSession,items,scroller,onError);
   const chatMode=!!collaborationSession && !isRevising && !goalMode && !assignment.active && !preview.prepared;
   const chain=chatMode && canMentionBot && coordinatedMessage(draft);
   const standalone=chatMode && attach.empty && !referring && !mentions.routing(draft).length;
@@ -1043,7 +1043,7 @@ ${d}` : restored));
               <QuestionSeatContext.Provider value={seat}>
                 {/* A remote session's approvals grey while its computer is away (or the grant is gone): they are checked again there. */}
                 <SubagentStatusContext.Provider value={subagentStatus}>
-                  <BotConversation.Provider value={{ rows: botRequests.rows, leadDirectory, messageAction, turnAction, onChanged: botRequests.refresh, onFollowUp: canMentionBot && !readOnly && sessionId ? async (row, text, id) => {
+                  <BotConversation.Provider value={{ rows: botRequests.rows, leadDirectory, collaborations: collaboration.cards, messageAction, turnAction, onChanged: botRequests.refresh, onFollowUp: canMentionBot && !readOnly && sessionId ? async (row, text, id) => {
                     if (!row.sessionId) throw new Error("找不到这次请求的 Bot 会话。");
                     if (row.reportToSource) {
                       await call(link, "POST /api/bots/:id/mentions", { id: row.botId }, { id, sourceSessionId: sessionId, destination: { sessionId: row.sessionId }, text: `请向 @${row.botName} 追问：${text}` });
@@ -1167,7 +1167,7 @@ ${d}` : restored));
           {composerNotice}
           {!archived && !botChat && goal.goal && <SessionGoalBar key={"goal:" + session.id} control={goal} disabled={readOnly || !!blocked} />}
           {!archived && !botChat && generating && session.runtime === "codex" && <PersistentTimer items={items} effort={session.options.effort} />}
-          {collaboration.card}
+          {collaboration.jumpBar}
           {!archived && (
           <div className={`composer-card${readOnly ? " disabled" : ""}${dragging ? " dropping" : ""}`}>
             {goalMode && !isRevising && <div className="goal-tag-row">

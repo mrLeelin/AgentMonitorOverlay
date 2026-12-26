@@ -276,7 +276,9 @@ export class ReleasePlans {
       try { this.upstream(run,role); } catch(e) { if(status!=="已验收" && status!=="已归档") status = reason(e); }
       return [{role,taskId,status,sessionId:session?.id,resultId:result?.id,evidence:result?.verification}];
     });
-    return {operation:request.operation,source,queued:run.queued,original:run.original,managerId,request,repository,branch,base,sha,pushed,stopped,error,stages,authorizedAt:run.authorizedAt,
+    // Place a recovered dispatch at the retry. The original message remains the authorization evidence.
+    const messageId=run.retryId ?? run.messageId ?? "i-collaborate-"+request.operation;
+    return {operation:request.operation,messageId,source,queued:run.queued,original:run.original,managerId,request,repository,branch,base,sha,pushed,stopped,error,stages,authorizedAt:run.authorizedAt,
       publications:request.releases.map(({product})=>({product,status:run.proofs[product]?.status ?? "waiting",url:run.proofs[product]?.url}))};
   }
   private person(sessionId:string):ChatRequest|undefined {
@@ -423,11 +425,21 @@ export class ReleasePlans {
     this.save(run);
     await this.arrange(run);
   }
-  async command(sessionId:string, raw:Record<string,unknown>, person?:ChatRequest):Promise<ReleaseProgress|null> {
+  private origin(sessionId:string) {
     const session = this.store.getSession(sessionId), source = session?.taskId && this.store.getTask(session.taskId);
     if (!source || !session || session.kind!=="main" || session.archivedAt || session.writer!=="workbench" ||
       !this.host.bots.localPeerTask(source.id) || workOrder(this.store,source.id) || isolatedOrderOwner(this.store,source.id))
       throw fail("请在本地工作台的有效主会话中安排协作。");
+    return {session,source};
+  }
+  history(sessionId:string):ReleaseProgress[] {
+    const {source}=this.origin(sessionId);
+    const runs=this.all().filter(r=>r.source===sessionId || !source.botId && r.original===source.id);
+    // A reopened task can still jump to its latest collaboration in another session.
+    return runs.filter(r=>r.source===sessionId || r===runs.at(-1)).map(r=>this.view(r));
+  }
+  async command(sessionId:string, raw:Record<string,unknown>, person?:ChatRequest):Promise<ReleaseProgress|null> {
+    const {session,source}=this.origin(sessionId);
     const related = this.all().reverse().find(r=>(r.source===sessionId || !source.botId && r.original===source.id || r.managerId===source.id || Object.values(r.cards).includes(source.id)) &&
       (!raw.operation || raw.operation===r.request.operation));
     if (raw.action==="status") return related ? this.view(related) : null;

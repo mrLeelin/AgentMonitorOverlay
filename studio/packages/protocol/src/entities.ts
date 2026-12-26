@@ -593,7 +593,7 @@ export type SessionItem =
   | (ItemBase & { type: "delegation"; childSessionId: Id; title: string; profileId: Id; preview?: string })
   | (ItemBase & { type: "error"; message: string })
   /** `key`: notices with the same key (and runtime-repeated ones) update one row; `count` says how often it came. */
-  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch })
+  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; collaborationDecisionId?: Id })
   /**
    * The conversation's context was summarised to free room (stage 12, S12-E): Claude's compact_boundary, Codex's
    * contextCompaction. `beforeTokens`: the context before it, when known.

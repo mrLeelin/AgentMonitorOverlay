@@ -11,7 +11,9 @@
       "anchors": [
         { "label": "收件人和逐人回执", "path": "studio/packages/ui/src/attach/useBotRecipients.tsx", "anchor": "export function RecipientNotice" },
         { "label": "接力分流与完整指令", "path": "studio/packages/protocol/src/chat-collaboration.ts", "anchor": "export function directCollaboration" },
-        { "label": "对话内协作进度", "path": "studio/packages/ui/src/bots/ReleasePlan.tsx", "anchor": "export function useChatCollaboration" },
+        { "label": "对话内协作卡片和滚出视野后的定位入口", "path": "studio/packages/ui/src/bots/ReleasePlan.tsx", "anchor": "export function useChatCollaboration" },
+        { "label": "按发起消息读取协作历史", "path": "studio/packages/host/src/features/bots/release-plan.ts", "anchor": "history(sessionId:string):ReleaseProgress[]" },
+        { "label": "对话内协作回执和主控提问", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "if (item.collaborationDecisionId" },
         { "label": "协作状态与当前步骤", "path": "studio/packages/ui/src/bots/collaborationStatus.ts", "anchor": "export function collaborationStatus" },
         { "label": "AI 安排接力", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "bot_collaborate" },
         { "label": "本人要求、自动派卡与原卡续办", "path": "studio/packages/host/src/features/bots/release-plan.ts", "anchor": "export class ReleasePlans" },
@@ -27,7 +29,7 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守）",
-      "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "固定小组", "固定机器人小组", "小组模板", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
+      "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "固定小组", "固定机器人小组", "小组模板", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与群组。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。机器人团队总览铺满工作区，左侧头像列表和侧栏共用状态，支持按名称、职责、模型或群组搜索。点击成员直接切换右侧工位，保留所在分区。每张任务最多由一个机器人负责，也可直接用模型。添加协作可借用多位机器人的职责、项目经验和技能，保持当前模型，不发消息，不单独开工。点 @ 名字发消息，点右侧添加协作。",
       "steps": [
@@ -62,7 +64,7 @@
         { "label": "同一任务合并展示与提醒", "path": "studio/packages/ui/src/bots/workDisplay.ts", "anchor": "export function workAlerts" },
         { "label": "工作清单、独立交办与提醒回报", "path": "studio/packages/host/src/features/bots/work.ts", "anchor": "export class BotWork" },
         { "label": "主动检查、授权执行与恢复去重", "path": "studio/packages/host/src/features/bots/checks.ts", "anchor": "export class BotChecks" },
-        { "label": "交付、截图、失败与并行修改依据", "path": "studio/packages/host/src/features/bots/checkSignals.ts", "anchor": "export function deliverySignal" },
+        { "label": "交付、截图、失败与并行修改依据", "path": "studio/packages/host/src/features/bots/checkSignals.ts", "anchor": "export async function deliverySignal" },
         { "label": "工作卡检查规则、确认与每日摘要", "path": "studio/packages/ui/src/bots/WorkChecks.tsx", "anchor": "export function WorkChecks" },
         { "label": "交办头像、同名任务选择与回输入框发送", "path": "studio/packages/ui/src/bots/AssignmentPreview.tsx", "anchor": "export function AssignmentPreview" },
         { "label": "选用版本、历史决定与继续修改预览", "path": "studio/packages/ui/src/bots/Outcomes.tsx", "anchor": "export function Outcomes" },

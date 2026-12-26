@@ -4,7 +4,7 @@ import { collaborationRoles } from "@amo-studio/protocol";
 export type StepTone = "queued" | "waiting" | "running" | "review" | "done" | "blocked" | "stopped";
 
 /**
- * Only the originating conversation shows the collaboration strip above the composer (2026-12-25):
+ * Only the originating conversation and reopened task can navigate to the collaboration:
  * once inside the spawned topic, lead and step cards belong to the normal lead/canvas workflow.
  */
 export function isCollaborationOrigin(row:ReleaseProgress|null|undefined, session:Pick<Session,"id"|"taskId">|undefined, task:Pick<Task,"botId">|undefined) {

@@ -51,12 +51,12 @@ export function reportCollaboration(host:Host, run:CollaborationRun, validate:()
     if (!workspace || bot.workspaceId!==workspace.id || !botCanSeeProject(bot,workspace)) return;
   } else if (origin.workspaceId!==run.workspaceId || (run.messageId && origin.holderGeneration!==run.generation)) return;
 
-  function send(event:unknown, message:string, level:"info"|"warning"="info") {
+  function send(event:unknown, message:string, level:"info"|"warning"="info", collaborationDecisionId?:string) {
     const id=receiptId(event);
     if (store.getItem(id)) return;
     host.transaction(()=>{
       const createdAt=new Date().toISOString();
-      const item=store.appendItem({id,sessionId:source,type:"notice",level,message,createdAt});
+      const item=store.appendItem({id,sessionId:source,type:"notice",level,message,createdAt,...(collaborationDecisionId && {collaborationDecisionId})});
       store.setKv(COLLABORATION_NOTICE_PREFIX+source,createdAt);
       host.publish({type:"item.appended",item});
       host.publish({type:"session.upserted",session:store.getSession(source)!});
@@ -85,7 +85,7 @@ export function reportCollaboration(host:Host, run:CollaborationRun, validate:()
   if (manager?.lead && !manager.managerTaskId && !manager.remote && manager.workspaceId===run.workspaceId && manager.topicId===run.topic && manager.column!=="done") {
     for (const d of store.listDecisions({state:"open"})) {
       if (d.sessionId===run.managerSession && d.taskId===managerId && !d.routedToTaskId && d.audience!=="plane-requester" && d.createdAt>=run.authorizedAt)
-        send(["decision",d.id],"协作等你决定 · "+excerpt(d.question).slice(0,350)+" 请在主控任务的待办中答复。","warning");
+        send(["decision",d.id],"协作主控提问 · "+excerpt(d.question).slice(0,350),"info",d.id);
     }
   }
   const accepted:TaskResult[]=[];

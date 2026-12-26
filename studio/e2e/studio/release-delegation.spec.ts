@@ -90,18 +90,11 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
     expect(state.tasks.find(t=>t.id===repair)?.originBrief).toMatchObject({goal,summary:diagnosis});
     const card=page.getByRole("region",{name:"协作进度"});
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
-    const trigger=card.getByRole("button",{name:/展开协作详情/});
-    await expect(trigger).toContainText("公司Codex");
-    await expect(card.locator(".collaboration-pill")).toHaveCSS("height","34px");
-    const inputBefore=await page.locator(".composer-card").boundingBox();
-    await trigger.click();
-    await expect(card.getByRole("dialog",{name:"协作详情"})).toBeVisible();
-    expect(await page.locator(".composer-card").boundingBox()).toEqual(inputBefore);
-    const pill=await card.locator(".collaboration-pill").boundingBox();
-    const drawer=await card.getByRole("dialog",{name:"协作详情"}).boundingBox();
-    expect(pill!.x+pill!.width/2).toBeCloseTo(inputBefore!.x+inputBefore!.width/2,0);
-    expect(drawer!.x+drawer!.width/2).toBeCloseTo(pill!.x+pill!.width/2,0);
-    expect(drawer!.y+drawer!.height).toBeCloseTo(pill!.y-8,0);
+    await expect(page.locator(".thread-inner").getByRole("region",{name:"协作进度"})).toHaveCount(1);
+    await expect(card.locator(".collaboration-trigger")).toHaveAttribute("aria-expanded","true");
+    await expect(card.locator(".collaboration-step").first()).toContainText("公司Codex");
+    expect(await card.evaluate(node=>node.previousElementSibling?.querySelector("[data-item-id]")?.getAttribute("data-item-id"))).toBe(run.messageId);
+    expect((await items(studio,session.id)).find(i=>i.id===run.messageId)).toMatchObject({type:"user",text:"重新派单"});
     const instructions=card.locator(".collaboration-work > span");
     await expect(instructions).toHaveText(jobs.map(job=>job.instruction));
     await expect(card.locator(".collaboration-access")).toHaveText(["可写项目","只读"]);
@@ -131,6 +124,11 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
       await resultIn(studio,id,"accepted",20000);
     }
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 2/2",{timeout:15000});
+    await expect(card.locator(".collaboration-trigger")).toHaveAttribute("aria-expanded","false");
+    await expect(page.locator(".collaboration-jump")).toHaveCount(0);
+    await card.getByRole("button",{name:/展开协作详情/}).click();
+    await expect(card.locator(".collaboration-step")).toHaveCount(2);
+    await card.getByRole("button",{name:/收起协作详情/}).click();
     expect((await status())?.stages.map(s=>s.status)).toEqual(["已验收","已验收"]);
     await screenshot(app,"studio","collaboration-retry-accepted",page);
     const notices=page.getByTestId("msg-notice");
@@ -158,6 +156,7 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
 
 test("原对话接力交付，手输和已绑定的指令均不并发分发",async()=>{
   const studio=await launchStudio({mockScript:req=>{
+    if (req.lastUserText.includes("测试长对话")) return {kind:"text",text:"这是一段用于滚动定位的回复。\n\n".repeat(60)};
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_collaborate")) return {kind:"text",text:"已安排接力。"};
     if (req.lastUserText.includes("先排查启动问题") && !req.lastUserText.includes("原任务 ")) {
       const plan={jobs:[{bot:"公司Codex",instruction:"排查启动问题"},{bot:"Git小管理",instruction:"复核诊断结果"}]};
@@ -168,6 +167,11 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
   const {page,app}=studio;
   try {
     const ws=await project(studio,"ReleaseDemo");
+    await page.evaluate(()=>{
+      localStorage.setItem("amo.notifyInApp","0");
+      localStorage.setItem("amo.notifySound","0");
+      window.dispatchEvent(new Event("amo:notifyPrefs"));
+    });
     const topic=await studio.api<Topic>("POST","/api/topics",{title:"发布验证",workspaceIds:[ws.id]});
     const bots:StudioBot[]=[];
     for (const name of ["公司Codex","Git小管理","发版机器人"]) bots.push(await studio.api<StudioBot>("POST","/api/bots",{
@@ -184,13 +188,11 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await input.fill("请安排 @公司Codex 先排查启动问题，然后 @Git小管理 复核诊断结果");
     await expect(page.getByText(/发送后自动安排接力/)).toBeVisible();
     await input.press("Enter");
-    const card=page.getByRole("region",{name:"协作进度"});
+    const cards=page.locator(".thread-inner").getByRole("region",{name:"协作进度"});
+    const card=cards.last();
     await expect(page.getByText("已安排接力。",{exact:true})).toBeVisible({timeout:20000});
     await expect(page.getByRole("button",{name:/bot_collaborate.*失败/})).toHaveCount(0);
     await expect(card.getByText("确认协作")).toHaveCount(0);
-    // The avatar in the middle of the bar opens the Bot's station. Click the visible details label.
-    const expand=async()=>card.getByRole("button",{name:/展开协作详情/}).getByText("详情",{exact:true}).click();
-    await expand();
     await expect(card.getByRole("button",{name:"打开画布"})).toBeVisible({timeout:15000});
     await expect(card.getByRole("button",{name:"查看主控"})).toBeVisible({timeout:15000});
     await expect(card.getByRole("button",{name:"原任务"})).toHaveCount(0);
@@ -200,6 +202,26 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 0/2");
     await expect(card.locator(".collaboration-step").last()).toHaveAttribute("data-tone","waiting");
     await screenshot(app,"studio","chat-collaboration-progress",page);
+    await expect(page.locator(".collaboration-jump")).toHaveCount(0);
+    const run=await studio.api<ReleaseProgress>("POST","/api/sessions/"+session.id+"/release-plan",{action:"status"});
+    const manager=await firstSession(studio,run.managerId!);
+    await expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===manager.id)?.status).toBe("idle");
+    await submitMessage(studio,manager.id,'[[mcp: decision_request {"question":"优先复核哪一项？","options":["启动日志","环境配置"]}]]');
+    const decision=page.locator(".thread-inner").getByTestId("decision-card");
+    await expect(decision).toContainText("优先复核哪一项？",{timeout:15000});
+    await screenshot(app,"studio","chat-collaboration-decision",page);
+    await decision.getByRole("button",{name:"启动日志"}).click();
+    await expect(decision).toHaveCount(0);
+    await expect.poll(async()=>(await items(studio,manager.id)).some(i=>i.type==="user" && i.text.includes("我的决定：启动日志")),{timeout:15000}).toBe(true);
+    await input.fill("测试长对话");
+    await input.press("Enter");
+    await expect(page.locator(".thread-inner")).toContainText("这是一段用于滚动定位的回复。");
+    const jump=page.getByRole("button",{name:/定位协作/});
+    await expect(jump).toBeVisible({timeout:15000});
+    await screenshot(app,"studio","chat-collaboration-jump",page);
+    await jump.click();
+    await expect(card).toBeInViewport();
+    await expect(jump).toHaveCount(0);
     const openOrigin=async()=>{
       await page.getByTestId("scope-ws-"+ws.name).click();
       await page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`).click();
@@ -211,20 +233,17 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
     await screenshot(app,"studio","chat-collaboration-lead-clean",page);
     await openOrigin();
-    await expand();
     await card.locator(".collaboration-step").first().locator("button.collaboration-badge").click();
     await expect(page.getByRole("textbox",{name:"输入消息"})).toBeVisible({timeout:15000});
     await expect(page.getByRole("region",{name:"协作进度"})).toHaveCount(0);
     await screenshot(app,"studio","chat-collaboration-step-clean",page);
     await openOrigin();
-    await expand();
     await card.getByRole("button",{name:"打开画布"}).click();
     await expect(page.getByTestId("canvas-viewport")).toBeVisible({timeout:15000});
     await openOrigin();
-    await expand();
     await card.getByText("停止后续工作").click();
     await card.getByRole("button",{name:"确认停止"}).click();
-    await expect(card).toContainText("已停止后续工作");
+    await expect(card).toContainText("后续工作已停止");
     await expect(card).toHaveAttribute("data-tone","stopped");
     await screenshot(app,"studio","chat-collaboration-stopped",page);
     await input.fill("@公司Codex @Git小管理 你们各自负责什么");
@@ -239,19 +258,24 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await expect(card).toContainText("等待修复验收");
     await expect(card.getByText("确认协作",{exact:true})).toHaveCount(0);
     expect(await studio.api<BotRequest[]>("GET","/api/bot-requests")).toHaveLength(0);
+    await expect(cards).toHaveCount(2);
+    await expect(page.locator(".msg-user-row").last()).toContainText("@公司Codex 修复 sample.txt 并验证");
+    await expect(cards.first()).toHaveAttribute("data-tone","stopped");
     await screenshot(app,"studio","chat-collaboration-direct",page);
     await input.fill("停止协作");
     await input.press("Enter");
-    await expect(card).toContainText("已停止后续工作");
+    await expect(card).toContainText("后续工作已停止");
     await input.fill("@公司Codex 先排查启动问题，然后 @Git小管理 复核诊断结果");
     await expect(page.getByText(/发送后按顺序派卡 · 全部只读/)).toBeVisible();
     await input.press("Enter");
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
     await expect(card.getByText("确认协作",{exact:true})).toHaveCount(0);
-    await card.getByRole("button",{name:/展开协作详情/}).click();
     await card.getByText("停止后续工作").click();
     await card.getByRole("button",{name:"确认停止"}).click();
-    await expect(card).toContainText("已停止后续工作");
+    await expect(card).toContainText("后续工作已停止");
+    await openOrigin();
+    await expect(cards).toHaveCount(3);
+    await expect(page.locator(".collaboration-jump")).toHaveCount(0);
   } finally {await studio.close();}
 });
 
@@ -277,7 +301,6 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await page.getByTestId("draft-start").click();
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
     await expect(card.getByText("确认协作")).toHaveCount(0);
-    await card.getByRole("button",{name:/展开协作详情/}).click();
     await card.getByText("停止后续工作",{exact:true}).click();
     await card.getByRole("button",{name:"确认停止"}).click();
     await expect(card).toHaveAttribute("data-tone","stopped");
