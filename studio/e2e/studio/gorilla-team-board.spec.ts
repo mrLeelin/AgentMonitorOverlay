@@ -323,12 +323,21 @@ test("旧连接回调晚到不影响新设置入口，当前连接成功只回�
 async function rotatePreviewHost({ page, app, api }: Studio, endpoint: string, taskId: string, sockets: WebSocketRoute[]) {
   const path = `/api/team-board/local/${taskId}/reference`;
   const headers = { "access-control-allow-origin": "*" };
-  const held: Route[] = [];
+  // A new Host link and its socket opening may both trigger a read. Release all
+  // reads of the same resource together so the most recent one gets the reply.
+  type Reply = Parameters<Route["fulfill"]>[0];
+  const held = new Map<string, Route[]>();
+  const replies = new Map<string, Reply>();
   await page.route(`${endpoint}/api/**`, async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (req.method() !== "GET") return route.fulfill({ headers, status: 405 });
-    if (url.pathname === "/api/settings" || url.pathname === path) { held.push(route); return; }
+    if (url.pathname === "/api/settings" || url.pathname === path) {
+      const reply = replies.get(url.pathname);
+      if (reply) return route.fulfill(reply);
+      held.set(url.pathname, [...(held.get(url.pathname) ?? []), route]);
+      return;
+    }
     return api("GET", url.pathname + url.search).then(
       json => route.fulfill({ headers, json }),
       () => route.fulfill({ headers, status: 503 }),
@@ -340,14 +349,19 @@ async function rotatePreviewHost({ page, app, api }: Studio, endpoint: string, t
     ipcMain.handle("amo:host", () => ({ url, token: "rotated-fixture" }));
   }, endpoint);
   const reconnect = async () => {
+    replies.clear();
     const count = sockets.length;
     await sockets[count - 1]!.close();
     await expect.poll(() => sockets.length, { timeout: 10_000 }).toBe(count + 1);
   };
   const nextRead = async (name: string) => {
-    const index = () => held.findIndex(route => new URL(route.request().url()).pathname === name);
-    await expect.poll(index).toBeGreaterThanOrEqual(0);
-    return held.splice(index(), 1)[0]!;
+    await expect.poll(() => held.has(name)).toBe(true);
+    return { async fulfill(reply: Reply) {
+      replies.set(name, reply);
+      const reads = held.get(name)!;
+      held.delete(name);
+      await Promise.all(reads.map(route => route.fulfill(reply)));
+    } };
   };
   return { path, headers, reconnect, nextRead };
 }
@@ -366,11 +380,31 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
     const card = cards.find(c => c.projectId === url.searchParams.get("project") && c.itemId === url.searchParams.get("card"));
     if (url.pathname !== "/ai/board/" || !card) return response.writeHead(404).end();
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(
-      `<!doctype html><html lang="zh-CN"><body style="margin:0">
+      `<!doctype html><html lang="zh-CN"><style>
+        body {margin:0;background:#20252d;color:#e6ebf0;font:14px "Microsoft YaHei";color-scheme:dark}
+        header,section {padding:16px 24px} header {border-bottom:1px solid #343943} header button {float:right}
+        h2 {font-size:18px;margin:0 0 16px} label {display:inline-grid;width:48%;gap:8px;vertical-align:top;color:#a7b3c1}
+        select {background:#101419;color:#e6ebf0;border:1px solid #475461;border-radius:5px;font:inherit} option {padding:5px 12px}
+      </style><body>
         <div class="bd-app"><main class="bd-main">项目看板</main><aside class="bd-aside">项目列表</aside>
         <div class="bd-panel-scrim"><aside class="bd-panel" style="width:620px">
           <header class="bd-panel-head">${card.key}<button aria-label="关闭" onclick="this.closest('aside').remove()">×</button></header>
-          <article class="bd-panel-body">${card.key} ${card.title} · ${card.description} · 第 ${revision} 版</article><textarea aria-label="评论"></textarea>
+          <article class="bd-panel-body"><section>
+            <h2>${card.key} ${card.title} · ${card.description} · 第 ${revision} 版</h2>
+            <label>状态<select ${card === cards[0] ? "" : 'aria-label="状态"'}>
+              <option>待规划</option><option>待办</option><option>进行中</option>
+              <option ${card === cards[0] ? "selected" : ""}>待验收</option><option ${card === cards[1] ? "selected" : ""}>完成</option>
+            </select></label>
+            <label>负责人<select aria-label="负责人"><option>未分配</option><option>完成</option></select></label>
+          </section><button id="approve">通过</button><button>打回</button><textarea aria-label="评论"></textarea></article>
+          <script>
+            const picker = document.querySelector('select');
+            const original = picker.cloneNode(true);
+            document.querySelector('#approve').onclick = () => {
+              original.value = '完成';
+              picker.replaceWith(original);
+            };
+          </script>
         </aside></div></div></body></html>`);
   });
   const port = await listenInStudioRange(fixture);
@@ -404,7 +438,12 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
         const cardPage = () => app.windows().find(child => child.url().includes("/ai/board/?project="));
         await expect.poll(() => !!cardPage()).toBe(true);
         const child = cardPage()!;
-        await expect(child.locator(".bd-panel-body")).toHaveText(`${card.key} ${card.title} · ${card.description} · 第 ${revision} 版`);
+        await expect(child.locator(".bd-panel-body h2")).toHaveText(`${card.key} ${card.title} · ${card.description} · 第 ${revision} 版`);
+        const status = child.getByLabel("状态");
+        await expect(status).toHaveValue(index ? "完成" : "待验收");
+        await expect(status.locator("option:enabled")).toHaveText(["待规划", "待办", "进行中", "待验收"]);
+        await expect(status.locator("option[hidden]:disabled")).toHaveText("完成");
+        await expect(child.getByLabel("负责人").locator("option:enabled:not([hidden])")).toHaveText(["未分配", "完成"]);
         await expect(child.locator(".bd-panel-head")).toContainText(card.key);
         await expect(child.locator(".bd-main")).toBeHidden();
         await expect(child.locator(".bd-aside")).toBeHidden();
@@ -479,6 +518,22 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
         return opened;
       };
       const { child, win, info } = await open();
+      const status = child.getByLabel("状态");
+      if (!index) {
+        // Chromium's native popup is outside the screenshot. Show the same options inline for the snapshot.
+        await status.evaluate(select => (select as HTMLSelectElement).size = 5);
+        await child.locator(".bd-panel-body section").screenshot({ path: join(studioRoot, "screenshots/studio/gorilla-status-after.png") });
+        await status.evaluate(select => (select as HTMLSelectElement).size = 1);
+      }
+      await status.selectOption({ label: "进行中" });
+      await expect(status).toHaveValue("进行中");
+      await status.press("End");
+      await expect(status).toHaveValue("待验收");
+      await expect(child.getByRole("button", { name: "打回" })).toBeEnabled();
+      await child.getByRole("button", { name: "通过" }).click();
+      await expect(status).toHaveValue("完成");
+      await expect(status.locator("option[hidden]:disabled")).toHaveText("完成");
+      if (!index) await child.locator(".bd-panel-body section").screenshot({ path: join(studioRoot, "screenshots/studio/gorilla-status-approved.png") });
       await child.getByRole("textbox", { name: "评论" }).fill("保留未提交内容");
       if (!session) {
         const readAgain = page.waitForResponse(res => new URL(res.url()).pathname === `/api/team-board/local/${taskId}/reference` && res.ok());

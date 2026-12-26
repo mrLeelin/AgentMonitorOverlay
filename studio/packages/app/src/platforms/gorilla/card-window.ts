@@ -71,15 +71,30 @@ export function createGorillaCardWindow(owner: BrowserWindow, url: URL, webPrefe
       check();
     })` }]);
     if (!shown || win.isDestroyed() || !matches(contents.getURL())) return false;
-    // The native × can unmount the panel without changing the deep-link URL.
+    // Keep the selected value for completed cards. The board can rebuild the status
+    // picker after a review, and column IDs differ by project.
     void contents.executeJavaScriptInIsolatedWorld(world, [{ code: `new Promise(resolve => {
       const observer = new MutationObserver(check);
       function check() {
-        if (document.querySelector(".bd-panel-scrim > .bd-panel")) return;
-        observer.disconnect();
-        resolve(true);
+        const panel = document.querySelector(".bd-panel-scrim > .bd-panel");
+        // The native × can unmount the panel without changing the deep-link URL.
+        if (!panel) {
+          observer.disconnect();
+          resolve(true);
+          return;
+        }
+        for (const select of panel.querySelectorAll(".bd-panel-body select")) {
+          const options = Array.from(select.options);
+          const field = select.getAttribute("aria-label") || select.previousElementSibling?.textContent?.trim();
+          if (field !== "状态" && !options.some(option => option.label.trim() === "待验收")) continue;
+          for (const option of options) {
+            if (option.label.trim() !== "完成") continue;
+            if (!option.hidden) option.hidden = true;
+            if (!option.disabled) option.disabled = true;
+          }
+        }
       }
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       check();
     })` }]).then(close, close);
     if (testMode) win.showInactive();
