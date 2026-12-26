@@ -929,10 +929,12 @@ ${d}` : restored));
     <>
       <div className="thread-wrap" data-dragging={dragging || undefined} {...dropTarget}>
         <SessionDecisions decisions={decisions} openId={!readOnly && !nativeQuestionOpen ? decision?.id ?? null : null} onOpen={readOnly ? undefined : openDecision} />
-        <div className="thread-reply-tools">
-          {reviewCapsule}
-          <ReplyNav scroller={scroller} itemCount={items.length} />
-        </div>
+        {reviewCapsule && (
+          <div className="thread-reply-tools">
+            {reviewCapsule}
+          </div>
+        )}
+        <ReplyNav scroller={scroller} items={items} onBookmark={onBookmark} />
         {/* Ctrl+F finds in the conversation on the page (folded steps are not searched). */}
         <FindBar active={!!session} container={scroller} within=".thread-inner" />
         <div

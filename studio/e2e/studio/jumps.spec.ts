@@ -9,40 +9,66 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("jumps between replies with the buttons and Alt+arrows", async () => {
+test("jumps between replies with the timeline rail, preview card, and Alt+arrows", async () => {
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "长对话",
     workspaceId: ws.id,
-    firstSession: { profileId: "codex-mock", text: "[[markdown]]" },
+    firstSession: { profileId: "codex-mock", text: "第一轮检查配置 [[markdown]]" },
   });
   await page.getByTestId("task-card").first().click();
   const replies = page.getByTestId("msg-agent");
   await expect(replies).toHaveCount(1, { timeout: 30_000 });
+  const prompts: Record<number, string> = {
+    2: "第二轮恢复主控 [[markdown]]",
+    3: "第三轮复核结果 [[markdown]]",
+  };
   for (const n of [2, 3]) {
     await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
-    await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[markdown]]" });
+    await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: prompts[n]! });
     await expect(replies).toHaveCount(n, { timeout: 30_000 });
     await expect(replies.nth(n - 1).locator("table.md-table")).toBeVisible({ timeout: 30_000 });
   }
 
   const thread = page.getByTestId("thread");
   const position = page.getByTestId("reply-position");
+  const ticks = page.getByTestId("reply-nav-tick");
+  await expect(ticks).toHaveCount(3);
+
   await thread.evaluate((el) => (el.scrollTop = 0));
   await expect(position).toHaveText("1 / 3");
+  await screenshot(studio.app, "stage-2", "S2-06-jumps-rest-dark", page);
 
-  await page.getByRole("button", { name: "下一条回复" }).click();
+  // Hovering the second tick magnifies it in a fisheye curve and opens the preview card.
+  await ticks.nth(1).hover();
+  const preview = page.getByTestId("reply-nav-preview");
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText("第二轮恢复主控");
+  const widths = await ticks.locator(".reply-nav-bar").evaluateAll((bars) => bars.map((b) => parseFloat((b as HTMLElement).style.width)));
+  expect(widths[1]).toBeGreaterThan(widths[0]!);
+  expect(widths[1]).toBeGreaterThan(widths[2]!);
+  await screenshot(studio.app, "stage-2", "S2-06-jumps-hover-dark", page);
+
+  // Clicking the second tick jumps to reply 2 and flashes it.
+  await ticks.nth(1).click();
   await expect(position).toHaveText("2 / 3");
   await expect(replies.nth(1)).toHaveClass(/md-flash/);
 
+  // Alt+↓ jumps to reply 3.
   await page.keyboard.press("Alt+ArrowDown");
   await expect(position).toHaveText("3 / 3");
   await expect(replies.nth(2)).toHaveClass(/md-flash/);
-  await screenshot(studio.app, "stage-2", "S2-06-jumps", page);
 
-  await page.getByRole("button", { name: "上一条回复" }).click();
+  // Light theme hover check.
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await ticks.nth(1).hover();
+  await expect(preview).toBeVisible();
+  await screenshot(studio.app, "stage-2", "S2-06-jumps-hover-light", page);
+
+  // Clicking the preview card jumps to the hovered reply.
+  await preview.click();
   await expect(position).toHaveText("2 / 3");
   await page.keyboard.press("Alt+ArrowUp");
   await expect(position).toHaveText("1 / 3");
