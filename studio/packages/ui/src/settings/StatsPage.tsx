@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { TokenStats } from "@amo-studio/protocol";
+import type { ModelProfile, TokenStats } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { SettingsPageActions } from "./PageActions.js";
 import { CommunicationUsage } from "./CommunicationUsage.js";
+import { DeliveryAnalysis } from "./DeliveryAnalysis.js";
 import { watchStatsRefresh } from "./statsRefresh.js";
 import {
   activeModels, addDays, byDate, columns, firstDate, fmtTokens, mondayOf, niceMax, rangeStart, smoothPath, statModels, sumRange, value, ymd,
@@ -72,11 +73,12 @@ function lastHour() {
   return { from: new Date(end - 3600000).toISOString(), to: new Date(end).toISOString() };
 }
 
-export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPluginId?: string }) {
+type Section = "models" | "messages" | "deliveries";
+export function StatsPage({ link, refreshPluginId, profiles = [], deliveryEnabled }: { link: HostLink; refreshPluginId?: string; profiles?: readonly ModelProfile[]; deliveryEnabled?: boolean }) {
   const [stats, setStats] = useState<TokenStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [section, setSection] = useState<"models" | "messages">("models");
+  const [section, setSection] = useState<Section>("models");
   const [selectedGrain, setGrain] = useState(last.grain);
   const range = stats?.range;
   const grain = range ? "total" : selectedGrain;
@@ -147,6 +149,15 @@ export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPl
   const ids = models.filter((m) => !hidden.has(m.id)).map((m) => m.id);
   const cols = useMemo(() => (grain === "total" ? [] : columns(data, grain, today)), [data, grain, today]);
 
+  const sections: { id: Section; label: string }[] = [{ id: "models", label: "模型用量" }, { id: "messages", label: "协作消息" }];
+  if (deliveryEnabled) sections.push({ id: "deliveries", label: "交付分析" });
+  const switcher = <Seg<Section> items={sections} value={deliveryEnabled || section !== "deliveries" ? section : "models"} onChange={setSection} label="统计内容" />;
+  // The saved delivery counters are cumulative. Applying a turn or message date filter would misstate the figures.
+  if (deliveryEnabled && section === "deliveries") return <section className="settings-section stats" aria-label="统计">
+    <div className="stats-filters">{switcher}</div>
+    <DeliveryAnalysis link={link} profiles={profiles} />
+  </section>;
+
   // 重新统计 sits on the page's 页头 since 2026-11-23 (设置整理); when it was last counted stays at the top of the page.
   const head = (
     <>
@@ -161,7 +172,7 @@ export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPl
         </span>
       )}
       <div className="stats-filters">
-        <Seg<"models" | "messages"> items={[{ id: "models", label: "模型用量" }, { id: "messages", label: "协作消息" }]} value={section} onChange={setSection} label="统计内容" />
+        {switcher}
         <span className="stats-seg" role="group" aria-label="统计范围">
           <button type="button" disabled={busy} aria-pressed={!custom} onClick={() => range ? void load() : setCustom(false)}>常规统计</button>
           <button type="button" disabled={busy} aria-pressed={custom} onClick={() => setCustom(true)}>自定义时段</button>

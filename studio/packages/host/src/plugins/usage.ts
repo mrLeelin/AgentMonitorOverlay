@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LOCAL_RUNTIMES, type HostEvent, type TokenStats, type TokenStatsModel } from "@amo-studio/protocol";
+import { LOCAL_RUNTIMES, type BotDeliveryStat, type HostEvent, type TokenStats, type TokenStatsModel } from "@amo-studio/protocol";
 import type { PluginOperation, PluginRegistration } from "./sdk.js";
 
 // Host-side adapter. The child receives only its own handler inputs and has no access to these callbacks.
@@ -11,9 +11,20 @@ export interface UsageRow {
   output: number;
 }
 export interface SessionUsage { turns: number; input: number; cached: number; output: number }
+export type DeliveryRow = Omit<BotDeliveryStat, "lastAt"> & { botId: string };
+const count = z.number().int().nonnegative();
+const reviews = z.strictObject({ accepted: count, returned: count });
+const deliveryReply = z.strictObject({
+  totals: reviews,
+  bots: z.array(reviews.extend({ botId: z.string() })),
+  projects: z.array(reviews.extend({ workspaceId: z.string() })),
+  models: z.array(reviews.extend({ profileId: z.string().optional(), model: z.string().nullish() })),
+  routes: z.array(reviews.extend({ routeKey: z.string().optional() })),
+});
 declare module "./sdk.js" {
   interface PluginOperations {
     "usage.report": PluginOperation<{ rows: UsageRow[]; profiles: TokenStatsModel[]; range?: TokenStats["range"] }, TokenStats>;
+    "delivery.report": PluginOperation<{ rows: DeliveryRow[]; role: "all" | "lead" | "execution" }, z.infer<typeof deliveryReply>>;
     "session_token_usage": PluginOperation<{ rows: Pick<UsageRow, "input" | "cached" | "output">[] }, SessionUsage>;
     "usage.changed": PluginOperation<null, { refresh: boolean }>;
   }
@@ -34,6 +45,7 @@ const replies = {
 
 export const usageOperations = {
   "usage.report": { permission: "usage.read", kind: "request", reply: replies["usage.report"] },
+  "delivery.report": { permission: "delivery.read", kind: "request", reply: deliveryReply },
   "session_token_usage": { permission: "session.usage", kind: "tool", reply: replies.session_token_usage },
   "usage.changed": {
     permission: "usage.events", kind: "event", reply: replies["usage.changed"],
@@ -42,9 +54,9 @@ export const usageOperations = {
 } as const;
 
 export const usagePlugin = {
-  id: "usage", name: "用量统计", version: "1.0.0", apiVersion: 1, preinstalled: true,
-  description: "按日期和模型汇总本机用量。停用后保留历史记录，重新启用即可查看。",
-  permissions: ["usage.read", "session.usage", "usage.events"],
-  operations: ["usage.report", "session_token_usage", "usage.changed"],
+  id: "usage", name: "数据统计", version: "1.1.0", apiVersion: 1, preinstalled: true,
+  description: "查看模型用量、协作消息和机器人交付分析。停用后保留原有记录，重新启用即可查看。",
+  permissions: ["usage.read", "delivery.read", "session.usage", "usage.events"],
+  operations: ["usage.report", "delivery.report", "session_token_usage", "usage.changed"],
   settingsPage: "stats", tools: ["session_token_usage"], events: ["usage.changed"],
 } as const satisfies PluginRegistration;

@@ -1,6 +1,6 @@
-import type { TokenStatsDay, TokenStatsModel } from "@amo-studio/protocol";
+import type { DeliveryCounts, TokenStatsDay, TokenStatsModel } from "@amo-studio/protocol";
 import type { InternalPlugin } from "../sdk.js";
-import type { SessionUsage, UsageRow } from "../usage.js";
+import type { DeliveryRow, SessionUsage, UsageRow } from "../usage.js";
 
 // A single import-free payload. Only JSON values supplied by the broker are available here.
 export function localDate(at: string): string | null {
@@ -19,9 +19,37 @@ function add(total: SessionUsage, row: Pick<UsageRow, "input" | "cached" | "outp
   total.turns++;
 }
 
-const plugin: InternalPlugin<"usage.report" | "session_token_usage" | "usage.changed", "usage.report"> = {
-  id: "usage", apiVersion: 1, version: "1.0.0",
+function groupReviews<T extends object>(rows: DeliveryRow[], select: (row: DeliveryRow) => T) {
+  const groups = new Map<string, T & DeliveryCounts>();
+  for (const row of rows) {
+    const fields = select(row);
+    const key = JSON.stringify(fields);
+    const group = groups.get(key) ?? { ...fields, accepted: 0, returned: 0 };
+    group.accepted += row.accepted;
+    group.returned += row.returned;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.accepted + b.returned - a.accepted - a.returned);
+}
+
+const plugin: InternalPlugin<"usage.report" | "delivery.report" | "session_token_usage" | "usage.changed", "usage.report"> = {
+  id: "usage", apiVersion: 1, version: "1.1.0",
   handlers: {
+    "delivery.report"({ rows, role }) {
+      const selected = role === "all" ? rows : rows.filter(row => !!row.lead === (role === "lead"));
+      const totals = { accepted: 0, returned: 0 };
+      for (const row of selected) {
+        totals.accepted += row.accepted;
+        totals.returned += row.returned;
+      }
+      return {
+        totals,
+        bots: groupReviews(selected, ({ botId }) => ({ botId })),
+        projects: groupReviews(selected, ({ workspaceId }) => ({ workspaceId })),
+        models: groupReviews(selected, ({ profileId, model }) => ({ profileId, model })),
+        routes: groupReviews(selected, ({ routeKey }) => ({ routeKey })),
+      };
+    },
     async "usage.report"({ rows, profiles, range }) {
       const started = Date.now();
       const from = range ? Date.parse(range.from) : 0;

@@ -52,6 +52,37 @@ function turn(sessionId: string, startedAt: string, usage?: { input: number; cac
 }
 
 describe("token stats", () => {
+  it("groups cumulative reviews per participant, keeps historical models and only gates analysis", async () => {
+    const project = host.projects.addWorkspace({ path: join(root, "alpha") });
+    const first = host.bots.save({ name: "检查员", profileId: "p-ds", purpose: "检查", memory: "私人记忆", workspaceId: null, enabled: true });
+    const second = host.bots.save({ name: "协作者", profileId: "p-claude", purpose: "协作", memory: "", workspaceId: null, enabled: true });
+    const row = { workspaceId: project.id, profileId: "p-ds", model: "old-model", routeKey: "debug", accepted: 2, returned: 1, lastAt: new Date().toISOString() };
+    store.setKv("bots.stats:" + first.id, JSON.stringify([row, { ...row, model: null, lead: true, routeKey: "fallback", accepted: 3, returned: 0 }]));
+    store.setKv("bots.stats:" + second.id, JSON.stringify([row, { ...row, workspaceId: "gone", profileId: "other", accepted: 0, returned: 1 }]));
+    const original = host.bots.deliveryStats();
+    const http = await startHostServer({ service: host, token: "desktop-fixture", port: 0 });
+    try {
+      const request = (query = "") => fetch(http.url + "/api/stats/deliveries" + query, { headers: { authorization: "Bearer desktop-fixture" } });
+      const report = await (await request()).json();
+      expect(report).toMatchObject({
+        totals: { accepted: 7, returned: 3 },
+        bots: [{ name: first.name, accepted: 5, returned: 1 }, { name: second.name, accepted: 2, returned: 2 }],
+        projects: [{ name: project.name, accepted: 7, returned: 2 }, { name: "已移除的项目", returned: 1 }],
+        models: [{ profileId: "p-ds", model: "old-model", accepted: 4, returned: 2 }, { model: null, accepted: 3 }, { profileId: "other", model: "old-model", returned: 1 }],
+        routes: [{ routeKey: "debug", accepted: 4, returned: 3 }, { routeKey: "fallback", accepted: 3, returned: 0 }],
+      });
+      expect(JSON.stringify(report)).not.toContain("私人记忆");
+      expect(await (await request("?role=lead")).json()).toMatchObject({ totals: { accepted: 3, returned: 0 } });
+      expect(await (await request("?role=execution")).json()).toMatchObject({ totals: { accepted: 4, returned: 3 } });
+      expect((await request("?role=unknown")).status).toBe(400);
+      await host.internalPlugins.change("usage", { action: "disable" });
+      await expect(host.stats.deliveries("all", () => { throw new Error("unexpected read"); })).rejects.toThrow(/停用/);
+      expect(host.bots.deliveryStats()).toEqual(original);
+      await host.internalPlugins.change("usage", { action: "enable" });
+      expect(await (await request()).json()).toEqual(report);
+    } finally { await http.close(); }
+  });
+
   it("serves only the current session over MCP and revokes cached calls on disable", async () => {
     const ws = host.projects.addWorkspace({ path: join(root, "alpha") });
     const task = store.createTask({ title: "用量", workspaceId: ws.id });

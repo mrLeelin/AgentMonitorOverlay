@@ -102,6 +102,8 @@
 .stats-communication .stats-table th:nth-child(2):has(+ th:nth-last-child(2)) { text-align: left; }
 .stats-communication .stats-table td.stats-communication-ref code { font-size: inherit; }
 .stats-communication .stats-seg { flex-wrap: wrap; }
+.stats-delivery .stats-table td:first-child { max-width: none; }
+.stats-delivery .stats-mname { white-space: normal; overflow-wrap: anywhere; }
 @container (max-width: 740px) {
   .stats-communication .stats-share { display: none; }
   .stats-communication .stats-table td:first-child { max-width: 170px; }

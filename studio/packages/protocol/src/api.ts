@@ -632,6 +632,19 @@ export interface TokenStats {
   models: TokenStatsModel[];
 }
 
+/** Review counts per participating Bot. Historical counters carry no individual timestamps or reasoning levels. */
+export interface DeliveryCounts {
+  accepted: number;
+  returned: number;
+}
+export interface DeliveryStats {
+  totals: DeliveryCounts;
+  bots: (DeliveryCounts & { botId: Id; name: string; avatar?: string | null })[];
+  projects: (DeliveryCounts & { workspaceId: Id; name: string })[];
+  models: (DeliveryCounts & { profileId?: Id; model?: string | null })[];
+  routes: (DeliveryCounts & { routeKey?: string; name?: string })[];
+}
+
 export interface CredentialStatus {
   id: string;
   /** The profiles that use it, e.g. "Claude 订阅". */
@@ -794,6 +807,7 @@ export interface HostRoutes
   "GET /api/profiles/:id/choices": { req: void; res: ProfileChoices };
   "GET /api/credentials": { req: void; res: CredentialStatus[] };
   "GET /api/stats/tokens": { req: void; res: TokenStats };
+  "GET /api/stats/deliveries": { req: void; res: DeliveryStats };
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
   "POST /api/desktop-assistant/plan": { req: import("./internal-plugins.js").DesktopAssistantRequest; res: import("./internal-plugins.js").DesktopAssistantPlan };
   "POST /api/external-plugins/preview": { req: { source: string }; res: ExternalPreview };
