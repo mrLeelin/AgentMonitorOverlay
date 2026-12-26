@@ -50,6 +50,76 @@ afterEach(async () => {
   removeTempDir(root);
 });
 
+// Include the synchronous tail after the last worker reply. Counting ticks alone misses a blocked commit.
+async function duringOtherSession<T>(run: () => Promise<T>) {
+  let last = performance.now(), longest = 0, ticks = 0;
+  const sample = () => {
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+  };
+  const timer = setInterval(() => {
+    sample();
+    if (++ticks === 1) store.appendItem({ type: "agent", sessionId: leadSession.id, id: "other-" + performance.now(), createdAt: new Date().toISOString(), markdown: "仍在处理", streaming: false });
+  }, 10);
+  try {
+    const value = await run();
+    sample();
+    expect(ticks).toBeGreaterThan(0);
+    expect(longest, "另一个会话最长连续等待（毫秒）").toBeLessThan(500);
+    return value;
+  } finally { clearInterval(timer); }
+}
+
+const scopedSubmission = {
+  testScope: "isolated",
+  acceptanceChecks: [{ criterion: "只用测试数据", status: "verified" as const, detail: "已核对", testEvidence: { isolation: "只向测试实例注入内存数据", diffReview: "已检查正式路径" } }],
+};
+
+function scopedWorker() {
+  repo(alpha.path);
+  const task = store.createTask({ workspaceId: alpha.id, topicId: topic.id, title: "验证", managerTaskId: leadTask.id });
+  const worker = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: alpha.id, title: "验证", status: "idle", writer: "workbench", runtimeRef: null });
+  const submit = () => service.orchestration.submitAsync(worker.id, "已实现", "检查", scopedSubmission, (t, s) => service.taskPlans.worktrees.prepareDelivery(t, s));
+  return { task, worker, submit };
+}
+
+it("keeps scoped submission and review responsive and checks dirty files again without a commit", async () => {
+  const { task, submit } = scopedWorker();
+  const api = service.orchestration;
+  writeFileSync(join(alpha.path, "feature.txt"), "before");
+  const expected = api.currentTestSnapshot!(alpha.path);
+  expect(expected?.changedPaths).toContain("feature.txt");
+  api.currentTestSnapshot = api.currentTestVersion = () => { throw new Error("unexpected synchronous scan"); };
+  const prepare = api.prepareTestSnapshot!;
+  api.prepareTestSnapshot = async (...args) => {
+    expect(store.db.isTransaction).toBe(false);
+    return prepare(...args);
+  };
+  const result = await duringOtherSession(submit);
+  expect(result.acceptanceChecks?.[0]?.testEvidence?.source?.version).toBe(expected!.version);
+  writeFileSync(join(alpha.path, "feature.txt"), "changed");
+  await expect(api.reviewAsync(leadSession.id, result.id, true, "通过")).rejects.toThrow(/夹具已变化/);
+  expect(api.results(task.id).at(-1)?.state).toBe("submitted");
+  writeFileSync(join(alpha.path, "feature.txt"), "before");
+  const accepted = await duringOtherSession(() => api.reviewAsync(leadSession.id, result.id, true, "通过"));
+  expect(accepted.state).toBe("accepted");
+}, 30_000);
+
+it("rejects a changed HEAD or worker failure before saving scoped evidence", async () => {
+  const { task, submit } = scopedWorker();
+  const api = service.orchestration, prepare = api.prepareTestSnapshot!;
+  api.prepareTestSnapshot = async (...args) => {
+    const read = await prepare(...args);
+    git(alpha.path, "commit", "-q", "--allow-empty", "-m", "sibling");
+    return read;
+  };
+  await expect(submit()).rejects.toThrow(/工程版本已变化/);
+  api.prepareTestSnapshot = async () => { throw new Error("worker unavailable"); };
+  await expect(submit()).rejects.toThrow(/worker unavailable/);
+  expect(api.results(task.id)).toHaveLength(0);
+}, 15_000);
+
 it.each(["full-auto","read-only"])("rechecks the current read-only grant on resume and fork after %s", async permission => {
   const plan = await service.taskPlans.propose(leadSession.id, {summary:"复验", tasks:[{title:"核验",execution:{kind:"project"}}]});
   const id = plan.created![0]!.taskId;
@@ -316,11 +386,8 @@ it("records what a card changed in the shared tree, and the person accepts the t
     const listed = source === sources[0] ? { worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: source.cwd!, baseCommit: base }] } : undefined;
     const trees = service.taskPlans.worktrees;
     const expected = trees.verifyDelivery(store.getTask(source.taskId!)!, source, listed?.worktrees);
-    let ticks = 0;
-    const timer = setInterval(() => { ticks++; }, 10);
-    const result = await service.orchestration.submitAsync(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], ...(listed) },
-      (task, session) => trees.prepareDelivery(task, session)).finally(() => clearInterval(timer));
-    expect(ticks).toBeGreaterThan(0);
+    const result = await duringOtherSession(() => service.orchestration.submitAsync(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], ...(listed) },
+      (task, session) => trees.prepareDelivery(task, session)));
     expect(result.worktrees).toEqual(expected);
     expect(result.worktrees).toEqual([expect.objectContaining({ cwd: source.cwd, changedPaths: ["feature.txt"], workingTreeDirty: true, changeDigest: expect.any(String) })]);
     service.orchestration.review(leadSession.id, result.id, true, "验收通过");

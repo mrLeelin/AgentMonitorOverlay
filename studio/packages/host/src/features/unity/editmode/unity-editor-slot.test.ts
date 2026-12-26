@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { evidencePath } from "./exchange.js";
 import * as idle from "./editor-idle.js";
+import * as snapshot from "../../checkout/snapshot.js";
 import { queueHost, ResourceQueue, type QueueTicket } from "../../verification/resource-queue.js";
 import type { Run } from "../../verification/resource-receipts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -1262,6 +1263,14 @@ function plannedFixture() {
   const a = worker(), slots = host.editorSlots;
   let version = "v1";
   slots.version = () => version;
+  // This fake project has no Git repo. Supply versions at the worker boundary like the real MCP path.
+  vi.spyOn(snapshot, "localGit").mockReturnValue("head");
+  slots.prepareSnapshots = async (project, allowedList) => ({
+    head: "head", versions: allowedList.map(files => {
+      const digest = files ? slots.baseline?.(project, files) : version;
+      return digest && "head/" + digest;
+    }),
+  });
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   const call = async (args: Record<string, unknown>) => {
     const r = await tool.run(args);
@@ -1289,6 +1298,84 @@ function plannedFixture() {
   };
   return { a, slots, call, acquire, begin, setVersion: (v: string) => { version = v; } };
 }
+
+it("does not scan the Host checkout after a worker failure, and a controlled request can retry", async () => {
+  const { a, slots, acquire, begin, call } = plannedFixture();
+  const original = slots.prepareSnapshots!;
+  const scan = vi.fn(() => "sync");
+  slots.version = scan;
+  slots.baseline = scan;
+  slots.prepareSnapshots = async () => { throw Error("worker failed"); };
+  await expect(acquire()).rejects.toThrow(/基线/);
+  expect(slots.entries()).toHaveLength(0);
+  slots.prepareSnapshots = original;
+  await expect(acquire()).resolves.toMatchObject({ state: "acquired", next: "begin" });
+  await begin();
+  slots.prepareSnapshots = async () => ({ head: null, versions: [undefined] });
+  await expect(call({ action: "release" })).resolves.toMatchObject({ state: "released" });
+  expect(slots.entries()).toHaveLength(0);
+  expect(scan).not.toHaveBeenCalled();
+  expect(slots.version).toBe(scan);
+  expect(slots.baseline).toBe(scan);
+  const grant = acquireScoped(a.id);
+  expect(grant.runId).toBeTruthy();
+  expect(scan).toHaveBeenCalledTimes(1);
+});
+
+it("allows an unversioned run without Git and does not manufacture a reusable receipt", async () => {
+  const { slots, call } = plannedFixture();
+  const scan = vi.fn(() => "sync");
+  slots.version = scan;
+  slots.prepareSnapshots = async () => ({ head: null, versions: [undefined] });
+  const { editMode } = await call({ action: "acquire", ...scoped });
+  expect(editMode.runId).toBeTruthy();
+  expect(await call({ action: "result", outcome: "passed", runId: editMode.runId, ...prepared })).toMatchObject({ reusableAfterRelease: false });
+  await call({ action: "release" });
+  expect(await call({ action: "reuse", ...scoped })).toMatchObject({ state: "miss" });
+  expect(scan).not.toHaveBeenCalled();
+});
+
+it("rejects stale HEAD, cross-project and undeclared baseline reads without falling back to Host Git", async () => {
+  const { a, slots, acquire, call } = plannedFixture();
+  const scan = vi.fn(() => "sync");
+  slots.version = scan;
+  slots.baseline = scan;
+  slots.prepareSnapshots = async () => ({ head: "head", versions: ["head/tree", "head/baseline"] });
+  vi.mocked(snapshot.localGit).mockReturnValueOnce("changed");
+  await expect(acquire()).rejects.toThrow(/基线/);
+  const prepare = slots.prepareSnapshots;
+  slots.prepareSnapshots = async () => ({ head: "head", versions: ["different/tree"] });
+  await expect(acquire()).rejects.toThrow(/基线/);
+  slots.prepareSnapshots = prepare;
+  const { project } = await acquire();
+  const changes = [{ path: "Assets/Only.prefab", before: null, after: "a".repeat(64) }];
+  await slots.withPreparedSnapshot(a.id, "begin", undefined, { changes }, () => {
+    expect(slots.version?.(project)).toBe("head/tree");
+    expect(slots.version?.(project + "/sibling")).toBeUndefined();
+    expect(slots.baseline?.(project, ["Assets/Only.prefab"])).toBe("head/baseline");
+    expect(slots.baseline?.(project, ["Assets/Other.prefab"])).toBeUndefined();
+  });
+  const run = await call({ action: "begin" });
+  expect(run.editMode.runId).toBeTruthy();
+  expect(scan).not.toHaveBeenCalled();
+  await call({ action: "release" });
+});
+
+it("keeps release available after a failed final snapshot without issuing a stale receipt", async () => {
+  const { acquire, slots, begin, call } = plannedFixture();
+  const scan = vi.fn(() => "sync");
+  slots.version = scan;
+  await acquire();
+  const run = await begin();
+  run.simulate();
+  expect(await run.result()).toMatchObject({ reusableAfterRelease: true });
+  const prepare = slots.prepareSnapshots;
+  slots.prepareSnapshots = async () => { throw Error("worker failed"); };
+  await expect(call({ action: "release" })).resolves.toMatchObject({ state: "released" });
+  slots.prepareSnapshots = prepare;
+  expect(await call({ action: "reuse", ...scoped, plannedSamples })).toMatchObject({ state: "miss" });
+  expect(scan).not.toHaveBeenCalled();
+});
 
 it("freezes the independent plan, claims only this run and reuses a released matching observation", async () => {
   const { acquire, call, begin, setVersion } = plannedFixture();
@@ -1395,8 +1482,16 @@ it("sends no installation instructions to a waiter, preserves the plan across wa
   status(a.id, "idle");
   slots.request(other.id, "release");
   status(a.id, "running");
-  slots.baseline = () => "same";
+  const scan = vi.fn(() => "sync");
+  slots.baseline = scan;
+  const original = slots.prepareSnapshots!;
+  const prepare = vi.fn(async (_project: string, allowedList: Array<string[] | undefined>) => ({ head: "head", versions: allowedList.map(() => "head/same") }));
+  slots.prepareSnapshots = prepare;
   const grant = await call({ action: "acquire" });
+  expect(prepare).toHaveBeenCalledWith(grant.project, [undefined, grant.changes.map((file: { path: string }) => file.path)]);
+  expect(scan).not.toHaveBeenCalled();
+  slots.prepareSnapshots = original;
+  slots.baseline = () => "same";
   expect(grant.install).toContain("CreateNew");
   expect(grant.compile).toContain("recompile_status");
   expect(grant).not.toHaveProperty("editMode");

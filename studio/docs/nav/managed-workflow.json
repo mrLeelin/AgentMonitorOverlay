@@ -22,6 +22,8 @@
       { "label": "新旧派工共享并发上限，同卡串行重查", "path": "studio/packages/host/src/core/dispatch-queue.ts", "anchor": "export class DispatchQueue" },
       { "label": "机器人接手、任命和任务升级", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "private async advance():" },
       { "label": "工单冻结和固定版本前等待工作树核对", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function prepareReviewCommit" },
+      { "label": "原工程审阅与切换前的后台扫描", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function scanReview(" },
+      { "label": "交付验收前按项目复查测试版本", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private async prepareReview(" },
       { "label": "普通子会话、本地主控和机器人主控的同工作量对照", "path": "studio/packages/host/src/features/orchestration/lead-roundtrip.test.ts", "anchor": "AMO_LEAD_BENCHMARK" },
       { "label": "交付历史缓存和证据副本", "path": "studio/packages/host/src/store/task-results.ts", "anchor": "export function taskResults" },
       { "label": "管理通知按原顺序读取已结束的历史", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private noticeHistory(" },

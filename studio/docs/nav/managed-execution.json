@@ -30,6 +30,8 @@
       { "label": "机器人和团队测试范围", "path": "studio/packages/ui/src/bots/TestScope.tsx", "anchor": "export function TestScope" },
       { "label": "下级待正式验证项", "path": "studio/packages/host/src/features/orchestration/acceptance-checks.ts", "anchor": "export function carryPendingChecks" },
       { "label": "原项目交付版本与实测回执", "path": "studio/packages/host/src/features/checkout/snapshot.ts", "anchor": "export function testTreeSnapshot" },
+      { "label": "写入交付前在后台计算测试快照", "path": "studio/packages/host/src/features/checkout/prepare-snapshot.ts", "anchor": "export function prepareSnapshot(" },
+      { "label": "并发交付的最长连续等待回归", "path": "studio/packages/host/src/features/taskplans/lead-tree.test.ts", "anchor": "async function duringOtherSession" },
       { "label": "仅供验收的测试目录", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function fixturePaths" },
       { "label": "原单索引", "path": "studio/packages/host/src/features/teamtasks/dispatch-facts.ts", "anchor": "export function workerItemIndex" },
       { "label": "Host 注册独占资源", "path": "studio/packages/host/src/service.ts", "anchor": "registerResourceQueue(queue:" },

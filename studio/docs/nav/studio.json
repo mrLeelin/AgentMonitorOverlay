@@ -688,7 +688,7 @@
     {
       "id": "runtime.codex",
       "label": "Codex runtime（codex app-server）",
-      "aliases": ["Codex", "CodexRuntime", "app-server", "CodexServerManager", "gen:codex", "codex 协议类型", "输出速度", "测速", "tok/s", "token/s", "首字等待", "Fast 继承", "本轮计时", "turn/steer", "追加消息", "冷启动", "同渠道重连", "thread/resume"],
+      "aliases": ["Codex", "CodexRuntime", "app-server", "CodexServerManager", "gen:codex", "codex 协议类型", "输出速度", "测速", "执行提速", "轻量执行", "桌面端对照", "tok/s", "token/s", "首字等待", "Fast 继承", "本轮计时", "turn/steer", "追加消息", "冷启动", "同渠道重连", "thread/resume"],
       "category": "runtime",
       "purpose": "Codex 会话：Studio 起用户装的 codex 的 app-server，走 JSON-RPC；协议类型从本机 codex 生成（protocol 包 `npm run gen:codex`）；每条命令都问（不开沙箱）。",
       "steps": [
@@ -710,7 +710,7 @@
         { "label": "生成协议类型", "path": "studio/packages/protocol/scripts/gen-codex.mjs" }
       ],
       "related": ["runtime.common", "studio.channels"],
-      "next": ["studio/plans/host-structure.md", "studio/plans/done/dispatch-speed.md"]
+      "next": ["studio/plans/host-structure.md", "studio/plans/done/dispatch-speed.md", "studio/plans/codex-execution-speed.md"]
     },
     {
       "id": "runtime.dsh",

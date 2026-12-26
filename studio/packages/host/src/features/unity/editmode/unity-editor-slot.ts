@@ -106,47 +106,58 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   baseline?: (project: string, files: string[]) => string | undefined;
   prepareSnapshots?: (project: string, allowedList: Array<string[] | undefined>) => Promise<{ head: string | null; versions: Array<string | undefined> }>;
 
-  /** Pre-compute heavy Unity tree snapshots off-thread before entering synchronous queue operations. */
-  async withPreparedSnapshot<T>(sessionId: Id, action: Action, projectPath: string | undefined, options: Options, run: () => T): Promise<T> {
-    const prepare = this.prepareSnapshots;
-    if (!prepare || !["acquire", "begin", "result", "retest", "release", "reuse"].includes(action)) return run();
-    let project: string | undefined;
-    let changePaths: string[] | undefined;
-    try {
-      const owner = this.owner(sessionId);
-      const existing = this.host.store.getKv(QUEUE_KEY)?.value;
-      const tickets = existing ? (JSON.parse(existing) as Ticket[]) : [];
-      const current = tickets.find(t => t.sessionId === sessionId);
-      if (current?.project) {
-        project = current.project;
-        if (current.changes?.length) changePaths = current.changes.map(f => f.path);
-      } else if (projectPath) {
-        project = editorProject(owner.path, projectPath);
-      } else {
-        const candidates = taskProjects(owner.path, owner.task);
-        if (candidates.length === 1) project = candidates[0];
-      }
-      if (!changePaths && options.changes?.length) changePaths = options.changes.map(f => f.path);
-    } catch {
-      return run();
+  private planDraft(sessionId: Id, options: Options): Options {
+    const { newTest: draft, ...rest } = options;
+    if (!draft) return options;
+    const { testMethod, reuseScope } = options;
+    if (!testMethod || !reuseScope) throw new HostError("bad_request", "新增测试须提供完整方法名与版本范围。");
+    const owner = this.owner(sessionId);
+    const saved = this.host.store.getKv(journalKey(owner.task.id, owner.path, draft.targetFile, testMethod));
+    const original: Injection | undefined = saved ? JSON.parse(saved.value) : undefined;
+    if (original && editorProject(owner.path, original.project) !== original.project) throw new HostError("conflict", "原工程已变化。");
+    const injection = original ? resumeInjection(original, draft.sha256) : planInjection(owner.path, sessionId, draft.targetFile, testMethod, draft.sha256);
+    return { ...rest, injection, changes: [...(options.changes ?? []), ...injection.files.map(({ path, before, after, generatedGuid }) => ({ path, before, after, generatedGuid }))] };
+  }
+
+  private async prepareVersions(sessionId: Id, action: Action, projectPath: string | undefined, options: Options) {
+    const owner = this.owner(sessionId);
+    const tickets: Ticket[] = JSON.parse(this.host.store.getKv(QUEUE_KEY)?.value ?? "[]");
+    let project = projectPath ? editorProject(owner.path, projectPath) : options.injection?.project;
+    const current = tickets.find(t => t.sessionId === sessionId && (!project || project === t.project));
+    if (action === "acquire" && !current?.reuseScope && !options.reuseScope) return;
+    if (action === "release" && !current?.run?.passed) return;
+    project ??= current?.project;
+    const files = (current?.changes ?? options.changes)?.map(f => f.path);
+    if (!project) {
+      const target = discovered.get(this.host.store)?.get(sessionId);
+      const candidates = taskProjects(owner.path, owner.task);
+      if (candidates.length === 1) project = editorProject(owner.path, candidates[0]);
+      else if (target?.scope === scopeOf(owner)) project = editorProject(owner.path, target.project);
     }
-    if (!project) return run();
-    const allowedList: Array<string[] | undefined> = [undefined];
-    if (changePaths?.length) allowedList.push(changePaths);
-    const prepared = await prepare(project, allowedList).catch(() => null);
-    if (!prepared?.head) return run();
-    const keyOf = (files?: string[]) => files?.length ? JSON.stringify(files) : "";
-    const map = new Map<string, string | undefined>();
-    allowedList.forEach((files, idx) => map.set(keyOf(files), prepared.versions[idx]));
+    if (!project) return;
+    const prepared = await this.prepareSnapshots!(project, files?.length ? [undefined, files] : [undefined]);
+    if (!prepared.head || !Array.isArray(prepared.versions)) return;
+    const { head, versions } = prepared;
+    const fileKey = JSON.stringify(files);
+    let verifiedHead: boolean | undefined;
+    return (path: string, allowed?: string[]) => {
+      if (project !== path || (allowed?.length && JSON.stringify(allowed) !== fileKey)) return;
+      const version = versions[allowed?.length ? 1 : 0];
+      // The worker reads HEAD before computing both snapshots. A checkout can change between those reads.
+      if (typeof version !== "string" || !version.startsWith(head + "/")) return;
+      verifiedHead ??= localGit(path, "rev-parse", "--verify", "HEAD^{commit}") === head;
+      return verifiedHead ? version : undefined;
+    };
+  }
+
+  /** Missing evidence must not synchronously rescan the project or prevent a safe release. */
+  async withPreparedSnapshot<T>(sessionId: Id, action: Action, projectPath: string | undefined, options: Options, run: () => T): Promise<T> {
+    if (!this.prepareSnapshots || !["acquire", "begin", "result", "retest", "release", "reuse"].includes(action)) return run();
+    const read = await this.prepareVersions(sessionId, action, projectPath, options).catch(() => undefined);
     const origVersion = this.version;
     const origBaseline = this.baseline;
-    let verifiedHead: boolean | undefined;
-    const stillMatches = () => {
-      if (verifiedHead === undefined) verifiedHead = localGit(project!, "rev-parse", "--verify", "HEAD^{commit}") === prepared.head;
-      return verifiedHead;
-    };
-    this.version = (p) => p === project && map.has("") && stillMatches() ? map.get("") : origVersion?.(p);
-    this.baseline = (p, files) => p === project && map.has(keyOf(files)) && stillMatches() ? map.get(keyOf(files)) : origBaseline?.(p, files);
+    this.version = read ?? (() => undefined);
+    this.baseline = read ?? (() => undefined);
     try {
       return run();
     } finally {
@@ -256,7 +267,10 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   async acquireWhenIdle(sessionId: Id, projectPath: string | undefined, options: Options) {
     const turn = () => this.host.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id;
     const originalTurn = turn();
-    const needsSnapshot = !!this.prepareSnapshots && !!(options.changes?.length || options.plannedSamples || options.reuseScope || options.preferReuse);
+    // Freeze the same generated file list for the worker and the queue. Grant still checks the on-disk destination.
+    if (options.newTest) options = this.planDraft(sessionId, options);
+    // A queued request can reclaim its original frozen inputs with just action=acquire.
+    const needsSnapshot = !!this.prepareSnapshots && !!(options.reuseScope || this.hasTicket(sessionId));
     const reply = needsSnapshot
       ? await this.withPreparedSnapshot(sessionId, "acquire", projectPath, options, () => this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true }))
       : this.request(sessionId, "acquire", projectPath, { ...options, checkIdle: true });
@@ -378,17 +392,12 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         throw new HostError("conflict", "混合仓库先用 discover 核对本次业务脚本，不能自动选取工程。");
       projectPath = target.project;
     }
-    if (action === "acquire" && options.newTest) {
-      if (!testMethod || !options.reuseScope) throw new HostError("bad_request", "新增测试须提供完整方法名与版本范围。");
+    if (action === "acquire" && options.newTest) options = this.planDraft(sessionId, options);
+    if (action === "acquire" && options.injection) {
       const owner = this.owner(sessionId);
-      const saved = this.host.store.getKv(journalKey(owner.task.id, owner.path, options.newTest.targetFile, testMethod));
-      const original: Injection | undefined = saved ? JSON.parse(saved.value) : undefined;
-      if (original && editorProject(owner.path, original.project) !== original.project) throw new HostError("conflict", "原工程已变化。");
-      const injection = original ? resumeInjection(original, options.newTest.sha256)
-        : planInjection(owner.path, sessionId, options.newTest.targetFile, testMethod, options.newTest.sha256);
+      const { injection } = options;
       if (projectPath && editorProject(owner.path, projectPath) !== injection.project) throw new HostError("conflict", "目标脚本与编辑器工程不一致。");
       projectPath = injection.project;
-      options = { ...options, injection, changes: [...(options.changes ?? []), ...injection.files.map(({path, before, after, generatedGuid}) => ({ path, before, after, generatedGuid }))] };
     }
     if ((action === "acquire" || action === "reuse") && !projectPath && !this.hasTicket(sessionId)) {
       const owner = this.owner(sessionId);

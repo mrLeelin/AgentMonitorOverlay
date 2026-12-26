@@ -39,6 +39,7 @@ import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
 import { registerGuide } from "./core/verification-guides.js";
 import { testTreeVersion } from "./features/checkout/snapshot.js";
+import { assertSnapshotHead, prepareSnapshot } from "./features/checkout/prepare-snapshot.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/taskfiles/lead-patch-scope.js";
 import { taskFileActions } from "./features/taskfiles/actions.js";
 import { RelaysFeature } from "./features/relays/service.js";
@@ -445,6 +446,24 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : this.integrations.snapshot(path)?.version;
     this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path, true);
     this.orchestration.testSnapshotWorker = () => this.integrations.snapshotWorker;
+    this.orchestration.prepareTestSnapshot = async (path, provider) => {
+      const queue = () => this.tasks.resourceQueues.find(q => q.provider === provider);
+      const adapter = provider ? queue() : undefined;
+      if (provider && !adapter) return () => undefined;
+      // Only the built-in editor and the default Git provider share this digest format.
+      const unity = provider ? adapter === this.integrations.installed.unity?.editor : !!this.integrations.unity;
+      if (adapter && !unity && adapter.version !== testTreeVersion) {
+        const version = adapter.version?.(path);
+        return () => queue() === adapter && version ? { version, changedPaths: [] } : undefined;
+      }
+      const snapshot = await prepareSnapshot(path, unity);
+      return () => {
+        if (provider ? queue() !== adapter : !!this.integrations.unity !== unity)
+          throw new HostError("conflict", "核对期间测试环境已变化，请重试。");
+        assertSnapshotHead(path, snapshot);
+        return snapshot;
+      };
+    };
     this.orchestration.prepareAcceptance = (task, result) => this.taskPlans.worktrees.prepareAcceptance(task, result);
     this.orchestration.assertPlaneEvidence = (worktrees, exact, prepared) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact, prepared);
     this.orchestration.captureSharedPlaneDelivery = (row, prepared) => this.taskPlans.worktrees.captureSharedDelivery(row, prepared);

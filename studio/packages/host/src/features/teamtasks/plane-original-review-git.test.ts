@@ -110,6 +110,102 @@ it("queues a newer auto-preparation behind an obsolete result, even when repeate
   expect(reviews.view(scope, "latest")).toMatchObject({ resultId: "latest", state: "ready", target: baseCommit });
 }, 30_000);
 
+it("rejects a changed approval during background preflight and scans the checkout once per switch", async () => {
+  const { repo, git, baseCommit, candidate } = fixture();
+  const commit = await candidate(baseCommit), scope = { id: "job", taskId: "task", planHash: "plan", base: baseCommit, path: repo };
+  const result = { id: "delivery", planePlanHash: scope.planHash, state: "submitted" };
+  const approval = { scope, resultId: result.id, state: "ready", target: baseCommit, branch: "dev", commit };
+  const action = { action: "switch" as const, resultId: result.id, commit };
+  let saved = JSON.stringify(approval);
+  const host = { store: { db: { isOpen: true, prepare: () => ({ all: () => [] }) }, getKv: () => ({ value: saved }),
+    setKv: (_key: string, value: string) => { saved = value; } },
+    orchestration: { results: () => [result], assertUserAcceptance: vi.fn(), assertUserAcceptanceAsync: vi.fn(async () => {}) } };
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+  host.orchestration.assertUserAcceptanceAsync.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    saved = JSON.stringify({ ...approval, state: "stale" });
+  });
+  const first = reviews.act(scope, action);
+  await expect(reviews.act(scope, action)).rejects.toThrow("正在处理");
+  await expect(first).rejects.toThrow("验收版本或证据已变化");
+  expect(reviewBranch(repo)).toBe("refs/heads/dev");
+  const next = "refs/heads/amo/review/job/" + commit;
+  expect(reviewRef(repo, next)).toBeNull();
+  const running = { ...approval, testAttempt: "attempt-1", selfTest: { state: "running", taskId: "test" } };
+  saved = JSON.stringify(running);
+  host.orchestration.assertUserAcceptanceAsync.mockImplementationOnce(async () => {
+    saved = JSON.stringify({ ...running, selfTest: { ...running.selfTest, sessionId: "started-during-check" } });
+  });
+  const trace = join(repo, ".git", "scan-trace.json");
+  vi.stubEnv("GIT_TRACE2_EVENT", trace);
+  try { await reviews.act(scope, action); }
+  finally { vi.unstubAllEnvs(); }
+  const commands = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.event === "start");
+  expect(commands.filter(row => row.argv.includes("diff") && row.argv.includes("--cached"))).toHaveLength(1);
+  expect(JSON.parse(saved).selfTest).toMatchObject({ taskId: "test", sessionId: "started-during-check" });
+  expect(reviewBranch(repo)).toBe(next);
+  expect(git("rev-parse", "HEAD")).toBe(commit);
+  await reviews.act(scope, { ...action, action: "back" });
+  expect(reviewBranch(repo)).toBe("refs/heads/dev");
+  expect(host.orchestration.assertUserAcceptance).not.toHaveBeenCalled();
+  expect(host.orchestration.assertUserAcceptanceAsync).toHaveBeenCalledTimes(2);
+}, 30_000);
+
+it("does not push when the asynchronous landing or final evidence check rejects", async () => {
+  const { repo, git, baseCommit, candidate } = fixture();
+  const landing = await candidate(baseCommit), origin = join(repo, ".git", "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
+  git("push", "-q", "origin", "dev");
+  const reject = async () => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    throw new Error("验收已失效");
+  };
+  const check = vi.fn();
+  await expect(pushReview(repo, "dev", baseCommit, landing, check, undefined, reject)).rejects.toThrow("未能确认推送");
+  expect(check).not.toHaveBeenCalled();
+  await expect(pushReview(repo, "dev", baseCommit, landing, reject)).rejects.toThrow("未能确认推送");
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(baseCommit);
+}, 30_000);
+
+it("keeps a confirmed push when the final review changes, then resumes without a second push", async () => {
+  const { repo, git, baseCommit, candidate } = fixture();
+  const commit = await candidate(baseCommit), origin = join(repo, ".git", "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
+  git("push", "-q", "origin", "dev");
+  const scope = { id: "job", taskId: "task", planHash: "plan", base: baseCommit, path: repo };
+  const result = { id: "delivery", planePlanHash: scope.planHash, state: "submitted" };
+  const evidence = { environment: "test", tested: "case", untested: "", artifacts: "" };
+  let saved = JSON.stringify({ scope, resultId: result.id, state: "ready", target: baseCommit, branch: "dev", commit, evidence });
+  let replaceEvidence = true;
+  const approve = vi.fn(async (...args: unknown[]) => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (replaceEvidence) {
+      replaceEvidence = false;
+      saved = JSON.stringify({ ...JSON.parse(saved), evidence: { ...evidence, tested: "updated" } });
+    }
+    (args[7] as () => void)();
+    result.state = "accepted";
+  });
+  const host = { store: { db: { isOpen: true, prepare: () => ({ all: () => [] }) }, getKv: () => ({ value: saved }),
+    setKv: (_key: string, value: string) => { saved = value; } },
+    orchestration: { results: () => [result], assertUserAcceptanceAsync: vi.fn(async () => {}), reviewByUserAsync: approve } };
+  const reviews = new PlaneOriginalReviews(host as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+  const action = { action: "integrate" as const, resultId: result.id, commit };
+  const first = reviews.act(scope, action);
+  await expect(reviews.act(scope, action)).rejects.toThrow("正在处理");
+  await expect(first).rejects.toThrow("验收版本或证据已变化");
+  expect(reviewRef(origin, "refs/heads/dev")).toBe(commit);
+  expect(JSON.parse(saved)).toMatchObject({ pushedCommit: commit, evidence: { tested: "updated" } });
+  expect(result.state).toBe("submitted");
+  git("remote", "remove", "origin");
+  await reviews.act(scope, action);
+  expect(result.state).toBe("accepted");
+  expect(JSON.parse(saved).state).toBe("integrated");
+  expect(approve).toHaveBeenCalledTimes(2);
+}, 30_000);
+
 it("checks a manual PlayMode entry in the frozen candidate even when the local checkout has the test", async () => {
   const { repo, baseCommit, write, record } = fixture();
   const entry = "UnityTests.PlayMode.Sample.IdleTests.ReturnsTwice";

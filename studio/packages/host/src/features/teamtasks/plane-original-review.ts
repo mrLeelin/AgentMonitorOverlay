@@ -6,7 +6,7 @@ import { HostError, PENDING_DELIVERY_DECISION } from "../../core/shared.js";
 import { git } from "../repository/git.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, switchReview, integrationCommit, unchangedConflictPaths } from "./plane-original-review-git.js";
+import { fixturePaths, integrateReview, integrateReviewAsync, isFixtureFile, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, scanReview, switchReviewAsync, unchangedConflictPaths } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
 import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
 
@@ -110,11 +110,13 @@ const integrationText = (commit: string, evidence: PlaneReviewEvidence, preserve
 
 export class PlaneOriginalReviews {
   private readonly pushing = new Set<string>();
+  private readonly acting = new Map<string, Promise<void>>();
   private readonly launchingTests = new Set<Promise<void>>();
 
-  get busy(): boolean { return !!(this.pushing.size || this.preparing.size || this.launchingTests.size); }
+  get busy(): boolean { return !!(this.acting.size || this.pushing.size || this.preparing.size || this.launchingTests.size); }
 
   async drain(): Promise<void> {
+    await Promise.allSettled(this.acting.values());
     await Promise.allSettled([...this.preparing.values()].map(row => row.operation));
     await Promise.allSettled(this.launchingTests);
   }
@@ -275,6 +277,32 @@ export class PlaneOriginalReviews {
     return result;
   }
 
+  private async checkAcceptance(scope: Scope, resultId: string, callerSessionId?: string) {
+    const service = this.host.orchestration;
+    if (service.assertUserAcceptanceAsync) await service.assertUserAcceptanceAsync(scope.taskId, resultId, callerSessionId);
+    else service.assertUserAcceptance(scope.taskId, resultId, callerSessionId);
+  }
+
+  /** A background scan can outlive the selected review, the permission or the Host itself. */
+  private checkSaved(review: SavedReview): void {
+    const { taskId } = review.scope;
+    if (this.host.stopping || this.host.store.db.isOpen === false) throw conflict("工作台正在关闭，请稍后重试。");
+    this.host.assertPlatformAvailable?.(taskId);
+    this.host.requireTeamTasks?.();
+    const current = this.read(taskId);
+    // A running self-test can link its task/session or finish while Git is scanning.
+    // Preserve that progress only for the same attempt and unchanged acceptance evidence.
+    const before = review.selfTest, after = current?.selfTest;
+    if (review.testAttempt && current?.testAttempt === review.testAttempt && before?.state === "running" && after &&
+        (!before.taskId || before.taskId === after.taskId) && (!before.sessionId || before.sessionId === after.sessionId) &&
+        JSON.stringify(eligibleEvidence(current)) === JSON.stringify(eligibleEvidence(review)) &&
+        JSON.stringify(current) === JSON.stringify({ ...review, selfTest: after })) {
+      review.selfTest = after;
+      return;
+    }
+    if (JSON.stringify(current) !== JSON.stringify(review)) throw conflict("核对期间验收版本或证据已变化，请刷新后重试。");
+  }
+
   // The shared checkout may be attributed to a read-only reviewer. Require a fresh
   // accepted delivery from a writing card on this exact tree, not just a new lead id.
   private recheckedPaths(result: TaskResult, priorId: string | undefined): Set<string> {
@@ -377,6 +405,11 @@ export class PlaneOriginalReviews {
   }
 
   prepare(scope: Scope, resultId: string, branch?: string, automatic = false, action?: ConflictAction): Promise<void> {
+    const applying = this.acting.get(scope.taskId);
+    if (applying) {
+      if (!automatic) return Promise.reject(conflict("正在处理这版验收操作，请稍候。"));
+      return applying.catch(() => {}).then(() => this.host.stopping ? undefined : this.prepare(scope, resultId, branch, automatic, action));
+    }
     const running = this.preparing.get(scope.id);
     const key = automatic && !action ? JSON.stringify([scope.taskId, scope.planHash, scope.path, scope.base, resultId, branch]) : undefined;
     if (running && key && running.key === key) return running.operation;
@@ -419,8 +452,7 @@ export class PlaneOriginalReviews {
     action?.check();
     const assertEvidence = async () => {
       action?.check();
-      if (this.host.orchestration.assertUserAcceptanceAsync) await this.host.orchestration.assertUserAcceptanceAsync(scope.taskId, resultId, action?.sessionId);
-      else this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, action?.sessionId);
+      await this.checkAcceptance(scope, resultId, action?.sessionId);
       // The current lead can be replaced while the worker checks the tree. Recheck before touching a candidate ref.
       action?.check();
     };
@@ -607,13 +639,19 @@ export class PlaneOriginalReviews {
   private protectOtherCheckouts(saved: SavedReview): void {
     const { path, id } = saved.scope, root = reviewRoot(path);
     const rows = this.host.store.db.prepare("SELECT root_task_id, planned_project_path, use_worktree FROM plane_bot_jobs WHERE id <> ? AND approved_at IS NOT NULL AND archived_at IS NULL AND root_task_id IS NOT NULL").all(id) as { root_task_id: string; planned_project_path: string | null; use_worktree: number }[];
+    // Nested Unity folders cannot share the repository's long-lived root cache. Resolve each
+    // once per synchronous preflight, never across a background scan or branch change.
+    const projects = new Map([[path, true]]);
+    let current: string | null | undefined;
     for (const row of rows) {
       if (!row.planned_project_path) continue;
-      let matching: boolean;
-      try { matching = relative(root, reviewRoot(row.planned_project_path)) === ""; } catch { continue; }
-      if (!matching) continue;
+      if (!projects.has(row.planned_project_path)) {
+        try { projects.set(row.planned_project_path, relative(root, reviewRoot(row.planned_project_path)) === ""); } catch { continue; }
+      }
+      if (!projects.get(row.planned_project_path)) continue;
       const other = this.read(row.root_task_id);
-      if (onBranch(path, other?.checkout)) throw conflict("此工程正在验证另一张工单，请先切回开发。");
+      if (other?.checkout && current === undefined) current = reviewBranch(path);
+      if (other?.checkout && current === branchRef(other.checkout)) throw conflict("此工程正在验证另一张工单，请先切回开发。");
       if (!row.use_worktree && taskManagement(this.host.store.listTasks(), row.root_task_id).descendants.some((task) =>
         this.host.store.listSessions({ taskId: task.id }).some((session) => inTurn(session.status) || session.goal?.status === "active"))) {
         throw conflict("另一张工单正在原工程执行。请等它结束再切换或接入。");
@@ -621,14 +659,17 @@ export class PlaneOriginalReviews {
     }
   }
 
-  private back(review: SavedReview): void {
+  private async back(review: SavedReview, integrating = false): Promise<void> {
     const { scope: { path }, checkout, branch, commit } = review;
     if (onBranch(path, branch)) return;
     const target = reviewRef(path, branchRef(branch));
     if (!onBranch(path, checkout) || !target || !commit || reviewRef(path) !== commit) throw conflict("当前分支或试跑提交已被手动更改，请核对原工程后切回。");
-    this.protectOtherCheckouts(review);
-    switchReview(path, branch, commit, target);
-    this.save({ ...review, state: "ready", message: "已切回开发，保留这版验证记录。" });
+    await switchReviewAsync(path, branch, commit, target, [], () => {
+      this.checkSaved(review);
+      if (!onBranch(path, checkout)) throw conflict("核对期间当前分支已变化，请刷新后重试。");
+      this.protectOtherCheckouts(review);
+    });
+    if (!integrating) this.save({ ...review, state: "ready", message: "已切回开发，保留这版验证记录。" });
   }
 
   recover(scope: Scope): void {
@@ -646,7 +687,7 @@ export class PlaneOriginalReviews {
     }
   }
 
-  private acceptPushed(review: SavedReview): void {
+  private acceptPushed(review: SavedReview, background = false): void | Promise<void> {
     const { scope: { taskId, path }, resultId, branch, pushedCommit } = review;
     if (!pushedCommit) throw conflict("尚未核实远端提交。");
     const landing = review.integrationCommit ?? review.commit;
@@ -661,12 +702,23 @@ export class PlaneOriginalReviews {
       if (head !== pushedCommit) integrateReview(path, branch, landing, pushedCommit, undefined, [], true);
     }
     const message = `已推送到 origin/${branch}，提交 ${pushedCommit}。` + (review.preserveLocal ? "本地分支与工作区保持原样。" : "");
+    const done = () => this.save({ ...review, integration: undefined, state: "integrated", message });
     if (result.state === "submitted") {
       const evidence = this.evidence(review);
       if (!evidence) throw conflict(needsEvidence);
-      this.host.orchestration.reviewByUser(taskId, resultId, true, message + "\n" + integrationText(landing, evidence, review.preserveLocal));
+      const text = message + "\n" + integrationText(landing, evidence, review.preserveLocal);
+      // Startup recovery is synchronous. Interactive acceptance can prepare the diffs off-thread,
+      // then must verify the local tip and the receipt again before committing the decision.
+      if (background && this.host.orchestration.reviewByUserAsync) {
+        return this.host.orchestration.reviewByUserAsync(taskId, resultId, true, text, undefined, undefined, undefined, () => {
+          this.checkSaved(review);
+          if (reviewRef(path, branchRef(branch)) !== (review.preserveLocal ? review.localTip : pushedCommit) ||
+              JSON.stringify(this.evidence(review)) !== JSON.stringify(evidence)) throw conflict("验收期间本地分支或验证记录已变化，请刷新后核对。");
+        }).then(done);
+      }
+      this.host.orchestration.reviewByUser(taskId, resultId, true, text);
     }
-    this.save({ ...review, integration: undefined, state: "integrated", message });
+    done();
   }
 
   private async finish(review: SavedReview): Promise<void> {
@@ -674,7 +726,7 @@ export class PlaneOriginalReviews {
     if (this.pushing.has(id)) throw conflict("正在推送这版交付，请稍候。");
     this.pushing.add(id);
     try {
-      if (review.pushedCommit) return this.acceptPushed(review);
+      if (review.pushedCommit) return await this.acceptPushed(review, true);
       await this.pushAndAccept(review);
     } catch (error) {
       const current = this.read(id);
@@ -712,33 +764,52 @@ export class PlaneOriginalReviews {
       try { reviewGit(path, ["merge-base", "--is-ancestor", landing, manualHead]); }
       catch { throw conflict("开发分支已变化且不包含验收提交，请重新准备并复测。"); }
     }
-    const beforeLanding = () => {
-      this.host.orchestration.assertUserAcceptance(taskId, resultId);
-      if (this.read(taskId)?.integration !== integration || reviewRef(path, branchRef(branch)) !== local) throw conflict("核对远端期间，开发分支或交付已变化。");
+    const verifyLocal = (tip: string | null | undefined) => {
+      this.checkSaved(review);
+      this.latest(review.scope, resultId);
+      if (reviewRef(path, branchRef(branch)) !== tip || JSON.stringify(this.evidence(review)) !== JSON.stringify(evidence))
+        throw conflict("核对远端期间，开发分支或交付已变化。");
+    };
+    const beforeLanding = async () => {
+      await this.checkAcceptance(review.scope, resultId);
+      verifyLocal(local);
       if (review.preserveLocal) return;
-      this.protectOtherCheckouts(review);
+      const guard = () => {
+        verifyLocal(local);
+        this.protectOtherCheckouts(review);
+      };
       if (local === landing && (target !== landing || result.state === "accepted")) {
-        if (!independent || onBranch(path, branch)) localReviewEdits(path, target, landing, delivery);
-        if (!independent && !onBranch(path, branch)) this.back(review);
+        if (!independent || onBranch(path, branch)) await scanReview({ kind: "edits", cwd: path, from: target, to: landing, delivery });
+        guard();
+        if (!independent && !onBranch(path, branch)) await this.back(review, true);
       } else {
-        integrateReview(path, branch, target, landing, review.checkout, delivery, independent, commit);
+        await integrateReviewAsync(path, branch, target, landing, review.checkout, delivery, independent, commit, guard);
       }
       if (!independent && (!onBranch(path, branch) || reviewRef(path) !== expected)) throw conflict("本地开发分支与业务版本不匹配，请核对后重试。");
     };
-    const check = () => {
-      this.host.orchestration.assertUserAcceptance(taskId, resultId);
-      if (this.read(taskId)?.integration !== integration || reviewRef(path, branchRef(branch)) !== expected) throw conflict("开发分支或交付已变化，请核对后重试。");
+    const check = async () => {
+      await this.checkAcceptance(review.scope, resultId);
+      verifyLocal(expected);
     };
     const pushedCommit = await pushReview(path, branch, target, landing, check, manualHead, beforeLanding);
-    check();
+    await check();
     const confirmed = { ...review, pushedCommit };
     this.save(confirmed, false);
-    this.acceptPushed(confirmed);
+    await this.acceptPushed(confirmed, true);
   }
 
   async act(scope: Scope, input: PlaneOriginalReviewAction, sharedUnity = false): Promise<void> {
     if (!input || typeof input.resultId !== "string") throw new HostError("bad_request", "请选择工单交付版本。");
     if (input.action === "prepare") return this.prepare(scope, input.resultId, input.branch);
+    if (this.acting.has(scope.taskId)) throw conflict("正在处理这版验收操作，请稍候。");
+    // Keep different tickets independent, but never start two pushes while this ticket is still scanning.
+    const operation = this.apply(scope, input, sharedUnity);
+    this.acting.set(scope.taskId, operation);
+    try { await operation; }
+    finally { this.acting.delete(scope.taskId); }
+  }
+
+  private async apply(scope: Scope, input: Exclude<PlaneOriginalReviewAction, { action: "prepare" }>, sharedUnity: boolean): Promise<void> {
     const review = this.read(scope.taskId);
     if (input.action === "return") {
       if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 6000) throw new HostError("bad_request", "请填写实际表现和退回原因，最多 6000 字。");
@@ -752,13 +823,14 @@ export class PlaneOriginalReviews {
       }
       this.host.orchestration.reviewByUser(scope.taskId, result.id, false, input.text.trim());
       if (matching && testing) {
-        try { this.back(matching); }
+        try { await this.back(matching); }
         catch (error) { this.save({ ...matching, message: `工单已退回，原工程待切回。 ${failure(error)}` }); }
       }
       return;
     }
     if (this.preparing.has(scope.id)) throw conflict("正在准备验收版本，请等卡片更新后再试。");
-    if (!review || review.resultId !== input.resultId || review.scope.planHash !== scope.planHash || !review.commit || !review.target || input.commit !== review.commit) {
+    if (!review || review.resultId !== input.resultId || review.scope.planHash !== scope.planHash || review.scope.id !== scope.id || review.scope.taskId !== scope.taskId ||
+        review.scope.path !== scope.path || review.scope.base !== scope.base || !review.commit || !review.target || input.commit !== review.commit) {
       throw conflict("验收版本已变化，请刷新后再操作。");
     }
     const { path } = scope, { branch, checkout, commit, target, resultId } = review;
@@ -779,35 +851,49 @@ export class PlaneOriginalReviews {
       this.launchSelfTest(scope, review, result);
       return;
     }
-    this.protectOtherCheckouts(review);
+    const recheck = () => {
+      this.checkSaved(review);
+      this.latest(scope, resultId);
+      if (reviewRef(path, branchRef(branch)) !== head) throw conflict("核对期间开发分支已变化，请刷新后重试。");
+      this.protectOtherCheckouts(review);
+    };
     if (input.action === "evidence") {
       const evidence = input.evidence;
       if (!evidence || ![evidence.environment, evidence.tested, evidence.untested, evidence.artifacts].every((text) => typeof text === "string" && text.length <= 4000) ||
           !evidence.environment.trim() || !evidence.tested.trim()) throw new HostError("bad_request", "请填写实际验证环境和已测结果，每项最多 4000 字。");
+      const localEdits = await scanReview({ kind: "edits", cwd: path, from: target, to: commit, delivery: deliveryPaths });
+      recheck();
       if (onBranch(path, checkout)) {
         if (reviewRef(path) !== commit) throw conflict("现场已不是这版验收提交，请核对后再登记。");
       }
-      const localEdits = localReviewEdits(path, target, commit, deliveryPaths);
       this.save({ ...review, localEdits, evidence: { environment: evidence.environment, tested: evidence.tested, untested: evidence.untested, artifacts: evidence.artifacts } });
     } else if (input.action === "switch") {
       if (review.preserveLocal) throw conflict("这版基于远端分支，请使用隔离验收，保留当前工程。");
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
+      await this.checkAcceptance(scope, resultId);
       const next = `amo/review/${scope.id}/${commit}`;
-      localReviewEdits(path, target, commit, deliveryPaths);
-      if (onBranch(path, next) && reviewRef(path) === commit) return;
-      if (!onBranch(path, branch) || reviewRef(path) !== target) throw conflict("请先在原工程打开工单的目标开发分支。");
-      if (!reviewRef(path, branchRef(next))) reviewGit(path, ["update-ref", branchRef(next), commit, ""]);
-      this.save({ ...review, checkout: next });
-      const localEdits = switchReview(path, next, target, commit, deliveryPaths);
+      if (onBranch(path, next) && reviewRef(path) === commit) {
+        await scanReview({ kind: "edits", cwd: path, from: target, to: commit, delivery: deliveryPaths });
+        recheck();
+        if (!onBranch(path, next) || reviewRef(path) !== commit) throw conflict("核对期间当前分支已变化，请刷新后重试。");
+        return;
+      }
+      const localEdits = await switchReviewAsync(path, next, target, commit, deliveryPaths, () => {
+        recheck();
+        if (!onBranch(path, branch) || reviewRef(path) !== target) throw conflict("请先在原工程打开工单的目标开发分支。");
+        if (!reviewRef(path, branchRef(next))) reviewGit(path, ["update-ref", branchRef(next), commit, ""]);
+        this.save({ ...review, checkout: next });
+      });
       this.save({ ...review, checkout: next, localEdits, state: "testing", message: "已切换，请检查构建并验证功能。" });
     } else if (input.action === "integrate") {
       const evidence = this.evidence(review);
       if (!evidence) throw conflict(needsEvidence);
-      this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
+      await this.checkAcceptance(scope, resultId);
       if (result.independentVerification) needsCandidate(scope, result, commit);
       const dirs = deliveryPolicy(scope, target, result);
       if (review.fixtures && JSON.stringify(review.fixtures) !== JSON.stringify(dirs)) throw conflict("验收目录规则已变化，请重新准备验收版本。");
-      const landing = integrationCommit(path, target, commit, dirs);
+      const landing = await scanReview({ kind: "integration", cwd: path, from: target, to: commit, dirs });
+      recheck();
+      if (JSON.stringify(this.evidence(review)) !== JSON.stringify(evidence)) throw conflict("核对期间验证记录已变化，请刷新后重试。");
       const pending = { ...review, integration: integrationText(landing, evidence, review.preserveLocal),
         ...(sharedUnity || landing !== commit ? { integrationCommit: landing, requiresCheckout: !sharedUnity, deliveryPaths: deliveryPaths.filter((file) => !isFixtureFile(file, dirs)) } : {}) };
       this.save(pending);

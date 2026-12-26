@@ -66,9 +66,9 @@ function computeBatchDiff(jobs: Array<{ target: TaskWorktreeTarget; kind: Prepar
 }
 
 function reusePrepared(prepared: PreparedDiffs | undefined, target: TaskWorktreeTarget, kind: PreparedDiffKind, head: string | null): ReturnType<typeof treeChanges> {
-  const entry = prepared?.get(diffKey(target, kind));
-  if (!entry) return treeChanges(target, kind);
-  if (entry.head !== head) throw new HostError("conflict", "计算差异期间工作树或提交已变化，请重新提交。");
+  if (!prepared) return treeChanges(target, kind);
+  const entry = prepared.get(diffKey(target, kind));
+  if (!entry || entry.head !== head) throw new HostError("conflict", "计算差异期间工作树或提交已变化，请重新提交。");
   return entry.changes;
 }
 type PlaneReclamation = { resultId: Id; head: string; removed?: true };

@@ -1,6 +1,7 @@
 import { workOrder } from "../../store/work-order.js";
 import type { PreparedDiffs, TestTreeSnapshot } from "../checkout/snapshot.js";
 import { TestPreviews, testChangeSummary } from "../checkout/test-preview.js";
+import type { TestSnapshot } from "../checkout/prepare-snapshot.js";
 import { enforceRequired } from "../botdata/task-brief.js";
 import type { HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
@@ -41,6 +42,13 @@ export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptance
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
+type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined> };
+type SubmissionSnapshot = { path: string; read: () => TestSnapshot };
+
+function scopedEvidence(checks: readonly TaskAcceptanceCheck[]) {
+  if (checks.some(row => row.testEvidence?.editModeRunId || row.testEvidence?.receipt?.runId || row.testEvidence?.editMode || row.testEvidence?.verifiedRun)) return;
+  return checks.find(row => row.testEvidence && row.status === "verified");
+}
 
 function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
   return left.length === right.length && left.every((id, i) => id === right[i]);
@@ -120,6 +128,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   currentTestSnapshot?: (project: string) => TestTreeSnapshot | undefined;
   testSnapshotWorker?: () => URL | undefined;
   private readonly testPreviews = new TestPreviews();
+  prepareTestSnapshot?: (project: string, provider?: string) => Promise<() => TestSnapshot>;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean, prepared?: PreparedDiffs) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence, prepared?: PreparedDiffs) => TaskWorktreeEvidence;
   refreshWorker?: (task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean) => Promise<void | "busy">;
@@ -769,7 +778,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async submitAsync(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input: SubmissionInput,
-    prepare: (task: Task, session: Session) => Promise<OrchestrationFeature["verifyWorktrees"]>): Promise<TaskResult> {
+    prepare: (task: Task, session: Session) => Promise<OrchestrationFeature["verifyWorktrees"]>, sourceKind: "manual" | "agent" = "agent"): Promise<TaskResult> {
     this.host.assertPlatformAvailable(null, sessionId);
     const { session, task } = this.own(sessionId, true);
     this.managementSession(session, task);
@@ -778,13 +787,24 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const latest = this.results(task.id).at(-1);
     const verify = await prepare(task, session);
     if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
+    let snapshot: SubmissionSnapshot | undefined;
+    const scope = taskOwnership(this.store, task.id)?.testScope ?? parseTestScope(input.testScope);
+    if (scope && !task.lead && this.prepareTestSnapshot && !workOrder(this.store, task.id)?.usesWorktree &&
+        scopedEvidence(parseAcceptanceChecks(input.acceptanceChecks, scope))) {
+      // Never send a caller-supplied cwd to the worker. Recheck assignment and ownership after the await.
+      const trees = (verify ?? this.verifyWorktrees)?.(task, session, input.worktrees);
+      const path = trees?.find(row => row.taskId === task.id)?.cwd ?? this.store.getWorkspace(task.workspaceId)?.path;
+      if (path) snapshot = { path, read: await this.prepareTestSnapshot(path) };
+      if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
+    }
     const current = this.results(task.id).at(-1);
-    if (verify && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
+    if ((verify || snapshot) && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
       throw new HostError("conflict", "计算差异期间交付记录已变化，请核对最新交付。");
-    return this.submit(sessionId, summaryIn, verificationIn, input, verify, "agent");
+    return this.submit(sessionId, summaryIn, verificationIn, input, verify, sourceKind, { snapshot, taskId: task.id, workspaceId: task.workspaceId, cwd: session.cwd });
   }
 
-  submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput, verify = this.verifyWorktrees, sourceKind: "manual" | "agent" = "manual"): TaskResult {
+  submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput, verify = this.verifyWorktrees, sourceKind: "manual" | "agent" = "manual",
+    preparedSubmission?: { snapshot?: SubmissionSnapshot; taskId: Id; workspaceId: Id; cwd?: string | null }): TaskResult {
     this.host.assertPlatformAvailable(null, sessionId);
     const { session, task } = this.own(sessionId, true);
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
@@ -821,6 +841,16 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const lessons = parseLessons(input?.lessons);
     this.verification.assertEntry(unityPlayModeTest, acceptanceChecks.length > 0);
     const { methods: unityAdditionalTests, reuse: unityReuse } = parseUnityPlan(unityPlayModeTest, input?.unityAdditionalTests, input?.unityReuse);
+    if (preparedSubmission && (task.id !== preparedSubmission.taskId || task.workspaceId !== preparedSubmission.workspaceId || session.cwd !== preparedSubmission.cwd))
+      throw new HostError("conflict", "计算差异期间任务或工作区已变化，请重新提交。");
+    const scopedRow = (requested || ownership?.testScope) && !task.lead && !workOrder(this.store, task.id)?.usesWorktree ? scopedEvidence(acceptanceChecks) : undefined;
+    // Resolve evidence before BEGIN IMMEDIATE, including legacy synchronous callers.
+    const scopedTrees = scopedRow ? verify?.(task, session, input?.worktrees) : undefined;
+    const checkout = scopedRow && (scopedTrees?.find(row => row.taskId === task.id)?.cwd ?? this.store.getWorkspace(task.workspaceId)?.path);
+    const pinned = preparedSubmission?.snapshot;
+    if (preparedSubmission && this.prepareTestSnapshot && checkout !== pinned?.path)
+      throw new HostError("conflict", "计算测试快照期间交付范围已变化，请重新提交。");
+    const sourceSnapshot = pinned ? pinned.read() : checkout ? this.currentTestSnapshot?.(checkout) : undefined;
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -841,7 +871,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       enforceRequired(current, acceptanceChecks, false);
       const included = this.ready(current, localLead);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
-      const checkedWorktrees = verify?.(current, source, input?.worktrees);
+      const checkedWorktrees = scopedRow ? scopedTrees : verify?.(current, source, input?.worktrees);
       const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.planHash, !!plane.usesWorktree) : undefined;
       const sharedRoot = plane && current.id === plane.rootTaskId && plane.sharedTree;
       const prepared = verify?.prepared;
@@ -911,11 +941,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       // A shared candidate has its own frozen run. For other scoped deliveries, pin the
       // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
-      const scopedRow = acceptanceChecks.find(row => row.testEvidence && row.status === "verified");
-      if ((requested || ownership?.testScope) && !current.lead && !plane?.usesWorktree && scopedRow?.testEvidence &&
-          !acceptanceChecks.some(row => row.testEvidence?.editMode || row.testEvidence?.verifiedRun)) {
-        const checkout = checkedWorktrees?.find(tree => tree.taskId === current.id)?.cwd ?? this.store.getWorkspace(current.workspaceId)?.path;
-        const snapshot = checkout && this.currentTestSnapshot?.(checkout);
+      if (scopedRow?.testEvidence) {
+        const snapshot = sourceSnapshot;
         if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, snapshot.fileDigests?.length ?? 100),
           ...(snapshot.fileDigests && { fileDigests: snapshot.fileDigests }) };
         const note = snapshot ? "交付版本　" + snapshot.version + " · 工作区差异 " + snapshot.changedPaths.length + " 项" :
@@ -1037,7 +1064,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async reviewAsync(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string): Promise<TaskResult> {
-    let prepared: PreparedDiffs | undefined;
+    let prepared: PreparedAcceptance | undefined;
     if (accept) {
       const { task: manager, session } = this.own(sessionId);
       const child = manager.lead ? this.store.listTasks().find((t) => t.managerTaskId === manager.id && !t.archivedAt && this.results(t.id).some((r) => r.id === resultId)) : undefined;
@@ -1050,14 +1077,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const live = this.requireTask(child.id), current = this.results(child.id).at(-1);
         if (live.archivedAt || live.managerTaskId !== manager.id || current?.id !== resultId)
           throw new HostError("conflict", "交付或直属主控已变化，请重新核对。");
-        if (current.state === "submitted") prepared = await this.prepareAcceptance?.(live, current);
+        if (current.state === "submitted") prepared = await this.prepareReview(live, current);
         if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
       }
     }
     return this.review(sessionId, resultId, accept, reviewIn, contextExplanation, prepared);
   }
 
-  review(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, prepared?: PreparedDiffs): TaskResult {
+  review(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, prepared?: PreparedAcceptance): TaskResult {
     const { task: manager, session } = this.own(sessionId);
     if (!manager.lead) throw new HostError("bad_request", "只有直属主控能够验收交付。");
     const term = this.managementSession(session, manager);
@@ -1160,8 +1187,13 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     });
   }
 
+  async completeManuallyAsync(taskId: Id, resultId: unknown): Promise<Task> {
+    const prepared = typeof resultId === "string" ? await this.prepareLatestReview(taskId, resultId) : undefined;
+    return this.completeManually(taskId, resultId, prepared);
+  }
+
   /** Human-only closure keeps the report but grants no acceptance, Bot credit or prerequisite evidence. */
-  completeManually(taskId: Id, resultId: unknown): Task {
+  completeManually(taskId: Id, resultId: unknown, prepared?: PreparedAcceptance): Task {
     return this.host.transaction(() => {
       const task = this.requireTask(taskId);
       if (this.f.tasks.deliveryMode(task)?.mode !== "delivery" || !this.humanReviewable(task)) {
@@ -1178,7 +1210,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         this.assertReviewSettled(taskId);
         this.ready(task);
       } else {
-        this.assertAcceptance(task, latest);
+        this.assertAcceptance(task, latest, undefined, prepared);
         this.f.sharedContext.assertAcceptable(task.id, latest);
       }
       const at = new Date().toISOString();
@@ -1187,20 +1219,19 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     });
   }
 
-  async reviewByUserAsync(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown): Promise<TaskResult> {
-    let prepared: PreparedDiffs | undefined;
-    if (accept && this.prepareAcceptance) {
-      const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
-      if (task && latest?.id === resultId && latest.state === "submitted") {
-        prepared = await this.prepareAcceptance(task, latest);
-        if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
-      }
-    }
+  private async prepareLatestReview(taskId: Id, resultId: Id) {
+    const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
+    if (task && latest?.id === resultId && latest.state === "submitted") return this.prepareReview(task, latest);
+  }
+
+  async reviewByUserAsync(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, beforeCommit?: () => void): Promise<TaskResult> {
+    const prepared = accept ? await this.prepareLatestReview(taskId, resultId) : undefined;
+    beforeCommit?.();
     return this.reviewByUser(taskId, resultId, accept, reviewIn, contextExplanation, reviewImages, continuationIds, prepared);
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
-  reviewByUser(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, prepared?: PreparedDiffs): TaskResult {
+  reviewByUser(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, prepared?: PreparedAcceptance): TaskResult {
     this.host.assertPlatformAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt || task.remote || !this.humanReviewable(task)) throw new HostError("bad_request", "用户可验收总主控、机器人独立任务和独立工单。受管任务由直属主控验收。");
@@ -1215,14 +1246,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async assertUserAcceptanceAsync(taskId: Id, resultId: Id, callerSessionId?: Id): Promise<void> {
-    let prepared: PreparedDiffs | undefined;
-    if (this.prepareAcceptance) {
-      const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
-      if (task && latest?.id === resultId && latest.state === "submitted") {
-        prepared = await this.prepareAcceptance(task, latest);
-        if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成校验。");
-      }
-    }
+    const prepared = await this.prepareLatestReview(taskId, resultId);
     this.assertUserAcceptance(taskId, resultId, callerSessionId, prepared);
   }
 
@@ -1231,7 +1255,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
    * to retry its bot Unity verification was refused because its own running turn counted as unfinished work). The
    * person's own checks pass none, so they still wait for the lead to be idle.
    */
-  assertUserAcceptance(taskId: Id, resultId: Id, callerSessionId?: Id, prepared?: PreparedDiffs): void {
+  assertUserAcceptance(taskId: Id, resultId: Id, callerSessionId?: Id, prepared?: PreparedAcceptance): void {
     const task = this.requireTask(taskId), latest = this.results(taskId).at(-1);
     if (task.archivedAt || task.remote || task.managerTaskId || !this.humanReviewable(task) || task.column !== "review" ||
         latest?.id !== resultId || latest.state !== "submitted" || latest.managerTaskId !== null) {
@@ -1248,24 +1272,51 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.f.sharedContext.assertAcceptable(task.id, latest);
   }
 
-  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedDiffs): void {
-    const versions = new Map<string, string | undefined>();
-    const verify = (item: Task, latest: TaskResult | undefined) => {
-      if (!latest) return;
+  private *testReceipts(task: Task, result: TaskResult) {
+    for (const item of task.lead ? [task, ...this.deliveryTree(task.id).descendants] : [task]) {
+      const latest = item === task ? result : this.results(item.id).at(-1);
+      if (!latest) continue;
       for (const row of latest.acceptanceChecks ?? []) {
         const provider = row.testEvidence?.receipt?.provider;
         const receipt = row.testEvidence?.verifiedRun ?? row.testEvidence?.editMode ?? row.testEvidence?.source;
         if (!receipt) continue;
         const path = "project" in receipt ? receipt.project : latest?.worktrees?.find(tree => tree.taskId === item.id)?.cwd ?? this.store.getWorkspace(item.workspaceId)?.path;
         const key = JSON.stringify([provider, path]);
-        if (path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
-        const version = versions.get(key);
-        if (!path || !version) throw new HostError("conflict", `无法读取「${item.title}」当前工程或夹具版本。已保留交付 ${latest.id}，请先核对工作树和验证环境，恢复后再验收。`);
-        if (version !== receipt.version) throw new HostError("conflict", `实测后工程或夹具已变化，请退回复测：${item.title}。交付 ${latest.id}，实测版本 ${textPreview(receipt.version, 160)}，当前版本 ${textPreview(version, 160)}。请核对同一工作树的变动，在原卡补验。${!("project" in receipt) ? "用 git_history(operation=status) 对照该卡的变化。直属主控在同一工作树时可加 compareTaskId。斜线后的指纹不是 Git 提交号，不要搜索日志或重复采集无关证据。" : ""}`);
+        yield { item, latest, receipt, path, provider, key };
       }
+    }
+  }
+
+  private async prepareReview(task: Task, result: TaskResult): Promise<PreparedAcceptance> {
+    const ensureOpen = () => {
+      if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
     };
-    verify(task, result);
-    if (task.lead) for (const child of this.deliveryTree(task.id).descendants) verify(child, this.results(child.id).at(-1));
+    const diffs = await this.prepareAcceptance?.(task, result);
+    ensureOpen();
+    const snapshots = new Map<string, () => TestSnapshot>();
+    if (this.prepareTestSnapshot) {
+      for (const { key, provider, path } of this.testReceipts(task, result)) {
+        if (!path || snapshots.has(key)) continue;
+        snapshots.set(key, await this.prepareTestSnapshot(path, provider));
+        ensureOpen();
+      }
+    }
+    // Recheck the prepared revisions together, immediately before returning to the synchronous review.
+    // No Git process should be started inside the write transaction for these test receipts.
+    const versions = new Map<string, string | undefined>();
+    for (const [key, read] of snapshots) versions.set(key, read()?.version);
+    return { diffs, versions };
+  }
+
+  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedAcceptance): void {
+    // Iterate live evidence again. A new checkout or provider after preparation must be retried.
+    const versions = prepared?.versions ?? new Map<string, string | undefined>();
+    for (const { item, latest, receipt, path, provider, key } of this.testReceipts(task, result)) {
+      if ((!prepared || !this.prepareTestSnapshot) && path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
+      const version = versions.get(key);
+      if (!path || !version) throw new HostError("conflict", `无法读取「${item.title}」当前工程或夹具版本。已保留交付 ${latest.id}，请先核对工作树和验证环境，恢复后再验收。`);
+      if (version !== receipt.version) throw new HostError("conflict", `实测后工程或夹具已变化，请退回复测：${item.title}。交付 ${latest.id}，实测版本 ${textPreview(receipt.version, 160)}，当前版本 ${textPreview(version, 160)}。请核对同一工作树的变动，在原卡补验。${!("project" in receipt) ? "用 git_history(operation=status) 对照该卡的变化。直属主控在同一工作树时可加 compareTaskId。斜线后的指纹不是 Git 提交号，不要搜索日志或重复采集无关证据。" : ""}`);
+    }
     if (task.managerTaskId && !task.lead) {
       const source = this.store.getSession(result.sessionId);
       if (source) {
@@ -1280,8 +1331,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       plane.assertBase();
       if (result.planePlanHash !== plane.planHash) throw new HostError("conflict", "这份交付属于旧版 工单计划，请退回后重新提交。");
       if (task.lead) this.assertCurrentPlaneWorkers(task, result);
-      this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.rootTaskId || !plane.sharedTree, prepared);
-    } else if (task.lead && !task.managerTaskId) this.assertLeadTreeEvidence?.(task, result.worktrees ?? [], prepared);
+      this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.rootTaskId || !plane.sharedTree, prepared?.diffs);
+    } else if (task.lead && !task.managerTaskId) this.assertLeadTreeEvidence?.(task, result.worktrees ?? [], prepared?.diffs);
     this.assertReviewSettled(task.id, callerSessionId);
     if (plane) this.ready(task);
     else this.checkLocalBasis(task, result);
@@ -1297,7 +1348,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
   }
 
-  private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"], prepared?: PreparedDiffs): TaskResult {
+  private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"], prepared?: PreparedAcceptance): TaskResult {
     this.host.assertPlatformAvailable(child.id);
     const state = accept ? "accepted" : "returned";
     const reviewer = expectedManager ? "manager" : "user";

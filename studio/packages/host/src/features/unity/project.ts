@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
-import { childDirectories, inside, localHints, markerDirectories, markerGlob, physicalProject, projectInputs, projectMarkers, unityRoots } from "../unityproject/unity-project.js";
+import { childDirectories, inside, physicalProject, projectInputs, projectMarkers, unityRoots } from "../unityproject/unity-project.js";
+export { unitySnapshotInputs } from "../unityproject/unity-project.js";
 
 // Use file references as discovery hints, never as write authority. A shared dependency keeps the editor available.
 export function taskProjects(path: string, task?: { title: string; description?: string | null; firstMessage?: string | null } | null, allowAmbiguous = false): string[] {
@@ -54,17 +55,6 @@ export function taskProjects(path: string, task?: { title: string; description?:
 
 export function hasUnityEditorProject(path: string, task?: Parameters<typeof taskProjects>[1]) {
   try { return taskProjects(path, task).length > 0; } catch { return false; }
-}
-
-export function unitySnapshotInputs(root: string, repo: string, tracked: (glob: string) => string[]) {
-  const nested = markerDirectories(tracked(markerGlob));
-  const inputs = unityRoots(root, false, nested).flatMap(project =>
-    projectInputs.map(dir => relative(root, join(project, dir)).replaceAll("\\", "/")));
-  for (const dir of localHints(repo).fixturePaths) {
-    const local = relative(root, join(repo, dir));
-    if (local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)) inputs.push(local.replaceAll("\\", "/"));
-  }
-  return inputs;
 }
 
 export function editorProject(path: string, projectPath?: string): string {

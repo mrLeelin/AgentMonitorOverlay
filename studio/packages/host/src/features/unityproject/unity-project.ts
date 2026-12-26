@@ -7,6 +7,18 @@ export const markerGlob = ":(glob)**/" + projectVersionFile;
 export const markerDirectories = (markers: string[]) => markers.filter(m => m.endsWith(projectVersionFile)).map(m => m.slice(0, -projectVersionFile.length));
 export const projectInputs = ["Assets", "Packages", "ProjectSettings"];
 
+// Delivery and editor workers must hash the same ignored inputs, including nested projects.
+export function unitySnapshotInputs(root: string, repo: string, tracked: (glob: string) => string[]) {
+  const nested = markerDirectories(tracked(markerGlob));
+  const inputs = unityRoots(root, false, nested).flatMap(project =>
+    projectInputs.map(dir => relative(root, join(project, dir)).replaceAll("\\", "/")));
+  for (const dir of localHints(repo).fixturePaths) {
+    const local = relative(root, join(repo, dir));
+    if (local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)) inputs.push(local.replaceAll("\\", "/"));
+  }
+  return inputs;
+}
+
 /** Absent or exited is undefined. An unreadable instance can never establish that the tree is free. */
 export function editorInstance(project: string): number | null | undefined {
   const file = join(project, "Library", "EditorInstance.json");

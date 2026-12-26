@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { literalDirectory } from "../unityproject/unity-project.js";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
 import { UNITY_PLAYMODE_TEST_NAME, type TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 
@@ -84,8 +85,8 @@ export class ReviewBaseChanged extends HostError {
 }
 
 /** Publish exactly the reviewed change. The local checkout may move only after verifying the destination. */
-export async function pushReview(cwd: string, branch: string, target: string, landing: string, check: () => void, manualHead?: string,
-  beforeLanding?: () => void): Promise<string> {
+export async function pushReview(cwd: string, branch: string, target: string, landing: string, check: EvidenceCheck, manualHead?: string,
+  beforeLanding?: EvidenceCheck): Promise<string> {
   const ref = `refs/heads/${branch}`, remote = `origin/${branch}`;
   const opts = { cwd, encoding: "utf8" as const, windowsHide: true, timeout: 120_000, env: gitEnv({ GCM_INTERACTIVE: "never" }) };
   try {
@@ -95,13 +96,13 @@ export async function pushReview(cwd: string, branch: string, target: string, la
       if (head !== manualHead) throw conflict("请先推送已手动合并的开发分支，再核对并继续。");
       return head;
     }
-    if (head === landing) { beforeLanding?.(); return landing; }
+    if (head === landing) { await beforeLanding?.(); return landing; }
     let tip = landing;
     if (head !== target) {
       if (beforeLanding) {
         const landed = await asyncGit(cwd, ["merge-base", "--is-ancestor", landing, head]).then(() => true, () => false);
         if (!landed) throw new ReviewBaseChanged(branch);
-        beforeLanding();
+        await beforeLanding();
         return landing;
       }
       const contains = async (ancestor: string) => (await asyncGit(cwd, ["merge-base", ancestor, head])).trim() === ancestor;
@@ -116,8 +117,8 @@ export async function pushReview(cwd: string, branch: string, target: string, la
       tip = (await asyncGit(cwd, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
         "commit-tree", tree, "-p", head, "-p", landing, "-m", `Merge reviewed delivery into ${branch}`])).trim();
     }
-    beforeLanding?.();
-    check();
+    await beforeLanding?.();
+    await check();
     // Keep pre-push hooks (including Git LFS). A concurrent update must reject this normal push.
     await run("git", ["-c", "push.followTags=false", "push", "--no-force", "--recurse-submodules=no", "origin", `${tip}:${ref}`], opts);
     const confirmed = await reviewOrigin(cwd, branch).catch(() => null);
@@ -473,9 +474,30 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
   }
 }
 
-export function localReviewEdits(cwd: string, from: string, to: string, delivery: readonly string[] = []): string[] {
+export type ReviewScan = { cwd: string; from: string; to: string } & (
+  | { kind: "integration"; dirs: string[] }
+  | { kind: "edits"; delivery: readonly string[]; alsoFrom?: string }
+);
+
+export function scanReview(job: ReviewScan & { kind: "integration" }): Promise<string>;
+export function scanReview(job: ReviewScan & { kind: "edits" }): Promise<string[]>;
+export function scanReview(job: ReviewScan): Promise<string | string[]> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("../../../dist/features/teamtasks/plane-original-review-worker.js", import.meta.url), { workerData: job, execArgv: [] });
+    const fail = () => reject(conflict("后台核对原工程失败，请重试。"));
+    worker.once("error", fail);
+    worker.once("exit", fail);
+    worker.once("message", (reply: { value: string | string[] } | { error: string }) =>
+      "error" in reply ? reject(conflict(reply.error)) : resolve(reply.value));
+  });
+}
+
+export function localReviewEdits(cwd: string, from: string, to: string, delivery: readonly string[] = [], alsoFrom?: string): string[] {
   const root = repository(cwd, "--show-toplevel");
   const delta = paths(reviewGit(root, ["diff", "--no-renames", "--name-only", "-z", from, to, "--"]));
+  // A manual checkout can still contain test fixtures omitted from the final commit.
+  // Protect the union of both diffs in one scan of the actual index and working tree.
+  if (alsoFrom && alsoFrom !== to && alsoFrom !== from) delta.push(...paths(reviewGit(root, ["diff", "--no-renames", "--name-only", "-z", alsoFrom, to, "--"])));
   const staged = paths(reviewGit(root, ["diff", "--cached", "--no-renames", "--name-only", "-z", "--"]));
   const edited = paths(reviewGit(root, ["diff", "--no-renames", "--name-only", "-z", "--"]));
   const untracked = paths(reviewGit(root, ["ls-files", "--others", "--exclude-standard", "-z"]));
@@ -513,8 +535,18 @@ export function localReviewEdits(cwd: string, from: string, to: string, delivery
 }
 
 export function switchReview(cwd: string, branch: string, expectedHead: string, destination: string, delivery: readonly string[] = []): string[] {
+  return switchChecked(cwd, branch, expectedHead, destination, localReviewEdits(cwd, expectedHead, destination, delivery));
+}
+
+/** The caller rechecks the active review before this final guarded switch. */
+export async function switchReviewAsync(cwd: string, branch: string, expectedHead: string, destination: string, delivery: readonly string[], check: () => void): Promise<string[]> {
+  const edits = await scanReview({ kind: "edits", cwd, from: expectedHead, to: destination, delivery });
+  check();
+  return switchChecked(cwd, branch, expectedHead, destination, edits);
+}
+
+function switchChecked(cwd: string, branch: string, expectedHead: string, destination: string, changes: string[]): string[] {
   if (reviewRef(cwd) !== expectedHead || reviewRef(cwd, `refs/heads/${branch}`) !== destination) throw conflict("分支或当前版本已变化，请刷新后继续。");
-  const changes = localReviewEdits(cwd, expectedHead, destination, delivery);
   try { reviewGit(cwd, ["switch", "--no-overwrite-ignore", "--", branch]); }
   catch { throw conflict("Git 无法切换分支。请检查当前是否正在合并、分支是否在其他工作树打开，或工作文件是否被占用。"); }
   if (reviewBranch(cwd) !== `refs/heads/${branch}` || reviewRef(cwd) !== destination) throw conflict("切换时目标已变化。请核对当前工程分支和文件，再继续验收。");
@@ -522,6 +554,20 @@ export function switchReview(cwd: string, branch: string, expectedHead: string, 
 }
 
 export function integrateReview(cwd: string, branch: string, target: string, candidate: string, review: string | undefined, delivery: readonly string[] = [], sharedUnity = false, tested = candidate): void {
+  integrateChecked(cwd, branch, target, candidate, review, delivery, sharedUnity, tested);
+}
+
+export async function integrateReviewAsync(cwd: string, branch: string, target: string, candidate: string, review: string | undefined, delivery: readonly string[], sharedUnity: boolean, tested: string, check: () => void): Promise<void> {
+  const checkout = reviewBranch(cwd);
+  // Independent acceptance only advances a ref when that branch isn't checked out.
+  const edits = sharedUnity && checkout !== `refs/heads/${branch}` && !review ? undefined
+    : await scanReview({ kind: "edits", cwd, from: target, to: candidate, delivery, ...(checkout !== `refs/heads/${branch}` && { alsoFrom: tested }) });
+  check();
+  if (reviewBranch(cwd) !== checkout) throw conflict("核对期间当前分支发生变化，请刷新后再试。");
+  integrateChecked(cwd, branch, target, candidate, review, delivery, sharedUnity, tested, edits);
+}
+
+function integrateChecked(cwd: string, branch: string, target: string, candidate: string, review: string | undefined, delivery: readonly string[], sharedUnity: boolean, tested: string, edits?: string[]): void {
   const ref = `refs/heads/${branch}`, head = reviewRef(cwd), checkout = reviewBranch(cwd);
   if (sharedUnity && checkout !== ref && !review) {
     if (!checkout || checkout.startsWith("refs/heads/amo/review/") || reviewRef(cwd, ref) !== target) throw conflict("当前工程或开发分支已变化，请按最新版本复测。");
@@ -540,14 +586,10 @@ export function integrateReview(cwd: string, branch: string, target: string, can
   }
   if (reviewRef(cwd, ref) !== target || (checkout !== ref && (!review || checkout !== `refs/heads/${review}`)) ||
       head !== (checkout === ref ? target : tested)) throw conflict("当前工程或开发分支已变化，请按最新版本复测。");
-  for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]) {
-    const path = reviewGit(cwd, ["rev-parse", "--path-format=absolute", "--git-path", marker]).trim();
-    if (existsSync(path)) throw conflict("当前工程有尚未完成的 Git 操作，请处理后再接入。");
-  }
-  // A manual checkout still points at the tested revision containing the fixtures. Protect
-  // local edits to both trees before moving the development branch to the filtered commit.
-  localReviewEdits(cwd, target, candidate, delivery);
-  if (checkout !== ref && tested !== candidate) localReviewEdits(cwd, tested, candidate);
+  const markers = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"];
+  const markerPaths = reviewGit(cwd, ["rev-parse", "--path-format=absolute", ...markers.flatMap(marker => ["--git-path", marker])]).trim().split(/\r?\n/);
+  if (markerPaths.length !== markers.length || markerPaths.some(path => !path || existsSync(path))) throw conflict("当前工程有尚未完成的 Git 操作，请处理后再接入。");
+  const changes = edits ?? localReviewEdits(cwd, target, candidate, delivery, checkout !== ref ? tested : undefined);
   if (target !== candidate) {
     try {
       if (checkout === ref) {
@@ -564,5 +606,5 @@ export function integrateReview(cwd: string, branch: string, target: string, can
     }
   }
   if (reviewRef(cwd, ref) !== candidate) throw conflict("开发分支在接入期间发生变化，请核对现场后重试。");
-  if (checkout !== ref) switchReview(cwd, branch, tested, candidate);
+  if (checkout !== ref) switchChecked(cwd, branch, tested, candidate, changes);
 }
