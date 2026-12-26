@@ -13,7 +13,7 @@ type SharedOptions<T> = Omit<LiveOptions<T | null>, "initial" | "reset" | "load"
 interface Entry<T> {
   value: T | null;
   listeners: Set<() => void>;
-  stop: (() => void) | null;
+  watch: ReturnType<typeof watchLive> | null;
 }
 
 const keyOf = (link: HostLink) => `${link.url}\n${link.token}`;
@@ -24,6 +24,8 @@ export interface SharedLive<T> {
   /** Outside React (and for tests): listen, which starts the watch for the first listener; the returned function stops listening. */
   subscribe(link: HostLink, listener: () => void): () => void;
   peek(link: HostLink): T | null;
+  /** Apply a successful write immediately and supersede any read started before it. */
+  reconcile(link: HostLink, apply: (current: T | null) => T): void;
 }
 
 /** A hook reading one live value per Host for the whole window. */
@@ -31,16 +33,16 @@ export function sharedLive<T>(options: (link: HostLink) => SharedOptions<T>): Sh
   const entries = new Map<string, Entry<T>>();
   const entryFor = (key: string): Entry<T> => {
     let e = entries.get(key);
-    if (!e) entries.set(key, (e = { value: null, listeners: new Set(), stop: null }));
+    if (!e) entries.set(key, (e = { value: null, listeners: new Set(), watch: null }));
     return e;
   };
   const subscribe = (link: HostLink, listener: () => void): (() => void) => {
     if (!link.url) return () => undefined;
     const e = entryFor(keyOf(link));
     e.listeners.add(listener);
-    if (!e.stop) {
+    if (!e.watch) {
       const opts = options(link);
-      const w = watchLive<T | null>(
+      e.watch = watchLive<T | null>(
         () => ({ ...opts, initial: null }),
         (next) => {
           const value = next(e.value);
@@ -49,14 +51,13 @@ export function sharedLive<T>(options: (link: HostLink) => SharedOptions<T>): Sh
           for (const l of e.listeners) l();
         },
       );
-      e.stop = w.stop;
     }
     return () => {
       e.listeners.delete(listener);
-      if (e.listeners.size === 0 && e.stop) {
+      if (e.listeners.size === 0 && e.watch) {
         // The value stays for the next reader to show at once; the watch it starts reads again.
-        e.stop();
-        e.stop = null;
+        e.watch.stop();
+        e.watch = null;
       }
     };
   };
@@ -67,5 +68,14 @@ export function sharedLive<T>(options: (link: HostLink) => SharedOptions<T>): Sh
     const sub = useCallback((l: () => void) => subscribe(link, l), [key]);
     return useSyncExternalStore(sub, () => peek(link));
   }
-  return Object.assign(useShared, { subscribe, peek });
+  function reconcile(link: HostLink, apply: (current: T | null) => T) {
+    const e = entries.get(keyOf(link));
+    if (!e) return;
+    const next = apply(e.value);
+    if (next === e.value) return;
+    e.value = next;
+    e.watch?.reload();
+    for (const listener of e.listeners) listener();
+  }
+  return Object.assign(useShared, { subscribe, peek, reconcile });
 }

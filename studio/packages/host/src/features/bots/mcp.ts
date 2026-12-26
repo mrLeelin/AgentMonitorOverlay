@@ -16,7 +16,16 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
   const text = z.string().min(1).max(20_000);
   const conversation=!session || session.kind==="main" && session.taskId && service.bots.localPeerTask(session.taskId) &&
     (!isBotTask(service.store,session.taskId) || isBotHome(service.store,session.id) || !service.store.findItems(session.id,"user",{},{limit:1})[0]?.id.startsWith("bot-request:"));
-  return [...(conversation ? [{
+  return [...(!session || service.bots.canCreateFromSession(session.id) ? [{
+    name: "bot_create", title: "新建本机机器人", readOnly: false, autoApprove: false,
+    description: "Create a local Bot only at the person's explicit request. Use the exact name and duties. Omit model to follow the current channel's default, or use a channel or channel/model from task_plan_models. No chat starts. Retry with the same name and settings. An identical Bot returns existing, different settings never overwrite it. Null model, effort or fast follows the channel default.",
+    inputSchema: {
+      name: z.string().trim().min(1).max(40), purpose: z.string().trim().min(1).max(8000),
+      model: z.string().trim().min(1).max(457).optional(), effort: z.string().trim().min(1).max(50).optional(), fast: z.boolean().optional(),
+      currentProject: z.boolean().optional().describe("Set the current project as the Bot's default only when requested. Otherwise no default project."),
+    },
+    run: args => writeAsync(caller, c => service.bots.createFromSession(c.sessionId, args)),
+  } satisfies AmoTool] : []), ...(conversation ? [{
     name:"bot_collaborate", title:"安排机器人接力", readOnly:false, autoApprove:true,
     description:"For a clear direct user goal needing sequential deliverables, schedule ONE sequence here. Honor named Bots and their order. When none are named, choose suitable peers with collaboration enabled without asking for names or a restatement. Use exact bot names without @. Ordinary jobs in dependency order take instruction and write (only for explicitly requested edits). Never execute Git or publication via jobs. If repair is requested but operation grants are incomplete, use jobs alone now, with a repair instruction starting with 修复 (write true) then independent verification (write false). After acceptance ask only for missing authorization, never a rewritten request. After a failed dispatch, 继续, 再来一次 or 重新派单 can retry the same goal in this chat. Use jobs alone and keep the original scope, even after several failures. A status question never requests a retry. For fully authorized Git or release omit jobs. Verify exact tracked paths named by the person, set fix, paths, git only for commit, push only for same-branch push, publish for release Bot, releases with explicit product, version, promote only for formal release, and public notes. Never infer extra grants. Host dispatches after this turn ends. Report the receipt, end the turn and never ask for a second confirmation.",
     inputSchema:proposalSchema.shape,

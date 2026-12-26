@@ -133,7 +133,7 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
   it("refuses cached write tools immediately after the task becomes a lead", async () => {
     const cached = amoToolsFor(service, { sessionId });
     store.updateTask(taskId, { lead: true });
-    for (const name of ["session_start", "session_send", "session_archive", "prompt_template_save", "duty_save", "mcp_server_save"]) {
+    for (const name of ["session_start", "session_send", "session_archive", "prompt_template_save", "duty_save", "bot_create", "mcp_server_save"]) {
       const result = await cached.find((t) => t.name === name)!.run({});
       expect(result.isError, name).toBe(true);
       expect(result.content[0]?.text, name).toContain("待绑定机器人");

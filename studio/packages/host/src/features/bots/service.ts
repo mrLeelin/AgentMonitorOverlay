@@ -632,6 +632,48 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     });
   }
 
+  canCreateFromSession(sessionId: Id): boolean {
+    const session = this.store.getSession(sessionId);
+    if (!session?.taskId || session.archivedAt || session.kind !== "main" || session.writer !== "workbench" || session.botLeadTerm || isRemoteCopy(session)) return false;
+    const task = this.store.getTask(session.taskId);
+    return !!task && !task.lead && !task.managerTaskId && !task.holderBot && !isBotTask(this.store, task.id) && this.localPeerTask(task.id);
+  }
+
+  async createFromSession(sessionId: Id, args: Record<string, unknown>) {
+    const check = () => {
+      if (!this.canCreateFromSession(sessionId)) throw new HostError("read_only", "只能在本机独立任务的主会话里新建机器人。");
+      assertBotsEnabled(this.store);
+    };
+    check();
+    const session = this.store.getSession(sessionId)!;
+    const name = botName(args.name);
+    const purpose = boundedText(args.purpose, "职责", 8000);
+    const { profileId, model } = typeof args.model === "string"
+      ? await this.f.sessions.modelByRef(args.model, { defaultProfileId: session.profileId, pinDefault: true })
+      : { profileId: session.profileId, model: undefined };
+    const profile = this.requireProfile(profileId);
+    if (profile.hidden || profile.unavailable || !supportsBotRuntime(profile.runtime)) throw new HostError("bad_request", "请选择可用的机器人渠道。");
+    if (defaultBotPermission(profile.runtime) === "full-access") throw new HostError("bad_request", "该渠道默认允许完全访问，请在机器人设置中手动确认创建。");
+    const effort = typeof args.effort === "string" ? await this.f.sessions.effortFor(profileId, model, args.effort) : null;
+    const fast = typeof args.fast === "boolean" ? args.fast : null;
+    if (fast && !(await this.f.sessions.modelOption(profileId, model))?.fast) throw new HostError("bad_request", "无法确认该型号支持快速模式。");
+    const workspaceId = args.currentProject === true ? session.workspaceId : null;
+    if (args.currentProject && !workspaceId) throw new HostError("bad_request", "当前会话没有可用的默认项目。");
+
+    // The model lookup can yield. Recheck access and resolve retries in the same synchronous turn as save.
+    check();
+    const row = this.store.db.prepare("SELECT id FROM studio_bots WHERE name_key = ?").get(name.normalize("NFKC").toLowerCase()) as { id: Id } | undefined;
+    const existing = row && this.bot(row.id);
+    if (existing && (existing.purpose !== purpose || existing.profileId !== profileId || existing.model !== (model ?? null) ||
+        existing.effort !== effort || existing.fast !== fast || existing.workspaceId !== workspaceId || !existing.enabled ||
+        existing.permission !== defaultBotPermission(profile.runtime))) {
+      throw new HostError("conflict", `已有同名机器人「${existing.name}」（${existing.id}），配置不同，未覆盖。请先核对个人档案。`);
+    }
+    const bot = existing ?? this.save({ name, purpose, profileId, model, effort, fast, workspaceId, memory: "", enabled: true });
+    return { status: existing ? "existing" : "created", id: bot.id, name: bot.name, profileId: bot.profileId, channel: profile.label,
+      model: bot.model, effort: bot.effort, fast: bot.fast, permission: bot.permission, workspaceId: bot.workspaceId, enabled: bot.enabled };
+  }
+
   save(input: Record<string, unknown>, id?: Id): StudioBot {
     if (!id) assertBotsEnabled(this.store);
     const previous = id ? this.bot(id) : undefined;

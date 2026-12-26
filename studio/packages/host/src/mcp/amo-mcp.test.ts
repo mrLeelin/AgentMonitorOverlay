@@ -121,13 +121,42 @@ describe("AMO MCP", () => {
     const { tools } = await client.listTools();
     expect((await call(client, "session_wait", { sessionIds: [mainSessionId] })).isError).toBe(true);
     expect(tools.map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "bot_ask", "bot_collaborate", "bot_suggestion_status", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "gorilla_dm_send", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_group_watch", "gorilla_people_find", "handoff_submit", "list_file_marks",
+      "amo_guide", "amo_whoami", "board_list", "bot_ask", "bot_collaborate", "bot_create", "bot_suggestion_status", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "gorilla_dm_send", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_group_watch", "gorilla_people_find", "handoff_submit", "list_file_marks",
       "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "plan_review", "project_context", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_routes", "session_send", "session_start", "session_switch_worktree", "session_tree", "session_wait", "task_bots", "task_command_recovery", "task_decision_answer", "task_describe", "task_get", "task_holder_set", "task_lead_bots", "task_management", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_plan_models", "task_plan_propose", "task_read_reply", "task_read_result", "task_review_result", "task_set_lead", "task_submit_result", "task_update", "task_worker_review", "task_workflow", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_save", "topic_memory_search", "view_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_whoami", "board_list", "bot_suggestion_status", "canvas_read", "context_get", "duty_list", "git_history", "gorilla_group_inbox", "gorilla_group_members", "gorilla_people_find", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_routes", "session_tree", "session_wait", "task_bots", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_search",
     ]);
     await client.close();
+  });
+
+  it("creates local Bots with a bounded receipt and never overwrites a name on retry", async () => {
+    const client = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
+    const reader = await connect();
+    const request = { name: "校对Ａ", purpose: "核对改动说明" };
+    const before = service.bots.list().length;
+    try {
+      expect((await reader.callTool({ name: "bot_create", arguments: request })).isError).toBe(true);
+      expect((await client.listTools()).tools.find(t => t.name === "bot_create")?.annotations?.readOnlyHint).toBe(false);
+      const first = await call(client, "bot_create", request);
+      expect(first.data).toEqual({ status: "created", id: expect.any(String), name: request.name, profileId: "p-ds", channel: "DS",
+        model: null, effort: null, fast: null, permission: "read-only", workspaceId: null, enabled: true });
+      const retry = await call(client, "bot_create", { ...request, name: "校对a" });
+      expect(retry.data).toEqual({ ...first.data, status: "existing" });
+      const conflict = await text(client, "bot_create", { ...request, purpose: "不同职责" });
+      expect(conflict).toMatchObject({ isError: true, text: expect.stringContaining("未覆盖") });
+      expect(service.bots.bot(first.data.id)).toMatchObject({ ...request, memory: "", homeSessionId: null, taskId: null });
+      expect((await text(client, "bot_create", { ...request, name: "错误型号", model: "p-ds/nonexistent" })).isError).toBe(true);
+      const second = { name: "查验员", purpose: "检查附件", currentProject: true, model: "p-ds/ds-model" };
+      const receipts = await Promise.all([call(client, "bot_create", second), call(client, "bot_create", second)]);
+      expect(receipts.map(r => r.data.status).sort()).toEqual(["created", "existing"]);
+      expect(receipts[0]!.data.id).toBe(receipts[1]!.data.id);
+      expect(receipts[0]!.data).toMatchObject({ name: "查验员", profileId: "p-ds", model: "ds-model", workspaceId: importTask.workspaceId });
+      expect(service.bots.list()).toHaveLength(before + 2);
+    } finally {
+      await reader.close();
+      await client.close();
+    }
   });
 
   it("exposes route discovery and launches an AMO peer through the session-bound MCP transport", async () => {

@@ -7,7 +7,7 @@ import { BotGroupDialog } from "./BotGroupDialog.js";
 import { BotAvatarPicker, BotLocalFields, BotModelField, readBotMarkdown, type BotMarkdownField } from "./BotProfileFields.js";
 import { randomBotMascot } from "./BotAvatar.js";
 import { BotTemplatesDialog } from "./BotTemplatesDialog.js";
-import { newBotDraft } from "./roster.js";
+import { newBotDraft, rememberCreatedBot } from "./roster.js";
 import { importPatrols, sharedDraft, SharePreview, useSharedSkills } from "./BotShare.js";
 import { maxLinkLength, parseShareLink, readBotSharePackage, SHARE_PREFIX, type BotSharePackage } from "./sharePackage.js";
 
@@ -61,6 +61,7 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
   const create = () => {
     if (canCreate) void run(async () => {
       const bot = await call(link, "POST /api/bots", {}, pkg ? { ...draft, skills: matched.skills.matched } : draft);
+      rememberCreatedBot(link, bot);
       if (pkg && patrol) await importPatrols(link, bot, pkg.patrols);
       onBot(bot);
     });

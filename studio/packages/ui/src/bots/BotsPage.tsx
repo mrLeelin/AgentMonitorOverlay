@@ -61,6 +61,7 @@ export function BotsPage({ link, state, settings, startBotId, onOpenChat }: { li
       sharedHeading.current?.scrollIntoView({ block: "nearest" });
     }
     if (editing?.id && narrowBack.current?.offsetWidth) narrowBack.current.focus();
+    if (editing?.id) roster.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
     if (!editing?.id && rosterReturn.current) {
       (rosterReturn.current?.offsetWidth ? rosterReturn.current : deviceToggle.current)?.focus();
       rosterReturn.current = null;

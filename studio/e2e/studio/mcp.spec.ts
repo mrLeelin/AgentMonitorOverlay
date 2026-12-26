@@ -88,6 +88,49 @@ test("Codex and Claude sessions record progress on their own task through the AM
   }
 });
 
+test("bot_create asks before saving and updates the live Bot list", async () => {
+  studio = await launchStudio();
+  const { page, api, app } = studio;
+  const ws = await api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const bots = () => api<Array<{ id: string; name: string }>>("GET", "/api/bots");
+  for (const [profileId, name, purpose, permission] of [
+    ["codex-mock", "项目校对员", "核对说明", "read-only"],
+    ["claude-mock", "项目记录员", "整理反馈", "plan"],
+  ] as const) {
+    const title = "添加" + name;
+    const before = await bots();
+    await api("POST", "/api/tasks", {
+      title, workspaceId: ws.id,
+      firstSession: { profileId, text: `[[mcp: bot_create ${JSON.stringify({ name, purpose, currentProject: true })}]]` },
+    });
+    const back = page.getByRole("button", { name: "返回看板" });
+    if (await back.isVisible()) await back.click();
+    await page.getByTestId("task-card").filter({ hasText: title }).click();
+    const card = page.getByTestId("approval").last();
+    await expect(card).toHaveAttribute("data-state", "pending", { timeout: 60_000 });
+    await expect(card).toContainText("bot_create");
+    expect(await bots()).toEqual(before);
+    await screenshot(app, "studio", "bot-create-approve-" + profileId, page);
+    let dropped = 0;
+    if (before.length) await page.route("**/api/bots", route => {
+      if (route.request().method() !== "GET") return route.continue();
+      dropped++;
+      return route.abort();
+    }, { times: 1 });
+    await card.getByRole("button", { name: "批准" }).click();
+    const reply = page.getByTestId("msg-agent").last();
+    await expect(reply).toContainText("created", { timeout: 60_000 });
+    const saved = await bots();
+    expect(saved).toHaveLength(before.length + 1);
+    const bot = saved.find(b => b.name === name)!;
+    expect(bot).toMatchObject({ name, purpose, profileId, permission, workspaceId: ws.id, enabled: true, homeSessionId: null });
+    await expect(reply).toContainText(bot.id);
+    await expect(page.getByTestId("bots-nav").getByRole("button", { name, exact: true })).toBeVisible();
+    expect(dropped).toBe(before.length ? 1 : 0);
+    await screenshot(app, "studio", "bot-create-receipt-" + profileId, page);
+  }
+});
+
 test("canvas changes from Codex and Claude sessions wait for the person's approval", async () => {
   studio = await launchStudio();
   const { page } = studio;

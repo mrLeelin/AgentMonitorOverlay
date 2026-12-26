@@ -141,6 +141,28 @@ describe("list helpers", () => {
 });
 
 describe("sharedLive", () => {
+  it("keeps a confirmed write when an older read finishes late and the refresh fails", async () => {
+    const { load, pending } = answers<number>();
+    const use = sharedLive<number>(() => ({ load }));
+    const link = { url: "http://127.0.0.1:47999", token: "t" };
+    const seen: Array<number | null> = [];
+    const off = use.subscribe(link, () => seen.push(use.peek(link)));
+    try {
+      use.reconcile(link, () => 2);
+      use.reconcile(link, current => current!);
+      expect(pending).toHaveLength(2);
+      pending[0]!.resolve(1);
+      pending[1]!.reject(new Error("offline"));
+      await tick();
+      expect(seen).toEqual([2]);
+      expect(use.peek({ ...link, token: "another" })).toBeNull();
+      emitHostReconnect();
+      pending[2]!.resolve(3);
+      await tick();
+      expect(seen).toEqual([2, 3]);
+    } finally { off(); }
+  });
+
   it("one read per Host for all its readers; again after a reconnect; the value stays when the last one goes", async () => {
     let reads = 0;
     const use = sharedLive<number>(() => ({ load: async () => ++reads, onEvent: (cur, e) => (e.type === "settings.updated" ? 100 : cur) }));

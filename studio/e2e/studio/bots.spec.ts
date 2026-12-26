@@ -678,6 +678,63 @@ test("Bot settings explain a fixed effort and let the user choose another model"
   await expect(picker.getByRole("slider")).toBeEnabled();
 });
 
+test("settings reveals the created Bot even when the roster request fails", async () => {
+  studio = await launchStudio();
+  const { page, app, api } = studio;
+  for (let i = 1; i <= 18; i++) {
+    await api("POST", "/api/bots", { name: "成员" + String(i).padStart(2, "0"), purpose: "整理需求", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+  }
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const settings = page.getByTestId("studio-bots-settings");
+  const rows = settings.locator(".bot-settings-bot");
+  await expect(rows).toHaveCount(18);
+  const inputs = [["资料整理", "整理项目笔记", "A1"], ["验收助手", "检查交付清单", "B1"]] as const;
+  for (const [i, [name, purpose, avatar]] of inputs.entries()) {
+    await settings.getByRole("button", { name: "新建机器人" }).click();
+    const draft = page.getByRole("dialog", { name: "新建机器人" });
+    await draft.getByLabel("名称", { exact: true }).fill(name);
+    await draft.getByLabel("职责", { exact: true }).fill(purpose);
+    const picker = draft.getByRole("button", { name: "选择形象" });
+    await picker.click();
+    await draft.getByRole("radio", { name: "形象 " + avatar, exact: true }).click();
+    await picker.click();
+    let failed = 0;
+    if (i) await page.route("**/api/bots", route => {
+      if (route.request().method() !== "GET") return route.continue();
+      failed++;
+      return route.abort();
+    });
+    await screenshot(app, "studio", "bot-create-form-" + i, page);
+    await draft.getByRole("button", { name: "创建", exact: true }).click();
+    await expect(draft).toBeHidden();
+    if (i) await expect.poll(() => failed).toBeGreaterThan(0);
+    await screenshot(app, "studio", "bot-create-list-" + i, page);
+    await expect(rows).toHaveCount(19 + i);
+    const selected = settings.getByRole("button", { name, exact: true });
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await expect(selected).toBeInViewport({ ratio: 0.95 });
+    await expect(selected.locator("img")).toHaveAttribute("src", new RegExp(avatar + ".*\\.svg$"));
+    await expect(selected.locator("small")).toHaveText("Mock 模型· 已启用");
+    await settings.getByRole("button", { name: "角色与记忆", exact: true }).click();
+    await settings.getByRole("button", { name: "SOUL.md", exact: true }).click();
+    await expect(settings.getByLabel("职责", { exact: true })).toHaveValue(purpose);
+    await page.unroute("**/api/bots");
+  }
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  await expect(rows).toHaveCount(20);
+  for (const [name, purpose, avatar] of inputs) {
+    const row = settings.getByRole("button", { name, exact: true });
+    await expect(row.locator("img")).toHaveAttribute("src", new RegExp(avatar + ".*\\.svg$"));
+    await row.click();
+    await settings.getByRole("button", { name: "角色与记忆", exact: true }).click();
+    await settings.getByRole("button", { name: "SOUL.md", exact: true }).click();
+    await expect(settings.getByLabel("职责", { exact: true })).toHaveValue(purpose);
+  }
+});
+
 test("creates a Bot from settings and routes a task mention to its own main chat", async () => {
   studio = await launchStudio({ taskSidebar: false, dsh: true });
   const { page, app } = studio;

@@ -1,6 +1,6 @@
 import type { BotGroup, BotInput, ModelProfile, Session, StudioBot, Task } from "@amo-studio/protocol";
 import { supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
-import { call, type HostLink } from "../host/client.js";
+import { call, HostApiError, type HostLink } from "../host/client.js";
 import { sharedLive } from "../host/shared.js";
 
 const NO_BOTS: readonly StudioBot[] = [];
@@ -8,7 +8,11 @@ const NO_GROUPS: readonly BotGroup[] = [];
 const NO_LINK: HostLink = { url: "", token: "" };
 
 const useBotList = sharedLive<StudioBot[]>((link) => ({
-  load: () => call(link, "GET /api/bots"),
+  // Other windows and MCP callers only send a change event. Retry a transient read failure once.
+  load: () => call(link, "GET /api/bots").catch(error => {
+    if (!(error instanceof TypeError || error instanceof HostApiError && error.status >= 500)) throw error;
+    return call(link, "GET /api/bots");
+  }),
   reloadOn: (event) => event.type === "bots.changed" || event.type === "data.purged",
 }));
 
@@ -19,6 +23,19 @@ const useGroupList = sharedLive<BotGroup[]>((link) => ({
 
 export function useBots(link: HostLink, active = true): readonly StudioBot[] {
   return useBotList(active ? link : NO_LINK) ?? NO_BOTS;
+}
+
+export function rememberCreatedBot(link: HostLink, bot: StudioBot) {
+  // The event may already have delivered a newer version, or its GET may have failed.
+  useBotList.reconcile(link, bots => {
+    if (bots?.some(current => current.id === bot.id)) return bots;
+    const key = (item: StudioBot) => item.name.normalize("NFKC").toLowerCase();
+    const rows = [...(bots ?? [])];
+    const name = key(bot);
+    const index = rows.findIndex(item => key(item) > name);
+    rows.splice(index < 0 ? rows.length : index, 0, bot);
+    return rows;
+  });
 }
 
 export function useBotGroups(link: HostLink): readonly BotGroup[] {
