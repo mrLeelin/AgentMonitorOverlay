@@ -100,7 +100,7 @@
 
   <rect x="40" y="949" width="1120" height="140" rx="15" class="current"/>
   <text x="68" y="992" class="section real">内部插件</text>
-  <text x="222" y="992" class="sub">用量统计、Unity 验收、猩球办公连接器、团队工单和机器人聊天支持本地装卸。</text>
+  <text x="222" y="992" class="sub">数据统计、机器人自动化、智能记忆、远程控制、桌面助手、Unity 验收和团队平台三项插件支持本地装卸。</text>
   <text x="68" y="1050" class="bold">随附插件包</text>
   <path class="link" d="M189 1043h79"/>
   <text x="288" y="1050" class="bold">插件管理器</text>
