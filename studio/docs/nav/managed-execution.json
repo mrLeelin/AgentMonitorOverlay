@@ -11,7 +11,8 @@
       "交付时核对回报实际送达，验收时复查回报是否换版。自动通知和返工回到负责人。",
       "受管任务、独立机器人任务和小组岗位可声明 testScope。交付附 testEvidence，动态界面核对正式入口两组输入的预期与实测。共享运行项按原条件逐层保留到候选验收。",
       "原项目需要独占工具时按工具和实际资源排队。普通项目不加载引擎指引。冻结、接入共用目标版本的 fixturePaths。",
-      "原项目需要使用 Unity 时先准备 EditMode 用例，取得使用权后由 Test 驱动验证，不启动游戏。占用 5 分钟提醒、10 分钟说明阶段。首次回报后按等待卡数和两分钟预算判断是否可复测，恢复后交还。共享隔离验收另走专用流程。"
+      "原项目需要使用 Unity 时先准备 EditMode 用例，取得使用权后由 Test 驱动验证，不启动游戏。占用 5 分钟提醒、10 分钟说明阶段。首次回报后按等待卡数和两分钟预算判断是否可复测，恢复后交还。共享隔离验收另走专用流程。",
+      "Unity 验收插件二级页分开设置团队和个人前后台，工作台侧栏显示后台摘要。追查时先确认来源、运行号和冻结版本。临时快照只供原会话，预检未知不退业务。后台进程和验收树共用单实例许可，按项目和平台检查常驻资格。"
     ],
     "anchors": [
       { "label": "执行会话隔离启动器的临时 Git 配置", "path": "studio/packages/host/src/runtime/agent-env.ts", "anchor": "export function withoutHostEnv" },
@@ -44,6 +45,17 @@
       { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/unity/editmode/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
       { "label": "原工程播放避让及空闲探测", "path": "studio/packages/host/src/features/unity/editmode/editor-idle.ts", "anchor": "export async function probeEditor(" },
       { "label": "个人与工单验收分流", "path": "studio/packages/host/src/features/verification/unity-input.ts", "anchor": "export function previewVerification(" },
+      { "label": "前后台验收选择", "path": "studio/packages/host/src/features/unity/acceptance-settings.ts", "anchor": "export function unityRoute(" },
+      { "label": "插件二级页", "path": "studio/packages/ui/src/settings/unity/UnityPage.tsx", "anchor": "export default function UnityPage(" },
+      { "label": "进程控制和存储接口", "path": "studio/packages/host/src/features/unity/routes.ts", "anchor": "export function unityRoutes(" },
+      { "label": "单实例与后台进程退出", "path": "studio/packages/host/src/features/unity/background.ts", "anchor": "export class BackgroundUnity" },
+      { "label": "常驻 Unity 运行器", "path": "studio/packages/host/src/features/unity/resident-unity.ts", "anchor": "export class ResidentUnity" },
+      { "label": "受控资源换版", "path": "studio/packages/host/src/features/unity/live-checkout.ts", "anchor": "export async function syncLiveTree(" },
+      { "label": "进程身份与内存采样", "path": "studio/packages/host/src/features/unity/process-metrics.ts", "anchor": "export class UnityProcessMetrics" },
+      { "label": "个人工作区临时快照", "path": "studio/packages/host/src/features/unity/working-snapshot.ts", "anchor": "export async function freezeWorkingSnapshot(" },
+      { "label": "同一工作树按文件核对快照归属", "path": "studio/packages/host/src/features/unity/working-snapshot-owners.ts", "anchor": "export function checkSnapshotOwners(" },
+      { "label": "临时引用持有和过期清理", "path": "studio/packages/host/src/features/unity/working-snapshot-leases.ts", "anchor": "export class WorkingSnapshotLeases" },
+      { "label": "冻结候选离线检查", "path": "studio/packages/host/src/features/unity/offline-precheck.ts", "anchor": "function offlinePrecheck(" },
       { "label": "纯逻辑批量预检", "path": "studio/packages/host/src/features/verification/logic-preview.ts", "anchor": "export function logicCommands(" },
       { "label": "编辑器排队与跨工程资源冲突", "path": "studio/packages/host/src/features/unity/editmode/editor-resources.ts", "anchor": "export function editorConflicts" },
       { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/unity/editmode/unity-editmode.ts", "anchor": "export function editModeCommands" },
@@ -63,6 +75,6 @@
       { "label": "只读耗时对照", "path": "studio/scripts/compare-managed-tasks.mjs", "anchor": "export function compare(" }
     ],
     "related": ["studio.managedWorkflow", "studio.sessions"],
-    "next": ["studio/docs/unity-acceptance.md", "studio/plans/unity-acceptance-roadmap.md", "studio/plans/unity-editmode-automation.md", "studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
+    "next": ["studio/docs/unity-acceptance.md", "studio/plans/unity-isolated-verification.md", "studio/plans/unity-acceptance-roadmap.md", "studio/plans/unity-editmode-automation.md", "studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
   }]
 }

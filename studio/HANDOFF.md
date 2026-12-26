@@ -29,7 +29,7 @@
 
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算。待空闲时由人重启加载，复测大型工程多会话延迟及普通编程的同题耗时。
 
-- [Unity 验收手册](docs/unity-acceptance.md)和[优化路线图](plans/unity-acceptance-roadmap.md)已覆盖原工程等待分段、领取提醒和个人及团队占树前预检。待核对真实 Editor 恢复、冷热耗时和失败拦截，跨卡编译复用暂缓。
+- [Unity 验收插件](plans/unity-isolated-verification.md)已覆盖前后台分流、插件进程与存储、个人快照、单实例和有条件常驻，操作见[验收手册](docs/unity-acceptance.md)。独立样例已实测。待在获准业务工程核对原工程现场避让、冷热性能及长时间资源占用，跨卡跳过编译暂缓。
 
 - [Unity 验收插件公共测试框架](plans/unity-acceptance-plugin.md)待在已授权且具备已有加载入口的共享验收环境确认真实 Editor 加载、域重载、无焦点输入、正式包隔离与冷暖耗时。禁止向工程写入框架。独立 Mono 测试和历史录像重核不代表真实注入。
 

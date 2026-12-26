@@ -59,7 +59,7 @@
       { "label": "原目录工单的专题文件 Review", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "reviewFiles(taskId:" },
       { "label": "原工程验收版本、试跑与接入", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "export class PlaneOriginalReviews" },
       { "label": "单张 PNG 或多帧 GIF，直接使用渲染图片", "path": "studio/packages/host/src/features/unity/shared-sequence.ts", "anchor": "export async function encodeSequence" },
-      { "label": "手动试玩与旧入口仅截取一张窗口图片", "path": "studio/packages/host/src/features/unity/shared-process.ts", "anchor": "async function captureScreenshot" },
+      { "label": "后台 Unity 只运行批处理并核对本轮证据", "path": "studio/packages/host/src/features/unity/shared-process.ts", "anchor": "export async function runUnityReviewProcess(" },
       { "label": "图片解码与逐帧检查", "path": "studio/packages/host/src/features/unity/visual-review.ts", "anchor": "export async function inspectVisual" },
       { "label": "按本次运行预览和下载 PNG 或 GIF", "path": "studio/packages/ui/src/teamtasks/UnityPicture.tsx", "anchor": "export function UnityPicture" },
       { "label": "共享 Unity 验收排队与图片证据", "path": "studio/packages/host/src/features/unity/shared-review.ts", "anchor": "export class SharedUnityReviews" },
