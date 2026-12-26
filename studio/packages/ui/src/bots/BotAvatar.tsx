@@ -37,15 +37,16 @@ export function openAvatarStation(botId: string) {
   } else void window.amo?.openInWorkbench?.({ botId });
 }
 
-/** 模板、待创建的形象和外部平台账号没有本机工位，显式传 null。 */
-export function BotAvatar({ botId, name, avatar, size = 24, onOpen = openAvatarStation }: {
+/** 头像由整行按钮处理，或形象没有本机工位时，显式传 null。 */
+export function BotAvatar({ botId, name, avatar, size = 24, onOpenHome, onOpen = onOpenHome ?? openAvatarStation }: {
   botId: string | null | undefined; name: string; avatar?: string | null; size?: number; onOpen?(id: string): void;
+  onOpenHome?(id: string): void;
 }) {
   const [broken, setBroken] = useState<string | null>(null);
   const hue = botAvatarHue(name);
   const src = botAvatarSrc(avatar);
   const style = { width: size, height: size, fontSize: Math.round(size * .47), "--avatar-hue": hue } as CSSProperties;
-  const title = botId ? `打开${name}的机器人工位` : undefined;
+  const title = botId ? `打开${name}的${onOpenHome ? "主聊天" : "机器人工位"}` : undefined;
   return <span className="bot-avatar" aria-hidden={botId ? undefined : true} style={style}
     role={botId ? "button" : undefined} tabIndex={botId ? 0 : undefined} title={title} aria-label={title}
     onPointerDown={botId ? e => {
@@ -66,9 +67,9 @@ export function BotAvatar({ botId, name, avatar, size = 24, onOpen = openAvatarS
   </span>;
 }
 
-export function BotGroupAvatar({ members, size = 21 }: { members: readonly StudioBot[]; size?: number }) {
+export function BotGroupAvatar({ members, size = 21, onOpenHome }: { members: readonly StudioBot[]; size?: number; onOpenHome?(id: string): void }) {
   return <span className="bot-group-faces">
-    {members.slice(0, 2).map((bot) => <BotAvatar botId={bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={size} />)}
+    {members.slice(0, 2).map((bot) => <BotAvatar botId={bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={size} onOpenHome={onOpenHome} />)}
     {!members.length && <span className="bot-group-empty-face" style={{ width: size, height: size }}><IconPeople /></span>}
   </span>;
 }

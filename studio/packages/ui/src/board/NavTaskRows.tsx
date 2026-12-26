@@ -20,7 +20,7 @@ export function NavTaskRows({ rows, current, open }: Actions & { rows: readonly 
   })}</div>;
 }
 
-export function NavAttention({ groups, total, ...actions }: Actions & { groups: AttentionGroup[]; total: number }) {
+export function NavAttention({ groups, total, onOpenHome, ...actions }: Actions & { groups: AttentionGroup[]; total: number; onOpenHome?(botId: string): void }) {
   const [expanded, setExpanded] = useState(true);
   const [filter, setFilter] = useState<{ key: string; kind: Attention }>();
   if (!total) return null;
@@ -35,7 +35,7 @@ export function NavAttention({ groups, total, ...actions }: Actions & { groups: 
         const title = (group.bot ? "机器人" : "主控") + " · " + group.title;
         return <div key={group.key}>
           <div className="nav-attention-grid">
-            <span title={title}>{group.bot ? <BotAvatar botId={group.bot.id} name={group.bot.name} avatar={group.bot.avatar} size={16} /> : <span className="nav-lead-mark">主</span>}<span>{group.title}</span></span>
+            <span title={title}>{group.bot ? <BotAvatar botId={group.bot.id} name={group.bot.name} avatar={group.bot.avatar} size={16} onOpenHome={onOpenHome} /> : <span className="nav-lead-mark">主</span>}<span>{group.title}</span></span>
             {(Object.keys(attentionLabels) as Attention[]).map(kind => {
               const count = group.rows[kind].length;
               const label = title + " · " + attentionLabels[kind] + " " + count;

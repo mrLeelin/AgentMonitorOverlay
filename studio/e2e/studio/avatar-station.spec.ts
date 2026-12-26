@@ -58,22 +58,28 @@ test("avatars open the right station without opening the card, selecting a membe
     await close();
     await expect(head).toContainText(lead.name);
     const nav = page.getByTestId("bots-nav");
-    await face(nav, peer).hover();
+    const navFace = (bot: StudioBot) => nav.getByRole("button", { name: bot.name, exact: true }).locator(".bot-avatar");
+    const chat = page.getByTestId("thread-head").locator(".bot-chat-identity");
+    const checkHome = async (bot: StudioBot) => {
+      await expect(chat).toHaveText(bot.name);
+      await portrait(chat, bot);
+      await expect(panel).toHaveCount(0);
+    };
+    await navFace(peer).hover();
     await page.mouse.down();
     await page.mouse.move(380, 260, { steps: 8 });
     await expect(page.locator(".bot-drag-preview strong")).toHaveText(peer.name);
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await expect(panel).toHaveCount(0);
-    await face(nav, peer).click();
-    await check(peer);
-    await close();
     await expect(head).toBeVisible();
-    await nav.getByRole("button", { name: "Bots", exact: true }).click();
-    await face(nav, lead).click();
-    await check(lead);
-    await close();
-    await nav.getByRole("button", { name: "Bots", exact: true }).click();
+    await navFace(peer).click();
+    await checkHome(peer);
+    const fold = nav.getByRole("button", { name: "Bots", exact: true });
+    await fold.click();
+    await nav.getByRole("button", { name: `打开${lead.name}的主聊天` }).click();
+    await checkHome(lead);
+    await fold.click();
     await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
     await page.getByRole("menuitem", { name: "新建群组" }).click();
     const group = page.getByRole("dialog", { name: "新建群组" });
@@ -91,7 +97,7 @@ test("avatars open the right station without opening the card, selecting a membe
       await expect(group.getByLabel("群组名称")).toHaveValue("复核小组");
     }
     await group.getByRole("button", { name: "取消" }).click();
-    await face(nav, lead).click();
+    await face(chat, lead).click();
     await check(lead);
     const opening = studio.app.waitForEvent("window");
     await panel.getByRole("button", { name: "打开桌面助手" }).click();
@@ -108,11 +114,13 @@ test("avatars open the right station without opening the card, selecting a membe
     await expect(panel).toHaveCount(1);
     await expect(panel.locator(".duo-roster")).toContainText(peer.name);
     await close();
-    await expect(head).toBeVisible();
+    await checkHome(lead);
     const updated = { ...peer, name: "小紫（复核）", avatar: lead.avatar };
     await studio.api("PUT", `/api/bots/${peer.id}`, updated);
-    await portrait(face(nav, updated), updated);
-    await face(nav, updated).press("Space");
+    await portrait(navFace(updated), updated);
+    await navFace(updated).click();
+    await checkHome(updated);
+    await face(chat, updated).press("Space");
     await check(updated);
     await close();
   } finally { await studio.close(); }

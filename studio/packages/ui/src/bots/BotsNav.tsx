@@ -208,12 +208,14 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     setMenu(menu?.type === type ? undefined : { type, trigger, x: rect.left, y: rect.bottom + 5 });
   }
 
-  function openHome(bot: StudioBot, home?: Session) {
+  function openHome(botId: string) {
+    const home = rows.find(row => row.bot.id === botId)?.home;
+    markRead(`bot:${botId}`);
     if (home?.taskId) {
-      nav.openChat(home.taskId, home.id, bot.id, true);
+      nav.openChat(home.taskId, home.id, botId, true);
       return;
     }
-    nav.open({ botId: bot.id, chat: "empty-home" });
+    nav.open({ botId, chat: "empty-home" });
   }
 
   function rightClick(event: MouseEvent<HTMLElement>, entity: BotEntity) {
@@ -295,7 +297,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       drawerTimer.current = window.setTimeout(() => { drawerTimer.current = null; setDrawerBox(null); }, 90);
     };
     const railItems = avatars.map((row) => {
-      const { bot, home, status, statusDetail, unreadLabel, suggestion } = row;
+      const { bot, status, statusDetail, unreadLabel, suggestion } = row;
       const state: SidebarStatus = bot.enabled ? status : "paused";
       const ringBg = botStatusRingBackground(statusDetail.segments, bs, bot.enabled, !!unreadLabel);
       const multiTip = bot.enabled && statusDetail.total > 1
@@ -312,7 +314,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       const autoCount = statusDetail.total - humanCount;
       const animAttr = hasWorking ? (bs.workingAnim !== "none" ? bs.workingAnim : undefined) : (state === "help" && bs.helpPulse ? "pulse" : undefined);
       const active = nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId);
-      const badgeVisual = (standalone: boolean) => <>
+      const badgeVisual = <>
         {bs.style === "ring" && ringBg && <span className="bot-status-ring-glow" aria-hidden="true">
           {ringBg !== "paused" && ringBloom.bloom && <span className="bot-status-ring-bloom"
             data-anim={animAttr}
@@ -340,7 +342,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         </span>}
         <span className="bot-avatar-frame" data-frame={bs.frame} data-active={bot.enabled && state !== "idle" ? "true" : undefined}
           style={bot.enabled && state !== "idle" ? ({ "--bot-frame-accent": primaryCol } as CSSProperties) : undefined}>
-          <BotAvatar botId={standalone ? null : bot.id} name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
+          <BotAvatar botId={null} name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
         </span>
         {bs.style === "dots" && state !== "idle" && <span className="bot-rail-dots" aria-hidden="true">
           {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
@@ -351,7 +353,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {unreadLabel && !(bs.style === "split" && humanCount > 0) && <span className="nav-rail-dot attention" aria-label={unreadLabel} style={{ background: bs.colors.unread }} />}
         {suggestion && <span className="bot-suggestion-ring" aria-label={`${suggestion.count} 条建议`}><IconSparkle /></span>}
       </>;
-      return { bot, home, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual };
+      return { bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual };
     });
     const byId = new Map(railItems.map((item) => [item.bot.id, item]));
     const activeDockPills = railMode === "dock" && !context && !edit
@@ -392,9 +394,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               setDockHover({ id: bot.id, left: Math.round(rect.right + 4), top: Math.round(rect.top + rect.height / 2) });
             } : undefined}
             onBlur={railMode === "dock" ? () => setDockHover((cur) => (cur?.id === bot.id ? null : cur)) : undefined}
-            onClick={() => { setDockHover(null); setDockPeek([]); openStation(bot.id); }}
+            onClick={() => { setDockHover(null); setDockPeek([]); openHome(bot.id); }}
           >
-            {badgeVisual(true)}
+            {badgeVisual}
           </button>
         ))}
       </div>
@@ -450,7 +452,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
           onMouseLeave={scheduleCloseDrawer}
           onKeyDown={(e) => { if (e.key === "Escape") setDrawerBox(null); }}
         >
-          {railItems.map(({ bot, home, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual }) => (
+          {railItems.map(({ bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual }) => (
             <button
               type="button"
               key={bot.id}
@@ -460,9 +462,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               data-paused={!bot.enabled || undefined}
               aria-current={active || undefined}
               onContextMenu={(event) => rightClick(event, { kind: "bot", item: bot })}
-              onClick={() => { markRead(`bot:${bot.id}`); setDrawerBox(null); openHome(bot, home); }}
+              onClick={() => { setDrawerBox(null); openHome(bot.id); }}
             >
-              <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual(false)}</span>
+              <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual}</span>
               <span className="nav-rail-drawer-copy">
                 <span className="nav-rail-drawer-top">
                   <strong className="nav-rail-drawer-name">{bot.name}</strong>
@@ -498,7 +500,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       <span className="nav-rule" aria-hidden="true" />
       {folded ? <div className="bot-nav-avatars" title={avatars.map(({ bot }) => bot.name).join("、")}>
         {avatars.slice(0, 3).map(({ bot, suggestion }) => <span className="bot-nav-folded-av" key={bot.id}>
-          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17} />
+          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17} onOpenHome={openHome} />
           {suggestion && <span className="bot-suggestion-ring is-folded" aria-hidden="true"><IconSparkle /></span>}
         </span>)}
         {avatars.length > 3 && <small>+{avatars.length - 3}</small>}
@@ -522,12 +524,12 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
           {...(members.length && { ...botSource({ id: group.id, name: group.name }), "data-bot-team": JSON.stringify(group.memberIds) })}
           aria-current={nav.groupId === group.id || undefined} onContextMenu={(event) => rightClick(event, { kind: "group", item: group })}
           onClick={() => { markRead(`group:${group.id}`); nav.open({ groupId: group.id }); }}>
-          <BotGroupAvatar members={members} size={19} />
+          <BotGroupAvatar members={members} size={19} onOpenHome={openHome} />
           <span className="bot-nav-copy"><span className="bot-nav-title"><strong>{group.name}</strong></span>
             <span className="bot-nav-preview" title={members.map((bot) => bot.name).join("、")}>{members.map((bot) => bot.name).join("、") || "群组暂无成员"}</span></span>
           {unread.has(`group:${group.id}`) && <span className="bot-unread-dot" role="img" aria-label="未读" />}
         </button>)}
-        {shown.map(({ bot, home, preview, stamp, status, statusDetail, unreadLabel, suggestion, work }) => {
+        {shown.map(({ bot, preview, stamp, status, statusDetail, unreadLabel, suggestion, work }) => {
           const card = bot.enabled && work && tasksById.has(work.taskId) && !tasksById.get(work.taskId)?.archivedAt ? work : undefined;
           const meter = card && progressOf(card);
           const tickets = bot.taskId ? ticketsByTask.get(bot.taskId) ?? [] : [];
@@ -558,7 +560,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               data-bot-sort={manual ? "" : undefined}
               title={tooltip}
               onContextMenu={(event) => rightClick(event, { kind: "bot", item: bot })}
-              onClick={() => { markRead(`bot:${bot.id}`); openHome(bot, home); }}
+              onClick={() => openHome(bot.id)}
               onKeyDown={(event) => {
                 if (!manual || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
                 event.preventDefault();
@@ -575,7 +577,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
                 )}
                 <span className="bot-avatar-frame is-expanded" data-frame={bs.frame} data-active={bot.enabled && status !== "idle" ? "true" : undefined}
                   style={bot.enabled && status !== "idle" ? ({ "--bot-frame-accent": status === "unread" ? bs.colors.unread : status === "paused" ? "var(--text-faint)" : bs.colors[status] } as CSSProperties) : undefined}>
-                  <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={26} />
+                  <BotAvatar botId={null} name={bot.name} avatar={bot.avatar} size={26} />
                 </span>
                 {suggestion && <span className="bot-suggestion-ring is-expanded" aria-hidden="true"><IconSparkle /></span>}
               </span>

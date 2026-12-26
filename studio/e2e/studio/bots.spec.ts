@@ -20,7 +20,7 @@ async function openBotsWorkbench(page: Page) {
   await page.getByRole("menuitem", { name: "机器人团队总览" }).click();
 }
 
-test("collapsed rail opens the bot station below the merged toolbar", async () => {
+test("collapsed rail avatars open the corresponding main chat below the merged toolbar", async () => {
   studio = await launchStudio();
   const { page, app, api } = studio;
   for (const [name, avatar] of [["小企鹅", "mascot:A1"], ["小助手", "mascot:B1"]]) {
@@ -37,13 +37,17 @@ test("collapsed rail opens the bot station below the merged toolbar", async () =
   await screenshot(app, "studio", "merged-toolbar-rail", page);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("topbar-marks")).toBeHidden();
-  const avatar = rail.getByRole("button", { name: "小助手" });
-  await avatar.click();
-  const station = page.getByTestId("bot-action");
-  await expect(station).toHaveAccessibleName("机器人工位 · 小助手");
-  await station.getByRole("button", { name: "打开主聊天", exact: true }).click();
-  await expect(avatar).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bot-workspace")).toBeVisible();
+  const chat = page.getByTestId("thread-head").locator(".bot-chat-identity");
+  for (const [name, mascot] of [["小助手", "B1"], ["小企鹅", "A1"], ["小助手", "B1"]] as const) {
+    const row = rail.getByRole("button", { name, exact: true });
+    await row.locator(".bot-avatar").click();
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("bot-workspace")).toBeVisible();
+    await expect(chat).toHaveText(name);
+    await expect(chat.locator("img")).toHaveAttribute("src", new RegExp(mascot + ".*\\.svg$"));
+    await expect(page.locator(".bot-workspace-chat-row").filter({ hasText: "主聊天" })).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("bot-action")).toHaveCount(0);
+  }
 });
 
 test("collapsed rail opens Bot actions from avatars, Alt labels and drawer rows", async () => {
@@ -132,7 +136,7 @@ test("Bot sidebar keeps a finished reply unread until its chat is opened", async
   await fold.click();
   await own.page.reload();
   await expect(row).toHaveAccessibleDescription("有新回复");
-  await row.click();
+  await row.locator(".bot-avatar").click();
   await expect(own.page.getByTestId("msg-agent").getByText("这条回复已完成。", { exact: true })).toBeVisible();
   await expect(row).toHaveAccessibleDescription("空闲");
   await fold.click();
@@ -1042,6 +1046,12 @@ test("group chat routes its default, explicit mentions and all-member replies in
   expect(shared.replies.map((item) => item.botId).sort()).toEqual([code.id, regression.id].sort());
   expect(new Set(shared.replies.map((item) => item.sessionId)).size).toBe(2);
   expect(shared.replies.find((item) => item.botId === regression.id)?.sessionId).toBe(history.at(-1)?.replies[0]?.sessionId);
+  const groupRow = page.getByTestId("bots-nav").getByRole("button", { name: "复核小组", exact: true });
+  await groupRow.getByRole("button", { name: `打开${regression.name}的主聊天` }).click();
+  await expect(page.getByTestId("thread-head").locator(".bot-chat-identity")).toHaveText(regression.name);
+  await expect(page.getByTestId("bot-action")).toHaveCount(0);
+  await groupRow.getByText("复核小组", { exact: true }).click();
+  await expect(group).toBeVisible();
 });
 
 test("group Bots see peer replies and ask another runtime to answer in the same group", async () => {

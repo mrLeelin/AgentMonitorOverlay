@@ -661,7 +661,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
             onOpen={activeSession.onOpen}
           />
         )}
-        {activeSession && <NavAttention groups={summary.groups} total={summary.total} {...taskActions} />}
+        {activeSession && <NavAttention groups={summary.groups} total={summary.total} {...taskActions} onOpenHome={bots ? botId => bots.open({ botId, chat: "empty-home" }) : undefined} />}
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
