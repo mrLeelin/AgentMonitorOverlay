@@ -13,7 +13,49 @@ type Window = {
   lastQuery?: string; remindedPath?: string; transitions: Set<string>; failures: Map<string, string>;
   step: "observe" | "reminded" | "reviewed"; cycle: number; returnedId?: string;
   switchId?: string; pending?: WatchSignal; since: number; lastPulse: number;
+  obstacle?: { key: string; first: string; count: number };
 };
+
+type Observation = Extract<SessionItem, { type: "tool" }>;
+
+// Different regexes can all fail for the same reason. Only group explicit unusable
+// results, not ordinary empty source searches, legitimate polls or new file ranges.
+function obstacle(item: Observation) {
+  if (item.status === "declined" || !item.detail) return;
+  const error = item.detail.slice(0, 1800);
+  if (item.kind === "mcp" && item.status === "failed") {
+    const failure = /-32602|InputValidationError|Invalid (?:arguments|option)|输入参数|参数校验/i.test(error) ? "参数校验"
+      : /-32601|tool not found|unknown tool|没有这个工具/i.test(error) ? "工具不可用"
+      : /ECONNREFUSED|EPIPE|connection closed|transport closed|disconnected|连接已关闭/i.test(error) ? "连接中断"
+      : /不在指定任务|不在你的管理范围|当前归属|没有访问权限|权限不足|permission denied/i.test(error) ? "权限或任务归属" : undefined;
+    if (failure) return { key: item.name + ":" + failure, reason: "同一 MCP 工具反复遇到" + failure + "问题。先核对工具清单、参数和当前任务范围，保留已完成的证据，仍无法继续时向直属主控报告缺口" };
+  }
+  if (item.kind !== "search" && item.kind !== "read") return;
+  let target: unknown;
+  if (item.input && item.input.length <= 16_384) {
+    try {
+      const args = JSON.parse(item.input);
+      target = args?.path ?? args?.file_path;
+    } catch { /* Some runtimes provide a display string instead of JSON. */ }
+  }
+  const path = (typeof target === "string" ? target : item.summary.split(" · ").at(-1) ?? "").trim().replaceAll("\\", "/").toLowerCase();
+  if (!path) return;
+  const binary = /\.(?:db|sqlite3?)(?:-wal|-shm|-journal)?$/.test(path);
+  const omitted = /omitted long matching line|binary file matches|cannot read binary files|无法读取二进制/i.test(error);
+  const empty = /^(?:no matches found|no files found)\s*$/i.test(error);
+  if (!binary && item.kind === "search" && /\.(?:jsonl?|txt|log)$/.test(path) &&
+      (error.trim().split(/\r?\n/).every(line => /^(?:\d+:)?\[Omitted long matching line\]$/i.test(line.trim())) || empty && /\/tool-results\//.test(path)))
+    return { key: "long:" + path, reason: "同一份长文本反复返回省略或空结果。请回到原工具按页读取，Git 差异用 diffId 和 nextOffset，交付用 task_read_result。仍取不到原文时报告已有证据和具体缺口" };
+  const redirected = error.includes("不能靠文本检索 AMO 状态库");
+  if (binary && (omitted || empty) || redirected) {
+    const file = path.replace(/-(wal|shm|journal)$/, "");
+    return { key: redirected ? "studio-store" : "binary:" + file, reason: redirected || /(?:^|\/)studio\.db$/.test(file)
+      ? "反复文本搜索 AMO 状态库没有取得可验证的当前记录。机器人建议请用 bot_suggestion_status，任务交付请用 task_workflow 或 task_read_result。缺少权限或编号时只报告缺口，勿重复搜库"
+      : "文本工具不能可靠核对二进制数据库。请改用获准的结构化查询，缺少入口时报告已有依据和待核实项" };
+  }
+  if (item.status === "failed" && /ripgrep search timed out|search timed out after/i.test(error))
+    return { key: "timeout:" + path, reason: "同一路径的检索反复超时。请缩小到已知文件或使用专用查询，缺少入口时报告阻塞" };
+}
 
 // Observations can ask a question, never interrupt a turn. Keep only fingerprints and item ids.
 // Different ranges, outputs or directories are different evidence, even for the same file name.
@@ -110,8 +152,18 @@ export class WorkerWatch {
     if (this.windows.get(item.sessionId) === w && Date.now() - w.lastPulse >= 30_000) this.pulse(w);
   }
 
-  private compare(w: Window, item: Extract<SessionItem, { type: "tool" }>) {
+  private compare(w: Window, item: Observation) {
     const kind = item.kind;
+    const issue = obstacle(item);
+    if (issue && kind) {
+      const prior = w.obstacle;
+      if (prior?.key !== issue.key) w.obstacle = { key: issue.key, first: item.id, count: 1 };
+      else if (++prior.count >= 3) {
+        this.signal(w, w.step === "observe" ? "remind" : "review", issue.reason, { previous: prior.first, current: item.id, kind });
+      }
+      return;
+    }
+    w.obstacle = undefined;
     if (!kind || !(item.summary || item.input) || item.status === "declined") return;
     // Frozen history is a read even when the runtime reports it as MCP. Other
     // MCP calls may poll or change state and must not count as repeated investigation.
@@ -157,6 +209,7 @@ export class WorkerWatch {
     w.queries.clear();
     w.transitions.clear();
     w.failures.clear();
+    w.obstacle = undefined;
     w.context = w.lastQuery = w.remindedPath = undefined;
     w.pending = undefined;
     w.calls = w.compactions = 0;

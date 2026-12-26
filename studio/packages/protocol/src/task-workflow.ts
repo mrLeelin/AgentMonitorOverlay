@@ -45,7 +45,7 @@ export interface TaskAcceptanceCheck {
     /** Backward compatible with the original editor-only submission. */
     editModeRunId?: string;
     /** Host snapshot of the assigned checkout at submission. It does not establish that a test ran. */
-    source?: { version: string; changedCount: number; changedPaths: string[] };
+    source?: { version: string; changedCount: number; changedPaths: string[]; fileDigests?: (string | null)[] };
     editMode?: VerifiedRun;
     binding?: { entry: string; sameDisplayReason?: string; samples: Array<{ input: string; expected?: string; display: string }> };
   };

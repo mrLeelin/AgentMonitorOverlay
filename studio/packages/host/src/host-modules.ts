@@ -303,7 +303,8 @@ export class ModuleAccess {
     this.ordersPlatform?.planeBots.validateContinuation(item);
   }
 
-  snapshot(path: string) { return testTreeSnapshot(path, this.unity ? this.installed.unity?.snapshotInputs : undefined); }
+  snapshot(path: string, describe = false) { return testTreeSnapshot(path, this.unity ? this.installed.unity?.snapshotInputs : undefined, [], describe); }
+  get snapshotWorker() { return this.unity ? this.installed.unity?.snapshotWorker : undefined; }
 }
 
 export function moduleRetention(host: Pick<HostService, "log" | "internalPlugins">, installed: InstalledModules) {

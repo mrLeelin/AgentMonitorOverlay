@@ -198,7 +198,7 @@ it("keeps ExitPlanMode off the human queue, passes revisions, protects plan-only
 it("rejects a stale queued request after reparenting", async () => {
   service.sessions.inbox.canAutoDispatch = () => false;
   const receipt = await service.planReviews.run(child.id, { action: "request", plan: "排队" });
-  expect(receipt.state).toBe("queued");
+  expect(receipt).toMatchObject({ state: "queued" });
   const row = messages(parent)[0]!;
   expect(row).toMatchObject({ delivery: "held" });
   expect((await tool(parent).run({ action: "approve", reviewId: receipt.reviewId })).isError).toBe(true);

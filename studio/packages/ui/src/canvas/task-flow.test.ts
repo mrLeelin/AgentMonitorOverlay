@@ -18,7 +18,10 @@ it("stops during questions, approval, errors, interruption and archived tasks", 
   expect(managementFlow(task, "running", undefined, true)).toEqual({ state: "waiting", label: "待主控答复" });
   expect(managementFlow({ ...task, archivedAt: "now" }, "running", result)).toBeNull();
   expect(managementFlow(task, "idle", { ...result, state: "returned" })?.direction).toBeUndefined();
-  expect(managementFlow(task, "running", { ...result, state: "returned" })?.direction).toBe("forward");
+  expect(managementFlow(task, "running", { ...result, state: "returned" })).toEqual({ state: "running", label: "重新执行中", direction: "forward" });
+  expect(managementFlow(task, "running", { ...result, state: "returned" }, true)).toEqual({ state: "waiting", label: "待主控答复" });
+  expect(managementFlow(task, "awaiting-approval", { ...result, state: "returned" })?.state).toBe("waiting");
+  expect(managementFlow(task, "error", { ...result, state: "returned" })?.state).toBe("error");
 });
 
 it("animates a dependency only after its prerequisite is done and the next task is running", () => {

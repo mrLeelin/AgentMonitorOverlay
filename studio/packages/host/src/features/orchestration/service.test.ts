@@ -1,4 +1,5 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -178,6 +179,99 @@ describe("test fixture evidence", () => {
   const first = { input: "金币 10", expected: "金币图标 ×10", display: "金币图标 ×10" };
   const second = { input: "体力 2", expected: "体力图标 ×2", display: "体力图标 ×2" };
   const binding = (samples: typeof first[]) => ({ ...evidence, binding: { entry: "PassView.ShowRewards", samples } });
+
+  it("retains the original scoped delivery when an upgrade adds diagnostic file hashes on retry", () => {
+    delivery();
+    const lead = task("主控", true), child = task("复核", false, lead.id), worker = session(child);
+    const api = service.orchestration;
+    const pinned = { version: "head/verified", changedPaths: ["scope.ts"] };
+    api.currentTestSnapshot = () => pinned;
+    const send = () => api.submit(worker.id, "完成", "已查", { testScope: "isolated", acceptanceChecks: [{ ...check, testEvidence: evidence }] });
+    const receipt = send();
+    api.currentTestSnapshot = () => ({ ...pinned, fileDigests: ["diagnostic"] });
+    expect(send().id).toBe(receipt.id);
+    expect(api.results(child.id)).toHaveLength(1);
+  });
+
+  it("compares a returned delivery against the assigned checkout, even when the same filenames change again", async () => {
+    delivery();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: folder, windowsHide: true, encoding: "utf8" }).trim();
+    git("init", "-q");
+    writeFileSync(join(folder, ".gitignore"), "*\n!panel.txt\n!other.txt\n!standby.txt\n!.gitignore\n");
+    writeFileSync(join(folder, "panel.txt"), "original\n");
+    writeFileSync(join(folder, "standby.txt"), "stable\n");
+    git("add", ".gitignore", "panel.txt", "standby.txt");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+    const lead = task("主控", true), manager = session(lead), child = task("复核", false, lead.id), worker = session(child);
+    const other = task("旁支", false, lead.id);
+    const tool = (sessionId: string) => amoToolsFor(service, { sessionId }).find(t => t.name === "git_history")!;
+    const read = tool(worker.id), managerRead = tool(manager.id);
+    const status = async () => {
+      const reply = await read.run({ operation: "status" });
+      expect(reply.isError, reply.content[0]?.text).not.toBe(true);
+      return JSON.parse(reply.content[0]!.text);
+    };
+    writeFileSync(join(folder, "panel.txt"), "first\n");
+    writeFileSync(join(folder, "standby.txt"), "temporary\n");
+    const initial = await status();
+    expect(initial).toMatchObject({ commit: git("rev-parse", "HEAD"), changedCount: 2 });
+    expect((await read.run({ operation: "status", path: ".." })).isError).toBe(true);
+    expect((await read.run({ operation: "status", compareTaskId: other.id })).isError).toBe(true);
+    const api = service.orchestration;
+    const submit = (testVersion: string) => api.submit(worker.id, "核对", "实测", { testScope: "dynamic-ui", testVersion,
+      acceptanceChecks: [{ ...check, testEvidence: binding([first, second]) }] });
+    const prior = submit(initial.version);
+    expect(prior.acceptanceChecks?.[0]?.testEvidence?.source?.fileDigests).toHaveLength(2);
+    expect(api.readResult(child.id, prior.id, 0, "evidence").text).not.toContain("fileDigests");
+    expect(api.readResult(child.id, prior.id, 0, "full").text).toContain("fileDigests");
+    expect(await status()).toMatchObject({ resultId: prior.id, sameVersion: true, changes: [] });
+    writeFileSync(join(folder, "panel.txt"), "continued\n");
+    writeFileSync(join(folder, "standby.txt"), "stable\n");
+    writeFileSync(join(folder, "other.txt"), "untracked\n");
+    const updated = await status();
+    expect(updated).toMatchObject({ resultId: prior.id, sameVersion: false, sameCommit: true, changedCount: 2 });
+    expect(updated.changes).toEqual(expect.arrayContaining([{ path: "panel.txt", change: "content-changed" },
+      { path: "standby.txt", change: "left-diff" }, { path: "other.txt", change: "entered-diff" }]));
+    const compared = await managerRead.run({ operation: "status", compareTaskId: child.id });
+    expect(compared.isError, compared.content[0]?.text).not.toBe(true);
+    expect(JSON.parse(compared.content[0]!.text)).toEqual(updated);
+    expect(() => api.review(manager.id, prior.id, true, "审核")).toThrow(/git_history/);
+    api.review(manager.id, prior.id, false, "补验");
+    expect(() => submit(initial.version)).toThrow(/未生成新交付/);
+    expect(api.results(child.id)).toHaveLength(1);
+    const next = submit(updated.version);
+    expect(api.review(manager.id, next.id, true, "增量核对")).toMatchObject({ state: "accepted" });
+  }, 30_000);
+
+  it.each([true, false])("flags incompatible accepted versions only for the same checkout before final review (same=%s)", same => {
+    delivery();
+    const lead = task("主控", true), manager = session(lead), a = task("实现", false, lead.id), b = task("复核", false, lead.id);
+    const api = service.orchestration;
+    let version = "head/one";
+    if (!same) api.verifyWorktrees = current => !current.lead ? [{ taskId: current.id, sessionId: current.id, cwd: join(folder, current.id), baseCommit: "head" }] : undefined;
+    api.currentTestSnapshot = () => ({ version, changedPaths: ["Panel.cs"] });
+    api.currentTestVersion = () => version;
+    const accept = (owner: Task) => {
+      const r = api.submit(session(owner).id, "核对", "复核", { testScope: "isolated", acceptanceChecks: [{ ...check, testEvidence: evidence }] });
+      return api.review(manager.id, r.id, true, "已查");
+    };
+    const firstResult = accept(a);
+    version = "head/two";
+    const secondResult = accept(b);
+    const scan = vi.fn();
+    api.currentTestVersion = scan;
+    api.currentTestSnapshot = scan;
+    const receipt = api.reviewReceipt(secondResult);
+    expect(receipt).toMatchObject({ followUp: { readyForSummary: !same } });
+    if (same) {
+      expect(receipt).toMatchObject({ followUp: { blocker: expect.stringContaining("实测版本不一致") } });
+      expect(JSON.stringify(receipt)).toContain(firstResult.id);
+      expect(() => api.submit(manager.id, "汇总", "核对", { acceptanceChecks: [check] })).toThrow(/同一工作树的实测版本/);
+      expect(api.results(lead.id)).toHaveLength(0);
+      for (const child of [a, b]) expect(api.results(child.id).at(-1)?.state).toBe("accepted");
+    }
+    expect(scan).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])("pins scoped diffs in the assigned checkout and detects sibling changes before accepting a summary (managed=%s)", managed => {
     delivery();
@@ -1105,6 +1199,8 @@ describe("managed delivery workflow", () => {
     const response = await submit.run({ ...input, acceptanceChecks: checks });
     expect(response.isError).not.toBe(true);
     const result = service.orchestration.results(child.id)[0]!;
+    expect(JSON.parse(response.content[0]!.text)).toMatchObject({ id: result.id, next: expect.stringContaining("本轮结束后自动通知直属主控") });
+    expect(result).not.toHaveProperty("next");
     expect(result.acceptanceChecks).toEqual(checks);
     const full = service.orchestration.readResult(top.id, result.id);
     expect(JSON.parse(full.text).acceptanceChecks).toEqual(checks);

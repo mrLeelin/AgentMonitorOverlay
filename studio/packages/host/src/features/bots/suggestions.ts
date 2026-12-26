@@ -72,6 +72,25 @@ export class BotSuggestions {
     return this.read(botId).filter((entry) => entry.status === "open").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  /** An absent row may have aged out. Never infer dismissal from absence or resolve an ambiguous prefix. */
+  status(botId: Id, ids: unknown, source?: { taskId: Id; workspaceId: Id }) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i.test(id)))
+      throw new HostError("bad_request", "一次请给出 1 到 20 个建议完整 ID 或前 8 位。");
+    const rows = this.read(botId, true);
+    const now = Date.now();
+    const suggestions = [...new Set<string>(ids.map(id => id.toLowerCase()))].map(ref => {
+      const hits = rows.filter(row => row.botId === botId && row.id.startsWith(ref));
+      if (hits.length > 1) return { ref, status: "ambiguous" };
+      const row = hits[0];
+      const chat = source && row?.sessionId ? this.store.getSession(row.sessionId) : undefined;
+      if (!row || (source && (chat?.taskId !== source.taskId || chat.workspaceId !== source.workspaceId)) ||
+          (row.status !== "open" && !(now - Date.parse(row.updatedAt) < BOT_SUGGESTION_MEMORY_MS))) return { ref, status: "unknown" };
+      const { id, title, status, updatedAt } = row;
+      return { ref, id, title, status, updatedAt };
+    });
+    return { botId, checkedAt: new Date(now).toISOString(), suggestions };
+  }
+
   /** Titles a 巡视 should know about: open ones (filed again under the same title they are updated) and ones the person handled recently. */
   titles(botId: Id, now = Date.now()): { open: string[]; handled: string[] } {
     const list = this.read(botId);

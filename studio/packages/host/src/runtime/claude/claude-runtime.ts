@@ -43,7 +43,7 @@ import { ClaudeUsageTracker } from "./usage-tracker.js";
 import { ClaudeAccounts } from "./accounts.js";
 import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
-import { leadReadOnlyHooks, leadReadTools, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { leadReadOnlyHooks, leadReadTools, leadToolAllowed, managedWorkflowTool, studioSearchProblem, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
 import { claudeAmoOnly, isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
@@ -1106,6 +1106,11 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
           const answer = await this.asks.delegatePlan(session.id, live, plan, signal);
           if (answer) return (answer.action === "approve" ? "上级已通过计划，仍保留只读权限。" : "上级要求修改计划。") + "\n" + answer.feedback;
         }).PreToolUse ?? []), ...(STRIP_SUBAGENT_MODE.PreToolUse ?? []),
+          { matcher: "^(Grep|Read|Glob)$", hooks: [async (input) => {
+            if (input.hook_event_name !== "PreToolUse" || !(isolated || workflow)) return {};
+            const reason = studioSearchProblem(this.store.path, input.cwd, input.tool_name, input.tool_input);
+            return reason ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } } : {};
+          }] },
           { matcher: "^(Bash|PowerShell)$", hooks: [async (input) => {
             if (input.hook_event_name !== "PreToolUse") return {};
             const command = (input.tool_input as { command?: unknown } | null)?.command;

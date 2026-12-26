@@ -215,6 +215,21 @@ export const resultLabel = (header: TaskResultHeader, userReview: boolean, accep
   header.state === "submitted" ? userReview ? "待你验收" : header.managerTaskId ? "待直属主控验收" : "已提交"
     : header.state === "manual" ? "用户手动完成" : header.reopened ? "重开前的交付" : header.state === "returned" ? "已退回" : acceptedCurrent ? "已验收" : "历史验收";
 
+// A result describes one delivery. Its replacement may already be in progress.
+export function workflowRowStatus(row: TaskWorkflowSummaryRow, online: boolean, userReview = false) {
+  const result = row.latestResult, status = row.session?.status;
+  if (result?.state === "returned" && !result.reopened && row.column === "doing") {
+    if (!online) return { label: "上版退回 · 待同步", tone: "idle" };
+    if (status && status !== "idle" && status !== "completed") {
+      const tone = status === "running" ? "running" : status === "interrupted" || status === "error" ? "error" : "attention";
+      return { label: SESSION_LOOK[status].label + " · 上版退回", tone };
+    }
+  }
+  const label = result ? resultLabel(result, userReview, row.acceptedCurrent) : COLUMN_NAMES[row.column];
+  const tone = row.acceptedCurrent ? "ok" : result?.state === "returned" ? "error" : result?.state === "submitted" ? "attention" : "idle";
+  return { label, tone };
+}
+
 export function ResultEvidence({ link, rootId, header, review, reviewDisabled, tasks, onRefresh, onOpen }: {
   link: HostLink; rootId: Id; header: TaskResultHeader; review: boolean; reviewDisabled?: boolean; tasks: readonly Task[]; onRefresh(): void; onOpen(taskId: Id, sessionId?: Id): void;
 }) {
@@ -318,14 +333,13 @@ export function LeadWorkflowPanel({ link, task, root, selectedRow, pages, pendin
           {waitingSummary && <span className="side-note">全部直属任务已验收，等待主控汇总。</span>}
           {header && !canReview && (
             <button type="button" className="link-btn lead-workflow-compact-item" onClick={() => onOpen(task.id)}>
-              {resultLabel(header, false, !!selected?.acceptedCurrent)} · 去任务页查看证据
+              {workflowRowStatus(selected, online).label} · 去任务页查看证据
             </button>
           )}
           {directRows.length > 0 && (
             <div className="lead-workflow-compact-list">
               {directRows.map((row) => {
-                const label = row.latestResult ? resultLabel(row.latestResult, false, row.acceptedCurrent) : COLUMN_NAMES[row.column];
-                const tone = row.acceptedCurrent ? "ok" : row.latestResult?.state === "returned" ? "error" : row.latestResult?.state === "submitted" ? "attention" : "idle";
+                const { label, tone } = workflowRowStatus(row, online);
                 return (
                   <button key={row.taskId} type="button" className="lead-workflow-compact-row" title={row.title || "未命名任务"} onClick={() => onLocate(row.taskId)}>
                     <span className="lead-workflow-compact-name">{row.title || "未命名任务"}</span>
@@ -355,7 +369,7 @@ export function LeadWorkflowPanel({ link, task, root, selectedRow, pages, pendin
     {focusDecision && root && !publicDecisions.has(focusDecision) && <span role="status" className="side-note">原待决问题已处理或状态已变化。</span>}
     {human.map((decision) => <details key={decision.id} open={focusDecision === decision.id ? true : undefined}><summary>待你决定 · {decision.question}</summary><DecisionCard link={link} decision={decision} /></details>)}
     {header ? <>
-      <button type="button" className="btn-ghost small" aria-expanded={expanded} onClick={() => setOpened(expanded ? "" : header.id)}>{resultLabel(header, canReview, !!selected?.acceptedCurrent)} · {expanded ? "收起证据" : "查看证据"}</button>
+      <button type="button" className="btn-ghost small" aria-expanded={expanded} onClick={() => setOpened(expanded ? "" : header.id)}>{workflowRowStatus(selected, online, canReview).label} · {expanded ? "收起证据" : "查看证据"}</button>
       {expanded && root && <ResultEvidence key={header.id} link={link} rootId={root.rootTaskId} header={header} review={canReview} reviewDisabled={reviewDisabled} tasks={tasks} onRefresh={onRefresh} onOpen={onOpen} />}
     </> : !pending && !error && <span className="side-note">{selected ? "此任务还没有交付。" : "当前页没有此任务的交付状态。"}</span>}
     {!!selected?.waitingForWorktree?.length && <div className="lead-workflow-row">
@@ -366,7 +380,7 @@ export function LeadWorkflowPanel({ link, task, root, selectedRow, pages, pendin
     </div>}
     {task.lead && rows.filter((row) => row.managerTaskId === task.id).map((row) => <div className="lead-workflow-row" key={row.taskId}>
       <button type="button" className="link-btn" onClick={() => onLocate(row.taskId)}>{row.title || "未命名任务"}</button>
-      <span className="side-note">{row.latestResult ? resultLabel(row.latestResult, false, row.acceptedCurrent) : COLUMN_NAMES[row.column]}{row.directTaskCount ? ` · 展开 ${row.directTaskCount} 项直属任务` : ""}</span>
+      <span className="side-note">{workflowRowStatus(row, online).label}{row.directTaskCount ? ` · 展开 ${row.directTaskCount} 项直属任务` : ""}</span>
     </div>)}
     {pages.at(-1)?.nextCursor && <button type="button" className="btn-ghost small" disabled={pending} onClick={onMore}>加载更多直属任务</button>}
   </section>;

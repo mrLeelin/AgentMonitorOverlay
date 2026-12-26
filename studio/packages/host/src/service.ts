@@ -443,7 +443,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     };
     this.orchestration.currentTestVersion = (path, provider) => provider ?
       this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : this.integrations.snapshot(path)?.version;
-    this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path);
+    this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path, true);
+    this.orchestration.testSnapshotWorker = () => this.integrations.snapshotWorker;
     this.orchestration.prepareAcceptance = (task, result) => this.taskPlans.worktrees.prepareAcceptance(task, result);
     this.orchestration.assertPlaneEvidence = (worktrees, exact, prepared) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact, prepared);
     this.orchestration.captureSharedPlaneDelivery = (row, prepared) => this.taskPlans.worktrees.captureSharedDelivery(row, prepared);

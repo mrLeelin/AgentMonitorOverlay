@@ -1,5 +1,6 @@
 import { workOrder } from "../../store/work-order.js";
-import type { PreparedDiffs } from "../checkout/snapshot.js";
+import type { PreparedDiffs, TestTreeSnapshot } from "../checkout/snapshot.js";
+import { TestPreviews, testChangeSummary } from "../checkout/test-preview.js";
 import { enforceRequired } from "../botdata/task-brief.js";
 import type { HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
@@ -34,15 +35,22 @@ const WORKER_DECISION = "orchestration.workerDecision:";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; playModeFile?: string; playModeMethod?: string };
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
-export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks", "overview", "evidence", "worktrees", "full"] as const;
+export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks", "overview", "evidence", "worktrees", "full", "all"] as const;
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
 
 function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
   return left.length === right.length && left.every((id, i) => id === right[i]);
+}
+
+// A previous Host may not have stored per-file hints. They are not part of
+// verification, and must not turn an identical retry into a new delivery.
+function evidenceChecks(rows: TaskAcceptanceCheck[] | undefined) {
+  return rows?.map(check => check.testEvidence?.source?.fileDigests
+    ? { ...check, testEvidence: { ...check.testEvidence, source: { ...check.testEvidence.source, changedPaths: check.testEvidence.source.changedPaths.slice(0, 100), fileDigests: undefined } } } : check);
 }
 
 type WorkerOperation = { id: Id; type: "tool" | "compaction"; kind?: string };
@@ -109,7 +117,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   prepareAcceptance?: (task: Task, result: TaskResult) => Promise<PreparedDiffs>;
   checkResourceRun?: (taskId: Id, sessionId: Id, provider: string | undefined, runId: string, binding?: NonNullable<TaskAcceptanceCheck["testEvidence"]>["binding"]) => NonNullable<NonNullable<TaskAcceptanceCheck["testEvidence"]>["verifiedRun"]>;
   currentTestVersion?: (project: string, provider?: string) => string | undefined;
-  currentTestSnapshot?: (project: string) => { version: string; changedPaths: string[] } | undefined;
+  currentTestSnapshot?: (project: string) => TestTreeSnapshot | undefined;
+  testSnapshotWorker?: () => URL | undefined;
+  private readonly testPreviews = new TestPreviews();
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean, prepared?: PreparedDiffs) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence, prepared?: PreparedDiffs) => TaskWorktreeEvidence;
   refreshWorker?: (task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean) => Promise<void | "busy">;
@@ -336,7 +346,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       // Paging the complete JSON preserves every field, including review and requirement-resolution evidence.
       const text = section === "evidence"
         ? JSON.stringify({
-            id: result.id, taskId: result.taskId, summary: result.summary, verification: result.verification, acceptanceChecks: result.acceptanceChecks ?? [],
+            id: result.id, taskId: result.taskId, summary: result.summary, verification: result.verification,
+            // The file hints are used by git_history(status). Keep the full delivery
+            // accessible without making every evidence read page through raw digests.
+            acceptanceChecks: evidenceChecks(result.acceptanceChecks) ?? [],
             contextMismatch: result.contextMismatch, contextResolution: result.contextResolution, review: result.review, userReview: result.userReview,
             worktrees: result.worktrees?.map(({ changedPaths, integrations, ...tree }) => ({
               ...tree, changedCount: changedPaths?.length, integrationCount: integrations?.length,
@@ -355,12 +368,12 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
             ...(result.contextBasis ? { contextBasis: result.contextBasis } : {}),
           })
         : section === "acceptanceChecks" ? JSON.stringify(result.acceptanceChecks ?? [])
-        : section && section !== "full" ? result[section] ?? ""
+        : section && section !== "full" && section !== "all" ? result[section] ?? ""
         : JSON.stringify(result);
       const latestId = results.at(-1)?.id;
       return { result: resultHeader(result), latest: latestId === resolvedId, acceptedCurrent: this.acceptedInTree(owner, result, latestId, tasks), ...textPage(text, offset, limit) };
     }
-    throw new HostError("bad_request", "该结果不在指定任务及其当前下辖的可读交付中；请核对 taskId 和当前归属。");
+    throw new HostError("bad_request", "该结果不在指定任务及其当前下辖的可读交付中。核对已绑定的前置交付时，请省略 taskId，只用前置的完整 resultId 和 section。其他交付请核对所属任务和当前归属。");
   }
 
   private acceptedCurrent(task: Task, result: TaskResult, latestId: Id | undefined): boolean {
@@ -595,6 +608,33 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return this.assertManagementSession(session.id, expected ?? term);
   }
 
+  async testChanges(sessionId: Id, cwd: string, compareTaskId?: Id, offset?: number, diffId?: string) {
+    const basis = () => {
+      const { session, task } = this.own(sessionId, true);
+      this.managementSession(session, task);
+      const target = compareTaskId && compareTaskId !== task.id ? this.requireTask(compareTaskId) : task;
+      const workspace = this.store.getWorkspace(task.workspaceId);
+      if (!workspace || workspace.archivedAt || session.kind !== "main" || session.parentId || session.holderRetired ||
+          (session.cwd ?? workspace.path) !== cwd || session.workspaceId !== task.workspaceId || task.holderSwitch ||
+          target.remote || target.archivedAt || target.workspaceId !== task.workspaceId ||
+          (target.id !== task.id && (!task.lead || target.managerTaskId !== task.id || target.topicId !== task.topicId)) ||
+          (task.managerTaskId && !task.lead && executionOwner(this.store, task.id)?.id !== sessionId))
+        throw new HostError("read_only", "仅限本卡当前主会话核对本工作区，主控可对照同一工作区内的直属交付。");
+      const latest = this.results(target.id).at(-1);
+      if (latest && ((latest.managerTaskId ?? null) !== (target.managerTaskId ?? null) ||
+          (latest.worktrees?.find(tree => tree.taskId === target.id)?.cwd ?? workspace.path) !== cwd))
+        throw new HostError("conflict", "上版交付的归属或工作树与当前会话不同，请由原卡核对。");
+      return { taskId: target.id, result: latest, manager: target.managerTaskId, worker: this.testSnapshotWorker?.() };
+    };
+    const saved = basis();
+    const current = await this.testPreviews.read(cwd, saved.worker);
+    if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，请重新核对。");
+    const live = basis();
+    if (saved.taskId !== live.taskId || saved.manager !== live.manager || saved.result?.id !== live.result?.id || saved.worker?.href !== live.worker?.href)
+      throw new HostError("conflict", "核对期间任务、交付或验证环境已变化，请读取最新交付。");
+    return testChangeSummary(current, live.result, offset, diffId);
+  }
+
   /** Only offer a visual return while the original card has a live, eligible receiver. */
   visualReviewTarget(task: Task): Id | undefined {
     if (task.column !== "review" || !this.humanReviewable(task)) return;
@@ -646,11 +686,27 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const plane = descendants.length && workOrder(this.store, task.id);
     const shared = !!plane && plane.sharedCheckout;
     const included: Id[] = [];
+    // Final acceptance compares each receipt against the same live version per
+    // checkout. Two contradictory pins can never pass, even with no more edits.
+    // Catch that in the lead's receipt without rescanning Git on every UI refresh.
+    const pins = new Map<string, { taskId: Id; resultId: Id; version: string }>();
     const unfinished = descendants.filter((t) => {
       const result = this.results(t.id).at(-1);
       if (!result || !this.acceptedCurrent(t, result, result.id) || this.hasOpenWork(t.id)) return true;
       assertReviewChecks(result.acceptanceChecks ?? [], taskOwnership(this.store, t.id)?.testScope, shared);
       if (localLead && result.reviewedBy !== "manager") return true;
+      if (localLead && !plane) {
+        const pin = result.acceptanceChecks?.find(c => c.testEvidence?.source && !c.testEvidence.receipt?.provider)?.testEvidence?.source;
+        if (pin) {
+          const cwd = result.worktrees?.find(tree => tree.taskId === t.id)?.cwd ?? this.store.getWorkspace(t.workspaceId)?.path;
+          if (cwd) {
+            const prior = pins.get(cwd);
+            if (prior && prior.version !== pin.version)
+              throw new HostError("conflict", `同一工作树的实测版本不一致。任务 ${prior.taskId} 的 ${prior.resultId} 和任务 ${t.id} 的 ${result.id} 不能同时通过终验。请用 git_history(operation=status) 核对原卡，直属主控在同目录时可加 compareTaskId。先确认并行修改已稳定，再按依赖顺序补验受影响项。不要反复退回最新一张卡。`);
+            pins.set(cwd, { taskId: t.id, resultId: result.id, version: pin.version });
+          }
+        }
+      }
       if (localLead) included.push(result.id);
       return false;
     });
@@ -860,15 +916,21 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           !acceptanceChecks.some(row => row.testEvidence?.editMode || row.testEvidence?.verifiedRun)) {
         const checkout = checkedWorktrees?.find(tree => tree.taskId === current.id)?.cwd ?? this.store.getWorkspace(current.workspaceId)?.path;
         const snapshot = checkout && this.currentTestSnapshot?.(checkout);
-        if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, 100) };
+        if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, snapshot.fileDigests?.length ?? 100),
+          ...(snapshot.fileDigests && { fileDigests: snapshot.fileDigests }) };
         const note = snapshot ? "交付版本　" + snapshot.version + " · 工作区差异 " + snapshot.changedPaths.length + " 项" :
           "未获得可核对的 Git 版本，验收者需独立检查本次差异和新增文件，不能据此复用测试。";
         if (!scopedRow.detail.endsWith(note)) scopedRow.detail += "\n\n" + note;
         if (scopedRow.detail.length > 4000) throw new HostError("bad_request", "核对说明和版本证据合计最多 4000 字符。");
       }
+      if (input?.testVersion !== undefined) {
+        const observed = scopedRow?.testEvidence?.source?.version;
+        if (!observed) throw new HostError("conflict", "本次交付未取得可核对的 Git 实测版本。testVersion 仅用于本地带测试范围及验证证据的执行卡。");
+        if (input.testVersion !== observed) throw new HostError("conflict", "核对后工作区有变化，本次未生成新交付。请用 git_history(operation=status) 查验变化及影响，仅补验受影响项。不要直接替换版本号。");
+      }
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
@@ -1199,7 +1261,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
         const version = versions.get(key);
         if (!path || !version) throw new HostError("conflict", `无法读取「${item.title}」当前工程或夹具版本。已保留交付 ${latest.id}，请先核对工作树和验证环境，恢复后再验收。`);
-        if (version !== receipt.version) throw new HostError("conflict", `实测后工程或夹具已变化，请退回复测：${item.title}。交付 ${latest.id}，实测版本 ${textPreview(receipt.version, 160)}，当前版本 ${textPreview(version, 160)}。请核对同一工作树的变动，在原卡补验。`);
+        if (version !== receipt.version) throw new HostError("conflict", `实测后工程或夹具已变化，请退回复测：${item.title}。交付 ${latest.id}，实测版本 ${textPreview(receipt.version, 160)}，当前版本 ${textPreview(version, 160)}。请核对同一工作树的变动，在原卡补验。${!("project" in receipt) ? "用 git_history(operation=status) 对照该卡的变化。直属主控在同一工作树时可加 compareTaskId。斜线后的指纹不是 Git 提交号，不要搜索日志或重复采集无关证据。" : ""}`);
       }
     };
     verify(task, result);
@@ -1739,6 +1801,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return root?.state === "submitted" && root.unityReviewTaskId === task.id && !root.planeBotVerification?.documentId;
   }
 
+  // Local assignments can report blocked work too. Only approved shared orders
+  // are allowed to use the takeover path in workerReview.
+  private localObservation(task: Task): boolean {
+    if (!task.managerTaskId || task.remote || isOrderWorker(this.store, task.id)) return false;
+    const root = managementRoot(id => this.store.getTask(id), task.id);
+    return !!root && !workOrder(this.store, root.id) && root.column !== "done";
+  }
+
   private watchWorker(turn: WorkTurn, retained = false) {
     if (turn.messagePurpose === "notification" || this.workerWatch.watching(turn)) return;
     const session = this.store.getSession(turn.sessionId);
@@ -1748,13 +1818,13 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (turn.messagePurpose === "inquiry" ? !this.isReviewInquiry(task) || taskExecutionPermission(this.store, task.id) !== "read-only" : task.column !== "doing") return;
     const order = workOrder(this.store, task.id);
     const permission = taskExecutionPermission(this.store, task.id);
-    if (!order?.approved || !permission || executionOwner(this.store, task.id)?.id !== session.id) return;
+    if (!permission || !(order ? order.approved : this.localObservation(task)) || executionOwner(this.store, task.id)?.id !== session.id) return;
     if (permission === "read-only") { this.workerWatch.start(turn, undefined, true); return; }
     if (permission !== "workspace-write") return;
-    if (retained || task.holderSwitch) {
+    if (!order || retained || task.holderSwitch) {
       this.workerWatch.start(turn);
       const sw = task.holderSwitch;
-      if (sw?.by === "lead" && sw.state === "waiting" && sw.to) this.workerWatch.requestSwitch(session.id, sw.operationId);
+      if (order && sw?.by === "lead" && sw.state === "waiting" && sw.to) this.workerWatch.requestSwitch(session.id, sw.operationId);
       return;
     }
     const last = this.results(task.id).at(-1);
@@ -1792,7 +1862,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (this.host.stopping || !this.store.db.isOpen) return false;
     const session = this.store.getSession(turn.sessionId);
     const task = session?.taskId && this.store.getTask(session.taskId);
-    if (!session || !task || !task.managerTaskId || !this.activeWorker(task, turn) ||
+    if (!session || !task || !task.managerTaskId || !this.activeWorker(task, turn, true) ||
         this.f.sessions.inbox.isPaused(session.id) || this.f.sessions.isInterrupting(session.id) || session.writer !== "workbench" ||
         this.runtime.exclusiveTurn?.(session.id) || this.store.findItems(session.id, "background", { state: "running" }, { limit: 1 }).length ||
         this.f.tasks.resourceQueues.some(q => q.holdsTask(task.id) || q.entries().some(e => e.sessionId === session.id && e.state !== "failed"))) return false;
@@ -1821,8 +1891,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           ? "先用 task_worker_review(action=inspect, taskId) 获取当前依据。确认调查在原地重复时，说明具体证据与接手计划，再用同一 reviewId 明确决定是否中断。"
             + (task.holderSwitch ? "换人仍在排队。如需在安全节点交给已指定的 Bot，用 action=switch。普通换人会等本轮结束。" : "如需原模型新上下文接手，用 action=refresh。")
           : "可用 task_message 收拢目标，或用 task_bots 核对可用人选。");
+    const label = workOrder(this.store, task.id) ? "团队工单执行复核" : "下级任务执行复核";
     this.queue({ id: `i-worker-watch-${key}`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id,
-      text: `【团队工单执行复核】${reason}。\n${stats}\n${action}` });
+      text: `【${label}】${reason}。\n${stats}\n${action}` });
     this.deliver();
     return "reviewed" as const;
   }
@@ -1993,12 +2064,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }).catch(error => this.log(`worker refresh: ${String(error)}`));
   }
 
-  private activeWorker(task: Task, turn: Extract<SessionItem, { type: "turn" }>) {
+  private activeWorker(task: Task, turn: Extract<SessionItem, { type: "turn" }>, observationOnly = false) {
     const owner = executionOwner(this.store, task.id);
     const pending = task.holderSwitch;
+    const order = workOrder(this.store, task.id);
     return (task.column === "doing" || turn.messagePurpose === "inquiry" && this.isReviewInquiry(task) && taskExecutionPermission(this.store, task.id) === "read-only") && !task.archivedAt && !task.lead &&
       (!pending || pending.by === "lead" && pending.state === "waiting" && !!pending.to) &&
-      owner?.id === turn.sessionId && owner.status === "running" && !!taskExecutionPermission(this.store, task.id) && workOrder(this.store, task.id)?.approved &&
+      owner?.id === turn.sessionId && owner.status === "running" && !!taskExecutionPermission(this.store, task.id) &&
+      (order ? order.approved : observationOnly && this.localObservation(task)) &&
       this.store.findItems(owner.id, "turn", {}, { newest: true, limit: 1 })[0]?.id === turn.id &&
       !this.store.listDecisions({ state: "open" }).some(d => d.taskId === task.id);
   }
@@ -2107,7 +2180,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
     if (notice.turnId) {
       const turn = this.store.getItem(notice.turnId), latest = this.results(source.id).at(-1);
-      if (notice.id.startsWith("i-worker-watch-") && (turn?.type !== "turn" || turn.state !== "running" || !this.activeWorker(source, turn))) return false;
+      if (notice.id.startsWith("i-worker-watch-") && (turn?.type !== "turn" || turn.state !== "running" || !this.activeWorker(source, turn, true))) return false;
       // Also withdraw progress queued by an older Host, before inbox dispatch or manual retry.
       if (source.lead && turn?.type === "turn" && turn.state === "completed") return false;
       if (turn?.type === "turn" && turn.state === "completed" && this.reportedDecision(source, turn)) return false;

@@ -12,6 +12,70 @@ function setup() {
 }
 afterEach(() => vi.useRealTimers());
 
+it("recognizes the same blocked database read through changing patterns and WAL, with one escalation per observation window", () => {
+  const { watch, notify } = setup();
+  watch.start(turn, undefined, true);
+  const observe = (i: number, detail: string, path = "E:/project/studio/.data/studio.db") => watch.observe({
+    ...read, id: "grep-" + i, name: "grep", kind: "search", input: JSON.stringify({ path, pattern: "id-" + i }), detail,
+  });
+  observe(1, "4424:[Omitted long matching line]");
+  observe(2, "No matches found");
+  expect(notify).not.toHaveBeenCalled();
+  observe(3, "binary file matches", "E:\\project\\studio\\.data\\studio.db-wal");
+  observe(3, "binary file matches");
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stage: "remind", reason: expect.stringContaining("bot_suggestion_status"),
+    evidence: { previous: "grep-1", current: "grep-3", kind: "search" } }));
+  for (let i = 4; i <= 159; i++) observe(i, "No matches found");
+  expect(notify.mock.calls.map(([s]) => s.stage)).toEqual(["remind", "review"]);
+  watch.progress("worker");
+  observe(160, "No matches found");
+  observe(161, "No matches found");
+  observe(162, "actual result");
+  observe(163, "No matches found");
+  for (let i = 164; i < 200; i++) observe(i, "No matches found", "src/file.ts");
+  expect(notify).toHaveBeenCalledTimes(2);
+});
+
+it("reports repeated omitted tool output but does not flag ordinary unsuccessful source searches", () => {
+  const { watch, notify } = setup();
+  for (let i = 0; i < 5; i++) watch.observe({ ...read, id: "ordinary" + i, kind: "search", input: JSON.stringify({ path: "source.json", pattern: i }), detail: "No matches found" });
+  expect(notify).not.toHaveBeenCalled();
+  for (const [i, detail] of ["4:[Omitted long matching line]", "No matches found", "4:[Omitted long matching line]"].entries())
+    watch.observe({ ...read, id: "grep" + i, kind: "search", input: JSON.stringify({ path: "tmp/tool-results/long.json", pattern: i }), detail });
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: expect.stringContaining("nextOffset") }));
+});
+
+it("escalates repeated MCP schema or transport failures, resets on success and ignores normal polls", () => {
+  const { watch, notify } = setup();
+  const attempt = (i: number, detail: string, ok = false) => watch.observe({ ...read, id: "call-" + i, name: "mcp__amo__git_history", kind: "mcp",
+    status: ok ? "completed" : "failed", input: JSON.stringify({ operation: "query-" + i }), detail });
+  for (let i = 0; i < 9; i++) attempt(i, "waiting", true);
+  attempt(9, "MCP error -32602");
+  attempt(10, "Invalid arguments for tool");
+  attempt(11, "got new result", true);
+  attempt(12, "transport closed");
+  attempt(13, "ECONNREFUSED");
+  expect(notify).not.toHaveBeenCalled();
+  attempt(14, "EPIPE");
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: expect.stringContaining("连接中断") }));
+  watch.progress("worker");
+  for (let i = 15; i < 18; i++) attempt(i, "Invalid arguments for tool: secret " + i);
+  expect(notify.mock.calls.at(-1)?.[0]).toMatchObject({ reason: expect.stringContaining("参数校验") });
+  expect(JSON.stringify(notify.mock.calls)).not.toContain("secret");
+});
+
+it("groups timeouts only for the same target and reports directly if a worker cannot take a reminder", () => {
+  const { watch, notify } = setup();
+  notify.mockReturnValue("reviewed");
+  for (const [i, path] of ["dirA", "dirA", "dirB", "dirB", "dirB", "dirB"].entries()) {
+    watch.observe({ ...read, name: "grep", id: "search-" + i, kind: "search", input: JSON.stringify({ path, pattern: i }),
+      status: "failed", detail: "Ripgrep search timed out after 20 seconds" });
+  }
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: expect.stringContaining("检索反复超时"),
+    evidence: { previous: "search-2", current: "search-4", kind: "search" } }));
+  expect(watch.status("worker")?.stage).toBe("reviewed");
+});
+
 const compaction = { ...base, type: "compaction", state: "completed", trigger: "auto", id: "compact" } as const;
 
 it.each([true, false])("never infers a stall from time, counters, returns or compaction alone (read-only %s)", async readOnly => {

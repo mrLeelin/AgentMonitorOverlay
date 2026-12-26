@@ -534,6 +534,14 @@ async function historyDiskFile(dir: string, path: string, run: HistoryRun) {
   throw new GitError("请指定文件。", "failed");
 }
 
+function uniformEndings(text: string | null) {
+  if (!text?.includes("\n")) return;
+  if (!text.includes("\r")) return "LF";
+  // Only a uniform conversion is reversible from two labels. Keep mixed or
+  // standalone CR bytes visible in the original patch.
+  if (!/(?:^|[^\r])\n|\r(?!\n)/.test(text)) return "CRLF";
+}
+
 async function historyDiff(dir: string, path: string, ref: string, toRef: string | undefined, run: HistoryRun) {
   if (/[*?"<>|]/.test(path) || path.split("/").some(part => /[. ]$|^(?:\.git|git~\d+)$|^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part))) {
     throw new GitError("请指定项目内单个普通文件，不能使用 Git 私有路径、设备名或通配符。", "failed");
@@ -549,10 +557,14 @@ async function historyDiff(dir: string, path: string, ref: string, toRef: string
   if (before === null && after === null) throw new GitError("两边都没有此文件，请核对路径和提交。", "failed");
   if (before?.includes("\0") || after?.includes("\0")) throw new GitError("不能比较二进制文件。", "failed");
   const status = before === after ? "unchanged" : before === null ? "added" : after === null ? "deleted" : "modified";
-  const output = status === "unchanged" ? "" : createTwoFilesPatch(before === null ? "/dev/null" : "a/" + path, after === null ? "/dev/null" : "b/" + path,
-    before ?? "", after ?? "", undefined, undefined, { context: 3, headerOptions: FILE_HEADERS_ONLY, timeout: 250, maxEditLength: 4000 });
-  if (output === undefined || Buffer.byteLength(output) > HISTORY_MAX_BYTES) throw new GitError("差异计算超限或输出超过 256 KiB。", "too-large");
-  return { commit, toCommit, path, status, output };
+  const from = uniformEndings(before), to = uniformEndings(after);
+  const convert = from && to && from !== to;
+  const left = convert ? before!.replaceAll("\r\n", "\n") : before ?? "";
+  const right = convert ? after!.replaceAll("\r\n", "\n") : after ?? "";
+  const output = status === "unchanged" || (convert && left === right) ? "" : createTwoFilesPatch(before === null ? "/dev/null" : "a/" + path, after === null ? "/dev/null" : "b/" + path,
+    left, right, undefined, undefined, { context: 3, headerOptions: FILE_HEADERS_ONLY, timeout: 250, maxEditLength: 4000 });
+  if (output === undefined || Buffer.byteLength(output) > HISTORY_MAX_BYTES) throw new GitError("差异计算超限或输出超过 256 KiB。请用 show 结合 startLine 或 findText 分段核对，不要重复请求全文件差异。", "too-large");
+  return { commit, toCommit, path, status, ...(convert && { lineEndings: { from, to, onlyChange: left === right } }), output };
 }
 
 export async function readSessionHistory(dir: string, input: { operation: "log" | "show" | "diff" | "find" | "grep"; fileName?: string; nameContains?: string; ignoreCase?: boolean; ref?: string; toRef?: string; path?: string; limit?: number; startLine?: number; findText?: string }) {

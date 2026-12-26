@@ -1,6 +1,7 @@
 import { assignmentPermission } from "../botdata/data.js";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -25,7 +26,7 @@ it("keeps the independent grants, file scope and product order",()=>{
   for(const change of [{commit:false},{push:false},{members:{...input.members,git:"a"}},{paths:["../outside"]},{paths:["src/*"]},{notes:""},{releases:[{...input.releases[0],publish:false}]}])
     expect(()=>releaseRequest({...input,...change})).toThrow();
 });
-async function setup(disablePeer?:string) {
+async function setup(disablePeer?:string, withRepository=false) {
   const root=mkdtempSync(join(tmpdir(),"amo-release-test-")), store=new Store(join(root,"studio.db"));
   const profiles:ModelProfile[]=[{id:"work-mock",label:"Mock",runtime:"codex",provider:null,model:null}];
   const servers=new FakeServers(profiles);
@@ -43,7 +44,16 @@ async function setup(disablePeer?:string) {
   });
   const host=new HostService(store,new CodexRuntime({store,servers,profiles}),profiles,{commonDir:join(root,"common")});
   dispose.push(async()=>{host.duty.stop();await servers.close();store.close();await removeTempDir(root);});
-  const project=host.projects.addWorkspace({path:root,name:"Demo"});
+  const path=withRepository?join(root,"project"):root;
+  if (withRepository) {
+    mkdirSync(path);
+    const run=(...args:string[])=>execFileSync("git",args,{cwd:path,windowsHide:true,stdio:"ignore"});
+    run("init","-q");
+    writeFileSync(join(path,"work.txt"),"version one");
+    run("add","work.txt");
+    run("-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","initial");
+  }
+  const project=host.projects.addWorkspace({path,name:"Demo"});
   const bot=(name:string)=>host.bots.save({name,profileId:"work-mock",purpose:"测试",workspaceId:project.id,enabled:true,memory:"",
     preferences:name===disablePeer?{...DEFAULT_BOT_PREFERENCES,allowPeerCollaboration:false}:undefined}).id;
   const members={fix:bot("修复员"),git:bot("提交员"),publish:bot("发版员")};
@@ -231,6 +241,43 @@ it("chooses peers for a direct goal without granting Git or publication via ordi
   expect(git).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();
 },30000);
+
+it.each(["clean","modified","untracked","hidden","in-place","release"] as const)("keeps the right input for a newly coordinated repair and review (%s)",async mode=>{
+  const {host,store,plan,source,idle,project,git,release}=await setup(undefined,true);
+  if (mode==="hidden") execFileSync("git",["update-index","--assume-unchanged","work.txt"],{cwd:project.path,windowsHide:true});
+  if (mode==="modified" || mode==="hidden") writeFileSync(join(project.path,"work.txt"),"existing change");
+  if (mode==="untracked") writeFileSync(join(project.path,"other.txt"),"existing input");
+  const text=mode==="in-place"?"请在原目录安排机器人修复启动问题，再验证。":mode==="release"?"安排机器人修复启动问题，提交推送后继续发版。":"请安排机器人修复启动问题，再验证。";
+  if (mode==="in-place") {
+    store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"请在原目录只读分析启动问题，不改文件。",fromPerson:true,createdAt:new Date().toISOString()});
+    await expect(plan.propose(source,{jobs:[{bot:"修复员",instruction:"修复启动问题",write:true},{bot:"提交员",instruction:"验证修复结果"}]})).rejects.toThrow();
+  }
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
+  const receipt=await plan.propose(source,{jobs:[{bot:"修复员",instruction:"修复启动问题",write:true},{bot:"提交员",instruction:"验证修复结果"}]});
+  expect(receipt.status).toBe("已派卡");
+  const first=receipt.taskIds[0]!, second=receipt.taskIds[1]!;
+  const manager=store.getTask(first)!.managerTaskId!;
+  const lead=await idle(manager);
+  await host.taskPlans.startReady();
+  const worker=await idle(first);
+  const cwd=store.getSession(worker)!.cwd??project.path;
+  expect(host.taskPlans.worktrees.hasLeadTree(manager,project.id)).toBe(mode==="clean");
+  if (mode==="clean") {
+    expect(cwd).not.toBe(project.path);
+    writeFileSync(join(cwd,"work.txt"),"verified change");
+    writeFileSync(join(project.path,"work.txt"),"parallel change");
+    const checks=store.getTask(first)!.requiredChecks?.map(c=>({requiredId:c.id,criterion:c.criterion,status:"verified" as const,detail:"通过"}));
+    const result=host.orchestration.submit(worker,"已修复","检查", {acceptanceChecks:checks?.length?checks:[{criterion:"修复",status:"verified",detail:"通过"}]});
+    host.orchestration.review(lead,result.id,true,"已验证");
+    await host.taskPlans.startReady();
+    const reviewer=store.getSession(await idle(second))!;
+    expect(reviewer.cwd).toBe(cwd);
+    expect(readFileSync(join(reviewer.cwd!,"work.txt"),"utf8")).toBe("verified change");
+    expect(readFileSync(join(project.path,"work.txt"),"utf8")).toBe("parallel change");
+  } else expect(cwd).toBe(project.path);
+  expect(git).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+},30_000);
 
 it("queues the delegated repair first and starts read-only verification only after acceptance",async()=>{
   const {host,plan,source,store,idle,git,release,request}=await setup();

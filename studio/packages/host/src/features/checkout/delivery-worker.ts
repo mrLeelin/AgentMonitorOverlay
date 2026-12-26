@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { HostError } from "../../core/shared.js";
-import { localGit, treeChanges } from "./snapshot.js";
+import { localGit, testTreeSnapshot, treeChanges } from "./snapshot.js";
 
 function computeOne(target: { id: string; cwd: string; baseCommit: string }, kind: "topic" | "plane" | "topic-frozen") {
   const head = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
@@ -8,7 +8,9 @@ function computeOne(target: { id: string; cwd: string; baseCommit: string }, kin
   return { head, changes: treeChanges(target, kind) };
 }
 
-if (Array.isArray(workerData.jobs)) {
+if (workerData.preview) {
+  parentPort!.postMessage(testTreeSnapshot(workerData.cwd, undefined, [], true));
+} else if (Array.isArray(workerData.jobs)) {
   const results = workerData.jobs.map((job: { id: string; target: { id: string; cwd: string; baseCommit: string }; kind: "topic" | "plane" | "topic-frozen" }) => {
     try {
       return { id: job.id, ...computeOne(job.target, job.kind) };

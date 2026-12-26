@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
@@ -5,7 +6,10 @@ import { GitError, readSessionHistory } from "../repository/git.js";
 
 const historyRef = z.string().min(1).max(200).regex(/^[^\s\x00-\x1f:]+$/);
 const historyInput = z.strictObject({
-  operation: z.enum(["log", "show", "diff", "find", "grep"]).optional().describe("Defaults to log. Specify show to read a file at a commit."),
+  operation: z.enum(["log", "show", "diff", "find", "grep", "status"]).optional().describe("Default log. Use status alone in a managed main session to compare the current checkout with the last test evidence. Only commit, never the version suffix, is a Git ref."),
+  compareTaskId: z.string().min(1).max(200).optional().describe("Only for status. A lead may compare a direct report's latest evidence for the same checkout. Omit to check your own card."),
+  offset: z.number().int().nonnegative().optional().describe("Continue status or diff with its nextOffset and diffId. Preserve all other options."),
+  diffId: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("The first page's diffId. Required for offset > 0 to prevent mixing revisions."),
   ref: historyRef.optional(),
   toRef: historyRef.optional().describe("Only for diff. Omit for the working tree, or give the second local commit."),
   // SDK schema parsing drops undeclared arguments before run(). A discarded commit can show HEAD as old evidence.
@@ -25,7 +29,7 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
   return [{
     name: "git_history",
     title: "只读 Git 历史",
-    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. Use operation=find with ref and fileName (exact) or nameContains (substring) to locate files in the frozen project before show or diff; optional path restricts find to a directory. Use operation=grep with ref (default HEAD), findText (literal string) and optional path/ignoreCase to search across committed text files (returns matches: [] when not found, never errors on 0 matches). operation=log lists commits from ref (default HEAD). operation=show reads a commit patch, a directory listing if path is a directory, or a committed text file; for long files supply findText (matched=false means no literal match) or startLine (limit default 20, max 400 for show, max 100 for log/find/grep). operation=diff requires ref and one project-relative file path (compare against disk or supply toRef). Each input file and Git or diff output is limited to 256 KiB. Requires a local project session.",
+    description: "Read local Git history in this AMO session's checkout, including in read-only tasks without Bash. Use operation=status alone on your managed card to obtain the current commit, test version and changed paths since its previous delivery. A direct manager in the same checkout may supply compareTaskId. The version suffix is not a Git ref. Use operation=find with ref and fileName (exact) or nameContains (substring) to locate files in the frozen project before show or diff; optional path restricts find to a directory. Use operation=grep with ref (default HEAD), findText (literal string) and optional path/ignoreCase to search across committed text files (returns matches: [] when not found, never errors on 0 matches). operation=log lists commits from ref (default HEAD). operation=show reads a commit patch, a directory listing if path is a directory, or a committed text file; for long files supply findText (matched=false means no literal match) or startLine (limit default 20, max 400 for show, max 100 for log/find/grep). operation=diff requires ref and one project-relative file path (compare against disk or supply toRef). For a paged diff, repeat the call with diffId and offset=nextOffset until nextOffset is null. Uniform LF/CRLF conversions are reported in lineEndings separately from the code patch. onlyChange=true means only line endings changed. Each input file and Git or diff output is limited to 256 KiB. Requires a local project session.",
     inputSchema: historyInput.shape,
     readOnly: true,
     autoApprove: true,
@@ -38,7 +42,12 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
       }
       const input = historyInput.safeParse(args);
       if (!input.success) return fail("请核对 Git 历史操作、引用、相对路径和条数。起始行从 1 开始，查找文本须为单行。");
-      const { operation = "log", base, commit, ...query } = input.data;
+      const { operation = "log", base, commit, compareTaskId, offset, diffId, ...query } = input.data;
+      if (compareTaskId && operation !== "status") return fail("compareTaskId 仅适用于 status。");
+      if (operation !== "diff" && operation !== "status" && (offset !== undefined || diffId)) return fail("offset 和 diffId 仅适用于 diff 或 status。");
+      if (offset && !diffId) return fail("续读差异时请带上首页的 diffId 和 nextOffset 给出的 offset。");
+      if (operation === "status" && (base || commit || Object.values(query).some(value => value !== undefined)))
+        return fail("核对工作区请只传 operation=status，直属主控可另填 compareTaskId。不要传指纹、ref、path 或 limit。");
       if (base !== undefined || commit !== undefined) {
         if (query.ref !== undefined || query.toRef !== undefined) return fail("请只使用一组版本字段，避免混用 ref/toRef 和 base/commit。");
         if (operation === "diff") {
@@ -53,8 +62,26 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
       const cwd = session.cwd ?? workspace.path;
       try {
         if (task) service.taskPlans.worktrees.assertStartable(task.id, cwd, false);
-        return json(await readSessionHistory(cwd, { ...query, operation }));
+        if (operation === "status") return json(await service.orchestration.testChanges(session.id, cwd, compareTaskId, offset, diffId));
+        const result = await readSessionHistory(cwd, { ...query, operation });
+        if (operation !== "diff" || !("output" in result) || typeof result.output !== "string" || (result.output.length <= 8000 && !diffId && !offset)) return json(result);
+        // The SDK files a long tool response as an escaped JSON line. Page before
+        // that happens, and bind continuation to the exact comparison, not just HEAD.
+        const key = createHash("sha256").update(JSON.stringify(result)).digest("hex");
+        if (diffId && key !== diffId) return fail("差异在续读期间发生变化。请重新核对工作区，从首段读取，不要拼接新旧内容。");
+        const start = offset ?? 0, length = result.output.length;
+        if (start >= length) return fail("差异读取位置无效，请使用上一段返回的 nextOffset。");
+        let end = Math.min(start + 8000, length);
+        if (end < length) {
+          const newline = result.output.lastIndexOf("\n", end - 1);
+          if (newline > start + 4000) end = newline + 1;
+          else if (/[\uD800-\uDBFF]/.test(result.output[end - 1]!)) end--;
+        }
+        return json({ ...result, output: result.output.slice(start, end), length, offset: start, truncated: end < length,
+          nextOffset: end < length ? end : null, diffId: key });
       } catch (err) {
+        if (err instanceof GitError && [query.ref, query.toRef].some(ref => ref && /^(?:[a-f\d]{40}\/)?[a-f\d]{64}$/i.test(ref)))
+          return fail(err.message + " 若引用的是 Studio 实测指纹，请用 operation=status 查询工作区，ref 使用返回的 commit。");
         if (err instanceof GitError || err instanceof HostError) return fail(err.message);
         throw err;
       }

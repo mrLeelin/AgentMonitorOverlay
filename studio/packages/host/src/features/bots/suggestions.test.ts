@@ -8,6 +8,23 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { BOT_SUGGESTION_MEMORY_MS, BotSuggestions, patrolClues } from "./suggestions.js";
 
+it("does not guess a colliding prefix, old status or a record from a different project", () => {
+  const store = new Store(":memory:");
+  const suggestions = new BotSuggestions(store, () => {});
+  try {
+    const first = "aaaaaaaa-0000-4000-8000-001234567890";
+    const record = { id: first, botId: "bot", title: "原建议", status: "open", updatedAt: new Date().toISOString() };
+    store.setKv("bots.suggestions:bot", JSON.stringify([record, { ...record, id: first.slice(0, -1) + "1" },
+      { ...record, id: first.replace("aaaaaaaa", "bbbbbbbb"), status: "adopted", updatedAt: "2020-01-01T00:00:00Z" }]));
+    expect(suggestions.status("bot", ["AAAAAAAA", first, "bbbbbbbb", first]).suggestions).toMatchObject([
+      { status: "ambiguous" }, { status: "open", id: first }, { status: "unknown" },
+    ]);
+    expect(suggestions.status("bot", [first], { taskId: "other", workspaceId: "other" }).suggestions).toEqual([{ ref: first, status: "unknown" }]);
+    store.setKv("bots.suggestions:bot", "broken");
+    expect(() => suggestions.status("bot", [first])).toThrow(/损坏/);
+  } finally { store.close(); }
+});
+
 it("keeps one open suggestion per title, suppresses what the person handled recently, and caps open ones", () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-bot-suggestions-"));
   const store = new Store(join(root, "studio.db"));

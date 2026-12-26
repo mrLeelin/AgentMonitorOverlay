@@ -120,11 +120,11 @@ describe("AMO MCP", () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "bot_ask", "bot_collaborate", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "gorilla_dm_send", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_group_watch", "gorilla_people_find", "handoff_submit", "list_file_marks",
+      "amo_guide", "amo_whoami", "board_list", "bot_ask", "bot_collaborate", "bot_suggestion_status", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "gorilla_dm_send", "gorilla_group_inbox", "gorilla_group_members", "gorilla_group_send", "gorilla_group_watch", "gorilla_people_find", "handoff_submit", "list_file_marks",
       "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "plan_review", "project_context", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_routes", "session_send", "session_start", "session_switch_worktree", "session_tree", "task_bots", "task_command_recovery", "task_decision_answer", "task_describe", "task_get", "task_holder_set", "task_lead_bots", "task_management", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_plan_models", "task_plan_propose", "task_read_reply", "task_read_result", "task_review_result", "task_set_lead", "task_submit_result", "task_update", "task_worker_review", "task_workflow", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_save", "topic_memory_search", "view_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "canvas_read", "context_get", "duty_list", "git_history", "gorilla_group_inbox", "gorilla_group_members", "gorilla_people_find", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_routes", "session_tree", "task_bots", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_search",
+      "amo_guide", "amo_whoami", "board_list", "bot_suggestion_status", "canvas_read", "context_get", "duty_list", "git_history", "gorilla_group_inbox", "gorilla_group_members", "gorilla_people_find", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_routes", "session_tree", "task_bots", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "topic_docs", "topic_get", "topic_list", "topic_memory_get", "topic_memory_history", "topic_memory_search",
     ]);
     await client.close();
   });
@@ -242,6 +242,11 @@ describe("AMO MCP", () => {
     git("init", "-q", "-b", "main", "--separate-git-dir=" + admin);
     const write = (path: string, value: string | Buffer) => writeFileSync(join(cwd, path), value);
     const lines = "unrelated\n".repeat(1200);
+    const windows = "stable\n".repeat(3000);
+    write("Windows.cs", windows + "old\n");
+    write("Only.cs", "stable\n");
+    write("Mixed.cs", "a\nb\n");
+    write("Last.cs", "a\nb\n");
     write("Source.cs", lines + "old\n");
     write("gone.cs", "removed\n");
     write("sparse.cs", "hidden\n");
@@ -263,6 +268,11 @@ describe("AMO MCP", () => {
     git("update-index", "--assume-unchanged", "project/Source.cs");
     unlinkSync(join(cwd, "sparse.cs"));
     write("Source.cs", lines + "磁盘\n");
+    write("Windows.cs", windows.replaceAll("\n", "\r\n") + "new\r\n");
+    write("Only.cs", "stable\r\n");
+    write("Mixed.cs", "a\r\nb\n");
+    write("Last.cs", "a\r\nb");
+    write("paged.cs", "要核对的长文本🙂".repeat(2200) + "\n");
     write(".gitignore", "Test/ignored.cs\n");
     write("Test/ignored.cs", "ignored test\n");
     write("new.cs", "untracked\n");
@@ -295,6 +305,27 @@ describe("AMO MCP", () => {
       expect(disk.data.output).toContain("@@ -1198,4 +1198,4 @@");
       expect(disk.data.output).toContain("-old\n+磁盘\n");
       expect(disk.data.output.length).toBeLessThan(200);
+      const converted = await diff("Windows.cs");
+      expect(converted.data).toMatchObject({ status: "modified", lineEndings: { from: "LF", to: "CRLF", onlyChange: false }, output: expect.stringContaining("-old\n+new\n") });
+      expect(converted.data.output.length).toBeLessThan(200);
+      expect((await diff("Only.cs")).data).toMatchObject({ status: "modified", lineEndings: { from: "LF", to: "CRLF", onlyChange: true }, output: "" });
+      const mixed = await diff("Mixed.cs");
+      expect(mixed.data).toMatchObject({ status: "modified", output: expect.stringContaining("+a\r\n") });
+      expect(mixed.data).not.toHaveProperty("lineEndings");
+      expect((await diff("Last.cs")).data.output).toContain("No newline at end of file");
+      const page = await diff("paged.cs");
+      expect(page.data).toMatchObject({ truncated: true, offset: 0, diffId: expect.any(String) });
+      expect((await diff("paged.cs", { offset: page.data.nextOffset })).isError).toBe(true);
+      let part = page.data, patch = part.output;
+      while (part.nextOffset !== null) {
+        part = (await diff("paged.cs", { offset: part.nextOffset, diffId: part.diffId })).data;
+        expect(part.output).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+        patch += part.output;
+      }
+      expect(patch).toHaveLength(page.data.length);
+      expect(patch).toContain("要核对的长文本🙂".repeat(2200));
+      write("paged.cs", "changed\n");
+      expect((await diff("paged.cs", { offset: page.data.nextOffset, diffId: page.data.diffId })).isError).toBe(true);
       expect((await diff("Source.cs", { toRef: "main" })).data).toMatchObject({ commit: ref, toCommit: toRef, status: "modified", output: expect.stringContaining("-old\n+next commit\n") });
       expect((await diff("Test/file.cs")).data).toMatchObject({ status: "unchanged", output: "" });
       expect((await diff("Test\\ignored.cs")).data).toMatchObject({ path: "Test/ignored.cs", status: "added", output: expect.stringContaining("+ignored test") });
@@ -366,18 +397,50 @@ describe("AMO MCP", () => {
     }
   });
 
+  it("reads only specified suggestion statuses through the live project or the Bot's own chat, without adopting or dismissing", async () => {
+    const bot = service.bots.save({ name: "只读状态观察员", purpose: "检查建议", profileId: "p-ds", memory: "", enabled: true, workspaceId: importTask.workspaceId });
+    const home = await service.bots.home(bot.id);
+    const owner = await connect(MCP_TOKEN, identities.tokenFor(home.id, true));
+    const local = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
+    const foreign = await connect(MCP_TOKEN, identities.tokenFor(configSessionId));
+    const anonymous = await connect(MCP_TOKEN);
+    const name = "bot_suggestion_status";
+    try {
+      const ids = Array.from({ length: 9 }, (_, i) => service.bots.suggest(home.id, { title: "建议 " + i, reason: "不会返回的原因", action: "不要执行的动作" }).suggestion.id);
+      const other = service.bots.suggest(home.id, { title: "范围外", reason: "r", action: "a" }).suggestion.id;
+      const args = { bot: bot.name, ids: ids.map((id, i) => i % 2 ? id.slice(0, 8) : id) };
+      const read = await call(local, name, args);
+      expect(read.data).toMatchObject({ botId: bot.id, suggestions: ids.map((id, i) => ({ id, title: "建议 " + i, status: "open" })) });
+      expect(JSON.stringify(read.data)).not.toMatch(/范围外|不会返回的原因|不要执行的动作|sessionId/);
+      expect(service.bots.suggestions.list(bot.id)).toHaveLength(10);
+      expect((await call(owner, name, { ids: [other] })).data.suggestions).toMatchObject([{ id: other, status: "open" }]);
+      for (const client of [foreign, anonymous]) expect((await call(client, name, args)).isError).toBe(true);
+      for (const ids of [[], ["*"], ["invalid!"], Array(21).fill(other)]) expect((await call(local, name, { bot: bot.id, ids })).isError).toBe(true);
+      expect((await call(owner, name, { ...args, bot: "其他机器人" })).isError).toBe(true);
+      service.bots.suggestions.settle(bot.id, ids[0]!, "dismiss");
+      service.bots.suggestions.settle(bot.id, ids[1]!, "adopt");
+      expect((await call(local, name, { bot: bot.id, ids: [ids[0], ids[1], "12345678-1234-1234-1234-123456789abc"] })).data.suggestions)
+        .toMatchObject([{ status: "dismissed" }, { status: "adopted" }, { status: "unknown" }]);
+      service.bots.save({ changes: { preferences: { ...bot.preferences, workProjectIds: [] } } }, bot.id);
+      expect((await call(local, name, args)).isError).toBe(true);
+    } finally {
+      await Promise.all([owner.close(), local.close(), foreign.close(), anonymous.close()]);
+      await service.tasks.archiveTask(home.taskId!);
+    }
+  });
+
   it("limits Bot identities to the chat tools before and after binding", async () => {
     const token = identities.issue(true);
     const client = await connect(MCP_TOKEN, token);
     const args = { requestId: "a".repeat(64), botId: "peer", text: "你在吗？" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
       expect(await call(client, "bot_group_ask", args)).toMatchObject({ isError: true });
       const bot = service.bots.save({ name: "群组工具测试", purpose: "检查工具作用域", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
       const chat = await service.bots.home(bot.id);
       try {
         identities.bind(token, chat.id);
-        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
+        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
         expect((await call(client, "bot_peers", {})).data).toEqual(expect.any(Array));
         service.bots.save({ ...bot, preferences: { allowPeerCollaboration: false, allowGroupAsk: true, inactiveDays: 7, notifications: { approval: false, completed: false, failed: false } } }, bot.id);
         expect((await call(client, "bot_peers", {})).content[0]?.text).toContain("开启主动协作");
@@ -481,7 +544,7 @@ describe("AMO MCP", () => {
     const submit = vi.spyOn(service.teamTasks.planeFeedback, "submit").mockResolvedValue("root");
     const args = { jobId: "job", resultId: "result", request: "再看王工的反馈" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review", "team_bot_feedback", "team_bot_orders"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review", "team_bot_feedback", "team_bot_orders"]);
       expect((await call(client, "team_bot_orders")).data).toEqual([]);
       const item = { sessionId: chat.id, type: "user" as const, createdAt: new Date().toISOString(), text: args.request };
       store.appendItem({ ...item, id: "relay-feedback", raw: { runtime: "codex", method: "user/inbox" } });
@@ -623,6 +686,31 @@ describe("AMO MCP", () => {
     expect(res.status).toBe(401);
   });
 
+  it("explains how to read a pinned sibling delivery while preserving every explicit task scope", async () => {
+    const manager = store.createTask({ title: "原主管", workspaceId: importTask.workspaceId!, topicId, lead: true });
+    const create = (title: string) => store.createTask({ title, workspaceId: importTask.workspaceId!, topicId, managerTaskId: manager.id });
+    const impl = create("实现"), check = create("复核"), another = create("其他");
+    const main = (task: Task) => store.createSession({ ...store.getSession(mainSessionId)!, id: undefined, taskId: task.id, status: "idle", runtimeRef: null });
+    const result = service.orchestration.submit(main(impl).id, "完成验证", "实际证据", { acceptanceChecks: [{ criterion: "验证", status: "verified", detail: "实际证据" }] });
+    const client = await connect(MCP_TOKEN, identities.tokenFor(main(check).id));
+    const read = (taskId?: string) => call(client, "task_read_result", { taskId, resultId: result.id, section: "evidence" });
+    try {
+      expect((await read(check.id)).isError).toBe(true);
+      service.sharedContext.setPrerequisites(check.id, [result.id]);
+      service.sharedContext.setPrerequisites(another.id, [result.id]);
+      const mismatch = await read(check.id);
+      expect(mismatch.isError).toBe(true);
+      expect(mismatch.content[0]?.text).toContain("省略 taskId");
+      for (const id of [undefined, impl.id]) expect((await read(id)).data.result).toMatchObject({ taskId: impl.id, id: result.id });
+      expect((await read(another.id)).isError).toBe(true);
+      service.sharedContext.setPrerequisites(check.id, []);
+      expect((await read()).isError).toBe(true);
+    } finally {
+      await client.close();
+      for (const task of [check, another, impl, manager]) await service.tasks.archiveTask(task.id);
+    }
+  });
+
   it("exposes compact tree checks and complete result pages through the read-only MCP credential", async () => {
     const manager = store.createTask({ title: "分页验证主控", workspaceId: importTask.workspaceId!, topicId, lead: true });
     const child = store.createTask({ title: "分页验证执行", workspaceId: importTask.workspaceId!, topicId, managerTaskId: manager.id });
@@ -634,6 +722,7 @@ describe("AMO MCP", () => {
       expect(summary.data.tasks.find((t: { taskId: string }) => t.taskId === child.id)).toMatchObject({ latestResult: { id: result.id }, acceptedCurrent: false });
       expect(JSON.stringify(summary.data)).not.toContain(result.summary);
       const first = await call(client, "task_read_result", { taskId: manager.id, resultId: result.id });
+      expect((await call(client, "task_read_result", { taskId: manager.id, resultId: result.id, section: "all" })).data).toEqual(first.data);
       expect(first.data.nextOffset).toBe(6000);
       const last = await call(client, "task_read_result", { taskId: manager.id, resultId: result.id, offset: first.data.nextOffset });
       expect(last.data.nextOffset).toBeNull();

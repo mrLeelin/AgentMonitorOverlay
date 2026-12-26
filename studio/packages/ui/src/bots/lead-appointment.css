@@ -142,7 +142,7 @@
 .lead-workflow-compact-row:hover { background: var(--chip); }
 .lead-workflow-compact-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .lead-workflow-compact-state { flex: none; font-size: 11px; white-space: nowrap; color: var(--text-dim); }
-.lead-workflow-compact-state[data-tone="ok"] { color: var(--running-text); }
+.lead-workflow-compact-state[data-tone="ok"], .lead-workflow-compact-state[data-tone="running"] { color: var(--running-text); }
 .lead-workflow-compact-state[data-tone="attention"] { color: var(--attention); }
 .lead-workflow-compact-state[data-tone="error"] { color: var(--error-text); }
 .lead-workflow-compact-item { justify-self: start; text-align: left; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

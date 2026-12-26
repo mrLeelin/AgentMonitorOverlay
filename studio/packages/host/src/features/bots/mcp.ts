@@ -64,6 +64,14 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: (args) => writeAsync(caller, (c) => service.bots.replyToPeer(c.sessionId, String(args.requestId),
       args.stage as "accepted" | "progress" | "completed", String(args.text), String(args.operationId))),
   }, {
+    name: "bot_suggestion_status", title: "核对指定的机器人建议", readOnly: true, autoApprove: true,
+    description: "Check known suggestion IDs together via Studio, never via text searches of studio.db or logs. Supply bot (exact name or id) in this project, or omit in the Bot's own chat. Returns title, id, updatedAt and open/adopted/dismissed. For ambiguous use the full ID. Unknown is unverified, not proof of completion or removal. Read only, does not accept, dismiss or run suggestions.",
+    inputSchema: { bot: z.string().trim().min(1).max(120).optional(), ids: z.array(z.string().min(8).max(36)).min(1).max(20) },
+    run: args => answer(() => {
+      if (!caller) throw new HostError("read_only", "请在本机任务或机器人主会话中核对建议。");
+      return service.bots.suggestionStatus(caller.sessionId, args.bot, args.ids);
+    }),
+  }, {
     name: BOT_SUGGEST_TOOL, title: "给用户提建议", readOnly: false, autoApprove: true,
     description: "File one suggestion on your Bot home page: something the person should look at or that is worth doing, found on a patrol (巡视) or while working. One matter per call. action is written as the message the person would send you to do it. links are URLs or project paths. The person adopts it (it prefills a new chat with you) or dismisses it; a suggestion with the same title updates the open one, and one the person handled recently is not shown again. Do not use it to report progress.",
     inputSchema: { title: z.string().min(1).max(80), reason: z.string().min(1).max(2000), action: z.string().min(1).max(4000),

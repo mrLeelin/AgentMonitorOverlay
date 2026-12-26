@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import type { TaskWorktreeTarget, TaskWorktreeEvidence } from "@amo-studio/protocol";
@@ -329,8 +329,28 @@ function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: 
   return { changedPaths, changeDigest: digest.digest("hex"), workingTreeDirty: dirty };
 }
 
+export type TestTreeSnapshot = { version: string; changedPaths: string[]; projectPrefix?: string; fileDigests?: (string | null)[] };
+
+// These bounded, project-local hints identify files worth checking. Only the full
+// version below can prove equality (it also covers the index, submodules and fixtures).
+function describeChanges(repo: string, root: string, changedPaths: string[]) {
+  const projectPrefix = root === repo ? "" : relative(repo, root).replaceAll("\\", "/") + "/";
+  let remaining = 8 * 1024 * 1024;
+  const fileDigests = changedPaths.slice(0, 512).map(path => {
+    if (!path.startsWith(projectPrefix) || path.split("/").some(p => !p || p === "." || p === "..")) return null;
+    const file = join(repo, path);
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > Math.min(remaining, 1024 * 1024) || realpathSync.native(file) !== file) return null;
+      remaining -= stat.size;
+      return createHash("sha256").update(readFileSync(file)).digest("hex");
+    } catch { return null; }
+  });
+  return { projectPrefix, fileDigests };
+}
+
 /** Only for a scoped delivery or explicit reuse. Queue status and board refreshes never scan a checkout. */
-export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo: string, tracked: (glob: string) => string[]) => string[], allowed: string[] = []): { version: string; changedPaths: string[] } | undefined {
+export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo: string, tracked: (glob: string) => string[]) => string[], allowed: string[] = [], describe = true): TestTreeSnapshot | undefined {
   try {
     // Only a delivery or explicit reuse pays for checking nested and ignored inputs.
     const root = realpathSync.native(cwd);
@@ -346,10 +366,12 @@ export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo:
     const digest = createHash("sha256").update(snapshot.changeDigest!);
     const omit = exclusions(allowed);
     hashUntracked(digest, cwd, ignored.filter(file => !omit(file)));
+    const changedPaths = snapshot.changedPaths ?? [];
+    const hints = describe ? describeChanges(repo, root, changedPaths) : undefined;
     if (head === localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}")) {
-      return { version: head + "/" + digest.digest("hex"), changedPaths: snapshot.changedPaths ?? [] };
+      return { version: head + "/" + digest.digest("hex"), changedPaths, ...hints };
     }
   } catch { /* Missing or unreadable data cannot establish equality. */ }
 }
 
-export const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd)?.version;
+export const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, undefined, [], false)?.version;

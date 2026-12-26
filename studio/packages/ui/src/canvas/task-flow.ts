@@ -14,7 +14,9 @@ export function managementFlow(task: Task, status: SessionStatus | null, result?
   if (status === "error" || status === "interrupted") return { state: "error", label: status === "error" ? "运行出错" : "已中断" };
   const current = result?.managerTaskId === task.managerTaskId ? result : undefined;
   if (current?.state === "submitted") return { state: "submitted", label: "提交 · 待验收", direction: "reverse" };
-  if (current?.state === "returned") return { state: "returned", label: "退回修改", ...(status === "running" ? { direction: "forward" as const } : {}) };
+  if (current?.state === "returned") return status === "running"
+    ? { state: "running", label: "重新执行中", direction: "forward" }
+    : { state: "returned", label: "退回修改" };
   if (status === "running") return { state: "running", label: "执行中", direction: "forward" };
   if (current?.state === "accepted" && task.column === "done") return { state: "accepted", label: "已验收" };
   return null;

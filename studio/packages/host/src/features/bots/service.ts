@@ -14,7 +14,7 @@ import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { isOrderWorker, orderWorkerSession } from "../../store/work-order-identity.js";
 import { hasOpenBotOrders } from "../../store/work-order.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
-import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote } from "../botdata/data.js";
+import { assertBotsEnabled, assertBotTaskEnabled, botsEnabled, botInstructions, botPermission, enabledExecutorBot, isBotHome, isBotTask, taskExecutor, withProjectNote } from "../botdata/data.js";
 import { TASK_CAPABILITY_GUIDANCE } from "../../guidance/task-capability.js";
 import { newId } from "../../store/store.js";
 import { TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
@@ -248,6 +248,35 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
   /** bot_suggest: only the Bot's own local chats file suggestions, and only into that Bot's home page. */
   suggest(sessionId: Id, raw: Record<string, unknown>) {
     return this.suggestions.add(this.ownBot(sessionId, "提交建议"), sessionId, raw);
+  }
+
+  suggestionStatus(sessionId: Id, bot: unknown, ids: unknown) {
+    assertBotsEnabled(this.store);
+    const session = this.requireSession(sessionId);
+    const task = session.taskId && this.store.getTask(session.taskId);
+    const denied = () => new HostError("read_only", "只能在本机有效主会话核对本项目指定机器人的建议，机器人聊天只能核对自己的建议。请核对项目、机器人和当前权限，不要搜索数据库。");
+    if (!task || task.remote || task.archivedAt || session.archivedAt || session.holderRetired || session.kind !== "main" ||
+        session.parentId || session.writer === "archived" || isRemoteCopy(session) || session.workspaceId !== task.workspaceId) throw denied();
+    assertBotTaskEnabled(this.store, task.id);
+    if (session.botLeadTerm && !activeManagementTerm(this.store, session)) throw denied();
+    const own = isBotTask(this.store, task.id) ? this.ownBot(sessionId, "核对建议") : undefined;
+    if (own && !isBotHome(this.store, sessionId)) throw denied();
+    const name = typeof bot === "string" ? bot.trim() : "";
+    if (!name && !own) throw new HostError("bad_request", "请提供建议来源机器人的完整名称或 ID。");
+    if (own && !name) return this.suggestions.status(own, ids);
+    const rows = this.store.db.prepare("SELECT id, task_id FROM studio_bots WHERE (id = ? OR name_key = ?) AND " + activeBot).all(name, name.normalize("NFKC").toLowerCase());
+    const target = rows.length === 1 ? rows[0] : undefined;
+    if (!target || typeof target.id !== "string" || typeof target.task_id !== "string") throw denied();
+    if (own) {
+      if (target.id !== own) throw denied();
+      return this.suggestions.status(own, ids);
+    }
+    const workspace = this.store.getWorkspace(task.workspaceId);
+    const info = enabledExecutorBot(this.store, target.id);
+    if (!workspace || info.workspaceId !== workspace.id || !botCanSeeProject({ id: target.id, preferences: info.preferences }, workspace)) throw denied();
+    const actor = session.botLeadTerm?.botId ?? task.holderBot?.id;
+    if (actor && !botCanSeeProject({ id: actor, preferences: enabledExecutorBot(this.store, actor).preferences }, workspace)) throw denied();
+    return this.suggestions.status(target.id, ids, { taskId: target.task_id, workspaceId: workspace.id });
   }
 
   /**

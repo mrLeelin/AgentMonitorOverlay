@@ -18,6 +18,14 @@ const fail = (message:string) => new HostError("conflict", message);
 const reason = (error:unknown) => error instanceof Error ? error.message : "请核对原任务和执行记录。";
 const jobAt = (request:ReleaseRequest,role:ReleaseRole)=>request.jobs?.[Number(role.slice(3))];
 const writable = (request:ReleaseRequest,role:ReleaseRole)=>role==="fix" || !!jobAt(request,role)?.write;
+// Git/release grants are bound to the original folder. Only ordinary implementation
+// followed by another step can opt into the normal lead's shared checkout.
+function isolatedJobs(request:ReleaseRequest) {
+  const jobs=request.jobs;
+  if (!jobs?.some((job,i)=>job.write && i<jobs.length-1) || missingDetails(request)) return false;
+  const local=/原地|就地|(?:原|当前|现有)(?:的)?(?:项目|目录|工程|工作区|工作树)|未提交|(?:不要|不用|禁止|别|不建).{0,8}(?:工作树|worktree)|\bin[- ]place\b|\b(?:current|existing|original) (?:checkout|worktree|directory)\b/iu;
+  return ![request.request,...jobs.map(job=>job.instruction)].some(text=>local.test(text));
+}
 const followUp = "修复和验证均验收通过后，由主控对照本人原话和实际差异，列明已核实的文件和版本，只追问缺失的授权。不要要求重发完整指令，不得代为授权。";
 const title = { fix:"修复并验证", git:"提交与推送", publish:"发布与回读" };
 const id = z.string().min(1).max(160);
@@ -329,7 +337,8 @@ export class ReleasePlans {
       throw fail("请核对原话中的机器人，不能遗漏或替换人选。");
     const edits=/^(?:请|先|再|负责|帮我|直接|完成|并|排查并|检查并|定位并|\s)*(?:修复|修好|改动|修改|调整|优化|实现|开发|编写|新增|创建|重构|更新|改一下|改成|改为|补充|写入)/;
     const restricted=/只读|只看|只查|只分析|仅检查|仅分析|禁止|不得|不要|不许|暂不|无需|不改|别改|不动|不必|不用|先别|不需要|暂缓|取消|停止|如果|假如/;
-    const goal=text.replace(/^(?:那你|请你|麻烦你|帮忙|帮我|请|先|\s)*/u,"");
+    const start=text.replace(/^(?:那你|请你|麻烦你|帮忙|帮我|请|先|\s)*/u,"");
+    const goal=request.jobs ? start.replace(/^在(?:原|当前)(?:项目|目录|工作区|工作树)(?:中|里)?[，,\s]*/u,"") : start;
     const directed=automatic
       ? edits.test(goal) || /^(?:分析|排查|检查|复核|评审|审核|调查|整理|验证|测试|对比|总结|审查|审阅|核对|安排|协作|分工|接力|定位|设计|研究|调研|解决|处理|完成)/u.test(goal)
       : /先|再|后|依次|接力|顺序|接着|交给|协[作同]|安排|分工|然后|负责|提交|推送|发版|发布/.test(prose);
@@ -536,6 +545,8 @@ export class ReleasePlans {
     this.active.add(request.operation);
     try {
       run.error=undefined;
+      const isolate=!run.managerId && isolatedJobs(request) && await this.host.taskPlans.worktrees.cleanCollaborationBase(workspaceId,run.cwd);
+      if (this.all().some(r=>r.request.operation===request.operation && r.stopped)) throw fail("本次授权已撤销。");
       const original = this.store.getTask(run.original);
       const session = this.store.getSession(run.source);
       if (!original || !session || this.closedSource(original) || session.archivedAt || original.archivedAt || (original.botId ? this.host.bots.bot(original.botId).workspaceId : original.workspaceId)!==workspaceId || session.status==="running" ||
@@ -547,9 +558,10 @@ export class ReleasePlans {
       }
       const reminder=missingDetails(request)?followUp:"";
       if (!run.managerId) {
-        const result = await this.host.tasks.createTask({workspaceId,topicId:run.topic,lead:true,leadMode:"local",leadWorktree:false,
+        const result = await this.host.tasks.createTask({workspaceId,topicId:run.topic,lead:true,leadMode:"local",leadWorktree:isolate,
           title:"协作 · "+original.title.slice(0,45),
-          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。"+reminder+"原任务 "+original.id}
+          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。"+reminder+
+            (request.jobs ? "按分配的工作目录核对。版本变化用 git_history(operation=status) 对照改动；目录仍在变化时先说明阻塞和已确认的证据，等变更稳定后集中补验，不要反复退回同一张卡。" : "")+"原任务 "+original.id}
         },task=>{
           freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId));
           run.managerId=task.id; this.save(run);

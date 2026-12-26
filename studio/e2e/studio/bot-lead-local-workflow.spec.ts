@@ -145,7 +145,26 @@ for (const real of [false, true]) {
       await result(upstream.id, "returned");
       await stillWaiting("前置已退回");
       // 退回会唤醒执行会话，等它结束这一轮再发送修订指令。
-      if (!real) await expect.poll(async () => (await snapshot(own)).sessions.find((s) => s.id === worker.id)?.status, { timeout }).toMatch(/idle|completed/);
+      if (!real) {
+        const status = async () => (await snapshot(own)).sessions.find((s) => s.id === worker.id)?.status;
+        await expect.poll(status, { timeout }).toMatch(/idle|completed/);
+        await card(rootTitle).click();
+        const row = detail.locator(".lead-workflow-compact-row").filter({ hasText: upstreamTitle });
+        await expect(row).toContainText("已退回");
+        await submitMessage(own, worker.id, "继续核对上版反馈 [[slow]]");
+        await expect(row).toContainText("运行中 · 上版退回");
+        await expect(row.locator(".lead-workflow-compact-state")).toHaveAttribute("data-tone", "running");
+        const flow = page.locator(`[data-flow-task-id="${upstream.id}"]`).getByTestId("canvas-task-flow");
+        await expect(flow).toHaveAttribute("data-state", "running");
+        await expect(flow).toContainText("重新执行中");
+        await expect(card(upstreamTitle)).not.toHaveAttribute("data-returned", "true");
+        await row.scrollIntoViewIfNeeded();
+        await capture(own, info, "bot-lead-running-after-return");
+        await expect.poll(status, { timeout }).toMatch(/idle|completed/);
+        await expect(row).toContainText("已退回");
+        await expect(flow).toHaveAttribute("data-state", "returned");
+        await card(upstreamTitle).click();
+      }
       await submit(worker.id, "临时清单修订版", `${evidenceText}lark 四个字母，tern 四个字母。`, "根据本会话已经读取的两行内容，确认每项字母数后提交修订版。沿用原始工具输出，无需再次执行命令。");
       const childV2 = await result(upstream.id, "submitted", childV1.id);
       await stillWaiting("前置修订版待验收");

@@ -25,6 +25,7 @@ export function create(host: ModuleFactoryHost<"unity">) {
   let started = false;
   return {
     verification, editor, snapshotInputs: unitySnapshotInputs,
+    snapshotWorker: new URL("../../dist/features/unity/editmode/snapshot-worker.js", import.meta.url),
     plugins: {
       unity: {
         busy: () => editor.hasLiveTickets() || reviews.pluginBusy(),
@@ -42,8 +43,8 @@ export function create(host: ModuleFactoryHost<"unity">) {
     },
     register() {
       host.setCheckouts(() => reviews.worktreeCheckouts());
-      editor.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
-      editor.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
+      editor.version = path => testTreeSnapshot(path, unitySnapshotInputs, [], false)?.version;
+      editor.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files, false)?.version;
       editor.prepareSnapshots = (cwd, allowedList) => new Promise((resolve) => {
         const worker = new Worker(new URL("../../dist/features/unity/editmode/snapshot-worker.js", import.meta.url), { workerData: { cwd, allowedList }, execArgv: [] });
         const fallback = () => resolve({ head: null, versions: allowedList.map(() => undefined) });

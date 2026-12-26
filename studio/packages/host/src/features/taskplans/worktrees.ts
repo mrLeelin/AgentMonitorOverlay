@@ -434,6 +434,20 @@ export class TaskPlanWorktrees {
 
   hasLeadTree(rootId: Id, workspaceId: Id): boolean { return !!this.read(this.leadKey(rootId, workspaceId)); }
 
+  /** A new shared tree starts at HEAD. If that would lose an input, keep the original project. */
+  async cleanCollaborationBase(workspaceId: Id, cwd: string): Promise<boolean> {
+    const workspace = this.store.getWorkspace(workspaceId);
+    if (!workspace || workspace.archivedAt || isCommon(workspace) || workspace.path !== cwd) return false;
+    try {
+      const flags = ["-c", "core.fsmonitor=false"];
+      const changes = await git(cwd, [...flags, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"], 32_768, 3000);
+      if (changes) return false;
+      // A clean status alone misses assume-unchanged and skip-worktree entries.
+      const entries = await git(cwd, [...flags, "ls-files", "-v", "-z"], 8 * 1024 * 1024, 3000);
+      return !!entries && !/(?:^|\0)[a-zS] /.test(entries) && this.store.getWorkspace(workspaceId)?.path === cwd;
+    } catch { return false; }
+  }
+
   /**
    * A new top lead's execution policy (2026-12-02, at appointment): its shared trees, or with useTree false everyone in the
    * project folder. Its own project gets the tree at the selected commit or HEAD; a project without a commit runs in place, and another

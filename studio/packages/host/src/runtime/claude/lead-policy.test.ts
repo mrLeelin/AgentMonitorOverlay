@@ -3,11 +3,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
-import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, mockClaudeProvider } from "@amo-studio/testkit";
+import { defaultClaudeScript, MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, mockClaudeProvider } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime } from "../../host-runtimes.js";
-import { leadReadOnlyHooks, leadToolAllowed, managedWorkflowTool, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { leadReadOnlyHooks, leadToolAllowed, managedWorkflowTool, studioSearchProblem, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+
+it("redirects text searches of the active SQLite store to scoped tools without blocking fixtures or focused log searches", () => {
+  const cwd = join(tmpdir(), "project"), db = join(cwd, "studio", ".data", "studio.db");
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    expect(studioSearchProblem(db, cwd, "Grep", { path: db + suffix })).toContain("bot_suggestion_status");
+    expect(studioSearchProblem(db, cwd, "Read", { file_path: "studio/.data/../.data/studio.db" + suffix })).toContain("task_read_result");
+  }
+  expect(studioSearchProblem(db, cwd, "Grep", { path: "studio/.data" })).toContain("具体日志");
+  expect(studioSearchProblem(db, cwd, "Grep", { path: "studio/.data", glob: "*.log" })).toBeUndefined();
+  expect(studioSearchProblem(db, cwd, "Read", { file_path: "studio/.data/host.log" })).toBeUndefined();
+  expect(studioSearchProblem(db, cwd, "Grep", { path: "fixtures/studio.db" })).toBeUndefined();
+  expect(studioSearchProblem(db, cwd, "Grep", { pattern: "studio.db" })).toBeUndefined();
+  expect(studioSearchProblem(":memory:", cwd, "Grep", { path: cwd })).toBeUndefined();
+});
 
 it("restricts plan-mode workflow handling to the card's role and local recipients", () => {
   const lead = { lead: true, managerTaskId: null, archivedAt: null };
@@ -48,8 +62,9 @@ describe("Claude leads with local files read-only", () => {
 
   it("denies writes through the real SDK even with bypass requested, while keeping file reads", async () => {
     const root = mkdtempSync(join(tmpdir(), "amo-studio-test-claude-lead-"));
-    const mock = await startMockAnthropic();
     const store = new Store(join(root, "studio.db"));
+    const mock = await startMockAnthropic({ script: req => req.tools.includes("Grep") && req.lastUserText.includes("[[check-db]]") && !req.afterToolOutput
+      ? { kind: "tool_use", name: "Grep", input: { path: store.path, pattern: "bots.suggestions", output_mode: "content" } } : defaultClaudeScript(req) });
     const runtime = new ClaudeRuntime({ store, profiles: [{ id: "mock", label: "mock", runtime: "claude", provider: "mock", model: MOCK_CLAUDE_MODEL, credentialId: "mock" }], providers: { mock: mockClaudeProvider(mock.baseUrl) }, credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome: join(root, "claude-home") });
     try {
       const workspace = store.addWorkspace({ path: root, name: "ws" });
@@ -80,6 +95,14 @@ describe("Claude leads with local files read-only", () => {
       await untilIdle();
       expect(JSON.stringify(store.listItems(session.id))).toContain("lead-read-proof");
       expect(store.listItems(session.id).some((item) => item.type === "approval")).toBe(false);
+
+      // The SDK rejects binary Read during its own input validation. Reproduce the actual Grep call.
+      await runtime.sendMessage(session.id, "[[check-db]]");
+      await untilIdle();
+      const last = store.listItems(session.id).filter(item => item.type === "tool").at(-1);
+      expect(last?.name).toBe("grep");
+      expect(last?.detail).toContain("bot_suggestion_status");
+      expect(store.listItems(session.id).some(item => item.type === "approval")).toBe(false);
 
       // A pending approval was issued while this was an execution task. Promoting it cannot grant that old write.
       const workerTask = store.createTask({ title: "promoted", workspaceId: workspace.id });
