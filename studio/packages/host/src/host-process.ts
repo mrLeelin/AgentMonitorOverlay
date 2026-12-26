@@ -26,6 +26,7 @@ import { readNetwork } from "./runtime/network.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager, type CodexServerManagerOptions } from "./runtime/codex/server-manager.js";
 import { SessionRelay } from "./relay/client.js";
+import { sanitizeRelayLog } from "./relay/log.js";
 import { RELAY_VERSION } from "./relay/wire.js";
 import { isRemoteCopy, sessionMoving } from "./core/shared.js";
 import { WindowsCredentialReader, type CredentialReader } from "./runtime/credentials.js";
@@ -252,6 +253,10 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // The features' and the runtimes' lines (a 停止 that did not take, a message that failed or hung…) into host.log.
     service.on("log", (line) => console.log(line));
     relay?.on("log", (line) => service.log(line));
+    if (manager instanceof CodexServerManager) {
+      manager.on("down", ({ profileId, reason }) => service.log(`codex app-server down (${profileId}): ${sanitizeRelayLog(reason, [token, mcpToken])}`));
+      manager.on("log", (message) => service.log(`codex: ${sanitizeRelayLog(message, [token, mcpToken])}`));
+    }
     const pendingMcpSecrets = service.mcp.migrateLegacySecrets();
     if (pendingMcpSecrets) console.warn(`有 ${pendingMcpSecrets} 个 MCP 的旧密钥未能迁移到 Windows 凭据管理器，请检查后重新保存。`);
     const serverOptions: HostServerOptions = {

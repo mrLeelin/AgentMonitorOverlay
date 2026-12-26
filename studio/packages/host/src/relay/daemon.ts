@@ -10,6 +10,7 @@ import { forwardMcp } from "../http/forward-mcp.js";
 import { CodexServerManager, type CodexServerHandle } from "../runtime/codex/server-manager.js";
 import { RpcError, type ClientMethod, type RelayRpc } from "../runtime/codex/rpc-client.js";
 import { RelayJournal } from "./journal.js";
+import { formatRelayLog } from "./log.js";
 import { decode, encode, matches, MAX_PACKET, proof, RELAY_VERSION, type Checkpoint, type Command, type Connection, type Endpoint, type LaunchConfig, type Receipt, type ToDaemon } from "./wire.js";
 
 // No Store, workflow, credentials service or desktop. This process owns the original
@@ -82,6 +83,19 @@ const manager = new CodexServerManager({
   mcp: () => ({ url: front.url + "/mcp", token: mcpToken }),
   extraMcp: () => config.extra, baseEnv: () => config.baseEnv ?? {},
   network: () => config.network ?? { mode: "inherit", proxyUrl: "" },
+});
+
+function logRelay(message: string) {
+  // Record Codex server exits and restarts into host.log with secrets redacted (2026-12-26).
+  try { console.error(formatRelayLog(message, [token, mcpToken, ...Object.values(config.secrets)])); }
+  catch { /* A log pipe from an earlier executable can already be gone. */ }
+}
+
+manager.on("down", ({ profileId, reason }) => {
+  logRelay(`app-server down (${profileId}): ${reason}`);
+});
+manager.on("log", (message) => {
+  logRelay(message);
 });
 
 manager.on("ready", (handle) => {

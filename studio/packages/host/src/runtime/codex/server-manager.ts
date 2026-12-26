@@ -337,7 +337,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
     });
     entry.child = child;
     entry.pid = child.pid ?? null;
-    const onExit = (code: number | null) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       if (entry.child !== child) return;
       entry.child = null;
       entry.pid = null;
@@ -347,7 +347,8 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       this.clearTimers(entry);
       this.persist();
       if (this.stopping || !this.readyChildren.has(child)) return;
-      this.emit("down", { profileId: entry.profileId, reason: `exited with code ${code}: ${entry.stderr.slice(-300)}` });
+      const status = signal ? `code ${code} (${signal})` : `code ${code}`;
+      this.emit("down", { profileId: entry.profileId, reason: `exited with ${status}: ${entry.stderr.slice(-300)}` });
       this.scheduleRestart(entry);
     };
     child.once("exit", onExit);
