@@ -2338,6 +2338,8 @@ it.each(["completed", "failed"] as const)("continues an approved worker after a 
   expect((await get.run({ section: "approved-plan", planHash: "obsolete" })).isError).toBe(true);
   expect(turns[0]!.text).not.toContain("请勿修改文件、写入外部系统或创建任务");
   expect(turns[1]!.text).toContain("task_submit_result");
+  expect(store.findItems(session.id, "user").filter(i => i.type === "user" && i.communication).map(i => i.type === "user" && i.communication!.kind))
+    .toEqual(["assignment", "continuation"]);
   if (initialState === "failed") expect(turns[1]!.text).toContain("运行回执仅作诊断数据");
   expect(gitAt(turns[0]!.cwd, "rev-parse", "HEAD")).toBe(plan.baseCommit);
   expect(git("status", "--short")).toBe("");
@@ -3315,7 +3317,7 @@ it("shows the latest delivery without requesting a check, then checks in the ori
   // Review reuses the non-home Bot chat. Its own conversation tools remain available, but no task execution,
   // home-only queries or delivery/acceptance tools.
   expect(amoToolsFor(host, { sessionId: check.sessionId! }).map(({ name }) => name).sort()).toEqual([
-    "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_topic_propose",
+    "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_topic_propose",
   ]);
   await expect(host.bots.worker(check.id)).rejects.toMatchObject({ code: "conflict" });
   expect(store.getTask(taskId)?.column).toBe("review");

@@ -7,7 +7,7 @@ const KEY = "canvas.review-returns";
 const fingerprint = (item: CanvasItem) => createHash("sha256").update(JSON.stringify([item.title, item.body ?? "", item.status, item.conclusion ?? "", item.refs ?? []])).digest("hex");
 const settled = (item: CanvasItem) => item.status === "confirmed" || item.status === "done" || item.status === "parked";
 const roundKey = (item: CanvasItem) => JSON.stringify([item.sessionId, item.groupId]);
-type Round = { signature: string; itemIds: Id[]; groupId: Id | null; targetSessionId: Id; messageId?: Id; replacesItemId?: Id; text?: string; pending?: boolean; error?: string };
+type Round = { signature: string; itemIds: Id[]; groupId: Id | null; targetSessionId: Id; messageId?: Id; replacesItemId?: Id; text?: string; brief?: string; pending?: boolean; error?: string };
 type TopicReturns = { seen: Record<Id, string>; receipts: Record<Id, CanvasReturnReceipt>; rounds: Record<string, Round> };
 const empty = (): TopicReturns => ({ seen: {}, receipts: {}, rounds: {} });
 
@@ -121,13 +121,17 @@ export class CanvasReturns extends Feature<"sessions"> {
         const contextAt = previousText?.search(/^\[AMO_SHARED_CONTEXT:/m) ?? -1;
         const role = previousText ? splitRoleUpdate(contextAt < 0 ? previousText : previousText.slice(0, contextAt).trimEnd()).update : null;
         if (replacing) this.f.sessions.inbox.expire(replacing.id, "画布结论已变化；此继续通知已由最新结论替代，保留历史。");
-        state.rounds[key] = { signature, itemIds: members.map((item) => item.id).sort(), groupId, targetSessionId: source, messageId, ...(replacesItemId ? { replacesItemId } : {}), pending: true, text: [
-          `【画布本轮已确认】专题「${this.requireTopic(doc.id).title}」分组「${group}」的 ${members.length} 条问题已处理完。`,
-          ...members.map((item) => `- #${item.num}「${item.title}」【${REVIEW_STATUSES.find((s) => s.id === item.status)!.label}】：${(item.conclusion || item.body || "仅确认状态").slice(0, 1000)}`),
+        const title = `【画布本轮已确认】专题「${this.requireTopic(doc.id).title}」分组「${group}」的 ${members.length} 条问题已处理完。`;
+        const lines = members.map(item => `- #${item.num}「${item.title}」【${REVIEW_STATUSES.find(s => s.id === item.status)!.label}】`);
+        const rules = [
           "", "请先用 canvas_read 读取最新画布（本消息可能在收件箱等待过）；只处理来源为你、属于上述分组的条目。若有重新打开的问题，先等待其确认，旧消息不代表它已确认。",
           "汇总最新结论，按原任务已经获得的授权继续推进；原任务授权实施时组织实施和测试，遵守当前角色与权限约束；只授权讨论或测试时保持原范围。搁置条目不实施，已完成的工作不重复执行；结论有变化时只处理差异。新的待决问题写回画布。无需让用户再转述已确认结论，也无需重复发邮件。",
           ...(role ? ["", role] : []),
-        ].join("\n") };
+        ].join("\n");
+        const text = [title, ...members.map((item, i) => `${lines[i]}：${item.conclusion || item.body || "仅确认状态"}`), rules].join("\n");
+        const brief = [title, ...lines.slice(0, 8), ...(lines.length > 8 ? [`其余 ${lines.length - 8} 项见原文。`] : []), rules].join("\n");
+        state.rounds[key] = { signature, itemIds: members.map(item => item.id).sort(), groupId, targetSessionId: source, messageId,
+          ...(replacesItemId ? { replacesItemId } : {}), pending: true, text, brief };
       }
       this.save();
     });
@@ -151,7 +155,8 @@ export class CanvasReturns extends Feature<"sessions"> {
         if (!round.pending || !round.messageId || !round.text) continue;
         if (!Object.values(state.rounds).includes(round)) continue;
         try {
-          await this.f.sessions.inbox.put(round.targetSessionId, round.text, undefined, round.messageId, { ...(round.replacesItemId ? { replacesItemId: round.replacesItemId } : {}) });
+          await this.f.sessions.inbox.put(round.targetSessionId, round.text, undefined, round.messageId, { ...(round.replacesItemId ? { replacesItemId: round.replacesItemId } : {}),
+            communication: { kind: "canvas", compact: round.brief ? { summary: round.brief } : undefined } });
           round.pending = false;
           delete round.error;
         } catch (error) {

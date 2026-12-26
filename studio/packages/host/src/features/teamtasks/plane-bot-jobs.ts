@@ -2218,11 +2218,12 @@ export class PlaneBotJobs {
           const summary = this.leadSummary(job);
           if (dispatch) await this.continueLead(job, dispatch);
           else if (summary?.automatic) await this.host.sessions.inbox.put(summary.session.id, summary.text,
-            undefined, summary.messageId, { purpose: "work", afterTurn: true });
+            undefined, summary.messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
+              reusable: [[LEAD_SUMMARY_INSTRUCTION, "逐项核对已验收证据，用 task_submit_result 提交，等用户最终验收。"]] } });
           else {
             const recovery = this.leadRecovery(job);
             if (recovery) await this.host.sessions.inbox.put(recovery.session.id, recovery.text,
-              undefined, recovery.messageId, { purpose: "work", afterTurn: true });
+              undefined, recovery.messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation" } });
             else if (job.approved_at) await this.publish(job);
             else if (!job.plan) await this.plan(job);
           }
@@ -2359,7 +2360,8 @@ export class PlaneBotJobs {
       scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(usesPlaneLeadTree(this.store, scope)) : scope && usesPlaneSharedUnity(this.store, scope) ? SHARED_UNITY_INSTRUCTION :
         job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${approvedPlanReference(job.plan_hash!)}`,
-    ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true });
+    ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
+      reusable: [[LEAD_ACCEPTANCE_INSTRUCTION, "沿用本工单的验收规则，按原单和已确认要求逐项派工、核对证据，保留失败和未验证项。"]] } });
   }
 
   private clearStallTimer(jobId: string): void {
@@ -2604,7 +2606,8 @@ export class PlaneBotJobs {
         now.failure,
         reviewNotice,
         text,
-      ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true });
+      ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
+        reusable: [[SELF_TEST_DECLARATION, "可自动复验的项目仍按原格式填写功能检查，断言实际业务结果。"]] } });
     } finally {
       this.changed(job.item_id, job.task_id);
     }

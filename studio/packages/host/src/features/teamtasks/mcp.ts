@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TEAM_CONTEXT_SECTIONS } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { recordReferenceRead } from "../../store/communication.js";
 import { fail, json, type AmoTool } from "../../mcp/tool-kit.js";
 import type { ModuleToolContext } from "../../module-ports.js";
 import { verification, previewFields } from "../verification/unity-input.js";
@@ -112,11 +113,16 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
         const id = fileId ?? alias;
         if (id && section !== "attachment") throw new HostError("bad_request", "读取附件请指定 section=attachment 和 fileId。");
         if (section === "approved-plan") {
-          return service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
+          const page = service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
+          if (caller) recordReferenceRead(service.store, caller.sessionId, "plan", page.planHash, page.text);
+          return page;
         }
         if (section === "attachment") {
           if (!id) throw new HostError("bad_request", "请先用 team_task_get 读取原单，再把 item.files 中的 id 填入 fileId。");
-          return service.teamTasks.board.attachment(taskId, id);
+          const file = await service.teamTasks.board.attachment(taskId, id);
+          service.requireTeamTasks();
+          if (caller) recordReferenceRead(service.store, caller.sessionId, "attachment", file.version, JSON.stringify(file));
+          return file;
         }
         return service.teamTasks.board.context(taskId, { section, ...query });
       }),

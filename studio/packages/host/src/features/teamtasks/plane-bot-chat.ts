@@ -5,6 +5,8 @@ import { HostError } from "../../core/shared.js";
 import { PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL } from "../../mcp/names.js";
 import { writeAsync, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
 import { personsMessage } from "../../runtime/items.js";
+import { businessPreview } from "../../core/communication.js";
+import { recordReferenceRead } from "../../store/communication.js";
 import { assertBotTaskEnabled, isBotHome } from "../botdata/data.js";
 
 export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks">, "store" | "bots" | "teamTasks" | "teamTasksEnabled" | "requireTeamTasks">, caller: McpCaller | null): AmoTool[] {
@@ -21,9 +23,12 @@ export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks"
     assertBotTaskEnabled(service.store, bot.taskId);
     return { bot, ticket };
   };
-  const summary = (job: PlaneBotJob) => ({
+  const summary = (job: PlaneBotJob, full = false) => ({
     jobId: job.jobId, ...job.item, state: job.state, requesterReview: job.requesterReview, archiveReason: job.archiveReason,
-    resultId: job.delivery?.resultId, summary: job.delivery?.summary, verification: job.delivery?.verification,
+    resultId: job.delivery?.resultId,
+    summary: !full && job.delivery?.summary ? businessPreview(job.delivery.summary, 180) : job.delivery?.summary,
+    verification: !full && job.delivery?.verification ? businessPreview(job.delivery.verification, 180) : job.delivery?.verification,
+    ...(!full && job.delivery && (job.delivery.summary.length > 180 || job.delivery.verification.length > 180) ? { more: "用 jobId 和 details=true 核对完整交付。" } : {}),
   });
   return [{
     name: PLANE_BOT_ORDERS_TOOL, title: "查看我的 猩球工单或原单评论", readOnly: true, autoApprove: true,
@@ -36,20 +41,23 @@ export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks"
       const fileId = typeof args.fileId === "string" ? args.fileId : undefined;
       const jobId = args.jobId ?? ((args.details || args.commentId || args.offset || fileId) ? ticket?.id : undefined);
       if (fileId && !jobId) throw new HostError("bad_request", "请填写附件所属工单的 jobId。");
-      if (!jobId) return jobs.map(summary);
+      if (!jobId) return jobs.map(job => summary(job));
       const job = jobs.find((candidate) => candidate.jobId === jobId);
       if (!job?.jobId) throw new HostError("not_found", "当前机器人没有这张工单。");
       if (fileId) {
         const attachment = job.rootTaskId ? await service.teamTasks.board.attachment(job.rootTaskId, fileId)
           : await service.teamTasks.board.pendingBotAttachment(bot.id, job.jobId, fileId);
         owner(sessionId);
+        recordReferenceRead(service.store, sessionId, "attachment", attachment.version, JSON.stringify(attachment));
         return attachment;
       }
       const query: PlaneContextQuery = { section: args.details ? undefined : args.commentId ? "comment" : "comments", offset: args.offset as number | undefined, commentId: args.commentId as string | undefined };
       const page = job.rootTaskId ? await service.teamTasks.board.context(job.rootTaskId, query)
         : await service.teamTasks.board.pendingBotContext(bot.id, job.jobId, query);
       owner(sessionId);
-      return { ...summary(job), ...(job.delivery?.acceptanceChecks?.length ? { acceptanceChecks: job.delivery.acceptanceChecks } : {}), ...(args.details ? { original: page } : args.commentId ? { comment: page.comment } : { comments: page.comments }) };
+      if (args.details && job.delivery) recordReferenceRead(service.store, sessionId, "report", job.delivery.resultId,
+        JSON.stringify({ summary: job.delivery.summary, verification: job.delivery.verification, acceptanceChecks: job.delivery.acceptanceChecks }));
+      return { ...summary(job, args.details === true), ...(job.delivery?.acceptanceChecks?.length ? { acceptanceChecks: job.delivery.acceptanceChecks } : {}), ...(args.details ? { original: page } : args.commentId ? { comment: page.comment } : { comments: page.comments }) };
     }),
   }, {
     name: PLANE_BOT_FEEDBACK_TOOL, title: "把用户反馈交回这张机器人工单", readOnly: false, autoApprove: true,

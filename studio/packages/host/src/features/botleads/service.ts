@@ -774,7 +774,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     }
     const text = `本任务已升级为主控。请接续以下交接，用 amo_whoami 核对角色，把具体实现和文件修改交给执行任务。\n\n${handoffReference(entry.local.handoff ?? entry.summary, entry.local.messageId)}`;
     this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id });
-    await this.f.sessions.inbox.put(target.id, text, undefined, entry.local.messageId);
+    await this.f.sessions.inbox.put(target.id, text, undefined, entry.local.messageId, { communication: { kind: "handoff" } });
     if (this.stopped) return;
     const message = this.store.getItem(entry.local.messageId);
     if (message?.type === "user" && message.delivery === "unsent") throw new HostError("conflict", "主控会话已就绪，交接消息可在该会话中重发。");
@@ -1027,7 +1027,8 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         sessionId: session.id, ...(term.source.kind === "task-plan" ? { planId: term.source.planId } : {}) }) : undefined;
       try {
         const images = delivery.attachments?.length ? this.f.attachments.messageImages(delivery.attachments) : undefined;
-        await this.f.sessions.inbox.put(session.id, text, undefined, delivery.messageId, { purpose: delivery.purpose, afterTurn: true, queuedSkillText: "", images });
+        await this.f.sessions.inbox.put(session.id, text, undefined, delivery.messageId, { purpose: delivery.purpose, afterTurn: true, queuedSkillText: "", images,
+          communication: launch && term.source.kind === "task-plan" ? { kind: "assignment", agentText: delivery.text } : { kind: launch ? "handoff" : "relay" } });
       } catch (error) {
         stopTiming?.();
         throw error;

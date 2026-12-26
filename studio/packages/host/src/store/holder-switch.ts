@@ -23,6 +23,8 @@ export interface HolderSwitchPending extends TaskHolderSwitch {
   summary?: string;
   /** Set once switched: the handoff the new holder's first session starts with. */
   handoff?: string;
+  /** Same frozen handoff without the verbose Git listing. */
+  handoffBrief?: string;
   /** Direct worktrees belong to the original session, outside the dispatch queue's checkout registry. */
   cwd?: string | null;
   sessionId?: Id;

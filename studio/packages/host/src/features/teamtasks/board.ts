@@ -1,6 +1,7 @@
 import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, type DecisionRequest, type GorillaBoardReference, type GorillaCardBinding, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, TASK_DESCRIPTION_MAX, gorillaBoardSource, gorillaCardUrl } from "@amo-studio/protocol";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
@@ -355,7 +356,8 @@ export class TeamBoardHost {
     this.host.requireTeamTasks();
     const image = (ATTACHMENT_MIMES as readonly string[]).includes(file.mime);
     const attachment = image ? this.host.attachments.save(data, file) : this.host.attachments.saveFile(data, file.name);
-    return { ...file, path: attachment.path };
+    // An attachment ID can survive a replacement. A receipt describes the bytes provided, never permission to fetch them again.
+    return { ...file, path: attachment.path, version: createHash("sha256").update(data).digest("hex") };
   }
 
   detach(taskId: string): { ok: true } {

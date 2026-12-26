@@ -158,11 +158,12 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       }
       const record = holderSwitch(this.store, taskId), executor = taskExecutor(this.store, taskId);
       const handoff = this.deps.records(task, [original], status, "原卡更换执行上下文");
+      const handoffBrief = status.length > summary.length ? this.deps.records(task, [original], summary, "原卡更换执行上下文") : undefined;
       const archived = this.host.transaction(() => {
         const rows = this.store.archiveSubtree(original.id);
         saveHolderSwitch(this.store, { taskId, generation: (record?.generation ?? executor?.generation ?? 1) + 1,
           retired: [...record?.retired ?? [], original.id], done: operationId,
-          pending: { operationId, state: "starting", managerTaskId, requestedAt: new Date().toISOString(), handoff,
+          pending: { operationId, state: "starting", managerTaskId, requestedAt: new Date().toISOString(), handoff, handoffBrief,
             refresh, botId: executor?.bot.id ?? null, to: executor?.bot ?? null,
             reason: "直属主控已核对进展并要求保留原模型和工作树，改用新上下文。" } });
         for (const row of rows) this.publish({ type: "session.upserted", session: this.requireSession(row.id) });
@@ -336,6 +337,8 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const restart = !!next && latest.column === "doing" && before.length > 0 && !this.f.taskPlans.isPending(current.id);
     const cwd = restart ? this.directCwd(latest, before) : undefined;
     const text = restart ? this.deps.records(latest, before, handoff, "换持卡人交接") : undefined;
+    const brief = restart && handoff.length > (pending.summary ?? DEFAULT_SUMMARY).length
+      ? this.deps.records(latest, before, pending.summary ?? DEFAULT_SUMMARY, "换持卡人交接") : undefined;
     const archived = this.host.transaction(() => {
       // Previously archived sessions also belonged to the outgoing holder. archiveSubtree returns only changed rows.
       const retiring = this.store.listSessions({ taskId: current.id }).filter((s) => !s.holderRetired);
@@ -346,7 +349,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       } else this.store.deleteKv(TASK_EXECUTOR_PREFIX + current.id);
       saveHolderSwitch(this.store, {
         taskId: current.id, generation, retired: [...record.retired, ...retiring.map((s) => s.id)],
-        pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, cwd: cwd ?? null } : undefined, done: pending.operationId,
+        pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, handoffBrief: brief, cwd: cwd ?? null } : undefined, done: pending.operationId,
       });
       // Published after the record lists them as retired, so the pushed rows carry holderRetired (step 3b, 2026-12-11).
       for (const s of retiring) this.publish({ type: "session.upserted", session: this.store.getSession(s.id)! });
@@ -418,7 +421,8 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
         return;
       }
       if (!pending.sessionId) saveHolderSwitch(this.store, { ...record, pending: { ...pending, sessionId: session.id } });
-      await this.f.sessions.inbox.put(session.id, handoff, undefined, messageId, { purpose: "work" });
+      const compact = pending.handoffBrief ? { summary: pending.handoffBrief + "\n原工作目录及 Git 状态见原文，接手前核对未提交改动。" } : undefined;
+      await this.f.sessions.inbox.put(session.id, handoff, undefined, messageId, { purpose: "work", communication: { kind: "handoff", compact } });
       if (this.deps.stopped()) return;
       const item = this.store.getItem(messageId);
       if (item?.type !== "user" || item.delivery === "unsent" || item.delivery === "expired") throw new HostError("conflict", "交接消息未送达，请在新会话中核对后重新发送。");

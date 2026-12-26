@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -36,6 +37,23 @@ async function start() {
   const live = () => store.listSessions({ taskId: task.id }).filter((s) => !s.archivedAt);
   return { host, store, workspace, first, second, task, session: session!, live };
 }
+
+it("retains switch instructions and resolves the uncommitted path list only for the new holder", async () => {
+  const { host, store, second, task, session, workspace, live } = await start();
+  execFileSync("git", ["init", "-q"], { cwd: workspace.path, windowsHide: true });
+  for (let i = 0; i < 90; i++) writeFileSync(join(workspace.path, "unchanged-local-file-" + i + ".txt"), "local");
+  await host.botLeads.holders.request(task.id, { operationId: "long-handoff", botId: second.id, summary: "仅核对，不提交。" });
+  const next = await vi.waitFor(() => {
+    const active = live()[0];
+    if (!active || active.id === session.id || store.getTask(task.id)?.holderSwitch) throw new Error("waiting for handoff");
+    return active;
+  }, { timeout: 10_000 });
+  const [row] = store.findItems(next.id, "user");
+  expect(row).toMatchObject({ text: expect.stringContaining("仅核对，不提交。"), communication: { kind: "handoff" } });
+  expect(row?.type === "user" && row.text).not.toContain("unchanged-local-file-89");
+  expect(host.orchestration.readReply(next.id, row!.id).text).toContain("unchanged-local-file-89");
+  expect(() => host.orchestration.readReply(session.id, row!.id)).toThrow();
+}, 15_000);
 
 it("keeps a holder handoff restartable when stopping during setup", async () => {
   const { host, store, second, task } = await start();

@@ -172,6 +172,21 @@ describe("画布审阅", () => {
     await expect(service.canvasReview.discuss(topic.id, item.id + "x", {})).rejects.toThrow(/no review item/);
   });
 
+  it("keeps long canvas conclusions behind an addressed reference without dropping the tail", async () => {
+    await run("canvas_items_post", { group: "核查", items: [{ title: "核对显示" }] });
+    const conclusion = "保留用户意见".repeat(300) + "末尾证据";
+    service.canvases.mutateCanvas(topic.id, doc => ({ ...doc, nodes: doc.nodes.map(n => n.kind === "item" ? { ...n, status: "confirmed", conclusion } : n) }));
+    const delivered = await vi.waitFor(() => {
+      const row = store.findItems(caller.id, "user").find(i => i.id.startsWith("i-canvas-return"));
+      if (row?.type !== "user" || row.delivery) throw new Error("waiting for canvas return");
+      return row;
+    });
+    expect(delivered.text).toContain("task_read_reply");
+    expect(delivered.text).toContain("只授权讨论或测试时保持原范围");
+    expect(delivered.text).not.toContain("末尾证据");
+    expect(service.orchestration.readReply(caller.id, delivered.id).text).toContain(conclusion);
+  });
+
   it("restores unqueued rounds after stopping mid-return and only sends each once", async () => {
     await run("canvas_items_post", { group: "甲", items: [{ title: "颜色" }] });
     await run("canvas_items_post", { group: "乙", items: [{ title: "文字" }] });

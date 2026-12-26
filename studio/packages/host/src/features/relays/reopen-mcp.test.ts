@@ -56,7 +56,10 @@ const message = (session: Session, taskId: string, text: string, purpose: "work"
   ok<{ relayId: string }>(session, "task_message", { taskId, text, purpose });
 const basis = () => ({ contextId, version: 1 });
 const submit = (session: Session, summary: string) => ok<TaskResult>(session, "task_submit_result", { summary, verification: "隔离 Host 验证证据", acceptanceChecks: [{ criterion: summary, status: "verified", detail: "隔离 Host 验证证据" }] });
-const review = (result: TaskResult, accept = true) => ok<TaskResult>(manager, "task_review_result", { resultId: result.id, accept, review: accept ? "通过" : "补齐验证" });
+const review = async (result: TaskResult, accept = true) => {
+  if (accept) await ok(manager, "task_read_result", { resultId: result.id, section: "evidence" });
+  return ok<TaskResult>(manager, "task_review_result", { resultId: result.id, accept, review: accept ? "通过" : "补齐验证" });
+};
 async function settled(session: Session, text: string) {
   await vi.waitFor(() => {
     expect(store.getSession(session.id)?.status).toBe("idle");

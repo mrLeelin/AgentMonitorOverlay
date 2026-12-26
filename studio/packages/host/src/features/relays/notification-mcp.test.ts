@@ -65,6 +65,10 @@ it("permits the direct manager's actual MCP review in a notification turn and ke
   const stranger = await startLeadFixture(service, strangerTask, "test");
   expect((await tool(stranger.id, "task_review_result").run({ resultId: submitted.id, accept: true, review: "不能跨树验收" })).isError).toBe(true);
   expect(service.orchestration.results(worker.taskId!).at(-1)?.state).toBe("submitted");
+  // This fixture holds the original delivery. The unrelated progress notification cannot grant proof.
+  expect((await tool(manager.id, "task_review_result").run({ resultId: submitted.id, accept: true, review: "未读取" })).isError).toBe(true);
+  const supplied = await tool(manager.id, "task_read_result").run({ resultId: submitted.id });
+  expect(JSON.parse(supplied.content[0]!.text)).toMatchObject({ missing: [], section: "brief" });
   expect((await tool(manager.id, "task_review_result").run({ resultId: submitted.id, accept: true, review: "通知回合中的直属主控验收" })).isError).not.toBe(true);
   expect(service.orchestration.results(worker.taskId!).at(-1)).toMatchObject({ id: submitted.id, state: "accepted", managerTaskId: manager.taskId });
   expect(store.getTask(worker.taskId!)?.column).toBe("done");

@@ -3,7 +3,8 @@ import { Feature } from "../../core/feature.js";
 import { taskResults } from "../../store/task-results.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
-import { HostError } from "../../core/shared.js";
+import { HostError, textPage, textPreview } from "../../core/shared.js";
+import { recordReferenceRead } from "../../store/communication.js";
 import { newId } from "../../store/store.js";
 import { CONTEXT_BINDING_PREFIX as BINDING_KEY, CONTEXT_PREREQUISITES_PREFIX as PREREQUISITES_KEY } from "../../store/kv-keys.js";
 
@@ -156,7 +157,42 @@ export class SharedContextFeature extends Feature {
       this.patchReceipt(sessionId, binding, { deliveredAt: at() });
     }
     const { draft, ...metadata } = context;
-    return { ...view, context: { ...metadata, versions, ...(selected !== "required" && isRoot ? { draft } : {}) }, receipts: this.store.listSessions({ taskId: id }).flatMap((s) => this.receipts(s.id)) };
+    for (const version of versions) recordReferenceRead(this.store, sessionId, "context", `${context.id}/v${version.version}`, version.body);
+    // An executor needs its own receipt, not every old conversation's adoption history on every read.
+    const receipts = selected === "required" && id === ownId ? this.receipts(sessionId).filter(r => r.requirementId === binding?.id)
+      : this.store.listSessions({ taskId: id }).flatMap((s) => this.receipts(s.id));
+    return { ...view, context: { ...metadata, versions, ...(selected !== "required" && isRoot ? { draft } : {}) }, receipts };
+  }
+
+  /** Section reads are for targeted checks, never proof of having been supplied a complete version. */
+  readSection(sessionId: Id, input: { taskId?: Id; section: "outline" | "chapter"; bindingId?: Id; chapter?: number; offset?: number; limit?: number }) {
+    const own = this.reader(sessionId), taskId = input.taskId ?? own;
+    if (taskId !== own && !managesTask(this.host, sessionId, taskId)) throw new HostError("read_only", "只能读取本任务和明确受管任务的共同需求。");
+    const view = this.get(taskId);
+    const binding = view.binding;
+    const version = view.context?.versions.find(v => v.version === binding?.version);
+    if (!binding || !view.validBinding || !version) throw new HostError("read_only", "此任务没有有效的共同需求绑定。");
+    const offset = input.offset ?? 0;
+    if ((input.section === "chapter" || offset || input.bindingId) && input.bindingId !== binding.id) {
+      throw new HostError("conflict", "请用当前目录的 bindingId 读取，换版后先重新获取目录。");
+    }
+    const basis = { bindingId: binding.id, contextId: binding.contextId, version: binding.version };
+    const body = version.body;
+    const headings = [...body.matchAll(/^(?:#{1,6}[ \t]+([^\r\n]+)|【([^】\r\n]+)】[ \t]*\r?$)/gm)]
+      .map(m => ({ start: m.index, title: textPreview((m[1] ?? m[2]!).trim(), 80) }));
+    if (headings[0]?.start !== 0) headings.unshift({ start: 0, title: "正文" });
+    const bounds = (index: number) => headings[index + 1]?.start ?? body.length;
+    if (input.section === "outline") {
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset >= headings.length) throw new HostError("bad_request", "目录位置无效。");
+      const chapters = headings.slice(offset, offset + 40).map((h,i) => ({ chapter: offset + i + 1, title: h.title, length: bounds(offset + i) - h.start }));
+      const end = offset + chapters.length;
+      return { ...basis, chapters, nextOffset: end < headings.length ? end : null };
+    }
+    const index = (input.chapter ?? 0) - 1, entry = headings[index];
+    if (!Number.isInteger(index) || !entry) throw new HostError("bad_request", "请填写目录中对应的 chapter 编号。");
+    const page = textPage(body.slice(entry.start, bounds(index)), offset, input.limit);
+    recordReferenceRead(this.store, sessionId, "context", `${binding.contextId}/v${binding.version}/${index + 1}`, page.text);
+    return { ...basis, chapter: index + 1, ...page };
   }
   save(sessionId: Id, input: ContextSaveInput): SharedContext {
     this.owner(sessionId, input.rootTaskId);
@@ -226,10 +262,11 @@ export class SharedContextFeature extends Feature {
     return `[AMO_SHARED_CONTEXT:${binding.id}]\n共同需求轻量引用。任务要求 v${binding.version}。\n${JSON.stringify(basis)}`;
   }
   private reference(binding: TaskContextBinding, receipt?: ContextReceipt): string {
-    const instruction = receipt?.adoptedAt ? "本会话已声明采用，复核时用 context_get。"
-      : receipt?.deliveredAt ? "本会话已收到正文，核对后用 context_adopt 声明采用。" : "用 context_get 读取本任务冻结的业务要求，核对后用 context_adopt 声明采用。";
     const ids = this.prerequisites(binding.taskId);
     const prerequisites = ids.length > 4 ? `前置引用见 task_get({taskId:"${binding.taskId}",section:"prerequisites"})。` : ids.length ? `前置 resultId：${ids.join("、")}。` : "";
+    // Keep the binding and the exact frozen prerequisites even after adoption: a newer upstream result may already exist.
+    if (receipt?.adoptedAt) return `[AMO_SHARED_CONTEXT:${binding.id}]\n已采用 v${binding.version}，复核用 context_get。${prerequisites}`;
+    const instruction = receipt?.deliveredAt ? "本会话已收到正文，核对后用 context_adopt 声明采用。" : "用 context_get 读取本任务冻结的业务要求，核对后用 context_adopt 声明采用。";
     return `${this.referenceHeader(binding)}\n${instruction}${prerequisites}`;
   }
   sessionContext(sessionId: Id): string {
@@ -237,7 +274,16 @@ export class SharedContextFeature extends Feature {
     if (!s?.taskId || s.runtime === "remote") return "";
     const binding = this.binding(s.taskId);
     if (!binding || !this.valid(binding)) return this.taskContext(s.taskId);
-    return this.reference(binding, this.deliveredReceipt(sessionId, binding));
+    const receipts = this.receipts(sessionId);
+    const receipt = receipts.find(r => r.requirementId === binding.id && r.taskId === binding.taskId && r.rootTaskId === binding.rootTaskId);
+    const text = this.reference(binding, receipt);
+    if (receipt?.notifiedAt || receipt?.deliveredAt) return text;
+    const previous = receipts.findLast(r => r.contextId === binding.contextId && r.rootTaskId === binding.rootTaskId && r.taskId === binding.taskId && r.adoptedAt);
+    if (!previous || previous.version === binding.version) return text;
+    const context = this.read<SharedContext | null>(CONTEXT_KEY + binding.rootTaskId, null);
+    const change = context?.versions.find(v => v.version === binding.version)?.changeNote;
+    // The publisher's note describes this release, not necessarily the entire diff from an older or rolled-back basis.
+    return change ? `${text}\n上次采用 v${previous.version}。本版变更说明（仅供参考）${JSON.stringify(textPreview(change, 160))}` : text;
   }
   /** Native Goals need the frozen body once as well; a fork has its own provision receipt, like an ordinary session. */
   goalContext(sessionId: Id): string {

@@ -198,7 +198,8 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     expect(remoteCalls).not.toContain(`GET files/${foreignFileId}`);
     const result = await original.run({ section: "attachment", fileId: file.id });
     expect(result.isError).toBeUndefined();
-    const { path: imagePath, mime } = JSON.parse(result.content[0]!.text);
+    const { path: imagePath, mime, version } = JSON.parse(result.content[0]!.text);
+    expect(version).toMatch(/^[a-f0-9]{64}$/);
     expect(mime).toBe("image/jpeg");
     expect(readFileSync(imagePath)).toEqual(jpeg);
     // Direct run() misses the SDK stripping unknown fields. Exercise both shapes seen in real tool calls through HTTP.
@@ -230,6 +231,11 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     expect(JSON.parse((await orders.run({ details: true })).content[0]!.text).original.item.files).toEqual([file]);
     const chatResult = await orders.run({ fileId: file.id });
     expect(chatResult.isError).toBeUndefined();
+    expect(JSON.parse(chatResult.content[0]!.text).version).toBe(version);
+    const rows = store.db.prepare("SELECT session_id, ref FROM communication_events WHERE kind='attachment'").all();
+    expect(rows).toHaveLength(5);
+    expect(rows.every(r => r.ref === version)).toBe(true);
+    expect(new Set(rows.map(r => r.session_id))).toEqual(new Set([sessionId, ticketChat!.botSessionId]));
     expect(readFileSync(JSON.parse(chatResult.content[0]!.text).path)).toEqual(jpeg);
     const decision = host.collab.requestDecisionFromSession(sessionId, "按钮用哪套配色？", ["蓝色", "金色"], undefined, "plane-requester");
     await host.teamTasks.planeQuestions.refresh();

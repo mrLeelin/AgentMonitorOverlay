@@ -12,7 +12,7 @@ const DECIDED_SHOWN_MS = 24 * 3600_000;
 const RELAY_ITEM_PREFIX = "i-relay-";
 
 type PrerequisiteRestart = { bindingId: Id; previousSessionId: Id; previous: Id[]; next: Id[]; opening?: true; needsCheck?: true };
-type StoredRelay = Relay & { prerequisiteRestart?: PrerequisiteRestart };
+type StoredRelay = Relay & { prerequisiteRestart?: PrerequisiteRestart; replyItemId?: Id };
 type Delivery = { sessionId: Id; held: boolean };
 const sameIds = (a: readonly Id[], b: readonly Id[]) => a.length === b.length && a.every((id) => b.includes(id));
 
@@ -105,7 +105,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
   }
 
   /** An authorised lead dispatches directly; topic-only coordination still waits for confirmation. */
-  send(fromSessionId: Id, input: { taskId?: unknown; text?: unknown; purpose?: unknown }): Relay {
+  send(fromSessionId: Id, input: { taskId?: unknown; text?: unknown; purpose?: unknown; replyItemId?: unknown }): Relay {
     const facts = roleFacts(this.host, fromSessionId);
     if (facts.role !== "lead" && facts.role !== "topic") throw new HostError("bad_request", "只有主控（或专题会话）能传话：要找别的任务，用 mailbox_send 留言。");
     const target = this.store.getTask(String(input.taskId ?? ""));
@@ -133,22 +133,23 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
     }
     // Work that would start the task, or reopen it, waits for its prerequisites (2026-11-17, plans/done/task-dependencies.md).
     this.f.taskPlans.checkDispatch(target.id, purpose);
-    const restart = purpose === "reopen" ? this.boundRestart(fromSessionId, target, text) : undefined;
+    const replyItemId = typeof input.replyItemId === "string" ? input.replyItemId : undefined;
+    const restart = purpose === "reopen" ? this.boundRestart(fromSessionId, target, text, replyItemId) : undefined;
     if (restart && "id" in restart) return restart;
     const relay = this.save({ id: newId("relay"), fromSessionId, fromTaskId: facts.task?.id ?? null, toTaskId: target.id, text, purpose, state: "pending", createdAt: new Date().toISOString(), decidedAt: null,
-      ...(restart ? { prerequisiteRestart: restart } : {}),
+      ...(restart ? { prerequisiteRestart: restart } : {}), ...(replyItemId ? { replyItemId } : {}),
     });
     if (facts.role === "lead" || target.relayAuto) void Promise.resolve().then(() => this.deliver(relay.id)).catch(() => undefined);
     return relay;
   }
 
-  private boundRestart(fromSessionId: Id, target: Task, text: string): StoredRelay | PrerequisiteRestart | undefined {
+  private boundRestart(fromSessionId: Id, target: Task, text: string, replyItemId?: Id): StoredRelay | PrerequisiteRestart | undefined {
     const previous = this.f.sharedContext.prerequisites(target.id);
     const binding = this.f.sharedContext.binding(target.id);
     if (!binding || !previous.length) return undefined;
     const next = this.f.sharedContext.startPrerequisites(target.id)!;
     const retries: StoredRelay[] = this.store.listRelays();
-    const retry = retries.find((r) => r.fromSessionId === fromSessionId && r.toTaskId === target.id && r.text === text &&
+    const retry = retries.find((r) => r.fromSessionId === fromSessionId && r.toTaskId === target.id && r.text === text && r.replyItemId === replyItemId &&
       (r.state === "pending" || r.sessionId && r.state !== "expired") && r.prerequisiteRestart?.bindingId === binding.id && sameIds(r.prerequisiteRestart.next, next));
     if (retry) {
       this.assertDirectManager(fromSessionId, target.id);
@@ -292,7 +293,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
       relay.text,
       "",
       relay.purpose === "inquiry" ? "（这是主控通过 AMO Studio 发来的只读询问：仅回答问题，不继续实施、不重新提交交付，也不撤销已有验收。）"
-        : relay.fromTaskId ? "（这是主控通过 AMO Studio 传来的。完成工作后用 task_submit_result 提交成果，由直属主控验收；要主控拍板的事用 decision_request。主控之后的指示和答复可能直接插进你正在做的这一轮，读到就按最新的做。日常进展写在本轮回复里，本轮结束会自动报给主控；等答复时结束本轮，答复会自动送回来，不要 sleep 或反复读信箱。）"
+        : relay.fromTaskId ? "完成后用 task_submit_result 交直属主控验收，需决定用 decision_request。按最新指示执行，等答复时结束本轮。"
         : `（这是主控通过 AMO Studio 传来的。完成工作后用 task_submit_result 提交成果，由直属主控验收；日常补充用 mailbox_send 给会话 ${relay.fromSessionId}。）`,
     ].join("\n");
     try {
@@ -301,7 +302,9 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
       const messageId = RELAY_ITEM_PREFIX + relay.id;
       const deliver = async (session: Session): Promise<Delivery> => {
         if (!managesTask(this.host, relay.fromSessionId, target.id)) throw new HostError("bad_request", "任务归属已变更，原主控不再管理此任务。");
-        const held = !(await this.f.sessions.inbox.put(session.id, message, relay.fromSessionId, messageId, { purpose: relay.purpose ?? "work" })).delivered;
+        const replyRef = relay.replyItemId ? { fromSessionId: relay.fromSessionId, itemId: relay.replyItemId } : undefined;
+        const held = !(await this.f.sessions.inbox.put(session.id, message, relay.fromSessionId, messageId, { purpose: relay.purpose ?? "work", ...(replyRef ? { replyRef } : {}),
+          communication: { kind: relay.purpose === "inquiry" ? "inquiry" : "relay", sender: relay.fromSessionId, agentText: relay.text } })).delivered;
         return { sessionId: session.id, held };
       };
       // A dependency may be creating its session while no row exists yet; distinct relays also share that start.

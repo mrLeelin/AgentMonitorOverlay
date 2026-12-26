@@ -55,6 +55,38 @@ it.each([["检查缓存", "revise", "先覆盖空缓存"], ["补充超时测试"
   expect(store.listKv("plan-review:")).toHaveLength(0);
 });
 
+it("requires contiguous delivery of long plan pages in the reviewer's current model context", async () => {
+  const plan = "开工要求。" + "计划".repeat(7200) + "需要保留的尾部";
+  const request = await tool(child).run({ action: "request", plan });
+  expect(request.isError).not.toBe(true);
+  const reviewId = await delivered(parent);
+  const row = messages(parent)[0];
+  expect(row?.type === "user" && row.text).not.toContain("需要保留的尾部");
+  expect(row).toMatchObject({ communication: { original: plan }, text: expect.stringContaining('action:"read"') });
+  const read = (offset: number, session = parent) => tool(session).run({ action: "read", reviewId, offset });
+  const approve = () => tool(parent).run({ action: "approve", reviewId });
+  expect((await approve()).isError).toBe(true);
+  expect((await read(6000)).isError).toBe(true);
+  expect((await read(0, child)).isError).toBe(true);
+  expect(() => service.orchestration.readReply(parent.id, row!.id)).toThrow();
+  const page = async (at: number) => JSON.parse((await read(at)).content[0]!.text);
+  const one = await page(0);
+  expect(one.nextOffset).toBe(6000);
+  service.planReviews.recover();
+  const two = await page(one.nextOffset);
+  expect((await approve()).isError).toBe(true);
+  const last = await page(two.nextOffset);
+  expect(last.nextOffset).toBeNull();
+  expect(one.text + two.text + last.text).toBe(plan);
+  store.appendItem({ id: "compacted", type: "compaction", state: "completed", sessionId: parent.id, createdAt: new Date().toISOString() });
+  expect((await approve()).isError).toBe(true);
+  expect((await read(12000)).isError).toBe(true);
+  for (const offset of [0, 6000, 12000]) expect((await read(offset)).isError).not.toBe(true);
+  expect((await approve()).isError).not.toBe(true);
+  await delivered(child);
+  expect((await read(0)).isError).toBe(true);
+});
+
 it("does not infer delegation from a user fork or session_start forPerson", async () => {
   const fork = await service.sessions.fork(parent.id);
   expect(fork).toMatchObject({ parentId: parent.id, kind: "fork" });
