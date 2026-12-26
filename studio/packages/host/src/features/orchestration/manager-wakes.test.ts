@@ -10,6 +10,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
+import { turnNotice } from "./service.js";
 
 // What reaches a 主控 from its children, and what no longer wakes it (2026-11-17, the Free 主控: 13 mails it never saw,
 // a turn only to say 已知悉 after its own 传话, a status that repeated a question it had not answered yet).
@@ -37,6 +38,38 @@ function command(exitCode: number) {
   service.publish({ type: "item.updated", item: { type: "tool", id: "command", seq: 1, sessionId: worker.id, createdAt: new Date(Date.now() + 1000).toISOString(), name: "shell", kind: "command", summary: "pwd", status: exitCode ? "failed" : "completed", exitCode } });
 }
 const reminders = () => store.findItems(manager.id, "user", {}).filter(i => i.type === "user" && i.text.includes("【执行环境复查】"));
+
+it("keeps short interruptions actionable and gives long reports a working reference", () => {
+  const task = { id: worker.taskId!, title: "核对任务".repeat(40) };
+  const short = turnNotice(task, "interrupted", "运行中断", "turn-1");
+  expect(short.length).toBeLessThanOrEqual(150);
+  expect(JSON.parse(short.split("\n")[1]!)).toMatchObject({ taskId: task.id, state: "interrupted", error: "运行中断" });
+  expect(short).not.toContain("turn-1");
+  const body = "检查结果".repeat(400) + "末尾记录";
+  const source = store.appendItem({ id: "worker-long-report", sessionId: worker.id, type: "agent", streaming: false, markdown: body, createdAt: new Date().toISOString() });
+  const notice = turnNotice(task, "completed", body, source.id);
+  expect(notice).toContain(`task_read_reply({itemId:"${source.id}"})`);
+  expect(notice).not.toContain("末尾记录");
+  expect(turnNotice(task, "completed", body + "。仍有一项未验证。", source.id)).toContain("仍有一项未验证。");
+  expect(service.orchestration.readReply(manager.id, source.id, body.length - 4).text).toBe("末尾记录");
+});
+
+it("only counts a complete, delivered short submission as evidence in the receiving lead's context", async () => {
+  // A real pause would suspend this Bot's management rights as well as holding the message.
+  const automatic = service.sessions.inbox.canAutoDispatch;
+  vi.spyOn(service.sessions.inbox, "canAutoDispatch").mockImplementation(id => id !== manager.id && automatic(id));
+  const result = service.orchestration.submit(worker.id, "完成", "核对通过", { acceptanceChecks: [{ criterion: "确认", status: "verified", detail: "短证据原文" }] });
+  const review = () => tool(manager, "task_review_result").run({ resultId: result.id, accept: true, review: "已核实" });
+  await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
+  expect((await review()).content[0]?.text).toContain("尚未读齐");
+  await service.sessions.inbox.sendNow(manager.id, "i-" + result.id + "-submit");
+  await vi.waitFor(() => expect(notices("-submit")).toMatchObject([{ state: "delivered" }]), { timeout: 4000 });
+  await idle(manager);
+  expect(store.getItem("i-" + result.id + "-submit")).toMatchObject({ text: expect.stringContaining("短证据原文") });
+  const accepted = await review();
+  expect(accepted.isError, accepted.content[0]?.text).not.toBe(true);
+  expect(service.orchestration.results(worker.taskId!).at(-1)?.state).toBe("accepted");
+}, 15_000);
 
 it("wakes once on a fresh successful command after a process startup block", async () => {
   const args = { taskId: worker.taskId, reason: "进程无法启动" };
@@ -79,6 +112,57 @@ it("mail to a task that does not manage the sender still waits for the person", 
   expect(JSON.parse((reply.content[0] as { text: string }).text)).toMatchObject({ note: expect.stringContaining("已留言，未启动") });
   expect(service.collab.mail({ taskId: peer.id })).toEqual([expect.objectContaining({ state: "unread" })]);
 });
+
+it("keeps long mail out of automatic and mailbox inputs and reopens it only for its actual reader", async () => {
+  const text = "必须保留原版。\n" + "日志".repeat(3100) + "请核对尾部";
+  const mail = service.collab.sendMail(worker.id, { kind: "task", taskId: manager.taskId }, text);
+  await vi.waitFor(() => expect(store.getMail(mail.id)).toMatchObject({ state: "forwarded", receivedBy: manager.id }));
+  const notice = store.findItems(manager.id, "user").find(i => i.type === "user" && i.text.includes(mail.id));
+  expect(notice).toMatchObject({ text: expect.stringContaining("必须保留原版"), messagePurpose: "notification" });
+  expect(notice?.type === "user" && notice.text).not.toContain("请核对尾部");
+  expect(service.orchestration.readReply(manager.id, mail.id, text.length - 5).text).toBe("请核对尾部");
+  expect(() => service.orchestration.readReply(worker.id, mail.id)).toThrow("协作留言");
+  const other = await service.tasks.addSession(worker.taskId!, { profileId: "test" });
+  const addressed = service.collab.sendMail(manager.id, { kind: "task", taskId: worker.taskId }, text);
+  expect(() => service.orchestration.readReply(worker.id, addressed.id)).toThrow("协作留言");
+  const inbox = await tool(worker, "mailbox_read").run({});
+  expect(inbox.content[0]?.text).toContain(addressed.id);
+  expect(inbox.content[0]?.text).not.toContain("请核对尾部");
+  expect(() => service.orchestration.readReply(other.id, addressed.id)).toThrow("协作留言");
+  expect(service.orchestration.readReply(worker.id, addressed.id, 0, 3)).toEqual({ text: "必须保", length: text.length, nextOffset: 3 });
+  service.collab.sendMail(null, { kind: "session", sessionId: worker.id }, text);
+  expect((await tool(worker, "mailbox_read").run({})).content[0]?.text).toContain("请核对尾部");
+  await idle(manager);
+});
+
+it("passes only a direct report reference to another managed task and checks both ends on every page", async () => {
+  const child = store.createTask({ title: "复核", workspaceId: workspace.id, topicId: service.requireTask(manager.taskId!).topicId, managerTaskId: manager.taskId });
+  const receiver = await service.tasks.addSession(child.id, { profileId: "test" });
+  const source = store.appendItem({ id: "worker-reply", sessionId: worker.id, type: "agent", streaming: false,
+    markdown: "证据".repeat(3500) + "末尾校验", createdAt: new Date().toISOString() });
+  const relay = tool(manager, "task_message");
+  const args = { taskId: child.id, text: "只读核对，禁止写入\n## 日志\n" + "消息材料".repeat(600), purpose: "inquiry", replyItemId: source.id };
+  expect((await relay.run({ ...args, replyItemId: "unknown" })).isError).toBe(true);
+  service.sessions.inbox.pause(receiver.id);
+  const dispatched = await relay.run(args);
+  expect(dispatched.isError, dispatched.content[0]?.text).not.toBe(true);
+  await vi.waitFor(() => expect(service.sessions.inbox.held(receiver.id)).toHaveLength(1));
+  const [item] = service.sessions.inbox.held(receiver.id);
+  expect(item).toMatchObject({ text: expect.stringContaining("只读核对，禁止写入"), messagePurpose: "inquiry" });
+  expect(item?.type === "user" && item.text).toContain(`task_read_reply({itemId:"${item!.id}",part:"reply"})`);
+  expect(item?.type === "user" && item.text).not.toContain("末尾校验");
+  expect(() => service.orchestration.readReply(receiver.id, item!.id, 0, 6000, true)).toThrow("尚未送达");
+  await service.sessions.inbox.sendNow(receiver.id, item!.id);
+  await idle(receiver);
+  expect(service.orchestration.readReply(receiver.id, item!.id).text).toContain(args.text);
+  const page = await tool(receiver, "task_read_reply").run({ itemId: item!.id, part: "reply", offset: 7000, limit: 2 });
+  expect(JSON.parse(page.content[0]!.text)).toMatchObject({ text: "末尾", nextOffset: 7002 });
+  expect(() => service.orchestration.readReply(worker.id, item!.id, 0, 6000, true)).toThrow("本会话");
+  expect((await relay.run({ ...args, replyItemId: item!.id })).isError).toBe(true);
+  store.updateTask(worker.taskId!, { managerTaskId: null });
+  expect(() => service.orchestration.readReply(receiver.id, item!.id, 0, 6000, true)).toThrow("直属任务");
+  await idle(manager);
+}, 15_000);
 
 it("the manager's own work 传话 to an accepted child does not tell the manager it restarted", async () => {
   accepted();

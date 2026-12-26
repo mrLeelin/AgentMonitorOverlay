@@ -10,6 +10,9 @@ import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@a
 import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
+import { managesTask } from "../../core/role.js";
+import { businessPreview } from "../../core/communication.js";
+import { recordReferenceRead } from "../../store/communication.js";
 import { HostError, PENDING_DELIVERY_DECISION, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { recordResult } from "../../store/topic-memory.js";
 import { RESULTS_KEY, taskResults } from "../../store/task-results.js";
@@ -23,6 +26,7 @@ import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } fr
 import { inOrderWorktree, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks } from "./acceptance-checks.js";
+import { assertEvidenceProvided, evidenceChecks, inlineEvidence, modelEvidencePage, type ResultRead } from "./evidence.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
 import { WorkerWatch, type WatchSignal, type WorkTurn } from "./worker-watch.js";
@@ -38,11 +42,11 @@ const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。"
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
 export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
-export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks", "overview", "evidence", "worktrees", "full", "all"] as const;
+export { RESULT_SECTIONS } from "./evidence.js";
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
-type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined> };
+type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined>; modelReview?: boolean };
 type SubmissionSnapshot = { path: string; read: () => TestSnapshot };
 
 function scopedEvidence(checks: readonly TaskAcceptanceCheck[]) {
@@ -52,13 +56,6 @@ function scopedEvidence(checks: readonly TaskAcceptanceCheck[]) {
 
 function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
   return left.length === right.length && left.every((id, i) => id === right[i]);
-}
-
-// A previous Host may not have stored per-file hints. They are not part of
-// verification, and must not turn an identical retry into a new delivery.
-function evidenceChecks(rows: TaskAcceptanceCheck[] | undefined) {
-  return rows?.map(check => check.testEvidence?.source?.fileDigests
-    ? { ...check, testEvidence: { ...check.testEvidence, source: { ...check.testEvidence.source, changedPaths: check.testEvidence.source.changedPaths.slice(0, 100), fileDigests: undefined } } } : check);
 }
 
 type WorkerOperation = { id: Id; type: "tool" | "compaction"; kind?: string };
@@ -342,7 +339,27 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   /** Same readable scope as workflow; a result id never grants authority to accept or manage its owner. */
-  readResult(taskId: Id, resultId: Id, offset = 0, section?: typeof RESULT_SECTIONS[number], limit = section === "evidence" ? 24_000 : 6000): TaskResultPage {
+  readResult(taskId: Id, resultId: Id, offset = 0, section?: ResultRead["section"], limit?: number): TaskResultPage {
+    const { result, latest, acceptedCurrent } = this.resolveDelivery(taskId, resultId);
+    const page = modelEvidencePage(this.store, result, { section, offset, limit });
+    return { result: resultHeader(result), latest, acceptedCurrent, text: page.text, nextOffset: page.nextOffset, length: page.length };
+  }
+
+  readForModel(taskId: Id, resultId: Id, options: ResultRead) {
+    if (options.sessionId) {
+      const session = this.requireSession(options.sessionId);
+      if (session.archivedAt || session.writer === "archived" || session.runtime === "remote") throw new HostError("read_only", "请在当前有效会话读取交付。");
+    }
+    const { result, latest, acceptedCurrent } = this.resolveDelivery(taskId, resultId);
+    const page = modelEvidencePage(this.store, result, options);
+    if (options.sessionId) recordReferenceRead(this.store, options.sessionId, "report", result.id, page.text);
+    const header = page.section === "brief" || page.section === "check" || page.reused
+      ? { id: result.id, taskId: result.taskId, state: result.state, updatedAt: result.updatedAt }
+      : resultHeader(result);
+    return { result: header, latest, acceptedCurrent, ...page };
+  }
+
+  private resolveDelivery(taskId: Id, resultId: Id) {
     const task = this.requireTask(taskId);
     const tasks = this.store.listTasks();
     const resolvedId = resultId === "latest" ? this.results(task.id).at(-1)?.id : resultId;
@@ -352,35 +369,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     for (const owner of owners) {
       const results = this.results(owner.id), result = results.find((r) => r.id === resolvedId);
       if (!result) continue;
-      // Paging the complete JSON preserves every field, including review and requirement-resolution evidence.
-      const text = section === "evidence"
-        ? JSON.stringify({
-            id: result.id, taskId: result.taskId, summary: result.summary, verification: result.verification,
-            // The file hints are used by git_history(status). Keep the full delivery
-            // accessible without making every evidence read page through raw digests.
-            acceptanceChecks: evidenceChecks(result.acceptanceChecks) ?? [],
-            contextMismatch: result.contextMismatch, contextResolution: result.contextResolution, review: result.review, userReview: result.userReview,
-            worktrees: result.worktrees?.map(({ changedPaths, integrations, ...tree }) => ({
-              ...tree, changedCount: changedPaths?.length, integrationCount: integrations?.length,
-            })),
-          })
-        : section === "worktrees" ? JSON.stringify(result.worktrees ?? [])
-        : section === "overview"
-        ? JSON.stringify({
-            id: result.id, taskId: result.taskId, state: result.state, createdAt: result.createdAt, updatedAt: result.updatedAt,
-            summary: result.summary, ...(result.review ? { review: result.review } : {}),
-            worktrees: result.worktrees?.map((w) => ({ taskId: w.taskId, cwd: w.cwd, baseCommit: w.baseCommit, headCommit: w.headCommit, changedCount: w.changedPaths?.length ?? 0, workingTreeDirty: w.workingTreeDirty })),
-            acceptanceChecks: (result.acceptanceChecks ?? []).map((c) => ({ criterion: c.criterion, status: c.status, ...(c.deferTo ? { deferTo: c.deferTo } : {}), ...(c.videoStep ? { videoStep: c.videoStep } : {}) })),
-            ...(result.unityPlayModeTest ? { unityPlayModeTest: result.unityPlayModeTest } : {}),
-            ...(result.unityEditorMethod ? { unityEditorMethod: result.unityEditorMethod } : {}),
-            ...(result.prerequisiteResultIds?.length ? { prerequisiteResultIds: result.prerequisiteResultIds } : {}),
-            ...(result.contextBasis ? { contextBasis: result.contextBasis } : {}),
-          })
-        : section === "acceptanceChecks" ? JSON.stringify(result.acceptanceChecks ?? [])
-        : section && section !== "full" && section !== "all" ? result[section] ?? ""
-        : JSON.stringify(result);
       const latestId = results.at(-1)?.id;
-      return { result: resultHeader(result), latest: latestId === resolvedId, acceptedCurrent: this.acceptedInTree(owner, result, latestId, tasks), ...textPage(text, offset, limit) };
+      return { result, latest: latestId === resolvedId, acceptedCurrent: this.acceptedInTree(owner, result, latestId, tasks) };
     }
     throw new HostError("bad_request", "该结果不在指定任务及其当前下辖的可读交付中。核对已绑定的前置交付时，请省略 taskId，只用前置的完整 resultId 和 section。其他交付请核对所属任务和当前归属。");
   }
@@ -448,25 +438,85 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return [...new Set(rows.flatMap((row) => row.resultId ?? []))].sort();
   }
 
-  readReply(sessionId: Id, itemId: Id, offset = 0): { text: string; nextOffset: number | null; length: number } {
+  readReply(sessionId: Id, itemId: Id, offset = 0, limit = 6000, attached = false): { text: string; nextOffset: number | null; length: number } {
+    const page = this.replyPage(sessionId, itemId, offset, limit, attached);
+    const row = this.store.getItem(itemId);
+    const kind = row?.type === "user" && row.communication?.kind;
+    recordReferenceRead(this.store, sessionId, kind || (itemId.startsWith("mail-") ? "mail" : "report"), attached ? itemId + "/reply" : itemId, page.text);
+    return page;
+  }
+
+  private replyPage(sessionId: Id, itemId: Id, offset: number, limit: number, attached: boolean) {
     const item = this.store.getItem(itemId);
     const caller = this.requireSession(sessionId);
     if (caller.archivedAt || caller.writer === "archived" || caller.runtime === "remote") throw new HostError("read_only", "当前会话不能读取回报。");
-    if (item?.type === "user" && item.sessionId === sessionId && item.botLetter?.kind === "reply" && item.id.startsWith("bot-reply:")) {
+    if (attached && (item?.type !== "user" || !item.replyRef)) throw new HostError("read_only", "这条消息没有附带回复。");
+    if (!attached && item?.type === "user" && item.communication?.original) {
+      const receipt = item.communication;
+      const task = caller.taskId ? this.store.getTask(caller.taskId) : undefined;
+      const topic = caller.topicId ?? task?.topicId;
+      const denied = new HostError("read_only", "只能读取已送达当前会话且仍有效的协作资料。");
+      if (item.sessionId !== sessionId || item.delivery || item.queueCancelled || item.fromPerson || caller.holderRetired ||
+          receipt.id !== itemId || receipt.kind === "plan" || caller.writer !== "workbench" ||
+          (caller.taskId && (!task || task.archivedAt || task.remote)) || (topic && this.store.getTopic(topic)?.archivedAt) ||
+          !this.f.sharedContext.validateMessage(sessionId, itemId)) throw denied;
+      if (task?.lead || caller.botLeadTerm) {
+        if (!task) throw denied;
+        this.managementSession(caller, task);
+      }
+      if (receipt.sender) {
+        const sender = this.store.getSession(receipt.sender);
+        if (!sender || sender.archivedAt || sender.holderRetired || sender.runtime === "remote" ||
+            (item.relayFromSessionId ? !task || item.relayFromSessionId !== sender.id || !managesTask(this.host, sender.id, task.id)
+              : caller.startedBy !== sender.id || caller.taskId !== sender.taskId)) throw denied;
+      }
+      return textPage(item.communication.original, offset, limit);
+    }
+    if (itemId.startsWith("mail-")) {
+      const mail = this.store.getMail(itemId);
+      const task = caller.taskId ? this.store.getTask(caller.taskId) : undefined;
+      const topicId = task?.topicId ?? caller.topicId;
+      const addressed = mail && (mail.to.kind === "session" ? mail.to.sessionId === caller.id :
+        mail.to.kind === "task" ? mail.to.taskId === caller.taskId : !caller.taskId && mail.to.topicId === caller.topicId);
+      if (!addressed || !mail.fromSessionId || mail.receivedBy !== caller.id || task?.archivedAt || task?.remote ||
+          topicId && this.store.getTopic(topicId)?.archivedAt) throw new HostError("read_only", "只能读取本会话、任务或专题已经收到的协作留言。");
+      return textPage(mail.text, offset, limit);
+    }
+    if (item?.type === "user" && item.replyRef) {
+      const sender = this.requireSession(item.replyRef.fromSessionId);
+      const task = caller.taskId && this.store.getTask(caller.taskId);
+      const valid = task && !task.archivedAt && !task.remote && (item.relayFromSessionId
+        ? item.relayFromSessionId === sender.id && managesTask(this.host, sender.id, task.id)
+        : caller.startedBy === sender.id && sender.taskId === task.id);
+      if (item.sessionId !== caller.id || item.delivery || !valid || !this.f.sharedContext.validateMessage(caller.id, itemId)) {
+        throw new HostError("read_only", "协作引用尚未送达本会话，或派工关系、共同需求已变化。");
+      }
+      return textPage(this.replyEvidence(sender.id, item.replyRef.itemId), offset, limit);
+    }
+    if (item?.type === "user" && item.sessionId === sessionId && item.botLetter?.kind === "reply" && !item.botLetter.peerRequestId &&
+        !item.delivery && item.id.startsWith("bot-reply:")) {
       const stored = item.botLetter.text;
       const original = stored.length === 4000 ? this.receivedBotReply?.(sessionId, item.id.slice("bot-reply:".length)) : undefined;
-      return textPage(original ?? stored, offset);
+      return textPage(original ?? stored, offset, limit);
     }
+    return textPage(this.replyEvidence(sessionId, itemId), offset, limit);
+  }
+
+  /** One hop only. Never forward a user's input, another reference, or an entire transcript. */
+  replyEvidence(sessionId: Id, itemId: Id): string {
+    const caller = this.requireSession(sessionId);
+    const item = this.store.getItem(itemId);
     const source = item && this.store.getSession(item.sessionId);
     const child = source?.taskId && this.store.getTask(source.taskId);
-    if (!item || !source || source.archivedAt || !child || child.archivedAt) throw new HostError("read_only", "只能读取当前直属任务或向本会话报告的回复。");
+    if (caller.archivedAt || caller.writer === "archived" || caller.runtime === "remote" || !item || !source || source.archivedAt ||
+        source.runtime === "remote" || !child || child.archivedAt || child.remote) throw new HostError("read_only", "只能读取当前直属任务或向本会话报告的回复。");
     if (!(source.startedBy === sessionId && source.reportTo === sessionId && caller.taskId === child.id)) {
       const { task: manager } = this.own(sessionId);
-      if (!manager.lead || child.managerTaskId !== manager.id) throw new HostError("read_only", "只能读取当前直属任务的会话回复。");
+      if (!manager.lead || child.managerTaskId !== manager.id || !managesTask(this.host, sessionId, child.id)) throw new HostError("read_only", "只能读取当前直属任务的会话回复。");
     }
-    const text = item.type === "agent" ? item.markdown : item.type === "turn" ? item.error : undefined;
+    const text = item.type === "agent" && !item.streaming ? item.markdown : item.type === "turn" ? item.error : undefined;
     if (text === undefined) throw new HostError("bad_request", "指定记录没有回复或运行错误正文。");
-    return textPage(text, offset);
+    return text;
   }
   private saveResults(taskId: Id, results: TaskResult[]): void {
     this.store.transaction(() => {
@@ -1063,7 +1113,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     }
   }
 
-  async reviewAsync(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string): Promise<TaskResult> {
+  async reviewAsync(sessionId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, modelReview = false): Promise<TaskResult> {
     let prepared: PreparedAcceptance | undefined;
     if (accept) {
       const { task: manager, session } = this.own(sessionId);
@@ -1071,6 +1121,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const latest = child && this.results(child.id).at(-1);
       if (child && latest?.id === resultId && latest.state === "submitted") {
         const term = this.managementSession(session, manager);
+        if (modelReview) assertEvidenceProvided(this.store, session, latest);
         await this.settleSubmission(session, child, latest);
         if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
         this.managementSession(this.requireSession(sessionId), this.requireTask(manager.id), term ?? undefined);
@@ -1081,6 +1132,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
       }
     }
+    // The model may have switched or compacted while asynchronous Git checks were running.
+    if (modelReview && accept) prepared = { ...(prepared ?? { versions: new Map() }), modelReview: true };
     return this.review(sessionId, resultId, accept, reviewIn, contextExplanation, prepared);
   }
 
@@ -1131,8 +1184,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       });
       const pending = rows.filter(row => !row.acceptedCurrent), accepted = rows.filter(row => row.acceptedCurrent);
       const readyForSummary = !blocker && !pending.length && !decisions.length;
-      const followUp = { readyForSummary, blocker, pending, accepted, decisions };
-      if (JSON.stringify(followUp).length > 10_000) return { ...header, followUp: { readyForSummary, blocker, pendingCount: pending.length, truncated: true } };
+      // A large batch used to repeat every already accepted version after each individual review.
+      // Keep the outstanding work and the live gate. The full tree is still available via task_workflow.
+      const followUp = { readyForSummary, blocker, pending, ...(accepted.length <= 3 ? { accepted } : { acceptedCount: accepted.length }), decisions };
+      if (JSON.stringify(followUp).length > 10_000) return { ...header, followUp: { readyForSummary, blocker, pendingCount: pending.length, acceptedCount: accepted.length, decisionCount: decisions.length, truncated: true } };
       return { ...header, followUp };
     } catch (error) {
       // A read error after commit must not prompt the caller to retry a successful review.
@@ -1373,6 +1428,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
       if (accept) {
+        if (prepared?.modelReview && actor) assertEvidenceProvided(this.store, this.requireSession(actor.sessionId), currentLatest);
         if (currentLatest.recheckOf && currentLatest.acceptanceChecks?.some(c => c.status === "verified")) {
           const prior = currentResults.find(row => row.id === currentLatest.recheckOf!.checkId);
           const fix = prior?.recheck && this.results(prior.recheck.sourceTaskId).at(-1);
@@ -2183,13 +2239,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const agent = last?.type === "agent" && last.createdAt >= turn.startedAt ? last : null;
     const stopped = turn.state === "failed" || turn.state === "interrupted";
     const body = stopped ? turn.error ?? (turn.state === "interrupted" ? "运行中断" : "运行失败") : agent?.markdown ?? "（暂无文字结果）";
-    const preview = textPreview(body);
-    const message = noticeData({ taskId: task.id, title: task.title, sessionId: session.id, turnId: turn.id, state: turn.state, ...(stopped ? { error: preview } : { reply: preview }) });
-    const next = stopped
-      ? "先用 task_workflow 核对当前状态和已送达指令。常规技术错误由主控决定恢复方式，优先让原执行卡在现有权限内继续；等价入口可用时无需扩大权限或请用户处理。持续失败时向用户说明已试过什么和具体卡点。"
-      : "有具体工作时用 task_message 继续派工；交付和待决问题通过 task_workflow 核对。";
-    const more = preview === body ? "" : `\n共 ${body.length} 字符，完整记录见 task_read_reply({itemId:"${stopped ? turn.id : agent!.id}"})。`;
-    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text: `【下级任务本轮状态】\n${message}${more}\n${next}` });
+    const text = turnNotice(task, turn.state, body, stopped ? turn.id : agent?.id);
+    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text });
   }
 
   /** A worker's question already has its own durable notification, even if the manager answered immediately. */
@@ -2327,7 +2378,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           ? this.notices().filter((n) => (!n.sent || (heldBatch && n.targetSessionId === target.id && (n.messageId ?? n.id) === messageId)) && !n.error && n.resultId && n.direction === "up" && n.targetTaskId === notice.targetTaskId && (!n.requiresTerm || term) && this.valid(n) && this.sameTarget(n) && !this.store.listSessions({ taskId: n.sourceTaskId }).some(sessionMoving))
           : [notice];
         // Outbox entries saved by an older Host can still contain a full report. Compose new inbox rows from the record.
-        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务提交了交付。可并行用 task_read_result({taskId,resultId,section:"evidence"}) 核对各版证据，逐份验收或退回。\n${batch.map((n) => `任务 ${n.sourceTaskId}，结果 ${n.resultId}`).join("\n")}`
+        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务，按 resultId 用 task_read_result 读取清单。\n${batch.map(n => {
+          const result = this.results(n.sourceTaskId).at(-1);
+          return `任务 ${n.sourceTaskId}，结果 ${n.resultId}${result && result.id === n.resultId ? reviewFlags(result) : ""}`;
+        }).join("\n")}`
           : saved.resultId || saved.decisionId ? this.currentBusiness(saved) : saved.text;
         if (!text) return;
         let replacesItemId = notice.replacesItemId;
@@ -2354,7 +2408,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           const evidence = saved.direction === "user-return" && saved.resultId ? this.results(saved.targetTaskId).find(r => r.id === saved.resultId)?.reviewImages : undefined;
           if (evidence && (target.workspaceId !== evidence.workspaceId || this.store.getTask(saved.targetTaskId)?.workspaceId !== evidence.workspaceId)) throw new HostError("conflict", "来源项目已变化，不能发送审阅图片。");
           const images = evidence && this.f.attachments.messageImages(evidence.ids).map(({ id, path }) => ({ id, path }));
-          await this.f.sessions.inbox.put(target.id, text, undefined, messageId, { images, purpose: notice.direction === "up" ? "notification" : "work", ...(reportSources.length ? { reportSources } : {}), ...(replacesItemId ? { replacesItemId } : {}) });
+          await this.f.sessions.inbox.put(target.id, text, undefined, messageId, { images, purpose: notice.direction === "up" ? "notification" : "work",
+            communication: { kind: notice.direction === "up" ? (notice.decisionId ? "inquiry" : "report") : "revision" },
+            ...(reportSources.length ? { reportSources } : {}), ...(replacesItemId ? { replacesItemId } : {}) });
           const row = this.store.getItem(messageId);
           if (row?.type === "user" && row.delivery === "unsent") this.patchNotice(notice.id, { error: row.deliveryReason ?? "通知未送达，请进入目标任务的会话重新发送。" });
           else this.patchNotice(notice.id, { sent: true, error: undefined });
@@ -2445,15 +2501,35 @@ function summaryOffset(rootTaskId: Id, cursor: string | undefined, revision: str
 }
 
 function noticeData(data: object): string {
-  return `以下 JSON 记录来源和业务内容。管理权限由当前会话及任期决定。\n${JSON.stringify(data)}`;
+  return `业务数据，权限以当前任期为准。\n${JSON.stringify(data)}`;
+}
+
+/** Session and turn IDs remain in the durable notice and reportSources. Only the task ID is needed to act. */
+export function turnNotice(task: Pick<Task, "id" | "title">, state: string, body: string, itemId?: Id) {
+  const stopped = state === "failed" || state === "interrupted";
+  const preview = itemId ? businessPreview(body, stopped ? 140 : 160) : body;
+  const detail = body === preview ? "" : `\n原文 task_read_reply({itemId:"${itemId}"})`;
+  const message = { taskId: task.id, title: textPreview(task.title, 22), state, ...(stopped ? { error: preview } : { reply: preview }) };
+  return `【下级任务本轮状态】\n${JSON.stringify(message)}${detail}`;
+}
+
+function reviewFlags(result: TaskResult): string {
+  const checks = result.acceptanceChecks ?? [];
+  const flags = [!checks.length && "缺检查项", checks.some(c => c.status === "failed") && "有失败",
+    checks.some(c => c.status === "unverified") && "有未验证项", checks.some(c => c.status === "needs-human") && "需人工验证",
+    result.contextMismatch && "依据不符"].filter(Boolean);
+  return flags.length ? `（${flags.join("、")}）` : "";
 }
 
 function submissionNotice(title: string, result: TaskResult, rootHasPublishedContext = false): string {
+  const inline = !rootHasPublishedContext && inlineEvidence(result);
+  if (inline) return inline;
   const { taskId, id: resultId, summary, acceptanceChecks } = result;
   const failed = acceptanceChecks?.filter((c) => c.status === "failed").length ?? 0;
   const unverified = acceptanceChecks?.filter((c) => c.status === "unverified").length ?? 0;
   const context = result.contextBasis ? `v${result.contextBasis.version}` : rootHasPublishedContext ? "unbound" : undefined;
-  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0, ...(failed ? { failed } : {}), ...(unverified ? { unverified } : {}), ...(context ? { context } : {}) })}\n用 task_read_result({taskId,resultId,section:"evidence"}) 核对逐项证据和版本，再用 task_review_result 验收或退回。回执 followUp 列出剩余工作。`;
+  const needsHuman = acceptanceChecks?.filter(c => c.status === "needs-human").length ?? 0;
+  return `【下级任务提交交付】\n${JSON.stringify({ taskId, title: textPreview(title, 28), resultId, preview: textPreview(summary, 90), checks: acceptanceChecks?.length ?? 0, ...(failed ? { failed } : {}), ...(unverified ? { unverified } : {}), ...(needsHuman ? { needsHuman } : {}), ...(result.contextMismatch ? { contextMismatch: true } : {}), ...(context ? { context } : {}) })}\n先用 task_read_result({resultId,section:"brief"})，按 missing 核对。`;
 }
 
 function recheckNoticeId(checkId: Id, target: Id) { return "i-" + checkId + "-recheck-" + target; }

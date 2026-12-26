@@ -2,6 +2,7 @@ import { inTurn, managementRoot, type Id, type TaskNote, type MailMessage, type 
 import { newId } from "../../store/store.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { HostError, boundedText, MAX_NOTE_CHARS, MAX_QUESTION_CHARS, MAX_OPTION_CHARS, MAX_DECISION_OPTIONS } from "../../core/shared.js";
+import { businessPreview } from "../../core/communication.js";
 import { Feature } from "../../core/feature.js";
 
 /** Collaboration (stage 5): notes and handoffs, mail, decision requests, checklists. */
@@ -93,15 +94,24 @@ export class CollabFeature extends Feature<"sessions"> {
     if (mail.to.kind === "task" && session.taskId !== mail.to.taskId) throw new HostError("bad_request", "that session is not part of the task the message was left for");
     if (mail.to.kind === "topic" && session.topicId !== mail.to.topicId) throw new HostError("bad_request", "that session is not one of the topic's own sessions");
     const messageId = options.answersDecisionId ? `i-${options.answersDecisionId}-answer` : undefined;
-    await this.f.sessions.inbox.put(target, this.mailAsMessage(mail), undefined, messageId, { purpose: options.purpose ?? "work", ...(options.answersDecisionId ? { answersDecisionId: options.answersDecisionId } : {}) });
-    return this.setMailState(mail, "forwarded");
+    const body = options.purpose === "notification" ? this.mailPreview(mail) : mail.text;
+    await this.f.sessions.inbox.put(target, this.mailAsMessage(mail, body), undefined, messageId, { purpose: options.purpose ?? "work",
+      ...(mail.fromSessionId ? { communication: { kind: "mail" as const, content: mail.text, payloadChars: body === mail.text ? body.length : 300, originalChars: this.mailAsMessage(mail, mail.text).length } } : {}),
+      ...(options.answersDecisionId ? { answersDecisionId: options.answersDecisionId } : {}) });
+    return this.setMailState(mail, "forwarded", target);
   }
 
   /** Mail an agent reads for itself (`mailbox_read`): its own and its owner's unread messages, then marked read. */
   readMailFromSession(sessionId: Id): MailMessage[] {
     const s = this.requireSession(sessionId);
     const unread = this.store.listMail({ sessionId, ...(s.taskId ? { taskId: s.taskId } : { topicId: s.topicId! }), states: ["unread"] });
-    return unread.map((m) => this.setMailState(m, "read"));
+    return unread.map((m) => this.setMailState(m, "read", sessionId));
+  }
+
+  mailPreview(mail: MailMessage): string {
+    if (!mail.fromSessionId || mail.text.length <= 450) return mail.text;
+    const preview = businessPreview(mail.text, 300);
+    return preview === mail.text ? mail.text : `${preview}\n共 ${mail.text.length} 字符，处理前用 task_read_reply({itemId:"${mail.id}"}) 核对原文。`;
   }
 
   decisions(filter: { state?: DecisionRequest["state"] } = {}): DecisionRequest[] {
@@ -191,20 +201,20 @@ export class CollabFeature extends Feature<"sessions"> {
     void this.forwardMail(mailId, {}, { answersDecisionId: decisionId }).catch((err: unknown) => this.log(`${s.id}: the answer to a decision could not go into the session: ${err instanceof Error ? err.message : String(err)}`));
   }
 
-  private mailAsMessage(mail: MailMessage): string {
-    if (!mail.fromSessionId) return `[AMO 留言] 来自我：\n\n${mail.text}`;
+  private mailAsMessage(mail: MailMessage, body: string): string {
+    if (!mail.fromSessionId) return `[AMO 留言] 来自我：\n\n${body}`;
     const from = this.store.getSession(mail.fromSessionId);
     if (mail.fromTopicId) {
       const topic = this.store.getTopic(mail.fromTopicId);
-      return `[AMO 留言] 来自专题「${topic?.title || "未命名专题"}」的会话「${from?.title || "会话"}」：\n\n${mail.text}`;
+      return `[AMO 留言] 来自专题「${topic?.title || "未命名专题"}」的会话「${from?.title || "会话"}」：\n\n${body}`;
     }
     const task = mail.fromTaskId ? this.store.getTask(mail.fromTaskId) : undefined;
-    return `[AMO 留言] 来自任务「${task?.title || "未命名任务"}」的会话「${from?.title || "会话"}」：\n\n${mail.text}`;
+    return `[AMO 留言] 来自任务「${task?.title || "未命名任务"}」的会话「${from?.title || "会话"}」：\n\n${body}`;
   }
 
-  private setMailState(mail: MailMessage, state: MailMessage["state"]): MailMessage {
+  private setMailState(mail: MailMessage, state: MailMessage["state"], receivedBy?: Id): MailMessage {
     if (mail.state === state) return mail;
-    const next: MailMessage = { ...mail, state, handledAt: new Date().toISOString() };
+    const next: MailMessage = { ...mail, state, handledAt: new Date().toISOString(), ...(receivedBy ? { receivedBy } : {}) };
     this.store.putMail(next);
     this.publish({ type: "mail.upserted", mail: next });
     return next;

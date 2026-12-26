@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
 import type { Session, Task, Topic, StudioBot, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { acceptMockResult, createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
 test("派单失败后经再来一次、进度提问和继续，重新派单只接续原修复及只读验证",async()=>{
   test.setTimeout(120000);
@@ -127,7 +127,7 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
       const result=await resultIn(studio,id,"submitted",20000);
       if (id===repair) expect((await snapshot(studio)).sessions.some(s=>s.taskId===review)).toBe(false);
       await idle(manager.id);
-      await submitMessage(studio,manager.id,"[[mcp: task_review_result "+JSON.stringify({resultId:result.id,accept:true,review:"已核对本次隔离验收"})+"]]");
+      await acceptMockResult(studio,manager.id,result.id,"已核对本次隔离验收");
       await resultIn(studio,id,"accepted",20000);
     }
     await expect(card.locator(".collaboration-count")).toHaveText("已验收 2/2",{timeout:15000});

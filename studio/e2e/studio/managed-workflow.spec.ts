@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
+import { defaultScript } from "@amo-studio/testkit";
 import type { CanvasDoc, DecisionRequest, Session, SessionItem, StateSnapshot, Task, TaskResult, Topic, Workspace } from "@amo-studio/protocol";
-import { capture, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { acceptMockResult, capture, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import { expectDraftProject, fillDraftTitle } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -41,6 +42,47 @@ test("coordinator progress stays local while formal delivery still wakes the ups
     acceptanceChecks: [{ criterion: "已完成三轮工作", status: "verified", detail: "开发主控三轮均已结束，普通进度未唤醒总主控。" }] });
   await settled(top.session.id, 2);
   expect((await items(top.session.id)).some((i) => i.type === "user" && i.text.includes(result.id))).toBe(true);
+});
+
+test("a lead must inspect missing evidence before acceptance and can reopen one check without fetching the others", async () => {
+  let phase = 0;
+  const outputs: string[] = [];
+  studio = await launchStudio({ mockScript: req => {
+    if (!req.lastUserText.includes("【下级任务提交交付】")) return { kind: "text", text: "等待核对。" };
+    const resultId = /"resultId":"([^"]+)"/.exec(req.lastUserText)?.[1];
+    const call = (tool: string, args: object) => defaultScript({ ...req, afterToolOutput: false, lastUserText: `[[mcp: ${tool} ${JSON.stringify({ resultId, ...args })}]]` });
+    if (req.afterToolOutput) outputs.push(req.lastTool?.output ?? "");
+    switch (phase++) {
+      case 0: return call("task_read_result", {});
+      case 1: return call("task_review_result", { accept: true, review: "尝试只依据预览通过" });
+      case 2: return call("task_read_result", { section: "check", checkIndex: 2 });
+      case 3: return call("task_read_result", { section: "check", checkIndex: 2 });
+      case 4: return call("task_review_result", { accept: true, review: "已核对第二项完整证据" });
+      default: return { kind: "text", text: "核对完毕。" };
+    }
+  } });
+  const own = studio;
+  const ws = await own.api<Workspace>("POST", "/api/workspaces", { path: own.workspace("scoped-evidence") });
+  const topic = await own.api<Topic>("POST", "/api/topics", { title: "逐项验证", workspaceIds: [ws.id] });
+  const create = (title: string, managerTaskId?: string) => own.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", managerTaskId, firstSession: { profileId: "codex-mock", text: "开始任务" },
+  });
+  const root = await create("验收主控");
+  const child = await create("分组交付", root.task.id);
+  for (const row of [root, child]) await expect.poll(async () => (await items(own, row.session.id)).filter(i => i.type === "turn").at(-1)?.state).toBe("completed");
+  const result = await own.api<TaskResult>("POST", `/api/tasks/${child.task.id}/workflow/submit`, { sessionId: child.session.id, summary: "检查完成", verification: "两个入口都已检查",
+    acceptanceChecks: [{ criterion: "首项", status: "verified", detail: "独立首项" }, { criterion: "末项", status: "verified", detail: "核对记录。".repeat(300) + "第二项完整结论" }] });
+  await expect.poll(() => outputs.length, { timeout: 30_000 }).toBe(5);
+  expect(outputs[0]).toContain("独立首项");
+  expect(outputs[0]).toContain("check:2");
+  expect(outputs[0]).not.toContain("第二项完整结论");
+  expect(outputs[1]).toContain("尚未读齐");
+  expect(outputs[1]).toContain("checkIndex");
+  expect(outputs[2]).toContain("第二项完整结论");
+  expect(outputs[2]).not.toContain("独立首项");
+  expect(outputs[3]).toContain("alreadyProvided");
+  expect(outputs[3]).not.toContain("第二项完整结论");
+  expect(await resultIn(own, child.task.id, "accepted", 15_000)).toMatchObject({ id: result.id, review: "已核对第二项完整证据" });
 });
 
 test("a local lead created from the new-task form dispatches work and delivers it for user review", async ({}, info) => {
@@ -132,7 +174,7 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await screenshot(app, "studio", "managed-workflow-submitted", page);
   await settled(soundSession.id);
   await settled(rootSession.id);
-  await submitMessage(own, rootSession.id, command("task_review_result", { resultId: result.id, accept: true, review: "投币音效命名与触发约定通过。" }));
+  await acceptMockResult(own, rootSession.id, result.id, "投币音效命名与触发约定通过。");
   await expect(delivery).toHaveAttribute("data-state", "accepted");
   await expect(delivery).toContainText("投币音效命名与触发约定通过");
   await delivery.scrollIntoViewIfNeeded();

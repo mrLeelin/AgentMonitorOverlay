@@ -1,5 +1,6 @@
 import type { Id, Session } from "@amo-studio/protocol";
-import { isRemoteCopy, textPreview } from "../../core/shared.js";
+import { isRemoteCopy } from "../../core/shared.js";
+import { businessPreview } from "../../core/communication.js";
 import type { Store } from "../../store/store.js";
 import type { SessionInbox } from "./inbox.js";
 
@@ -48,6 +49,6 @@ export function reportTurn(store: Store, inbox: Pick<SessionInbox, "put">, s: Se
 
 /** How much of the new session's reply a report carries. */
 function reportExcerpt(body: string, itemId: Id): string {
-  const preview = textPreview(body);
+  const preview = businessPreview(body, 180);
   return preview === body ? body : `${preview}\n完整记录见 task_read_reply({itemId:"${itemId}"})。`;
 }

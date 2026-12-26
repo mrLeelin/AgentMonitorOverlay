@@ -13,6 +13,7 @@ import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { buildHandoffDigest } from "./handoff.js";
 import { SessionInbox } from "./inbox.js";
+import { prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { childSelection, eligibleChildren } from "./archive-children.js";
 import { resolveRouteAssignment, sessionRoutes, sessionRoutingGroup } from "../config/routing-resolve.js";
 import { newId } from "../../store/store.js";
@@ -228,7 +229,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
    * When the session's place in AMO changed since it was last told (its task joined a topic, was referenced on another
    * canvas, became a 主控…), a short note of what changed goes last (composeRoleUpdate).
    */
-  async sendMessage(sessionId: Id, text: string, attachments: readonly Id[] = [], annotations: readonly Id[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
+  async sendMessage(sessionId: Id, text: string, attachments: readonly Id[] = [], annotations: readonly Id[] = [], options: SendOptions & { collaboration?: CommunicationSpec } = {}): Promise<{ mode: SendMode }> {
     const pause = this.inbox.pauseVersion(sessionId);
     const session = await this.syncHomeModel(sessionId);
     assertBotTaskEnabled(this.store, session.taskId);
@@ -241,6 +242,11 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     }
     const images = this.f.attachments.messageImages(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
+    if (options.collaboration && !options.fromPerson && !options.queuedFromDevice && !options.communication && !isRemoteCopy(session)) {
+      const ready = prepareForSession(this.store, session, text, options.collaboration);
+      options = { ...options, communication: ready.communication, skillText: options.skillText ?? text };
+      text = ready.text;
+    }
     // Only backfill a pending initial baseline (or brand-new session with 0 items) before the first turn writes/commits.
     const gitBase = session.runtime !== "remote" ? readSessionGitBase(this.store, sessionId) : null;
     if (session.runtime !== "remote" && (gitBase?.state === "pending" || (!gitBase && this.store.lastItemSeq(sessionId) === 0))) {
@@ -292,7 +298,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** A purpose change waits durably for an independent native turn and permission boundary. */
   async deferMessage(sessionId: Id, text: string, images: readonly Attachment[], options: SendOptions): Promise<{ mode: SendMode }> {
-    const itemId = options.deferredItemId ?? newId("i");
+    const itemId = options.deferredItemId ?? options.communication?.id ?? newId("i");
     if (options.deferredItemId) {
       const row = this.store.getItem(itemId);
       if (row?.type !== "user" || row.sessionId !== sessionId) throw new HostError("not_found", "待送消息不存在。");
@@ -305,7 +311,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       purpose: options.purpose ?? "work",
       images: images.map((image) => ({ id: image.id, path: image.path })),
       ...(options.deferredItemId ? {} : {
-        fromPerson: options.fromPerson, roleIncluded: true, afterTurn: options.afterTurn, queuedFromDevice: options.queuedFromDevice,
+        fromPerson: options.fromPerson, roleIncluded: true, afterTurn: options.afterTurn, queuedFromDevice: options.queuedFromDevice, prepared: options.communication,
         queuedSkillText: options.skillText?.includes("$") || options.skillText?.startsWith("/") ? options.skillText : undefined,
       }),
     });
@@ -961,12 +967,13 @@ export class SessionsFeature extends Feature<SessionDependencies> {
         ? `（这个会话是同一任务里的另一个会话（${from.id}）替人通过 AMO Studio 开的，之后听人的。要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
         : managedPeer ? "本次协作只读。每轮回复会自动交给发起者，请在回复中给出结论和证据，由本卡负责会话统一修改和交付。"
         : report
-          ? `（这个会话是同一任务里的另一个会话（${from.id}）通过 AMO Studio 开的。每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它）；中途要告诉它什么，用 mailbox_send 给会话 ${from.id}。）`
-          : `（这个会话是同一任务里的另一个会话（${from.id}）通过 AMO Studio 开的。要告诉它什么，用 mailbox_send 给会话 ${from.id}。）`,
+          ? `每轮你最后的回复会自动转给它。结论、失败和未验证项放开头，中途留言用 mailbox_send 给会话 ${from.id}。`
+          : `需要联系发起者时，用 mailbox_send 给会话 ${from.id}。`,
     ].join("\n");
     // Link a managed helper at creation. Its first turn may call tools or report before startSession resolves.
     const delegatedBy = !managedPeer && !forPerson ? { id: from.id, report } : undefined;
-    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy }, workspace, { profileId, text: message, options }, undefined, () => {
+    const collaboration = { kind: "assignment" as const, sender: from.id, agentText: text };
+    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy, ...(forPerson ? {} : { collaboration }) }, workspace, { profileId, text: message, options }, undefined, () => {
       const current = this.requireTask(task.id);
       if (current.managerTaskId !== task.managerTaskId) throw new HostError("conflict", "会话启动前任务管理关系已变更，请重试。");
       checkOwner();
@@ -1148,7 +1155,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
    * gets it once that turn is over (the session's inbox, 2026-11-04: shown there meanwhile, kept across a restart);
    * several waiting go in together. With report, the turn's report reaches the caller first.
    */
-  async sendPeer(fromSessionId: Id, input: { sessionId?: unknown; text?: unknown }): Promise<{ session: Session; delivered: boolean; waiting: number }> {
+  async sendPeer(fromSessionId: Id, input: { sessionId?: unknown; text?: unknown; replyItemId?: unknown }): Promise<{ session: Session; delivered: boolean; waiting: number }> {
     const from = this.requireSession(fromSessionId);
     if (typeof input.sessionId !== "string" || !input.sessionId) throw new HostError("bad_request", "sessionId is required");
     if (input.sessionId === from.id) throw new HostError("bad_request", "不能发给你自己：只能发给你用 session_start 开的会话。");
@@ -1156,7 +1163,8 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (!s || s.startedBy !== from.id || s.taskId !== from.taskId) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能往里发：只能发给你自己开的会话（人开的、别的会话开的、forPerson 开给人的都不行）。`);
     if (s.archivedAt) throw new HostError("bad_request", `会话 ${s.id} 已经归档了：要接着做就用 session_start 开个新的。`);
     const text = boundedText(input.text, "text", MAX_SESSION_TEXT_CHARS);
-    const { delivered, waiting } = await this.inbox.put(s.id, `【开启你的会话「${from.title || "未命名会话"}」（${from.id}）发来】\n${text}`);
+    const replyRef = typeof input.replyItemId === "string" ? { fromSessionId, itemId: input.replyItemId } : undefined;
+    const { delivered, waiting } = await this.inbox.put(s.id, `【开启你的会话「${from.title || "未命名会话"}」（${from.id}）发来】\n${text}`, undefined, undefined, { replyRef, communication: { kind: "relay", sender: from.id, agentText: text } });
     return { session: this.requireSession(s.id), delivered, waiting };
   }
 

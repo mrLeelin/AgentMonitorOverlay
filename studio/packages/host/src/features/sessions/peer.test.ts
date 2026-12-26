@@ -556,6 +556,62 @@ describe("session_start (开会话)", () => {
     });
   });
 
+  it("keeps original assignments and follow-ups available across restart while sending only marked background once", async () => {
+    const body = "检查重试逻辑\n【日志】\n" + "测试样本".repeat(1800) + "\n\n【边界】\n用户未授权推送。";
+    const peer = await service.sessions.startPeer(caller.id, { text: body, title: "只读检查" });
+    await until(() => store.getSession(peer.id)?.status === "idle");
+    const send = async () => {
+      await service.sessions.sendPeer(caller.id, { sessionId: peer.id, text: body });
+      await until(() => store.getSession(peer.id)?.status === "idle");
+    };
+    await send(); await send();
+    const received = store.findItems(peer.id, "user");
+    expect(received).toHaveLength(3);
+    for (const row of received) {
+      if (row.type !== "user") throw new Error("expected inbox input");
+      expect(row.text).toContain("用户未授权推送");
+      expect(row.text).toContain("task_read_reply");
+      expect(row.text).not.toContain(body);
+      expect(() => service.orchestration.readReply(caller.id, row.id)).toThrow();
+    }
+    expect(received[2]).toMatchObject({ text: expect.stringContaining("背景同前") });
+    const first = received[0]!, text = service.orchestration.readReply(peer.id, first.id);
+    expect(text.nextOffset).toBe(6000);
+    const restored = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+    try {
+      const tail = restored.orchestration.readReply(peer.id, first.id, 6000);
+      expect(text.text + tail.text).toContain(body);
+      const sent = servers.fakes.get("p-ds")!.calls.filter(c => c.method === "turn/start" && (c.params as { threadId: string }).threadId === peer.runtimeRef);
+      expect(sent).toHaveLength(3);
+      const chars = sent.reduce((n, c) => n + (c.params as { input: { text: string }[] }).input.reduce((sum, x) => sum + (x.text?.length ?? 0), 0), 0);
+      const stats = (await restored.stats.tokens()).communication!;
+      if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ originalChars: stats.totals.originalChars, chars, readChars: stats.totals.readChars, turns: stats.turns.linked });
+      expect(stats.totals).toMatchObject({ delivered: 3, reads: 2, repeated: 1, readChars: text.length });
+      expect(chars + stats.totals.readChars).toBeLessThan(stats.totals.originalChars / 2);
+    } finally { await restored.stopWorkflows(); }
+  }, 15_000);
+
+  it("forwards a helper reply to exactly the sibling selected by the initiator without copying it", async () => {
+    const source = await service.sessions.startPeer(caller.id, { text: "原始核查材料".repeat(230), report: true });
+    await until(() => userTexts(caller.id).some(t => t.includes(source.id)) && store.getSession(caller.id)?.status === "idle");
+    const [reply] = store.findItems(source.id, "agent", {}, { newest: true, limit: 1 });
+    const target = await service.sessions.startPeer(caller.id, { text: "等待补充" });
+    await until(() => store.getSession(target.id)?.status === "idle");
+    const send = amoToolsFor(service, { sessionId: caller.id }).find(t => t.name === "session_send")!;
+    const args = { sessionId: target.id, text: "只核查第二段", replyItemId: reply!.id };
+    expect((await send.run({ ...args, replyItemId: store.findItems(source.id, "user")[0]!.id })).isError).toBe(true);
+    expect((await send.run(args)).isError).not.toBe(true);
+    await until(() => store.getSession(target.id)?.status === "idle");
+    const [received] = store.findItems(target.id, "user", { "replyRef.itemId": reply!.id });
+    expect(received).toMatchObject({ text: expect.stringContaining("只核查第二段") });
+    expect(received?.type === "user" && received.text).not.toContain("原始核查材料");
+    const text = reply?.type === "agent" ? reply.markdown : "";
+    expect(service.orchestration.readReply(target.id, received!.id, 50, 10).text).toBe(text.slice(50, 60));
+    expect(() => service.orchestration.readReply(source.id, received!.id)).toThrow();
+    store.archiveSubtree(source.id);
+    expect(() => service.orchestration.readReply(target.id, received!.id)).toThrow();
+  });
+
   it("with report, the new session's first finished turn comes back into the caller's conversation", async () => {
     const s = await service.sessions.startPeer(caller.id, { text: "数一下有几张表", report: true });
     expect(userTexts(s.id)[0]).toContain("你最后的回复会自动转给它");

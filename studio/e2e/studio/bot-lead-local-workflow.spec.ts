@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CanvasDoc, SessionItem, StudioBot, TaskPlan, TaskWorkflowSummaryPage, Topic } from "@amo-studio/protocol";
 import { reserveModelTurn } from "@amo-studio/testkit";
-import { appointment, capture, createBot, evidence, firstSession, holdRequest, items, leadState, otherWindow, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
+import { acceptMockResult, appointment, capture, createBot, evidence, firstSession, holdRequest, items, leadState, otherWindow, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, type Studio } from "../support/studio.js";
 
 const authFile = process.env.AMO_E2E_CODEX_AUTH_FILE;
@@ -82,7 +82,9 @@ for (const real of [false, true]) {
     };
     const result = (taskId: string, state: "submitted" | "accepted" | "returned", except?: string) => resultIn(own, taskId, state, timeout, except);
     const submit = (sessionId: string, summary: string, verification: string, instruction: string) => send(sessionId, "task_submit_result", { summary, verification, acceptanceChecks: [{ criterion: summary, status: "verified", detail: verification }] }, instruction);
-    const review = (resultId: string, accept: boolean, text: string) => send(rootSession.id, "task_review_result", { resultId, accept, review: text }, "核对所指定的直属交付和本条明确的验收结论。");
+    const review = (resultId: string, accept: boolean, text: string) => accept && !real
+      ? acceptMockResult(own, rootSession.id, resultId, text)
+      : send(rootSession.id, "task_review_result", { resultId, accept, review: text }, "先调用 task_read_result 读取本版交付的 evidence，核对指定的直属交付和本条明确的验收结论。");
     const detail = page.getByTestId("canvas-detail");
     const pendingRoot = async () => (await own.api<TaskWorkflowSummaryPage>("GET", `/api/tasks/${rootId}/workflow/summary`)).pendingUserReviewResultId;
     const formalCards = async () => (await canvas()).nodes.filter((node) => node.kind === "task").map((node) => node.taskId);

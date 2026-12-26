@@ -72,6 +72,22 @@ export async function submitMessage(studio: Studio, sessionId: string, text: str
   return studio.api("POST", `/api/sessions/${sessionId}/messages`, { text });
 }
 
+/** A scripted lead must actually receive the proof. An idle snapshot alone can precede delivery of a queued command. */
+export async function acceptMockResult(studio: Studio, sessionId: string, resultId: string, review: string) {
+  const run = async (name: string, args: object) => {
+    // The preceding tool can be complete while the simulated model is still finishing its reply.
+    await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === sessionId)?.status, { timeout: 25_000 }).toMatch(/^(idle|completed)$/);
+    const before = new Set((await items(studio, sessionId)).map(i => i.id));
+    await submitMessage(studio, sessionId, `[[mcp: ${name} ${JSON.stringify({ resultId, ...args })}]]`);
+    const receipt = async () => (await items(studio, sessionId)).find(i => !before.has(i.id) && i.type === "tool" && i.name.endsWith(name) && i.status !== "running");
+    await expect.poll(receipt, { timeout: 25_000, message: `等待 ${name} 完成` }).toBeTruthy();
+    const row = await receipt();
+    expect(row, row?.type === "tool" ? row.detail : name).toMatchObject({ status: "completed" });
+  };
+  await run("task_read_result", { section: "evidence" });
+  await run("task_review_result", { accept: true, review });
+}
+
 export async function resultIn(studio: Studio, taskId: string, state: TaskResult["state"], timeout: number, except?: string) {
   const latest = async () => (await workflow(studio, taskId)).results.filter((result) => result.taskId === taskId).at(-1);
   await expect.poll(async () => {

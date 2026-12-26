@@ -109,7 +109,8 @@ describe("kv keys", () => {
       expect(task.includes(item.key)).toBe(scoped.has(item.key));
     }
     expect(task).toEqual(expect.arrayContaining(["editor-receipts:", "plane-bot.shared-unity:", "plane-bot.shared-tree:", "remote.review-comments:"]));
-    expect(kvPrefixes("session")).toContain("subsession-setup:");
+    expect(kvPrefixes("session")).toEqual(expect.arrayContaining(["subsession-setup:", "orchestration.evidenceReads:"]));
+    expect(task).not.toContain("orchestration.evidenceReads:");
   });
 
   it("recognizes the SQL source formatter without dropping real KV calls or other key helpers", () => {

@@ -165,6 +165,21 @@ describe("role card (2026-10-17)", () => {
     expect(splitRoleUpdate(await send(session, "下一步")).update).toBeNull();
   });
 
+  it("refreshes evidence and recovery guidance once for existing leads", async () => {
+    const lead = store.createTask({ title: "核对证据", workspaceId: alpha.id, topicId: topic.id, lead: true });
+    const session = await startLeadFixture(service, lead, "p-ds");
+    recordRole(service, session.id);
+    const key = "role-stamp:" + session.id;
+    const previous = JSON.parse(store.getKv(key)!.value);
+    delete previous.evidenceReading;
+    store.setKv(key, JSON.stringify(previous));
+    const next = roleUpdate(service, session.id);
+    expect(next.lines.join("")).toContain("按 missing 补齐证据");
+    expect(next.lines.join("")).toContain("在既有权限内恢复");
+    next.told();
+    expect(roleUpdate(service, session.id).lines).toEqual([]);
+  });
+
   it("supersedes previous recording instructions for an existing lead once, without changing the stored assignment", async () => {
     const description = "旧版派工要求附交互录屏";
     const lead = store.createTask({ title: "核对界面", workspaceId: alpha.id, topicId: topic.id, description, lead: true });

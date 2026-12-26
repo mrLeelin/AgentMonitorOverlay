@@ -6,6 +6,7 @@ import { newId } from "../../store/store.js";
 import { plannedModel } from "../../store/rows.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving, textPreview } from "../../core/shared.js";
+import { assignmentContext, prepareCommunication } from "../../core/communication.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
 import { appointmentRequired, assertDistinctLeadChain, assertHolderOffChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
@@ -899,8 +900,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         if (!entry.localLead) this.host.dispatchTiming.log("worker-checkout-ready", { planId, taskId, checkoutReadyAt, hasWorktree: !!checkout, elapsedMs: checkoutMs });
         stopTiming = this.host.dispatchTiming.expectFirstWork({ kind: entry.localLead ? "lead" : "worker", taskId, planId, ...(prior ? { sessionId: prior.id } : {}) });
       }
-      if (prior) await this.f.sessions.sendMessage(prior.id, text, [], [], { purpose: "work", beforeDispatch });
-      else await this.f.tasks.addSession(taskId, { profileId: entry.profileId, text, ...(entry.options ? { options: entry.options } : {}) }, beforeDispatch);
+      const collaboration = { kind: "assignment" as const, agentText: entry.text };
+      if (prior) await this.f.sessions.sendMessage(prior.id, text, [], [], { purpose: "work", beforeDispatch, collaboration });
+      else await this.f.tasks.addSession(taskId, { profileId: entry.profileId, text, [assignmentContext]: collaboration, ...(entry.options ? { options: entry.options } : {}) }, beforeDispatch);
       this.host.transaction(() => {
         this.f.tasks.updateTask(taskId, { firstMessage: "" });
         this.dropPending(taskId);
@@ -975,15 +977,16 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (retry) {
         const failed = this.store.findItems(retry.sessionId, "user", { delivery: "unsent", messagePurpose: "work" }, { limit: 1, newest: true })[0];
         const source = plan && entry.managerTaskId && plan.fromTaskId === entry.managerTaskId ? { relayFromSessionId: plan.fromSessionId } : {};
-        if (failed?.type !== "user" || !failed.text.startsWith(retry.text)) {
-          const startup = this.startupContext?.(entry.taskId) ?? "";
-          const withStartup = startup && !retry.text.includes(startup) ? `${retry.text}\n\n${startup}` : retry.text;
-          const item = this.store.appendItem({ id: newId("i-dispatch"), sessionId: retry.sessionId, type: "user",
-            text: this.f.sessions.withContext(retry.sessionId, withStartup), messagePurpose: "work", ...source,
+        const startup = this.startupContext?.(entry.taskId) ?? "";
+        const ready = prepareCommunication(retry.text, { kind: "assignment", agentText: entry.text }, newId("i-dispatch"));
+        const withStartup = (text: string) => startup && !text.includes(startup) ? `${text}\n\n${startup}` : text;
+        if (failed?.type !== "user" || (failed.communication?.digest !== ready.communication.digest && !failed.text.startsWith(retry.text))) {
+          const item = this.store.appendItem({ id: ready.communication.id, sessionId: retry.sessionId, type: "user", communication: ready.communication,
+            text: this.f.sessions.withContext(retry.sessionId, withStartup(ready.text)), messagePurpose: "work", ...source,
             delivery: "unsent", deliveryReason: reason, createdAt: new Date().toISOString() });
           this.publish({ type: "item.appended", item });
         } else {
-          const item = this.store.replaceItem({ ...failed, ...source, deliveryReason: reason });
+          const item = this.store.replaceItem({ ...failed, text: withStartup(failed.text), ...source, deliveryReason: reason });
           this.publish({ type: "item.updated", item });
         }
       }

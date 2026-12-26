@@ -54,6 +54,134 @@ function setTerms(terms: Map<string, BotLeadTerm>): void {
 const summaryInputs = { waitingFor: () => [], waitingForWorktree: () => [] };
 
 describe("lead workflow hot path", () => {
+  it("reads a new delivery by check, requires continuous pages and does not accept a preview", async () => {
+    delivery();
+    const root = task("总主控", true), manager = session(root), child = task("执行", false, root.id), worker = session(child);
+    const api = service.orchestration;
+    const checks = [
+      { criterion: "保留配置", status: "verified" as const, detail: "短证据" },
+      { criterion: "打开首页", status: "verified" as const, detail: "实测".repeat(1800) + "末项" },
+    ];
+    const result = api.submit(worker.id, "完成", "演示".repeat(200), { acceptanceChecks: checks });
+    const tools = amoToolsFor(service, { sessionId: manager.id });
+    const read = tools.find(t => t.name === "task_read_result")!;
+    const accept = () => tools.find(t => t.name === "task_review_result")!.run({ resultId: result.id, accept: true, review: "已核实" });
+    const page = async (args: object) => {
+      const reply = await read.run({ resultId: result.id, ...args });
+      expect(reply.isError, reply.content[0]!.text).not.toBe(true);
+      return JSON.parse(reply.content[0]!.text);
+    };
+    const first = await page({});
+    expect(first).toMatchObject({ latest: true, section: "brief", missing: ["verification", "check:2"] });
+    expect(first.text).not.toContain("末项");
+    expect(JSON.parse(first.text).acceptanceChecks).toMatchObject([{ checkIndex: 1, detail: "短证据" }, { checkIndex: 2, status: "verified" }]);
+    expect((await accept()).isError).toBe(true);
+    expect((await page({})).reused).toBe(true);
+    expect((await page({ refresh: true })).text).toBe(first.text);
+    const one = { section: "check", checkIndex: 2 };
+    for (const args of [{ ...one, checkIndex: 0 }, { ...one, checkIndex: 3 }, { ...one, checkIndex: 1.5 },
+      { taskId: child.id, section: "check", checkIndex: 2, resultId: "latest" }, { section: "full", checkIndex: 1 }]) {
+      expect((await read.run({ resultId: result.id, ...args })).isError).toBe(true);
+    }
+    await page({ section: "verification" });
+    expect((await page({ section: "verification" })).reused).toBe(true);
+    const head = await page({ ...one, limit: 100 });
+    expect((await page({ ...one, offset: 3000 })).missing).toEqual(["check:2"]);
+    const refusal = await accept();
+    expect(refusal.isError).toBe(true);
+    expect(refusal.content[0]!.text).toContain(`task_read_result(${JSON.stringify({ resultId: result.id, ...one, offset: head.nextOffset })})`);
+    const rest = await page({ ...one, offset: head.nextOffset, limit: 10000 });
+    expect(rest.missing).toEqual([]);
+    expect(JSON.parse(head.text + rest.text)).toEqual(checks[1]);
+    expect((await page(one)).reused).toBe(true);
+    expect((await page({ ...one, limit: 30000 })).reused).toBe(true);
+    expect(JSON.parse((await page({ ...one, limit: 30000, refresh: true })).text)).toEqual(checks[1]);
+    expect((await accept()).isError).not.toBe(true);
+    expect((await accept()).isError).not.toBe(true);
+    const accepted = await page({ section: "evidence" });
+    expect(accepted).toMatchObject({ section: "brief", acceptedCurrent: true });
+    expect(JSON.parse(accepted.text)).toMatchObject({ state: "accepted", review: "已核实", counts: { verified: 2 } });
+    expect(accepted.text).not.toContain("短证据");
+    expect(JSON.parse((await page({ section: "evidence", refresh: true })).text).acceptanceChecks).toEqual(checks);
+  });
+
+  it("keeps the rejection prominent even when individual checks passed, and leaves failures and missing proof visible", async () => {
+    delivery();
+    const manager = session(task("主控", true)), child = task("检查", false, manager.taskId), worker = session(child);
+    const report = service.orchestration.submit(worker.id, "已检查", "复核记录".repeat(600), {
+      acceptanceChecks: [{ criterion: "条件一", status: "verified", detail: "冗长材料".repeat(900) }],
+    });
+    const tools = amoToolsFor(service, { sessionId: manager.id });
+    const read = tools.find(t => t.name === "task_read_result")!;
+    const review = tools.find(t => t.name === "task_review_result")!;
+    expect((await review.run({ resultId: report.id, accept: false, review: "缺少第二种输入，请复验。" })).isError).not.toBe(true);
+    const first = JSON.parse((await read.run({ resultId: report.id, section: "evidence", limit: 30000 })).content[0]!.text);
+    expect(JSON.parse(first.text)).toMatchObject({ state: "returned", review: "缺少第二种输入，请复验。", counts: { verified: 1 } });
+    expect(first.text).not.toContain("冗长材料");
+    expect(JSON.parse((await read.run({ resultId: report.id, section: "evidence", limit: 30000 })).content[0]!.text)).toMatchObject({ reused: true, section: "brief" });
+    const next = service.orchestration.submit(worker.id, "待核对", "真实设备没有运行", { acceptanceChecks: [
+      { criterion: "启动", status: "failed", detail: "启动失败" }, { criterion: "显示", status: "unverified", detail: "待实机验证" },
+      { criterion: "手动", status: "needs-human", detail: "打开设置核对账号" },
+    ] });
+    const second = JSON.parse((await read.run({ resultId: next.id })).content[0]!.text);
+    expect(JSON.parse(second.text)).toMatchObject({ state: "submitted", counts: { failed: 1, unverified: 1, "needs-human": 1 } });
+    expect((await review.run({ resultId: next.id, accept: true, review: "错误放行" })).isError).toBe(true);
+    expect(service.orchestration.results(child.id).at(-1)?.state).toBe("submitted");
+  });
+
+  it("pins evidence to the actual reader and version and invalidates it across model, context and evidence changes", async () => {
+    delivery();
+    const root = task("主控", true), manager = session(root), child = task("执行", false, root.id), worker = session(child);
+    const report = service.orchestration.submit(worker.id, "核对", "验证".repeat(3500), {
+      acceptanceChecks: [{ criterion: "核对", status: "verified", detail: "实际结果".repeat(140) }],
+    });
+    const read = (sessionId: string) => service.orchestration.readForModel(child.id, report.id, { sessionId, section: "evidence" });
+    const review = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_review_result")!;
+    const accept = () => review.run({ resultId: report.id, accept: true, review: "已核实" });
+    read(worker.id);
+    expect((await accept()).isError).toBe(true);
+    const partial = service.orchestration.readForModel(child.id, report.id, { sessionId: manager.id, section: "evidence", limit: 2000 });
+    expect(partial.nextOffset).toBe(2000);
+    expect((await accept()).content[0]?.text).toContain('"section":"evidence","offset":2000');
+    expect(service.orchestration.readForModel(child.id, report.id, { sessionId: manager.id, section: "evidence", offset: partial.nextOffset! }).missing).toEqual([]);
+    expect(read(manager.id).reused).toBe(true);
+    store.setKv("orchestration.evidenceReads:" + manager.id, "invalid");
+    expect((await accept()).isError).toBe(true);
+    expect(read(manager.id).reused).toBeUndefined();
+    store.appendItem({ id: "compact-receipts", type: "compaction", sessionId: manager.id, state: "completed", createdAt: new Date().toISOString() });
+    expect((await accept()).isError).toBe(true);
+    expect(read(manager.id).reused).toBeUndefined();
+    store.updateSession(manager.id, { options: { ...manager.options, model: "another" } });
+    expect((await accept()).isError).toBe(true);
+    expect(read(manager.id).missing).toEqual([]);
+    const updated = { ...report, verification: "同一编号下证据发生变化" };
+    store.setKv("task-results:" + child.id, JSON.stringify([updated]));
+    expect((await accept()).isError).toBe(true);
+    expect(read(manager.id).text).toContain(updated.verification);
+    expect((await accept()).isError).not.toBe(true);
+  });
+
+  it("rechecks the receiving context inside the acceptance transaction after asynchronous preparation", async () => {
+    delivery();
+    const manager = session(task("主控", true)), child = task("执行", false, manager.taskId), worker = session(child);
+    const api = service.orchestration;
+    const result = api.submit(worker.id, "完成", "核对通过", { acceptanceChecks: [{ criterion: "入口", status: "verified", detail: "实测通过" }] });
+    const read = () => api.readForModel(child.id, result.id, { sessionId: manager.id });
+    const review = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_review_result")!;
+    const accept = () => review.run({ resultId: result.id, accept: true, review: "验收通过" });
+    expect(read().missing).toEqual([]);
+    const prepare = api.prepareAcceptance;
+    api.prepareAcceptance = async () => {
+      store.appendItem({ id: "compact-during-review", type: "compaction", sessionId: manager.id, state: "completed", createdAt: new Date().toISOString() });
+      return new Map();
+    };
+    expect((await accept()).content[0]?.text).toContain("尚未读齐");
+    expect(api.results(child.id).at(-1)?.state).toBe("submitted");
+    api.prepareAcceptance = prepare;
+    expect(read().reused).toBeUndefined();
+    expect((await accept()).isError).not.toBe(true);
+  });
+
   it("keeps result edits and nested evidence isolated from the next read", () => {
     const child = task("检查", false, task("主控", true).id);
     const record = { id: "proof", taskId: child.id, state: "submitted", acceptanceChecks: [{ criterion: "检查入口", status: "failed", detail: "未通过" }] };
@@ -120,7 +248,7 @@ describe("lead workflow hot path", () => {
     expect(JSON.parse(trees.text)[0].changedPaths).toEqual(changedPaths);
     const page = JSON.parse((await read.run({ ...args, section: "evidence", limit: 260 })).content[0]!.text);
     expect(page.nextOffset).toBe(260);
-    expect(send.mock.calls[0]?.[1]).toContain('section:"evidence"');
+    expect(send.mock.calls[0]?.[1]).toContain('section:"brief"');
   });
 
   it("returns live outstanding work with a review receipt and only invites a summary after the last acceptance", async () => {
@@ -132,6 +260,8 @@ describe("lead workflow hot path", () => {
     });
     const r1 = submit(a), r2 = submit(b);
     const review = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_review_result")!;
+    const read = amoToolsFor(service, { sessionId: manager.id }).find(t => t.name === "task_read_result")!;
+    await Promise.all([r1, r2].map(r => read.run({ resultId: r.id })));
     const accept = async (resultId: string) => JSON.parse((await review.run({ resultId, accept: true, review: "核对通过" })).content[0]!.text);
     expect(await accept(r1.id)).toMatchObject({ id: r1.id, state: "accepted", followUp: { readyForSummary: false,
       pending: [{ taskId: b.id, resultId: r2.id, state: "submitted" }] } });
@@ -977,7 +1107,7 @@ describe("managed delivery workflow", () => {
     const read = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_read_result")!;
     let offset: number | null = 0, text = "";
     while (offset !== null) {
-      const page = JSON.parse((await read.run({ resultId: first.id, offset })).content[0]!.text);
+      const page = JSON.parse((await read.run({ resultId: first.id, offset, section: "full" })).content[0]!.text);
       expect(page.text.length).toBeLessThanOrEqual(6000);
       expect(page).toMatchObject({ latest: false, acceptedCurrent: false, result: { id: first.id } });
       text += page.text; offset = page.nextOffset;
@@ -1003,10 +1133,14 @@ describe("managed delivery workflow", () => {
     const first = service.orchestration.submit(session(task("第一项", false, top.id)).id, "完成一", "证据一", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
     const original = service.sessions.inbox.held(manager.id)[0]!;
-    const second = service.orchestration.submit(session(task("第二项", false, top.id)).id, "完成二", "证据二", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    const second = service.orchestration.submit(session(task("第二项", false, top.id)).id, "完成二", "证据二", { acceptanceChecks: [
+      { criterion: "功能", status: "failed", detail: "检查失败" }, { criterion: "界面", status: "unverified", detail: "缺少环境" },
+      { criterion: "手动验证", status: "needs-human", detail: "请核对第二项并确认结果" },
+    ] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining(second.id) }));
     expect(service.sessions.inbox.held(manager.id)).toHaveLength(1);
     expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining(first.id) });
+    expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining("有失败、有未验证项、需人工验证") });
     expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ replacesItemId: original.id });
     expect(store.getItem(original.id)).toMatchObject({ delivery: "expired", text: original.type === "user" ? original.text : "" });
     const restored = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(folder, "common") });
@@ -1023,8 +1157,13 @@ describe("managed delivery workflow", () => {
     const [message] = service.sessions.inbox.held(manager.id);
     expect(message).toMatchObject({ text: expect.stringContaining("10 个任务") });
     for (const result of results.slice(0, 9)) service.orchestration.review(manager.id, result.id, true, "通过");
+    const current = service.orchestration.results(workers[8]!.taskId!).at(-1)!;
+    const penultimate = service.orchestration.reviewReceipt(current);
+    expect(penultimate).toMatchObject({ followUp: { readyForSummary: false, acceptedCount: 9, pending: [{ resultId: results[9]!.id }] } });
+    expect(JSON.stringify(penultimate)).not.toContain(results[0]!.id);
     expect(() => service.sessions.inbox.checkSource(store.getItem(message!.id)!)).not.toThrow();
-    service.orchestration.review(manager.id, results[9]!.id, true, "通过");
+    const final = service.orchestration.review(manager.id, results[9]!.id, true, "通过");
+    expect(service.orchestration.reviewReceipt(final)).toMatchObject({ followUp: { readyForSummary: true, acceptedCount: 10, pending: [] } });
     expect(() => service.sessions.inbox.checkSource(store.getItem(message!.id)!)).toThrow(/管理通知/);
     service.orchestration.submit(manager.id, "最终汇总", "全部检查通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.publish({ type: "session.upserted", session: store.updateSession(manager.id, { status: "idle" }) });
@@ -1152,11 +1291,11 @@ describe("managed delivery workflow", () => {
     const first = service.orchestration.submit(coinSession.id, "生成投币音效", "试听：爆音", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(store.getTask(coin.id)?.column).toBe("review");
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(audioSession.id, expect.stringContaining(first.id), undefined, `i-${first.id}-submit`, {
-      purpose: "notification", reportSources: [{ taskId: coin.id, sessionId: coinSession.id, title: coin.title }],
+      purpose: "notification", communication: { kind: "report" }, reportSources: [{ taskId: coin.id, sessionId: coinSession.id, title: coin.title }],
     }));
     const returned = service.orchestration.review(audioSession.id, first.id, false, "去掉爆音");
     expect(returned.state).toBe("returned");
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(coinSession.id, expect.stringContaining("去掉爆音"), undefined, `i-${first.id}-return`, { purpose: "work" }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(coinSession.id, expect.stringContaining("去掉爆音"), undefined, `i-${first.id}-return`, { purpose: "work", communication: { kind: "revision" } }));
     const second = service.orchestration.submit(coinSession.id, "修复投币音效", "试听无爆音，时长0.3秒", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.review(audioSession.id, first.id, true, "通过")).toThrow(/最新/);
     service.orchestration.review(audioSession.id, second.id, true, "试听通过");
@@ -1285,7 +1424,7 @@ describe("managed delivery workflow", () => {
     const question = service.collab.requestDecisionFromSession(sc.id, "需要什么音色？", ["卡通", "写实"], "参考：Audio/coin_old.wav");
     expect(question.routedToTaskId).toBe(middle.id);
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(sm.id, expect.stringContaining(question.id), undefined, expect.any(String), {
-      purpose: "notification", reportSources: [{ taskId: child.id, sessionId: sc.id, title: child.title }],
+      purpose: "notification", communication: { kind: "inquiry" }, reportSources: [{ taskId: child.id, sessionId: sc.id, title: child.title }],
     }));
     expect(send.mock.calls[0]?.[1]).not.toContain("Audio/coin_old.wav");
     const workflow = amoToolsFor(service, { sessionId: sm.id }).find((t) => t.name === "task_workflow")!;

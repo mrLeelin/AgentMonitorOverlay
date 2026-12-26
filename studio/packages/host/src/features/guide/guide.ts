@@ -1,5 +1,5 @@
 // AMO Studio's full usage for agents (stage 16): amo_guide returns one section, or the overview with the list.
-import { NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
+import { DELIVERY_GUIDANCE, NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
 import { LEAD_REQUEST_GUIDANCE } from "../../core/lead-request.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 
@@ -17,7 +17,7 @@ export const WORKFLOW_READING_GUIDE = `- 派工首条消息写本轮目标、文
 - 接单时从原单和用户已确认的要求列出可观察的完成条件（含关键工程规范与复用检查），派工时写入相应任务的 completionCriteria。task_submit_result 必须提供非空的 acceptanceChecks，逐项写明实测证据、失败表现、未测原因或需要人操作的步骤和预期结果；直属主控不能放行 0 条验收检查或仍含 failed 项的交付。验证失败、交付退回或工具异常时，优先通过 task_review_result 退回、task_message 续派或在工具恢复后于原会话继续，不随手新建修复卡或补丁卡顶替；确需换卡时须明确移交并同步处理旧卡依赖与收口。
 - 按风险安排评审。小改动先核对已有证据。跨模块状态、权限、存档或用户仍能复现的问题，优先复用原检查卡独立只读复核，给出初始状态、操作顺序、预期、实际和对照。需写入的实测交有权限的执行卡。未复现不等于误报，缺口用 unverified 或 needs-human 并带到总交付。检查结果中 recheck 未停止时，修复验收后由系统通知原检查卡一次，不要重复退回或另派。复验时逐项沿用原失败条件，引用新版前置结果，核对实际版本后提交。无独立检查员时注明自检。
 - ${TEST_REVIEW_GUIDANCE}
-- 收到交付，按通知的 taskId 和 resultId 用 task_read_result 的 section:"evidence" 核对逐项证据和版本，nextOffset 非空时续读。按需用 worktrees 查完整路径、review 查退回意见。可并行读取独立交付。task_workflow 默认列出待办，传 decisionId 读取问题背景。按 itemId 用 task_read_reply 读取回复，接任资料用 handoffId 调用 task_get。
+- ${DELIVERY_GUIDANCE}默认 brief，已验收看版本，退回先看原因。check:N 用 section:"check" 和 checkIndex:N，多个缺项可用 section:"evidence"。固定 resultId 和 section 按 nextOffset 续读，确需重读用 refresh:true。核对完整证据后才能通过。worktrees 查完整路径，review 查退回意见。可并行读取独立交付。task_workflow 默认列出待办，传 decisionId 读取问题背景。按 itemId 用 task_read_reply 分段读取回复和留言。task_message、session_send 可用 replyItemId 附上直属回复或错误，正文保留目标、约束和验收要求。接任资料用 handoffId 调用 task_get。
 - task_review_result 回执 followUp 已核对下辖的 column、acceptedCurrent、前置和待决问题。readyForSummary 为真时核实总目标后提交汇总。回执缺失、truncated 或状态变化时用 task_workflow 的 view:"summary" 复查全树，完整历史用 view:"full"。仅等待已派工作的，结束本轮等通知，无需轮询。
 - 短报告区分直接观察、上游 resultId 引用、源码结论和未测项；逐层汇总保留引用与新增验证，不复制上游全文。summary 的 sessions.createdAt 是会话记录创建时间，waitingForTaskIds 是查询时等待状态，均不证明独立调度来源或历史启动时刻。`;
 

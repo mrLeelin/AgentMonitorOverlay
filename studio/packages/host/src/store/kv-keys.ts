@@ -34,6 +34,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.practices:", scope: "bot", owner: "features/botdata/lessons.ts", what: "各项目经验历史和本机个人偏好" },
   { key: "outcomes:", scope: "task", owner: "features/bots/outcomes.ts", what: "本机交付文件、选用决定及继续修改回执" },
   { key: "lead-digest:", scope: "session", owner: "features/orchestration/service.ts", what: "上次用户向主控发送消息时的下辖任务状态" },
+  { key: "orchestration.evidenceReads:", scope: "session", owner: "features/orchestration/evidence.ts", what: "当前模型上下文已收到的交付版本、连续分页位置和验收项编号" },
   { key: "devices.direct.v1", scope: "global", owner: "features/devices/service.ts", what: "本机设备授权、证书和凭据引用" },
   { key: "deepseek:history:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 直连的完整请求历史，随会话清理" },
   { key: "deepseek:instructions:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 会话启动时的开发者指令" },

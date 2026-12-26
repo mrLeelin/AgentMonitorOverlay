@@ -5,6 +5,7 @@ import { LEAD_REQUEST_INSTRUCTIONS, leadEvidence } from "../../core/lead-request
 import { taskOwnership } from "../../store/task-ownership.js";
 import { answer, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { noteOwnDescription } from "../../core/role.js";
+import { recordReferenceRead } from "../../store/communication.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: ToolContext): AmoTool[] {
@@ -47,7 +48,11 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
       run: (args) => answer(() => {
         const taskId = args.taskId === undefined && caller ? ownTask(caller) : String(args.taskId);
         if (args.section === "prerequisites") return service.taskPlans.prerequisitePage(taskId, Number(args.offset ?? 0));
-        if (args.section === "handoff") return model.handoffPage(taskId, typeof args.handoffId === "string" ? args.handoffId : "", Number(args.offset ?? 0));
+        if (args.section === "handoff") {
+          const page = model.handoffPage(taskId, typeof args.handoffId === "string" ? args.handoffId : "", Number(args.offset ?? 0));
+          if (caller) recordReferenceRead(service.store, caller.sessionId, "handoff", page.handoffId, page.text);
+          return page;
+        }
         if (args.section !== "description") {
           const saved = service.store.getTask(taskId);
           const task = { ...model.taskGet(taskId), originBrief: saved?.workspaceId === saved?.originBrief?.workspaceId ? saved?.originBrief : undefined, requiredChecks: saved?.requiredChecks, testScope: taskOwnership(service.store, taskId)?.testScope };
@@ -61,6 +66,7 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
           return task;
         }
         const task = service.requireTask(taskId);
+        if (caller) recordReferenceRead(service.store, caller.sessionId, "assignment", taskId, task.description ?? "");
         return { id: task.id, title: task.title, description: task.description ?? "" };
       }),
     },

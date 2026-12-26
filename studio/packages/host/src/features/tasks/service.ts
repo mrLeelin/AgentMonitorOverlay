@@ -24,6 +24,7 @@ import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from ".
 import { DIRECT_WORKTREE_PREFIX, directTaskCwd, rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
+import { assignmentContext, prepareCommunication, type CommunicationSpec } from "../../core/communication.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
 import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
@@ -34,11 +35,12 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
 type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => Promise<void>;
-type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention };
+type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention; collaboration?: CommunicationSpec };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
 type FirstMessage = {
+  collaboration?: CommunicationSpec;
   sessionId: Id; text: string; images: readonly Id[]; purpose: NonNullable<ReturnType<typeof publicMessagePurpose>>;
   beforeDispatch: () => void; confirmedEarly?: readonly Id[]; fromPerson?: true;
 };
@@ -348,7 +350,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
    * A task in a project (the common space when none is given), optionally in a topic. With `firstSession` its first
    * session starts at once; without, the task is only filed (待办 unless another column is given).
    */
-  async createTask(input: NewTaskInput, link?: (task: Task) => void, beforeDispatch?: () => void, fromPerson = false): Promise<{ task: Task; session: Session | null }> {
+  async createTask(input: NewTaskInput & { [assignmentContext]?: CommunicationSpec }, link?: (task: Task) => void, beforeDispatch?: () => void, fromPerson = false): Promise<{ task: Task; session: Session | null }> {
     const executor = this.prepareExecutor(input);
     if (input.capabilityBotIds !== undefined && (executor || input.firstSession?.resumeFrom)) {
       throw new HostError("bad_request", "引用机器人能力需要使用任务自己的新会话。");
@@ -440,7 +442,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
         if (process.env.AMO_STUDIO_TEST === "1" && process.env.AMO_STUDIO_TEST_FAIL_FIRST_SESSION === "1" && input.firstSession) {
           throw new Error("AMO_STUDIO_TEST_FAIL_FIRST_SESSION: 模拟首会话启动失败");
         }
-        session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd, beforeDispatch, undefined, fromPerson) : null;
+        session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null, collaboration: input[assignmentContext] }, workspace, first, worktree?.cwd, beforeDispatch, undefined, fromPerson) : null;
       }
       return { task: this.store.getTask(task!.id)!, session };
     } catch (err) {
@@ -935,7 +937,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     return this.store.getTask(id)!;
   }
 
-  async addSession(taskId: Id, input: NewSessionInput, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false, todoMention?: TodoMention): Promise<Session> {
+  async addSession(taskId: Id, input: NewSessionInput & { [assignmentContext]?: CommunicationSpec }, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false, todoMention?: TodoMention): Promise<Session> {
     this.leadPromotion.assertAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt) throw new HostError("read_only", "archived tasks cannot get new sessions");
@@ -969,7 +971,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       }
     }
     const start = async () => {
-      const session = await this.startSession({ taskId: task.id, topicId: null, todoMention }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly, fromPerson);
+      const session = await this.startSession({ taskId: task.id, topicId: null, todoMention, collaboration: input[assignmentContext] }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly, fromPerson);
       // Keep first-turn initialization active through the column event: the same frozen requirement is already
       // in the initial input, so the inbox must not race it with another automatic notification.
       if (first && input.purpose !== "inquiry" && (input.text?.trim() || input.attachments?.length)) {
@@ -1166,7 +1168,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
   moveLeadHome?: (rootId: Id) => void;
 
-  private async startPreparedSession({ commitResume, todoMention, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
+  private async startPreparedSession({ commitResume, todoMention, collaboration, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
@@ -1256,14 +1258,16 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const deferredFirst = original?.leadMode === "local" || !!owner.delegatedBy || personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
-    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
+    const first = !input.text || deferredFirst ? {} : collaboration && !fromPerson
+      ? { ...prepareCommunication(input.text, collaboration), skillText: input.text } : { text: input.text };
+    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...first, options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
       stopTiming?.();
       throw error;
     });
     // The first turn can request plan review or finish before session_start returns.
     if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy.id, owner.delegatedBy.report);
     if (todoMention) await todoMention(session.id, images, check);
-    else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
+    else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), ...(collaboration ? { collaboration } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });

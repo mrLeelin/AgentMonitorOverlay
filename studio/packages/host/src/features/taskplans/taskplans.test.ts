@@ -115,6 +115,18 @@ describe("task plans (拆任务提案)", () => {
     ])).toThrow(/没有分配 AMO 工作树.*省略 worktrees/);
   });
 
+  it("sends compact first assignments at creation and never folds a later acceptance requirement", async () => {
+    const firstMessage = "检查数据\n## 参考资料\n" + "示例".repeat(2000) + "\n## 验收\n禁止改动存档。";
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "检查", tasks: [{ title: "检查", firstMessage }] });
+    const [worker] = store.listSessions({ taskId: plan.created![0]!.taskId });
+    await vi.waitFor(() => expect(store.getSession(worker!.id)?.status).toBe("idle"));
+    const [row] = store.findItems(worker!.id, "user");
+    expect(row).toMatchObject({ text: expect.stringContaining("禁止改动存档"), communication: { kind: "assignment" } });
+    expect(row?.type === "user" && row.text).not.toContain(firstMessage);
+    expect(service.orchestration.readReply(worker!.id, row!.id).text).toContain(firstMessage);
+    expect(() => service.orchestration.readReply(leadSession.id, row!.id)).toThrow();
+  });
+
   it("holds a worker without its delivery tools, then resends the original assignment in the same session", async () => {
     vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 1 });
     service.taskPlans.startupContext = () => "批准计划指引";

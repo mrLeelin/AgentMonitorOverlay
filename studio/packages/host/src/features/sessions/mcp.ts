@@ -62,11 +62,12 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
       title: "往会话里续发",
       description:
         "Send another message into a session you started with session_start (its id from session_start or session_tree), at once (no approval) — the next stage, a correction, an answer to what it asked. It arrives marked as from you. Only sessions you started: not yourself, not the person's, not another session's, not one you opened forPerson, not an archived one. One still in a turn (running, or waiting on an approval or an answer) gets it when that turn is over — with report: true its report of that turn reaches you first; several sent meanwhile go in together. The person sees it in that session and can stop it.",
-      inputSchema: { sessionId: z.string(), text: z.string().max(MAX_SESSION_TEXT_CHARS) },
+      inputSchema: { sessionId: z.string(), text: z.string().max(MAX_SESSION_TEXT_CHARS), replyItemId: z.string().optional().describe("Attach a reported agent reply or error by itemId. Keep all instructions in text.") },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         writeAsync(caller, async (c) => {
+          if (args.replyItemId !== undefined) service.orchestration.replyEvidence(c.sessionId, String(args.replyItemId));
           const r = await service.sessions.sendPeer(c.sessionId, args);
           return { sessionId: r.session.id, title: r.session.title, delivered: r.delivered, waiting: r.waiting, note: r.delivered ? "已发进会话。" : `它这一轮还没结束（${r.session.status}），等它停下就送进去（排着 ${r.waiting} 条）。` };
         }),

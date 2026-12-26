@@ -2,7 +2,7 @@
 import { expect, test } from "@playwright/test";
 import type { BotLeadOperationReceipt, Session, Topic } from "@amo-studio/protocol";
 import { defaultScript } from "@amo-studio/testkit";
-import { capture, createBot, evidence, firstSession, items, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
+import { acceptMockResult, capture, createBot, evidence, firstSession, items, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
 import { seedCanvasPerformance } from "../support/canvas-performance.js";
 import { launchStudio } from "../support/studio.js";
 
@@ -115,7 +115,7 @@ test("keeps one Bot's dispatches, decisions and reviews separate after resetting
       await expect.poll(async () => (await items(studio, worker.id)).filter((item) => item.type === "user" && item.text.includes(answer)).length, { timeout: 25_000 }).toBe(1);
       await submitMessage(studio, worker.id, command("task_submit_result", { summary: title, verification: `${root.name}专题的隔离证据。`, acceptanceChecks: [{ criterion: title, status: "verified", detail: `${root.name}专题的隔离证据。` }] }));
       const result = await resultIn(studio, child.id, "submitted", 25_000);
-      await submitMessage(studio, root.session.id, command("task_review_result", { resultId: result.id, accept: true, review: `已核对${root.name}专题的证据。` }));
+      await acceptMockResult(studio, root.session.id, result.id, `已核对${root.name}专题的证据。`);
       const accepted = await resultIn(studio, child.id, "accepted", 25_000);
       expect(accepted).toMatchObject({ id: result.id, taskId: child.id, managerTaskId: root.taskId, reviewedBy: "manager" });
       branches.push({ root, decisionId: decision.id, resultId: result.id });
