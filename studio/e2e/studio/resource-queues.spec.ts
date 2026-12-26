@@ -52,6 +52,7 @@ test("board, open details and Focus distinguish editor waits from contention as 
     await screenshot(app, "studio", "editor-wait-detail", page);
     for (const [reason, label, hint] of [
       ["playing", "等待退出播放", "含暂停"], ["compiling", "等待编译完成", "编辑器正在编译"], ["refreshing", "等待资源刷新", "编辑器正在刷新资源"],
+      ["unsaved", "等待处理未保存内容", "不会替你保存或丢弃改动"],
       ["checking", "检查编辑器状态", "正在确认编辑器是否空闲"], ["claimable", "等待领取", "等待会话重新申请"],
       ["unknown", "等待中", "等待原因尚未确认"],
     ] as const) {
@@ -66,6 +67,7 @@ test("board, open details and Focus distinguish editor waits from contention as 
       await expect(row).toContainText(hint);
       await expect(row).toContainText("已等 2 分");
       await expect(dialog.locator(".rq-head-text small")).toHaveText("1 项等待");
+      if (reason === "unsaved") await screenshot(app, "studio", "unity-foreground-unsaved", page);
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

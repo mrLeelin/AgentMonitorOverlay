@@ -175,6 +175,17 @@
   display: flex; align-items: center;
 }
 .nav-bottom { gap: 4px; padding: 0 8px 0 10px; }
+.unity-nav { --unity-tint: var(--text-dim); }
+.unity-nav[data-tone="ok"] { --unity-tint: var(--running-text); }
+.unity-nav[data-tone="brand"] { --unity-tint: var(--primary); }
+.unity-nav[data-tone="warn"] { --unity-tint: var(--attention); }
+.unity-nav[data-tone="bad"] { --unity-tint: var(--error-text); }
+.unity-nav:not(.nav-rail-btn) { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: 30px; margin: 2px 8px 6px; padding: 0 8px; background: transparent; border: none; border-radius: 7px; color: var(--text); text-align: left; font-size: var(--fs-cap); font-variant-numeric: tabular-nums; cursor: pointer; }
+.unity-nav:not(.nav-rail-btn):hover { background: var(--chip); }
+.scope-nav .unity-nav > svg { flex: none; color: var(--unity-tint); stroke: currentColor; }
+.unity-nav span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--unity-tint); }
+.unity-nav small { color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.unity-nav b { min-width: 17px; border-radius: 8px; background: var(--chip); font-size: 11px; font-weight: 500; text-align: center; }
 .nav-settings {
   flex: 1; height: 30px; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 8px; border: none; border-radius: var(--r-m);
   background: transparent; color: var(--text-dim); font-size: var(--fs-sm); text-align: left; cursor: pointer;

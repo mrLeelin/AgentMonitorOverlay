@@ -7,6 +7,7 @@ import { useLiveResource } from "../host/live.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
 import { planeIntegrateAction, usePlaneRemotePush } from "../teamtasks/PlaneRemotePush.js";
+import { needsUnityEvidence } from "../teamtasks/unityEvidence.js";
 import { AssignmentHistory, DispatchEvents, type DispatchDirectory } from "./AssignmentHistory.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import { DeliveryArtifacts, DeliveryEvidence, DeliveryWorktrees } from "./DeliveryEvidence.js";
@@ -194,10 +195,11 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   const cannotSubmit = pending || submissionDisabled;
 
   const matchingOriginal = originalReview?.resultId === result.id ? originalReview : undefined;
+  const missingUnity = needsUnityEvidence(matchingOriginal);
   const canIntegrate = !waitingForBot && !!matchingOriginal?.evidence
     && (matchingOriginal.state === "ready" || matchingOriginal.state === "testing" || matchingOriginal.state === "integrating")
     && !!matchingOriginal.commit
-    && !((matchingOriginal.unity?.requiresVisual || matchingOriginal.unity?.requiresRecording) && matchingOriginal.unity.current?.state !== "ready");
+    && !missingUnity;
   const confirmGit = !!matchingOriginal && (matchingOriginal.state !== "integrating" || matchingOriginal.needsCheckoutConfirmation !== false);
   const canOriginalReturn = !!matchingOriginal && matchingOriginal.state !== "integrating" && matchingOriginal.state !== "integrated";
   const preserveLocal = !!matchingOriginal?.preserveLocal;
@@ -238,7 +240,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     const acceptLabel = pending ? "正在处理…" : effectiveMode === "integrate"
       ? (preserveLocal ? remote.label : matchingOriginal?.state === "integrating" ? "核对推送并继续" : "确认推送并通过")
       : "验收通过";
-    const acceptDisabled = cannotSubmit || (effectiveMode === "integrate" && (preserveLocal ? !remote.confirmed : confirmGit && !savedUnity));
+    const acceptDisabled = cannotSubmit || missingUnity || (effectiveMode === "integrate" && (preserveLocal ? !remote.confirmed : confirmGit && !savedUnity));
     return <div className="workflow-user-review workflow-user-review-unified" data-testid="workflow-user-review">
       {error && <p className="error" role="alert">审核未完成：{error}</p>}
       {mismatch && !waitingForBot && <label className="workflow-review-field">依据差异处理说明<textarea className="field" value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
@@ -263,7 +265,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
             <span>Unity 已退出运行模式</span>
           </label>}
           {!canIntegrate && waitingForBot && <span className="side-note">机器人验收中，需要修改时可直接点右侧「退回修改」。</span>}
-          {!canIntegrate && !waitingForBot && <span className="side-note">{preserveLocal ? "仅更新工单状态。推送前请在「诊断与日志」核对远端版本及复测记录。" : matchingOriginal ? "仅更新工单状态。如需接入并推送，请在「诊断与日志」准备验收版本。" : hint}</span>}
+          {!canIntegrate && !waitingForBot && <span className="side-note">{missingUnity ? "请在「诊断与日志」完成本版 Unity 验收后再通过。" : preserveLocal ? "仅更新工单状态。推送前请在「诊断与日志」核对远端版本及复测记录。" : matchingOriginal ? "仅更新工单状态。如需接入并推送，请在「诊断与日志」准备验收版本。" : hint}</span>}
         </div>
         <div className="workflow-review-actions">
           <button type="button" className="btn-ghost small workflow-return-btn" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((open) => !open)}>退回修改</button>
@@ -289,6 +291,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     </div>
     {mismatch && !waitingForBot && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
     {error && <p className="error" role="alert">审核未完成：{error}</p>}
-    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className="btn-primary small workflow-accept-btn" disabled={cannotSubmit} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className="btn-ghost small workflow-return-btn" disabled={cannotSubmit || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
+    {missingUnity && !waitingForBot && <span className="side-note">请先完成本版 Unity 验收。</span>}
+    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className="btn-primary small workflow-accept-btn" disabled={cannotSubmit || missingUnity} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className="btn-ghost small workflow-return-btn" disabled={cannotSubmit || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
   </div>;
 }

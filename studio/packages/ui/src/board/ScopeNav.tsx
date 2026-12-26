@@ -24,6 +24,8 @@ import { EditTopicDialog } from "./EditTopicDialog.js";
 import { useDragWidth, useNavWidthVar } from "../lib/dragWidth.js";
 import { FoldIcon } from "../task/SessionTree.js";
 import { useSettings } from "../settings/useSettings.js";
+import { UnityStatusLink } from "../settings/unity/UnityStatusLink.js";
+import { settingsPageForPlugin } from "../modules/internalPlugins.js";
 import { PluginSidebar } from "../external/PluginSidebar.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { needsPerson } from "../lib/status.js";
@@ -146,6 +148,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
   // 项目分组 (2026-10-22, design B 树形) and 专题分组 (2026-10-27, the same): kept by the Host with the settings;
   // folding is per machine.
   const settings = useSettings(link);
+  const unity = live && settings?.internalPlugins?.some(plugin => settingsPageForPlugin(plugin)?.id === "unity-verification")
+    ? <UnityStatusLink link={link} rail={collapsed} /> : null;
   const groupsOf: Record<PinKind, NavGroup[]> = { project: fromProjectGroups(settings?.projectGroups ?? []), topic: fromTopicGroups(settings?.topicGroups ?? []) };
   const ownerOf: Record<PinKind, Map<string, string>> = { project: groupOwners(groupsOf.project), topic: groupOwners(groupsOf.topic) };
   // 画布审阅: questions waiting on each topic's canvas.
@@ -571,6 +575,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         </>}
         <span className="spacer" />
         <div className="nav-rail-foot">
+          {unity}
           <UsageFooter link={link} live={live} sessions={sessions} rail />
           {onSettings && (
             <button type="button" className="nav-rail-btn nav-settings-folded" onClick={onSettings} aria-label="设置" title={settingsTitle}>
@@ -747,6 +752,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         />}
       </div>
 
+      {unity}
       <UsageFooter link={link} live={live} sessions={sessions} />
       {/* Settings and, at its right, folding the column (2026-10-15: beside 全部任务 it pushed that row short of the
           lists' right edge); folded, the same bottom footer row unfolds it (2026-12-07). */}

@@ -36,6 +36,7 @@ const PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 type FilterKey = "all" | "running" | "ready" | "inactive";
+export type PluginListState = { filter: FilterKey; query: string };
 
 const PLUGIN_VISUALS: Readonly<Record<string, { tone: SettingIconTone; group: string; icon: ReactNode }>> = {
   usage: {
@@ -96,15 +97,17 @@ const ICON_SLIDERS = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const ICON_CLOSE = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>;
 const ICON_LINK = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2" /><path d="M15 7h2a5 5 0 1 1 0 10h-2" /><line x1="8" x2="16" y1="12" y2="12" /></svg>;
 
-export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId = null }: {
+export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId = null, initialList }: {
   link: HostLink;
   plugins: readonly InternalPluginStatus[];
-  onOpenPage(page: InternalPluginPage): void;
+  onOpenPage(page: InternalPluginPage, list: PluginListState): void;
+  initialList?: PluginListState;
   /** Optional initial plugin id to open in the detail drawer (used by tests). */
   initialDrawerId?: string | null;
 }) {
-  const [filter, setFilter] = useState<FilterKey>("all");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<FilterKey>(initialList?.filter ?? "all");
+  const [query, setQuery] = useState(initialList?.query ?? "");
+  const openPage = (page: InternalPluginPage) => onOpenPage(page, { filter, query });
   const [drawerId, setDrawerId] = useState<string | null>(initialDrawerId);
   const [busyById, setBusyById] = useState<Record<string, boolean>>({});
   const [errorById, setErrorById] = useState<Record<string, string | null>>({});
@@ -260,7 +263,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
               error={errorById[plugin.id] ?? null}
               selected={drawerId === plugin.id}
               showingConfirm={confirm?.id === plugin.id && !!confirmAllowed}
-              onOpenPage={onOpenPage}
+              onOpenPage={openPage}
               onOpenDrawer={() => setDrawerId(plugin.id)}
               onChange={body => requestChange(plugin, body)}
               onRequestUninstall={() => requestChange(plugin, { action: "uninstall" })}
@@ -277,7 +280,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
           error={errorById[drawerPlugin.id] ?? null}
           onClose={() => setDrawerId(null)}
           onSelectPlugin={id => setDrawerId(id)}
-          onOpenPage={onOpenPage}
+          onOpenPage={openPage}
           onChange={body => requestChange(drawerPlugin, body)}
           onRequestUninstall={() => requestChange(drawerPlugin, { action: "uninstall" })}
         />
@@ -294,7 +297,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
           onConfirm={() => void runChange(confirmPlugin, { action: confirm.action })}
         >
           {confirmPlugin.id === "desktop" && confirmPlugin.enabled && <p className="settings-hint">将关闭所有桌面助手和取景窗口。未发送的内容和窗口内暂存的草稿都会丢失，请先另行保存。</p>}
-          {confirm.action === "uninstall" && <p className="settings-hint">卸载后会保留{confirmPlugin.id === "usage" ? "原始用量记录和插件偏好" : confirmPlugin.id === "remote" ? "设备配对记录和授权" : "插件偏好"}。需要时可再次安装。</p>}
+          {confirm.action === "uninstall" && <p className="settings-hint">卸载后会保留{confirmPlugin.id === "usage" ? "原始用量记录和插件偏好" : confirmPlugin.id === "remote" ? "设备配对记录和授权" : confirmPlugin.id === "unity" ? "验收工程、缓存、证据和插件偏好" : "插件偏好"}。需要时可再次安装。</p>}
           {errorById[confirmPlugin.id] && <p className="settings-hint error" role="alert" data-testid="internal-plugin-action-error">{errorById[confirmPlugin.id]}</p>}
         </ConfirmDialog>
       )}
@@ -318,6 +321,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
   const status = STATES[plugin.state];
   const visual = PLUGIN_VISUALS[plugin.id] ?? DEFAULT_VISUAL;
   const page = settingsPageForPlugin(plugin);
+  const opensUnity = page?.id === "unity-verification" && !busy;
   const { requirements, blockers: actions } = pluginActions(plugin, plugins);
   const toggleAction = plugin.enabled ? "disable" : "enable";
   const blockers = plugin.installed ? [actions[toggleAction], actions.uninstall].filter(Boolean) : [actions.install].filter(Boolean);
@@ -326,8 +330,11 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
 
   return (
     <section
-      className={`ip-card${selected ? " is-selected" : ""}${plugin.state === "faulted" ? " is-faulted" : ""}`}
+      className={`ip-card${selected ? " is-selected" : ""}${plugin.state === "faulted" ? " is-faulted" : ""}${opensUnity ? " is-link" : ""}`}
       aria-label={plugin.name}
+      onClick={opensUnity ? event => {
+        if (!(event.target as Element).closest("button, input, a, label") && !window.getSelection()?.toString()) onOpenPage("unity-verification");
+      } : undefined}
       data-testid={`internal-plugin-${plugin.id}`}
     >
       <div className="ip-card-top">
@@ -393,7 +400,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
               )}
               {page && (
                 <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>
-                  打开{page.label}
+                  打开{page.id === "unity-verification" ? "验收管理" : page.label}
                 </button>
               )}
               <button type="button" className="btn-ghost small" disabled={busy || !!actions.uninstall} title={actions.uninstall} onClick={onRequestUninstall}>
@@ -535,7 +542,7 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
                 卸载
               </button>
               <div className="settings-row">
-                {page && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>打开{page.label}</button>}
+                {page && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>打开{page.id === "unity-verification" ? "验收管理" : page.label}</button>}
                 {plugin.state === "faulted" && <button type="button" className="btn-primary small" disabled={busy || !!actions.restart} title={actions.restart} onClick={() => onChange({ action: "restart" })}>重试</button>}
                 <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
                   {plugin.enabled ? "停用" : "启用"}

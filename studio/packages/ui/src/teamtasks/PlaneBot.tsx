@@ -130,6 +130,7 @@ export function planeReviewTabMeta(job: PlaneBotJob): ReviewTabMeta {
   const filesBadge = split ? `正式 ${split.formal.length} · 验收专用 ${split.fixtures.length}` : paths.size ? `${paths.size} 文件` : undefined;
   const review = job.originalReview;
   const diagnosticsAlert = !!(job.unityFailure || job.unityEnvironment
+    || review?.unity?.current?.waitReason === "foreground" || review?.unity?.current?.waitReason === "paused"
     || review?.state === "blocked" || review?.state === "stale"
     || review?.selfTest?.state === "failed" || review?.selfTest?.state === "blocked"
     || review?.unity?.blocked);
@@ -275,6 +276,8 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
     job.unityEnvironment ? { tone: "error" as const, text: job.unityEnvironment.message, action: "查看诊断与日志" }
     : job.unityFailure ? { tone: "error" as const, text: `Unity 运行未通过：${job.unityFailure.message}`, action: "查看诊断与日志" }
       : review.unity?.blocked ? { tone: "error" as const, text: review.unity.blocked, action: "查看诊断与日志" }
+      : review.unity?.current?.waitReason === "foreground" ? { tone: "pending" as const, text: "当前验收需要隔离工程，请确认本次是否改用后台。", action: "选择验收方式" }
+      : review.unity?.current?.waitReason === "paused" ? { tone: "pending" as const, text: "后台 Unity 已暂停接单，请在插件中恢复。", action: "查看详情" }
       : review.unity?.botVerification && !review.unity.botReport?.passed ? { tone: "pending" as const, text: "机器人正在共享 Unity 工程中跑测并生成验收文档…", action: "查看运行进度" }
       : review.state === "blocked" || review.state === "stale" ? { tone: "error" as const, text: review.message || "验收版本需要重新准备。", action: "前往处理" }
       : review.selfTest?.state === "running" ? { tone: "pending" as const, text: "Bot 正在隔离目录自动验证这版提交…", action: "查看详情" }

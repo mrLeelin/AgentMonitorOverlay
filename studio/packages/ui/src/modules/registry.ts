@@ -10,6 +10,7 @@ export interface ModuleSettingsContext {
   state: StateSnapshot;
   settings: StudioSettings;
   currentSession?: Session;
+  onOpenTask?(taskId: string): void;
   targets: Partial<ModuleTargets>;
 }
 

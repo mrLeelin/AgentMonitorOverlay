@@ -6,6 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneUnityReview } from "./PlaneUnityReview.js";
+import { needsUnityEvidence } from "./unityEvidence.js";
 import { planeIntegrateAction, PlaneRemoteNotice, usePlaneRemotePush } from "./PlaneRemotePush.js";
 
 const fields = { environment: "验证环境", tested: "已测操作、预期和实际结果", untested: "未测项目和原因", artifacts: "截图、GIF 或测试记录链接" };
@@ -133,7 +134,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {(() => {
-      const showSwitch = canTest && !review.preserveLocal && !review.canReturn && !review.unity?.requiresRecording;
+      const showSwitch = canTest && !review.preserveLocal && !review.canReturn && !review.unity?.requiresRecording && !review.unity?.requiresVisual;
       const showBack = review.canReturn && review.state !== "integrating" && !!commit;
       const showIntegrate = !hidePrimaryDecision && !waitingForBot && !!review.evidence && (canTest || review.state === "integrating") && !!commit;
       const showReturn = !hidePrimaryDecision && canReturnDelivery && editor !== "return";
@@ -159,7 +160,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
           {canRecord && editor !== "evidence" && <button type="button" className="btn-ghost small" disabled={busy}
             onClick={() => { setEvidence(review.evidenceSource === "manual" ? review.evidence ?? noEvidence : noEvidence); setEditor("evidence"); }}>登记这版实测</button>}
           {showReturn && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditor("return")}>退回修改</button>}
-          {showIntegrate && <button type="button" className="btn-primary small" disabled={busy || (review.preserveLocal ? !remote.confirmed : confirmGit && !savedUnity) || review.unity?.requiresRecording && review.unity.current?.state !== "ready"}
+          {showIntegrate && <button type="button" className="btn-primary small" disabled={busy || (review.preserveLocal ? !remote.confirmed : confirmGit && !savedUnity) || needsUnityEvidence(review)}
             onClick={() => void update(planeIntegrateAction(review))}>{review.preserveLocal ? remote.label : review.state === "integrating" ? "核对推送并继续" : "接入并推送后通过"}</button>}
         </div>
       </div>;

@@ -1,11 +1,20 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CircleCheck, CircleX, Clock3, Download, FileText, Film, History, Image as ImageIcon, Play } from "lucide-react";
-import { PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget, type PlaneUnityReview as Review, type PlaneUnityRun } from "@amo-studio/protocol";
+import { PLANE_UNITY_BUILD_TARGETS, UNITY_PLAYMODE_TEST_NAME, type PlaneUnityBuildTarget, type PlaneUnityReview as Review, type PlaneUnityRun } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { planeUnityArtifactUrl } from "./planeUnityArtifact.js";
 import { UnityPicture } from "./UnityPicture.js";
+
+const playModePrefix = "UnityTests.PlayMode.";
+
+export function visualTestEntry(input: string) {
+  const entry = input.trim();
+  const name = entry.startsWith(playModePrefix) ? entry.slice(playModePrefix.length) : entry;
+  return !/^UnityTests\.(?:EditMode|PlayMode)(?:\.|$)/.test(name) &&
+    UNITY_PLAYMODE_TEST_NAME.test(name) && (playModePrefix + name).length <= 250 ? playModePrefix + name : undefined;
+}
 
 const labels: Record<PlaneUnityRun["state"], string> = {
   queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在保存图片",
@@ -56,11 +65,12 @@ function RunEvidence({ link, taskId, run, preview, directory }: {
   const [copyStatus, setCopyStatus] = useState("");
   const expanded = showVisual ?? !!preview;
   const url = (kind: "video" | "log" | "capture") => planeUnityArtifactUrl(link, taskId, run.id, kind);
-  const label = run.failureStage === "environment" ? "环境受阻" : run.failureStage === "candidate" ? "候选预检失败" : labels[run.state];
+  const label = run.failureStage === "environment" ? "环境受阻" : run.failureStage === "candidate" ? "候选预检失败" :
+    run.waitReason === "foreground" ? "等待确认验收方式" : run.waitReason === "paused" ? "后台已暂停接单" : labels[run.state];
   const tone = run.state === "failed" || run.failureStage ? "error" : run.state === "ready" ? "ok" : "pending";
   const timings = Object.entries(timingLabels).flatMap(([key, title]) => {
     const ms = run.timings?.[key as keyof typeof timingLabels];
-    return ms === undefined ? [] : [{ label: title, value: `${(ms / 1000).toFixed(1)} 秒` }];
+    return ms === undefined ? [] : [{ label: key === "testMs" && run.mode === "editmode" ? "EditMode 用例" : title, value: `${(ms / 1000).toFixed(1)} 秒` }];
   });
   const copyProjectPath = async () => {
     if (!run.project) return;
@@ -70,7 +80,7 @@ function RunEvidence({ link, taskId, run, preview, directory }: {
   };
   const logs = run.project && <div className="plane-unity-run-links">
     <a href={url("log")} download="Unity-Editor.log"><Download size={14} aria-hidden="true" />Unity 日志</a>
-    {run.mode !== "compile" && run.mode !== "test" && <a href={url("capture")} download="capture.log"><Download size={14} aria-hidden="true" />画面采集日志</a>}
+    {(!run.mode || run.mode === "visual") && <a href={url("capture")} download="capture.log"><Download size={14} aria-hidden="true" />画面采集日志</a>}
   </div>;
   const meta = <div className="plane-unity-run-meta">
     {preview && <strong><ImageIcon size={15} aria-hidden="true" />{run.state === "failed" ? "Unity 诊断画面" : "Unity 运行画面"}</strong>}
@@ -131,9 +141,12 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
   const current = review.current;
   const [editor, setEditor] = useState(current?.editor ?? review.history[0]?.editor ?? review.editorHint ?? "");
   const [buildTarget, setBuildTarget] = useState<PlaneUnityBuildTarget | "">(current?.buildTarget ?? review.buildTargetHint ?? "");
-  const [method, setMethod] = useState(current?.method ?? "");
+  const [method, setMethod] = useState(current?.method?.startsWith(playModePrefix) ? current.method.slice(playModePrefix.length) : "");
+  const entry = visualTestEntry(method);
+  const needsAction = current?.state === "queued" && (current.waitReason === "foreground" || current.waitReason === "paused");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [switchedId, setSwitchedId] = useState<string>();
   const [error, setError] = useState("");
   const [document, setDocument] = useState<{ id: string; body: string } | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
@@ -156,9 +169,9 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
     finally { setLoadingDoc(false); }
   };
   const queue = async () => {
-    if (!commit) return;
+    if (!commit || !entry) return;
     setBusy(true); setError("");
-    try { onUpdate(await queueReview(link, taskId, { resultId, commit, editor: editor.trim(), buildTarget: buildTarget || undefined, method: method.trim() || undefined })); setEditing(false); }
+    try { onUpdate(await queueReview(link, taskId, { resultId, commit, editor: editor.trim(), buildTarget: buildTarget || undefined, method: entry })); setEditing(false); }
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   };
@@ -166,6 +179,16 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
     setBusy(true); setError("");
     try { const job = await call(link, "POST /api/team-board/local/:id/bot/unity-review/:runId/record", { id: taskId, runId }); if (job) onUpdate(job); }
     catch (cause) { setError(teamBoardMessage(cause)); }
+    finally { setBusy(false); }
+  };
+  const switchToBackground = async (runId: string) => {
+    setBusy(true); setError("");
+    try {
+      await call(link, "POST /api/unity/control", {}, { action: "background", runId });
+      setSwitchedId(runId);
+      const job = await call(link, "GET /api/team-board/local/:id/bot", { id: taskId });
+      if (job) onUpdate(job);
+    } catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   };
   const directory = review.projectDirectory === "." ? "Git 根目录" : review.projectDirectory;
@@ -179,7 +202,13 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
   </div>;
   const summary = <>
     {verdict}
-    {review.botVerification && !report && <p className="side-note plane-unity-wait" aria-live="polite">{current?.failureStage === "environment" ? "已保留本版候选，待环境恢复后重试。"
+    {needsAction && (current.waitReason === "foreground" ? <div className="plane-unity-head">
+      {current.id === switchedId ? <span>本次已改用后台，正在刷新工单。</span> : <>
+        <span>本次需要在隔离工程核对冻结版本。改用后台不会更改默认设置。</span>
+        <button type="button" className="btn-primary small" disabled={busy} onClick={() => void switchToBackground(current.id)}>本次改用后台</button>
+      </>}
+    </div> : <p className="side-note">请在「设置 → 插件管理 → Unity 验收」中恢复后台接单。</p>)}
+    {review.botVerification && !report && !needsAction && <p className="side-note plane-unity-wait" aria-live="polite">{current?.failureStage === "environment" ? "已保留本版候选，待环境恢复后重试。"
       : current?.state === "failed" ? "本轮已结束，等待机器人处理失败结果。" : "等待机器人跑完游戏并生成验收文档。"}</p>}
     {preview?.summary}
   </>;
@@ -204,9 +233,10 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
         <option value="">Unity 默认</option>
         {Object.entries(PLANE_UNITY_BUILD_TARGETS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <label>项目运行入口（选填）<input value={method} onChange={(event) => setMethod(event.target.value)} placeholder="类名.方法名" /></label>
-      <p className="side-note">留空可手动试玩。指定入口时，项目就绪后须在 Unity 日志输出 AMO_UNITY_RUN_READY。</p>
-      <button type="button" className="btn-primary small" disabled={busy || !editor.trim()} onClick={() => void queue()}>加入验收队列</button>
+      <label>PlayMode 测试方法<input value={method} onChange={(event) => setMethod(event.target.value)} required aria-invalid={!!method.trim() && !entry} placeholder="命名空间.类名.方法名" /></label>
+      <p className="side-note">请使用能输出逐项实测和 PNG 或 GIF 画面的测试用例。若工单选了前台，提交后需确认本次改用后台。</p>
+      {method.trim() && !entry && <p className="form-error" role="alert">请填写完整的 PlayMode 方法名，可带 UnityTests.PlayMode. 前缀。</p>}
+      <button type="button" className="btn-primary small" disabled={busy || !editor.trim() || !entry} onClick={() => void queue()}>加入验收队列</button>
       <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditing(false)}>取消</button>
     </div> : <button type="button" className="btn-ghost small" onClick={() => setEditing(true)}>{current ? "重新排队运行" : "在共享验收树运行并截图"}</button>)}
     {error && <p className="form-error" role="alert">{error}</p>}

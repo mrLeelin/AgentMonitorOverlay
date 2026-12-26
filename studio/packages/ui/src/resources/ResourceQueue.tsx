@@ -36,6 +36,7 @@ function waitInfo(e: Entry) {
     case "playing": return { label: "等待退出播放", hint: "Unity 正处于播放模式（含暂停），退出播放后将自动继续" };
     case "compiling": return { label: "等待编译完成", hint: "编辑器正在编译，完成后将自动继续" };
     case "refreshing": return { label: "等待资源刷新", hint: "编辑器正在刷新资源，完成后将自动继续" };
+    case "unsaved": return { label: "等待处理未保存内容", hint: "原工程有未保存的场景或预制体。AMO 不会替你保存或丢弃改动。" };
     case "checking": return { label: "检查编辑器状态", hint: "正在确认编辑器是否空闲" };
     case "claimable": return { label: "等待领取", hint: "编辑器已空闲，等待会话重新申请" };
     case "unknown": return { label: "等待中", hint: "等待原因尚未确认" };

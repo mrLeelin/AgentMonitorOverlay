@@ -1,5 +1,5 @@
 import { workbenchEntries } from "../shell/entries.js";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { isCommon, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { ModelsPage } from "./ModelsPage.js";
@@ -16,7 +16,7 @@ import { DataPage } from "./DataPage.js";
 import { WorktreesPage } from "./WorktreesPage.js";
 import { QuotaPage } from "./QuotaPage.js";
 import { PluginInstaller } from "../external/PluginInstaller.js";
-import { InternalPluginsPage } from "./InternalPluginsPage.js";
+import { InternalPluginsPage, type PluginListState } from "./InternalPluginsPage.js";
 import { ExternalPluginsPage } from "../external/ExternalPluginsPage.js";
 import { useDialogSize } from "../lib/dialogSize.js";
 import { MaintenancePage } from "./MaintenancePage.js";
@@ -93,6 +93,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
   const fallback = isPluginSettingsPage(selectedPage) ? "plugins" : "ui";
   const page = searching ? undefined : pageAvailable(selectedPage, settings) ? selectedPage : fallback;
   const content = useRef<HTMLDivElement>(null);
+  const pluginList = useRef<{ list: PluginListState; top: number } | null>(null);
   const activeMeta = page ? pageMeta(page) : null;
   const ModulePage = activeMeta && "render" in activeMeta ? activeMeta.render : null;
   const activeGroup = GROUPS.find((g) => g.id === activeMeta?.group);
@@ -108,6 +109,10 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
     </div>
   );
   const size = useDialogSize("amo.settings.size", 640, 420);
+
+  useLayoutEffect(() => {
+    if (page === "plugins" && content.current && pluginList.current) content.current.scrollTop = pluginList.current.top;
+  }, [page]);
 
   useEffect(() => {
     if (settings && !pageAvailable(selectedPage, settings)) {
@@ -157,7 +162,10 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
   }
 
   function open(next: SettingsPage, field?: string | null) {
-    if (next === "plugins") {
+    if (next === "plugins" && isPluginSettingsPage(selectedPage) && !searching) {
+      if (!pluginList.current) setPluginFilter("internal-plugins");
+    } else if (next === "plugins") {
+      pluginList.current = null;
       setPluginFilter(search.includes("外部") ? "external-plugins" : search.includes("内部") ? "internal-plugins" : "all");
     }
     setSearch("");
@@ -306,7 +314,9 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
           <div className="settings-page" id="settings-page" role={activeMeta?.group === null ? "region" : page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
             <header className="settings-page-head">
               <div className="settings-page-titles">
-                {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
+                {page === "unity-verification"
+                  ? <button type="button" className="settings-page-crumb plugin-back" onClick={() => open("plugins")}>‹ 返回插件管理</button>
+                  : activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
                 <h2 className="settings-page-title">{activeMeta?.label ?? "搜索结果"}</h2>
               </div>
               {page && <div className="settings-page-actions" ref={setActionsSlot} />}
@@ -358,11 +368,14 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                       ? <PluginInstaller key={"installer:" + link.url} link={link} plugins={settings.externalPlugins}>{pluginSources}</PluginInstaller>
                       : pluginSources}
                     {pluginFilter !== "external-plugins" && (settings.internalPlugins
-                      ? <InternalPluginsPage link={link} plugins={settings.internalPlugins} onOpenPage={id => open(id)} />
+                      ? <InternalPluginsPage link={link} plugins={settings.internalPlugins} initialList={pluginList.current?.list} onOpenPage={(id, list) => {
+                        pluginList.current = { list, top: content.current?.scrollTop ?? 0 };
+                        open(id);
+                      }} />
                       : <p className="settings-hint">当前 Host 不支持内部插件。</p>)}
                     {pluginFilter !== "internal-plugins" && <ExternalPluginsPage showInstaller={false} key={link.url} link={link} plugins={settings.externalPlugins} workspaces={state.workspaces} />}
                   </>}
-                  {page && isPluginSettingsPage(page) && settings?.internalPlugins && <div className="settings-row">
+                  {page && page !== "unity-verification" && isPluginSettingsPage(page) && settings?.internalPlugins && <div className="settings-row">
                     <button type="button" className="btn-ghost small" onClick={() => open("plugins")}>管理插件</button>
                   </div>}
 
@@ -398,6 +411,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "common" && <FolderAccessSection link={link} />}
                   {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} shellHelp={settings?.shellHelp ?? true} />}
                   {ModulePage && settings && <ModulePage link={link} state={state} settings={settings}
+                    onOpenTask={onOpenTask}
                     currentSession={state.sessions.find(session => session.id === currentSessionId)}
                     targets={{ gorilla: { target: gorillaTarget, onConnected: onGorillaConnected } }} />}
                   {page === "experimental" && (

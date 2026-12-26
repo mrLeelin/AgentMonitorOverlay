@@ -4,6 +4,7 @@ import type { SettingsGroup, SettingsLayout } from "../settings/catalog.js";
 import type { ModuleSettingsContext } from "./registry.js";
 
 const StatsPage = lazy(() => import("../settings/StatsPage.js").then(m => ({ default: m.StatsPage })));
+const UnityPage = lazy(() => import("../settings/unity/UnityPage.js"));
 
 function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render, ...meta }: {
   id: Id;
@@ -12,10 +13,12 @@ function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render,
   label: string;
   keywords: string;
   pluginId: string;
+  permission?: InternalPluginStatus["permissions"][number];
   legacy?: boolean;
   render(ctx: ModuleSettingsContext, plugin?: InternalPluginStatus): ReactNode;
 }) {
-  const matches = (plugin: InternalPluginStatus) => plugin.id === pluginId && plugin.settingsPage === meta.id && plugin.enabled && plugin.installed;
+  const matches = (plugin: InternalPluginStatus) => plugin.id === pluginId && plugin.settingsPage === meta.id && plugin.enabled && plugin.installed &&
+    (!meta.permission || plugin.permissions.includes(meta.permission));
   const owner = (settings: Pick<StudioSettings, "internalPlugins"> | null) => {
     if (!settings) return undefined;
     if (settings.internalPlugins === undefined) return legacy ? "legacy" : undefined;
@@ -34,6 +37,15 @@ function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render,
 
 /** The Host selects compiled entries. Only an installed, enabled owner can contribute its declared page. */
 export const internalPluginPages = [
+  pluginSettingsPage({
+    id: "unity-verification", group: "tools", layout: "wide", label: "Unity 验收", keywords: "Unity 插件 后台验收 前台验收 内存 进程 存储 验收树 测试",
+    pluginId: "unity", permission: "unity.verify",
+    render({ link, state, onOpenTask }, plugin) {
+      return plugin && <Suspense fallback={<p className="settings-hint" role="status">正在加载 Unity 验收…</p>}>
+        <UnityPage link={link} version={plugin.version} tasks={state.tasks} onOpenTask={onOpenTask} />
+      </Suspense>;
+    },
+  }),
   pluginSettingsPage({
     id: "stats", group: "models", layout: "stats", label: "数据统计", keywords: "用量统计 交付分析 机器人 验收 退回 token 费用 花费 消耗 图表",
     pluginId: "usage", legacy: true,

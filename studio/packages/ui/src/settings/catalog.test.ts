@@ -23,7 +23,7 @@ describe("settings catalog", () => {
     expect(settingsPages(["猩球办公", "配对码"]).map(page => page.id)).toEqual(["gorilla"]);
     expect(matchedKeyword(pageMeta("gorilla"), ["配对码"])).toBe("配对码");
     expect(matchedKeyword(pageMeta("gorilla"), ["平台"])).toBeNull();
-    expect(settingsPages([])).toEqual(PAGES);
+    expect(settingsPages([])).toEqual(PAGES.filter(page => page.id !== "unity-verification"));
   });
 });
 
@@ -58,4 +58,18 @@ it("uses Host assembly for search and pinned links independently of the board sw
   expect(settingsPages([], unavailable).filter(p => p.group === null).map(p => p.id)).toEqual(["plugins", "maintenance"]);
   expect(settingsPages([], null).map(p => p.id)).not.toContain("gorilla");
   expect(settingsPages([], unavailable).map(p => p.id)).toContain("worktrees");
+});
+
+it("advertises the Unity page only through a matching enabled plugin with local validation access", () => {
+  const unity: InternalPluginStatus = {
+    id: "unity", name: "Unity 验收", description: "", version: "1", apiVersion: 1, settingsPage: "unity-verification",
+    installed: true, enabled: true, permissions: ["unity.verify"], tools: [], events: [], state: "ready",
+    preferences: { sessionTool: false, autoRefresh: false },
+  };
+  expect(settingsPageForPlugin(unity)?.id).toBe("unity-verification");
+  expect(settingsPages(["后台验收"], { internalPlugins: [unity] }).map(page => page.id)).toEqual(["unity-verification"]);
+  for (const override of [{ enabled: false }, { installed: false }, { id: "usage" }, { settingsPage: undefined }, { permissions: [] }]) {
+    expect(pageAvailable("unity-verification", { internalPlugins: [{ ...unity, ...override }] })).toBe(false);
+  }
+  expect(pageAvailable("unity-verification", {})).toBe(false);
 });
