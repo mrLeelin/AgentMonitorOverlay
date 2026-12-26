@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unity 验收 · 五版极简设计稿 ｜ AMO Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 极简单行方案切换条（不抢主体视觉） -->
+  <header class="proto-bar" aria-label="切换设计稿">
+    <nav class="proto-versions" role="tablist" aria-label="五版方案" id="version-tabs"></nav>
+    <div class="proto-tools">
+      <select class="proto-select" id="scenario-select" aria-label="切换演示场景"></select>
+      <select class="proto-select" id="width-select" aria-label="切换窗口宽度"></select>
+      <button type="button" class="proto-icon-btn" id="theme-toggle" title="切换深浅主题 (T)" aria-label="切换深浅主题"></button>
+    </div>
+  </header>
+
+  <!-- 模拟 AMO Studio 设置窗口 -->
+  <main class="proto-stage" id="proto-stage" data-width="standard">
+    <div class="amo-window" role="dialog" aria-label="AMO Studio 设置 — Unity 验收">
+      <header class="amo-win-head">
+        <div class="amo-win-titles">
+          <button type="button" class="amo-crumb" id="back-plugins-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            返回插件管理
+          </button>
+          <h1>Unity 验收</h1>
+        </div>
+        <div class="amo-win-actions">
+          <span class="amo-updated" id="amo-updated-text"></span>
+          <button type="button" class="icon-btn" id="amo-refresh-btn" title="刷新状态" aria-label="刷新状态">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="amo-close-btn" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="amo-win-body" id="app-mount"></div>
+    </div>
+
+    <footer class="proto-foot">
+      <span id="version-caption"></span>
+      <span id="sidebar-caption"></span>
+    </footer>
+  </main>
+
+  <!-- 二级详情弹窗（资源曲线 / 进程明细 / 任务诊断：点击才出现，绝不污染首屏） -->
+  <dialog class="sheet-dialog" id="detail-dialog" aria-labelledby="detail-title">
+    <div class="sheet-head">
+      <h3 id="detail-title"></h3>
+      <button type="button" class="icon-btn" id="detail-close" aria-label="关闭详情">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="detail-body"></div>
+  </dialog>
+
+  <!-- 确认操作弹窗 -->
+  <dialog class="confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <h3 id="confirm-title"></h3>
+    <p id="confirm-desc"></p>
+    <div class="confirm-foot">
+      <button type="button" class="btn ghost" id="confirm-cancel">取消</button>
+      <button type="button" class="btn" id="confirm-ok"></button>
+    </div>
+  </dialog>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

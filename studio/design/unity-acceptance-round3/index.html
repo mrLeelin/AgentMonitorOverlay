@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unity 验收 · 全新 3 版设计方案 ｜ AMO Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 极简单行方案切换条 -->
+  <header class="proto-bar" aria-label="切换 3 版设计">
+    <nav class="proto-tabs" role="tablist" aria-label="全新三版方案" id="ver-tabs"></nav>
+    <div class="proto-tools">
+      <select class="proto-sel" id="scenario-sel" aria-label="切换运行场景"></select>
+      <button type="button" class="proto-btn" id="theme-btn" title="切换深浅主题 (T)" aria-label="切换深浅主题"></button>
+    </div>
+  </header>
+
+  <!-- 真实 AMO Studio 设置弹窗上下文（带左侧静音设置导航，还原真实比例与空间感） -->
+  <main class="stage">
+    <div class="settings-modal" role="dialog" aria-label="AMO Studio 设置 — Unity 验收">
+      <aside class="settings-nav" aria-label="设置导航（静态语境）">
+        <div class="sn-title">设置</div>
+        <div class="sn-search"><span>搜索设置…</span><kbd>Ctrl K</kbd></div>
+        <div class="sn-group">
+          <div class="sn-group-head"><i class="sn-ico cyan"></i>使用偏好</div>
+          <div class="sn-group-head"><i class="sn-ico purple"></i>模型与会话</div>
+          <div class="sn-group-head"><i class="sn-ico amber"></i>项目与权限</div>
+          <div class="sn-group-head is-open"><i class="sn-ico green"></i>工具与自动化</div>
+          <div class="sn-items">
+            <span class="sn-item is-active">Unity 验收</span>
+            <span class="sn-item">Bots</span>
+            <span class="sn-item">技能展览</span>
+            <span class="sn-item">MCP</span>
+            <span class="sn-item">值守</span>
+          </div>
+          <div class="sn-group-head"><i class="sn-ico cyan"></i>系统与数据</div>
+        </div>
+        <div class="sn-foot">
+          <span>插件管理</span>
+          <span>平台接入</span>
+          <span>环境与维护</span>
+        </div>
+      </aside>
+
+      <section class="settings-main">
+        <header class="settings-head">
+          <div class="settings-head-left">
+            <button type="button" class="crumb-btn" id="crumb-back">‹ 返回插件管理</button>
+            <h1>Unity 验收</h1>
+          </div>
+          <div class="settings-head-right" id="head-actions"></div>
+        </header>
+
+        <div class="settings-scroll" id="mount"></div>
+
+        <!-- 右侧滑出抽屉（用于 C 版快捷入口 & 各版深度详情，绝不压迫首屏） -->
+        <div class="drawer-layer" id="drawer-layer" hidden>
+          <div class="drawer-mask" id="drawer-mask"></div>
+          <aside class="drawer-panel" role="dialog" aria-labelledby="drawer-title">
+            <header class="drawer-head">
+              <div>
+                <h2 id="drawer-title"></h2>
+                <p id="drawer-sub"></p>
+              </div>
+              <button type="button" class="icon-btn" id="drawer-close" aria-label="关闭抽屉">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </header>
+            <div class="drawer-body" id="drawer-body"></div>
+          </aside>
+        </div>
+      </section>
+    </div>
+
+    <footer class="proto-foot">
+      <span id="ver-note"></span>
+      <span id="shortcut-note">快捷键：A / B / C 或 1 / 2 / 3 切版 · T 切深浅主题</span>
+    </footer>
+  </main>
+
+  <dialog class="confirm-dlg" id="confirm-dlg" aria-labelledby="cf-title">
+    <h3 id="cf-title"></h3>
+    <p id="cf-desc"></p>
+    <div class="cf-foot">
+      <button type="button" class="amo-btn ghost" id="cf-cancel">取消</button>
+      <button type="button" class="amo-btn" id="cf-ok"></button>
+    </div>
+  </dialog>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
