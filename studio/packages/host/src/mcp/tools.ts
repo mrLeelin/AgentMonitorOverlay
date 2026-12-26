@@ -53,8 +53,7 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const peer = !!session && isManagedPeer(service.store, session);
   const worker = !!session?.taskId && !!service.store.getTask(session.taskId)?.managerTaskId;
   const leadTask = !!session && !!(session.botLeadTerm || session.taskId && service.store.getTask(session.taskId)?.lead);
-  // Claude registers its SDK tool list before a new user message clears the pause. Invocation still checks the pause.
-  const lead = !!(session?.runtime === "claude" && isLocalLeadSession(service.store, session, { allowPaused: true })) || isLeadCaller(service, caller);
+  const lead = leadCatalog(service, caller);
   const tools = installedFeatures(service).filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap(f => featureTools(f, ctx))
     .filter((t) => t.name === "bot_suggestion_status" ? canReview : t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
@@ -76,6 +75,14 @@ export function isBotCaller(service: HostService, caller: McpCaller | null): boo
 // mailbox_read marks messages read, so it is a write in MCP despite being a reading capability.
 const leadManagementTools = new Set<string>(LEAD_MANAGEMENT_TOOLS);
 const leadMayUse = (tool: AmoTool): boolean => tool.readOnly || tool.name === PLAN_TOOL || leadManagementTools.has(tool.name);
+
+// This decision concerns registration only. Each invocation below still checks
+// the live role, turn purpose and pause, including cached handles from an old turn.
+export function leadCatalog(service: HostService, caller: McpCaller | null): boolean {
+  const session = caller && service.store.getSession(caller.sessionId);
+  return !!(session && (session.runtime === "claude" || service.sessions.discoveringResumeTools(session.id)) &&
+    isLocalLeadSession(service.store, session, { allowPaused: true })) || isLeadCaller(service, caller);
+}
 
 export function isLeadCaller(service: HostService, caller: McpCaller | null): boolean {
   const session = caller && service.store.getSession(caller.sessionId);

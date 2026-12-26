@@ -16,6 +16,38 @@ const requestRow = (page: Page) => page.getByTestId("bot-request").filter({ hasT
 const canvasCard = (page: Page, title: string) => page.getByTestId("canvas-card").filter({ hasText: title });
 const originalLink = (page: Page) => requestRow(page).getByRole("button", { name: "打开专题画布", exact: true });
 
+test("a paused local Codex lead can relay on its first work turn after a cold restart", async () => {
+  test.setTimeout(90_000);
+  studio = await launchStudio();
+  const before = studio, root = before.root;
+  const workspace = await project(before, "resume-lead");
+  const topic = await before.api<Topic>("POST", "/api/topics", { title: "恢复原卡", workspaceIds: [workspace.id] });
+  const plan = { summary: "核对示例文件", operationKey: "pause-check", tasks: [{ key: "check", title: "只读校验", firstMessage: "检查清单，先等待下一轮" }] };
+  const { task, session } = await before.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "本地复核主控", workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local", leadWorktree: false,
+    firstSession: { profileId: "codex-mock", text: `[[mcp: task_plan_propose ${JSON.stringify(plan)}]]` },
+  });
+  const children = async (app: Studio) => (await snapshot(app)).tasks.filter(row => row.managerTaskId === task.id);
+  await expect.poll(async () => (await children(before)).length, { timeout: 20_000 }).toBe(1);
+  const child = (await children(before))[0]!;
+  const worker = await firstSession(before, child.id);
+  const done = async (app: Studio, id: string) => (await items(app, id)).filter(row => row.type === "turn").at(-1)?.state;
+  await expect.poll(() => done(before, worker.id), { timeout: 20_000 }).toBe("completed");
+  await expect.poll(() => done(before, session.id), { timeout: 20_000 }).toBe("completed");
+  await before.api("POST", `/api/sessions/${session.id}/interrupt`, {});
+  await before.close({ keepData: true });
+  studio = undefined;
+  studio = await launchStudio({ root });
+  const resumed = studio;
+  const proof = "原执行卡复验回执-481";
+  const text = `[[mcp: task_message ${JSON.stringify({ purpose: "work", taskId: child.id, text: proof })}]]`;
+  await resumed.api("POST", `/api/sessions/${session.id}/messages`, { text, purpose: "work" });
+  await expect.poll(async () => (await items(resumed, session.id)).filter(i => i.type === "tool" && i.name?.endsWith("task_message")).map(i => i.type === "tool" && i.status),
+    { timeout: 18_000 }).toEqual(["completed"]);
+  await expect.poll(async () => (await items(resumed, worker.id)).filter(i => i.type === "user" && i.text.includes(proof)).length, { timeout: 12_000 }).toBe(1);
+  expect((await children(resumed)).map(row => row.id)).toEqual([child.id]);
+});
+
 async function requestHistory(page: Page) {
   await workbench(page);
   await page.getByRole("region", { name: "机器人列表" }).getByRole("button", { name: "清单机器人", exact: true }).click();

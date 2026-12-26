@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyCanvas, splitRoleUpdate, TASK_DESCRIPTION_MAX, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -376,6 +376,50 @@ describe("role card (2026-10-17)", () => {
     expect(tools().every((tool) => tool.readOnly)).toBe(true);
     store.deleteKv(`codex-lead-readonly:${session.id}`);
     expect(isLocalLeadSession(store, session, { allowPaused: true })).toBe(false);
+  });
+
+  it("registers a cold local lead's tools only during an explicit work resume and preserves pauses on failure or a later stop", async () => {
+    const lead = store.createTask({ title: "暂停后继续", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+    const session = await start(lead.id);
+    await until(() => store.getSession(session.id)?.status === "idle");
+    const { inbox } = service.sessions;
+    inbox.pause(session.id);
+    const tools = () => amoToolsFor(service, { sessionId: session.id });
+    const send = vi.spyOn(service.runtime, "sendMessage");
+    try {
+      for (const purpose of ["inquiry", "notification"] as const) {
+        send.mockImplementationOnce(async () => {
+          expect(tools().every(tool => tool.readOnly)).toBe(true);
+          return { mode: "start" };
+        });
+        await service.sessions.sendMessage(session.id, "只问状态", [], [], { fromPerson: true, purpose });
+        expect(inbox.isPaused(session.id)).toBe(true);
+      }
+      const work = () => service.sessions.sendMessage(session.id, "继续", [], [], { fromPerson: true, purpose: "work" });
+      let registered: ReturnType<typeof tools> = [];
+      send.mockImplementationOnce(async () => {
+        registered = tools();
+        expect(registered.some(tool => tool.name === "task_message")).toBe(true);
+        expect(registered.some(tool => tool.name === "session_start")).toBe(false);
+        expect((await registered.find(tool => tool.name === "task_describe")!.run({ description: "不能提前写入" })).isError).toBe(true);
+        throw new Error("模拟恢复失败");
+      });
+      await expect(work()).rejects.toThrow(/模拟恢复失败/);
+      expect(inbox.isPaused(session.id)).toBe(true);
+      expect(tools().every(tool => tool.readOnly)).toBe(true);
+      send.mockImplementationOnce(async () => {
+        inbox.pause(session.id);
+        expect(tools().every(tool => tool.readOnly)).toBe(true);
+        return { mode: "start" };
+      });
+      await work();
+      expect(inbox.isPaused(session.id)).toBe(true);
+      send.mockImplementationOnce(async () => { registered = tools(); return { mode: "start" }; });
+      await work();
+      expect(inbox.isPaused(session.id)).toBe(false);
+      expect((await registered.find(tool => tool.name === "task_describe")!.run({ description: "恢复后补验" })).isError).toBeUndefined();
+      expect(store.getTask(lead.id)?.description).toBe("恢复后补验");
+    } finally { send.mockRestore(); }
   });
 
   it("keeps fixed Claude tools registered for manual resume without allowing work while paused", async () => {

@@ -8,6 +8,8 @@
     "purpose": "主控自动拆分和派工，支持二级负责人；交付与业务问题沿直属管理树逐层回报，通过持久收件箱继续，总主控统一对人沟通。本地主控明确提交后才进入待审阅。",
     "steps": ["受管任务由直属主控验收。总主控提交工具固定 includedResultIds，人只能确认本次总交付或填写意见继续修改。团队工单沿用工程接入与发单人流程。", "RootDeliveryReviewDialog 复用 PlaneBotReviewDialog 的看效果、查代码和诊断与日志。rootReviewGate 按本版列出障碍和已授权续办，提交时核对 continuationIds。", "重开、下级重新执行、转交或已引用版本变化会使旧交付失效。旧 manual 只保留记录，不补记验收。", "新独立机器人委托与普通任务都可直接完成，无需验收。旧委托仍保留原验收要求。"],
     "anchors": [
+      { "label": "暂停后首轮恢复的工具注册与实际执行权限", "path": "studio/packages/host/src/mcp/tools.ts", "anchor": "export function leadCatalog(" },
+      { "label": "手动恢复的工具发现窗口与再次停止保护", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "discoveringResumeTools(sessionId:" },
       { "label": "普通机器人实现和复核能否使用主控共享树", "path": "studio/packages/host/src/features/bots/release-plan.ts", "anchor": "function isolatedJobs(" },
       { "label": "保留未提交、稀疏或被索引隐藏的输入", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async cleanCollaborationBase(" },
       { "label": "实测指纹、工作区变化和原卡补验范围", "path": "studio/packages/host/src/features/checkout/test-preview.ts", "anchor": "export function testChangeSummary(" },

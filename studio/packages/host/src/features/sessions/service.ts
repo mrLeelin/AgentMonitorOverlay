@@ -48,6 +48,13 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** Messages from agents and from Studio: held until the session is free (inbox.ts). */
   readonly inbox = new SessionInbox(this.host, this);
+  // A cold model process discovers its MCP schema before sendMessage resolves.
+  // The inbox stays paused until the runtime accepts the person's work message.
+  private readonly workResumes = new Set<{ sessionId: Id; pause: number }>();
+  discoveringResumeTools(sessionId: Id) {
+    for (const entry of this.workResumes) if (entry.sessionId === sessionId && entry.pause === this.inbox.pauseVersion(sessionId)) return true;
+    return false;
+  }
   leadDigest?: (session: Session) => { lines: string[]; told(): void } | undefined;
 
   /** Terminals that hold a Claude session (handoff); closing one gives the session back. */
@@ -222,6 +229,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
    * canvas, became a 主控…), a short note of what changed goes last (composeRoleUpdate).
    */
   async sendMessage(sessionId: Id, text: string, attachments: readonly Id[] = [], annotations: readonly Id[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
+    const pause = this.inbox.pauseVersion(sessionId);
     const session = await this.syncHomeModel(sessionId);
     assertBotTaskEnabled(this.store, session.taskId);
     if (options.afterTurn && session.writer === "terminal-handoff") throw new HostError("read_only", "会话已交给终端，工作台暂时只读。");
@@ -251,6 +259,8 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const slow = setTimeout(() => this.log(`${sessionId} (${runtime}): a message from the person is still on its way after ${SLOW_SEND_MS} ms`), SLOW_SEND_MS);
     slow.unref?.();
     const firstWork = options.purpose !== "inquiry" && options.purpose !== "notification" && this.f.tasks.isUnstartedTodo(session.taskId);
+    const resume = options.fromPerson && options.purpose !== "inquiry" && options.purpose !== "notification" && this.inbox.isPaused(sessionId) ? { sessionId, pause } : null;
+    if (resume) this.workResumes.add(resume);
     let result: { mode: SendMode };
     try {
       result = await this.wrap(() => this.runtime.sendMessage(sessionId, outboundText, images, { ...options, skillText: options.skillText ?? text }));
@@ -262,6 +272,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       this.log(`${sessionId} (${runtime}): a message from the person failed after ${Date.now() - started} ms: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     } finally {
+      if (resume) this.workResumes.delete(resume);
       clearTimeout(slow);
     }
     if (Date.now() - started >= SLOW_SEND_MS) this.log(`${sessionId} (${runtime}): the message went in after ${Date.now() - started} ms (${result.mode})`);
@@ -270,7 +281,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (result.mode !== "queue") digest?.told();
     // A read-only question or automatic notice does not authorize resuming work the person deliberately paused.
     if (options.purpose !== "inquiry" && options.purpose !== "notification") {
-      this.inbox.resume(sessionId);
+      if (pause === this.inbox.pauseVersion(sessionId)) this.inbox.resume(sessionId);
       if (session.taskId && result.mode !== "queue") {
         if (firstWork) this.f.tasks.startFiledTask(session.taskId);
       }
