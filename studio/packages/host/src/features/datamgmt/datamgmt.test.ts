@@ -321,7 +321,8 @@ describe("数据管理", () => {
       }
     }
     for (const key of [...removed, ...retained]) store.setKv(key, JSON.stringify({ key }));
-    expect([removed.length, retained.length]).toEqual([7, 23]);
+    expect([removed.length, retained.length]).toEqual([7, 28]);
+    expect(retained).toEqual(expect.arrayContaining(["unity.acceptance.storage", "unity.acceptance.settings", "unity.acceptance.paused", "unity.acceptance.snapshots"]));
     host.data.purge("task", t1.id);
     expect(task(t1.id)).toBeUndefined();
     expect(task(t2.id)).toBeDefined();

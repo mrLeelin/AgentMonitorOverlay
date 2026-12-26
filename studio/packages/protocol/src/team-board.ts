@@ -42,7 +42,7 @@ export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64
 export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
 export type PlaneUnityEvidenceFile = "nunit" | "frame-index" | "observations";
 export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number };
-export type TaskUnityMode = "compile" | "test" | "visual";
+export type TaskUnityMode = "compile" | "editmode" | "test" | "visual";
 export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[] };
 /** Both tasks opt in only for deterministic, offline fixtures with shareable evidence. */
 export type UnityReuse = { sampleVersion: string; environment: string };
@@ -61,7 +61,8 @@ export type PlaneUnityRun = {
   /** Older runs only. No new capture requires or produces a video. */
   video?: true;
   failureStage?: "environment" | "candidate";
-  waitReason?: "preflight" | "checkout" | "externalEditor";
+  waitReason?: "preflight" | "checkout" | "externalEditor" | "foreground" | "paused";
+  ephemeral?: true;
   position?: number;
   sourcePreflight?: "undeclared" | "checked";
   evidenceFiles?: PlaneUnityEvidenceFile[];

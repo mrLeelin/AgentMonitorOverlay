@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { REVIEW_ROOT_KEY, REVIEW_RUNS_KEY, unityStorageRoot } from "../packages/host/src/store/review-layout.ts";
 
 const exec = promisify(execFile);
 const GUID_LINE = /^guid:[ \t]*([a-f0-9]{32})[ \t]*\r?$/mi;
@@ -64,6 +65,19 @@ function findGitRepoRootSync(startDir) {
   }
 }
 
+async function sharedUnityRoot() {
+  const data = resolve(process.env.AMO_STUDIO_DATA_DIR ?? join(import.meta.dirname, "..", ".data"));
+  const path = join(data, "studio.db");
+  if (!existsSync(path)) return unityStorageRoot(data);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const layout = db.prepare("SELECT value FROM kv WHERE key = ?").get(REVIEW_ROOT_KEY)?.value;
+    const old = !layout && db.prepare("SELECT 1 FROM kv WHERE key = ? AND value <> '[]'").get(REVIEW_RUNS_KEY);
+    return unityStorageRoot(data, layout, !!old);
+  } finally { db.close(); }
+}
+
 async function discoverFullUnityProject(asmdefDir, explicit) {
   if (explicit) return resolve(explicit);
   const local = findUnityProjectUpwards(asmdefDir);
@@ -80,8 +94,9 @@ async function discoverFullUnityProject(asmdefDir, explicit) {
         }
       }
       // Prefer Studio's shared Unity checkout if its Library/ScriptAssemblies exists (matches the exact acceptance tree).
-      const studioData = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", ".data", "plane-unity");
+      const studioData = await sharedUnityRoot().catch(() => undefined);
       for (const proj of candidates) {
+        if (!studioData) break;
         const key = createHash("sha256").update(process.platform === "win32" ? proj.toLowerCase() : proj).digest("hex").slice(0, 24);
         const rel = relative(repoRoot, proj);
         const shared = join(studioData, key, "worktree", rel);

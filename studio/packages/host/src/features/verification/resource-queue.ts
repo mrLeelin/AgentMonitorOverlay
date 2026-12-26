@@ -53,7 +53,7 @@ function transition(t: QueueTicket, reason: WaitReason, now: number) {
   t.waitMs = elapsedWait(t, now);
   t.waitReason = reason;
   t.waitSince = now;
-  if (["occupied", "reserved", "playing", "compiling", "refreshing"].includes(reason)) t.wasBlocked = true;
+  if (["occupied", "reserved", "playing", "compiling", "refreshing", "unsaved"].includes(reason)) t.wasBlocked = true;
   if (reason === "offered" || reason === "claimable") t.readyAt ??= now;
 }
 

@@ -27,6 +27,7 @@ import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bo
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
 export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "channels"> {
   internalPlugins?: () => StudioSettings["internalPlugins"];
+  orderVerification?: { pending(): boolean; resume(): void };
   externalPlugins?: () => StudioSettings["externalPlugins"];
   /** Explicit user action only: discard idle Codex servers so their next start reads the saved network choice. */
   async applyNetwork(): Promise<{ ok: boolean }> {
@@ -285,6 +286,8 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.teamBoardBadge !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
       throw new HostError("read_only", "当前工作台未装配团队工单。");
     }
+    if (input.teamTasksEnabled === false && this.host.teamTasksEnabled() && this.orderVerification?.pending())
+      throw new HostError("conflict", "团队工单还有 Unity 验收请求，请先完成或在 Unity 验收中取消，再关闭团队任务。");
     if (!this.host.modules.unity && input.unityFrameRetentionDays !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
     if (input.executionPlanMode !== undefined) {
       if (!isExecutionPlanMode(input.executionPlanMode)) throw new HostError("bad_request", "请选择有效的执行清单模式。");
@@ -362,6 +365,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     if (input.teamTasksEnabled !== undefined) {
       if (typeof input.teamTasksEnabled !== "boolean") throw new HostError("bad_request", "teamTasksEnabled must be true or false");
       this.store.setKv(TEAM_TASKS_ENABLED_KEY, input.teamTasksEnabled ? "1" : "0");
+      if (input.teamTasksEnabled) this.orderVerification?.resume();
     }
     if (input.teamBoardBadge !== undefined) {
       try {

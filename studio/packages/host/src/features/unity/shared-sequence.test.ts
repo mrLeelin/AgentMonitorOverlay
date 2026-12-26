@@ -18,7 +18,7 @@ const method = "Game.Tests.CoinRollAndAlignment";
 function fixtureLaunch(input: Pick<UnityLaunch, "cwd" | "commit"> & Partial<Omit<UnityLaunch, "recipe">>): UnityLaunch {
   const { mode, automated, buildTarget } = input;
   const reply = unityPlugin.handlers["unity.planRun"]({ mode, automated: !!automated, hasBuildTarget: !!buildTarget,
-    method: sequenceTestName(input.method) ? "playmode" : input.method ? "editor" : "none" });
+    method: mode === "editmode" ? "editmode" : sequenceTestName(input.method) ? "playmode" : input.method ? "editor" : "none" });
   if (!reply.ok) throw new Error("Unity 验证模式与测试方法不匹配。");
   return { editor: "Unity.exe", seconds: 20, ...input, recipe: reply.recipe };
 }
@@ -511,7 +511,7 @@ it.each(["compile", "test", "visual", "compile-error", "test-batch", "visual-bat
     expect(nunit).toHaveBeenCalledTimes(mode === "compile" ? 0 : 1);
     if (additionalTests) {
       expect(editor).toHaveBeenCalledOnce();
-      expect(nunit).toHaveBeenCalledWith(join(dir, "tests.xml"), method, additionalTests, mode === "visual");
+      expect(nunit).toHaveBeenCalledWith(join(dir, "tests.xml"), method, additionalTests, mode === "visual", "PlayMode");
     }
     expect(encode).not.toHaveBeenCalled();
     expect(restore).toHaveBeenCalledOnce();
@@ -562,6 +562,38 @@ it.skipIf(process.platform !== "win32")("reuses one stable short junction path p
   }
 });
 
+it.runIf(process.platform === "win32").each(["editmode", "test"] as const)("reports the correct platform and assertion on a failed resident %s run", async mode => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-assertion-"));
+  const platform = mode === "editmode" ? "EditMode" : "PlayMode";
+  const other = mode === "editmode" ? "PlayMode" : "EditMode";
+  try {
+    const spec = fixtureLaunch({ cwd: dir, commit: "a".repeat(40), mode, automated: true, method: "UnityTests." + platform + ".Fixture.Reject" });
+    await runUnityReviewProcess(dir, {
+      spec, signal: new AbortController().signal,
+      async run(_, started) {
+        await started(42);
+        writeFileSync(join(dir, "editor.log"), "TEST_FAULT");
+        writeFileSync(join(dir, "tests.xml"), '<test-run total="1" failed="1" passed="0" result="Failed(Child)"><test-suite result="Failed(Child)">' +
+          '<properties><property name="platform" value="' + platform + '"/></properties><test-case result="Failed" fullname="Fixture.Reject">' +
+          '<failure><message><![CDATA[expected 42, got 99]]></message></failure></test-case></test-suite></test-run>');
+        return "completed";
+      },
+    });
+    const result = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    expect(result).toMatchObject({ state: "failed", evidence: { nunitPassed: false, logVerified: false } });
+    expect(result.message).toContain(platform + " 用例失败");
+    expect(result.message).toContain("Fixture.Reject");
+    expect(result.message.match(/Fixture\.Reject/g)).toHaveLength(1);
+    expect(result.message).not.toContain("未证实指定");
+    expect(result.message).toContain("Fixture.Reject\nexpected 42, got 99");
+    expect(result.message).not.toContain(other);
+    writeFileSync(join(dir, "tests.xml"), '<test-run total="0" />');
+    const noTests = await readUnityFailureDiagnostics(dir, mode);
+    expect(noTests?.summary).toContain(platform + " 用例数为 0");
+    expect(noTests?.summary).not.toContain(other);
+  } finally { removeTempDir(dir); }
+});
+
 it("extracts compile, NUnit and Bee environment diagnostics and supports paged/queried log reading", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-diag-"));
   try {
@@ -596,9 +628,10 @@ it("extracts compile, NUnit and Bee environment diagnostics and supports paged/q
 
 it("injects standard AMO_UNITY_EVIDENCE_DIR, AMO_UNITY_RUN_ID and AMO_UNITY_COMMIT into the Editor launch env", () => {
   const dir = join(tmpdir(), "amo-unity-env-test", "run-42");
-  const env = sequenceEditorEnv(dir, { runId: "run-custom", commit: "0123456789abcdef" }, { EXISTING: "1" });
+  const env = sequenceEditorEnv(dir, { runId: "run-custom", commit: "0123456789abcdef" }, { TEMP: "temp", PRIVATE_VALUE: "not-for-editor" });
+  expect(env).not.toHaveProperty("PRIVATE_VALUE");
   expect(env).toMatchObject({
-    EXISTING: "1",
+    TEMP: "temp",
     AMO_UNITY_EVIDENCE_DIR: expect.stringContaining("run-42"),
     AMO_UNITY_RUN_ID: "run-custom",
     AMO_UNITY_COMMIT: "0123456789abcdef",

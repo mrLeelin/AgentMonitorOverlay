@@ -651,7 +651,8 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
     expect(screening?.current?.waitReason).toBe("preflight");
     expect(screening?.position).toBeUndefined();
     expect(screening?.occupant).toBeUndefined();
-    expect(() => queue.assertTaskWorktree({ ...fixture, executionSessionId: "person" })).toThrow();
+    // A new personal checkout may be registered even when an order has not passed preflight yet.
+    expect(() => queue.assertTaskWorktree({ ...fixture, executionSessionId: "person" })).not.toThrow();
     await vi.waitFor(() => expect(queue.view(fixture)?.current).toMatchObject({ id: blocked, state: "failed", failureStage: "environment",
       message: expect.stringContaining("加载入口"), framework: { required: true, loaded: false } }), { timeout: 10000 });
     expect(queue.view(fixture)?.current?.timings?.freezeMs).toBeUndefined();
@@ -784,7 +785,7 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
   }
 });
 
-it("runs independent checkout lanes immediately and hands a released lane to its oldest waiter without a timer tick", async () => {
+it("uses one background slot across checkouts and advances the oldest waiter without a timer tick", async () => {
   vi.useFakeTimers();
   const store = new Store(":memory:");
   const plugin = bindUnityTestPlugin(store);
@@ -806,18 +807,20 @@ it("runs independent checkout lanes immediately and hands a released lane to its
     queue.resume();
     queue.resume();
     await vi.advanceTimersByTimeAsync(0);
-    expect(seen).toEqual(["first", "other"]);
+    expect(seen).toEqual(["first"]);
     expect(current).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
     expect(progress).toHaveBeenCalledWith("next");
     releases.get("first")!();
     await vi.advanceTimersByTimeAsync(0);
-    expect(seen).toEqual(["first", "other", "next"]);
+    expect(seen).toEqual(["first", "next"]);
     expect(notify).toHaveBeenCalledExactlyOnceWith("first");
     releases.get("next")!();
     await vi.advanceTimersByTimeAsync(0);
-    expect(seen.at(-1)).toBe("last");
-    expect(seen).toHaveLength(4);
+    expect(seen).toEqual(["first", "next", "last"]);
+    releases.get("last")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["first", "next", "last", "other"]);
   } finally {
     for (const resolve of releases.values()) resolve();
     await queue.stop();
@@ -867,7 +870,9 @@ it("leaves a saved order run untouched while only the local Unity service is ins
     const runs = JSON.stringify([{ key: "project", jobId: "order", id: "previous", state: "recording", taskId: "lead" }]);
     store.setKv(REVIEW_RUNS_KEY, runs);
     const { reviews } = new UnityVerification(store);
-    expect(reviews.pluginBusy()).toBe(true);
+    expect(reviews.pluginBusy()).toBe(false);
+    expect(reviews.hasActiveWork()).toBe(false);
+    expect(reviews.worktreeCheckouts()[0]?.busy).toBe(true);
     reviews.resume();
     await vi.advanceTimersByTimeAsync(1600);
     expect(store.getKv(REVIEW_RUNS_KEY)?.value).toBe(runs);

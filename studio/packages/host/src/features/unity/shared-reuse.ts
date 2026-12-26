@@ -6,7 +6,7 @@ import type { PlaneUnityReviewInput } from "@amo-studio/protocol";
 import type { UnityRecipe } from "../../plugins/unity.js";
 import { HostError } from "../../core/shared.js";
 import { parseUnityPlan, unityVisualFile } from "../../core/unity-test-plan.js";
-import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./shared-sequence.js";
+import { batchTestName, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./shared-sequence.js";
 import { readUnityChecks } from "./shared-process.js";
 import type { UnityReviewRun } from "./shared-review.js";
 import { kitReceipt } from "./acceptance-kit.js";
@@ -20,8 +20,9 @@ export const batchIdentity = (extra?: string[]) => extra?.slice().sort().join(";
 
 export function testPlan(input: PlaneUnityReviewInput, automated: boolean, mode: UnityReviewRun["mode"], expected?: number) {
   if (input.additionalTests === undefined && input.reuse === undefined && input.criteria === undefined) return {};
-  const primary = automated && mode !== "compile" ? sequenceTestName(input.method) : undefined;
+  const primary = automated && mode !== "compile" ? batchTestName(input.method, mode) : undefined;
   const { methods, reuse } = parseUnityPlan(primary, input.additionalTests, input.reuse);
+  if (mode === "editmode" && reuse) throw new HostError("bad_request", "隔离 EditMode 用例须在本轮执行，不能跨任务复用。");
   const visual = !mode || mode === "visual";
   if (!primary || (input.criteria && !visual) || ((reuse || input.criteria) && visual && (!expected || input.criteria?.length !== expected ||
       input.criteria.some(row => !row.criterion?.trim())))) {
@@ -111,7 +112,7 @@ export async function reuseIdentity(run: UnityReviewRun, cwd: string, recipe: Un
       (recipe.kind !== "sequence" && recipe.kind !== "test")) return;
   try {
     if (!await localInputs(cwd)) return;
-    return hash([run.sharing, run.workspaceId, run.key, run.tree, run.editor, stamp(run.editor), process.platform,
+    return hash([run.sharing, run.workspaceId, run.key, run.tree, run.mode ?? "visual", !!run.noGraphics, run.editor, stamp(run.editor), process.platform,
       run.framework?.id, run.framework?.required, run.kitDigest, run.method, batchIdentity(run.additionalTests), run.buildTarget, run.seconds, run.expectedChecks, recipe]);
   } catch { return; }
 }

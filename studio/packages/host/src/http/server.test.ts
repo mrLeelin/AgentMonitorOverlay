@@ -12,6 +12,7 @@ import { CodexRuntime } from "../host-runtimes.js";
 import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
+import { REVIEW_RUNS_KEY } from "../store/review-checkouts.js";
 import { setTaskExecutionPermission } from "../store/task-execution-permission.js";
 import { HostPortInUseError, runtimeApi, startHostServer, type HostServer } from "./server.js";
 
@@ -83,6 +84,60 @@ const ok = async <T>(method: string, path: string, body?: unknown) => {
 };
 
 describe("关闭期间的会话保护", () => {
+  const pendingRun = (state: "queued" | "opening", personal = true) => ({
+    id: "run-a", key: "test", jobId: "job-a", item: "窗口测试", taskId: "task-a", resultId: "delivery-a", commit: "a".repeat(40),
+    editor: join(root, "Unity.exe"), path: root, state, ...(personal && { executionSessionId: "session-a" }),
+    requested: state === "queued" ? "foreground" : "background", routeRevision: 0,
+  });
+
+  it("拒绝在会话已让出回合但后台 Unity 尚在实测时退出，持久化的等待确认不妨碍正常重启", async () => {
+    await http.close();
+    const stopped = vi.fn();
+    http = await startHostServer({ service, token: TOKEN, onShutdown: stopped });
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([pendingRun("opening")]));
+    expect((await api("POST", "/api/shutdown", {}))).toMatchObject({ status: 409, data: { running: 0, error: { message: expect.stringContaining("Unity") } } });
+    expect(stopped).not.toHaveBeenCalled();
+    expect((await api("GET", "/api/unity/summary")).status).toBe(200);
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([pendingRun("queued")]));
+    expect((await api("POST", "/api/shutdown", {})).status).toBe(200);
+    await until(() => stopped.mock.calls.length === 1, "normal shutdown");
+    expect(service.unity!.reviews.consoleState().queue[0]?.needsBackground).toBe(true);
+  });
+
+  it("在交接最后一刻复查 Unity，交接撤销后恢复接单", async () => {
+    await http.close();
+    const stopped = vi.fn();
+    const pending = vi.spyOn(service.runtime, "pendingStarts").mockReturnValue(1);
+    let pass = 0;
+    const fence = vi.spyOn(service.unity!.reviews, "fenceRestart");
+    http = await startHostServer({ service, token: TOKEN, onShutdown: stopped, park: async (_, hold) => {
+      if (!pass++) store.setKv(REVIEW_RUNS_KEY, JSON.stringify([pendingRun("opening")]));
+      hold(true);
+      return false;
+    } });
+    try {
+      expect(await api("POST", "/api/shutdown", { relay: 1 })).toMatchObject({ status: 409, data: { error: { message: expect.stringContaining("Unity") } } });
+      store.setKv(REVIEW_RUNS_KEY, "[]");
+      expect((await api("POST", "/api/shutdown", { relay: 1 })).status).toBe(409);
+      expect(fence).toHaveBeenLastCalledWith(false);
+      expect(stopped).not.toHaveBeenCalled();
+    } finally { pending.mockRestore(); fence.mockRestore(); }
+  });
+
+  it("工单验收未结束前不能关停团队入口，取消后可以关闭并重新启用", async () => {
+    service.config.updateSettings({ teamTasksEnabled: true });
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([pendingRun("queued", false)]));
+    expect(() => service.config.updateSettings({ teamTasksEnabled: false })).toThrow("Unity 验收");
+    expect(service.teamTasksEnabled()).toBe(true);
+    await expect(service.internalPlugins.change("orders", { action: "disable" })).rejects.toThrow(/使用/);
+    expect((await api("POST", "/api/unity/control", { action: "cancel", runId: "run-a" })).status).toBe(200);
+    service.config.updateSettings({ teamTasksEnabled: false });
+    expect(service.teamTasksEnabled()).toBe(false);
+    expect(service.unity!.reviews.pluginBusy()).toBe(false);
+    service.config.updateSettings({ teamTasksEnabled: true });
+    expect(service.unity!.reviews.consoleState().history[0]?.canceled).toBe(true);
+  });
+
   it("退出桌面后的空闲回收须等值守关闭、实时连接断开、所有写请求完成", async () => {
     const api = runtimeApi({ service, token: TOKEN, onShutdown() {} }, () => process.pid);
     await until(() => api.canStopWhenIdle(), "startup jobs settled");

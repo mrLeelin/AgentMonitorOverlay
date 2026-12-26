@@ -59,11 +59,12 @@ export function create(host: ModuleFactoryHost<"teamPlatform">) {
     chat, orders,
     plugins: {
       orders: {
-        busy: () => orders.pluginBusy(),
+        busy: () => orders.pluginBusy() || !!verification?.pendingOrders?.(),
         pause: () => orders.pausePlugin(),
         resume() {
           if (workflows) { watchOrders(); afterQueues(); }
           orders.resumePlugin();
+          if (workflows) verification?.resumeOrders?.();
         },
       },
       chat: {

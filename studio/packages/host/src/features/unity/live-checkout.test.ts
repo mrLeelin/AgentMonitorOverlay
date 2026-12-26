@@ -1,0 +1,57 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { removeTempDir } from "@amo-studio/testkit";
+import { reviewGit } from "../repository/review-repository.js";
+import { checkLiveTree, liveChanges, syncLiveTree } from "./live-checkout.js";
+import { isolateInterruptedLibrary } from "./library-recovery.js";
+
+it("moves only detached, unchanged plugin checkouts between two small asset revisions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-live-checkout-"));
+  const repo = join(dir, "source"), tree = join(dir, "checkout");
+  const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+  const commit = () => { git("add", "."); git("commit", "-qm", "sample"); return git("rev-parse", "HEAD"); };
+  const asset = "Game/Assets/Panel.cs";
+  try {
+    mkdirSync(join(repo, "Game", "Assets"), { recursive: true });
+    git("init", "-q");
+    git("config", "core.autocrlf", "true");
+    writeFileSync(join(repo, asset), "class A {}\n");
+    writeFileSync(join(repo, asset + ".meta"), "guid: 0123456789abcdef0123456789abcdef\n");
+    const a = commit();
+    writeFileSync(join(repo, asset), "class B {}\n");
+    const b = commit();
+    writeFileSync(join(repo, asset + ".meta"), "guid: 2223456789abcdef0123456789abcdef\n");
+    const c = commit();
+    git("worktree", "add", "--detach", tree, a);
+    const cwd = join(tree, "Game");
+    mkdirSync(join(cwd, "Library"));
+    writeFileSync(join(cwd, "Library", "generated"), "not a project input");
+    writeFileSync(join(tree, asset), "class A {}\n");
+    await checkLiveTree(tree, cwd, a);
+    expect(await liveChanges(tree, cwd, a, b)).toEqual(["Assets/Panel.cs"]);
+    expect(await liveChanges(tree, cwd, a, c)).toBeUndefined();
+    expect(await liveChanges(tree, cwd, b, c)).toBeUndefined();
+    await expect(syncLiveTree(tree, cwd, a, b, ["Assets/Other.cs"])).rejects.toThrow();
+    await expect(syncLiveTree(repo, join(repo, "Game"), c, a, ["Assets/Panel.cs"])).rejects.toThrow();
+    await syncLiveTree(tree, cwd, a, b, ["Assets/Panel.cs"]);
+    expect(readFileSync(join(tree, asset), "utf8").trim()).toBe("class B {}");
+    await syncLiveTree(tree, cwd, b, a, ["Assets/Panel.cs"]);
+    expect(readFileSync(join(tree, asset), "utf8").trim()).toBe("class A {}");
+    writeFileSync(join(tree, asset), "class C {}\n");
+    await expect(checkLiveTree(tree, cwd, a)).rejects.toThrow(/额外改动/);
+    await expect(syncLiveTree(tree, cwd, a, b, ["Assets/Panel.cs"])).rejects.toThrow();
+    expect(existsSync(join(cwd, "Library", "generated"))).toBe(true);
+    await expect(isolateInterruptedLibrary(tree, cwd, () => { throw new Error("occupied"); })).rejects.toThrow("occupied");
+    expect(existsSync(join(cwd, "Library", "generated"))).toBe(true);
+    const backup = await isolateInterruptedLibrary(tree, cwd, () => {});
+    expect(readFileSync(join(backup!, "Library", "generated"), "utf8")).toBe("not a project input");
+    expect(existsSync(join(cwd, "Library"))).toBe(false);
+    mkdirSync(join(cwd, "Library"));
+    await expect(isolateInterruptedLibrary(tree, cwd, () => {})).rejects.toThrow(/备份/);
+    expect(readFileSync(join(backup!, "Library", "generated"), "utf8")).toBe("not a project input");
+    expect(git("rev-parse", "HEAD")).toBe(c);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally { removeTempDir(dir); }
+}, 30_000);

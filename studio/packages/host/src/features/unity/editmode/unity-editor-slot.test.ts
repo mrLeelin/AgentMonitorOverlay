@@ -48,6 +48,9 @@ beforeEach(() => {
   store = new Store(join(root, "studio.db"));
   servers = new FakeServers(profiles);
   host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
+  // These fixtures intentionally have no Editor process and exercise the legacy queue and recovery protocol.
+  // The real plugin route, process identity check and desktop setting changes are covered by foreground.test.ts.
+  vi.spyOn(host.editorSlots, "routeFor").mockReturnValue(undefined);
   workspaceId = project(join(root, "game"));
 });
 afterEach(async () => {
@@ -900,8 +903,12 @@ function instance(name: string, pid: number) {
 
 it("only recognizes an unambiguous CLI response for this project", () => {
   const path = join(root, "game");
-  const reply = "projectPath: " + path + "\r\nstatus: ready\ncompiling: false\nplayMode: stopped";
+  const reply = "projectPath: " + path + "\r\nstatus: ready\ncompiling: false\nplayMode: stopped\nsceneDirty: false";
   expect(idle.editorAvailability(path, reply)).toBe("ready");
+  expect(idle.editorAvailability(path, reply.replace("sceneDirty: false", "sceneDirty: true"))).toBe("unsaved");
+  expect(idle.editorAvailability(path, reply.replace("sceneDirty: false", ""))).toBe("unknown");
+  expect(idle.editorAvailability(path, reply + "\nsceneDirty: true")).toBe("unknown");
+  expect(idle.editorAvailability(path, reply + "\ndomainReloadInProgress: true")).toBe("refreshing");
   expect(idle.editorAvailability(path, reply.replace("stopped", "paused"))).toBe("playing");
   expect(idle.editorAvailability(path, reply.replace("stopped", "playing"))).toBe("playing");
   expect(idle.editorAvailability(path, reply.replace("ready", "refreshing"))).toBe("refreshing");
@@ -1243,6 +1250,7 @@ it("recovers a previous Host's unconfirmed holder, waiting order and receipt aft
   store = new Store(join(root, "studio.db"));
   host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
   const resumed = host.editorSlots;
+  vi.spyOn(resumed, "routeFor").mockReturnValue(undefined);
   resumed.version = () => "head/tree";
   expect(resumed.entries().map(e => e.sessionId)).toEqual([b.id]);
   expect(resumed.request(c.id, "reuse", undefined, scoped)).toMatchObject({ state: "reused", runId: approved.runId });

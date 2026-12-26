@@ -130,6 +130,12 @@ if (!process.argv[3]) {
       assert.deepEqual(settings.modules, selected);
       assert.equal("planeWorktreeRetentionDays" in settings, selected.teamPlatform);
       assert.equal("unityFrameRetentionDays" in settings, selected.unity);
+      const panel = await get("/api/unity/console", selected.unity ? 200 : 404);
+      if (selected.unity) {
+        assert.equal(settings.internalPlugins.find(p => p.id === "unity").settingsPage, "unity-verification");
+        assert.equal(panel.state, "off");
+        assert.deepEqual(panel.settings, { team: "background", personal: "background", revision: 0 });
+      }
       await get("/api/state");
       if (selected.teamPlatform) service.config.updateSettings({ teamTasksEnabled: true });
       await get("/api/team-board/reply-settings", selected.teamPlatform ? 200 : 404);
@@ -143,10 +149,14 @@ if (!process.argv[3]) {
       for (const id of [...plugins].reverse()) await service.internalPlugins.change(id, { action: "disable" });
       assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), []);
       await get("/api/team-board/gorilla/status", 404);
+      await get("/api/unity/console", 404);
+      await get("/api/unity/summary", 404);
+      await get("/api/unity/storage", 404);
       await get("/api/gorilla/chat/attention", 404);
       await get("/api/team-board/reply-settings", 404);
       for (const id of plugins) await service.internalPlugins.change(id, { action: "enable" });
       assert.ok(service.internalPlugins.list().every(entry => entry.state === "running"));
+      await get("/api/unity/summary", selected.unity ? 200 : 404);
       assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), selected.unity ? ["unity-editor"] : []);
       // checkTools left the separate team board preference off. Restoring the plugin must preserve that choice.
       if (selected.teamPlatform) {

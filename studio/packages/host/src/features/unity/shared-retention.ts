@@ -96,7 +96,7 @@ export async function expireUnityRun(root: string, run: UnityReviewRun, now: num
 
 // Only the legacy archive naming convention is owned here. Never remove the shared checkout, prune Git, or force removal.
 export async function reclaimUnityArchives(store: Store, root: string, sources: string[], idle: () => boolean) {
-  const archives = join(dirname(root), "plane-unity-archive");
+  const archives = join(dirname(store.path === ":memory:" ? root : store.path), "plane-unity-archive");
   if (!await directory(archives)) return 0;
   let removed = 0;
   for (const name of await readdir(archives)) {

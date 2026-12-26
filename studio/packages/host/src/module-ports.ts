@@ -67,6 +67,7 @@ export const factoryGrants = Object.freeze({
 });
 
 export const routeGrants = Object.freeze({
+  unity: (host: HostService) => project(host, "store", "unity", "editorSlots"),
   gorilla: (host: HostService) => project(host, "gorilla"),
   teamtasks: (host: HostService) => extend(host, { modules: host.configuredModules }, "teamTasks", "requireTeamTasks"),
 });

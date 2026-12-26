@@ -67,6 +67,10 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
     "modules/unity.js": selection.unity,
     "modules/teamPlatform.js": selection.teamPlatform,
     "plugins/packages/usage.js": true,
+    "plugins/packages/automation.js": true,
+    "plugins/packages/desktop.js": true,
+    "plugins/packages/memory.js": true,
+    "plugins/packages/remote.js": true,
     "plugins/packages/unity.js": selection.unity,
     "plugins/packages/gorilla.js": selection.teamPlatform,
     "plugins/packages/chat.js": selection.teamPlatform,
@@ -74,6 +78,9 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
     "features/teamtasks/service.js": selection.teamPlatform,
     "features/gorilla/service.js": selection.teamPlatform,
     "features/unity/task-review.js": selection.unity,
+    "features/unity/routes.js": selection.unity,
+    "features/unity/background.js": selection.unity,
+    "features/unity/resident-unity.js": selection.unity,
     "features/unityproject/unity-layout.js": true,
     "features/verification/resource-queue.js": true,
     "store/team-schema.js": true,
@@ -127,6 +134,10 @@ it("requires the process runner and exactly the local plugin payloads before pac
   for (const file of ["bin", "plugins/catalog", "plugins/manager", "plugins/process"]) add(dir + "dist/" + file + ".js", "export {}");
   expect(() => checkPackage(root)).toThrow(/runner\.js/);
   add(dir + "dist/plugins/runner.js", "export {}");
+  for (const name of ["automation", "desktop", "memory", "remote"]) {
+    expect(() => checkPackage(root)).toThrow("packages/" + name + ".js");
+    add(dir + "dist/plugins/packages/" + name + ".js", "export {}");
+  }
   expect(() => checkPackage(root)).toThrow(/packages\/usage\.js/);
   add(dir + "dist/plugins/packages/usage.js", "export {}");
   expect(() => checkPackage(root)).toThrow(/external\/runner\.js/);

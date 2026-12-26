@@ -17,7 +17,8 @@ export async function preflightFrozenTest(root: string, commit: string, director
   async function read(path: string) {
     if (!sources.has(path)) {
       const text = await run("cat-file", "blob", commit + ":" + path).catch((error) => {
-        if (error.code === 128 && /does not exist|exists on disk, but not/i.test(error.stderr)) throw new Error("冻结版本缺少文件 " + path);
+        if (error.code === 128 && /does not exist|exists on disk, but not/i.test(error.stderr))
+          throw new Error("冻结版本缺少文件 " + path + "。请核对路径和测试依赖。未申报的新文件及被 Git 忽略的本机文件不会进入隔离树。");
         throw new KitError("无法读取冻结文件 " + path + "，请核对 Git 和文件大小。");
       });
       sources.set(path, text);
@@ -31,7 +32,7 @@ export async function preflightFrozenTest(root: string, commit: string, director
       return paths.split("\0").filter(Boolean).map(name => name.slice(commit.length + 1));
     } catch (error) {
       if ((error as { code?: number }).code === 1) return [];
-      throw new KitError("无法核对冻结提交的 PlayMode 源码，已保留候选。");
+      throw new KitError("无法核对冻结提交的测试源码，已保留候选。");
     }
   }
   if (required) {

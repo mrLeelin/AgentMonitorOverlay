@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { PlaneUnityRun } from "@amo-studio/protocol";
 import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-contract.js";
 
 export class UnityBuildFailure extends Error {}
@@ -71,7 +72,7 @@ function pushUnique(list: string[], seen: Set<string>, key: string, value: strin
   list.push(cleaned);
 }
 
-async function readNunitFailure(testsXmlPath: string): Promise<{ details: string[]; empty: boolean } | undefined> {
+async function readNunitFailure(testsXmlPath: string, platform: string): Promise<{ details: string[]; empty: boolean } | undefined> {
   const info = await stat(testsXmlPath).catch(() => null);
   if (!info?.isFile() || !info.size) return;
   const handle = await open(testsXmlPath, "r").catch(() => null);
@@ -86,7 +87,7 @@ async function readNunitFailure(testsXmlPath: string): Promise<{ details: string
     await handle.close();
   }
   const total = /<test-run\b[^>]*\btotal="(\d+)"/.exec(xml)?.[1];
-  if (total === "0") return { details: ["tests.xml 显示匹配并执行的 PlayMode 用例数为 0（请检查测试全名、程序集或 .meta GUID）。"], empty: true };
+  if (total === "0") return { details: ["tests.xml 显示匹配并执行的 " + platform + " 用例数为 0（请检查测试全名、程序集或 .meta GUID）。"], empty: true };
   const details: string[] = [];
   const seen = new Set<string>();
   const caseRegex = /<test-case\b[^>]*\bresult="Failed"[^>]*>([\s\S]*?)<\/test-case>/g;
@@ -96,7 +97,7 @@ async function readNunitFailure(testsXmlPath: string): Promise<{ details: string
     const body = match[1] ?? "";
     const msg = /<message>([\s\S]*?)<\/message>/.exec(body)?.[1];
     const stack = /<stack-trace>([\s\S]*?)<\/stack-trace>/.exec(body)?.[1];
-    if (fullname) { const v = `用例失败：${decodeXml(fullname)}`; pushUnique(details, seen, v, v, 8, 260); }
+    if (fullname) { const v = decodeXml(fullname); pushUnique(details, seen, v, v, 8, 260); }
     if (msg) {
       for (const line of decodeXml(msg).split(/\r?\n/).slice(0, 4)) pushUnique(details, seen, line, line, 8, 260);
     }
@@ -140,9 +141,10 @@ async function scanEditorLog(logPath: string): Promise<{ compile: string[]; envi
 }
 
 /** Extract concise compile/NUnit/environment failure details from a Unity run directory for leads and status notices. */
-export async function readUnityFailureDiagnostics(dir: string): Promise<UnityFailureDiagnostics | undefined> {
+export async function readUnityFailureDiagnostics(dir: string, mode?: PlaneUnityRun["mode"]): Promise<UnityFailureDiagnostics | undefined> {
+  const platform = mode === "editmode" ? "EditMode" : mode === "compile" ? "NUnit" : "PlayMode";
   const [nunit, log] = await Promise.all([
-    readNunitFailure(join(dir, "tests.xml")),
+    readNunitFailure(join(dir, "tests.xml"), platform),
     scanEditorLog(join(dir, "editor.log")),
   ]);
   if (log?.compile.length) {
@@ -150,7 +152,7 @@ export async function readUnityFailureDiagnostics(dir: string): Promise<UnityFai
     return { category: "compile", details, summary: clamp(`Unity 脚本编译失败：\n${details.slice(0, 6).join("\n")}`, 900) };
   }
   if (nunit && !nunit.empty && nunit.details.length) {
-    return { category: "nunit", details: nunit.details, summary: clamp(`PlayMode 用例失败：\n${nunit.details.slice(0, 6).join("\n")}`, 900) };
+    return { category: "nunit", details: nunit.details, summary: clamp(`${platform} 用例失败 · ${nunit.details.slice(0, 6).join("\n")}`, 900) };
   }
   if (log?.environment.length) {
     return { category: "environment", details: log.environment, summary: clamp(`共享 Unity 环境异常：\n${log.environment.slice(0, 4).join("\n")}`, 900) };

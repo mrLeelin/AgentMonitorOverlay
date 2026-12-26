@@ -5,13 +5,15 @@ const plugin: InternalPlugin<"unity.planRun" | "unity.assessRun"> = {
   id: "unity", version: "1.0.0", apiVersion: 1,
   handlers: {
     "unity.planRun"({ mode, method, hasBuildTarget, automated }) {
-      if (mode === "compile" ? method !== "none" : mode ? method !== "playmode" : automated && method === "none") return { ok: false };
-      const kind = mode === "compile" ? "compile" : mode === "test" ? "test" : method === "playmode" ? "sequence" : method === "editor" ? "window" : "manual";
+      const edit = mode === "editmode";
+      if (edit ? method !== "editmode" || !automated : method === "editmode" ||
+        (mode === "compile" ? method !== "none" : mode ? method !== "playmode" : automated && method === "none")) return { ok: false };
+      const kind = mode === "compile" ? "compile" : mode === "test" || edit ? "test" : method === "playmode" ? "sequence" : method === "editor" ? "window" : "manual";
       const args: UnityRecipe["args"] = ["-projectPath", "$project", "-logFile", "$log"];
       if (hasBuildTarget) args.push("-buildTarget", "$target");
-      if (kind === "compile" || method === "playmode") args.unshift("-batchmode");
+      if (kind === "compile" || method === "playmode" || edit) args.unshift("-batchmode");
       if (kind === "compile") args.push("-quit");
-      if (method === "playmode") args.push("-runTests", "-testPlatform", "PlayMode", "-testFilter", "$test", "-testResults", "$results");
+      if (method === "playmode" || edit) args.push("-runTests", "-testPlatform", edit ? "EditMode" : "PlayMode", "-testFilter", "$test", "-testResults", "$results");
       if (kind === "window") args.push("-executeMethod", "$method");
       return { ok: true, recipe: { kind, args, waitForCompletion: kind === "window" && automated,
         ...(method === "playmode" && automated && { framework: "1.0.0" as const }) } };

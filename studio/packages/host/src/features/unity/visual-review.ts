@@ -63,7 +63,8 @@ export class VisualScan {
   }
 }
 
-export async function inspectVisual(path: string, expected: number) {
+export async function inspectVisual(path: string, expected: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const file = await lstat(path);
   if (!file.isFile() || !file.size) throw new Error("没有可读取的本轮画面。");
   if ((path.endsWith(".png") && !isUnityImage(path, "png")) || (path.endsWith(".gif") && !isUnityImage(path, "gif")))
@@ -71,7 +72,7 @@ export async function inspectVisual(path: string, expected: number) {
   const scan = new VisualScan(expected);
   const child = spawn("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-threads", "2",
     "-i", path, "-map", "0:v:0", "-an", "-vf", "scale=" + width + ":" + height + ":flags=area,format=gray",
-    "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"], { windowsHide: true, stdio: ["ignore","pipe","ignore"] });
+    "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"], { windowsHide: true, stdio: ["ignore","pipe","ignore"], signal });
   let rest = Buffer.alloc(0), visible = false;
   const done = new Promise<boolean>(resolve => {
     child.once("error", () => resolve(false));

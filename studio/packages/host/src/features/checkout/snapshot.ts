@@ -96,12 +96,15 @@ const listPaths = (bytes: Buffer) => bytes.toString("utf8").split("\0").filter(B
 
 type IndexEntry = { tag: string; mode: string; object: string; stage: string; path: string };
 
+/** One NUL-delimited record from git ls-files -v -s -z, including hidden and unresolved entries. */
+export function snapshotIndexEntry(entry: string): IndexEntry {
+  const tab = entry.indexOf("\t"), [tag = "", mode = "", object = "", stage = ""] = entry.slice(0, tab).split(" ");
+  return { tag, mode, object, stage, path: entry.slice(tab + 1) };
+}
+
 /** The index with each entry's tag (`git ls-files -v -s`): lowercase is assume-unchanged, S is skip-worktree. */
 function indexEntries(root: string): IndexEntry[] {
-  return listPaths(gitSnapshot(root, "ls-files", "-v", "-s", "-z")).map((entry) => {
-    const tab = entry.indexOf("\t"), [tag = "", mode = "", object = "", stage = ""] = entry.slice(0, tab).split(" ");
-    return { tag, mode, object, stage, path: entry.slice(tab + 1) };
-  });
+  return listPaths(gitSnapshot(root, "ls-files", "-v", "-s", "-z")).map(snapshotIndexEntry);
 }
 
 /**

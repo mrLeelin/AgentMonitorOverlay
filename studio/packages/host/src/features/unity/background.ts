@@ -1,0 +1,241 @@
+import { createServer, type Server } from "node:net";
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import type { UnityMetrics } from "@amo-studio/protocol";
+import { queryUnityCapacity, UnityProcessMetrics } from "./process-metrics.js";
+import { EditorOwner, type EditorLaunch } from "./editor-owner.js";
+import { ResidentUnity } from "./resident-unity.js";
+import { runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
+import type { UnityReviewRun } from "./shared-review.js";
+
+// A multi-install desktop may have several independent Hosts and data directories.
+// Never accept commands on the lease pipe. Windows releases it when its owner exits.
+export class EditorLease {
+  private server?: Server;
+  private acquiring?: Promise<boolean>;
+  private revision = 0;
+  reason?: string;
+  constructor(private readonly pipe = "\\\\.\\pipe\\amo-studio-unity-acceptance-v1", private readonly owner = new EditorOwner()) {}
+  async acquire(): Promise<boolean> {
+    if (this.server?.listening) return true;
+    if (process.platform !== "win32") return false;
+    return this.acquiring ??= this.claim(this.revision).finally(() => { this.acquiring = undefined; });
+  }
+  private async claim(revision: number) {
+    this.reason = undefined;
+    const server = createServer(socket => socket.destroy());
+    const listening = await new Promise<boolean>(resolve => {
+      server.once("error", () => resolve(false));
+      server.listen(this.pipe, () => {
+        server.unref();
+        resolve(true);
+      });
+    });
+    if (!listening) return false;
+    try {
+      this.reason = await this.owner.blocker();
+      if (this.reason || revision !== this.revision) return false;
+      this.server = server;
+      return true;
+    } finally {
+      if (this.server !== server) server.close();
+    }
+  }
+  async noteEditor(pid: number, launch: EditorLaunch) {
+    if (!this.server?.listening) throw new Error("后台 Unity 未取得独占运行许可。");
+    await this.owner.noteEditor(pid, launch);
+  }
+  release() {
+    this.revision++;
+    if (this.server) this.owner.release();
+    this.server?.close();
+    this.server = undefined;
+  }
+}
+
+export function capacityWarning(availableBytes?: number, commitAvailableBytes?: number) {
+  const gib = 1024 ** 3;
+  for (const [label, value, threshold] of [["系统可用内存", availableBytes, 4], ["系统可用提交额度", commitAvailableBytes, 2]] as const) {
+    if (value === undefined || !Number.isFinite(value) || value >= threshold * gib) continue;
+    // A one-decimal display can round up to the launch threshold, e.g. 2030 MB shows as 2.0 GB.
+    const gb = (Math.max(0, value) / gib).toFixed(1);
+    const precise = Number(gb) >= threshold || Number(gb) === 0;
+    const remaining = precise ? Math.floor(Math.max(0, value) / 1024 ** 2) + " MB" : gb + " GB";
+    const required = precise ? threshold * 1024 + " MB" : threshold + " GB";
+    return label + "仅剩 " + remaining + "，启动后台 Unity 至少需要 " + required + "。";
+  }
+}
+
+/** The lease spans idle periods too. Only the child handle or the bound resident adapter may stop Unity. */
+export class BackgroundUnity {
+  private readonly lease = new EditorLease();
+  readonly resident = new ResidentUnity();
+  readonly metrics = new UnityProcessMetrics();
+  private active?: { id: string; abort: AbortController; done: Promise<void>; pid?: number; started?: number };
+  private retiring?: Promise<void>;
+  private generation = 0;
+  private idleTimer?: NodeJS.Timeout;
+  private launchError?: { id: string; message: string };
+  reason?: string;
+  private pressureSince?: number;
+  private footprint?: { pid: number; started: number; physical: number; commit: number; runId: string; sampledAt: number; high: number };
+  constructor(private readonly pauseUnsafe?: () => void) {
+    this.metrics.onSample = (sample, target) => {
+      if (target.pid !== this.pid) return;
+      const low = (sample.availableBytes ?? Infinity) < 1024 ** 3 || (sample.commitAvailableBytes ?? Infinity) < 512 * 1024 ** 2;
+      this.pressureSince = low ? this.pressureSince ?? sample.sampledAt : undefined;
+      if (!sample.visibleEditor && (this.pressureSince === undefined || sample.sampledAt - this.pressureSince < 10_000)) return;
+      this.reason = sample.visibleEditor ? "后台 Editor 出现可见窗口，已停止并暂停接单。请检查工程启动项。" :
+        "可用内存不足 1 GB 或剩余提交额度不足 512 MB 已持续 10 秒，后台验收已让出资源。";
+      if (sample.visibleEditor) this.pauseUnsafe?.();
+      if (this.active) this.active.abort.abort(new Error(this.reason));
+      else void this.release().catch(() => {});
+    };
+  }
+
+  get busy() { return !!this.active || !!this.retiring; }
+  get activeRunId() { return this.active?.id; }
+  get stopping() { return !!this.retiring; }
+  get status() { return this.resident.status; }
+  get pid() { return this.status.pid ?? this.active?.pid; }
+  get startedAt() { return this.status.started ?? this.active?.started; }
+  error(id: string) { return this.launchError?.id === id ? this.launchError.message : undefined; }
+  owns(project?: string) {
+    return !!project && !!this.status.cwd && this.status.state !== "closed" && !relative(project, this.status.cwd);
+  }
+  async reserve(): Promise<string | undefined> {
+    if (this.retiring) await this.retiring;
+    if (this.active) return "上一轮正在退出，释放后继续。";
+    const generation = this.generation;
+    const capacity = await queryUnityCapacity();
+    if (this.generation !== generation) return "后台 Unity 正在退出。";
+    const wait = capacityWarning(capacity.availableBytes, capacity.commitAvailableBytes);
+    if (wait) { await this.release(); return wait; }
+    if (!await this.lease.acquire()) return this.lease.reason ?? "另一工作台正在使用后台 Unity，释放后自动继续。";
+    if (this.generation !== generation) { this.lease.release(); return "后台 Unity 正在退出。"; }
+    clearInterval(this.idleTimer);
+    this.idleTimer = undefined;
+  }
+
+  start(dir: string, run: UnityReviewRun, spec: UnityLaunch) {
+    if (this.active || this.retiring) throw new Error("后台 Unity 尚未释放上一轮运行。");
+    const abort = new AbortController();
+    this.pressureSince = undefined;
+    this.launchError = undefined;
+    const done = runUnityReviewProcess(dir, {
+      signal: abort.signal,
+      spec,
+      started: async pid => {
+        if (!this.active || this.active.id !== run.id) throw new Error("后台验收的申请已失效。");
+        const editor = this.status;
+        const startedAt = editor.started ?? Date.now();
+        const target = { editor: spec.editor, project: spec.cwd, startedAt, logPath: editor.logPath ?? join(dir, "editor.log") };
+        await this.lease.noteEditor(pid, target);
+        abort.signal.throwIfAborted();
+        if (this.active?.id !== run.id) throw new Error("这次后台验收已经结束。");
+        this.active.pid = pid;
+        this.active.started = startedAt;
+        this.metrics.update({ ...target, pid, runId: run.id, runnerPid: editor.pid ? undefined : process.pid });
+      },
+      run: async (input, started) => {
+        if (this.resident.supports(input)) {
+          try {
+            const result = await this.resident.run(dir, input, started, abort.signal);
+            if (result === "completed") { this.reason = undefined; return result; }
+          } catch (error) {
+            await this.resident.release();
+            throw error;
+          }
+        }
+        await this.resident.release();
+        this.reason = this.status.reason ?? "本轮未满足常驻复用条件，使用单次后台批处理。";
+        return "unsupported";
+      },
+    }).catch(error => {
+      this.launchError = { id: run.id, message: error instanceof Error ? error.message : "后台验收运行器异常退出。" };
+    }).finally(() => { this.active = undefined; });
+    this.active = { id: run.id, abort, done };
+  }
+
+  cancel(id: string) {
+    if (this.active?.id === id) this.active.abort.abort(new Error("用户已停止本轮后台 Unity 验收。"));
+  }
+
+  // Compare the Editor itself across completed runs. Import workers, paged-in memory and
+  // repeated idle polls must not turn a single expensive test into a forced restart.
+  private growthWarning(pid: number, started: number, runId: string | undefined, sample?: UnityMetrics) {
+    if (!runId) return;
+    const prior = this.footprint;
+    const same = prior && prior.pid === pid && prior.started === started;
+    if (same && prior.runId === runId) return;
+    const editor = sample?.processes?.find(p => p.role === "editor" && p.pid === pid);
+    const physical = editor?.privateWorkingSetBytes, commit = editor?.privateBytes;
+    if (!sample || sample.stale || !sample.runPeakBytes || !physical || !commit || same && sample.sampledAt <= prior.sampledAt) {
+      if (same) prior.high = 0;
+      return;
+    }
+    if (!same) {
+      this.footprint = { pid, started, physical, commit, runId, sampledAt: sample.sampledAt, high: 0 };
+      return;
+    }
+    prior.runId = runId;
+    prior.sampledAt = sample.sampledAt;
+    const mb = 1024 ** 2;
+    const elevated = physical - prior.physical >= Math.max(256 * mb, prior.physical / 2) && commit - prior.commit >= 256 * mb;
+    prior.high = elevated ? prior.high + 1 : 0;
+    if (prior.high >= 3) return "常驻 Editor 连续 3 轮内存偏高，专用工作集从 " + Math.round(prior.physical / mb) + " MB 增至 " +
+      Math.round(physical / mb) + " MB。本轮已结束，释放后下次验收会自动启动新实例。";
+  }
+
+  /** After a run, release the process slot unless we still own a live, reusable Editor. */
+  idle() {
+    if (this.busy) return;
+    if (!this.status.pid || this.status.state === "closed") {
+      this.footprint = undefined;
+      this.lease.release();
+      this.metrics.update();
+      return;
+    }
+    const check = () => {
+      if (this.busy) return;
+      const { pid, cwd, editor, started, logPath, runId, state } = this.status;
+      if (!pid || !cwd || !editor || !started) { void this.release().catch(() => {}); return; }
+      this.metrics.update({ pid, project: cwd, editor, startedAt: started, logPath, runId, idle: true });
+      const sample = this.metrics.snapshot();
+      const warning = sample && !sample.stale && capacityWarning(sample.availableBytes, sample.commitAvailableBytes) ||
+        state === "idle" && this.growthWarning(pid, started, runId, sample);
+      if (warning) { this.reason = warning; void this.release().catch(() => {}); }
+    };
+    this.idleTimer ??= setInterval(check, 10_000);
+    this.idleTimer.unref();
+    check();
+  }
+
+  release() {
+    this.generation++;
+    if (this.retiring) return this.retiring;
+    this.retiring = (async () => {
+      clearInterval(this.idleTimer);
+      this.idleTimer = undefined;
+      this.footprint = undefined;
+      await this.active?.done;
+      await this.resident.release();
+      this.lease.release();
+      this.metrics.update();
+    })().finally(() => { this.retiring = undefined; });
+    return this.retiring;
+  }
+
+  async stop() {
+    this.active?.abort.abort(new Error("工作台退出，本轮后台 Unity 验收已停止。"));
+    try { await this.release(); }
+    finally { this.metrics.close(); }
+  }
+}
+
+export function activeEditorVersion(project?: string) {
+  if (!project) return;
+  const path = join(project, "ProjectSettings", "ProjectVersion.txt");
+  try { if (existsSync(path)) return /^m_EditorVersion:\s*(\S+)/m.exec(readFileSync(path, "utf8"))?.[1]; }
+  catch { /* An interrupted checkout has no verified Editor version. */ }
+}

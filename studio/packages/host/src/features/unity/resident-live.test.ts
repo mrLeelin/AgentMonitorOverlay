@@ -1,0 +1,339 @@
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, parse, relative } from "node:path";
+import { removeTempDir } from "@amo-studio/testkit";
+import { expect, it } from "vitest";
+import { Store } from "../../store/store.js";
+import { reviewGit } from "../repository/review-repository.js";
+import { capacityWarning, EditorLease } from "./background.js";
+import { bindUnityTestPlugin } from "./plugin.test-support.js";
+import { queryUnityCapacity } from "./process-metrics.js";
+import { builtHost, controlScript, exerciseStopAndResume } from "./resident-lifecycle.test-support.js";
+import { runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
+import { UnityVerification } from "./task-review.js";
+
+// Opt in explicitly on a Windows machine with the current CLI, Editor and ffmpeg installed. No env variable
+// selects a project. All sources, the Git repository and the Studio database belong solely to this test.
+const live = process.platform === "win32" && process.env.AMO_UNITY_RESIDENT_TEST === "1";
+const sourceHost = { Store, UnityVerification, reviewGit, EditorLease, capacityWarning, queryUnityCapacity, runSequenceEditor, verifySequenceResults, bindUnityTestPlugin };
+const version = "6000.3.6f1";
+const prefabPath = "Assets/Widget.prefab", scriptPath = "Assets/Edit/ReadWidget.cs";
+const siblingPath = "Assets/Edit/OutsideSnapshot.cs";
+const sibling = "public static class OutsideSnapshot { public static int Current() => 42; }";
+const edit = 'using NUnit.Framework; using UnityEditor; using UnityEngine; public class SampleTransition {' +
+  ' [Test] public void Both() { var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Widget.prefab");' +
+  ' Assert.AreEqual(42, OutsideSnapshot.Current()); Debug.Log("BASELINE_SCRIPT " + OutsideSnapshot.Current());' +
+  ' Assert.IsNotNull(prefab); Assert.AreEqual(1901f, prefab.transform.localPosition.x); Debug.Log("LOADED_ASSET " + prefab.transform.localPosition.x); }' +
+  ' [Test] public void Restored() { Both(); } }';
+const prefab = `%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &123401
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 123402}
+  m_Layer: 0
+  m_Name: Widget
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &123402
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 123401}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 1901, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+`;
+const play = String.raw`using UnityEngine;
+using NUnit.Framework;
+using System.IO;
+using System;
+public class SampleGraphics {
+    static string earlyRun;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void BeforeSceneLoad(){ earlyRun=Environment.GetEnvironmentVariable("AMO_UNITY_RUN_ID"); }
+    [Test] public void Bootstrap() { Assert.IsTrue(Application.isPlaying); }
+    [Test] public void A() { Draw(Color.red, -16f); }
+    [Test] public void B() { Draw(Color.blue, 20f); }
+    static void Draw(Color color, float angle) {
+        Assert.IsTrue(Application.isPlaying);
+        var dir = Environment.GetEnvironmentVariable("AMO_UNITY_EVIDENCE_DIR");
+        var runId = Environment.GetEnvironmentVariable("AMO_UNITY_RUN_ID");
+        Assert.AreEqual(Path.GetFileName(dir), runId);
+        Assert.AreEqual(runId,earlyRun);
+        Assert.IsFalse(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AMO_UNITY_COMMIT")));
+        var cameraObject = new GameObject("SampleCamera");
+        var camera = cameraObject.AddComponent<Camera>();
+        var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cube.transform.rotation=Quaternion.Euler(20,22,angle);
+        cube.transform.localScale = new Vector3(1.5f,.9f,.35f);
+        var material = new Material(Shader.Find("Unlit/Color"));
+        material.color=color;
+        cube.GetComponent<Renderer>().sharedMaterial=material;
+        var rt = new RenderTexture(320,180,24);
+        var frame = new Texture2D(320,180,TextureFormat.RGB24,false);
+        var previous = RenderTexture.active;
+        try {
+            camera.transform.position = new Vector3(0,0,-2);
+            camera.clearFlags=CameraClearFlags.SolidColor;
+            camera.backgroundColor=Color.gray;
+            camera.targetTexture=rt;
+            camera.Render();
+            RenderTexture.active=rt;
+            frame.ReadPixels(new Rect(0,0,320,180),0,0); frame.Apply();
+            var observed=frame.GetPixel(160,90);
+            Assert.IsTrue((color==Color.red && observed.r>.8f && observed.b<.2f) || (color==Color.blue && observed.b>.8f && observed.r<.2f));
+            Directory.CreateDirectory(Path.Combine(dir,"frames"));
+            File.WriteAllBytes(Path.Combine(dir,"frames","frame-0000.png"),frame.EncodeToPNG());
+            Debug.Log("AMO_UNITY_RUN_READY");
+            Debug.Log("AMO_UNITY_CHECK {\"index\":1,\"passed\":true,\"observed\":\"center pixel "+ ColorUtility.ToHtmlStringRGB(observed) +"\"}");
+            Debug.Log("AMO_UNITY_RUN_COMPLETE");
+        } finally {
+            RenderTexture.active=previous;
+            camera.targetTexture=null;
+            UnityEngine.Object.DestroyImmediate(frame);
+            UnityEngine.Object.DestroyImmediate(cube);
+            UnityEngine.Object.DestroyImmediate(material);
+            UnityEngine.Object.DestroyImmediate(cameraObject);
+            UnityEngine.Object.DestroyImmediate(rt);
+        }
+    }
+}`;
+
+function writeVersion(project: string, value: "1901" | "1802") {
+  writeFileSync(join(project, scriptPath), edit.replace("1901", value));
+  writeFileSync(join(project, prefabPath), prefab.replace("1901", value));
+}
+
+async function seed(root: string, project: string, editor: string, host: typeof sourceHost) {
+  for (const child of ["Packages", "ProjectSettings", "Assets/Edit", "Assets/Play"]) mkdirSync(join(project, child), { recursive: true });
+  writeFileSync(join(project, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: " + version + "\n");
+  writeFileSync(join(project, "Packages/manifest.json"), JSON.stringify({ dependencies: {
+    "com.unity.pipeline": "1.1.0", "com.unity.test-framework": "1.6.0", "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.uielements": "1.0.0", "com.unity.modules.screencapture": "1.0.0",
+  } }));
+  writeFileSync(join(project, "Assets/Edit/Sample.Edit.asmdef"), JSON.stringify({ name: "Sample.Edit", optionalUnityReferences: ["TestAssemblies"], includePlatforms: ["Editor"] }));
+  writeFileSync(join(project, "Assets/Play/Sample.Play.asmdef"), JSON.stringify({ name: "Sample.Play", optionalUnityReferences: ["TestAssemblies"] }));
+  writeVersion(project, "1901");
+  writeFileSync(join(project, siblingPath), sibling);
+  writeFileSync(join(project, "Assets/Edit/SampleControl.cs"), controlScript);
+  writeFileSync(join(project, "Assets/Play/SampleGraphics.cs"), play);
+  writeFileSync(join(project, ".gitignore"), "/Library/\n/Logs/\n/Temp/\n/UserSettings/\n/obj/\n");
+
+  // Generate the default project settings, package lock and GUIDs with Unity itself before freezing baseline A.
+  // This is a one-time fixture bootstrap, separate from the Host acceptance requests below.
+  const lease = new host.EditorLease(), dir = join(root, "bootstrap");
+  mkdirSync(dir);
+  let capacity = await host.queryUnityCapacity();
+  // Windows can time out the first cold CIM query. Wait past its cache lifetime before retrying.
+  if (capacity.commitAvailableBytes === undefined) {
+    await new Promise(resolve => setTimeout(resolve, 5100));
+    capacity = await host.queryUnityCapacity();
+  }
+  if (capacity.commitAvailableBytes === undefined || capacity.availableBytes === undefined)
+    throw new Error("无法核实可用物理内存或提交额度，已跳过启动真实 Unity。");
+  if (capacity.commitAvailableBytes < 5 * 1024 ** 3 || capacity.availableBytes < 8 * 1024 ** 3)
+    throw new Error("真实 Unity 样例需要至少 5 GB 可用提交额度和 8 GB 可用物理内存。");
+  expect(host.capacityWarning(capacity.availableBytes, capacity.commitAvailableBytes)).toBeUndefined();
+  if (!await lease.acquire()) throw new Error(lease.reason ?? "已有后台 Unity 正在运行，不能启动独立样例。");
+  try {
+    await host.runSequenceEditor(dir, { editor, cwd: project, automated: true, noGraphics: true, commit: "bootstrap", seconds: 60,
+      mode: "test", buildTarget: "win64", method: "UnityTests.PlayMode.SampleGraphics.Bootstrap",
+      recipe: { kind: "test", waitForCompletion: false, args: ["-batchmode", "-projectPath", "$project", "-logFile", "$log",
+        "-buildTarget", "$target", "-runTests", "-testPlatform", "PlayMode", "-testFilter", "$test", "-testResults", "$results"] } },
+    "SampleGraphics.Bootstrap", pid => lease.noteEditor(pid, { editor, project, logPath: join(dir, "editor.log"), startedAt: Date.now() }), AbortSignal.timeout(240_000));
+    await host.verifySequenceResults(join(dir, "tests.xml"), "SampleGraphics.Bootstrap");
+  } finally { lease.release(); }
+}
+
+function removeSampleAlias(root: string, project: string) {
+  if (project.length <= 90 || !existsSync(project)) return;
+  const physical = realpathSync(project);
+  if (relative(root, physical).startsWith("..") || isAbsolute(relative(root, physical))) return;
+  const key = createHash("sha256").update(physical.toLowerCase()).digest("hex").slice(0, 12);
+  const alias = join(parse(physical).root, "amo-u", key);
+  if (lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink() && !relative(physical, realpathSync(alias))) unlinkSync(alias);
+}
+
+it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight stop, resume and distinct PlayMode frames", async () => {
+  const editor = process.env.AMO_STUDIO_UNITY_EDITOR;
+  if (!editor || !isAbsolute(editor) || basename(editor).toLowerCase() !== "unity.exe" || !lstatSync(editor).isFile() ||
+      !editor.split(/[\\/]/).includes(version)) throw new Error("请指定 AMO_STUDIO_UNITY_EDITOR 为已安装的 Unity 6000.3.6f1 编辑器路径。");
+  const sandbox = join(tmpdir(), "amo-studio-sandbox");
+  mkdirSync(sandbox, { recursive: true });
+  const root = mkdtempSync(join(realpathSync(sandbox), "resident-host-"));
+  const repo = join(root, "project");
+  // Also opt in to AMO_UNITY_RESIDENT_DIST=1 to run against the existing build without rebuilding it.
+  const backend = process.env.AMO_UNITY_RESIDENT_DIST === "1" ? "dist" : "src";
+  const host = backend === "dist" ? builtHost() : sourceHost;
+  const store = new host.Store(join(root, "studio.db"));
+  const plugin = host.bindUnityTestPlugin(store);
+  const verification = new host.UnityVerification(store);
+  const { reviews } = verification;
+  const projects = new Set([repo]);
+  try {
+    await seed(root, repo, editor, host);
+    const git = (...args: string[]) => host.reviewGit(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+      "-c", "core.hooksPath=/dev/null", ...args]).trim();
+    git("init", "-qb", "main");
+    git("config", "core.autocrlf", "false");
+    git("add", "--", ".gitignore", "Assets", "Packages", "ProjectSettings");
+    git("commit", "-qm", "version A");
+    const workspaceId = store.addWorkspace({ name: "隔离样例", path: repo }).id;
+    const taskId = store.createTask({ title: "后台验收", workspaceId }).id;
+    const session = store.createSession({ workspaceId, taskId, topicId: null, parentId: null, kind: "main", runtime: "codex", runtimeRef: null,
+      status: "idle", title: "样例", profileId: "test", writer: "workbench", options: { permission: "workspace-write" } }).id;
+    reviews.resume();
+
+    const refs = () => git("for-each-ref", "--format=%(objectname)", "refs/amo-verify/");
+    const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[]) => {
+      const commit = git("rev-parse", "HEAD");
+      if (snapshotPaths) await reviews.control({ action: "pause" });
+      const requested = await verification.verifyUnityForTask(session, { action: "start", mode, method, commit, buildTarget: "win64",
+        ...(snapshotPaths && { snapshotPaths }),
+        ...(mode === "editmode" ? { noGraphics: true as const } : { criteria: [{ criterion: "中心色符合本轮输入" }] }) });
+      if (!("runId" in requested) || !requested.runId) throw new Error("未返回运行号。");
+      if (snapshotPaths) {
+        expect(requested).toMatchObject({ ephemeral: true, source: "working-tree-snapshot", head: commit, snapshotPaths });
+        expect(requested.commit).not.toBe(commit);
+        expect(refs()).toBe(requested.commit);
+        expect(git("diff", "--name-only", commit, requested.commit).split(/\r?\n/)).toEqual(snapshotPaths);
+        expect(git("show", requested.commit + ":" + siblingPath)).toBe(sibling);
+        expect(git("show", requested.commit + ":" + scriptPath)).toBe(edit.replace("1901", "1802"));
+        expect(reviews.consoleState().queue.find(row => row.id === requested.runId)).toMatchObject({ ephemeral: true, source: "personal" });
+        await reviews.control({ action: "resume" });
+      } else expect(requested.commit).toBe(commit);
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        const state = reviews.consoleState();
+        const row = state.history.find(r => r.id === requested.runId);
+        if (row) {
+          if (row.project) projects.add(row.project);
+          if (row.state !== "ready" || !row.evidenceDirectory || !state.resident || !state.pid)
+            throw new Error([row.state, row.message, state.residentReason, row.evidenceDirectory].filter(Boolean).join(" / "));
+          expect(row.commit).toBe(requested.commit);
+          expect(!!row.ephemeral).toBe(!!snapshotPaths);
+          expect(row.project).not.toBe(repo);
+          expect(row.reusedFrom).toBeUndefined();
+          const xml = readFileSync(join(row.evidenceDirectory, "tests.xml"), "utf8");
+          expect(xml).toContain('name="_PID" value="' + state.pid + '"');
+          expect(xml).toContain('fullname="' + method.replace(/^UnityTests\.(?:EditMode|PlayMode)\./, "") + '"');
+          if (!snapshotPaths) expect(git("status", "--porcelain")).toBe("");
+          console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs);
+          return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory,
+            runId: row.id, project: row.project!, commit: row.commit };
+        }
+        if (state.state === "blocked") throw new Error(state.message ?? "后台 Unity 暂不可用。");
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      throw new Error("隔离验收未在三分钟内返回。");
+    };
+
+    let firstPid: number | undefined;
+    for (const value of ["1901", "1802", "1901"] as const) {
+      if (firstPid) {
+        writeVersion(repo, value);
+        git("add", "--", scriptPath, prefabPath);
+        git("commit", "-qm", "test version " + value);
+      }
+      const result = await run("editmode", "UnityTests.EditMode.SampleTransition.Both");
+      firstPid ??= result.pid;
+      expect(result.pid).toBe(firstPid);
+      expect(result.log).toContain("LOADED_ASSET " + value);
+    }
+
+    // HEAD and the selected disk inputs are both valid. Accidentally using the staged script, either
+    // version of the sibling or the untracked source will fail the real compiler or NUnit assertion.
+    const head = git("rev-parse", "HEAD");
+    const stray = "Assets/Edit/NotDeclared.cs";
+    writeFileSync(join(repo, scriptPath), edit.replace("1901", "9999"));
+    writeFileSync(join(repo, siblingPath), sibling.replace("42", "88"));
+    git("add", "--", scriptPath, siblingPath);
+    writeVersion(repo, "1802");
+    writeFileSync(join(repo, siblingPath), sibling.replace("42", "99"));
+    writeFileSync(join(repo, stray), "#error This file must never enter the isolated project.\n");
+    const files = [scriptPath, prefabPath, siblingPath, stray];
+    const readSource = () => files.map(path => readFileSync(join(repo, path), "utf8"));
+    const index = () => readFileSync(join(repo, ".git", "index"));
+    const sourceBefore = readSource(), indexBefore = index();
+    const snapshot = await run("editmode", "UnityTests.EditMode.SampleTransition.Both", [scriptPath, prefabPath]);
+    expect(snapshot.pid).toBe(firstPid);
+    expect(snapshot.log).toContain("LOADED_ASSET 1802");
+    expect(snapshot.log).toContain("BASELINE_SCRIPT 42");
+    expect(readFileSync(join(snapshot.project, siblingPath), "utf8")).toBe(sibling);
+    expect(existsSync(join(snapshot.project, stray))).toBe(false);
+    expect(readSource()).toEqual(sourceBefore);
+    expect(index().equals(indexBefore)).toBe(true);
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    await reviews.snapshots.drain();
+    expect(refs()).toBe("");
+    const inspect = () => verification.verifyUnityForTask(session, { action: "status", runId: snapshot.runId });
+    const receipt = { ephemeral: true, commit: snapshot.commit, currentHead: head,
+      outcome: { id: snapshot.runId, state: "ready", ephemeral: true } };
+    expect(await inspect()).toMatchObject({ ...receipt, matchesWorkingTree: true });
+    writeFileSync(join(repo, siblingPath), sibling.replace("42", "77"));
+    expect(await inspect()).toMatchObject({ ...receipt, matchesWorkingTree: true });
+    writeFileSync(join(repo, prefabPath), prefab.replace("1901", "1803"));
+    expect(await inspect()).toMatchObject({ ...receipt, matchesWorkingTree: false });
+    expect(index().equals(indexBefore)).toBe(true);
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(git("show", ":" + scriptPath)).toBe(edit.replace("1901", "9999"));
+    expect(git("show", ":" + siblingPath)).toBe(sibling.replace("42", "88"));
+
+    // Restore only our own temporary sample, then force a fresh method so A cannot be served from history.
+    unlinkSync(join(repo, stray));
+    writeVersion(repo, "1901");
+    writeFileSync(join(repo, siblingPath), sibling);
+    git("add", "--", scriptPath, siblingPath, prefabPath);
+    const restored = await run("editmode", "UnityTests.EditMode.SampleTransition.Restored");
+    expect(restored.pid).toBe(firstPid);
+    expect(restored.commit).toBe(head);
+    expect(restored.log).toContain("LOADED_ASSET 1901");
+    expect(restored.log).not.toContain("LOADED_ASSET 1802");
+    // The idle period must keep the same Editor and the cross-Host lease. Merely observing a
+    // live PID on a settled row does not show whether the second Host could launch its own.
+    const competing = new host.EditorLease();
+    try {
+      expect(reviews.consoleState()).toMatchObject({ state: "idle", pid: restored.pid, instance: { completed: 5 } });
+      expect(await competing.acquire()).toBe(false);
+    } finally { competing.release(); }
+    await exerciseStopAndResume({ store, verification, session, workspaceId, firstPid: restored.pid, root, repo, git, backend });
+    expect(reviews.consoleState().pid).toBeUndefined();
+    await reviews.control({ action: "resume" });
+    const red = await run("visual", "UnityTests.PlayMode.SampleGraphics.A");
+    const blue = await run("visual", "UnityTests.PlayMode.SampleGraphics.B");
+    expect(red.pid).toBe(blue.pid);
+    expect(red.log).toContain("center pixel FF0000");
+    expect(blue.log).toContain("center pixel 0000FF");
+    expect(red.log).not.toContain("center pixel 0000FF");
+    expect(blue.log).not.toContain("center pixel FF0000");
+    expect(readFileSync(join(red.dir, "runtime.png")).equals(readFileSync(join(blue.dir, "runtime.png")))).toBe(false);
+    await reviews.control({ action: "release" });
+    expect(reviews.consoleState().pid).toBeUndefined();
+  } finally {
+    await reviews.stop();
+    await plugin.stop();
+    store.close();
+    if (process.env.AMO_UNITY_KEEP_SAMPLE === "1") console.info("Unity live workspace", root);
+    else {
+      for (const project of projects) removeSampleAlias(root, project);
+      removeTempDir(root);
+    }
+  }
+}, 1_200_000);

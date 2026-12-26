@@ -8,6 +8,50 @@ import { previewVerification } from "./unity-input.js";
 
 const plan = { action: "plan", method: "Game.Tests.Open", additionalTests: ["Game.Tests.Reset"] };
 
+it("keeps only the requested snapshot paths and the matching primary source in personal plans", () => {
+  const snapshotPaths = ["Game/Assets/Panel.cs", "Game/Assets/Tests/PanelTests.cs"];
+  const request = { action: "plan", checks: ["source", "editmode"], snapshotPaths };
+  const incomplete = previewVerification(request, "worktree", true, "background");
+  expect(incomplete).toMatchObject({ previewOnly: true, launches: 0, shared: {
+    plannedLaunches: 0, sourcePreflight: "undeclared", startFields: { mode: "editmode", snapshotPaths },
+  } });
+  expect(incomplete.blocked).toEqual([expect.stringContaining("EditMode")]);
+  const edit = { ...request, method: "Game.Tests.Open", editModeFile: snapshotPaths[1] };
+  expect(previewVerification(edit, "worktree", true, "background")).toMatchObject({
+    launches: 0, blocked: [], shared: { plannedLaunches: 1, sourcePreflight: "pending",
+      startFields: { snapshotPaths, method: "UnityTests.EditMode.Game.Tests.Open", editModeFile: snapshotPaths[1] } },
+  });
+  const foreground = previewVerification(edit, "original", true, "foreground");
+  expect(foreground).not.toHaveProperty("foreground");
+  expect(foreground.shared?.plannedLaunches).toBe(0);
+  expect(foreground.blocked.join("")).toContain("本机用户");
+  const play = { ...plan, snapshotPaths, playModeFile: snapshotPaths[1] };
+  expect(previewVerification(play, "worktree", true, "background").shared).toMatchObject({ startFields: {
+    snapshotPaths, playModeFile: snapshotPaths[1], method: "UnityTests.PlayMode.Game.Tests.Open",
+  } });
+  expect(() => previewVerification({ ...edit, playModeFile: snapshotPaths[1] }, "worktree", true, "background")).toThrow(/PlayMode/);
+  expect(() => previewVerification({ ...plan, snapshotPaths }, "order")).toThrow(/团队/);
+  expect(() => previewVerification({ ...plan, editModeFile: snapshotPaths[1] }, "order")).toThrow(/团队/);
+});
+
+it("keeps selected foreground and background methods in separate runners and normalizes only matching prefixes", () => {
+  const edit = { ...plan, checks: ["editmode"], method: "UnityTests.EditMode.Game.Tests.Open" };
+  expect(previewVerification(edit, "original", false, "foreground")).toMatchObject({
+    foreground: { tool: "unity_editor_slot", methods: ["Game.Tests.Open", "Game.Tests.Reset"] }, blocked: [], launches: 0,
+  });
+  expect(previewVerification({ action: "plan", checks: ["compile"] }, "original", false, "foreground")).toMatchObject({
+    foreground: { tool: "unity_editor_slot", purpose: "compile" }, launches: 0,
+  });
+  const isolated = previewVerification(edit, "worktree", false, "background");
+  expect(isolated).toMatchObject({ launches: 0, shared: { mode: "editmode", startFields: { method: edit.method }, plannedLaunches: 1 }, blocked: [] });
+  expect(isolated).not.toHaveProperty("foreground");
+  const visual = previewVerification({ ...plan, checks: ["visual"] }, "original", false, "foreground");
+  expect(visual.shared?.plannedLaunches).toBe(0);
+  expect(visual.blocked.join("")).toContain("本机用户");
+  expect(() => previewVerification({ ...edit, method: "UnityTests.PlayMode.Game.Tests.Open" }, "original", false, "foreground")).toThrow(/混用/);
+  expect(() => previewVerification({ ...edit, additionalTests: [edit.method] }, "worktree", false, "background")).toThrow(/重复/);
+});
+
 it("keeps declared personal source paths in the plan without attaching them to compile or formal orders", () => {
   const playModeFile = "Game/Assets/Tests/Open.cs";
   expect(previewVerification({ ...plan, playModeFile }, "worktree")).toMatchObject({ launches: 0, shared: { startFields: { playModeFile } } });

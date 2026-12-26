@@ -54,11 +54,25 @@ describe("session shared-worktree instructions", () => {
     expect(prompt).not.toContain("项目读写、构建和验证只使用");
     expect(prompt).toContain("禁止在稀疏树检出整个 Unity 工程");
     expect(prompt).toContain("team_unity_verification(action=status)");
-    for (const mode of ["compile", "test", "visual"]) expect(prompt).toContain("mode=" + mode);
+    for (const mode of ["compile", "editmode", "test", "visual"]) expect(prompt).toContain("mode=" + mode);
+    expect(prompt).toContain("snapshotPaths");
+    expect(prompt).toContain("action=precheck");
+    expect(prompt).toContain("本机用户决定");
     expect(replaceWorktreeInstructions(prompt, prompt)).toBe(prompt);
     expect(prompt).toContain("git sparse-checkout add");
     expect(prompt).not.toContain("将本次改动带入已有 Library 缓存");
     expect(sessionWorktreeInstructions(store!, "other-task", record.cwd)).not.toContain(record.projectPath);
+  });
+
+  it("replaces the earlier clean-commit-only advice in a retained sparse session without appending a second rule", () => {
+    const record = recordSparseTask();
+    registerGuide(store!, "unity-editor", { version: 1, text: "", applies: () => false, preview: () => false, worktreeProject: path => path === record.projectPath });
+    const current = sessionWorktreeInstructions(store!, "task", record.cwd);
+    const previous = current.split("\n");
+    previous[0] = previous[0]!.replace("后台 Unity", "Unity");
+    previous[2] = "验证前核对任务、候选提交和共享树状态。缺测试、暂未提交或验收树不可用时，只暂停相应验证，报告原因并继续可独立完成的开发。不得擅自提交。";
+    previous[4] = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。用 action=plan 按 checks 规划验证。无 Unity 依赖的纯逻辑可用 logic 指定已审查的相对源码和静态方法用例，在分配目录独立运行返回的 PowerShell，仅作预检。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 PlayMode 测试，独立用例在 additionalTests 合批。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
+    expect(replaceWorktreeInstructions("会话\n\n" + previous.join("\n") + "\n\n原说明", current)).toBe("会话\n\n" + current + "\n\n原说明");
   });
 
   it("replaces the current or pre-switch rule and its checkout details instead of adding a second copy", () => {

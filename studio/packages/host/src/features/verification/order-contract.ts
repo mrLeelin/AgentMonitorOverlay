@@ -48,5 +48,7 @@ export interface OrderReviews {
 
 export interface OrderVerification {
   readonly reviews: OrderReviews;
+  pendingOrders?(): boolean;
+  resumeOrders?(): void;
   connect(callbacks: OrderReview): void;
 }

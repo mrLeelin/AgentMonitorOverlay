@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
+import { constants as osConstants, setPriority } from "node:os";
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +9,7 @@ import { UNITY_PLAYMODE_TEST_NAME, type UnityImageFormat } from "@amo-studio/pro
 import type { UnityLaunch } from "./shared-process.js";
 import { watchUnityBuild, type UnityBuildFailure } from "./diagnostics.js";
 import { inspectVisual } from "./visual-review.js";
+import { unityEditorEnv } from "./editor-env.js";
 
 const exec = promisify(execFile);
 const methodPrefix = "UnityTests.PlayMode.";
@@ -17,6 +19,14 @@ export function sequenceTestName(method?: string): string | undefined {
   if (!method?.startsWith(methodPrefix) && method !== "UnityTests.PlayMode") return;
   const test = method.slice(methodPrefix.length);
   if (!UNITY_PLAYMODE_TEST_NAME.test(test)) throw new Error("序列帧验收须指定完整的 PlayMode 测试名称。");
+  return test;
+}
+
+export function batchTestName(method?: string, mode?: UnityLaunch["mode"]): string | undefined {
+  if (mode !== "editmode") return sequenceTestName(method);
+  const prefix = "UnityTests.EditMode.";
+  const test = method?.startsWith(prefix) && method.slice(prefix.length);
+  if (!test || !UNITY_PLAYMODE_TEST_NAME.test(test)) throw new Error("请指定完整的 EditMode 测试名称。");
   return test;
 }
 
@@ -46,18 +56,17 @@ export async function ensureUnityShortPath(target: string, aliasBase?: string): 
   return alias;
 }
 
-export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string | undefined, started: (pid: number) => Promise<void>): Promise<void> {
+export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
   if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或图片产物，请重新排队。");
   const cwd = await ensureUnityShortPath(spec.cwd);
-  await runEditor(dir, spec, cwd, test, started);
+  await runEditor(dir, spec, cwd, test, started, signal);
 }
 
 /** Standard read-only launch environment injected into shared Unity acceptance runs. */
 export function sequenceEditorEnv(dir: string, spec: Pick<UnityLaunch, "runId" | "commit" | "kit" | "method"> & Partial<Pick<UnityLaunch, "recipe">>, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const evidenceDir = resolve(dir);
-  const env = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !/^AMO_UNITY_(KIT_|EVIDENCE_DIR$|RUN_ID$|COMMIT$)/i.test(name)));
   return {
-    ...env,
+    ...unityEditorEnv(baseEnv),
     ...(spec.kit && { AMO_UNITY_KIT_DLL: spec.kit.dll, AMO_UNITY_KIT_ID: spec.kit.id, AMO_UNITY_KIT_SHA256: spec.kit.digest,
       AMO_UNITY_KIT_METHOD: sequenceTestName(spec.method), AMO_UNITY_KIT_MODE: spec.recipe?.kind }),
     AMO_UNITY_EVIDENCE_DIR: evidenceDir,
@@ -77,7 +86,7 @@ function playModeNames(test: string, additionalTests: readonly string[] = []) {
 }
 
 export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, test?: string) {
-  if (spec.additionalTests !== undefined && (!Array.isArray(spec.additionalTests) || (spec.additionalTests.length && (!test || sequenceTestName(spec.method) !== test || !spec.recipe.args.includes("$test"))))) {
+  if (spec.additionalTests !== undefined && (!Array.isArray(spec.additionalTests) || (spec.additionalTests.length && (!test || batchTestName(spec.method, spec.mode) !== test || !spec.recipe.args.includes("$test"))))) {
     throw new Error("附加测试与 PlayMode 主方法不匹配。");
   }
   const parameters = { $project: cwd, $log: join(dir, "editor.log"), $target: spec.buildTarget, $test: test && playModeNames(test, spec.additionalTests).join(";"),
@@ -90,11 +99,17 @@ export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, 
   });
 }
 
-async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>): Promise<void> {
+async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
   const compile = spec.recipe.kind === "compile";
   const args = sequenceEditorArgs(dir, spec, cwd, test);
   const checkBuild = watchUnityBuild(dir, cwd, Date.now());
-  const editor = spawn(spec.editor, args, { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
+  signal?.throwIfAborted();
+  if (!args.includes("-batchmode")) throw new Error("后台 Unity 必须以批处理方式运行。");
+  const editor = spawn(spec.editor, [...args, "-silent-crashes", "-noAudio", "-job-worker-count", "2",
+    ...((spec.mode === "editmode" || spec.mode === "test") && spec.noGraphics ? ["-nographics"] : [])],
+    { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
+  const cancel = () => { if (editor.exitCode === null && editor.signalCode === null) editor.kill(); };
+  signal?.addEventListener("abort", cancel, { once: true });
   let failure: UnityBuildFailure | undefined, checking: Promise<void> | undefined;
   const inspect = () => checking ??= checkBuild().then((problem) => {
     if (!problem) return;
@@ -113,25 +128,32 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
       else accept();
     });
   });
+  let registering: Promise<void> | undefined;
   try {
-    await Promise.all([exit, editor.pid ? started(editor.pid) : Promise.resolve()]);
+    if (editor.pid && process.platform === "win32") setPriority(editor.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+    registering = editor.pid ? started(editor.pid) : undefined;
+    await Promise.all([exit, registering]);
   } catch (error) {
+    signal?.throwIfAborted();
     await checking;
     if (!failure && editor.exitCode !== null) await inspect();
     throw failure ?? error;
   } finally {
+    signal?.removeEventListener("abort", cancel);
     clearInterval(monitor);
     clearTimeout(timeout);
     if (editor.pid && editor.exitCode === null && editor.signalCode === null) editor.kill();
     await exit.catch(() => {});
+    await registering?.catch(() => {});
   }
 }
 
 /** A checker failure cannot prove a defect in the candidate or authorize an automatic return. */
 export class NUnitInspectionError extends Error {}
+export class NUnitResultError extends Error {}
 
 /** Both the primary and additional names are NUnit fullnames without the launch selector. */
-export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false): Promise<void> {
+export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false, platform: "PlayMode" | "EditMode" = "PlayMode"): Promise<void> {
   const names = playModeNames(test, additionalTests);
   await regularFile(path);
   // XML arrives from Unity's NUnit runner and may contain arbitrary CDATA/log text. Compare XML elements only.
@@ -161,10 +183,10 @@ try {
   foreach ($case in $cases) {
     # PowerShell exposes the NUnit name attribute as .Name. Use the DOM getters.
     if (!$expected.Remove($case.GetAttribute('fullname'))) { exit 7 }
-    if (!$case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='PlayMode']")) { exit 8 }
+    if (!$case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='$env:AMO_NUNIT_PLATFORM']")) { exit 8 }
     if ($case.get_Name() -cne 'test-case' -or $case.get_NamespaceURI() -or
         $case.GetAttribute('result') -cne 'Passed' -or ($case.HasAttribute('executed') -and $case.GetAttribute('executed') -ne 'true') -or
-        $case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value!='PlayMode'] | ancestor::test-case")) { exit 2 }
+        $case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value!='$env:AMO_NUNIT_PLATFORM'] | ancestor::test-case")) { exit 2 }
   }
   if ($expected.Count) { exit 2 }
   if ($env:AMO_NUNIT_PRIMARY) {
@@ -201,15 +223,15 @@ try {
   try {
     await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", inspect], {
       windowsHide: true, timeout: 30_000, env: { ...process.env, AMO_NUNIT_RESULT_PATH: resolve(path), AMO_NUNIT_TEST_NAME: names.join(";"),
-        AMO_NUNIT_PRIMARY: visualBatch && names.length > 1 ? test : "" },
+        AMO_NUNIT_PLATFORM: platform, AMO_NUNIT_PRIMARY: visualBatch && names.length > 1 ? test : "" },
     });
   } catch (error) {
     const code = (error as { code?: number }).code;
     if (code === 3) throw new Error("批量画面验收的 tests.xml 须由主方法的 output 单独提供与 Editor 日志一致的 READY、CHECK、COMPLETE。无法记录方法输出时请只运行主方法。");
-    const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 PlayMode 平台记录"]]).get(code ?? 0);
+    const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 " + platform + " 平台记录"]]).get(code ?? 0);
     if (issue) throw new Error("本轮 tests.xml " + issue + "，预期 " + names.join(";"));
     if (code === 9) throw new Error("本轮 tests.xml 的 XML 格式无效或包含不允许的外部定义，请核对 NUnit 原始文件。");
-    if (code === 2) throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
+    if (code === 2) throw new NUnitResultError(`本轮 tests.xml 未证实指定 ${platform} 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
     const reason = (error as { killed?: boolean }).killed ? "检查超时" :
       typeof code === "number" ? `检查进程退出码 ${code}` : "检查进程未能正常启动或结束";
     throw new NUnitInspectionError(`NUnit 核验程序未能完成（${reason}）。请保留候选和原始证据，核对本机 PowerShell 与文件访问后复测同一版本。`);
@@ -236,7 +258,8 @@ export function validateSequenceIndex(index: string): number {
 }
 
 /** A single screenshot is already the deliverable. Multiple rendered PNGs form a GIF directly, with no screen recorder or intermediate video. */
-export async function encodeSequence(dir: string, report?: (audit: Awaited<ReturnType<typeof inspectVisual>>) => void, output = dir): Promise<UnityImageFormat> {
+export async function encodeSequence(dir: string, report?: (audit: Awaited<ReturnType<typeof inspectVisual>>) => void, output = dir, signal?: AbortSignal): Promise<UnityImageFormat> {
+  signal?.throwIfAborted();
   const index = join(dir, "frame-index.tsv"), frames = join(dir, "frames");
   if (!(await lstat(frames)).isDirectory()) throw new Error("序列帧目录无效。");
   const entries = await readdir(frames, { withFileTypes: true });
@@ -270,10 +293,11 @@ export async function encodeSequence(dir: string, report?: (audit: Awaited<Retur
     const encode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-n", "-xerror", "-filter_complex_threads", "2", "-threads", "2",
       "-framerate", String(fps), "-start_number", "0", "-i", join(frames, "frame-%04d.png"), ...inputs,
       "-filter_complex", filter, "-map", "[out]", "-frames:v", String(count), "-loop", "0", "-threads", "2", partial],
-      { windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+      { windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024, signal });
     await writeFile(join(output, "capture.log"), encode.stderr, "utf8");
   }
-  const audit = await inspectVisual(partial, count);
+  const audit = await inspectVisual(partial, count, signal);
+  signal?.throwIfAborted();
   await rename(partial, join(output, "runtime." + format));
   report?.(audit);
   return format;

@@ -68,17 +68,23 @@ export function sessionUsesWorktree(store: Store, session: Session): boolean {
     session.goal?.status === "active" || !!store.findItems(session.id, "background", { state: "running" }, { limit: 1 }).length;
 }
 
-export const SPARSE_RULE = [
-  "工作树约束：当前目录是稀疏开发树，只在这里按需读写项目文件和做静态检查。Unity 编译和实测由 Studio 在另一棵共享全量验收树排队运行。",
+const sparseRule = (intro: string, verification: string) => [
+  "工作树约束：当前目录是稀疏开发树，只在这里按需读写项目文件和做静态检查。" + intro,
   "禁止在稀疏树检出整个 Unity 工程或整个 Assets、关闭稀疏检出、启动 Unity Editor 或批处理、复制 Library 或插件补工程。不得自行新建或换用工作树、克隆、临时工程，不能改用原工程。缺文件先查 Git，禁止把补齐整个工程作为验证选项。",
-  "验证前核对任务、候选提交和共享树状态。缺测试、暂未提交或验收树不可用时，只暂停相应验证，报告原因并继续可独立完成的开发。不得擅自提交。",
-  SHARED_WORKTREE_INSTRUCTIONS.split("\n").at(-1),
+  verification, SHARED_WORKTREE_INSTRUCTIONS.split("\n").at(-1),
 ].join("\n");
+// Persisted prompts predate the foreground preference and explicit local snapshot list.
+const LEGACY_SPARSE_RULE = sparseRule("Unity 编译和实测由 Studio 在另一棵共享全量验收树排队运行。",
+  "验证前核对任务、候选提交和共享树状态。缺测试、暂未提交或验收树不可用时，只暂停相应验证，报告原因并继续可独立完成的开发。不得擅自提交。");
+export const SPARSE_RULE = sparseRule("后台 Unity 编译和实测由 Studio 在另一棵共享全量验收树排队运行。",
+  "验证前核对插件设置、任务、候选版本和共享树状态。稀疏树不能借用原工程 Editor，前台无法核实本版时只由本机用户决定是否本次改用后台。缺用例或环境受限时保留未验证项，继续可独立完成的开发，不得擅自提交。");
 export const PLAIN_SPARSE_RULE = [
   "工作树约束：当前目录是稀疏开发树，只在这里按需读写、构建和验证。不得关闭稀疏检出或切到其他工作树。缺文件先查 Git，只追加本次需要的路径。",
   ...SHARED_WORKTREE_INSTRUCTIONS.split("\n").slice(1),
 ].join("\n");
-const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。用 action=plan 按 checks 规划验证。无 Unity 依赖的纯逻辑可用 logic 指定已审查的相对源码和静态方法用例，在分配目录独立运行返回的 PowerShell，仅作预检。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 PlayMode 测试，独立用例在 additionalTests 合批。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
+const LEGACY_LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。用 action=plan 按 checks 规划验证。无 Unity 依赖的纯逻辑可用 logic 指定已审查的相对源码和静态方法用例，在分配目录独立运行返回的 PowerShell，仅作预检。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 PlayMode 测试，独立用例在 additionalTests 合批。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
+const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 acceptance、blocked、dirtyPaths 和完整 commit。用 action=plan 按 checks 规划，action=precheck 离线预检。无 Unity 依赖且无副作用的逻辑可在原分配目录独立运行 logic 返回的脚本。在 plan、precheck 或 start 用 snapshotPaths 只列本轮所需的未提交文件（Git 根相对路径），其他文件沿用 HEAD，禁止为通过而加入别人的改动。迁移资源时列出新旧路径，已跟踪的 .meta 变更须单列。预检方法时传 method 和对应的 editModeFile 或 playModeFile，忽略目录内的本机用例不能当成已在隔离树运行。临时快照仅供本任务。action=start 填 status 中对应的完整提交，mode=compile 仅编译，mode=editmode 跑已有 EditMode，mode=test 跑 PlayMode，mode=visual 核对逐项断言和本版 PNG 或 GIF。测试 method 填命名空间.类.方法，独立用例可在 additionalTests 合批。沿用 runId 用 status 和 log 核对版本与证据。子会话交回主会话验证。";
+const PREVIOUS_LOCAL_VERIFICATION = LOCAL_VERIFICATION.replace("在 plan、precheck 或 start 用 snapshotPaths 只列本轮所需的未提交文件（Git 根相对路径），其他文件沿用 HEAD，禁止为通过而加入别人的改动。迁移资源时列出新旧路径，已跟踪的 .meta 变更须单列。预检方法时传 method 和对应的 editModeFile 或 playModeFile，忽略目录内的本机用例不能当成已在隔离树运行。", "未提交时在 precheck 或 start 附 snapshotPaths，列出本任务全部改动的 Git 根相对路径，不能用旧提交代测。");
 const MANAGED_VERIFICATION = "工单共享稀疏树按 execution.sparsePaths 声明所需文件，执行卡用 task_worktree_add_paths 按需追加。共享 Unity 验收由工单主控安排，保留工单的实测断言，用本版截图或 GIF 核对画面。";
 
 // The rule as sessions before 2026-12-08's session_switch_worktree line were given it: a switch must still find and
@@ -89,8 +95,8 @@ const WORKTREE_DETAIL = /\n\n(?:当前会话的独立工作树目录为 [^\n]*|�
 /** A stored prompt with its worktree rule (current or legacy, with any checkout details) replaced by `instructions`. */
 export function replaceWorktreeInstructions(prompt: string | undefined, instructions: string): string {
   if (!prompt) return instructions;
-  const rest = prompt.replace(WORKTREE_DETAIL, "").replace("\n" + LOCAL_VERIFICATION, "").replace("\n" + MANAGED_VERIFICATION, "");
-  for (const rule of [SPARSE_RULE, PLAIN_SPARSE_RULE, SHARED_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n")]) {
+  const rest = prompt.replace(WORKTREE_DETAIL, "").replace("\n" + LOCAL_VERIFICATION, "").replace("\n" + PREVIOUS_LOCAL_VERIFICATION, "").replace("\n" + LEGACY_LOCAL_VERIFICATION, "").replace("\n" + MANAGED_VERIFICATION, "");
+  for (const rule of [SPARSE_RULE, LEGACY_SPARSE_RULE, PLAIN_SPARSE_RULE, SHARED_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n")]) {
     if (rest.includes(rule)) return rest.replace(rule, instructions);
   }
   return `${rest}\n\n${instructions}`;

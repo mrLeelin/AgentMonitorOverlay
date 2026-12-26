@@ -41,6 +41,9 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
   let parking = false;
   let fenced = false;
   let writes = 0;
+  // The Codex relay can move live sessions. It cannot transfer a Git checkout in preparation,
+  // an Editor, or an active result assessment. Recheck at the relay's final admission cut.
+  const unityFence = (held: boolean) => service.unity?.reviews.fenceRestart(held) ?? true;
   function stop(running: number, kept: boolean) {
     shuttingDown = true;
     service.runtime.beginShutdown?.();
@@ -66,22 +69,31 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
             const running = runningCount();
             if (writes && obj(ctx.body).interrupt !== true) return new JsonReply(409, { ok: false, running, error: { code: "conflict", message: "后台还有请求正在处理，没有关闭后台。" } });
             if (parking || shuttingDown) return new JsonReply(409, { ok: false, running, error: { code: "conflict", message: "执行服务正在交接或关闭。" } });
+            const busyUnity = () => new JsonReply(409, { ok: false, running, error: { code: "conflict", message: "后台 Unity 正在验收，请等待本轮结束或在插件中停止本轮。" } });
             let kept = false;
             if (running > 0 && obj(ctx.body).interrupt !== true) {
               if (options.park && obj(ctx.body).relay !== undefined) {
                 parking = true;
+                let blockedByUnity = false;
                 try {
                   // The daemon may already have forwarded an MCP write. Keep serving
                   // until its front is paused, then check admission one final time.
                   kept = await options.park(obj(ctx.body), (held) => {
                     if (held && writes) return false;
+                    if (!unityFence(held)) { blockedByUnity = true; return false; }
                     fenced = held;
                     return true;
                   });
-                } finally { parking = false; fenced = false; }
+                } finally {
+                  if (!kept && fenced) unityFence(false);
+                  parking = false;
+                  fenced = false;
+                }
+                if (!kept && blockedByUnity) return busyUnity();
               }
               if (!kept) return new JsonReply(409, { ok: false, running, error: { code: "conflict", message: `${running} 个会话正在进行，没有关闭后台` } });
             }
+            if (!kept && obj(ctx.body).interrupt !== true && !unityFence(true)) return busyUnity();
             stop(running, kept);
             return { ok: true, running, ...(kept ? { kept } : {}) };
           }),
@@ -98,7 +110,7 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
       !service.duty.keepsHostAlive && !service.modulesBusy &&
       !service.taskPlans.keepsHostAlive && !service.releasePlans.keepsHostAlive && !service.sessions.inbox.keepsHostAlive && !service.topicMemory.keepsHostAlive &&
       !service.retention.running && !service.worktrees.keepsHostAlive && runningCount() === 0,
-    stopWhenIdle: () => stop(0, false),
+    stopWhenIdle: () => { if (unityFence(true)) stop(0, false); },
     log: (line) => service.log(line),
     devUiDir: () => service.config.devUiDir(),
     subscribe: eventFeed(service),

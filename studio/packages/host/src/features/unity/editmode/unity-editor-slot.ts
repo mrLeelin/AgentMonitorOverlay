@@ -12,7 +12,9 @@ import { randomUUID } from "node:crypto";
 import { localGit } from "../../checkout/snapshot.js";
 import { relative } from "node:path";
 import { editorProject, hasUnityEditorProject, taskProjects } from "../project.js";
-import type { Id } from "@amo-studio/protocol";
+import type { Id, UnityConsoleRun } from "@amo-studio/protocol";
+import type { unityRoute } from "../acceptance-settings.js";
+import { foregroundRuns, type ForegroundRoute } from "../foreground.js";
 import { HostError } from "../../../core/shared.js";
 import { pluginEnabled } from "../../../plugins/ports.js";
 import type { Store } from "../../../store/store.js";
@@ -25,8 +27,9 @@ import { sameScope, type Receipt, type ReuseScope, type Run, type Sample } from 
 // Keep the existing storage and message namespace. Older pending offers are still validated by Host.
 const QUEUE_KEY = "unity-editor-slots";
 const RECOVERY_KEY = "unity-editor-recovery";
+const backgroundOnly = "此任务选择了后台验收，未申请原工程 Editor。请用 team_unity_verification 核对本次候选，不要自行切换验收方式。";
 export const UNITY_PROVIDER = "unity-editor";
-type Preparation = { checkIdle?: boolean; sameDisplayReason?: string; injection?: Injection; plannedSamples?: Planned[]; changes?: Change[]; testMethod?: string; purpose?: "compile" | "inspect"; reuseScope?: ReuseScope };
+type Preparation = { acceptance?: ForegroundRoute; checkIdle?: boolean; sameDisplayReason?: string; injection?: Injection; plannedSamples?: Planned[]; changes?: Change[]; testMethod?: string; purpose?: "compile" | "inspect"; reuseScope?: ReuseScope };
 type Options = Preparation & { preferReuse?: boolean; newTest?: { targetFile: string; sha256: string }; targetFile?: string; outcome?: TestOutcome; stage?: EditorStage; inspectionId?: string; runId?: string; samples?: Sample[] };
 type EditorState = Preparation & Partial<ReturnType<typeof editorLocks>> & {
   waitForEditor?: boolean;
@@ -39,18 +42,14 @@ type Action = "discover" | "begin" | "status" | "acquire" | "progress" | "result
 
 export const UNITY_EDITOR_GUIDANCE = [
   "如有 team_unity_verification，可先用 action=plan 申明 checks。逻辑预检仅适用于可信、无副作用、无 Unity 依赖的 C# 静态方法。logic.sources 填相对源码，logic.cases 指定 method、args、expected。独立运行返回脚本后逐项核对，不能代替 EditMode 或正式验收。",
-  "原工程已有 Editor 播放、暂停或编译时，acquire 会排队等空闲。不要停止游戏，不要轮询。可先做不依赖 Editor 的工作或结束回合，收到通知后重新 acquire，复核版本、未保存内容和测试入口。状态无法确认时先排查，禁止用共享树代测未提交改动。",
-  "仅编译或检查已有文件时，acquire 只填 purpose=compile 或 inspect 及可选 projectPath，不附 changes。需要验证改动清单时保留 changes，提供 testMethod、reuseScope，不填 purpose。canClaim 只表示可重新申请，只有 acquired 才能操作。个人共享测试有源码时在 plan 和 start 附 Git 根相对 playModeFile，先核对冻结版本再排队。",
-  "AMO 公共测试框架由共享验收插件管理。不要用原工程的 newTest、install 或 changes 安装框架。零工程改动任务只运行已有 EditMode 用例，以下新增或变更流程不适用。",
-  "仅操作本工程的共享 Unity Editor 时遵循以下规则，其他目录的独立任务使用各自工具。原项目验证直接用 Test 驱动。可重复验证必须先离线编写或复用 EditMode 测试，使用测试数据直接调用被测代码，批量断言、取证并清理。能预编译就先检查，别人测试时别往 Assets 写入半成品。",
-  "不启动游戏、不切换 PlayMode、不登录真实账号、不逐步点击或反复 eval 探查。未覆盖的运行时行为标明未验证，不自动改用真实运行。正式验收仍走原流程。",
-  "从任务目标自行定位测试，不让用户指认文件夹。对目标脚本先用 discover(targetFile=工作区相对文件名，testMethod=完整用例名)。核验已有测试、程序集和编译依赖，按需新增可保留的 Editor 测试，不能进入正式包。发现结果只用于本任务。模拟奖励只进隔离测试实例。",
-  "需要新测试时，先把可独立保留的完整 C# 测试写到 discover 返回的 stagingFile，首行 #if UNITY_EDITOR && UNITY_INCLUDE_TESTS，末行 #endif。先检查测试隔离和引用、预编译。acquire 带 testMethod、reuseScope 及 newTest={targetFile,sha256}，由 AMO 选择位置并生成清单。核对未保存内容、弹窗和当前场景后仅在本轮获权时执行 install 一次，再执行 compile，最后 begin。中断或失效后先安全交还，原任务重新 discover 并申请续装，禁止重复执行旧脚本。不得绕过测试隔离或改写已有文件。",
-  "动态 UI 优先复用参数化测试。discover 返回可嵌入测试类的 inputReader，AmoData.Run(完整方法名, item => 从正式绑定读取的最终显示字符串)，解析 item.input，不写正式资源。acquire 带 reuseScope 和 plannedSamples（至少两组不同 input 和独立 expected，同显需 sameDisplayReason）。其他已批准的文件改动附 changes（Assets 相对路径及前后文件字节 SHA256，含新增 .meta），提前准备完整文件。排队期间不落盘。获权后核对现场并应用清单、等导入完成，再用 begin 绑定版本并执行返回脚本。仅换数据不改测试源码。",
-  "准备好后由原项目可写执行主会话直接调用 unity_editor_slot({action:\"acquire\",projectPath,testMethod})，testMethod 填完整方法名，无需先查 status。无冲突立即获权，同工程、同编辑器或资源重叠、无法核实才排队。queued 时做独立工作或结束本轮等唤醒，再次 acquire。放弃用 cancel。",
+  "先用 team_unity_verification(action=plan) 或 status 核对本次验收方式。后台验收由 AMO 管理隔离树，不得占用原工程、绕过排队或自启 Unity。在后台验证本任务未提交文件时，用 snapshotPaths 只列本轮所需改动，资源迁移要列出新旧路径。其他文件沿用 HEAD，不为验收提交或纳入别人的文件。",
+  "只有前台验收才可借用用户已打开的对应 Editor。仅限短时只读核查、编译和已有 EditMode 测试。原工程未打开、无法核实、播放、暂停或编译时让行。不启动游戏、不停止游戏、不切换 PlayMode、不抢焦点、不登录真实账号、不逐步点击或反复 eval 探查。",
+  "先离线核对已有 Test 的隔离性、程序集和依赖，能预编译就先检查。用合成样本调用正式绑定，批量断言并清理。禁止为验收写入 Assets、安装、注入或覆盖原工程文件。缺用例时标明未覆盖，不放宽正式条件。",
+  "混合工程先用 unity_editor_slot(action=discover, targetFile=工作区相对业务脚本路径) 定位。原项目可写执行主会话用 acquire 携带完整 testMethod 申请。仅编译或检查已有文件时只填 purpose=compile 或 inspect 及可选 projectPath，不附 changes。排队时做独立工作或结束本轮，唤醒后再次 acquire。canClaim 只表示可重新申请。放弃用 cancel。",
+  "动态 UI 优先使用已有参数化用例。acquire 带 reuseScope 和 plannedSamples（至少两组不同 input 和独立 expected，同显需 sameDisplayReason）。核对现场安全后用 begin 绑定版本，执行返回脚本，不能改写正式数据。",
   "仅 acquired 后核对工程、版本、已打开的实例和场景。可使用回执中 editMode.powershell 一次跑测，不另启 Unity。仅编译或短时只读核查用 purpose=compile 或 inspect。",
   "若 inspectionOnly=true，只读核对差异、未保存场景、测试和弹窗，确认安全才用 confirm 携带 inspectionId 并再次 acquire。无法确认时交还并报告。",
-  "复查已准备好的同卡用例，acquire 可带 preferReuse=true 和相同的 testMethod、reuseScope、样本。收到 reused 直接使用回执，不占用编辑器。未命中仍按正常流程申请。需改文件、安装用例或明确要求复测时不要开启。",
+  "复查已准备好的同卡用例，acquire 可带 preferReuse=true 和相同的 testMethod、reuseScope、样本。收到 reused 直接使用回执，不占用编辑器。未命中仍按正常流程申请。明确要求复测时不要开启。",
   "同卡复查可用 reuse 携带 testMethod 和 reuseScope（entry、sampleVersion、environment 含编辑器版本及构建目标）。首次 acquire 附同样参数，按脚本输出的 runId 与 testMethod 回报通过，动态绑定由 Host 读取本轮原始实测，使用返回的 samples 原样交付，禁止实测回填预期。正常交还后才能引用 testEvidence.editModeRunId，换版或换入口须复测。",
   "拿到测试结果立即用 result 回报 outcome。通过填 passed，业务失败填 failed，先存证、恢复后 release，再离线排查。现场不安全填 blocked。入口小错或缺证填 retryable，申请 retest，仅 retestGranted=true 时复测一次并再次回报 result。额外排查限 2 分钟，有人等待优先交还。",
   "status 查占用和等待数。占用满 5 分钟检查进展，满 10 分钟用 progress 回报 stage，有人等优先交还。不中断编译或测试，保护未保存现场，不代点弹窗。恢复后 release，本轮结束占用失效。",
@@ -87,13 +86,15 @@ export function canUseUnityEditorSlot(store: Store, sessionId: Id): boolean {
 
 const discoveryHint = "工程目标尚未确定。需要原项目 Unity 验证时，先用 unity_editor_slot(action=discover, targetFile=工作区相对业务脚本路径) 核对工程。未取得 acquired 不得操作编辑器。";
 
-export function editorAccess(store: Store, sessionId: Id) {
+export function editorAccess(store: Store, sessionId: Id, route?: ForegroundRoute) {
   const session = store.getSession(sessionId);
   const workspace = session && store.getWorkspace(session.workspaceId);
   if (workspace && session?.cwd && relative(workspace.path, session.cwd))
-    return { state: "worktree", message: "当前工作树不使用原项目编辑器队列。共享验收只验证干净的候选提交，未提交改动不在本次验收内。保留现场，未经授权不提交。" };
+    return { state: "worktree", message: "当前工作树不能借用原项目编辑器。核对完整候选提交，未提交改动需逐项声明本任务的快照路径。保留现场，未经授权不提交。" };
+  if (route?.mode === "background" && (canUseUnityEditorSlot(store, sessionId) || needsEditorDiscovery(store, sessionId)))
+    return { state: "background", message: "当前设置为后台验收，不能占用原工程。用 team_unity_verification 检查本轮版本和所需的隔离测试。" };
   if (canUseUnityEditorSlot(store, sessionId))
-    return { state: "original", tool: "unity_editor_slot", message: "原项目的未提交改动可由可写主会话用 EditMode Test 验证。离线准备好后以完整 testMethod 直接 acquire，无冲突立即获权。只有 acquired 后才能操作，完成恢复后 release。" };
+    return { state: "original", tool: "unity_editor_slot", message: "前台验收只借用已打开的对应 Editor。检查、编译或已有 EditMode 用例通过 unity_editor_slot 申请。只有 acquired 后才能操作，完成恢复后 release。正式 PlayMode 和画面要求仍需独立核实，不能用前台回执替代。" };
   if (needsEditorDiscovery(store, sessionId))
     return { state: "discover", tool: "unity_editor_slot", message: discoveryHint };
   return { state: "unavailable", message: "当前会话不符合原项目可写主会话或工程识别条件。请核对权限、任务范围和工程标记，不绕过排队直接运行。" };
@@ -170,21 +171,54 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     }
   }
 
-  constructor(host: QueueHost) {
+  constructor(host: QueueHost, private readonly readRoute: typeof unityRoute) {
     super(host, { provider: UNITY_PROVIDER,
-      guide: { version: 11, tool: "unity_editor_slot", text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
+      guide: { version: 12, tool: "unity_editor_slot", text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
         discovery: { applies: needsEditorDiscovery, text: discoveryHint, version: 1 } }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
       wakePrefix: "i-unity-editor-slot-", lifetime: "turn", legacyReceipts: true, resolve: editorProject,
       wake: name => `【编辑器排队】已轮到本会话，请在 2 分钟内重新调用 unity_editor_slot(action=acquire) 核实。多工程时请指定对应的 projectPath（${name}）。只有收到 acquired 后才可继续原授权范围的操作，结束恢复后 release。不再需要请 cancel。`,
       queued: "仅做独立准备，避免改动共享工程触发重新编译。可结束本轮等自动唤醒，收到通知后重新 acquire，返回 acquired 前不要操作 Editor。不再需要请 cancel。" });
   }
 
-  protected prepare({ checkIdle, testMethod, purpose, reuseScope, plannedSamples, sameDisplayReason, changes, injection }: Options, prior?: Ticket): Preparation {
+  routeFor(sessionId: Id): ForegroundRoute | undefined {
+    const store = this.host.store, id = store.getSession(sessionId)?.taskId;
+    return id ? this.readRoute(store, id) : undefined;
+  }
+
+  private storedTickets(): Ticket[] {
+    return JSON.parse(this.host.store.getKv(QUEUE_KEY)?.value ?? "[]");
+  }
+
+  currentRoute(sessionId: Id, project: string) {
+    return this.storedTickets().find(ticket => ticket.sessionId === sessionId && ticket.project === project && !ticket.failure)?.acceptance;
+  }
+
+  consoleRuns(): UnityConsoleRun[] {
+    return foregroundRuns(this.host.store, this.entries(), this.storedTickets());
+  }
+
+  override retry(failureId: string): void {
+    const session = this.entries().find(entry => entry.failure?.id === failureId)?.sessionId;
+    if (session && this.routeFor(session)?.mode === "background") throw new HostError("conflict", backgroundOnly);
+    super.retry(failureId);
+  }
+
+  protected prepare({ acceptance, checkIdle, testMethod, purpose, reuseScope, plannedSamples, sameDisplayReason, changes, injection }: Options, prior?: Ticket): Preparation {
+    // Freeze per project, not per session. A waiting ticket for one project cannot authorize a second.
+    if (acceptance) {
+      if (prior?.injection || prior?.changes) throw new HostError("conflict", "旧申请包含写入原工程的步骤，请保护现场，先安全交还或取消。");
+      if (!prior || prior.failure) {
+        if (acceptance.mode !== "foreground") throw new HostError("conflict", backgroundOnly);
+      } else {
+        if (prior.acceptance && prior.acceptance.source !== acceptance.source) throw new HostError("conflict", "任务归属已变化，先安全交还或取消原申请。");
+        acceptance = prior.acceptance ?? { ...acceptance, mode: "foreground", revision: 0 };
+      }
+    }
     const plan = plannedSamples && freezeSamples(plannedSamples, sameDisplayReason);
     if ((plan || changes) && (!testMethod || !reuseScope)) throw new HostError("bad_request", "输入和改动清单需要同时提供用例与复用范围。");
     if (prior && (plan && prior.sameDisplayReason !== sameDisplayReason || plan && JSON.stringify(plan) !== JSON.stringify(prior.plannedSamples) ||
         changes && JSON.stringify(changes) !== JSON.stringify(prior.changes))) throw new HostError("conflict", "本轮预期和改动清单已冻结。");
-    const frozen = { checkIdle: prior?.checkIdle ?? checkIdle, sameDisplayReason: prior?.sameDisplayReason ?? sameDisplayReason, injection: prior?.injection ?? injection, plannedSamples: prior?.plannedSamples ?? plan, changes: prior?.changes ?? changes };
+    const frozen = { acceptance, checkIdle: acceptance ? true : prior?.checkIdle ?? checkIdle, sameDisplayReason: prior?.sameDisplayReason ?? sameDisplayReason, injection: prior?.injection ?? injection, plannedSamples: prior?.plannedSamples ?? plan, changes: prior?.changes ?? changes };
     if (testMethod && purpose) throw new HostError("bad_request", "测试填 testMethod，单独编译或核查才填 purpose。");
     if (prior && (testMethod || purpose) && (prior.testMethod && prior.testMethod !== testMethod || prior.purpose && prior.purpose !== purpose ||
         reuseScope && !sameScope(prior.reuseScope, reuseScope))) {
@@ -210,7 +244,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     const key = JSON.stringify([project, pid]);
     let reading = this.reading.get(key);
     if (!reading) {
-      reading = probeEditor(project).finally(() => this.reading.delete(key));
+      reading = probeEditor(project, pid).finally(() => this.reading.delete(key));
       this.reading.set(key, reading);
     }
     return reading;
@@ -221,21 +255,22 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   protected deferred(ticket: Ticket) {
-    if (!ticket.checkIdle || ticket.purpose === "inspect" || !ticket.attemptId) return;
+    if (!ticket.checkIdle || !ticket.acceptance && ticket.purpose === "inspect" || !ticket.attemptId) return;
     const { project, sessionId, attemptId: id } = ticket;
     const key = this.probeKey(sessionId, project), last = this.probes.get(key);
     const pid = editorInstance(project);
-    if (pid === undefined && last?.id !== id && !ticket.waitForEditor) return; // Existing no-instance inspection and recovery protocol.
+    if (!ticket.acceptance && pid === undefined && last?.id !== id && !ticket.waitForEditor) return;
     ticket.waitForEditor = true;
     // A refresh does not end the last observed block. Avoid two queue writes
     // per background probe while playback or compilation continues.
-    const reason = last?.id === id && last.pid === pid && (ticket.waitReason === "playing" || ticket.waitReason === "compiling" || ticket.waitReason === "refreshing")
+    const reason = last?.id === id && last.pid === pid && (ticket.waitReason === "playing" || ticket.waitReason === "compiling" || ticket.waitReason === "refreshing" || ticket.waitReason === "unsaved")
       ? ticket.waitReason : undefined;
     const check = { checking: true, reason, note: "正在确认原工程 Editor 状态，未占用编辑器。结束本轮后等待通知。" };
     if (last?.id === id && last.pid === pid) {
       if (last.pending) return check;
       if (last.offer === ticket.messageId && Date.now() - last.at < 3000) {
         if (last.status === "ready") return;
+        if (last.status === "unsaved") return { reason: last.status, note: "原工程有未保存的场景或预制体。等待用户处理，禁止代为保存、丢弃或关闭。" };
         const status = last.status === "playing" ? "正在播放或暂停" : last.status === "refreshing" ? "正在刷新资源" : "正在编译";
         return { reason: last.status, note: status + "，未占用编辑器。结束本轮后，空闲会自动通知重新申请。" };
       }
@@ -258,7 +293,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       probe.status = status === "unreachable" ? "unknown" : status;
       if (probe.status === "unknown" || !sameInstance) {
         probe.status = "unknown";
-        this.rejectPending(id, "原工程 Editor 已变化或状态无法确认，检查原实例、编译和 CLI 后重新申请。");
+        this.rejectPending(id, "原工程 Editor 实例、编译或未保存状态无法确认。请核对现有实例和 CLI 后重新申请。");
       }
     }).finally(() => {
       probe.pending = undefined;
@@ -269,6 +304,8 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   async acquireWhenIdle(sessionId: Id, projectPath: string | undefined, options: Options) {
+    if (!pluginEnabled(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用。");
+    this.checkNewInputs(sessionId, options);
     const turn = () => this.host.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id;
     const originalTurn = turn();
     // Freeze the same generated file list for the worker and the queue. Grant still checks the on-disk destination.
@@ -287,18 +324,27 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     const probe = this.probes.get(this.probeKey(sessionId, reply.project));
     if (!probe?.pending) return reply;
     await probe.pending;
-    if (probe.status === "unknown") throw new HostError("conflict", "原工程 Editor 状态无法确认，未启动测试。请核对现有实例、编译和 Unity CLI。");
+    if (probe.status === "unknown") throw new HostError("conflict", "原工程 Editor 实例、编译或未保存状态无法确认，未启动测试。请核对现有实例和 Unity CLI。");
     if (!this.pendingAttempt(probe.id)) throw new HostError("conflict", "检查期间排队已取消或会话已变化，请核对任务。");
     return claim(reply.project);
   }
 
   protected grant(t: Ticket): void {
-    this.probes.delete(this.probeKey(t.sessionId, t.project));
-    Object.assign(t, editorLocks(t.project));
+    const key = this.probeKey(t.sessionId, t.project), probe = this.probes.get(key), locks = editorLocks(t.project);
+    if (t.acceptance && (!locks.heldPid || probe?.id !== t.attemptId || probe?.pid !== locks.heldPid || probe.status !== "ready"))
+      throw new HostError("conflict", "原工程 Editor 已关闭或实例变化，未取得使用权。");
+    this.probes.delete(key);
+    Object.assign(t, locks);
     if (t.taskId && t.testMethod) this.receipts.invalidate(t.taskId, t.project, t.testMethod);
   }
 
   protected released(t: Ticket): Receipt | undefined {
+    if (t.acceptance && t.run?.passed) {
+      // A missing Editor or a changed owner invalidates a receipt but must never strand the lease.
+      try {
+        if (!t.heldPid || t.heldPid !== editorInstance(t.project) || this.routeFor(t.sessionId)?.source !== t.acceptance.source) return;
+      } catch { return; }
+    }
     if (t.run?.passed && t.testMethod && t.reuseScope && t.run.version && t.run.version === this.version?.(t.project)) {
       return { project: t.project, method: t.testMethod, sessionId: t.sessionId, assignment: t.assignment, run: t.run, scope: t.reuseScope };
     }
@@ -309,7 +355,11 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     if (t.plannedSamples && t.run) revokeInputs(t.project, t.run.id);
   }
 
-  protected usage(t: Ticket) { return { progress: t.progress, check: t.check, timings: t.timings }; }
+  protected usage(t: Ticket) {
+    return { progress: t.progress, check: t.check, timings: t.timings, ...(t.acceptance && {
+      unity: { id: t.attemptId, source: t.acceptance.source, revision: t.acceptance.revision, operation: t.purpose ?? "editmode" },
+    }) };
+  }
 
   private bind(holder: Ticket, retry: boolean) {
     const { project, testMethod, changes = [], plannedSamples: plan } = holder;
@@ -378,13 +428,24 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     return { state: "reused", mode: "EditMode", receipt: { provider: this.provider, runId: found.run.id }, testMethod, runId: found.run.id, version: found.run.version, scope: found.scope, sameDisplayReason: found.run.sameDisplayReason, samples: found.run.samples };
   }
 
+  private checkNewInputs(sessionId: Id, options: Options) {
+    const route = this.routeFor(sessionId);
+    if (!route) return;
+    if (options.changes || options.newTest || options.injection)
+      throw new HostError("read_only", "前台验收仅限检查、编译和已有 EditMode 用例，不能安装脚本或写入原工程。请保留现场。");
+    if (route.mode !== "foreground" && (!this.hasTicket(sessionId) || options.preferReuse)) throw new HostError("conflict", backgroundOnly);
+    return route;
+  }
+
   request(sessionId: Id, action: Action, projectPath?: string, options: Options = {}) {
     if (!pluginEnabled(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用。");
     if (action === "acquire" && options.purpose && (options.changes || options.newTest || options.injection || options.plannedSamples || options.reuseScope || options.preferReuse))
-      throw new HostError("bad_request", "单独检查或编译不接收改动和测试计划。按清单验证须移除 purpose，提供 testMethod 和 reuseScope。");
+      throw new HostError("bad_request", "单独检查或编译不接收改动和测试计划。已有测试请移除 purpose 并提供 testMethod。");
     const { testMethod, stage } = options;
     if (options.preferReuse && (action !== "acquire" || options.changes || options.newTest || options.purpose || options.injection || !options.reuseScope || !testMethod))
-      throw new HostError("bad_request", "优先复用仅适用于准备好的同卡用例，请提供 testMethod 和 reuseScope。需修改文件或安装测试时直接申请运行。");
+      throw new HostError("bad_request", "优先复用仅适用于准备好的同卡用例，请提供 testMethod 和 reuseScope。前台验收不允许安装测试。");
+    if (action === "acquire") options = { ...options, acceptance: this.checkNewInputs(sessionId, options) };
+    if (action === "reuse" && this.routeFor(sessionId)?.mode === "background") throw new HostError("conflict", backgroundOnly);
     let outcome = options.outcome;
     if (action === "acquire" && projectPath && needsEditorDiscovery(this.host.store, sessionId)) {
       const owner = this.owner(sessionId);
@@ -414,7 +475,8 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     if (action === "discover") {
       const { path } = this.owner(sessionId);
       if (!options.targetFile) throw new HostError("bad_request", "请从任务差异选择要验证的业务脚本。");
-      if (testMethod) {
+      const acceptance = this.routeFor(sessionId);
+      if (!acceptance && testMethod) {
         const owner = this.owner(sessionId);
         const saved = this.host.store.getKv(journalKey(owner.task.id, owner.path, options.targetFile, testMethod));
         if (saved) {
@@ -427,6 +489,12 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       }
       const location = discoverTests(path, options.targetFile, testMethod);
       rememberTarget(this.host.store, sessionId, location.projectPath);
+      if (acceptance) {
+        const note = acceptance.mode === "background" ? backgroundOnly : "仅可核查已有的 EditMode 入口，不新增测试文件或修改原工程。";
+        return location.kind === "create"
+          ? { state: undefined, acceptance, projectPath: location.projectPath, target: location.target, kind: "inspect", reason: "未找到已存在的测试程序集。", note }
+          : { state: undefined, ...location, acceptance, verify: note };
+      }
       return { state: undefined, ...location, inputReader, stagingFile: testMethod && location.kind !== "inspect" ? stagingFile(location.projectPath, sessionId, testMethod) : undefined };
     }
     if (action === "reuse" || options.preferReuse && !this.hasTicket(sessionId)) {
@@ -435,6 +503,12 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     }
     return this.operate(sessionId, action, projectPath, options, (holder, waitingCount, inspect, report) => {
       const { project } = holder, now = Date.now();
+      if (["acquire", "begin", "retest"].includes(action) || action === "result" && outcome === "passed") {
+        const route = this.routeFor(sessionId);
+        if (route && (holder.changes || holder.injection || !holder.heldPid || holder.heldPid !== editorInstance(project) ||
+            holder.acceptance && holder.acceptance.source !== route.source))
+          throw new HostError("conflict", "本轮的原工程权限或 Editor 实例已变化，请安全交还后重新申请。");
+      }
       if (action === "confirm") {
         this.confirm(holder, options.inspectionId);
         return { inspectionOnly: false, note: "现场已确认。再次 acquire 获取本轮测试脚本。" };
@@ -481,17 +555,17 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         if (!outcome) throw new HostError("bad_request", "请填写本次实测结果。");
         if (!holder.testMethod && (outcome === "passed" || outcome === "retryable")) throw new HostError("bad_request", "仅编译或核查不能记作测试通过或复测。请交还后携带 EditMode 用例重新申请。");
         const check = holder.check;
-        if (controlled && outcome !== "passed" && holder.run && holder.testMethod) {
+        if ((controlled || holder.acceptance) && outcome !== "passed" && holder.run && holder.testMethod) {
           try {
             holder.timings = { ...holder.timings, ...commandTimes(project, holder.run.id, holder.testMethod, false) };
           } catch { /* A missing CLI record must not prevent reporting an interruption. */ }
         }
-        if (outcome === "passed" && holder.reuseScope && (!holder.run || options.runId !== holder.run.id || testMethod !== holder.testMethod)) {
+        if (outcome === "passed" && (holder.reuseScope || holder.acceptance) && (!holder.run || options.runId !== holder.run.id || testMethod !== holder.testMethod)) {
           throw new HostError("conflict", "请使用本次 EditMode 实测脚本输出的 runId 和 testMethod 回报结果。");
         }
-        if (controlled && !holder.plannedSamples && holder.run && outcome === "passed" && holder.run.passed === undefined)
+        if ((controlled || holder.acceptance) && !holder.plannedSamples && holder.run && outcome === "passed" && holder.run.passed === undefined)
           holder.timings = { ...holder.timings, ...commandTimes(project, holder.run.id, holder.testMethod!) };
-        if (controlled && options.samples) throw new HostError("bad_request", "实测值须由本轮测试生成。");
+        if ((controlled || holder.acceptance) && options.samples) throw new HostError("bad_request", "实测值须由本轮测试生成。");
         if (holder.plannedSamples && outcome === "passed" && holder.run && holder.run.passed === undefined) {
           const { samples, commandMs, caseMs } = observedRun(project, holder.run.id, holder.testMethod!, holder.plannedSamples);
           holder.observations = samples;
@@ -517,11 +591,11 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         retestGranted = true;
       }
       const taskId = holder.taskId!;
-      if (holder.testMethod && holder.reuseScope) {
+      if (holder.testMethod && (holder.reuseScope || holder.acceptance)) {
         if (!controlled && ((!holder.run && action === "acquire" && !holder.check && !hold.stageRequired && !hold.shouldYield) || retestGranted)) {
-          holder.run = { id: randomUUID(), version: this.version?.(project), context: this.context(taskId) };
+          holder.run = { id: randomUUID(), version: holder.reuseScope ? this.version?.(project) : undefined, context: this.context(taskId) };
         }
-        if (action === "result" && outcome === "passed" && holder.run && holder.run.passed === undefined) {
+        if (holder.reuseScope && action === "result" && outcome === "passed" && holder.run && holder.run.passed === undefined) {
           holder.run.passed = !!holder.run.version && holder.run.context === this.context(taskId) && holder.run.version === this.version?.(project);
           if (holder.run.passed) holder.run.samples = holder.observations ?? options.samples;
         }
@@ -530,7 +604,8 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       const permit = () => {
         const id = holder.attemptId;
         if (!id) throw new HostError("conflict", "旧版占用没有编号，请交还后重新申请。");
-        return this.permits.issue(id, () => this.isCurrentHolder(id));
+        return this.permits.issue(id, () => this.isCurrentHolder(id) && (!holder.acceptance ||
+          !!holder.heldPid && holder.heldPid === editorInstance(project) && this.routeFor(sessionId)?.source === holder.acceptance.source));
       };
       const advice = checkAdvice(holder.check, waitingCount, now);
       if (!holder.testMethod && !holder.check) {
@@ -557,15 +632,21 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
           ? importCommands(project, holder.attemptId, compilePath(project, holder.attemptId), holder.changes, permit()) : undefined;
         return { ...hold, ...advice, next: "begin", changes: holder.changes, compile,
           install: holder.injection && action === "acquire" ? installCommands(holder.injection, permit()) : undefined,
-          note: "核对实例、未保存内容、弹窗和活动测试。仅按清单写入，新增测试执行 install 一次。安装失败或中断时禁止重跑旧脚本，现场安全后 release，由原任务重新 discover 并 acquire 续装。写完执行返回的 compile 脚本一次（如有）。确认本次导入、编译和用例可见后调用 begin。" };
+          note: holder.acceptance ? "核对已打开的实例、未保存内容、弹窗和活动测试。确认可安全运行已有用例后调用 begin，不能写入或安装测试。"
+            : "核对实例、未保存内容、弹窗和活动测试。仅按清单写入，新增测试执行 install 一次。安装失败或中断时禁止重跑旧脚本，现场安全后 release，由原任务重新 discover 并 acquire 续装。写完执行返回的 compile 脚本一次（如有）。确认本次导入、编译和用例可见后调用 begin。" };
       }
       return { ...hold, ...advice,
+        ...(holder.acceptance && action === "acquire" && holder.attemptId && advice.next === "compile" && {
+          compile: importCommands(project, holder.attemptId, compilePath(project, holder.attemptId), [], permit(), holder.heldPid ?? undefined),
+          note: "先核对现有场景、未保存内容、活动测试和弹窗。确认安全后仅运行本轮 compile 脚本一次，核对结果后交还。不启动游戏。",
+        }),
         ...(holder.observations && { samples: holder.observations, sameDisplayReason: holder.sameDisplayReason, outcome: holder.check?.retestOutcome ?? holder.check?.outcome }),
         ...(holder.run?.passed === false && { reuseReason: "版本或任务依据已变化，无法复用。" }), ...(action === "retest" && { retestGranted }),
         ...(holder.reuseScope && { reusableAfterRelease: !!holder.run?.passed }),
         ...(holder.testMethod && !hold.stageRequired && !hold.shouldYield && (advice.next === "run" && (controlled ? action === "begin" : action === "acquire") || retestGranted) && {
           editMode: editModeCommands(project, holder.testMethod, holder.check && holder.check.resultAt + DIAGNOSIS_MS, holder.run?.id,
-            controlled && holder.run ? evidencePath(project, holder.run.id) : undefined, !!holder.plannedSamples, permit()),
+            (controlled || holder.acceptance) && holder.run ? evidencePath(project, holder.run.id) : undefined, !!holder.plannedSamples, permit(),
+            holder.acceptance ? holder.heldPid ?? undefined : undefined),
         }) };
     });
   }

@@ -1,4 +1,4 @@
-export type ResourceWaitReason = "occupied" | "reserved" | "checking" | "playing" | "compiling" | "refreshing" | "claimable" | "offered" | "unknown";
+export type ResourceWaitReason = "occupied" | "reserved" | "checking" | "playing" | "compiling" | "refreshing" | "unsaved" | "claimable" | "offered" | "unknown";
 
 /** Queue identity is (provider, resourceId). No project paths or private inbox messages on the wire. */
 export interface ResourceQueueEntry {

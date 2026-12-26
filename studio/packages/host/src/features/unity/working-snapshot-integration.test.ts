@@ -1,0 +1,359 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { removeTempDir } from "@amo-studio/testkit";
+import { Store } from "../../store/store.js";
+import { REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
+import { reviewGit } from "../repository/review-repository.js";
+import { pauseUnity } from "./acceptance-settings.js";
+import { BackgroundUnity } from "./background.js";
+import { bindUnityTestPlugin } from "./plugin.test-support.js";
+import { UnityVerification } from "./task-review.js";
+import type { UnityReviewRun } from "./shared-review.js";
+import { freezeWorkingSnapshot, isWorkingSnapshotValid } from "./working-snapshot.js";
+import { SNAPSHOT_LEASES_KEY } from "./working-snapshot-leases.js";
+
+let root: string, repo: string, head: string, workspaceId: string, session: string;
+let store: Store, plugin: ReturnType<typeof bindUnityTestPlugin>, verification: UnityVerification;
+const script = "Assets/Panel.cs";
+const siblingScript = "Assets/Hud.cs";
+const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+const refs = () => git("for-each-ref", "--format=%(objectname)", "refs/amo-verify/");
+const runs = () => JSON.parse(store.getKv(REVIEW_RUNS_KEY)?.value ?? "[]") as UnityReviewRun[];
+
+function localSession(status: "running" | "idle" = "idle", taskId = store.createTask({ title: "面板", workspaceId }).id) {
+  return store.createSession({ workspaceId, taskId, topicId: null, parentId: null, kind: "main", runtime: "codex", runtimeRef: null,
+    status, title: "快照", profileId: "test", writer: "workbench", options: { permission: "workspace-write" } }).id;
+}
+
+function recordedEdit(sessionId: string, path: string) {
+  store.appendItem({ id: randomUUID(), sessionId, type: "tool", name: "edit", kind: "edit", status: "completed", summary: "edit",
+    createdAt: new Date().toISOString(), files: [{ path, change: "update", added: 1, removed: 1 }] });
+}
+
+async function start(caller = session, snapshotPaths = [script]) {
+  const result = await verification.verifyUnityForTask(caller, { action: "start", mode: "compile", method: "", commit: head, snapshotPaths });
+  if (!("runId" in result) || !result.runId) throw new Error("个人验收未返回运行编号");
+  expect(result).toMatchObject({ source: "working-tree-snapshot", ephemeral: true, head });
+  expect(result.commit).not.toBe(head);
+  return { runId: result.runId, commit: result.commit };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "amo-studio-test-snapshot-"));
+  repo = join(root, "unity");
+  for (const child of ["Assets", "ProjectSettings", "Packages"]) mkdirSync(join(repo, child), { recursive: true });
+  writeFileSync(join(repo, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.0.30f1\n");
+  writeFileSync(join(repo, "Packages/manifest.json"), '{"dependencies":{}}');
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  writeFileSync(join(repo, script + ".meta"), "guid: 1234567890abcdef1234567890abcdef\n");
+  writeFileSync(join(repo, siblingScript), "class Hud {}\n");
+  writeFileSync(join(repo, siblingScript + ".meta"), "guid: 1234567890abcdef1234567890abcdee\n");
+  git("init", "-qb", "main");
+  git("config", "core.autocrlf", "false");
+  git("add", ".");
+  git("commit", "-qm", "baseline");
+  head = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, script), "class Panel { int number = 1; }\n");
+  const editor = join(root, "Unity.exe");
+  writeFileSync(editor, "inert fixture");
+  vi.stubEnv("AMO_STUDIO_UNITY_EDITOR", editor);
+  store = new Store(join(root, "studio.db"));
+  plugin = bindUnityTestPlugin(store);
+  pauseUnity(store, true);
+  verification = new UnityVerification(store);
+  workspaceId = store.addWorkspace({ name: "Unity", path: repo }).id;
+  session = localSession();
+  // The actual Host, Git index, isolation tree and verification plugin stay in use. Never reserve or spawn a real Editor.
+  vi.spyOn(BackgroundUnity.prototype, "reserve").mockResolvedValue(undefined);
+  vi.spyOn(BackgroundUnity.prototype, "start").mockImplementation((dir, _run, spec) => {
+    writeFileSync(join(dir, "editor.log"), "verified " + spec.commit);
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", evidence: {
+      nunitPassed: false, logVerified: true, completion: false, assertions: null, video: false,
+    } }));
+  });
+});
+
+afterEach(async () => {
+  await verification.reviews.stop();
+  await plugin.stop();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  store.close();
+  removeTempDir(root);
+});
+
+it.runIf(process.platform === "win32")("cancels an isolated request, releases its ref, keeps its original version and rejects another task's lookup", async () => {
+  const { runId, commit } = await start();
+  expect(runs()).toMatchObject([{ id: runId, state: "queued", commit, snapshot: { head, sessionId: session } }]);
+  expect(refs()).toBe(commit);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  const other = localSession();
+  await expect(verification.verifyUnityForTask(other, { action: "status", runId })).rejects.toThrow();
+  await expect(verification.verifyUnityForTask(other, { action: "log", runId })).rejects.toThrow();
+  writeFileSync(join(repo, script), "class Panel { int number = 2; }\n");
+  await verification.reviews.control({ action: "cancel", runId });
+  await vi.waitFor(() => expect(refs()).toBe(""), { timeout: 5_000 });
+  const history = await verification.verifyUnityForTask(session, { action: "status", runId });
+  expect(history).toMatchObject({ ephemeral: true, commit, matchesWorkingTree: false, outcome: { state: "failed", id: runId, ephemeral: true } });
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+}, 30_000);
+
+it.runIf(process.platform === "win32")("tests a dirty version in the plugin checkout, never upgrades the evidence when the same contents are later committed", async () => {
+  const { runId, commit } = await start();
+  const other = localSession();
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("ready"), { timeout: 25_000 });
+  const [run] = runs();
+  expect(BackgroundUnity.prototype.start).toHaveBeenCalledTimes(1);
+  expect(run?.project).not.toEqual(repo);
+  expect(run?.project && readFileSync(join(run.project, script), "utf8").trim()).toBe("class Panel { int number = 1; }");
+  expect(run?.sharing).toBeUndefined();
+  expect(run?.identity).toBeUndefined();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(git("diff", "--cached", "--name-only")).toBe("");
+  expect(existsSync(join(repo, "Library"))).toBe(false);
+  await vi.waitFor(() => expect(refs()).toBe(""), { timeout: 5_000 });
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId })).toMatchObject({
+    commit, matchesWorkingTree: true, ephemeral: true, outcome: { id: runId, ephemeral: true, state: "ready" },
+  });
+  await expect(verification.verifyUnityForTask(other, { action: "log", runId })).rejects.toThrow();
+  const sibling = localSession("idle", run!.taskId);
+  expect(await verification.verifyUnityForTask(sibling, { action: "status" })).toMatchObject({ history: [] });
+  await expect(verification.verifyUnityForTask(sibling, { action: "status", runId })).rejects.toThrow();
+  await expect(verification.verifyUnityForTask(sibling, { action: "log", runId })).rejects.toThrow();
+  git("commit", "-qam", "same contents");
+  expect(git("rev-parse", "HEAD^{tree}")).toBe(git("rev-parse", commit + "^{tree}"));
+  for (const caller of [session, other]) {
+    const live = await verification.verifyUnityForTask(caller, { action: "status" });
+    expect(live).toMatchObject({ commit: git("rev-parse", "HEAD") });
+    expect("outcome" in live && live.outcome).toBeUndefined();
+  }
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId })).toMatchObject({
+    commit, head, currentHead: git("rev-parse", "HEAD"), matchesWorkingTree: false, ephemeral: true, outcome: { id: runId, ephemeral: true },
+  });
+}, 45_000);
+
+it.runIf(process.platform === "win32")("does not enqueue or leak a snapshot on a failed launch or a conflicting writer", async () => {
+  await expect(verification.verifyUnityForTask(session, { action: "start", mode: "compile", method: "Invalid.Method", commit: head, snapshotPaths: [script] })).rejects.toThrow(/编译/);
+  expect(refs()).toBe("");
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  const writer = localSession("running");
+  store.updateSession(writer, { cwd: join(repo, "Assets") });
+  recordedEdit(writer, ".\\panel.cs");
+  await expect(start()).rejects.toThrow(/Panel\.cs.*写入记录/);
+  expect(refs()).toBe("");
+  expect(runs()).toHaveLength(0);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 25_000);
+
+it.runIf(process.platform === "win32")("freezes concurrent disjoint writes under one physical root against HEAD and compares only the chosen inputs", async () => {
+  store.updateSession(session, { status: "running" });
+  const other = localSession("running");
+  writeFileSync(join(repo, siblingScript), "class Hud { int counter = 1; }\n");
+  recordedEdit(session, script);
+  recordedEdit(other, join(repo, siblingScript));
+  const [a, b] = await Promise.all([start(), start(other, [siblingScript])]);
+  expect(runs()).toHaveLength(2);
+  expect(git("diff", "--name-only", head, a.commit)).toBe(script);
+  expect(git("diff", "--name-only", head, b.commit)).toBe(siblingScript);
+  expect(git("show", a.commit + ":" + siblingScript)).toBe("class Hud {}");
+  expect(git("show", b.commit + ":" + script)).toBe("class Panel {}");
+  writeFileSync(join(repo, siblingScript), "class Hud { int counter = 2; }\n");
+  expect(await start()).toEqual(a);
+  expect(runs()).toHaveLength(2);
+  await verification.reviews.control({ action: "cancel", runId: a.runId });
+  await verification.reviews.control({ action: "cancel", runId: b.runId });
+  await verification.reviews.snapshots.drain();
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId: a.runId })).toMatchObject({ matchesWorkingTree: true });
+  expect(await verification.verifyUnityForTask(other, { action: "status", runId: b.runId })).toMatchObject({ matchesWorkingTree: false });
+  expect(refs()).toBe("");
+}, 45_000);
+
+it.runIf(process.platform === "win32")("reserves overlapping inputs while freezing and queued, allowing a new caller immediately after cancellation", async () => {
+  const other = localSession("running");
+  const [first, second] = await Promise.allSettled([start(), start(other)]);
+  if (first.status !== "fulfilled") throw first.reason;
+  expect(second).toMatchObject({ status: "rejected", reason: { message: expect.stringMatching(/Panel\.cs.*另一任务/) } });
+  expect(refs()).toBe(first.value.commit);
+  await expect(start(other)).rejects.toThrow(/Panel\.cs.*另一任务/);
+  await verification.reviews.control({ action: "cancel", runId: first.value.runId });
+  const next = await start(other);
+  expect(next.runId).not.toBe(first.value.runId);
+  await verification.reviews.control({ action: "cancel", runId: next.runId });
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+}, 40_000);
+
+it.runIf(process.platform === "win32")("does not block a retry when the canceled request's ref was replaced by an external writer", async () => {
+  const original = await start();
+  const ref = "refs/amo-verify/" + runs()[0]!.snapshot!.snapshotId;
+  git("update-ref", ref, head, original.commit);
+  await verification.reviews.control({ action: "cancel", runId: original.runId });
+  await verification.reviews.snapshots.drain();
+  expect(git("rev-parse", ref)).toBe(head);
+  const replacement = await start(localSession());
+  await verification.reviews.control({ action: "cancel", runId: replacement.runId });
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe(head);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 35_000);
+
+it.runIf(process.platform === "win32")("revokes write permission during an asynchronous freeze and releases the path before another task retries", async () => {
+  const freeze = vi.spyOn(verification.reviews.snapshots, "freeze");
+  const pending = start();
+  expect(freeze).toHaveBeenCalledTimes(1);
+  store.updateSession(session, { options: { permission: "read-only" } });
+  await expect(pending).rejects.toThrow(/快照期间|只读/);
+  expect(runs()).toHaveLength(0);
+  expect(refs()).toBe("");
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  const retry = await start(localSession());
+  await verification.reviews.control({ action: "cancel", runId: retry.runId });
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 35_000);
+
+it.runIf(process.platform === "win32")("rejects conflicting inferred metadata before writing either blob to Git", async () => {
+  const file = "Assets/New.cs", other = localSession("running");
+  writeFileSync(join(repo, file), "class New {}\n");
+  writeFileSync(join(repo, file + ".meta"), "guid: 1234567890abcdef1234567890abcddd\n");
+  const blobs = [file, file + ".meta"].map(path => git("hash-object", "--path=" + path, "--", path));
+  recordedEdit(other, file + ".meta");
+  await expect(start(session, [file])).rejects.toThrow(/New\.cs\.meta.*写入记录/);
+  for (const oid of blobs) expect(() => git("cat-file", "-e", oid)).toThrow();
+  expect(refs()).toBe("");
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  store.updateSession(other, { status: "idle" });
+  const next = await start(session, [file]);
+  expect(git("diff", "--name-only", head, next.commit).split(/\r?\n/)).toEqual([file, file + ".meta"]);
+  await verification.reviews.control({ action: "cancel", runId: next.runId });
+}, 40_000);
+
+it.runIf(process.platform === "win32")("accepts ten simultaneous disjoint snapshots, rejects ten overlapping attempts and leaves the user's partial staging intact", async () => {
+  store.updateSession(session, { status: "running" });
+  const jobs = Array.from({ length: 10 }, (_, i) => {
+    const caller = i ? localSession("running") : session;
+    const path = i ? "Assets/View" + i + ".cs" : script;
+    if (i) writeFileSync(join(repo, path + ".meta"), "guid: " + String(i).padStart(32, "0") + "\n");
+    else git("add", "--", path); // Stage the first version, then edit on disk.
+    const source = "class View" + i + " { int value = " + (i + 100) + "; }";
+    writeFileSync(join(repo, path), source + "\n");
+    recordedEdit(caller, path);
+    return { caller, path, source };
+  });
+  const indexPath = git("rev-parse", "--path-format=absolute", "--git-path", "index");
+  const staged = readFileSync(indexPath);
+  const attempts = await Promise.allSettled(jobs.map(job => start(job.caller, [job.path])));
+  const active = attempts.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+  expect(new Set(active.map(a => a.runId)).size).toBe(10);
+  expect(new Set(active.map(a => a.commit)).size).toBe(10);
+  expect(refs().split(/\r?\n/).sort()).toEqual(active.map(a => a.commit).sort());
+  for (const [i, { commit }] of active.entries()) {
+    const { path, source } = jobs[i]!;
+    expect(git("diff", "--name-only", head, commit).split(/\r?\n/)).toEqual(i ? [path, path + ".meta"] : [script]);
+    expect(git("show", commit + ":" + path)).toBe(source);
+  }
+  const overlapping = await Promise.allSettled(jobs.map((job, i) => start(job.caller, [jobs[(i + 1) % jobs.length]!.path])));
+  for (const result of overlapping) expect(result).toMatchObject({ status: "rejected", reason: { message: expect.stringMatching(/已被另一任务/) } });
+  expect(runs()).toHaveLength(10);
+  await Promise.all(active.map(({ runId }) => verification.reviews.control({ action: "cancel", runId })));
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(git("branch", "--show-current")).toBe("main");
+  expect(git("show", ":" + script)).toBe("class Panel { int number = 1; }");
+  expect(readFileSync(indexPath)).toEqual(staged);
+  for (const { path, source } of jobs) expect(readFileSync(join(repo, path), "utf8")).toBe(source + "\n");
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 120_000);
+
+it.runIf(process.platform === "win32")("allows the same relative path in two separate Git worktrees despite a common repository", async () => {
+  const other = localSession("running"), checkout = join(root, "second");
+  git("worktree", "add", "--detach", checkout, head);
+  store.updateSession(other, { cwd: checkout });
+  writeFileSync(join(checkout, script), "class Panel { int number = 2; }\n");
+  recordedEdit(other, script);
+  const [a, b] = await Promise.all([start(), start(other)]);
+  expect(git("show", a.commit + ":" + script)).toContain("number = 1;");
+  expect(git("show", b.commit + ":" + script)).toContain("number = 2;");
+  await verification.reviews.control({ action: "cancel", runId: a.runId });
+  await verification.reviews.control({ action: "cancel", runId: b.runId });
+}, 40_000);
+
+it.runIf(process.platform === "win32")("does not run unrelated Git filters to validate, queue or look up a selected snapshot", async () => {
+  const { runId } = await start();
+  // The attribute exists only in the source worktree. A full status would try to clean this other task's file.
+  writeFileSync(join(repo, ".gitattributes"), "Assets/Hud.cs filter=unrelated\n");
+  git("config", "filter.unrelated.clean", "false");
+  git("config", "filter.unrelated.required", "true");
+  // Git can detect a different size without calling the filter. Keep the original byte count.
+  writeFileSync(join(repo, siblingScript), "class Aux {}\n");
+  expect(() => git("status", "--porcelain")).toThrow();
+  expect(await verification.verifyUnityForTask(session, { action: "precheck", snapshotPaths: [script], commit: head }))
+    .toMatchObject({ ephemeral: true, snapshotPaths: [script] });
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("ready"), { timeout: 25_000 });
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId })).toMatchObject({
+    snapshotPaths: [script], matchesWorkingTree: true, outcome: { state: "ready" },
+  });
+  expect(await verification.verifyUnityForTask(session, { action: "log", runId })).toMatchObject({ content: expect.stringContaining("verified") });
+}, 40_000);
+
+it.runIf(process.platform === "win32")("rechecks the task's permission after waiting and still allows reading its history", async () => {
+  const { runId } = await start();
+  const taskId = store.getSession(session)!.taskId!;
+  store.updateTask(taskId, { column: "done" });
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 10000 });
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId })).toMatchObject({ outcome: { state: "failed" } });
+  await expect(start()).rejects.toThrow();
+}, 30_000);
+
+it.runIf(process.platform === "win32")("deduplicates an in-flight freeze, survives restart and reaps only the local orphan", async () => {
+  const [first, second] = await Promise.all([start(), start()]);
+  expect(second).toEqual(first);
+  expect(runs()).toHaveLength(1);
+  expect(refs()).toBe(first.commit);
+  // An interrupted precheck owns a lease but has no queued run. Another Host can use this repository too.
+  const input = { cwd: repo, head, paths: [script], projectPath: repo, taskId: store.getSession(session)!.taskId!, sessionId: session };
+  const interrupted = await verification.reviews.snapshots.freeze(workspaceId, input);
+  const foreign = await freezeWorkingSnapshot(input);
+  await verification.reviews.stop();
+  await plugin.stop();
+  const path = store.path;
+  store.close();
+  store = new Store(path);
+  plugin = bindUnityTestPlugin(store);
+  verification = new UnityVerification(store);
+  verification.reviews.resume();
+  await verification.reviews.snapshots.drain();
+  expect(isWorkingSnapshotValid(repo, interrupted)).toBe(false);
+  expect(isWorkingSnapshotValid(repo, foreign)).toBe(true);
+  expect(isWorkingSnapshotValid(repo, runs()[0]!.snapshot!)).toBe(true);
+  await expect(start(localSession())).rejects.toThrow(/Panel\.cs.*另一任务/);
+  await verification.reviews.control({ action: "cancel", runId: first.runId });
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe(foreign.commit);
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 45_000);
+
+it.runIf(process.platform === "win32")("checks a personal snapshot without launching Unity or retaining its checkout or ref", async () => {
+  const result = await verification.verifyUnityForTask(session, { action: "precheck", commit: head, snapshotPaths: [script] });
+  expect(result).toMatchObject({ ephemeral: true, source: "working-tree-snapshot", checkedMeta: 1 });
+  expect(result.commit).not.toBe(head);
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(refs()).toBe("");
+  expect(store.getKv(SNAPSHOT_LEASES_KEY)).toBeUndefined();
+  expect(runs()).toHaveLength(0);
+  expect(BackgroundUnity.prototype.reserve).not.toHaveBeenCalled();
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 25_000);

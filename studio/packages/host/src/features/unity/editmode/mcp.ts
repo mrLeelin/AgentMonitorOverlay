@@ -14,13 +14,13 @@ export function editModeTools({ caller, service }: ModuleToolContext<"unity">): 
       action: z.enum(["discover", "begin", "acquire", "status", "progress", "result", "retest", "release", "cancel", "confirm", "reuse"]),
       runId: z.string().uuid().optional().describe("For versioned passed results, copy runId and testMethod from the script output."),
       newTest: z.object({ targetFile: z.string().min(1).max(1024), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict().optional()
-        .describe("Acquire only. Optional new Editor-only test prepared at discover.stagingFile. Provide the SAME workspace-relative business file and SHA256 of the draft, never a destination. Use install only after a safe grant."),
+        .describe("Legacy field. New foreground verification cannot install tests or modify project files."),
       targetFile: z.string().trim().min(1).max(1024).optional().describe("For discover, use the task's workspace-relative production source file. Infer test placement without requesting a directory."),
       sameDisplayReason: z.string().trim().min(1).max(1000).optional().describe("Freeze the design rule for identical expected displays with plannedSamples on acquire and reuse."),
       plannedSamples: z.array(z.object({ input: z.string().trim().min(1).max(1000), expected: z.string().trim().min(1).max(1000) }).strict()).min(2).max(20).optional()
-        .describe("Freeze independent input and expected fields before acquisition. Repeat exactly for reuse. Dynamic tests use the isolated inputReader returned by discover."),
+        .describe("Freeze independent input and expected fields before acquisition. Repeat exactly for reuse. Only use tests that already read these isolated samples."),
       changes: z.array(z.object({ path: z.string().max(300), before: z.string().regex(/^[0-9a-f]{64}$/).nullable(), after: z.string().regex(/^[0-9a-f]{64}$/) }).strict()).min(1).max(32).optional()
-        .describe("Only for acquire with testMethod AND reuseScope, never purpose=compile or inspect. Planned Assets/... files including metadata, SHA256 before (null for new) and after. Do not write until acquired and inspected. Call begin after import."),
+        .describe("Legacy field. Never write project files for foreground verification."),
       preferReuse: z.boolean().optional().describe("On acquire with a prepared testMethod and reuseScope, use a matching released receipt first. A miss acquires normally. A reused response grants no Editor access. Omit when files or test installation will change."),
       reuseScope: z.object({ entry: z.string().trim().min(1).max(320), sampleVersion: z.string().trim().min(1).max(320), environment: z.string().trim().min(1).max(320) }).strict().optional()
         .describe("On acquire or reuse, supply production entry, sample version, and environment (Editor version and target). Reuse is limited to the same card, project and exact EditMode test."),
@@ -34,8 +34,9 @@ export function editModeTools({ caller, service }: ModuleToolContext<"unity">): 
     }).strict();
     ordinary.push({
       name: "unity_editor_slot", title: "协调原项目 Unity Editor 占用",
-      description: ambiguous ? "Mixed workspace. Only for an actual editor test: call discover with the production targetFile first. Ordinary project work uses its own tools. Never guess a project." : "Never install the shared AMO framework into a Unity project. Zero-write checks use existing tests only. Discover EditMode test locations from targetFile. Do not ask for a test directory. For dynamic UI freeze plannedSamples with reuseScope on acquire, use begin after checking the scene and any planned changes, then run the returned script. Report result from CLI without supplying observations. For repeatable checks write or reuse an EditMode Test offline, then acquire with testMethod. Use fixtures and assertions, never start gameplay, enter PlayMode, click through live UI or repeatedly eval. Avoid triggering reloads while others test. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. While inspectionOnly, only inspect for interrupted work. Confirm with that inspectionId once safe and acquire again. Optional reuseScope pins one original-project test. For reuse pass the exact same method, inputs and environment. Check project, version, existing Editor and scene before running editMode.powershell. Report result with outcome immediately. status gives heldMs and waitingCount. Check after 5 minutes, report progress with stage at 10 minutes. Finish ongoing work safely and yield if others wait. Only retestGranted=true allows one quick retry within two minutes. Restore your changes and release before analysis. Cancel unwanted waits. Formal verification is separate.",
-      inputSchema: slot.shape, readOnly: false, autoApprove: true,
+      description: ambiguous ? "Mixed workspace. Only for an actual editor test: call discover with the production targetFile first. Ordinary project work uses its own tools. Never guess a project." : "Use status to check the local desktop user's acceptance setting. Never acquire the original Editor for new background requests. Existing foreground tickets keep their original route. Only inspect, compile or run a prepared EditMode test on the already open original Editor. Never inject tests, write project files, start games or switch to PlayMode. For a mixed project use discover with targetFile. For dynamic UI freeze plannedSamples with reuseScope, check the scene before begin and use only measured observations. For compile or inspect use purpose without changes or a test method. When queued, wait for notification then acquire again. Only acquired permits use. While inspectionOnly, check for interrupted work before confirming inspectionId. Verify the project and unsaved scene before running editMode.powershell. Report result and release. Use retest only when granted. Cancel unwanted waits. Formal verification is separate.",
+      // Retained sessions can still send old arguments; reject them at invocation without advertising write access.
+      inputSchema: slot.omit({ changes: true, newTest: true }).shape, readOnly: false, autoApprove: true,
       run: args => writeAsync(caller, async c => {
         if (args.action === "acquire" && (args.purpose === "inspect" || args.purpose === "compile")) {
           const invalid = Object.keys(args).filter(k => !["action", "purpose", "projectPath"].includes(k));
@@ -45,7 +46,7 @@ export function editModeTools({ caller, service }: ModuleToolContext<"unity">): 
             const retry = { action: "acquire", purpose: args.purpose, projectPath: project.data };
             throw new HostError("bad_request", "用途 " + args.purpose + " 不接受 " + invalid.join("、") +
               "。未新增排队或改动授权。仅检查或编译已有文件时可重试 " + JSON.stringify(retry) +
-              "。如需按改动清单验证，请保留清单，移除 purpose 并提供 testMethod 和 reuseScope。");
+              "。前台验收不接收写入清单。");
           }
         }
         const parsed = slot.safeParse(args);
@@ -68,6 +69,13 @@ export function editModeTools({ caller, service }: ModuleToolContext<"unity">): 
         }
         if (!["status", "cancel", "release"].includes(parsed.data.action) && !canUseUnityEditorSlot(service.store, c.sessionId))
           throw new HostError("conflict", "本会话当前范围不可使用编辑器。");
+        if (parsed.data.action === "status") {
+          const status = service.editorSlots.request(c.sessionId, "status", parsed.data.projectPath);
+          const next = service.editorSlots.routeFor(c.sessionId);
+          const active = "project" in status && status.project ? service.editorSlots.currentRoute(c.sessionId, status.project) : undefined;
+          return { ...status, acceptance: active ?? next, ...(active && active.revision !== next?.revision && { nextAcceptance: next }),
+            ...(!active && next?.mode === "background" && { note: "当前采用后台验收，原工程可用状态不代表可以借用。" }) };
+        }
         if (parsed.data.action === "acquire") return service.editorSlots.acquireWhenIdle(c.sessionId, parsed.data.projectPath, parsed.data);
         return service.editorSlots.withPreparedSnapshot(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data, () =>
           service.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data));

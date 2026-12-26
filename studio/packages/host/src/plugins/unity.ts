@@ -3,7 +3,7 @@ import type { PluginOperation, PluginRegistration } from "./sdk.js";
 
 const runKind = z.enum(["compile", "test", "sequence", "window", "manual"]);
 const editorArg = z.enum([
-  "-batchmode", "-projectPath", "-logFile", "-buildTarget", "-runTests", "-testPlatform", "PlayMode",
+  "-batchmode", "-projectPath", "-logFile", "-buildTarget", "-runTests", "-testPlatform", "PlayMode", "EditMode",
   "-testFilter", "-testResults", "-quit", "-executeMethod", "$project", "$log", "$target", "$test", "$results", "$method",
 ]);
 const recipe = z.strictObject({ kind: runKind, args: z.array(editorArg).min(4).max(15), waitForCompletion: z.boolean(), framework: z.literal("1.0.0").optional() });
@@ -22,8 +22,8 @@ export type UnityRunEvidence = z.infer<typeof unityRunEvidence>;
 declare module "./sdk.js" {
   interface PluginOperations {
     "unity.planRun": PluginOperation<{
-      mode?: "compile" | "test" | "visual";
-      method: "none" | "playmode" | "editor";
+      mode?: "compile" | "test" | "visual" | "editmode";
+      method: "none" | "playmode" | "editor" | "editmode";
       hasBuildTarget: boolean;
       automated: boolean;
     }, { ok: true; recipe: UnityRecipe } | { ok: false }>;
@@ -47,6 +47,7 @@ export const unityOperations = {
 
 export const unityPlugin = {
   id: "unity", name: "Unity 验收", version: "1.0.0", apiVersion: 1, preinstalled: true,
-  description: "为本地任务和工单编排 Unity 编译、PlayMode 测试及画面验收，并核对运行证据。",
+  settingsPage: "unity-verification",
+  description: "分别设置团队工单和个人任务的验收方式，管理后台 Unity、工程目录、测试与画面证据。",
   permissions: ["unity.verify"], operations: ["unity.planRun", "unity.assessRun"], tools: [], events: [],
 } as const satisfies PluginRegistration;

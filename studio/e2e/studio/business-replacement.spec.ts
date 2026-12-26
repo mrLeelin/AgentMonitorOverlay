@@ -42,6 +42,10 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
     const runtime = service.runtime;
     const verification = service.unity;
     const plugins = service.internalPlugins;
+    const standard = ["usage", "automation", "memory", "remote", "desktop"];
+    const expected = [...standard, ...(unity ? ["unity"] : []), ...(teamPlatform ? ["gorilla", "orders", "chat"] : [])];
+    const enabledPlugins = () => plugins.list().filter(p => p.enabled).map(p => p.id);
+    expect(enabledPlugins()).toEqual(expected);
     const orders = teamPlatform ? service.teamTasks : undefined;
     expect(!!verification).toBe(unity);
     expect(service.hasTeamPlatform).toBe(teamPlatform);
@@ -67,6 +71,10 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
       return { status: response.status, body: await response.json() };
     };
     const readBack = async () => {
+      expect(enabledPlugins()).toEqual(expected);
+      const summary = await fetch(address + "/api/unity/summary", { headers });
+      expect(summary.status).toBe(unity ? 200 : 404);
+      expect(await summary.json()).toMatchObject(unity ? { state: "off", waiting: 0, paused: false } : { error: { code: "not_found" } });
       const usage = await fetch(address + "/api/stats/tokens", { headers });
       expect(usage.status).toBe(200);
       expect(await usage.json()).toMatchObject({ days: [], turns: 0, models: [] });
@@ -95,12 +103,12 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
     const switchable = [...(teamPlatform ? ["orders", "chat", "gorilla"] : []), ...(unity ? ["unity"] : [])];
     for (const id of switchable) await plugins.change(id, { action: "disable" });
     const checkDisabled = async () => {
-      for (const path of ["/api/team-board/gorilla/status", "/api/team-board/reply-settings", "/api/gorilla/chat/attention"]) {
+      for (const path of ["/api/team-board/gorilla/status", "/api/team-board/reply-settings", "/api/gorilla/chat/attention", "/api/unity/summary", "/api/unity/console"]) {
         const result = await fetch(address + path, { headers });
         expect(result.status).toBe(404);
         expect(await result.json()).toMatchObject({ error: { code: "not_found" } });
       }
-      expect(plugins.list().filter(p => p.enabled).map(p => p.id)).toEqual(["usage"]);
+      expect(enabledPlugins()).toEqual(standard);
       expect(plugins.list().find(p => p.id === "usage")?.state).toBe("running");
     };
     await checkDisabled();

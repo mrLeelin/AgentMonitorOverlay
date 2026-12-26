@@ -325,11 +325,13 @@ it.skipIf(process.platform !== "win32").each([true, false])("cleans only the reg
   process.env.AMO_STUDIO_UNITY_EDITOR = editor;
   cleanup.push(() => { if (editorVar === undefined) delete process.env.AMO_STUDIO_UNITY_EDITOR; else process.env.AMO_STUDIO_UNITY_EDITOR = editorVar; });
 
-  expect(value(await call({ action: "status" }))).toMatchObject({ commit, blocked: expect.stringContaining("验收树缺失") });
+  // Personal runs may now provision the first tree. A status query must still leave the disk alone.
+  const initial = value(await call({ action: "status" }));
+  expect(initial.commit).toBe(commit);
+  expect(initial.blocked).toBeUndefined();
   expect(await call({ action: "start", method, commit: base })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("不一致") }] });
-  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("验收树缺失") }] });
   expect(existsSync(join(root, "plane-unity"))).toBe(false);
-  if (!teamPlatform) expect(value(await call({ action: "status" })).blocked).toContain("只复用已登记");
+  expect(existsSync(join(root, "plugins", "unity"))).toBe(false);
   expect(await call({ action: "start", method, commit, taskId: other.id })).toMatchObject({ isError: true });
   expect(await call({ action: "report" })).toMatchObject({ isError: true });
 

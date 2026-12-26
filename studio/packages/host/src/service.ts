@@ -249,6 +249,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.retention = moduleRetention(this, this.integrations.installed);
     this.lifecycle.onStop(() => this.retention.stop());
     this.config.internalPlugins = () => this.internalPlugins.list();
+    this.config.orderVerification = {
+      pending: () => !!this.unity?.reviews.hasPendingOrders(),
+      resume: () => this.unity?.reviews.resume(),
+    };
     this.lifecycle.onStop(() => this.internalPlugins.stop());
     this.externalPlugins = new ExternalPluginManager({
       store,

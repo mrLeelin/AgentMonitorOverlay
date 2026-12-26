@@ -1,0 +1,99 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTempDir } from "@amo-studio/testkit";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { eligibleChanges, transitionAssets } from "./resident-transition.js";
+
+let cwd: string;
+const guid = "abcdef0123456789".repeat(2);
+const nonce = "attempt";
+const scriptPath = "Assets/Tests/Test.cs";
+const prefabPath = "Assets/Widget.prefab";
+const metadata = "fileFormatVersion: 2\nguid: " + guid + "\n";
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(realpathSync(tmpdir()), "amo-transition-"));
+  mkdirSync(join(cwd, "Assets/Tests"), { recursive: true });
+  for (const path of [scriptPath, prefabPath]) {
+    writeFileSync(join(cwd, path), "v1");
+    writeFileSync(join(cwd, path + ".meta"), metadata);
+  }
+});
+afterEach(() => removeTempDir(cwd));
+
+function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "mvid" | "attachment" | "assembly" | "dependency" | "metadata" | "no-op" | "sync" | "reload") {
+  const phases: string[] = [];
+  let before = true;
+  const send = vi.fn(async (script: string) => {
+    if (script.includes("StartAssetEditing")) { phases.push("freeze"); return reject === "freeze" ? "dirty" : "frozen"; }
+    if (script.includes("StopAssetEditing")) {
+      phases.push("import");
+      if (reject === "reply-lost") throw new Error("Pipeline listener restarted");
+      return "importing";
+    }
+    phases.push(before ? "before" : "after");
+    return paths.map(path => {
+      const bytes = readFileSync(join(cwd, path));
+      const value = before || reject === "mvid" ? "1" : "2";
+      const loaded = path === scriptPath ? value.repeat(8) + "-3429-4439-a8de-4144d33b0258" : value.repeat(64);
+      return { path, hash: createHash("sha256").update(bytes).digest("hex"), guid: !before && reject === "attachment" ? "e".repeat(32) : guid,
+        dependency: (before || reject === "dependency" ? "c" : "d").repeat(32), loaded,
+        assembly: path === prefabPath ? "" : !before && reject === "assembly" ? "Changed" : "User.Tests" };
+    });
+  });
+  const sync = vi.fn(async () => {
+    phases.push("sync");
+    if (reject === "sync") throw new Error("incomplete");
+    if (reject === "no-op") return;
+    for (const path of paths) {
+      writeFileSync(join(cwd, path), "v2");
+      if (reject === "metadata") writeFileSync(join(cwd, path + ".meta"), metadata + "order: 0\n");
+    }
+  });
+  const wait = vi.fn(async () => {
+    phases.push("reload");
+    before = false;
+    if (reject === "reload") throw new Error("stale");
+  });
+  const ctx = { pid: 1234, project: cwd, generation: "gen", version: "6000.3.6f1" };
+  return { phases, send, sync, run: () => transitionAssets(cwd, ctx, paths, nonce, send, sync, wait) };
+}
+
+it("rejects out-of-scope files, aliases, duplicates and oversized batches", () => {
+  for (const paths of [[], ["../x.cs"], ["Assets/sub/../y.cs"], ["Assets/a\\b.cs"], ["Assets/.x.cs"], ["Assets/a.cs.meta"],
+    ["Assets/sub:/x.cs"], ["Assets/S.cs", "Assets/s.cs"], ["Packages/a.cs"], Array.from({ length: 9 }, (_, i) => "Assets/" + i + ".cs")])
+    expect(eligibleChanges(paths)).toBe(false);
+  expect(eligibleChanges(["Assets/测试/奖励.prefab", "Assets/A B.cs"])).toBe(true);
+});
+
+it("finishes both the managed module and prefab handshakes before a new Git version is reusable", async () => {
+  const f = fixture([scriptPath, prefabPath], "reply-lost");
+  await f.run();
+  expect(f.phases).toEqual(["before", "freeze", "sync", "import", "reload", "after"]);
+  const cmds = f.send.mock.calls.map(([source]) => source);
+  expect(cmds[1]).toContain("LockReloadAssemblies");
+  expect(cmds[1]).toContain("DisallowAutoRefresh");
+  expect(cmds[2]).toContain("AllowAutoRefresh");
+  expect(cmds[2]).toContain("UnlockReloadAssemblies");
+  expect(cmds[3]).toContain("ModuleVersionId");
+  expect(cmds[3]).toContain("GetAssetDependencyHash");
+  expect(cmds[3]).toContain("PrefabAssetType.Regular");
+});
+
+it.each(["freeze", "mvid", "attachment", "assembly", "dependency", "metadata", "no-op", "sync", "reload"] as const)(
+  "never accepts an incomplete transition (%s)", async issue => {
+    const f = fixture([scriptPath, prefabPath], issue);
+    await expect(f.run()).rejects.toThrow();
+    if (issue === "freeze") expect(f.sync).not.toHaveBeenCalled();
+    if (issue === "sync") expect(f.phases).not.toContain("import");
+  });
+
+it("cannot start a sync without existing metadata for both versions", async () => {
+  writeFileSync(join(cwd, scriptPath + ".meta"), "");
+  const f = fixture([scriptPath]);
+  await expect(f.run()).rejects.toThrow();
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.sync).not.toHaveBeenCalled();
+});

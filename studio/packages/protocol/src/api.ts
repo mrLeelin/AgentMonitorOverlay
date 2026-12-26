@@ -809,6 +809,10 @@ export interface HostRoutes
   "GET /api/stats/tokens": { req: void; res: TokenStats };
   "GET /api/stats/deliveries": { req: void; res: DeliveryStats };
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
+  "GET /api/unity/summary": { req: void; res: import("./unity-console.js").UnitySummary };
+  "GET /api/unity/console": { req: void; res: import("./unity-console.js").UnityConsole };
+  "GET /api/unity/storage": { req: void; res: import("./unity-storage.js").UnityStorage };
+  "POST /api/unity/control": { req: import("./unity-console.js").UnityControl; res: import("./unity-console.js").UnityConsole };
   "POST /api/desktop-assistant/plan": { req: import("./internal-plugins.js").DesktopAssistantRequest; res: import("./internal-plugins.js").DesktopAssistantPlan };
   "POST /api/external-plugins/preview": { req: { source: string }; res: ExternalPreview };
   "PUT /api/external-plugins/:id": { req: ExternalChange; res: StudioSettings };

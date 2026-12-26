@@ -111,6 +111,7 @@ it("excludes unknown targets, a different Editor, recipe, workspace, tree, metho
   expect(await reuseIdentity(reversed, dir, recipe)).toBe(await reuseIdentity(batch, dir, recipe));
   expect(batch.additionalTests[0]).toBe("Fixture.Second");
   const key = await reuseIdentity(run, dir, recipe);
+  expect(await reuseIdentity({ ...run, noGraphics: true }, dir, recipe)).not.toBe(key);
   expect(key).toBeTruthy();
   const framework = { version: "1.0.0", id: "a", required: true, loaded: false };
   const pinned = { ...run, framework, kitDigest: "digest-a" };

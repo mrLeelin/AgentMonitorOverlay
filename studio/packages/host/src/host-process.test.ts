@@ -83,6 +83,30 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
   return data;
 }
 
+it("starts the workbench with unreadable Unity records, protects the queue and resumes after the records are restored", async () => {
+  mkdirSync(dataDir);
+  const db = new Store(join(dataDir, "studio.db"));
+  const broken = '[{"id":"incomplete"';
+  db.setKv(REVIEW_RUNS_KEY, broken);
+  db.close();
+  const host = await boot({ unity: true, teamPlatform: false });
+  const { service } = host;
+  expect(await call(host, "GET", "/api/health")).toMatchObject({ ok: true });
+  expect(await call(host, "GET", "/api/state")).toHaveProperty("tasks");
+  expect(await call(host, "GET", "/api/unity/summary")).toMatchObject({ state: "error", paused: true });
+  for (const path of ["console", "storage", "control"]) {
+    const request = path === "control" ? call(host, "POST", "/api/unity/control", { action: "resume" }) : call(host, "GET", "/api/unity/" + path);
+    await expect(request).rejects.toThrow(/409.*验收记录/);
+  }
+  expect(service.store.getKv(REVIEW_RUNS_KEY)?.value).toBe(broken);
+  expect(service.store.getKv("unity.acceptance.paused")).toBeUndefined();
+  expect(service.unity!.reviews.hasActiveWork()).toBe(false);
+  expect(service.unity!.reviews.fenceRestart(true)).toBe(true);
+  service.unity!.reviews.fenceRestart(false);
+  service.store.setKv(REVIEW_RUNS_KEY, "[]");
+  expect(await call(host, "POST", "/api/unity/control", { action: "resume" })).toMatchObject({ paused: false, state: "off" });
+});
+
 it("combines startup preferences with immutable shipped modules", () => {
   expect(hostModules({})).toEqual({ unity: true, teamPlatform: true });
   for (const unity of [true, false]) for (const teamPlatform of [true, false]) {

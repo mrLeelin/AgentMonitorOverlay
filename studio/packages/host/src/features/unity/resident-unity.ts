@@ -1,0 +1,356 @@
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstat, mkdir, open, readdir, realpath } from "node:fs/promises";
+import { constants, setPriority } from "node:os";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { createInterface } from "node:readline";
+import { pipeline } from "node:stream/promises";
+import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
+import type { UnityLaunch } from "./shared-process.js";
+import { batchTestName, ensureUnityShortPath, sequenceEditorArgs, sequenceEditorEnv } from "./shared-sequence.js";
+import { finishScript, readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
+import { eligibleChanges, transitionAssets } from "./resident-transition.js";
+import { UnityBuildFailure } from "./diagnostics.js";
+import { unityEditorEnv as isolatedEnv } from "./editor-env.js";
+
+const exec = promisify(execFile);
+const unityVersion = "6000.3.6f1";
+type Request = Pick<UnityLaunch, "mode" | "cwd" | "editor" | "method" | "buildTarget"> & { noGraphics?: true };
+type Target = { cwd: string; editor: string; commit: string; buildTarget?: string; noGraphics?: true };
+type Instance = Target & { child: ChildProcess; cli: string; ctx: ResidentContext; exited: Promise<void>; logPath: string; started: number; runId?: string; stopping?: Promise<void>; reloaded?: string };
+type Status = { state: "idle" | "running" | "closed"; pid?: number; editor?: string; cwd?: string; logPath?: string; runId?: string; started?: number; reason?: string };
+
+function regularText(path: string, limit = 128 * 1024) {
+  const st = lstatSync(path);
+  if (!st.isFile() || st.size > limit || relative(path, realpathSync(path))) throw new Error("Unity 文件指向其他目录、类型不符或超过限制。");
+  return readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+}
+
+function officialCli() {
+  const home = process.env.LOCALAPPDATA;
+  if (!home || !isAbsolute(home)) return;
+  const path = join(home, "Unity", "bin", "unity.exe");
+  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() && !relative(path, realpathSync(path))) return path;
+}
+
+// Only versions exercised together are eligible. A project-embedded copy of a package can shadow the lock.
+export function residentProjectReason(cwd: string, playMode = false): string | undefined {
+  try {
+    if (!isAbsolute(cwd) || relative(cwd, realpathSync(cwd))) return "未确认隔离工程的物理位置。";
+    const version = regularText(join(cwd, "ProjectSettings", "ProjectVersion.txt"), 4096).match(/^m_EditorVersion:\s*([^\s]+)/m)?.[1];
+    if (version !== unityVersion) return "该 Editor 版本尚未验证常驻运行，使用单次批处理。";
+    const packages = join(cwd, "Packages");
+    const declared = JSON.parse(regularText(join(packages, "manifest.json"))).dependencies;
+    const locked = JSON.parse(regularText(join(packages, "packages-lock.json"), 2 * 1024 * 1024)).dependencies;
+    const pipeline = locked["com.unity.pipeline"], tests = locked["com.unity.test-framework"];
+    if (pipeline?.source !== "registry" || pipeline.url !== "https://packages.unity.com" || pipeline.version !== "1.1.0" ||
+        tests?.source !== "builtin" || tests.version !== "1.6.0" ||
+        ["com.unity.pipeline", "com.unity.test-framework"].some(id => declared[id] !== locked[id].version || lstatSync(join(packages, id), { throwIfNoEntry: false }))) {
+      return "需要工程已安装官方 Unity Pipeline 1.1.0 和内置 Test Framework 1.6.0，当前使用单次批处理。";
+    }
+    // Only accept the default reload or a project that already opts out of domain reload. Never
+    // modify these settings or substitute the Pipeline summary for the original XML.
+    if (playMode) {
+      // On its first PlayMode run Unity writes this file into a previously untouched checkout. Keep
+      // such projects on the existing disposable process so the ordinary checkout recovery can run.
+      if (!lstatSync(join(cwd, "ProjectSettings", "SceneTemplateSettings.json"), { throwIfNoEntry: false })?.isFile())
+        return "首次播放可能生成场景模板设置，使用单次后台进程并在退出后核对验收树。";
+      const settings = regularText(join(cwd, "ProjectSettings", "EditorSettings.asset"));
+      if (!/^  m_EnterPlayModeOptionsEnabled: [01]\r?$/m.test(settings) || !/^  m_EnterPlayModeOptions: [01]\r?$/m.test(settings))
+        return "此工程的播放模式配置无法保证保留本次测试回调，使用单次批处理获取原始 NUnit 报告。";
+    }
+  } catch { return "无法确认工程内已有的常驻测试入口，使用单次批处理。"; }
+}
+
+function eligible(spec: Request) {
+  if (spec.mode === "compile") return "仅编译使用单次批处理。";
+  if ((spec.mode === "editmode" || spec.mode === "test") && !spec.noGraphics)
+    return "纯测试仅在明确无需图形时试用常驻，当前使用单次批处理。";
+  if ((spec.mode === "visual" || !spec.mode) && spec.noGraphics) return "画面验收需要图形设备。";
+  if (process.platform !== "win32") return "此系统暂不支持后台常驻。";
+  try {
+    if (!batchTestName(spec.method, spec.mode)) return "常驻运行需要已登记的测试方法。";
+    if (!officialCli()) return "本机未找到 Unity 官方命令行工具，使用单次批处理。";
+    if (!isAbsolute(spec.editor) || basename(spec.editor).toLowerCase() !== "unity.exe" || !lstatSync(spec.editor).isFile() ||
+        relative(spec.editor, realpathSync(spec.editor))) return "未确认 Unity Editor 路径。";
+  } catch { return "无法确认常驻 Editor 或测试入口，使用单次批处理。"; }
+  return residentProjectReason(spec.cwd, spec.mode !== "editmode");
+}
+
+function alive(s: Instance) { return s.child.exitCode === null && s.child.signalCode === null && !!s.child.pid; }
+
+// Never discover Editors globally. The Pipeline descriptor belongs to our launch; credentials stay inside
+// Unity's CLI. Do not forward Editor output, environment or CLI error objects into status or host logs.
+function connected(s: Instance): boolean {
+  if (!alive(s)) return false;
+  try {
+    const library = join(s.cwd, "Library");
+    const descriptor = JSON.parse(regularText(join(library, "Pipeline", ".unity-pipeline-port"), 64 * 1024));
+    const editor = JSON.parse(regularText(join(library, "EditorInstance.json"), 16 * 1024));
+    return descriptor.mode === "batchmode" && descriptor.pid === s.ctx.pid && editor.process_id === s.ctx.pid &&
+      descriptor.unityVersion === s.ctx.version && !relative(s.cwd, realpathSync(descriptor.projectPath)) &&
+      !relative(s.cwd, realpathSync(s.ctx.project)) && !relative(s.editor, realpathSync(editor.app_path));
+  } catch { return false; }
+}
+
+async function command(s: Instance, code?: string, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
+  if (!connected(s)) throw new UnityBuildFailure("后台 Unity 的项目或进程身份无法确认。");
+  try {
+    const args = ["--json", "--non-interactive", "--no-pager", "command", "--project-path", s.ctx.project, "--pid", String(s.ctx.pid), "--result-only"];
+    const result = await exec(s.cli, [...args, ...(code ? ["script", "eval", code] : ["editor", "quit"])],
+      { cwd: dirname(s.logPath), windowsHide: true, timeout: code ? 30_000 : 5000, maxBuffer: 64 * 1024, signal, env: isolatedEnv() });
+    return JSON.parse(result.stdout);
+  } catch {
+    signal?.throwIfAborted();
+    throw new UnityBuildFailure("后台 Unity 命令未正常完成，已停止复用。请检查隔离工程的 Pipeline 和编译日志。");
+  }
+}
+
+function closing(s: Instance) {
+  return s.stopping ??= (async () => {
+    if (alive(s) && connected(s)) {
+      await command(s).catch(() => {});
+      if (alive(s)) await Promise.race([s.exited, wait(5000, undefined, { ref: false })]);
+    }
+    if (alive(s)) s.child.kill(); // The original ChildProcess handle, never a PID resolved from disk.
+    await s.exited;
+  })();
+}
+
+async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string) {
+  // The official Pipeline listener needs a few ticks after startup/reload, and may rebind its port.
+  const deadline = Date.now() + (afterReload ? 120_000 : 15 * 60_000);
+  let retries = 0;
+  while (Date.now() < deadline && alive(s)) {
+    signal.throwIfAborted();
+    if (connected(s)) {
+      const result = await command(s, readyScript(s.ctx, process.pid, afterReload), signal).catch(error => {
+        if (++retries > 3) throw error;
+        return "wait";
+      });
+      if (result === "ready") return;
+      if (result !== "wait") throw new UnityBuildFailure("无法确认后台 Editor 版本、平台、场景初始状态或编译结果，已停止复用。");
+    }
+    await wait(500, undefined, { signal });
+  }
+  throw new UnityBuildFailure(alive(s) ? "后台 Unity 初始化或域重载超时，未启动测试。" : "后台 Unity 在就绪之前退出。");
+}
+
+async function verifyFile(path: string) {
+  const info = await lstat(path);
+  if (!info.isFile() || !info.size || info.nlink !== 1 || relative(path, await realpath(path))) throw new UnityBuildFailure("本轮 Unity 产物为空、类型无效或指向其他文件。");
+  return info;
+}
+
+// The session log remains outside every evidence directory. Each round owns only the bytes logged after
+// its handshake. Never rewrite a previous editor.log while retaining the process for another request.
+async function copyLog(s: Instance, dir: string, from: number, nonce?: string) {
+  const to = (await verifyFile(s.logPath)).size;
+  if (to <= from) throw new UnityBuildFailure("未找到本轮独立 Unity 日志。");
+  const dest = join(dir, "editor.log");
+  await pipeline(createReadStream(s.logPath, { start: from, end: to - 1 }), createWriteStream(dest, { flags: "wx" }));
+  if ((await verifyFile(dest)).size !== to - from) throw new UnityBuildFailure("本轮 Unity 日志封存不完整。");
+  if (!nonce) return;
+  const source = createReadStream(dest, { encoding: "utf8" });
+  const lines = createInterface({ input: source, crlfDelay: Infinity });
+  let markers = 0;
+  try {
+    for await (const line of lines) {
+      if (line === "AMO_RESIDENT_BEGIN " + nonce && markers === 0) markers++;
+      else if (line === "AMO_RESIDENT_STARTED " + nonce && markers === 1) markers++;
+      else if (line === "AMO_RESIDENT_END " + nonce && markers === 2) markers++;
+      else if (/^AMO_RESIDENT_/.test(line) || markers !== 2 && /^AMO_UNITY_(RUN_READY|CHECK |RUN_COMPLETE)/.test(line))
+        throw new UnityBuildFailure("后台 Unity 日志混入其他轮次的测试回执。");
+    }
+  } finally { lines.close(); source.destroy(); }
+  if (markers !== 3) throw new UnityBuildFailure("后台 Unity 缺少本轮开始或完成记录。");
+}
+
+async function resumePlay(s: Instance, script: string, signal: AbortSignal) {
+  const deadline = Date.now() + 90_000;
+  while (alive(s) && Date.now() < deadline) {
+    signal.throwIfAborted();
+    if (connected(s)) {
+      // An interrupted request is safe to repeat: reconnected is recorded before releasing the pause.
+      const reply = await command(s, script, signal).catch(() => "wait");
+      if (reply === "resumed") return;
+      if (reply !== "wait") throw new UnityBuildFailure("未能在本轮 PlayMode 测试开始前确认进程、首帧和运行上下文，已停止常驻验收。");
+    }
+    await wait(300, undefined, { signal });
+  }
+  throw new UnityBuildFailure("后台 Unity 未能在进入播放模式后重新建立本轮测试回调。");
+}
+
+async function waitForXml(s: Instance, dir: string, nonce: string, execution: string, signal: AbortSignal) {
+  const xml = join(dir, "tests.xml");
+  const log = await open(s.logPath, "r");
+  let cursor = 0;
+  try {
+    let deadline = Date.now() + 45 * 60_000;
+    while (alive(s) && Date.now() < deadline) {
+      signal.throwIfAborted();
+      const size = (await log.stat()).size;
+      if (size !== cursor) {
+        const n = Math.min(65536, size);
+        const { buffer, bytesRead } = await log.read(Buffer.alloc(n), 0, n, size - n);
+        if (buffer.toString("utf8", 0, bytesRead).includes("AMO_RESIDENT_ERROR " + nonce)) throw new UnityBuildFailure("后台 Unity 测试回调报告错误。");
+        cursor = size;
+      }
+      if (await lstat(xml).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; })) {
+        deadline = Math.min(deadline, Date.now() + 30_000);
+        await verifyFile(xml);
+        const finish = await command(s, finishScript(s.ctx, nonce, execution), signal).catch(() => "wait");
+        if (finish === "wait") { await wait(500, undefined, { signal }); continue; }
+        if (finish === "dirty") throw new UnityBuildFailure("后台测试结束后仍有场景或时间设置变化，无法确认环境已恢复。");
+        if (finish === "unsafe") throw new UnityBuildFailure("后台测试结束后仍在播放、暂停或编译失败。");
+        if (finish !== "clean") throw new UnityBuildFailure("后台测试收尾或运行号核验失败。");
+        return;
+      }
+      await wait(300, undefined, { signal });
+    }
+    throw new UnityBuildFailure(alive(s) ? "后台 Unity 测试或清理超时。" : "后台 Unity 在本轮测试完成前退出。");
+  } finally { await log.close(); }
+}
+
+export class ResidentUnity {
+  private current?: Instance;
+  private active?: AbortController;
+  private reason?: string;
+  get status(): Status {
+    const s = this.current;
+    if (!s || !alive(s)) return { state: "closed", reason: this.reason ?? (s ? "后台 Unity 已退出。" : undefined) };
+    return { state: this.active ? "running" : "idle", pid: s.ctx.pid, cwd: s.cwd, editor: s.editor, logPath: s.logPath,
+      runId: s.runId, started: s.started, reason: this.reason };
+  }
+
+  supports(spec: Request): boolean {
+    this.reason = eligible(spec);
+    return this.reason === undefined;
+  }
+
+  canReuse(target: Target): boolean {
+    const s = this.current;
+    return !!s && !this.active && !s.stopping && !relative(s.cwd, target.cwd) && !relative(s.editor, target.editor) &&
+      s.commit === target.commit && s.buildTarget === target.buildTarget && s.noGraphics === target.noGraphics && connected(s);
+  }
+
+  async release() {
+    this.active?.abort();
+    const s = this.current;
+    if (!s) return;
+    await closing(s);
+    if (this.current === s) this.current = undefined;
+  }
+
+  /** The checkout owner validates the Git inputs and supplies a narrow sync operation. A project or build
+   * target change always needs an exit. A failed handshake never authorizes continuing with old assemblies. */
+  async transition(target: Target, oldCommit: string, relativeAssetPaths: readonly string[], sync: () => Promise<void>): Promise<boolean> {
+    const s = this.current;
+    const paths = [...relativeAssetPaths];
+    if (!s || oldCommit === target.commit || !eligibleChanges(paths) || !this.canReuse({ ...target, commit: oldCommit })) return false;
+    const attempt = this.active = new AbortController();
+    const nonce = randomUUID();
+    try {
+      await transitionAssets(s.cwd, s.ctx, paths, nonce, script => command(s, script, attempt.signal), sync,
+        () => checkReady(s, attempt.signal, nonce));
+      attempt.signal.throwIfAborted();
+      if (s !== this.current || !connected(s)) throw new UnityBuildFailure("切换版本时后台进程已变化。");
+      s.commit = target.commit;
+      // Transition already required a new domain. Recheck its receipt at dispatch instead of reloading twice.
+      s.reloaded = nonce;
+      return true;
+    } catch {
+      this.reason = "无法确认常驻 Editor 已完整加载新版本，退出后重新准备本轮。";
+      await this.release();
+      return false;
+    } finally { this.active = undefined; }
+  }
+
+  private async launch(dir: string, spec: UnityLaunch, signal: AbortSignal): Promise<Instance> {
+    const cli = officialCli();
+    if (!cli) throw new UnityBuildFailure("未找到 Unity 命令行工具。");
+    const project = await ensureUnityShortPath(spec.cwd);
+    const generation = randomUUID(), logs = join(dirname(dirname(dir)), "resident");
+    await mkdir(logs, { recursive: true });
+    if (relative(logs, await realpath(logs))) throw new UnityBuildFailure("常驻日志目录不能经过链接。");
+    const logPath = join(logs, generation + ".log");
+    const args = ["-batchmode", ...(spec.noGraphics ? ["-nographics"] : []), "-silent-crashes", "-noAudio", "-job-worker-count", "2", "-projectPath", project, "-logFile", logPath];
+    if (spec.buildTarget) args.push("-buildTarget", spec.buildTarget);
+    signal.throwIfAborted();
+    const started = Date.now();
+    const child = spawn(spec.editor, args, { cwd: project, stdio: "ignore", windowsHide: true, env: { ...isolatedEnv(), AMO_UNITY_RESIDENT_ID: generation } });
+    const stopOnExit = () => { if (child.exitCode === null && child.signalCode === null && child.pid) child.kill(); };
+    const exited = new Promise<void>(resolve => {
+      process.once("exit", stopOnExit);
+      child.once("error", () => { if (!child.pid) resolve(); });
+      child.once("exit", () => resolve());
+    }).finally(() => { process.removeListener("exit", stopOnExit); });
+    if (!child.pid) {
+      await exited;
+      throw new UnityBuildFailure("未能启动后台 Unity。");
+    }
+    const ctx = { pid: child.pid, generation, project, version: unityVersion, buildTarget: spec.buildTarget, noGraphics: spec.noGraphics };
+    const s = this.current = { cwd: spec.cwd, editor: spec.editor, commit: spec.commit, buildTarget: spec.buildTarget, noGraphics: spec.noGraphics, child, cli, ctx, exited, started, logPath };
+    setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
+    return s;
+  }
+
+  async run(dir: string, spec: UnityLaunch, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<"completed" | "unsupported"> {
+    if (this.active) throw new UnityBuildFailure("后台 Unity 正在运行另一项测试。");
+    signal?.throwIfAborted();
+    if (!this.supports(spec) || !spec.automated || spec.mode === "editmode" && (spec.kit || spec.requireFramework)) {
+      await this.release();
+      this.reason ??= "此验收要求独立启动 Unity。";
+      return "unsupported";
+    }
+    const mode = spec.mode === "editmode" ? "EditMode" : "PlayMode";
+    const kind = spec.mode === "editmode" || spec.mode === "test" ? "test" : "sequence";
+    if (spec.recipe.kind !== kind || !spec.recipe.args.includes("-batchmode") || !spec.recipe.args.includes(mode) ||
+      !spec.recipe.args.includes("$test") || !spec.runId || !isAbsolute(dir) || basename(dir) !== spec.runId || basename(dirname(dir)) !== "runs")
+      throw new UnityBuildFailure("本轮常驻验收参数无效。");
+    const test = batchTestName(spec.method, spec.mode)!;
+    sequenceEditorArgs(dir, spec, spec.cwd, test); // Applies the unified name, count and duplicate checks.
+    const previous = this.canReuse(spec) ? this.current : undefined;
+    const attempt = this.active = new AbortController();
+    const cancel = signal ? AbortSignal.any([attempt.signal, signal]) : attempt.signal;
+    let s: Instance | undefined, from = 0;
+    try {
+      if (relative(dir, await realpath(dir)) || (await readdir(dir)).some(name => name !== "owner.json" && name !== "launch.json"))
+        throw new UnityBuildFailure("常驻验收目录必须为本轮独立目录。");
+      if (!previous && this.current) await closing(this.current);
+      cancel.throwIfAborted();
+      s = previous ?? await this.launch(dir, spec, cancel);
+      s.runId = spec.runId;
+      if (previous) from = (await verifyFile(s.logPath)).size;
+      await started(s.ctx.pid);
+      const nonce = randomUUID();
+      if (previous && !s.reloaded) {
+        // Reload can tear down the Pipeline socket before its response arrives. The nonce in SessionState
+        // and the cleared AppDomain marker, checked together after reconnect, are the actual receipt.
+        const reload = await command(s, reloadScript(s.ctx, nonce), cancel).catch(() => undefined);
+        if (reload !== undefined && reload !== "requested") throw new UnityBuildFailure("后台 Unity 状态有残留，已停止复用。");
+        await checkReady(s, cancel, nonce);
+      } else await checkReady(s, cancel, s.reloaded);
+      s.reloaded = undefined;
+      const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])] } as const;
+      const reply = await command(s, testScript(s.ctx, request), cancel);
+      const match = typeof reply === "string" && /^(reconnect:)?([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(reply);
+      if (!match || !match[2] || match[1] && mode !== "PlayMode")
+        throw new UnityBuildFailure("后台 Unity 未返回有效的测试执行编号。");
+      const execution = match[2];
+      if (match[1]) await resumePlay(s, reconnectScript(s.ctx, request, execution), cancel);
+      await waitForXml(s, dir, nonce, execution, cancel);
+      await copyLog(s, dir, from, nonce);
+      cancel.throwIfAborted();
+      return "completed";
+    } catch (error) {
+      this.reason = cancel.aborted ? "本轮已取消，后台 Unity 已释放。" : error instanceof UnityBuildFailure ? error.message : "后台 Unity 环境核验失败，已停止复用。";
+      await this.release();
+      if (s) await copyLog(s, dir, from).catch(() => {});
+      throw new UnityBuildFailure(this.reason);
+    } finally { this.active = undefined; }
+  }
+}
