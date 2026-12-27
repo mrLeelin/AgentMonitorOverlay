@@ -19,6 +19,10 @@ description: Prepare and diagnose AMO Studio personal and team Unity Test accept
 
 ## 个人和团队共用的插件框架
 
+静态步骤可用已有适配器的 `Session.Screenshot(label, png)`，每个步骤一张真实 PNG，也可以由原生夹具在 `AMO_UNITY_EVIDENCE_DIR/frames` 从 `frame-0000.png` 起连续编号。单图不需要清单，2 至 32 张独立截图在证据根目录写 `screenshots.json`，内容为按序排列的步骤名称数组。连续动作使用 `Frame` 和 `frame-index.tsv`，不要混合两种格式。查看 `screenshotPaths` 全部图片，独立截图的 `videoRanges` 以 0 为首张编号，单步可填相同起止序号。不得把无效的连续帧索引改写为静态截图通过验收。
+
+个人任务需要真正重复执行时，在明确要求复测的 `start` 上使用 `rerun=true`，不与 `reuse` 共用。运行中同一申请仍会返回原运行号。核对新运行号、独立 NUnit、`outcome.report.execution`、进程号和环境状态。普通状态查询不触发复测。
+
 1. 先用 `team_unity_verification(action=status)` 核对候选、要求和已有入口。公共测试库由 AMO Unity 验收插件提供。首次准备或内容版本更新时安装，同版校验摘要并复用，每个新进程仍须加载。禁止向 Unity 工程、执行树、验收树或交付添加框架、样本、DLL、包配置和程序集引用。禁止修改 Git 忽略规则。原工程只复用已有离线 EditMode 用例，不用 `newTest`、`install`、`changes` 安装或探测框架。
 2. 自动 PlayMode 运行向已有适配器提供 `AMO_UNITY_KIT_DLL` 和身份字段。已有适配器加载 `Amo.Unity.Test.Session`，按主用例全名创建会话，提供日志和清理回调。用虚拟设备执行 `Probe` 和 `Gesture`，读取实际坐标、按下和命中结果。`Frame` 接收真实渲染的 PNG，`Check` 顺序断言，通过后调用 `Complete`，异常也须释放。没有现成适配器时不向工程添加引导脚本，不改配置。已有原生测试可以按原契约运行，不能据此宣称框架已加载。
 3. 依赖框架时个人启动传 `requireFramework=true`，团队总主控提交传 `unityRequireFramework=true`。核对 `outcome.framework` 的版本、required、loaded 与运行或复用来源。缺少入口、加载或清理回执均视为未验证，不能取消必需条件重试。个人显式选 `mode=auto` 时无方法只编译、有方法跑 NUnit、有画面条件时走画面。需要截图或 GIF 时可直接选 `mode=visual`。团队按批准要求运行，不能降低验证级别。
