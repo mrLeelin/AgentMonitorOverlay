@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unity 验收独立面板 · 5 版设计方案 ｜ AMO Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 顶部单行切换栏 -->
+  <header class="proto-bar" aria-label="切换 5 版独立面板设计">
+    <div class="proto-brand">
+      <span class="proto-dot" aria-hidden="true"></span>
+      <strong>Unity 验收独立面板</strong>
+      <span class="proto-tag">去侧栏 · 5 版</span>
+    </div>
+
+    <nav class="proto-tabs" role="tablist" aria-label="五版独立面板方案" id="ver-tabs"></nav>
+
+    <div class="proto-tools">
+      <select class="proto-sel" id="scenario-sel" aria-label="切换验收场景"></select>
+      <button type="button" class="proto-btn icon-only" id="theme-btn" title="切换深浅主题 (T)" aria-label="切换深浅主题"></button>
+    </div>
+  </header>
+
+  <!-- 当前方案说明带 -->
+  <div class="proto-ribbon">
+    <div class="ribbon-main">
+      <span class="ribbon-badge" id="ribbon-badge"></span>
+      <strong id="ribbon-title"></strong>
+      <span class="ribbon-sep" aria-hidden="true">·</span>
+      <span id="ribbon-desc"></span>
+    </div>
+    <div class="ribbon-chips" id="ribbon-chips"></div>
+  </div>
+
+  <!-- 居中独立面板演示舞台（底层为柔暗的 AMO Studio 主界面，中央弹出独立详情面板） -->
+  <main class="stage" id="stage">
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="amb-top"><span>AMO Studio · JellybeanUnity</span><span>Unity 验收控制台</span></div>
+      <div class="amb-grid">
+        <div class="amb-card"><span>活动实例</span><strong>1 个常驻</strong></div>
+        <div class="amb-card"><span>等待队列</span><strong>0 项</strong></div>
+        <div class="amb-card"><span>运行记录</span><strong>12 条</strong></div>
+      </div>
+    </div>
+
+    <section class="panel-shell" id="panel-mount" role="dialog" aria-modal="true" aria-label="Unity 验收独立详情面板"></section>
+  </main>
+
+  <footer class="proto-foot">
+    <span>快捷键：<kbd>1</kbd>–<kbd>5</kbd> 切换 5 版独立面板 · <kbd>T</kbd> 切换深浅主题 · 所有验收画面支持放大与双图并排对比、字段支持一键复制</span>
+    <span id="foot-status"></span>
+  </footer>
+
+  <!-- 全屏大图与双图并排对比弹层 -->
+  <dialog class="lb-dialog" id="lightbox" aria-label="查看验收画面">
+    <div class="lb-shell">
+      <div class="lb-head">
+        <strong id="lb-title"></strong>
+        <button type="button" class="lb-compare-btn" id="lb-compare" aria-pressed="false">并排对比</button>
+        <span class="lb-counter" id="lb-counter"></span>
+        <button type="button" class="lb-icon-btn" id="lb-download" title="保存原图" aria-label="保存原图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button type="button" class="lb-icon-btn" id="lb-close" title="关闭 (Esc)" aria-label="关闭大图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="lb-body">
+        <button type="button" class="lb-nav" id="lb-prev" aria-label="上一张"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+        <div class="lb-canvas" id="lb-canvas"></div>
+        <button type="button" class="lb-nav" id="lb-next" aria-label="下一张"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script src="./thumbs.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
