@@ -650,6 +650,8 @@ test("后台运行摘要进入同一管理页，资源、历史和单次改道�
     const status = page.getByTestId("unity-status-link");
     await expect(status).toContainText("4.2 GB");
     await status.click();
+    await expect(page.getByTestId("unity-quick-popover")).toContainText("奖励弹窗");
+    await page.getByTestId("unity-open-console").click();
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     const panel = dialog.getByTestId("unity-console");
     await expect(panel).toContainText("奖励弹窗");
@@ -743,6 +745,7 @@ test("后台运行摘要进入同一管理页，资源、历史和单次改道�
     await expect(dialog).toHaveCount(0);
     await useWorkbenchSkin(page, "dark");
     await status.click();
+    await page.getByTestId("unity-open-console").click();
     await expect(panel).toContainText("常驻工程 · Windows");
     await screenshot(app, "studio", "unity-console-resident-dark", page);
     expect(await windowState(app)).toMatchObject({ onScreen: false, focused: false, anyFocused: false });

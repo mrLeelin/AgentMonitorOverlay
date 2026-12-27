@@ -113,11 +113,14 @@ test("Unity 运行报告 · 旧回执只读重核、独立图片、切换与按�
     await page.keyboard.press("Escape");
     await expect(zoom).not.toBeVisible();
     await expect(drawer).toBeVisible();
-    await report.locator(".uv-observation summary").click();
+    await report.getByRole("tab", { name: /数据与断言/ }).click();
     await expect(report.locator("tbody tr")).toHaveCount(9);
     for (const [i, sample] of samples.entries()) await expect(report.locator("tbody tr").nth(i).locator("td")).toHaveText([sample.input, sample.expected, sample.display]);
-    await report.locator("tbody tr").last().scrollIntoViewIfNeeded();
     await screenshot(app, "studio", "unity-report-bindings", page);
+    await report.getByRole("tab", { name: /耗时与产物/ }).click();
+    await expect(report).toContainText("阶段耗时");
+    await report.getByRole("tab", { name: /环境与路径/ }).click();
+    await expect(report).toContainText(run.method);
     await drawer.getByRole("button", { name: "关闭详情" }).click();
     await panel.getByTestId("unity-run").filter({ hasText: "EditMode" }).locator(".uv-row-trigger").click();
     await expect(drawer).toContainText("复用常驻进程 · PID 2048 · 收尾时保留");
@@ -129,6 +132,7 @@ test("Unity 运行报告 · 旧回执只读重核、独立图片、切换与按�
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
     await page.getByTestId("unity-status-link").click();
+    await page.getByTestId("unity-open-console").click();
     await expect(panel.getByRole("tab", { name: "运行记录" })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await page.getByTestId("task-card").filter({ hasText: task.title }).first().click();
@@ -138,6 +142,11 @@ test("Unity 运行报告 · 旧回执只读重核、独立图片、切换与按�
     await page.locator(".uv-task-run").first().click();
     await expect(report).toContainText("9 / 9 匹配");
     await expect(thumbs).toHaveCount(3);
+    await drawer.getByRole("button", { name: "关闭详情" }).click();
+    await useWorkbenchSkin(page, "dark");
+    await page.locator(".uv-task-run").first().click();
+    await expect(thumbs).toHaveCount(3);
+    await screenshot(app, "studio", "unity-report-after-dark", page);
     const detail = await studio.api<UnityRunDetail>("GET", "/api/unity/tasks/" + task.id + "/runs/" + id);
     expect(detail.report).toMatchObject({ execution: "resident", environment: "failed", nunit: "passed", visual: "failed", pid: 4096 });
     expect(detail.files).toEqual(["nunit", "log", "frame-index"]);
@@ -202,13 +211,16 @@ test("Unity 运行报告 · 新截图组通过运行器、任务筛选和原图�
     await page.locator(".uv-task-run").click();
     const report = page.getByTestId("unity-run-report");
     await expect(report).toContainText("验收画面 · 3 张");
-    await expect(page.locator(".uv-run-detail")).toContainText("首次预热 14 分 52 秒");
     await expect(page.locator(".uv-run-detail")).toContainText("PID 7168");
     await expect(page.locator(".uv-run-detail")).toContainText("12 行异常，首处为 NullReferenceException");
     await expect(page.getByRole("button", { name: "打开预热日志目录" })).toBeVisible();
     await expect(report.locator(".uv-thumb span")).toHaveText(labels);
     await expect.poll(() => report.locator(".uv-thumb img").evaluateAll(nodes => nodes.every(n => (n as HTMLImageElement).naturalWidth === 600))).toBe(true);
     await screenshot(app, "studio", "unity-report-steps", page);
+    await report.getByRole("tab", { name: /耗时与产物/ }).click();
+    await expect(report).toContainText("首次预热");
+    await expect(report).toContainText("14 分 52 秒");
+    await report.getByRole("tab", { name: /总览与画面/ }).click();
     await report.getByRole("button", { name: "放大刷新" }).click();
     const zoom = page.getByRole("dialog", { name: "查看运行图片" });
     await expect(zoom.locator("img")).toHaveAttribute("alt", "刷新");
@@ -276,8 +288,7 @@ test("Unity 运行报告 · 只读预览指定验收的图片和回执", async (
       await page.keyboard.press("Escape");
     }
     if (detail.checks.length) {
-      await report.locator(".uv-observation summary").first().click();
-      await report.locator(".uv-observation").first().scrollIntoViewIfNeeded();
+      await report.getByRole("tab", { name: /数据与断言/ }).click();
       await screenshot(app, "studio", "unity-report-replay-data", page);
     }
   } finally { await studio.close(); }

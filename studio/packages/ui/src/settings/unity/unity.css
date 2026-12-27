@@ -264,32 +264,41 @@
 .uv-table-wrap th:first-child, .uv-table-wrap td:first-child { text-align: left; }
 .uv-table-wrap th { font-size: 11px; font-weight: 500; color: var(--text-faint); }
 
-/* 右侧滑出抽屉（Portal 浮层，位于设置窗 50 之上、确认框 60 与提示 80 之下） */
+/* 居中独立详情面板（Portal 浮层，位于设置窗 50 之上、确认框 60 与提示 80 之下） */
 .uv-drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 55;
-  display: flex;
-  justify-content: flex-end;
-  background: light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.52));
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: light-dark(rgba(15, 23, 42, 0.34), rgba(0, 0, 0, 0.58));
+  backdrop-filter: blur(3px);
 }
 .uv-drawer-panel {
-  width: min(520px, 92vw);
-  height: 100%;
+  width: min(760px, 92vw);
+  max-height: min(760px, 88vh);
   display: flex;
   flex-direction: column;
-  background: var(--bg, light-dark(#f8f9fb, #08090c));
-  border-left: 1px solid var(--border-strong);
-  box-shadow: light-dark(-14px 0 36px rgba(15, 23, 42, 0.14), -18px 0 48px rgba(0, 0, 0, 0.65));
+  background: var(--bg, light-dark(#f6f7f9, #0f1217));
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  box-shadow: light-dark(0 24px 68px rgba(15, 23, 42, 0.16), 0 28px 80px rgba(0, 0, 0, 0.68));
   color: var(--text);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   outline: none;
+  overflow: hidden;
   --settings-card: var(--panel);
   --settings-well: var(--panel-raised);
   --settings-border: var(--border);
   --settings-border-strong: var(--border-strong);
   --settings-divider: var(--divider, var(--border));
+}
+.uv-drawer-panel.is-wide {
+  width: min(1060px, 94vw);
+  height: min(740px, 88vh);
+  max-height: 88vh;
 }
 .uv-drawer-head {
   flex: none;
@@ -297,7 +306,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--settings-divider);
   background: var(--settings-card);
 }
@@ -314,25 +323,33 @@
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .uv-drawer-close:hover { background: var(--settings-well); color: var(--text); }
 .uv-drawer-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  padding: 16px 20px 22px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 .uv-drawer-body > * { flex-shrink: 0; }
+.uv-drawer-wide-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 
 @media (prefers-reduced-motion: no-preference) {
-  .uv-drawer-backdrop { animation: uv-drawer-fade 160ms ease-out; }
-  .uv-drawer-panel { animation: uv-drawer-slide 190ms cubic-bezier(.2, .8, .2, 1); }
+  .uv-drawer-backdrop { animation: uv-drawer-fade 150ms ease-out; }
+  .uv-drawer-panel { animation: uv-panel-pop 180ms cubic-bezier(.2, .8, .2, 1); }
 }
 @keyframes uv-drawer-fade { from { background-color: transparent; } }
-@keyframes uv-drawer-slide { from { transform: translateX(28px); opacity: .7; } }
+@keyframes uv-panel-pop { from { transform: translateY(10px) scale(.985); opacity: .75; } }
 
 @container settings-page (width < 640px) {
   .uv { --uv-pad: 12px; }

@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 /**
- * Right slide-over drawer for secondary Unity details (metrics trend, process tree, run diagnostics)
- * so the main Scheme A view stays calm and uncluttered. Captures Escape before SettingsDialog closes.
+ * Centered standalone floating panel for Unity details (wide Scheme 2 run inspector, or medium
+ * resource/process metrics view). Captures Escape before SettingsDialog closes.
  */
-export function UnityDrawer({ title, subtitle, onClose, children }: {
-  title: string;
+export function UnityDrawer({ title, subtitle, ariaLabel, variant = "modal", onClose, children }: {
+  title?: string;
   subtitle?: string;
+  ariaLabel?: string;
+  variant?: "modal" | "wide";
   onClose(): void;
   children: ReactNode;
 }) {
@@ -22,7 +24,7 @@ export function UnityDrawer({ title, subtitle, onClose, children }: {
     panelRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      // Only close this drawer if no higher modal (like ConfirmDialog) is sitting above it.
+      // Only close this panel if no higher modal (like ConfirmDialog or fullscreen image zoom) is above it.
       const topAlert = document.querySelector(".confirm-backdrop");
       if (topAlert || document.querySelector(".uv-picture-dialog[open]")) return;
       event.preventDefault();
@@ -38,28 +40,32 @@ export function UnityDrawer({ title, subtitle, onClose, children }: {
   }, []);
 
   if (typeof document === "undefined") return null;
+  const frameless = variant === "wide" && !title;
 
   return createPortal(
     <div className="uv-drawer-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <aside
         ref={panelRef}
-        className="uv-drawer-panel"
+        className={`uv-drawer-panel${variant === "wide" ? " is-wide" : ""}`}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={headingId}
+        aria-labelledby={frameless ? undefined : headingId}
+        aria-label={frameless ? (ariaLabel || "Unity 验收详情") : undefined}
         tabIndex={-1}
         data-testid="unity-drawer"
       >
-        <header className="uv-drawer-head">
-          <div className="uv-drawer-titles">
-            <h3 id={headingId}>{title}</h3>
-            {subtitle && <span className="uv-hint">{subtitle}</span>}
-          </div>
-          <button type="button" className="uv-drawer-close" onClick={onClose} aria-label="关闭详情" title="关闭详情">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="uv-drawer-body">{children}</div>
+        {!frameless && (
+          <header className="uv-drawer-head">
+            <div className="uv-drawer-titles">
+              <h3 id={headingId}>{title}</h3>
+              {subtitle && <span className="uv-hint">{subtitle}</span>}
+            </div>
+            <button type="button" className="uv-drawer-close" onClick={onClose} aria-label="关闭详情" title="关闭详情">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+        )}
+        <div className={frameless ? "uv-drawer-wide-body" : "uv-drawer-body"}>{children}</div>
       </aside>
     </div>,
     document.body,

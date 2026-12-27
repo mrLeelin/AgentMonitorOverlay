@@ -11,10 +11,37 @@ import { bytes, dateTime, duration, modeNames, projectLabel, projectPathKey, res
 import { message } from "./useUnityConsole.js";
 import { RunReport } from "./RunReport.js";
 
-const timings: Record<keyof PlaneUnityTimings, string> = {
+export const timingDetails = { transitionMs: "换版", testReadyMs: "测试准备", compileMs: "脚本编译", reloadMs: "域重载" } as const;
+export const stageTimings: Record<Exclude<keyof PlaneUnityTimings, keyof typeof timingDetails>, string> = {
   freezeMs: "冻结", preflightWaitMs: "预检等待", preflightMs: "预检", queueMs: "排队", editorWaitMs: "等待 Editor",
   checkoutMs: "同步", frameworkMs: "框架", warmupMs: "首次预热", editorMs: "Editor", importMs: "导入", testMs: "测试", encodingMs: "编码",
 };
+
+export function formatTimingMs(ms: number) {
+  return ms > 0 && ms < 1000 ? Math.max(1, Math.round(ms)) + " 毫秒" :
+    ms >= 1000 && ms < 60_000 ? Number((ms / 1000).toFixed(1)) + " 秒" : duration(ms);
+}
+
+export function executionModeText(run: UnityConsoleRun) {
+  return "申请" + modeNames[run.requested] + " · " + (run.reusedFrom ? "复用证据，未启动 Unity" : run.needsBackground ? "等待用户选择" :
+    run.state === "queued" ? "等待执行" : run.actual !== "foreground" && !run.startedAt && !run.report?.pid && !run.timings?.editorMs ? "未启动 Unity" : run.actual ? "实际" + modeNames[run.actual] : "待确定");
+}
+
+function TimingRow({ values, detail }: { values?: PlaneUnityTimings; detail?: boolean }) {
+  const labels: Partial<Record<keyof PlaneUnityTimings, string>> = detail ? timingDetails : stageTimings;
+  const pieces = (Object.keys(labels) as (keyof PlaneUnityTimings)[]).flatMap(key => {
+    const ms = values?.[key];
+    if (ms == null) return [];
+    return [<span key={key} style={{ whiteSpace: "nowrap" }}>{labels[key]} {formatTimingMs(ms)}</span>];
+  });
+  if (!pieces.length) return null;
+  return <><dt>{detail ? "耗时明细" : "阶段耗时"}</dt>
+    <dd style={{ display: "flex", flexWrap: "wrap", columnGap: 12 }}>
+      {pieces}
+      {detail && <div className="uv-hint">明细与同步、Editor 阶段的耗时有重叠，请勿相加。</div>}
+    </dd>
+  </>;
+}
 
 export const UnityTasks = createContext<{ ids: Set<string>; open?(taskId: string): void } | null>(null);
 export const UnityProjectNames = createContext<ReadonlyMap<string, string> | undefined>(undefined);
@@ -58,10 +85,6 @@ function badgeToneForRun(run: UnityConsoleRun): SettingIconTone {
 export function RunInfo({ run, link }: { run: UnityConsoleRun; link: HostLink }) {
   const folder = run.evidenceDirectory;
   const tasks = useContext(UnityTasks);
-  const pieces = (Object.keys(timings) as (keyof PlaneUnityTimings)[]).flatMap(key => {
-    const ms = run.timings?.[key];
-    return ms == null ? [] : [timings[key] + " " + (ms > 0 && ms < 1000 ? Math.max(1, Math.round(ms)) + " 毫秒" : duration(ms))];
-  });
   return <div className="uv-run-detail">
     <RunReport key={run.id} run={run} link={link} />
     <dl className="uv-defs">
@@ -71,14 +94,14 @@ export function RunInfo({ run, link }: { run: UnityConsoleRun; link: HostLink })
       {run.method && <><dt>测试方法</dt><dd>{run.method}</dd></>}
       {run.selfTest ? <><dt>证据范围</dt><dd>插件自检，仅用于诊断，不能用于业务验收。</dd></> : <><dt>版本</dt><dd>{run.commit || "未核实"}</dd></>}
       {run.ephemeral && <><dt>证据范围</dt><dd>仅供当前个人任务检查，不能用于正式交付。</dd></>}
-      <dt>执行方式</dt><dd>申请{modeNames[run.requested]} · {run.reusedFrom ? "复用证据，未启动 Unity" : run.needsBackground ? "等待用户选择" :
-        run.state === "queued" ? "等待执行" : run.actual !== "foreground" && !run.startedAt && !run.report?.pid && !run.timings?.editorMs ? "未启动 Unity" : run.actual ? "实际" + modeNames[run.actual] : "待确定"}</dd>
+      <dt>执行方式</dt><dd>{executionModeText(run)}</dd>
       {run.queuedAt != null && <><dt>申请时间</dt><dd>{dateTime(run.queuedAt)}</dd></>}
       {run.startedAt != null && <><dt>开始时间</dt><dd>{dateTime(run.startedAt)}</dd></>}
       {run.finishedAt != null && <><dt>结束时间</dt><dd>{dateTime(run.finishedAt)}</dd></>}
       {run.warmup?.pid && <><dt>预热进程</dt><dd>PID {run.warmup.pid} · 与用例分开执行</dd></>}
       {!!run.warmup?.exceptionLines && <><dt>预热异常</dt><dd>日志中有 {run.warmup.exceptionLines} 行异常，首处为 {run.warmup.firstException}。请核查导入结果。</dd></>}
-      {pieces.length > 0 && <><dt>阶段耗时</dt><dd>{pieces.join(" · ")}</dd></>}
+      <TimingRow values={run.timings} />
+      {!run.reusedFrom && <TimingRow values={run.timings} detail />}
       {run.peakBytes != null && <><dt>内存峰值</dt><dd>{bytes(run.peakBytes)}</dd></>}
       {run.failureStage && !run.canceled && <><dt>失败原因</dt><dd>{run.failureStage === "candidate" ? "候选版本" : "运行环境"}</dd></>}
       {run.reusedFrom && <><dt>证据来源</dt><dd>复用运行 {run.reusedFrom.runId}</dd></>}

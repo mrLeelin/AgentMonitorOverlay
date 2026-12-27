@@ -33,7 +33,8 @@ import { SettingCard, SettingField, SettingIconBadge, SettingSwitch, type Settin
 import { bytes, duration, modeNames, projectLabel, projectPathKey, resultName, runMode, sourceNames, statusNames, statusTone, time } from "./format.js";
 import { UnityDrawer } from "./UnityDrawer.js";
 import { Metrics } from "./UnityMetrics.js";
-import { History, RunInfo, RunRow, UnityProjectNames, UnityTasks, runTone, useRunConfirmation } from "./UnityRuns.js";
+import { UnityRunModal } from "./UnityRunPanel.js";
+import { History, RunRow, UnityProjectNames, UnityTasks, runTone, useRunConfirmation } from "./UnityRuns.js";
 import { UnityStoragePanel, summarizeStorage, useUnityStorage, type UnityStorageState } from "./UnityStorage.js";
 import { SelfTestLauncher, SelfTestResult, selfTestOccupied } from "./UnitySelfTest.js";
 import { useUnityConsole } from "./useUnityConsole.js";
@@ -608,17 +609,12 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
     )}
 
     {drawer?.kind === "run" && inspectedRun && (
-      <UnityDrawer
-        title={inspectedRun.item}
-        subtitle={[
-          projectLabel(inspectedRun.project, names),
-          inspectedRun.selfTest ? "插件自检" : sourceNames[inspectedRun.source],
-          resultName(inspectedRun),
-        ].filter(Boolean).join(" · ")}
+      <UnityRunModal
+        key={inspectedRun.id}
+        run={inspectedRun}
+        link={link}
         onClose={() => setDrawer(null)}
-      >
-        <RunInfo key={inspectedRun.id} run={inspectedRun} link={link} />
-      </UnityDrawer>
+      />
     )}
   </UnityProjectNames.Provider>;
 }

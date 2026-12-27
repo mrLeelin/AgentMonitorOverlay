@@ -1,21 +1,101 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Download, Maximize2, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Columns2, Download, Maximize2, X } from "lucide-react";
 import type { UnityCheckState, UnityConsoleRun, UnityRunDetail, UnityRunReport } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { message } from "./useUnityConsole.js";
 import "./run-report.css";
 
-type Picture = UnityRunDetail["pictures"][number];
-type Sample = { input: string; expected: string; display: string };
-const fileLabels = { nunit: "NUnit 报告", log: "Editor 日志", "frame-index": "帧索引" };
-const fileNames = { nunit: "tests.xml", log: "editor.log", "frame-index": "frame-index.tsv" };
-const modes = { batch: "后台按次", resident: "后台常驻", reused: "复用常驻进程" };
+export type Picture = UnityRunDetail["pictures"][number];
+export type Sample = { input: string; expected: string; display: string };
+export type OutcomeItem = { key: string; title: string; state: UnityCheckState; text: string };
+export const fileLabels = { nunit: "NUnit 报告", log: "Editor 日志", "frame-index": "帧索引" } as const;
+export const fileNames = { nunit: "tests.xml", log: "editor.log", "frame-index": "frame-index.tsv" } as const;
+export const fileExts = { nunit: "XML", log: "LOG", "frame-index": "TSV" } as const;
+export const reportModes = { batch: "后台按次", resident: "后台常驻", reused: "复用常驻进程" } as const;
 
-function artifact(link: HostLink, taskId: string, runId: string, kind: string) {
+export function artifact(link: HostLink, taskId: string, runId: string, kind: string) {
   return link.url + "/api/unity/tasks/" + encodeURIComponent(taskId) + "/runs/" + encodeURIComponent(runId) + "/" + kind + "?token=" + encodeURIComponent(link.token);
 }
 
-export function RunPictures({ link, taskId, runId, pictures }: { link: HostLink; taskId: string; runId: string; pictures: Picture[] }) {
+export function parseBinding(observed: string): { entry: string; samples: Sample[] } | undefined {
+  try {
+    const b = JSON.parse(observed);
+    if (typeof b?.entry === "string" && Array.isArray(b.samples) && b.samples.length &&
+      b.samples.every((s: Sample) => typeof s?.input === "string" && typeof s.expected === "string" && typeof s.display === "string")) return b;
+  } catch { /* Plain text observations need no transformation. */ }
+  return undefined;
+}
+
+export function verdictTitle(run: UnityConsoleRun, report?: UnityRunReport) {
+  if (run.canceled) return "已取消";
+  if (run.reusedFrom && run.state === "ready") return "已复用同版本实测证据";
+  if (run.state !== "ready") return "验收未通过";
+  if (report?.visual === "failed") return "原记录通过，当前图片无法核对";
+  return run.ephemeral ? "个人快照检查通过" : "验收通过";
+}
+
+export function executionSummary(report?: UnityRunReport) {
+  if (!report?.execution) return "";
+  return reportModes[report.execution]
+    + (report.pid ? " · PID " + report.pid : "")
+    + (report.released ? " · 已释放" : report.released === false ? " · 收尾时保留" : "");
+}
+
+export function buildOutcomes(run: UnityConsoleRun, report: UnityRunReport): OutcomeItem[] {
+  const checks = report.assertions, samples = checks?.samples;
+  const label = (state: UnityCheckState) => state === "passed" ? "通过" : state === "failed" ? "未通过" : "未核实";
+  const items: OutcomeItem[] = [];
+  if (run.mode !== "compile") {
+    const st = report.nunit ?? "unverified";
+    items.push({ key: "nunit", title: "NUnit 用例", state: st, text: st === "passed" && report.nunitCount ? report.nunitCount + " / " + report.nunitCount + " 通过" : label(st) });
+  }
+  if (checks) {
+    items.push({ key: "assertions", title: "业务断言", state: checks.state, text: checks.state === "unverified" ? label(checks.state) : checks.passed + " / " + checks.total + " 通过" });
+  }
+  if (samples) {
+    const st: UnityCheckState = samples.total === samples.matched ? "passed" : "failed";
+    items.push({ key: "samples", title: "绑定数据", state: st, text: samples.matched + " / " + samples.total + " 匹配" });
+  }
+  if (run.mode === "visual" || report.visual) {
+    const st = report.visual ?? "unverified";
+    items.push({ key: "visual", title: "画面证据", state: st, text: label(st) });
+  }
+  if (report.environment) {
+    items.push({ key: "environment", title: "环境恢复", state: report.environment, text: label(report.environment) });
+  }
+  return items;
+}
+
+export function canFetchRunDetail(run: UnityConsoleRun) {
+  return !!run.evidenceDirectory && !run.canceled && !run.selfTest && run.actual === "background" && (run.state === "failed" || run.state === "ready");
+}
+
+export function useRunDetail(link: HostLink, run: UnityConsoleRun) {
+  const [detail, setDetail] = useState<UnityRunDetail>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const { id: runId, taskId } = run;
+  const fetchDetail = canFetchRunDetail(run);
+  useEffect(() => {
+    if (!fetchDetail) return;
+    let stopped = false;
+    setError("");
+    setDetail(undefined);
+    void call(link, "GET /api/unity/tasks/:taskId/runs/:runId", { taskId, runId }).then(data => {
+      if (!stopped) setDetail(data);
+    }, e => { if (!stopped) setError(message(e)); });
+    return () => { stopped = true; };
+  }, [fetchDetail, link, taskId, runId, retry]);
+  return { detail, error, fetchDetail, reload: () => setRetry(i => i + 1) };
+}
+
+export function RunPictures({ link, taskId, runId, pictures, gallery }: {
+  link: HostLink;
+  taskId: string;
+  runId: string;
+  pictures: Picture[];
+  gallery?: boolean;
+}) {
   const [index, setIndex] = useState(0);
   const [pinned, setPinned] = useState<number>();
   const [broken, setBroken] = useState<number[]>([]);
@@ -32,14 +112,34 @@ export function RunPictures({ link, taskId, runId, pictures }: { link: HostLink;
     setPinned(index);
     shift(1);
   };
+  const openCompare = () => {
+    if (pictures.length < 2) return;
+    setPinned(0);
+    setIndex(1);
+    dialog.current?.showModal();
+  };
   const navigate = pictures.length > (pinned === undefined ? 1 : 2);
-  return <section className="uv-pictures" aria-label="运行画面">
-    <div className="uv-evidence-head"><strong>{current.diagnostic ? "诊断画面" : "验收画面"} · {pictures.length} 张</strong>
-      <span>{current.diagnostic ? "仅供排查，点击放大" : "点击放大"}</span></div>
-    <div className="uv-picture-grid">
+  return <section className={`uv-pictures${gallery ? " is-gallery" : ""}`} aria-label="运行画面">
+    <div className="uv-evidence-head">
+      <strong>{current.diagnostic ? "诊断画面" : "验收画面"} · {pictures.length} 张</strong>
+      <div className="uv-evidence-tools">
+        {gallery && pictures.length > 1 && <button type="button" className="btn-ghost small" onClick={openCompare}>
+          <Columns2 size={13} aria-hidden />双图并排对比
+        </button>}
+        <span>{current.diagnostic ? "仅供排查，点击放大" : "点击放大"}</span>
+      </div>
+    </div>
+    <div className={`uv-picture-grid${gallery ? " is-gallery" : ""}`}>
       {pictures.map((picture, i) => <button key={i} type="button" className="uv-thumb" disabled={broken.includes(i)}
         onClick={() => { setIndex(i); setPinned(undefined); dialog.current?.showModal(); }} aria-label={"放大" + picture.label}>
-        {broken.includes(i) ? <span>图片不可用</span> : <img src={src(i)} alt={picture.label} loading="lazy" onError={() => setBroken(old => [...old, i])} />}
+        {gallery ? (
+          <div className="uv-thumb-stage">
+            <i className="uv-thumb-idx" aria-hidden>{String(i + 1).padStart(2, "0")}</i>
+            {broken.includes(i) ? <div className="uv-thumb-broken">图片不可用</div> : <img src={src(i)} alt={picture.label} loading="lazy" onError={() => setBroken(old => [...old, i])} />}
+          </div>
+        ) : (
+          broken.includes(i) ? <span>图片不可用</span> : <img src={src(i)} alt={picture.label} loading="lazy" onError={() => setBroken(old => [...old, i])} />
+        )}
         <span>{picture.label}<Maximize2 size={12} aria-hidden /></span>
       </button>)}
     </div>
@@ -75,12 +175,7 @@ function Outcome({ title, state, text }: { title: string; state: UnityCheckState
 }
 
 function Observation({ check }: { check: UnityRunDetail["checks"][number] }) {
-  let binding: { entry: string; samples: Sample[] } | undefined;
-  try {
-    const b = JSON.parse(check.observed);
-    if (typeof b?.entry === "string" && Array.isArray(b.samples) && b.samples.length &&
-      b.samples.every((s: Sample) => typeof s?.input === "string" && typeof s.expected === "string" && typeof s.display === "string")) binding = b;
-  } catch { /* Plain text observations need no transformation. */ }
+  const binding = parseBinding(check.observed);
   return <details className="uv-observation">
     <summary><ChevronRight size={14} />检查 {check.index} · {binding ? binding.entry + " · " + binding.samples.length + " 组" : "实测记录"}</summary>
     {binding ? <table><thead><tr><th>输入</th><th>预期</th><th>实测</th></tr></thead><tbody>
@@ -90,45 +185,31 @@ function Observation({ check }: { check: UnityRunDetail["checks"][number] }) {
 }
 
 function Outcomes({ report, run }: { report: UnityRunReport; run: UnityConsoleRun }) {
-  const checks = report.assertions, samples = checks?.samples;
-  const title = run.canceled ? "已取消" : run.state !== "ready" ? "验收未通过" :
-    report.visual === "failed" ? "原记录通过，当前图片无法核对" : run.ephemeral ? "个人快照检查通过" : "验收通过";
+  const summary = executionSummary(report);
+  const items = buildOutcomes(run, report);
   return <>
     <div className="uv-report-caption">
-      <strong>{title}</strong>
-      {report.execution && <span>{modes[report.execution]}{report.pid ? " · PID " + report.pid : ""}{report.released ? " · 已释放" : report.released === false ? " · 收尾时保留" : ""}</span>}
+      <strong>{verdictTitle(run, report)}</strong>
+      {summary && <span>{summary}</span>}
     </div>
     <div className="uv-outcomes">
-      {run.mode !== "compile" && <Outcome title="NUnit 用例" state={report.nunit ?? "unverified"}
-        text={report.nunit === "passed" && report.nunitCount ? report.nunitCount + " / " + report.nunitCount + " 通过" : undefined} />}
-      {checks && <Outcome title="业务断言" state={checks.state} text={checks.state === "unverified" ? undefined : checks.passed + " / " + checks.total + " 通过"} />}
-      {samples && <Outcome title="绑定数据" state={samples.total === samples.matched ? "passed" : "failed"} text={samples.matched + " / " + samples.total + " 匹配"} />}
-      {(run.mode === "visual" || report.visual) && <Outcome title="画面证据" state={report.visual ?? "unverified"} />}
-      {report.environment && <Outcome title="环境恢复" state={report.environment} />}
+      {items.map(item => <Outcome key={item.key} title={item.title} state={item.state} text={item.text} />)}
     </div>
   </>;
 }
 
 export function RunReport({ link, run }: { link: HostLink; run: UnityConsoleRun }) {
-  const [detail, setDetail] = useState<UnityRunDetail>(), [error, setError] = useState(""), [retry, setRetry] = useState(0);
+  const { detail, error, fetchDetail, reload } = useRunDetail(link, run);
   const { id: runId, taskId } = run;
-  const fetchDetail = !!run.evidenceDirectory && !run.canceled && !run.selfTest && run.actual === "background" && (run.state === "failed" || run.state === "ready");
-  useEffect(() => {
-    if (!fetchDetail) return;
-    let stopped = false;
-    setError("");
-    void call(link, "GET /api/unity/tasks/:taskId/runs/:runId", { taskId, runId }).then(data => {
-      if (!stopped) setDetail(data);
-    }, e => { if (!stopped) setError(message(e)); });
-    return () => { stopped = true; };
-  }, [fetchDetail, link, taskId, runId, retry]);
-  if (!fetchDetail) return run.message ? <div className="uv-run-message">{run.message}</div> : null;
   const report = detail?.report ?? run.report;
+  const reuse = !run.reusedFrom && report?.reuseReason && <div className="uv-hint">{report.reuseReason}</div>;
+  if (!fetchDetail) return <>{reuse}{run.message && <div className="uv-run-message">{run.message}</div>}</>;
   const notes = [...new Set([run.message, report?.reason, report?.visualIssue])].filter((s): s is string => !!s);
   return <div className="uv-report" data-testid="unity-run-report">
     {report && !run.reusedFrom && <Outcomes report={report} run={run} />}
+    {reuse}
     {notes.map((note, i) => <div key={i} className="uv-run-message" data-error={run.state === "failed"}>{note}</div>)}
-    {error ? <div className="uv-hint" role="alert">{error} <button className="link-btn" onClick={() => setRetry(i => i + 1)}>重试</button></div>
+    {error ? <div className="uv-hint" role="alert">{error} <button className="link-btn" onClick={reload}>重试</button></div>
       : !detail ? <span className="uv-hint" role="status">正在读取本轮证据…</span> : <>
         {detail.historical && <div className="uv-hint">已只读复核历史证据，保留原验收结论。</div>}
         <RunPictures link={link} taskId={taskId} runId={runId} pictures={detail.pictures} />

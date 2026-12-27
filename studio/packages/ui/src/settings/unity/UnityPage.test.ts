@@ -7,6 +7,7 @@ import { duration, percent, bytes, projectLabel, splitPath } from "./format.js";
 import { Metrics, trendPoints } from "./UnityMetrics.js";
 import { UnityPanel, type UnityPanelTab } from "./UnityPage.js";
 import { History, RunInfo } from "./UnityRuns.js";
+import { UnityRunPanel, type UnityRunPanelTab } from "./UnityRunPanel.js";
 import { StorageList, summarizeStorage } from "./UnityStorage.js";
 
 const link = { url: "http://localhost", token: "" };
@@ -76,6 +77,52 @@ it("never presents background stop or conversion controls for a foreground sessi
   expect(temporary).toContain("个人快照");
   const infoHtml = renderToStaticMarkup(createElement(RunInfo, { run: canceledRun, link }));
   expect(infoHtml).toContain("内存峰值</dt><dd>3.0 GB");
+});
+
+it("separates the process decision from errors and nested Unity timings from stage totals", () => {
+  const run: UnityConsoleRun = { ...row, requested: "background", actual: "background", state: "failed", evidenceDirectory: "proof",
+    report: { pid: 817, execution: "reused", released: false, reuseReason: "已加载新版测试脚本。", reason: "断言超长。" },
+    timings: { checkoutMs: 18000, editorMs: 24000, transitionMs: 14000, testReadyMs: 11500, compileMs: 0, reloadMs: 540, testMs: 676.1 } };
+  const renderRun = (overrides: Partial<UnityConsoleRun>) => renderToStaticMarkup(createElement(RunInfo, { run: { ...run, ...overrides }, link }));
+  const html = renderRun({});
+  expect(html).toContain("复用常驻进程 · PID 817 · 收尾时保留");
+  expect(html).toContain('class="uv-hint">已加载新版测试脚本。');
+  expect(html).toContain('data-error="true">断言超长。');
+  for (const text of ["同步 18 秒", "Editor 24 秒", "测试 676 毫秒", "换版 14 秒", "测试准备 11.5 秒", "脚本编译 0 秒", "域重载 540 毫秒"]) {
+    expect(html).toContain(text);
+  }
+  expect(html).toContain("请勿相加");
+  expect(renderRun({ timings: { testMs: 900 }, report: undefined })).not.toMatch(/耗时明细|请勿相加|已加载新版/);
+  expect(renderRun({ reusedFrom: { runId: "prior", commit: "a" } })).not.toMatch(/已加载新版测试脚本|耗时明细/);
+
+  const detail = {
+    historical: false,
+    report: run.report!,
+    pictures: [{ label: "首次显示" }, { label: "刷新复用" }],
+    checks: [{ index: 1, passed: false, observed: JSON.stringify({ entry: "ItemGrid.UpdateData", samples: [{ input: "[999]", expected: "999", display: "1K" }] }) }],
+    files: ["nunit", "log"] as Array<"nunit" | "log">,
+  };
+  const renderPanel = (initialTab: UnityRunPanelTab, overrides: Partial<UnityConsoleRun> = {}) =>
+    renderToStaticMarkup(createElement(UnityRunPanel, { run: { ...run, ...overrides }, link, initialTab, initialDetail: detail }));
+  const overview = renderPanel("overview");
+  expect(overview).toContain("复用常驻进程 · PID 817 · 收尾时保留");
+  expect(overview).toContain('class="uv-hint">已加载新版测试脚本。');
+  expect(overview).toContain('data-error="true">断言超长。');
+  expect(overview).toContain("双图并排对比");
+  expect(overview).toContain("NUnit 报告");
+  const dataTab = renderPanel("data");
+  expect(dataTab).toContain("ItemGrid.UpdateData");
+  expect(dataTab).toContain('data-mismatch="true">1K');
+  expect(dataTab).toContain("仅看异常 (1)");
+  const timingTab = renderPanel("timing");
+  for (const text of ["同步", "18 秒", "Editor", "24 秒", "测试", "676 毫秒", "换版", "14 秒", "测试准备", "11.5 秒", "脚本编译", "0 秒", "域重载", "540 毫秒", "请勿相加"]) {
+    expect(timingTab).toContain(text);
+  }
+  expect(renderPanel("timing", { reusedFrom: { runId: "prior", commit: "a" } })).not.toMatch(/耗时明细|请勿相加/);
+  const envTab = renderPanel("env", { ephemeral: true, project: "E:\\Work\\JellybeanUnity", commit: "0b263b6ded" });
+  expect(envTab).toContain("仅供当前个人任务检查，不能用于正式交付。");
+  expect(envTab).toContain("E:\\Work\\JellybeanUnity");
+  expect(envTab).toContain("复制工程目录");
 });
 
 it("keeps the resident identity visible between runs without repeating the active run", () => {

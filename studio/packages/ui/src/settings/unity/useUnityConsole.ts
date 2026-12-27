@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { UnityConsole, UnityControl, UnitySummary } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { onHostReconnect } from "../../host/events.js";
@@ -98,17 +98,20 @@ export function createUnityFeed(link: HostLink) {
   };
 }
 
-export function useUnityConsole(link: HostLink, detail: boolean) {
+export function useUnityConsole(link: HostLink, detail: boolean, enabled = true) {
   const key = link.url + "\n" + link.token;
+  const linkRef = useRef(link);
+  linkRef.current = link;
   const subscribe = useCallback((listener: () => void) => {
-    const feed = feeds.get(key) ?? createUnityFeed(link);
+    if (!enabled || !linkRef.current.url) return () => {};
+    const feed = feeds.get(key) ?? createUnityFeed(linkRef.current);
     feeds.set(key, feed);
     const stop = feed.subscribe(listener, detail);
     return () => {
       stop();
       if (feed.empty) feeds.delete(key);
     };
-  }, [key, detail]);
-  const value = useSyncExternalStore(subscribe, () => feeds.get(key)?.read() ?? initial, () => initial);
+  }, [key, detail, enabled]);
+  const value = useSyncExternalStore(subscribe, () => enabled ? feeds.get(key)?.read() ?? initial : initial, () => initial);
   return { ...value, reload: () => void feeds.get(key)?.refresh(), control: (command: UnityControl) => void feeds.get(key)?.control(command) };
 }

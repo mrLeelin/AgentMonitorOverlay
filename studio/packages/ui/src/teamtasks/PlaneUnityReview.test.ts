@@ -27,6 +27,21 @@ it("offers an explicit one-run switch without promising a scheduled foreground t
   expect(paused).toContain("恢复后台接单");
 });
 
+it("shows the reason for starting a new process and only the measured timing details", () => {
+  const run: PlaneUnityRun = { id: "run", resultId: "r", commit: "abc", item: "测试", editor: "", seconds: 1, state: "ready",
+    report: { execution: "resident", pid: 8420, reuseReason: "构建目标已变化，启动新进程。" }, timings: { editorMs: 3000, compileMs: 123, testReadyMs: 1500 } };
+  const renderRun = (current: PlaneUnityRun) => renderToStaticMarkup(createElement(PlaneUnityReview, {
+    link: { url: "", token: "" }, review: { current, history: [] }, taskId: "t", resultId: "r", available: true, pendingDecision: false, onUpdate() {},
+  }));
+  const html = renderRun(run);
+  expect(html).toContain("PID 8420 · 构建目标已变化，启动新进程。");
+  expect(html).toContain("脚本编译</dt><dd>123 毫秒");
+  expect(html).toContain("测试准备</dt><dd>1.5 秒");
+  expect(html).not.toMatch(/域重载|换版/);
+  expect(html).toContain("请勿相加");
+  expect(renderRun({ ...run, timings: { editorMs: 1000 }, report: undefined })).not.toMatch(/请勿相加|Editor 进程/);
+});
+
 it("requires the matching shared run without blocking other tasks or legacy recording reviews", () => {
   const review = { resultId: "r", commit: "c", target: "t", state: "ready", branch: "main" } as const;
   const current: PlaneUnityRun = { id: "run", resultId: "r", commit: "c", item: "弹窗", editor: "", seconds: 1, state: "ready", image: "png" };

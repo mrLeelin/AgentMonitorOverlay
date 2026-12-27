@@ -20,8 +20,10 @@ const labels: Record<PlaneUnityRun["state"], string> = {
   queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在保存图片",
   playing: "运行中", ready: "验证完成", failed: "运行未通过",
 };
+const timingDetails = { transitionMs: "换版", testReadyMs: "测试准备", compileMs: "脚本编译", reloadMs: "域重载" };
 const timingLabels = {
   freezeMs: "冻结候选", queueMs: "排队", checkoutMs: "准备工作树", warmupMs: "首次预热", editorMs: "Editor 总耗时", importMs: "导入", testMs: "PlayMode 用例",
+  ...timingDetails,
 } as const;
 
 type Preview = { summary: ReactNode; environment: string | undefined };
@@ -70,7 +72,9 @@ function RunEvidence({ link, taskId, run, preview, directory }: {
   const tone = run.state === "failed" || run.failureStage ? "error" : run.state === "ready" ? "ok" : "pending";
   const timings = Object.entries(timingLabels).flatMap(([key, title]) => {
     const ms = run.timings?.[key as keyof typeof timingLabels];
-    return ms === undefined ? [] : [{ label: key === "testMs" && run.mode === "editmode" ? "EditMode 用例" : title, value: `${(ms / 1000).toFixed(1)} 秒` }];
+    const detail = key in timingDetails;
+    return ms === undefined || detail && run.reusedFrom ? [] : [{ detail, label: key === "testMs" && run.mode === "editmode" ? "EditMode 用例" : title,
+      value: ms > 0 && ms < 1000 ? Math.max(1, Math.round(ms)) + " 毫秒" : `${(ms / 1000).toFixed(1)} 秒` }];
   });
   const copyProjectPath = async () => {
     if (!run.project) return;
@@ -95,9 +99,13 @@ function RunEvidence({ link, taskId, run, preview, directory }: {
   const player = expanded && (run.image ? <UnityPicture key={run.id} link={link} taskId={taskId} run={run} />
     : run.video && <Replay src={url("video")} failed={run.state === "failed"} />);
   const details = <>
+    {!run.reusedFrom && run.report?.reuseReason && <div className="plane-unity-path-row"><span>Editor 进程</span>
+      <span>{run.report.pid ? "PID " + run.report.pid + " · " : ""}{run.report.reuseReason}</span></div>}
     {!!timings.length && <dl className="plane-unity-timings" aria-label="运行耗时">
       {timings.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
     </dl>}
+    {timings.some(item => item.detail) &&
+      <span className="side-note">部分耗时已计入准备工作树或 Editor 总耗时，请勿相加。</span>}
     {preview && directory && <div className="plane-unity-path-row"><span>Unity 工程目录</span><code>{directory}</code></div>}
     {preview && run.method && <div className="plane-unity-path-row"><span>运行入口</span><code>{run.method}</code></div>}
     {run.project && <div className="plane-unity-path-row">

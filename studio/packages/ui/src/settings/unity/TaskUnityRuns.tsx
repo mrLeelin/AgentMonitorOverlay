@@ -3,8 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { UnityConsoleRun } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { dateTime, duration, resultName, runMode } from "./format.js";
-import { UnityDrawer } from "./UnityDrawer.js";
-import { RunInfo } from "./UnityRuns.js";
+import { UnityRunModal } from "./UnityRunPanel.js";
 import { useUnityConsole, message } from "./useUnityConsole.js";
 import "./unity.css";
 
@@ -31,8 +30,6 @@ export function TaskUnityRuns({ link, taskId }: { link: HostLink; taskId: string
       <span>{dateTime(row.finishedAt)} · {duration(row.timings?.editorMs)}</span>
       <span>{row.id.slice(0, 8)}{row.report?.pid ? " · PID " + row.report.pid : ""}{row.ephemeral ? " · 个人快照" : ""}</span>
     </button>)}
-    {run && <UnityDrawer title={run.item} subtitle={runMode(run) + " · " + resultName(run)} onClose={() => setSelected(undefined)}>
-      <RunInfo key={run.id} link={link} run={run} />
-    </UnityDrawer>}
+    {run && <UnityRunModal key={run.id} link={link} run={run} onClose={() => setSelected(undefined)} />}
   </section>;
 }
