@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { reviewGit } from "../repository/review-repository.js";
-import { checkLiveTree, liveChanges, syncLiveTree } from "./live-checkout.js";
+import { checkLiveTree, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
 
 it("moves only detached, unchanged plugin checkouts between two small asset revisions", async () => {
@@ -17,9 +17,17 @@ it("moves only detached, unchanged plugin checkouts between two small asset revi
     mkdirSync(join(repo, "Game", "Assets"), { recursive: true });
     git("init", "-q");
     git("config", "core.autocrlf", "true");
+    writeFileSync(join(repo, ".gitignore"), "*.csproj\nGame/Assets/Editor/Auto.asset\n");
+    mkdirSync(join(repo, "Game", "Assets", "Editor"));
+    mkdirSync(join(repo, "Game", "Packages", "com.example.tests"), { recursive: true });
+    writeFileSync(join(repo, "Game", "Packages", "com.example.tests", "package.json"), JSON.stringify({ name: "com.example.tests" }));
+    writeFileSync(join(repo, "Game", "Packages", "packages-lock.json"), JSON.stringify({ dependencies: { pinned: { version: "1.0.0" } } }));
+    writeFileSync(join(repo, "Game", "Assets", "Editor", "Auto.asset.meta"), "guid: " + "a".repeat(32) + "\n");
     writeFileSync(join(repo, asset), "class A {}\n");
     writeFileSync(join(repo, asset + ".meta"), "guid: 0123456789abcdef0123456789abcdef\n");
     const a = commit();
+    git("commit", "--allow-empty", "-qm", "another freeze");
+    const identical = git("rev-parse", "HEAD");
     writeFileSync(join(repo, asset), "class B {}\n");
     const b = commit();
     writeFileSync(join(repo, asset + ".meta"), "guid: 2223456789abcdef0123456789abcdef\n");
@@ -30,6 +38,32 @@ it("moves only detached, unchanged plugin checkouts between two small asset revi
     writeFileSync(join(cwd, "Library", "generated"), "not a project input");
     writeFileSync(join(tree, asset), "class A {}\n");
     await checkLiveTree(tree, cwd, a);
+    const lock = join(cwd, "Packages", "packages-lock.json");
+    const embedded = { source: "embedded", depth: 0, version: "file:com.example.tests", dependencies: {} };
+    const setLock = (version: string, source = "embedded") => writeFileSync(lock, JSON.stringify({ dependencies: {
+      pinned: { version }, "com.example.tests": { ...embedded, source } } }));
+    writeFileSync(join(cwd, "Generated.csproj"), "generated");
+    writeFileSync(join(cwd, "Assets", "Editor", "Auto.asset"), "editor preferences");
+    writeFileSync(join(cwd, "Assets", "Editor", "Auto.asset.meta"), "guid: " + "b".repeat(32) + "\n");
+    setLock("1.0.0", "registry");
+    await expect(checkLiveTree(tree, cwd, a)).rejects.toThrow(/额外改动/);
+    setLock("2.0.0");
+    await expect(checkLiveTree(tree, cwd, a)).rejects.toThrow(/额外改动/);
+    setLock("1.0.0");
+    await checkLiveTree(tree, cwd, a);
+    const meta = join(cwd, "Packages", "com.example.tests", "package.json.meta");
+    const imported = "fileFormatVersion: 2\nguid: " + "a".repeat(32) + "\nPackageManifestImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n";
+    for (const changed of [imported.replace("userData: ", "userData: custom"), imported.replace("PackageManifestImporter", "DefaultImporter"), imported + "other: true\n"]) {
+      writeFileSync(meta, changed);
+      await expect(checkLiveTree(tree, cwd, a)).rejects.toThrow(/额外改动/);
+    }
+    writeFileSync(meta, imported.replaceAll("\n", "\r\n"));
+    await checkLiveTree(tree, cwd, a);
+    expect(readFileSync(meta, "utf8").replaceAll("\r\n", "\n")).toBe(imported);
+    await expect(repinLiveTree(tree, cwd, a, b)).rejects.toThrow("工程文件不同");
+    await repinLiveTree(tree, cwd, a, identical);
+    expect(reviewGit(tree, ["rev-parse", "HEAD"]).trim()).toBe(identical);
+    await repinLiveTree(tree, cwd, identical, a);
     expect(await liveChanges(tree, cwd, a, b)).toEqual(["Assets/Panel.cs"]);
     expect(await liveChanges(tree, cwd, a, c)).toBeUndefined();
     expect(await liveChanges(tree, cwd, b, c)).toBeUndefined();

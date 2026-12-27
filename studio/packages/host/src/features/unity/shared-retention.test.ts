@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -78,6 +78,49 @@ it("binds the current PNG to its run, retains it after cleanup and refuses a mis
   writeFileSync(path, "wrong bytes");
   expect(queue.proof(run)).toBeUndefined();
   expect(() => queue.media(run.taskId, run.id, "image")).toThrow();
+});
+
+it("keeps original frames while a named screenshot is missing or changed, and returns the complete ordered group after retention", async () => {
+  const { store, queue, add, scan } = fixture();
+  const { run, dir } = add("ready");
+  delete run.video;
+  unlinkSync(join(dir, "frame-index.tsv"));
+  const bytes = Buffer.from(TINY_PNG_BASE64, "base64");
+  const labels = ["打开", "刷新", "重开"];
+  const paths = ["runtime.png", "runtime-0001.png", "runtime-0002.png"].map(file => join(dir, file));
+  const original = join(dir, "frames", "frame-0001.png");
+  const manifest = join(dir, "screenshots.json");
+  run.image = "png";
+  run.automated = true;
+  run.method = "UnityTests.PlayMode.Panel.Render";
+  run.expectedChecks = 1;
+  run.visualAudit = { frames: 3, changes: "AA==", warnings: [], screenshots: labels.map(label => ({ label, sha256: createHash("sha256").update(bytes).digest("hex") })) };
+  const outcome = () => queue.botOutcome({ ...run, base: run.commit });
+  writeFileSync(join(dir, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"ready"}\nAMO_UNITY_RUN_COMPLETE\n');
+  writeFileSync(manifest, JSON.stringify(labels));
+  store.setKv("plane-unity.runs", JSON.stringify([run]));
+  store.setKv(UNITY_FRAME_RETENTION_KEY, "14");
+  writeFileSync(paths[0]!, bytes);
+  writeFileSync(paths[2]!, bytes);
+  await scan(16);
+  expect(existsSync(original)).toBe(true);
+  expect(await outcome()).toMatchObject({ state: "failed", failureStage: "environment" });
+  expect(queue.proof(run)).toBeUndefined();
+  writeFileSync(paths[1]!, Buffer.concat([bytes, Buffer.from("changed")]));
+  await scan(16);
+  expect(existsSync(original)).toBe(true);
+  writeFileSync(paths[1]!, bytes);
+  writeFileSync(manifest, JSON.stringify(labels.slice().reverse()));
+  await scan(16);
+  expect(existsSync(original)).toBe(true);
+  expect(queue.proof(run)).toBeUndefined();
+  expect((await outcome())?.screenshotPaths).toBeUndefined();
+  writeFileSync(manifest, JSON.stringify(labels));
+  await scan(16);
+  expect(existsSync(original)).toBe(false);
+  expect(queue.proof(run)).toBeDefined();
+  expect(queue.screenshots(run.taskId, run.id)).toEqual(paths);
+  expect(await outcome()).toMatchObject({ state: "ready", complete: true, frameCount: 3, screenshotPaths: paths });
 });
 
 it.each(["png", "gif"] as const)("serves the correct %s from the current review only and keeps old video links readable", async format => {

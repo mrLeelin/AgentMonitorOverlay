@@ -76,7 +76,8 @@ class Adapter {
         if(x!=20 || y!=36 || held || count!=5) return 4;
         var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3xQAAAAASUVORK5CYII=");
         for (int i=0;i<2;i++) {
-          t.GetMethod("Frame").Invoke(s, new object[]{30 + 4*i, png});
+          if (args[1]=="pictures") t.GetMethod("Screenshot").Invoke(s, new object[]{i==0?"open":"refresh", png});
+          else t.GetMethod("Frame").Invoke(s, new object[]{30 + 4*i, png});
           t.GetMethod("Check").Invoke(s, new object[]{i+1,true,i==0?"A\"B":"C\nD"});
         }
         t.GetMethod("Complete").Invoke(s, null);
@@ -94,7 +95,7 @@ class Adapter {
     if (!reply.ok) throw new Error("Missing PlayMode");
     expect(reply.recipe.framework).toBe(kitVersion);
     const method = "Game.Tests.Main";
-    for (const id of ["ok", "lost"]) {
+    for (const id of ["ok", "lost", "pictures"]) {
       const result = join(dir, id);
       mkdirSync(result);
       const env = sequenceEditorEnv(result, { runId: id, commit: "candidate", method: "UnityTests.PlayMode." + method, kit, recipe: reply.recipe });
@@ -110,7 +111,11 @@ class Adapter {
       expect(await kitReceipt(result, kit, id, "candidate", method, true)).toBe(true);
       for (const bad of [["stale", "candidate", method], [id, "old", method], [id, "candidate", "Other"]])
         await expect(kitReceipt(result, kit, bad[0]!, bad[1]!, bad[2]!, true)).rejects.toThrow();
-      expect(validateSequenceIndex(readFileSync(join(result,"frame-index.tsv"), "utf8"))).toBe(2);
+      if (id === "pictures") {
+        expect(JSON.parse(readFileSync(join(result, "screenshots.json"), "utf8"))).toEqual(["open", "refresh"]);
+        expect(readdirSync(result)).not.toContain("frame-index.tsv");
+        expect(readdirSync(join(result, "frames"))).toEqual(["frame-0000.png", "frame-0001.png"]);
+      } else expect(validateSequenceIndex(readFileSync(join(result,"frame-index.tsv"), "utf8"))).toBe(2);
       const checks = await readUnityChecks(join(result,"editor.log"), true, 2);
       expect(checks.complete).toBe(true);
       expect(checks.checks.map(x => x.observed)).toEqual(['A"B',"C\nD"]);

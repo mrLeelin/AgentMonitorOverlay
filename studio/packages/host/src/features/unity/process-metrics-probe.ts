@@ -73,6 +73,10 @@ export async function queryUnityCapacity(): Promise<{ availableBytes?: number; c
   return { availableBytes, commitAvailableBytes };
 }
 
+// Unity 6000.3 also quotes the switch itself. Keep the executable, direct parent and
+// FILETIME checks below, and require two complete tokens rather than a log-file substring.
+export const importWorkerArgument = /(?:^|\s)(?:"-name"|-name)\s+(?:"AssetImportWorker[0-9]*"|AssetImportWorker[0-9]*)(?=\s|$)/i;
+
 // Keep one hidden, low-priority reader for the lifetime of the Editor. ReadCategory gives us
 // one consistent process table, including creation times, even when #N instance names shift.
 // No command line or unrelated process data leaves the helper. It has no process-control verbs.
@@ -140,7 +144,7 @@ function Read-Children($rows, $owned) {
           $workers.Clear()
           try {
             foreach ($child in (Get-CimInstance Win32_Process -Filter "ParentProcessId=$root AND Name='Unity.exe'" -Property ProcessId,ExecutablePath,CommandLine,CreationDate)) {
-              if ($child.ExecutablePath -eq $request.editor -and $child.CommandLine -match '(?:^|\s)-name\s+"?AssetImportWorker\d*"?($|\s)') {
+              if ($child.ExecutablePath -eq $request.editor -and $child.CommandLine -match '${importWorkerArgument.source}') {
                 $workers[[int]$child.ProcessId] = $child.CreationDate.ToFileTimeUtc()
               }
             }

@@ -7,12 +7,14 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
 import * as sequence from "./shared-sequence.js";
 import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./shared-sequence.js";
-import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "./diagnostics.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, UnityBuildFailure, watchUnityBuild } from "./diagnostics.js";
 import * as generatedOutput from "./generated.js";
 import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./generated.js";
 import { readUnityChecks, readUnityTimings, runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
 import unityPlugin from "../../plugins/packages/unity.js";
 import { inspectVisual } from "./visual-review.js";
+import { inspectRun, runDetailFile } from "./run-detail.js";
+import { inspectScreenshots, intactScreenshots, savedScreenshot } from "./screenshots.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";
 function fixtureLaunch(input: Pick<UnityLaunch, "cwd" | "commit"> & Partial<Omit<UnityLaunch, "recipe">>): UnityLaunch {
@@ -67,6 +69,19 @@ it("only quits immediately for compilation and always passes a specific filter f
     expect(() => sequence.sequenceEditorArgs("run", launch, spec.cwd)).toThrow(/不匹配/);
     expect(() => fixtureLaunch({ ...spec, mode })).toThrow(/不匹配/);
   }
+});
+
+it.each([["editmode", "EditMode"], ["test", "PlayMode"], ["compile", "编译"]] as const)("labels a non-zero batch child exit in %s mode", async (mode, label) => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-batch-exit-"));
+  try {
+    const test = mode === "compile" ? undefined : method;
+    const spec = fixtureLaunch({ cwd: dir, commit: "fixture", mode, automated: true, method: test && "UnityTests." + label + "." + test });
+    // A disposable Node child rejects -batchmode. Keep the exact plugin recipe and exercise the real exit path.
+    spec.editor = process.execPath;
+    const started = vi.fn(async () => {});
+    await expect(sequence.runSequenceEditor(dir, spec, test, started)).rejects.toThrow("Unity " + label + (test ? " 测试" : "") + "退出码为 ");
+    expect(started).toHaveBeenCalledTimes(1);
+  } finally { removeTempDir(dir); }
 });
 
 const extra = "Game.Tests.Inventory";
@@ -135,6 +150,13 @@ it("requires the sequence positions, Unity frames and timestamps to describe one
   }
 });
 
+it("shows the first mismatched time or frame and keeps legacy captures separate from declared screenshots", () => {
+  expect(() => validateSequenceIndex([header, "0\t15\t10.633210", "1\t17\t10.662520"].join("\n")))
+    .toThrow(/预期第 15 帧、0\.000000 秒，实际第 15 帧、10\.63321 秒.*screenshots\.json.*frame-index\.tsv/);
+  expect(() => validateSequenceIndex([header, rows[1], "1\t16\t0.066667"].join("\n")))
+    .toThrow("预期第 18 帧、0.066667 秒，实际第 16 帧、0.066667 秒");
+});
+
 it("never turns a missing, truncated or inconsistent multi-frame index into a passing screenshot", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-image-list-"));
   try {
@@ -151,7 +173,131 @@ it("never turns a missing, truncated or inconsistent multi-frame index into a pa
   } finally { removeTempDir(dir); }
 });
 
+it("only classifies a clock mismatch after checking the entire index and matching frame set", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-frame-rules-"));
+  try {
+    const frames = join(dir, "frames"), index = join(dir, "frame-index.tsv");
+    mkdirSync(frames);
+    const clock = header + "\n0\t15\t10.439890\n1\t17\t10.471050\n";
+    const png = readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url)));
+    writeFileSync(index, clock);
+    writeFileSync(join(frames, "frame-0000.png"), png);
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("数量或文件名");
+    writeFileSync(join(frames, "frame-0001.png"), png);
+    await expect(sequence.encodeSequence(dir)).rejects.toBeInstanceOf(sequence.FrameSamplingError);
+    writeFileSync(index, clock.replace("1\t17", "2\t17"));
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("第 2 行序列帧索引无效");
+    writeFileSync(index, clock);
+    writeFileSync(join(dir, "screenshots.json"), '["first","second"]');
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("不能同时");
+    expect(existsSync(join(dir, "runtime.png"))).toBe(false);
+    expect(existsSync(join(dir, "runtime.gif"))).toBe(false);
+  } finally { removeTempDir(dir); }
+});
+
 const localDecoder = spawnSync("ffmpeg", ["-version"], { windowsHide: true, timeout: 5000, stdio: "ignore" }).status === 0;
+it.skipIf(!localDecoder)("validates every named screenshot, preserves originals and rejects incomplete, mixed or changed evidence", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-pictures-"));
+  try {
+    const png = readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url)));
+    const folder = join(dir, "frames"), manifest = join(dir, "screenshots.json"), index = join(dir, "frame-index.tsv");
+    mkdirSync(folder);
+    const frame = (i: number) => join(folder, "frame-000" + i + ".png");
+    const labels = ["首次显示", "刷新", "重开"];
+    writeFileSync(frame(0), png);
+    writeFileSync(frame(1), png);
+    writeFileSync(manifest, JSON.stringify(["显示", ""]));
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("步骤名称");
+    writeFileSync(manifest, JSON.stringify(labels));
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("数量或文件名");
+    writeFileSync(frame(3), png);
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("数量或文件名");
+    unlinkSync(frame(3));
+    writeFileSync(frame(2), png);
+    writeFileSync(index, "index\tunityFrame\tseconds\n0\t15\t13.4\n");
+    await expect(sequence.encodeSequence(dir)).rejects.toThrow("不能同时");
+    unlinkSync(index);
+    const receive = vi.fn();
+    expect(await sequence.encodeSequence(dir, receive)).toBe("png");
+    const audit = receive.mock.calls[0]![0];
+    expect(audit).toMatchObject({ frames: 3, screenshots: labels.map(label => ({ label, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })) });
+    expect(intactScreenshots(dir, audit)).toBe(true);
+    expect(await inspectScreenshots(dir, labels, { published: true })).toEqual(audit);
+    const run = { id: "steps", state: "ready" as const, image: "png" as const, mode: "visual" as const, commit: "b".repeat(40), report: { visual: "passed" as const }, visualAudit: audit };
+    expect((await inspectRun(dir, run)).pictures.map(p => p.label)).toEqual(labels);
+    expect(runDetailFile(dir, run, "picture-3")).toBeUndefined();
+    expect(runDetailFile(dir, run, "picture-../1")).toBeUndefined();
+    expect(existsSync(join(dir, "runtime.gif"))).toBe(false);
+    const second = savedScreenshot(dir, audit, 1)!;
+    expect(readFileSync(second.path)).toEqual(png);
+    writeFileSync(second.path, Buffer.concat([png, Buffer.from("changed")]));
+    expect(intactScreenshots(dir, audit)).toBe(false);
+    expect(runDetailFile(dir, run, "picture-1")).toBeUndefined();
+    expect((await inspectRun(dir, run)).report.visual).toBe("failed");
+    expect(run.report.visual).toBe("passed");
+  } finally { removeTempDir(dir); }
+}, 20_000);
+
+it.runIf(process.platform === "win32")("tracks initial readiness, test execution and a rejected frame clock separately", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-frame-clock-"));
+  try {
+    const spec = fixtureLaunch({ cwd: dir, mode: "visual", commit: "a".repeat(40), runId: "sampling", method: "UnityTests.PlayMode." + method, expectedChecks: 1, automated: true });
+    const status = () => JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    const stages: string[] = [];
+    await runUnityReviewProcess(dir, { spec, signal: new AbortController().signal, execution: () => ({ execution: "resident" }),
+      async run(_, started, executing) {
+        await started(43);
+        stages.push(status().state, status().message);
+        await executing();
+        stages.push(status().state);
+        writeFileSync(join(dir, "tests.xml"), '<test-run total="1" result="Passed" passed="1"><test-suite result="Passed"><properties><property name="platform" value="PlayMode"/></properties><test-case fullname="' + method + '" result="Passed"/></test-suite></test-run>');
+        writeFileSync(join(dir, "editor.log"), ['AMO_UNITY_RUN_READY','AMO_UNITY_CHECK {"index":1,"passed":true,"observed":"ok"}','AMO_UNITY_RUN_COMPLETE'].join("\n"));
+        mkdirSync(join(dir, "frames"));
+        const png = readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url)));
+        for (const i of [0,1,2]) writeFileSync(join(dir, "frames", "frame-000" + i + ".png"), png);
+        writeFileSync(join(dir, "frame-index.tsv"), "index\tunityFrame\tseconds\n0\t15\t13.4\n1\t17\t13.43\n2\t19\t13.46\n");
+        return "completed";
+      },
+    });
+    expect(stages).toEqual(["opening", expect.stringContaining("尚未执行"), "playing"]);
+    expect(status()).toMatchObject({ state: "failed", visualFailure: "sampling", report: { pid: 43, nunit: "passed", environment: "passed", visual: "failed" } });
+    expect(status().image).toBeUndefined();
+  } finally { removeTempDir(dir); }
+});
+
+it.runIf(process.platform === "win32")("preserves passed XML, binding samples and raw images on a resident cleanup failure without accepting an invalid animation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-recovery-"));
+  const archive = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockResolvedValue(undefined);
+  const restore = vi.spyOn(generatedOutput, "restoreTrackedEditorModifications").mockResolvedValue([]);
+  try {
+    const spec = fixtureLaunch({ cwd: dir, mode: "visual", commit: "a".repeat(40), runId: "recovery", method: "UnityTests.PlayMode." + method, expectedChecks: 1, automated: true });
+    const samples = [{ input: "open", expected: "Star|999", display: "Star|999" }, { input: "refresh", expected: "Power|1.05K", display: "Power|1.05K" }];
+    const check = { index: 1, passed: true, observed: JSON.stringify({ entry: "Panel.Update", samples }) };
+    const png = readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url)));
+    await runUnityReviewProcess(dir, { spec, signal: new AbortController().signal, execution: () => ({ execution: "reused" }),
+      async run(_, started) {
+        await started(43);
+        writeFileSync(join(dir, "tests.xml"), '<test-run total="1" result="Passed" passed="1"><test-suite result="Passed"><properties><property name="platform" value="PlayMode"/></properties><test-case fullname="' + method + '" result="Passed"/></test-suite></test-run>');
+        writeFileSync(join(dir, "editor.log"), ["AMO_UNITY_RUN_READY", "AMO_UNITY_CHECK " + JSON.stringify(check), "AMO_UNITY_RUN_COMPLETE"].join("\n"));
+        mkdirSync(join(dir, "frames"));
+        for (const i of [0,1,2]) writeFileSync(join(dir, "frames", "frame-000" + i + ".png"), png);
+        writeFileSync(join(dir, "frame-index.tsv"), "index\tunityFrame\tseconds\n0\t15\t13.4\n1\t17\t13.43\n2\t19\t13.46\n");
+        throw new UnityBuildFailure("环境恢复失败，timeScale 应为 1，实际 0。");
+      },
+    });
+    const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    expect(status).toMatchObject({ state: "failed", failureStage: "environment", evidence: { nunitPassed: true, assertions: { complete: true, passed: true, count: 1 } },
+      report: { execution: "reused", pid: 43, released: true, environment: "failed", nunit: "passed", visual: "failed", visualIssue: expect.stringContaining("15 fps"),
+        assertions: { passed: 1, total: 1, samples: { total: 2, matched: 2 } } } });
+    expect(status.message).toContain("timeScale");
+    expect(status.visualFailure).toBeUndefined();
+    expect(status.image).toBeUndefined();
+    const detail = await inspectRun(dir, { ...spec, id: "recovery", ...status });
+    expect(detail.pictures).toHaveLength(3);
+    expect(detail.pictures.every(p => p.diagnostic)).toBe(true);
+    expect(detail.checks).toEqual([check]);
+  } finally { archive.mockRestore(); restore.mockRestore(); removeTempDir(dir); }
+});
 it.skipIf(!localDecoder).each([1, 2, 18])("publishes only a decoded screenshot or GIF for %i real PNGs", async count => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-images-"));
   try {
@@ -216,6 +362,35 @@ it.skipIf(process.platform !== "win32")("requires a passing NUnit case for the e
     await expect(verifySequenceResults(path, method)).rejects.toThrow(/XML 格式无效/);
   } finally { removeTempDir(dir); }
 });
+
+it.runIf(process.platform === "win32")("only identifies confirmed failures of the requested NUnit case as a failed test", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-nunit-failure-proof-"));
+  try {
+    const path = join(dir, "tests.xml");
+    const xml = '<test-run total="1" failed="1" passed="0" result="Failed(Child)"><test-suite result="Failed(Child)">' +
+      '<properties><property name="platform" value="EditMode"/></properties><test-case result="Failed" fullname="' + method + '">' +
+      '<failure><message>expected 1, got 2</message></failure></test-case></test-suite></test-run>';
+    const verify = async (source: string) => {
+      writeFileSync(path, source);
+      return verifySequenceResults(path, method, undefined, false, "EditMode");
+    };
+    await expect(verify(xml)).rejects.toBeInstanceOf(sequence.NUnitResultError);
+    for (const source of [xml.replace(method, extra), xml.replace("EditMode", "PlayMode"), xml.replace('failed="1"', 'failed="0"'),
+      xml.replace('result="Failed"', 'result="Skipped"'), xml.replace("<test-case ", '<test-case executed="False" '),
+      xml.replace("<test-case ", '<test-case label="Error" '), xml.replace(/<failure>.*<\/failure>/, "")]) {
+      const error = await verify(source).catch(e => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(sequence.NUnitResultError);
+      expect(error).not.toBeInstanceOf(sequence.NUnitInspectionError);
+    }
+    const run = { id: "a", method: "UnityTests.EditMode." + method, mode: "editmode" as const, commit: "c", state: "failed" as const };
+    writeFileSync(join(dir, "launch.json"), JSON.stringify({ runId: run.id, commit: run.commit, method: run.method, mode: run.mode }));
+    expect((await inspectRun(dir, run)).report.nunit).toBe("unverified");
+    writeFileSync(path, xml);
+    expect((await inspectRun(dir, run)).report.nunit).toBe("failed");
+    expect((await inspectRun(dir, { ...run, commit: "unrelated" })).report.nunit).toBeUndefined();
+  } finally { removeTempDir(dir); }
+}, 30_000);
 
 it("archives ignored editor output and preserves tracked changes and unknown assets for the final check", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-output-"));
@@ -394,8 +569,9 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
     writeFileSync(join(report, "launch.json"), JSON.stringify(fixtureLaunch({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method })));
     await runUnityReviewProcess(report);
     expect(JSON.parse(readFileSync(join(report, "status.json"), "utf8"))).toEqual({ state: "failed", message: "Unity 测试退出码为 2",
+      report: expect.objectContaining({ execution: "batch", pid: process.pid, nunit: "unverified" }),
       ...(complete && { image: "gif" }), timings: { editorMs: expect.any(Number) },
-      evidence: { nunitPassed: false, logVerified: false, video: false, ...(complete && { image: "gif" }), completion: false, assertions: null } });
+      evidence: { nunitPassed: false, logVerified: false, video: false, ...(complete && { image: "gif" }), completion: false, assertions: complete ? { count: 1, complete: true, passed: false } : null } });
     expect(encode).toHaveBeenCalledTimes(complete ? 1 : 0);
     expect(existsSync(join(report, "runtime.gif"))).toBe(complete);
     expect(existsSync(join(report, "runtime.mp4"))).toBe(false);

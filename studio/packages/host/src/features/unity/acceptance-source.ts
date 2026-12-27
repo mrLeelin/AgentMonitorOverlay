@@ -15,6 +15,7 @@ namespace Amo.Unity.Test {
     readonly string dir;
     readonly string receipt;
     readonly bool visual;
+    readonly ArrayList screenshotLabels = new ArrayList();
     int checks, frames, firstFrame;
     bool failed, closed;
 
@@ -89,7 +90,22 @@ namespace Amo.Unity.Test {
         if (pending) send(toX, toY, false);
       }
     }
+    // Discrete UI states have no timing contract. The Host checks each PNG and its ordinal independently.
+    public void Screenshot(string label, byte[] png) {
+      Require(visual && frames == screenshotLabels.Count && frames < 32 && !String.IsNullOrWhiteSpace(label) && label.Length <= 80, "Invalid screenshot step");
+      foreach (var c in label) Require(c >= 32, "Invalid screenshot label");
+      Require(png != null && png.Length > 8 && png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71, "Expected a rendered PNG");
+      if (frames == 0) {
+        Directory.CreateDirectory(Path.Combine(dir, "frames"));
+        emit("AMO_UNITY_RUN_READY");
+      }
+      using (var file = new FileStream(Path.Combine(dir, "frames", "frame-" + frames.ToString("D4", CultureInfo.InvariantCulture) + ".png"), FileMode.CreateNew))
+        file.Write(png, 0, png.Length);
+      screenshotLabels.Add(Quote(label.Trim()));
+      frames++;
+    }
     public void Frame(int unityFrame, byte[] png) {
+      Require(screenshotLabels.Count == 0, "Cannot mix static screenshots and animation frames");
       Require(visual && unityFrame >= 0 && png != null && png.Length > 8 && png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71, "Expected a rendered PNG");
       if (frames == 0) {
         firstFrame = unityFrame;
@@ -111,7 +127,11 @@ namespace Amo.Unity.Test {
       Require(passed, "Assertion failed: " + index);
     }
     public void Complete() {
-      Require(!visual || (checks > 0 && frames > 1), "Missing visual evidence");
+      Require(!visual || (checks > 0 && (frames > 1 || screenshotLabels.Count == 1)), "Missing visual evidence");
+      if (screenshotLabels.Count > 1) {
+        using (var s = new FileStream(Path.Combine(dir, "screenshots.json"), FileMode.CreateNew, FileAccess.Write))
+        using (var w = new StreamWriter(s, new UTF8Encoding(false))) w.Write("[" + String.Join(",", (string[])screenshotLabels.ToArray(typeof(string))) + "]");
+      }
       Dispose();
       if (visual) emit("AMO_UNITY_RUN_COMPLETE");
       using (var s = new FileStream(Path.Combine(dir,"kit.complete"), FileMode.CreateNew, FileAccess.Write))

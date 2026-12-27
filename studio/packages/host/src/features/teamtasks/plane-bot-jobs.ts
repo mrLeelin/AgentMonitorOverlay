@@ -832,7 +832,9 @@ export class PlaneBotJobs {
     const fixtures = input.action === "status" && !result.unityPlayModeTest && !result.unityEditorMethod && !outcome && !previous
       ? await loadFixtures() : undefined;
     if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous,
-      ...(outcome?.image && outcome.state === "ready" && { imagePath: this.unityReviews.media(result.taskId, outcome.id, "image").path }),
+      ...(outcome?.image && outcome.state === "ready" && (outcome.visualAudit?.screenshots
+        ? { imagePath: outcome.screenshotPaths?.[0], screenshotPaths: outcome.screenshotPaths }
+        : { imagePath: this.unityReviews.media(result.taskId, outcome.id, "image").path })),
       ...(fixtures && { fixtures, canReworkEntry: fixtures.fixturePaths.length > 0 && fixtures.target === review.target && canReworkEntry() }),
       ...(result.unityEditorMethod ? { method: result.unityEditorMethod } : {}),
       ...(steps.length && { videoSteps: steps }),
@@ -1064,7 +1066,7 @@ export class PlaneBotJobs {
       ? run.state === "ready"
         ? "【机器人验收运行结束】调用 team_unity_verification(action=status) 核对本版提交、运行 ID 和逐项实测，再调用 action=report。业务断言失败时在原执行树修复。" +
           (result.unityReviewTaskId ? "核对 incrementalReview。waiting 时结束本轮等待回报，blocked 或 failed 时记录未通过及原因，退回修复。复核与实测均通过才可报告成功。" : "") +
-          (result.acceptanceChecks?.some(c => c.videoStep) ? "逐项核对 status.videoSteps 的实际可见操作和结果，在通过报告中填写 videoRanges。单张 PNG 填 0–0，GIF 按本轮 frame-index.tsv 填写。不得推算或填造帧号。" : "") +
+          (result.acceptanceChecks?.some(c => c.videoStep) ? "逐项核对 status.videoSteps 的实际可见操作和结果，在通过报告中填写 videoRanges。单张 PNG 填 0–0，独立截图按 screenshotPaths 从 0 编号，GIF 按本轮 frame-index.tsv 填写。不得推算或填造帧号。" : "") +
           (issues.length ? "\n动态绑定证据未通过：" + issues.join("，").slice(0, 700) + "\n" + escalation : "")
         : run.failureStage === "environment"
           ? `【共享 Unity 验收环境受阻】${run.message ?? "共享验收树暂不可用。"} 当前候选仍有效。用 action=status 核对运行 ID、候选提交和失败阶段。主控对 Host 验收树只读取证。仍受阻时，提供运行 ID、候选提交、受阻路径和所需的环境恢复操作，交由 Host 管理方处理。确认恢复后，用 action=start、method=${run.method} 重试同一候选，并核对新的运行 ID。`

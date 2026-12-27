@@ -11,6 +11,7 @@ import { markerGlob, markerDirectories } from "../unityproject/unity-project.js"
 import { readyToRemove } from "../checkout/snapshot.js";
 import { unityEditorPresent } from "../checkout/occupancy.js";
 import { isUnityImage } from "./visual-review.js";
+import { verifiedScreenshots } from "./screenshots.js";
 import type { UnityReviewRun } from "./shared-review.js";
 
 const day = 86_400_000;
@@ -77,6 +78,7 @@ export async function expireUnityRun(root: string, run: UnityReviewRun, now: num
   if (!artifact) return;
   const proof = await lstat(join(dir, artifact)).catch(() => null);
   if (!proof?.isFile() || !proof.size || run.image && !isUnityImage(join(dir, artifact), run.image)) return;
+  if (run.visualAudit?.screenshots && (run.image !== "png" || !await verifiedScreenshots(dir, run.visualAudit))) return;
   let count = 0;
   for (const sub of ["frames", "frames-after-gap"]) {
     const frames = join(dir, sub);

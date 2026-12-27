@@ -233,7 +233,7 @@ describe("BackgroundUnity", () => {
     fake.supports.mockReturnValue(true);
     fake.execute.mockResolvedValue("unsupported");
     fake.operation.mockImplementation(async (_, managed) => {
-      const outcome = await managed.run(managed.spec, async () => {});
+      const outcome = await managed.run(managed.spec, async () => {}, async () => {});
       expect(outcome).toBe("unsupported");
       expect(fake.release).toHaveBeenCalledOnce();
     });
@@ -252,7 +252,7 @@ describe("BackgroundUnity", () => {
     fake.supports.mockReturnValue(true);
     fake.execute.mockResolvedValueOnce("completed").mockRejectedValueOnce(new Error("重载失败"));
     fake.operation.mockImplementation(async (_, managed) => {
-      expect(await managed.run(managed.spec, async () => {})).toBe("completed");
+      expect(await managed.run(managed.spec, async () => {}, async () => {})).toBe("completed");
     });
     expect(await service.reserve()).toBeUndefined();
     service.start("test-only", run, spec);

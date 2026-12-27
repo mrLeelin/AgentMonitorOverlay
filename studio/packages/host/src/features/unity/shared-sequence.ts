@@ -9,6 +9,7 @@ import { UNITY_PLAYMODE_TEST_NAME, type UnityImageFormat } from "@amo-studio/pro
 import type { UnityLaunch } from "./shared-process.js";
 import { watchUnityBuild, type UnityBuildFailure } from "./diagnostics.js";
 import { inspectVisual } from "./visual-review.js";
+import { inspectScreenshots, screenshotLabels } from "./screenshots.js";
 import { unityEditorEnv } from "./editor-env.js";
 
 const exec = promisify(execFile);
@@ -101,11 +102,12 @@ export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, 
 
 async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
   const compile = spec.recipe.kind === "compile";
+  const operation = compile ? "编译" : spec.mode === "editmode" ? "EditMode 测试" : "PlayMode 测试";
   const args = sequenceEditorArgs(dir, spec, cwd, test);
   const checkBuild = watchUnityBuild(dir, cwd, Date.now());
   signal?.throwIfAborted();
   if (!args.includes("-batchmode")) throw new Error("后台 Unity 必须以批处理方式运行。");
-  const editor = spawn(spec.editor, [...args, "-silent-crashes", "-noAudio", "-job-worker-count", "2",
+  const editor = spawn(spec.editor, [...args, "-silent-crashes", "-noAudio", "-job-worker-count", "2", "-desiredWorkerCount", "2",
     ...((spec.mode === "editmode" || spec.mode === "test") && spec.noGraphics ? ["-nographics"] : [])],
     { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
   const cancel = () => { if (editor.exitCode === null && editor.signalCode === null) editor.kill(); };
@@ -123,8 +125,8 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   const exit = new Promise<void>((accept, reject) => {
     editor.once("error", reject);
     editor.once("exit", (code, signal) => {
-      if (expired) reject(new Error(compile ? "Unity 编译超时。" : "Unity PlayMode 测试超时。"));
-      else if (code !== 0) reject(new Error(compile ? `Unity 编译退出码为 ${code ?? signal}，请查看 Editor 日志。` : `Unity PlayMode 测试退出码为 ${code ?? signal}，请查看 tests.xml 和 Editor 日志。`));
+      if (expired) reject(new Error(`Unity ${operation}超时。`));
+      else if (code !== 0) reject(new Error(`Unity ${operation}退出码为 ${code ?? signal}，请查看${compile ? "" : " tests.xml 和"} Editor 日志。`));
       else accept();
     });
   });
@@ -174,21 +176,32 @@ try {
   if ($root.get_Name() -cne 'test-run' -or $root.get_NamespaceURI()) { exit 4 }
   if (!$cases.Count -or $root.GetAttribute('total') -eq '0') { exit 5 }
   if ($cases.Count -ne $expected.Count) { exit 6 }
-  if ($root.GetAttribute('result') -cne 'Passed' -or
-      $root.GetAttribute('total') -ne [string]$expected.Count -or $root.GetAttribute('passed') -ne [string]$expected.Count -or
-      $root.SelectSingleNode(".//test-suite[@result and @result!='Passed'] | .//failure")) { exit 2 }
-  foreach ($attr in 'failed','skipped','inconclusive','not-run','errors') {
+  if ($root.GetAttribute('total') -ne [string]$expected.Count) { exit 2 }
+  foreach ($attr in 'skipped','inconclusive','not-run','errors') {
     if ($root.HasAttribute($attr) -and $root.GetAttribute($attr) -ne '0') { exit 2 }
   }
+  $failed = 0
   foreach ($case in $cases) {
     # PowerShell exposes the NUnit name attribute as .Name. Use the DOM getters.
     if (!$expected.Remove($case.GetAttribute('fullname'))) { exit 7 }
     if (!$case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='$env:AMO_NUNIT_PLATFORM']")) { exit 8 }
     if ($case.get_Name() -cne 'test-case' -or $case.get_NamespaceURI() -or
-        $case.GetAttribute('result') -cne 'Passed' -or ($case.HasAttribute('executed') -and $case.GetAttribute('executed') -ne 'true') -or
+        ($case.HasAttribute('executed') -and $case.GetAttribute('executed') -ne 'true') -or
         $case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value!='$env:AMO_NUNIT_PLATFORM'] | ancestor::test-case")) { exit 2 }
+    if ($case.GetAttribute('result') -ceq 'Failed' -and $case.SelectSingleNode('./failure/message') -and
+        !$case.GetAttribute('label') -and (!$case.GetAttribute('site') -or $case.GetAttribute('site') -ceq 'Test')) {
+      $failed++
+    } elseif ($case.GetAttribute('result') -cne 'Passed' -or $case.SelectSingleNode('./failure')) { exit 2 }
   }
   if ($expected.Count) { exit 2 }
+  if ($root.GetAttribute('passed') -ne [string]($cases.Count - $failed)) { exit 2 }
+  # Only a matching, fully executed NUnit selection can establish a test failure.
+  if ($failed) {
+    if ($root.GetAttribute('failed') -eq [string]$failed -and $root.GetAttribute('result') -cin 'Failed','Failed(Child)') { exit 10 }
+    exit 2
+  }
+  if ($root.GetAttribute('result') -cne 'Passed' -or ($root.HasAttribute('failed') -and $root.GetAttribute('failed') -ne '0') -or
+      $root.SelectSingleNode(".//test-suite[@result and @result!='Passed'] | .//failure")) { exit 2 }
   if ($env:AMO_NUNIT_PRIMARY) {
     # NUnit associates output with a case, while the Editor log is shared by the entire batch.
     # UnityCheckReader trims READY and COMPLETE but requires CHECK at column zero.
@@ -231,29 +244,38 @@ try {
     const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 " + platform + " 平台记录"]]).get(code ?? 0);
     if (issue) throw new Error("本轮 tests.xml " + issue + "，预期 " + names.join(";"));
     if (code === 9) throw new Error("本轮 tests.xml 的 XML 格式无效或包含不允许的外部定义，请核对 NUnit 原始文件。");
-    if (code === 2) throw new NUnitResultError(`本轮 tests.xml 未证实指定 ${platform} 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
+    if (code === 10) throw new NUnitResultError(`本轮 tests.xml 记录了 ${platform} 用例失败：${names.join(";")}`);
+    if (code === 2) throw new Error(`本轮 tests.xml 未证实指定 ${platform} 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
     const reason = (error as { killed?: boolean }).killed ? "检查超时" :
       typeof code === "number" ? `检查进程退出码 ${code}` : "检查进程未能正常启动或结束";
     throw new NUnitInspectionError(`NUnit 核验程序未能完成（${reason}）。请保留候选和原始证据，核对本机 PowerShell 与文件访问后复测同一版本。`);
   }
 }
 
-export function validateSequenceIndex(index: string): number {
+// Only a well-formed timeline with a bad clock is a fixture error. A missing or ambiguous
+// artifact still requires the conservative failure path.
+export class FrameSamplingError extends Error {}
+
+export function validateSequenceIndex(index: string, expectedCount?: number): number {
   const [header, ...rows] = index.trimEnd().split(/\r?\n/);
   if (header?.replace(/^\uFEFF/, "").split("\t").slice(0, 3).join("\t") !== "index\tunityFrame\tseconds" || !rows.length) {
     throw new Error("截图索引缺少表头或画面。");
   }
-  let first = 0;
+  let first = 0, mismatch: FrameSamplingError | undefined;
   for (const [i, line] of rows.entries()) {
     const [order, frame, time] = line.split("\t");
     if (order !== String(i) || !frame || !/^\d+$/.test(frame) || !Number.isSafeInteger(Number(frame)) || !time || !/^\d+(?:\.\d+)?$/.test(time)) {
       throw new Error(`第 ${i + 1} 行序列帧索引无效。`);
     }
     if (!i) first = Number(frame);
-    if (Number(frame) !== first + i * 4 || Math.abs(Number(time) - i / fps) > 0.000001) {
-      throw new Error(`第 ${i + 1} 行序列帧与 60 Hz 模拟、15 fps 采样不符。`);
+    const expectedFrame = first + i * 4, expectedTime = i / fps;
+    if (!mismatch && (Number(frame) !== expectedFrame || Math.abs(Number(time) - expectedTime) > 0.000001)) {
+      mismatch = new FrameSamplingError(`第 ${i + 1} 行序列帧与 60 Hz 模拟、15 fps 采样不符。预期第 ${expectedFrame} 帧、${expectedTime.toFixed(6)} 秒，实际第 ${Number(frame)} 帧、${Number(time)} 秒。` +
+        (rows.length > 1 ? "若为独立截图，请在下次测试中用 screenshots.json 声明步骤，勿同时写入 frame-index.tsv。" : ""));
     }
   }
+  if (expectedCount !== undefined && rows.length !== expectedCount) throw new Error("序列帧数量或文件名与本轮索引不一致。");
+  if (mismatch) throw mismatch;
   return rows.length;
 }
 
@@ -268,12 +290,20 @@ export async function encodeSequence(dir: string, report?: (audit: Awaited<Retur
     if (error.code !== "ENOENT") throw error;
     return undefined;
   });
-  if (!indexed && entries.length !== 1) throw new Error("请提供一张原始截图，或多帧 PNG 和对应的 frame-index.tsv。");
+  const labels = screenshotLabels(dir);
+  if (labels && indexed) throw new Error("独立截图 screenshots.json 和连续帧 frame-index.tsv 不能同时提交。");
+  if (!indexed && !labels && entries.length !== 1) throw new Error("多张独立截图须提供 screenshots.json 步骤名称数组，连续帧须提供 frame-index.tsv。");
   if (indexed) await regularFile(index);
-  const count = indexed ? validateSequenceIndex(await readFile(index, "utf8")) : 1;
+  const count = labels?.length ?? (indexed ? entries.length : 1);
   const actual = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
   if (entries.length !== count || Array.from({ length: count }, (_, i) => `frame-${String(i).padStart(4, "0")}.png`).some((name) => !actual.has(name))) {
     throw new Error("序列帧数量或文件名与本轮索引不一致。");
+  }
+  if (indexed) validateSequenceIndex(await readFile(index, "utf8"), count);
+  if (labels) {
+    const audit = await inspectScreenshots(dir, labels, { signal, output });
+    report?.(audit);
+    return "png";
   }
   const format = count === 1 ? "png" : "gif";
   const partial = join(output, "runtime.partial." + format);

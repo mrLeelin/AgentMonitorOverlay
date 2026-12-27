@@ -4,16 +4,22 @@ import type { UnityAcceptanceSettings, UnityConsole, UnityConsoleRun, UnitySumma
 import { activeEditorVersion, type BackgroundUnity } from "./background.js";
 import { needsBackground, type UnityReviewRun as Run } from "./shared-review.js";
 
+/** Older batch failures used a fixed PlayMode prefix even for EditMode. Leave the saved record and the user's test output intact. */
+export function runMessage(row: Pick<Run, "mode" | "message">) {
+  return row.mode === "editmode" ? row.message?.replace(/^Unity PlayMode 测试(?=退出码为 |超时。)/, "Unity EditMode 测试") : row.message;
+}
+
 function stage(row: Run): string {
   if (row.canceled) return row.state === "failed" ? "已取消" : "正在取消";
   if (needsBackground(row)) return "等待选择验收方式";
   switch (row.state) {
     case "queued": return row.screeningAt !== undefined ? "预检中" : row.waitingEditor ? "等待验收树释放" : "排队中";
-    case "preparing": return "准备验收树";
-    case "opening": return row.mode === "compile" ? "编译中" : row.mode === "editmode" ? "EditMode 验收中" : "运行中";
-    case "playing": return "运行中";
+    case "preparing": return row.importing ? "首次导入工程" : "准备验收树";
+    case "opening": return row.mode === "compile" ? "编译中" : row.report?.execution === "batch" ? "批处理运行中" : "等待编辑器就绪";
+    case "playing": return row.mode === "editmode" ? "EditMode 验收中" : "运行中";
     case "recording": return "核验画面";
-    case "failed": return "未通过";
+    case "failed": return row.failureStage === "environment" ? "环境异常" : row.report?.nunit === "failed" || row.report?.assertions?.state === "failed" ? "用例失败" :
+      row.report?.visual === "failed" || row.report?.nunit === "unverified" || row.report?.assertions?.state === "unverified" ? "证据不足" : "未通过";
     case "ready": return row.reusedFrom ? "已复用" : "已完成";
   }
 }
@@ -46,11 +52,12 @@ export function consoleView(rows: Run[], runtime: BackgroundUnity, settings: Uni
   const current = rows.find(active);
   const metrics = runtime.metrics.snapshot(), editor = metrics?.processes.find(p => p.role === "editor");
   const detail = (row: Run): UnityConsoleRun => {
-    const { id, item, taskId, commit, state, method, mode, project, editor, buildTarget, timings, message, failureStage, reusedFrom, image, canceled } = row;
+    const { id, item, taskId, commit, state, method, mode, project, editor, buildTarget, timings, failureStage, reusedFrom, image, canceled } = row;
     const path = directory(row);
-    return { id, item, taskId, commit, state, method, mode, project, editor, buildTarget, timings, message: message || row.checkNote, failureStage, reusedFrom, image, canceled,
+    return { id, item, taskId, commit, state, method, mode, project, editor, buildTarget, timings, message: runMessage(row) || row.checkNote, failureStage, reusedFrom, image, canceled,
       requested: row.requested ?? "background", actual: row.started || row.backgroundAt || row.requested !== "foreground" ? "background" : undefined,
-      ephemeral: row.snapshot?.ephemeral, peakBytes: row.peakBytes, resident: row.resident,
+      ephemeral: row.snapshot?.ephemeral, peakBytes: row.peakBytes, resident: row.resident, report: row.report, warmup: row.warmup,
+      warmupDirectory: row.warmupDirectory && !row.expired && existsSync(row.warmupDirectory) ? row.warmupDirectory : undefined,
       needsBackground: needsBackground(row), stage: stage(row), source: row.requestSource ?? (row.executionSessionId ? "personal" : "team"),
       queuedAt: row.queuedAt ?? row.screeningAt, startedAt: row.started ?? row.preparingAt, finishedAt: row.finishedAt,
       evidenceDirectory: row.started && !row.expired && existsSync(path) ? path : undefined };
@@ -60,7 +67,7 @@ export function consoleView(rows: Run[], runtime: BackgroundUnity, settings: Uni
   const live = runtime.status;
   const previous = live.started && live.cwd ? rows.filter(row => row.instanceSince === live.started && row.project === live.cwd && ended(row)) : [];
   const instance = live.pid && live.cwd && live.editor ? {
-    project: live.cwd, editor: live.editor, buildTarget: rows.findLast(row => row.id === live.runId)?.buildTarget,
+    project: live.cwd, editor: live.editor, buildTarget: live.buildTarget ?? rows.findLast(row => row.id === live.runId)?.buildTarget,
     completed: previous.length, idleSince: !current && live.state === "idle" ? previous.at(-1)?.finishedAt : undefined,
   } : undefined;
   return { ...summary, settings, sampledAt: Date.now(), current: current && detail(current), queue, history, metrics,

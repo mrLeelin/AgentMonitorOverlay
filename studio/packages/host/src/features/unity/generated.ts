@@ -131,6 +131,10 @@ const regeneratedFiles = new Map<string, (before: string, after: string) => bool
   }],
 ]);
 
+export function isRegeneratedSetting(path: string, before: string, after: string) {
+  return regeneratedFiles.get(path)?.(before.replace(/\r\n/g, "\n"), after.replace(/\r\n/g, "\n")) === true;
+}
+
 /** The caller owns the private shared checkout and has confirmed that its Editor is stopped. */
 export async function restoreRegeneratedUnityFiles(cwd: string, commit: string, archive: string): Promise<void> {
   const git = async (...args: string[]) => (await exec("git", ["--no-optional-locks", "--literal-pathspecs", "-C", cwd, ...args],
@@ -210,7 +214,7 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
   return restored;
 }
 
-async function emptyDirectoryTree(path: string): Promise<boolean> {
+export async function emptyDirectoryTree(path: string): Promise<boolean> {
   for (const child of await readdir(path, { withFileTypes: true })) {
     if (!child.isDirectory() || !await emptyDirectoryTree(join(path, child.name))) return false;
   }

@@ -1,6 +1,15 @@
 import { expect, it } from "vitest";
 import { bindingIssues, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
 
+it("uses individual screenshot ordinals for steps, keeping motion and overlap checks for continuous frames", () => {
+  const checks = ["打开", "刷新"].map(videoStep => ({ criterion: videoStep, videoStep, status: "unverified" as const, detail: "待测" }));
+  const ranges = checks.map(({ videoStep }, i) => ({ index: i + 1, first: i, last: i, observed: videoStep + "后数量符合预期" }));
+  const audit = { frames: 2, changes: "Ag==", warnings: [], screenshots: checks.map(({ videoStep }) => ({ label: videoStep, sha256: "a".repeat(64) })) };
+  expect(videoDocument(checks, 2, ranges, audit)).toContain("独立截图 1–1");
+  expect(() => videoDocument(checks, 2, ranges, { ...audit, screenshots: undefined })).toThrow(/连续动作/);
+  expect(() => videoDocument(checks, 2, [ranges[0]!, { ...ranges[1]!, first: 0 }], audit)).toThrow(/不重叠/);
+});
+
 it("accepts a single real screenshot for a visible step, keeping missing or out-of-range evidence blocked", () => {
   const checks = [{ criterion: "弹窗状态", videoStep: "点击后显示弹窗", status: "unverified" as const, detail: "待测" }];
   const range = { index: 1, first: 0, last: 0, observed: "弹窗标题已显示" };

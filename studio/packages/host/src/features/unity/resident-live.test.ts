@@ -71,7 +71,17 @@ public class SampleGraphics {
     [Test] public void Bootstrap() { Assert.IsTrue(Application.isPlaying); }
     [Test] public void A() { Draw(Color.red, -16f); }
     [Test] public void B() { Draw(Color.blue, 20f); }
-    static void Draw(Color color, float angle) {
+    [Test] public void RejectColor() { Draw(Color.red, -16f, 0, true, true); }
+    [Test] public void Screenshots() { Pair(false); }
+    [Test] public void InvalidClock() { Pair(true); }
+    static void Pair(bool invalid) {
+        var dir = Environment.GetEnvironmentVariable("AMO_UNITY_EVIDENCE_DIR");
+        if (invalid) File.WriteAllText(Path.Combine(dir,"frame-index.tsv"),"index\tunityFrame\tseconds\n0\t15\t10.439890\n1\t17\t10.471050\n");
+        else File.WriteAllText(Path.Combine(dir,"screenshots.json"),"[\"red\",\"blue\"]");
+        Draw(Color.red,-16f,0,false);
+        Draw(Color.blue,20f,1,true);
+    }
+    static void Draw(Color color, float angle, int index=0, bool complete=true, bool reject=false) {
         Assert.IsTrue(Application.isPlaying);
         var dir = Environment.GetEnvironmentVariable("AMO_UNITY_EVIDENCE_DIR");
         var runId = Environment.GetEnvironmentVariable("AMO_UNITY_RUN_ID");
@@ -100,7 +110,9 @@ public class SampleGraphics {
             var observed=frame.GetPixel(160,90);
             Assert.IsTrue((color==Color.red && observed.r>.8f && observed.b<.2f) || (color==Color.blue && observed.b>.8f && observed.r<.2f));
             Directory.CreateDirectory(Path.Combine(dir,"frames"));
-            File.WriteAllBytes(Path.Combine(dir,"frames","frame-0000.png"),frame.EncodeToPNG());
+            if (reject) Assert.AreEqual("0000FF",ColorUtility.ToHtmlStringRGB(observed),"AMO_EXPECTED_COLOR_FAILURE");
+            File.WriteAllBytes(Path.Combine(dir,"frames","frame-"+index.ToString("D4")+".png"),frame.EncodeToPNG());
+            if (!complete) return;
             Debug.Log("AMO_UNITY_RUN_READY");
             Debug.Log("AMO_UNITY_CHECK {\"index\":1,\"passed\":true,\"observed\":\"center pixel "+ ColorUtility.ToHtmlStringRGB(observed) +"\"}");
             Debug.Log("AMO_UNITY_RUN_COMPLETE");
@@ -202,10 +214,10 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
     reviews.resume();
 
     const refs = () => git("for-each-ref", "--format=%(objectname)", "refs/amo-verify/");
-    const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[]) => {
+    const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[], expected?: "clock" | "color") => {
       const commit = git("rev-parse", "HEAD");
       if (snapshotPaths) await reviews.control({ action: "pause" });
-      const requested = await verification.verifyUnityForTask(session, { action: "start", mode, method, commit, buildTarget: "win64",
+      const requested = await verification.verifyUnityForTask(session, { action: "start", mode, method, commit, buildTarget: "win64", rerun: true,
         ...(snapshotPaths && { snapshotPaths }),
         ...(mode === "editmode" ? { noGraphics: true as const } : { criteria: [{ criterion: "中心色符合本轮输入" }] }) });
       if (!("runId" in requested) || !requested.runId) throw new Error("未返回运行号。");
@@ -225,7 +237,7 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
         const row = state.history.find(r => r.id === requested.runId);
         if (row) {
           if (row.project) projects.add(row.project);
-          if (row.state !== "ready" || !row.evidenceDirectory || !state.resident || !state.pid)
+          if (row.state !== (expected ? "failed" : "ready") || !row.evidenceDirectory || !state.resident || !state.pid)
             throw new Error([row.state, row.message, state.residentReason, row.evidenceDirectory].filter(Boolean).join(" / "));
           expect(row.commit).toBe(requested.commit);
           expect(!!row.ephemeral).toBe(!!snapshotPaths);
@@ -234,10 +246,21 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
           const xml = readFileSync(join(row.evidenceDirectory, "tests.xml"), "utf8");
           expect(xml).toContain('name="_PID" value="' + state.pid + '"');
           expect(xml).toContain('fullname="' + method.replace(/^UnityTests\.(?:EditMode|PlayMode)\./, "") + '"');
+          expect(row.report).toMatchObject({ pid: state.pid, environment: "passed", nunit: expected === "color" ? "failed" : "passed" });
+          if (expected) {
+            expect(row.report?.released).toBe(false);
+            expect(row.image).toBeUndefined();
+            expect(state.state).toBe("idle");
+            if (expected === "color") expect(xml).toContain("AMO_EXPECTED_COLOR_FAILURE");
+            else {
+              expect(row.report?.visual).toBe("failed");
+              expect(row.report?.visualIssue).toContain("15 fps");
+            }
+          }
           if (!snapshotPaths) expect(git("status", "--porcelain")).toBe("");
-          console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs);
+          console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs, row.state, row.report?.execution, row.timings?.warmupMs);
           return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory,
-            runId: row.id, project: row.project!, commit: row.commit };
+            runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs };
         }
         if (state.state === "blocked") throw new Error(state.message ?? "后台 Unity 暂不可用。");
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -253,6 +276,8 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
         git("commit", "-qm", "test version " + value);
       }
       const result = await run("editmode", "UnityTests.EditMode.SampleTransition.Both");
+      if (!firstPid) expect(result.warmupMs).toBeGreaterThan(0);
+      else expect(result.warmupMs).toBeUndefined();
       firstPid ??= result.pid;
       expect(result.pid).toBe(firstPid);
       expect(result.log).toContain("LOADED_ASSET " + value);
@@ -324,8 +349,123 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
     expect(red.log).not.toContain("center pixel 0000FF");
     expect(blue.log).not.toContain("center pixel FF0000");
     expect(readFileSync(join(red.dir, "runtime.png")).equals(readFileSync(join(blue.dir, "runtime.png")))).toBe(false);
+    const invalid = await run("visual", "UnityTests.PlayMode.SampleGraphics.InvalidClock", undefined, "clock");
+    const rejected = await run("visual", "UnityTests.PlayMode.SampleGraphics.RejectColor", undefined, "color");
+    const pair = await run("visual", "UnityTests.PlayMode.SampleGraphics.Screenshots");
+    const again = await run("visual", "UnityTests.PlayMode.SampleGraphics.Screenshots");
+    const rounds = [red, blue, invalid, rejected, pair, again];
+    expect(new Set(rounds.map(r => r.runId)).size).toBe(rounds.length);
+    expect(new Set(rounds.map(r => r.pid)).size).toBe(1);
+    expect(red.started).toBeTruthy();
+    expect(new Set(rounds.map(r => r.started)).size).toBe(1);
+    expect(new Set(rounds.map(r => /AMO_RESIDENT_BEGIN ([\da-f-]+)/.exec(r.log)?.[1])).size).toBe(rounds.length);
+    expect(existsSync(join(invalid.dir, "runtime.png"))).toBe(false);
+    expect(existsSync(join(invalid.dir, "runtime.gif"))).toBe(false);
+    for (const item of [pair, again]) {
+      expect(JSON.parse(readFileSync(join(item.dir, "screenshots.json"), "utf8"))).toEqual(["red", "blue"]);
+      expect(readFileSync(join(item.dir, "runtime.png"))).toEqual(readFileSync(join(red.dir, "runtime.png")));
+      expect(readFileSync(join(item.dir, "runtime-0001.png"))).toEqual(readFileSync(join(blue.dir, "runtime.png")));
+    }
     await reviews.control({ action: "release" });
     expect(reviews.consoleState().pid).toBeUndefined();
+    // No new request in the database can explain these launches. Verify the exact checkout and
+    // process birth before dispatching yet another genuine test to the prewarmed instance.
+    const before = reviews.consoleState();
+    const projectKey = before.standby!.projects[0]!.key;
+    expect(before.standby).toMatchObject({ enabled: false, revision: 0 });
+    await reviews.control({ action: "standby", enabled: true, projectKey, revision: 0 });
+    expect(reviews.consoleState()).toMatchObject({ paused: true, standby: { enabled: true, projectKey, phase: "waiting" } });
+    expect(reviews.consoleState().pid).toBeUndefined();
+    const waitFor = async (owner: typeof reviews, ready: boolean, prior?: number) => {
+      const limit = Date.now() + 150_000;
+      while (Date.now() < limit) {
+        const state = owner.consoleState();
+        if (ready && state.standby?.phase === "ready" && state.pid && state.pid !== prior) {
+          expect(state).toMatchObject({ state: "idle", resident: true, paused: false, waiting: 0,
+            instance: { project: again.project, buildTarget: "win64", completed: 0 }, standby: { projectKey } });
+          expect(state.editorStartedAt).toBeTruthy();
+          console.info("Unity standby ready", state.pid, state.editorStartedAt, state.history.length, state.standby.lastExit);
+          return state;
+        }
+        if (!ready && !state.pid && state.state === "off" && !state.standby?.enabled) return state;
+        if (state.standby?.phase === "blocked") throw new Error(state.standby.message);
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+      throw new Error(owner.consoleState().standby?.message ?? "常驻状态未在时限内就绪。");
+    };
+    await reviews.control({ action: "resume" });
+    const warm = await waitFor(reviews, true, again.pid);
+    expect(warm.history.map(r => r.id)).toEqual(before.history.map(r => r.id));
+    const checkIdle = async (when: string) => {
+      const begin = Date.now();
+      for (;;) {
+        const state = reviews.consoleState();
+        expect(state.pid).toBe(warm.pid);
+        expect(state.editorStartedAt).toBe(warm.editorStartedAt);
+        const sample = state.metrics;
+        if (state.standby?.phase === "ready" && sample && !sample.stale && sample.cpuPercent != null && sample.sampledAt >= begin + 10_000) {
+          console.info("Unity standby idle", when, state.pid, sample.cpuPercent, sample.privateWorkingSetBytes);
+          return;
+        }
+        if (Date.now() - begin > 45_000) throw new Error("未取得常驻状态下的新 CPU 采样。");
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    };
+    await checkIdle("before");
+    const fresh = await run("visual", "UnityTests.PlayMode.SampleGraphics.Screenshots");
+    expect(fresh.pid).toBe(warm.pid);
+    expect(fresh.started).toBe(warm.editorStartedAt);
+    expect(fresh.runId).not.toBe(again.runId);
+    expect(readFileSync(join(fresh.dir, "runtime.png"))).toEqual(readFileSync(join(red.dir, "runtime.png")));
+    await checkIdle("after");
+    await reviews.control({ action: "standby", enabled: false, projectKey, revision: 1 });
+    const stopped = await waitFor(reviews, false);
+    expect(stopped.paused).toBe(false);
+    expect(stopped.history.length).toBe(before.history.length + 1);
+    await reviews.control({ action: "standby", enabled: true, projectKey, revision: 2 });
+    const active = await waitFor(reviews, true, fresh.pid);
+    // Only the exact ChildProcess created by this isolated fixture may be terminated.
+    const instance = reviews["background"].resident["current"];
+    if (!instance || instance.cwd !== again.project || instance.started !== active.editorStartedAt || instance.child.pid !== active.pid ||
+        !instance.cwd.startsWith(root + "\\")) throw new Error("隔离样例进程身份不符。");
+    expect(instance.child.kill()).toBe(true);
+    await instance.exited;
+    const recovered = await waitFor(reviews, true, active.pid);
+    expect(recovered.standby?.lastExit?.reason).toContain("退出");
+    expect(recovered.history).toHaveLength(stopped.history.length);
+    await reviews.stop();
+    const reopened = new host.UnityVerification(store).reviews;
+    try {
+      reopened.resume();
+      const retained = await waitFor(reopened, true, recovered.pid);
+      expect(retained.standby).toMatchObject({ enabled: true, projectKey, revision: 3 });
+      expect(retained.history).toHaveLength(stopped.history.length);
+      await expect(reopened.control({ action: "self-test", scenario: "startup", previousId: "b6ac4d67-7f51-4c5c-9e4f-5d25e639ef18" })).rejects.toThrow("已变化");
+      expect(reopened.consoleState().pid).toBe(retained.pid);
+      await reopened.control({ action: "self-test", scenario: "startup" });
+      const sample = reopened.consoleState().selfTest!;
+      projects.add(join(sample.directory, "project"));
+      const limit = Date.now() + 300_000;
+      while (Date.now() < limit) {
+        const self = reopened.consoleState().selfTest;
+        if (self?.state === "passed") break;
+        if (self?.state === "failed" || self?.state === "canceled") throw new Error(self.message);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      const self = reopened.consoleState().selfTest;
+      expect(self).toMatchObject({ state: "passed", completed: 2, total: 2 });
+      const returned = await waitFor(reopened, true, retained.pid);
+      expect(returned.history).toHaveLength(stopped.history.length);
+      console.info("Unity standby self-test", retained.pid, self?.steps.map(step => step.pid), returned.pid, returned.history.length);
+      await expect(reopened.control({ action: "release", expected: { pid: retained.pid, startedAt: retained.editorStartedAt } })).rejects.toThrow("变化");
+      expect(reopened.consoleState().pid).toBe(returned.pid);
+      await reopened.control({ action: "release", expected: { pid: returned.pid, startedAt: returned.editorStartedAt } });
+      expect(reopened.consoleState()).toMatchObject({ state: "paused", paused: true, standby: { enabled: true } });
+      expect(reopened.consoleState().pid).toBeUndefined();
+      await reopened.control({ action: "clean-self-test", id: sample.id });
+      expect(reopened.consoleState().selfTest).toBeUndefined();
+      expect(git("status", "--porcelain")).toBe("");
+    } finally { await reopened.stop(); }
   } finally {
     await reviews.stop();
     await plugin.stop();

@@ -4,6 +4,7 @@ import { readUnityChecks, readUnityTimings } from "../packages/host/dist/feature
 import { encodeSequence, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "../packages/host/dist/features/unity/shared-sequence.js";
 import { kitReceipt } from "../packages/host/dist/features/unity/acceptance-kit.js";
 import { inspectVisual } from "../packages/host/dist/features/unity/visual-review.js";
+import { inspectScreenshots, screenshotLabels } from "../packages/host/dist/features/unity/screenshots.js";
 import { unityVisualFile } from "../packages/host/dist/core/unity-test-plan.js";
 
 async function main() {
@@ -27,15 +28,24 @@ async function main() {
   if (recheck && !["ready", "failed"].includes(status.state)) throw new Error("本轮尚未结束。");
   if (launch.requireFramework && !launch.kit) throw new Error("缺少框架的启动记录。");
   const loaded = launch.kit && await kitReceipt(dir, launch.kit, launch.runId, commit, test, !!launch.requireFramework || !!status.kitLoaded);
-  const [timings, index, from, to, checks] = await Promise.all([
-    readUnityTimings(dir), status.image === "png" ? null : read("frame-index.tsv").catch(error => {
-      if (error.code === "ENOENT" && rebuild) return null;
-      throw error;
-    }), stat(file("launch.json")), stat(file("status.json")),
+  const labels = screenshotLabels(dir);
+  // A failing assertion can stop the fixture before its first capture. Surface the NUnit
+  // failure deterministically instead of racing a missing index against the XML reader.
+  const [timings, from, to, checks] = await Promise.all([
+    readUnityTimings(dir), stat(file("launch.json")), stat(file("status.json")),
     readUnityChecks(file("editor.log"), true, Number(count)), verifySequenceResults(file("tests.xml"), test, launch.additionalTests, true),
   ]);
-  const frames = index === null ? 1 : validateSequenceIndex(index);
-  const audit = artifact ? await inspectVisual(file(artifact), frames) : undefined;
+  const index = await read("frame-index.tsv").catch(error => {
+    if (error.code === "ENOENT" && (rebuild || labels || status.image === "png")) return null;
+    throw error;
+  });
+  if (labels && index !== null) throw new Error("独立截图和连续帧清单不能同时使用。");
+  const frames = labels?.length ?? (index === null ? 1 : validateSequenceIndex(index));
+  let audit;
+  if (artifact && labels) {
+    if (status.image !== "png" || !status.visualAudit?.screenshots) throw new Error("本轮独立截图与清单不一致。");
+    audit = await inspectScreenshots(dir, labels, { published: true });
+  } else if (artifact) audit = await inspectVisual(file(artifact), frames);
   if (status.visualAudit && JSON.stringify(status.visualAudit) !== JSON.stringify(audit)) throw new Error("文件与原始画面核验记录不匹配。");
   if (!checks.complete || checks.checks.length !== Number(count) || checks.checks.some((row) => !row.passed)) {
     throw new Error(`本轮缺少完整的通过断言（记录 ${checks.checks.length} 项，预期 ${count} 项）。`);
@@ -52,7 +62,7 @@ async function main() {
     if (rebuilt?.frames !== frames) throw new Error("重新编码期间帧索引已变化。");
   }
   console.log(JSON.stringify({ commit, test, additionalTests: launch.additionalTests, frames, checks: checks.checks, rebuilt,
-    frameworkLoaded: loaded, visualWarnings: audit?.warnings,
+    frameworkLoaded: loaded, visualWarnings: audit?.warnings, screenshots: labels,
     ...(recheck && { diagnosticOnly: true, originalState: status.state, imageChecked: !!status.image && !!audit, videoChecked: !!status.video && !!audit, note: "只读重核，不改变原结论。未核对的画面、工作树及审批仍须单独确认。" }), timings: {
     launchToArtifactsSeconds: Math.round((to.mtimeMs - from.mtimeMs) / 1000),
     nunitSeconds: timings.testMs === undefined ? null : timings.testMs / 1000,

@@ -811,6 +811,9 @@ export interface HostRoutes
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
   "GET /api/unity/summary": { req: void; res: import("./unity-console.js").UnitySummary };
   "GET /api/unity/console": { req: void; res: import("./unity-console.js").UnityConsole };
+  "GET /api/unity/tasks/:taskId/runs": { req: void; res: import("./unity-console.js").UnityConsoleRun[] };
+  "GET /api/unity/tasks/:taskId/runs/:runId": { req: void; res: import("./unity-console.js").UnityRunDetail };
+  "GET /api/unity/tasks/:taskId/runs/:runId/:kind": { req: void; res: Blob };
   "GET /api/unity/storage": { req: void; res: import("./unity-storage.js").UnityStorage };
   "POST /api/unity/control": { req: import("./unity-console.js").UnityControl; res: import("./unity-console.js").UnityConsole };
   "POST /api/desktop-assistant/plan": { req: import("./internal-plugins.js").DesktopAssistantRequest; res: import("./internal-plugins.js").DesktopAssistantPlan };

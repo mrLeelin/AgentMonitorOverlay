@@ -9,6 +9,8 @@ import { REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
 import { reviewGit } from "../repository/review-repository.js";
 import { pauseUnity } from "./acceptance-settings.js";
 import { BackgroundUnity } from "./background.js";
+import * as sequence from "./shared-sequence.js";
+import { ResidentUnity } from "./resident-unity.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { UnityVerification } from "./task-review.js";
 import type { UnityReviewRun } from "./shared-review.js";
@@ -84,6 +86,165 @@ afterEach(async () => {
   store.close();
   removeTempDir(root);
 });
+
+it.runIf(process.platform === "win32")("imports a fresh Library before testing, restores the frozen tree and skips the warm-up on the next request", async () => {
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(true);
+  const warm = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (dir, spec, test) => {
+    expect(test).toBeUndefined();
+    expect(spec.method).toBeUndefined();
+    expect(spec.recipe).toMatchObject({ kind: "compile", args: expect.arrayContaining(["-batchmode", "-quit"]) });
+    expect(verification.reviews.consoleState().stage).toContain("首次导入");
+    mkdirSync(join(spec.cwd, "Library"), { recursive: true });
+    writeFileSync(join(spec.cwd, "Library/ArtifactDB"), "imported");
+    writeFileSync(join(dir, "editor.log"), "NullReferenceException: test\nNullReferenceException: test\nApplication.AssetDatabase Initial Refresh End\n");
+    writeFileSync(join(spec.cwd, script), "rewritten by import");
+  });
+  const begin = vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir) => {
+    writeFileSync(join(dir, "editor.log"), "test finished");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", evidence: {
+      nunitPassed: true, logVerified: true, completion: false, assertions: null,
+    } }));
+  });
+  const input = { action: "start", mode: "editmode", method: "UnityTests.EditMode.Panel.Verify", commit: head, rerun: true } as const;
+  await verification.verifyUnityForTask(session, input);
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(["failed", "ready"]).toContain(runs()[0]?.state), { timeout: 25_000 });
+  expect(runs()[0]?.state, runs()[0]?.message).toBe("ready");
+  expect(warm).toHaveBeenCalledTimes(1);
+  expect(begin).toHaveBeenCalledTimes(1);
+  expect(runs()[0]?.timings?.warmupMs).toBeGreaterThan(0);
+  expect(runs()[0]?.warmup).toEqual({ exceptionLines: 2, firstException: "NullReferenceException" });
+  const historical = verification.reviews.consoleState().history.find(row => row.id === runs()[0]?.id);
+  expect(historical?.warmupDirectory).toBe(warm.mock.calls[0]![0]);
+  expect(historical?.warmup?.exceptionLines).toBe(2);
+  const cwd = begin.mock.calls[0]![2].cwd;
+  expect(readFileSync(join(cwd, script), "utf8").trim()).toBe("class Panel {}");
+  expect(readFileSync(join(cwd, "Library/ArtifactDB"), "utf8")).toBe("imported");
+  await verification.verifyUnityForTask(session, input);
+  await vi.waitFor(() => expect(runs()[1]?.state, runs()[1]?.message).toBe("ready"), { timeout: 25_000 });
+  expect(warm).toHaveBeenCalledTimes(1);
+  expect(begin).toHaveBeenCalledTimes(2);
+  expect(runs()[1]?.timings?.warmupMs).toBeUndefined();
+}, 60_000);
+
+it.runIf(process.platform === "win32").each(["stop", "no-cache", "import-failed", "candidate-changed", "empty-log", "compiler-error"])("never dispatches a test after a failed or interrupted first import (%s)", async scenario => {
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(true);
+  const warm = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (dir, spec, _, _started, signal) => {
+    writeFileSync(join(dir, "editor.log"), scenario === "empty-log" ? "" : scenario === "compiler-error" ? "Panel.cs(2,1): error CS1002: expected" : "import");
+    if (scenario === "stop") {
+      await verification.reviews.control({ action: "stop", runId: spec.runId! });
+      signal!.throwIfAborted();
+    }
+    if (scenario === "import-failed") throw new Error("模拟编译器退出");
+    if (scenario === "candidate-changed") {
+      mkdirSync(join(spec.cwd, "Library"), { recursive: true });
+      writeFileSync(join(spec.cwd, "Library/ArtifactDB"), "cache");
+      writeFileSync(join(repo, script), "class Different {}\n");
+    }
+  });
+  await verification.verifyUnityForTask(session, { action: "start", mode: "editmode", method: "UnityTests.EditMode.Panel.Verify", commit: head });
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 25_000 });
+  expect(warm).toHaveBeenCalledOnce();
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  const row = runs()[0]!;
+  if (scenario === "stop") {
+    expect(row.canceled).toBe(true);
+    expect(verification.reviews.consoleState().paused).toBe(true);
+  } else {
+    expect(row.failureStage).toBe("environment");
+    const reason = { "no-cache": "未生成有效", "candidate-changed": "版本已变化", "empty-log": "未取得", "compiler-error": "编译或环境错误", "import-failed": "模拟编译器退出" };
+    expect(row.message).toContain(reason[scenario as keyof typeof reason]);
+  }
+}, 40_000);
+
+it.runIf(process.platform === "win32")("retains a clean assertion failure for the next request and retires the same worker on a checkout mismatch", async () => {
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  let live: BackgroundUnity["status"] = { state: "closed" };
+  vi.spyOn(BackgroundUnity.prototype, "status", "get").mockImplementation(() => live);
+  vi.spyOn(BackgroundUnity.prototype, "idle").mockImplementation(() => {});
+  const release = vi.spyOn(BackgroundUnity.prototype, "release").mockImplementation(async () => { live = { state: "closed" }; });
+  vi.spyOn(ResidentUnity.prototype, "canReuse").mockReturnValue(true);
+  vi.spyOn(ResidentUnity.prototype, "supports").mockImplementation(() => !!live.pid);
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, run, spec) => {
+    const reused = live.state === "idle";
+    live = { state: "idle", pid: 43, started: 120, runId: run.id, cwd: spec.cwd, editor: spec.editor };
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "failed", message: "EditMode 用例失败", report: {
+      execution: reused ? "reused" : "resident", pid: 43, environment: "passed", nunit: "failed",
+    }, evidence: { nunitPassed: false, logVerified: false, completion: false, assertions: null } }));
+    if (reused) writeFileSync(join(spec.cwd, script), "class UnexpectedInput {}\n");
+  });
+  const input = { action: "start", mode: "editmode", method: "UnityTests.EditMode.Panel.Verify", commit: head } as const;
+  await verification.verifyUnityForTask(session, input);
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 25_000 });
+  expect(runs()[0]).toMatchObject({ resident: true, report: { nunit: "failed", environment: "passed", execution: "resident" } });
+  expect(release).not.toHaveBeenCalled();
+  await verification.verifyUnityForTask(session, input);
+  await vi.waitFor(() => expect(runs()[1]?.state).toBe("failed"), { timeout: 25_000 });
+  expect(runs()[1]).toMatchObject({ resident: true, failureStage: "environment", report: { nunit: "failed", execution: "reused", released: true } });
+  expect(runs()[1]?.message).toContain("Panel.cs");
+  expect(release).toHaveBeenCalledOnce();
+  expect(git("status", "--porcelain")).toBe("");
+}, 60_000);
+
+it.runIf(process.platform === "win32")("rejects a bad frame clock without retiring a verified resident, but refuses a dirty tree on the next attempt", async () => {
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  let live: BackgroundUnity["status"] = { state: "closed" };
+  vi.spyOn(BackgroundUnity.prototype, "status", "get").mockImplementation(() => live);
+  vi.spyOn(BackgroundUnity.prototype, "idle").mockImplementation(() => {});
+  const release = vi.spyOn(BackgroundUnity.prototype, "release").mockImplementation(async () => { live = { state: "closed" }; });
+  vi.spyOn(ResidentUnity.prototype, "canReuse").mockImplementation(() => !!live.pid);
+  vi.spyOn(ResidentUnity.prototype, "supports").mockImplementation(() => !!live.pid);
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, run, spec) => {
+    const reused = !!live.pid;
+    live = { state: "idle", pid: 77, started: 100, runId: run.id, cwd: spec.cwd, editor: spec.editor };
+    writeFileSync(join(dir, "editor.log"), "this round " + run.id);
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "failed", message: "第 1 行时间不符", visualFailure: "sampling",
+      report: { execution: reused ? "reused" : "resident", pid: 77, environment: "passed", nunit: "passed", visual: "failed",
+        visualIssue: "第 1 行时间不符", assertions: { state: "passed", total: 1, passed: 1 } },
+      evidence: { nunitPassed: true, logVerified: false, completion: false, assertions: { count: 1, complete: true, passed: true } } }));
+    if (reused) writeFileSync(join(spec.cwd, script), "class UnexpectedInput {}\n");
+  });
+  const input = { action: "start", mode: "visual", method: "UnityTests.PlayMode.Panel.Render", commit: head, criteria: [{ criterion: "刷新" }], rerun: true } as const;
+  const startVisual = () => verification.verifyUnityForTask(session, { ...input, criteria: [...input.criteria] });
+  await startVisual();
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 25_000 });
+  expect(runs()[0]?.report).toMatchObject({ environment: "passed", nunit: "passed", visual: "failed" });
+  expect(runs()[0]?.image).toBeUndefined();
+  expect(runs()[0]?.report?.released).toBe(false);
+  expect(release).not.toHaveBeenCalled();
+  await startVisual();
+  await vi.waitFor(() => expect(runs()[1]?.state).toBe("failed"), { timeout: 25_000 });
+  expect(runs()[1]).toMatchObject({ failureStage: "environment", report: { execution: "reused", visual: "failed", environment: "failed", released: true } });
+  expect(runs()[1]?.message).toContain("Panel.cs");
+  expect(release).toHaveBeenCalledOnce();
+}, 60_000);
+
+it.runIf(process.platform === "win32")("runs a fresh personal check on demand while coalescing duplicate in-flight requests", async () => {
+  writeFileSync(join(repo, script), "class Panel {}\n");
+  const submit = async (rerun?: true) => {
+    const reply = await verification.verifyUnityForTask(session, { action: "start", mode: "compile", method: "", commit: head, rerun });
+    if (!("runId" in reply)) throw new Error("missing run");
+    return reply.runId;
+  };
+  const first = await submit();
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("ready"), { timeout: 25_000 });
+  expect(await submit()).toBe(first);
+  await verification.reviews.control({ action: "pause" });
+  const second = await submit(true);
+  expect(second).not.toBe(first);
+  expect(await submit(true)).toBe(second);
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[1]?.state).toBe("ready"), { timeout: 25_000 });
+  expect(BackgroundUnity.prototype.start).toHaveBeenCalledTimes(2);
+  expect(runs().map(run => run.id)).toEqual([first, second]);
+}, 60_000);
 
 it.runIf(process.platform === "win32")("cancels an isolated request, releases its ref, keeps its original version and rejects another task's lookup", async () => {
   const { runId, commit } = await start();

@@ -57,7 +57,7 @@ export function videoDocument(checks: readonly TaskAcceptanceCheck[], frames?: n
   let end = -1;
   const rows = parsed.data.map(({ index, first, last, observed }, i) => {
     const step = required[i]!;
-    if (index !== step.index || first <= end || first > last || first === last && frames > 1 || last >= frames)
+    if (index !== step.index || first <= end || first > last || !audit?.screenshots && first === last && frames > 1 || last >= frames)
       throw new HostError("bad_request", `CHECK ${step.index} 的画面帧号须按顺序且不重叠。单图填 0–0，连续动作至少两帧。本轮范围 0–${frames - 1}。`);
     end = last;
     if (changes && first < last) {
@@ -65,6 +65,7 @@ export function videoDocument(checks: readonly TaskAcceptanceCheck[], frames?: n
       for (let frame = first + 1; frame <= last; frame++) if (changes[frame >> 3]! & (1 << (frame & 7))) { changed = true; break; }
       if (!changed) warnings.push({ first, last, text: "该操作未检测到明显画面变化" });
     }
+    if (audit?.screenshots) return `- CHECK ${index} · ${step.step} · 独立截图 ${first}–${last} · ${observed}`;
     if (frames === 1) return `- CHECK ${index} · ${step.step} · 本轮截图 · ${observed}`;
     return `- CHECK ${index} · ${step.step} · 第 ${first}–${last} 帧（${(first / 15).toFixed(2)}–${(last / 15).toFixed(2)} 秒） · ${observed}`;
   });

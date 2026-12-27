@@ -38,7 +38,7 @@ export interface OrderReviews {
   sameTreeFailedRun(candidate: UnityCandidate, method?: string): Pick<PlaneUnityRun, "id" | "resultId" | "commit" | "method"> | undefined;
   botEditor(candidate: UnityCandidate): string;
   botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & {
-    checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number;
+    checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[];
   }) | undefined>;
   readRunLog(candidate: Pick<UnityCandidate, "jobId" | "taskId" | "resultId" | "commit" | "executionSessionId">, input: RunLogInput):
     Promise<RunLogPage & Pick<PlaneUnityRun, "resultId" | "commit" | "state"> & { runId: string; file: NonNullable<RunLogInput["file"]> }>;

@@ -20,7 +20,7 @@ import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
 type LocalRequest = (TaskVerificationInput | { action: "precheck"; buildTarget?: PlaneUnityBuildTarget; method?: string; playModeFile?: string; additionalTests?: string[] }) & {
-  commit?: string; mode?: TaskUnityMode; runId?: string; snapshotPaths?: string[]; noGraphics?: true; editModeFile?: string;
+  commit?: string; mode?: TaskUnityMode; runId?: string; snapshotPaths?: string[]; noGraphics?: true; editModeFile?: string; rerun?: true;
 };
 function taskSession(store: Store, sessionId: string) {
   const session = store.getSession(sessionId);
@@ -202,7 +202,9 @@ export class UnityVerification {
     let blocked: string | undefined, imagePath: string | undefined, videoPath: string | undefined;
     try { this.reviews.assertTaskWorktree(current); }
     catch (error) { blocked = error instanceof Error ? error.message : "共享验收树不可用。"; }
-    if (outcome?.image) {
+    if (outcome?.visualAudit?.screenshots) {
+      imagePath = outcome.screenshotPaths?.[0];
+    } else if (outcome?.image) {
       try { imagePath = this.reviews.media(candidate.taskId, outcome.id, "image").path; } catch { /* A failed capture may only have logs. */ }
     } else if (outcome?.video) {
       try { videoPath = this.reviews.media(candidate.taskId, outcome.id, "video").path; } catch { /* The run may have no saved recording to open. */ }
@@ -210,7 +212,7 @@ export class UnityVerification {
     const matches = snapshot && await matchesWorkingSnapshot(root, snapshot);
     return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "editmode", "test", "visual"], outcome, imagePath, videoPath,
       acceptance: unityRoute(this.store, current.taskId), ...(snapshot && { ...snapshotScope(snapshot), currentHead: current.commit, matchesWorkingTree: matches }),
-      screenshotPaths: (imagePath || videoPath) && outcome ? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
+      screenshotPaths: (imagePath || videoPath) && outcome ? outcome.screenshotPaths ?? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
       history: review?.history.slice(0, 20), ...(!snapshot && { dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)) }),
       ...(snapshot ? { message: matches ? "申报范围与快照一致，未比较其他工作区改动。" : "申报文件或基线已变化，本轮仅保留为旧快照记录。" } :
         changes.length ? { message: "当前提交不包含工作区的未提交改动。可用 snapshotPaths 只冻结这次要验证的改动，其余文件沿用 HEAD。" } : {}) };
@@ -232,7 +234,7 @@ export class UnityVerification {
     }
     const editor = this.reviews.botEditor(candidate);
     const runId = this.reviews.enqueue({ ...candidate, unityTestSource: input.editModeFile ?? input.playModeFile, noGraphics: input.noGraphics }, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds,
-      requireFramework: input.requireFramework, additionalTests: input.additionalTests, reuse: input.reuse, criteria: input.criteria }, true, input.criteria?.length, mode);
+      requireFramework: input.requireFramework, additionalTests: input.additionalTests, reuse: input.reuse, criteria: input.criteria }, true, input.criteria?.length, mode, input.rerun);
     return { runId, mode, resultId: candidate.resultId, commit: candidate.commit };
   }
 }

@@ -41,15 +41,32 @@ export type PlaneReviewSelfTest = {
 export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64: "Windows", osxuniversal: "macOS", linux64: "Linux", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "UWP", visionos: "visionOS" } as const;
 export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
 export type PlaneUnityEvidenceFile = "nunit" | "frame-index" | "observations";
-export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number };
+export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; warmupMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number };
 export type TaskUnityMode = "compile" | "editmode" | "test" | "visual";
-export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[] };
+export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[];
+  screenshots?: { label: string; sha256: string }[] };
+export type UnityCheckState = "passed" | "failed" | "unverified";
+/** Stage outcomes are independent. Only the plugin and final checkout checks can approve a run. */
+export interface UnityRunReport {
+  execution?: "batch" | "resident" | "reused";
+  pid?: number;
+  released?: boolean;
+  reason?: string;
+  environment?: UnityCheckState;
+  nunit?: UnityCheckState;
+  nunitCount?: number;
+  assertions?: { state: UnityCheckState; total: number; passed: number; samples?: { total: number; matched: number } };
+  visual?: UnityCheckState;
+  visualIssue?: string;
+}
 /** Both tasks opt in only for deterministic, offline fixtures with shareable evidence. */
 export type UnityReuse = { sampleVersion: string; environment: string };
 export type UnityCriterion = { criterion: string; entry?: string; sameDisplayReason?: string; videoStep?: string; nonBindingReason?: string };
 export type UnityTestPlan = { additionalTests?: string[]; reuse?: UnityReuse; criteria?: UnityCriterion[]; requireFramework?: true };
 export type UnityImageFormat = "png" | "gif";
 export type PlaneUnityRun = {
+  warmup?: { pid?: number; exceptionLines?: number; firstException?: string };
+  report?: UnityRunReport;
   visualAudit?: UnityVisualAudit;
   framework?: { version: string; id: string; loaded: boolean; required: boolean };
   additionalTests?: string[];

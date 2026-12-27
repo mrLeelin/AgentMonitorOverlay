@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UnityLaunch } from "./shared-process.js";
-import { readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
+import { finishScript, readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
 import { residentProjectReason, ResidentUnity } from "./resident-unity.js";
 
 const io = vi.hoisted(() => ({ spawn: vi.fn(), command: vi.fn(), priority: vi.fn() }));
@@ -20,7 +20,7 @@ vi.mock("./shared-sequence.js", async importOriginal => ({
 }));
 
 let root: string, cwd: string, editor: string, log: string, activeDir: string, resident: ResidentUnity;
-let reconnect: string | undefined, extra: string;
+let reconnect: string | undefined, extra: string, finishing: string[];
 const manifest = { dependencies: { "com.unity.pipeline": "1.1.0", "com.unity.test-framework": "1.6.0" } };
 const locked = { dependencies: {
   "com.unity.pipeline": { source: "registry", url: "https://packages.unity.com", version: "1.1.0" },
@@ -53,6 +53,7 @@ function advertise(pid = 43, mode = "batchmode") {
 beforeEach(() => {
   root = mkdtempSync(join(realpathSync(tmpdir()), "amo-resident-"));
   reconnect = undefined;
+  finishing = [];
   extra = "";
   cwd = join(root, "Project");
   editor = join(root, "Unity.exe");
@@ -84,7 +85,7 @@ beforeEach(() => {
       return { stdout: JSON.stringify((reconnect ? "reconnect:" : "") + accepted) };
     } else if (op.includes('return "resumed"')) {
       return { stdout: JSON.stringify(reconnect) };
-    } else if (op.includes('return "clean"')) return { stdout: '"clean"' };
+    } else if (op.includes('return "clean"')) return { stdout: JSON.stringify(finishing.shift() ?? "clean") };
     return { stdout: '"ready"' };
   });
   resident = new ResidentUnity();
@@ -109,11 +110,11 @@ it("accepts only the tested built-in framework and declared official Pipeline, w
   expect(residentProjectReason(cwd)).toContain("版本");
 });
 
-it("rejects graphics/default EditMode, unknown methods and cross-reload PlayMode before spawning", async () => {
+it("rejects unknown methods, invalid devices and unsupported PlayMode before spawning", async () => {
   expect(resident.supports({ ...launch("a"), mode: "test" })).toBe(false);
   expect(resident.supports({ ...launch("a"), method: "UnityTests.EditMode.Bad\"name" })).toBe(false);
-  expect(await resident.run(runs("a"), { ...launch("a"), noGraphics: undefined }, async () => {})).toBe("unsupported");
-  expect(resident.status).toMatchObject({ state: "closed", reason: expect.stringContaining("无需图形") });
+  expect(await resident.run(runs("a"), { ...launch("a"), mode: "visual" }, async () => {})).toBe("unsupported");
+  expect(resident.status).toMatchObject({ state: "closed", reason: expect.stringContaining("图形设备") });
   expect(io.spawn).not.toHaveBeenCalled();
 });
 
@@ -167,6 +168,72 @@ it("sets the test context before launch and requires the very same job, domain a
 });
 
 const windows = it.runIf(process.platform === "win32");
+
+it("paces only idle managed batches, suspending the idle delay for the entire test and cleanup", () => {
+  const context = { pid: 43, generation: "standby", project: cwd, version: "6000.3.6f1" };
+  const ready = readyScript(context, 15);
+  expect(ready).toContain('var testSlot = generation + "/test";');
+  expect(ready).toContain("Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPaused");
+  expect(ready).toContain('!EditorApplication.isCompiling && !EditorApplication.isUpdating && SessionState.GetString(testSlot, "") == ""');
+  expect(ready).toContain("System.Threading.Thread.Sleep(50)");
+  expect(ready.indexOf('return "foreign"')).toBeLessThan(ready.indexOf("Thread.Sleep"));
+  const execute = testScript(context, { mode: "EditMode", env: {}, nonce: "one", directory: root, methods: ["Group.Sample"] });
+  expect(execute.indexOf("SessionState.SetString(key, nonce)")).toBeGreaterThan(0);
+  expect(execute.indexOf("SessionState.SetString(key, nonce)")).toBeLessThan(execute.indexOf("api.Execute"));
+  const end = finishScript(context, "one", accepted);
+  expect(end.indexOf("SessionState.EraseString(key)")).toBeGreaterThan(end.indexOf("running.Invoke"));
+  expect(ready + execute + end).not.toMatch(/targetFrameRate|vSyncCount|Time\.timeScale\s*=/);
+});
+it("only inspects the restored scene after the owning Test Runner has finished cleanup", () => {
+  const script = finishScript({ pid: 43, generation: "run", version: "6000.3.6f1", project: cwd }, "nonce", accepted);
+  expect(script.indexOf('return "other"')).toBeLessThan(script.indexOf("running.Invoke"));
+  expect(script).toContain('GetMethod("IsRunning"');
+  expect(script.indexOf("running.Invoke")).toBeLessThan(script.indexOf("delayCall"));
+  expect(script.indexOf("delayCall")).toBeLessThan(script.indexOf("GetSceneAt"));
+  expect(script).toContain("Time.captureDeltaTime");
+  expect(script).not.toContain('SessionState.SetString(generation + "/scene"');
+});
+
+windows("prewarms with no synthetic test and dispatches to the same Editor after a verified reload", async () => {
+  const started = vi.fn(async () => {});
+  await resident.warm(root, launch("a"), new AbortController().signal, started);
+  expect(started).toHaveBeenCalledWith(43);
+  expect(resident.status).toMatchObject({ state: "idle", pid: 43, buildTarget: "win64", runId: undefined });
+  expect(existsSync(join(root, "runs"))).toBe(false);
+  expect(io.command.mock.calls.some(call => call[1].at(-1).includes("api.Execute"))).toBe(false);
+  expect(await execute("first-real-run")).toBe("completed");
+  expect(io.spawn).toHaveBeenCalledTimes(1);
+  expect(io.command.mock.calls.some(call => call[1].at(-1).includes("RequestScriptReload"))).toBe(true);
+  expect(readFileSync(join(runs("first-real-run"), "editor.log"), "utf8")).not.toContain("startup");
+});
+
+windows("does not declare standby ready on an interrupted handshake, and only releases its own process", async () => {
+  const cancel = new AbortController();
+  await expect(resident.warm(root, launch("a"), cancel.signal, async () => cancel.abort())).rejects.toThrow();
+  expect(resident.status.state).toBe("closed");
+  expect(child.exitCode).not.toBeNull();
+  expect(existsSync(join(root, "runs"))).toBe(false);
+});
+
+windows("keeps the requested graphics Editor for three runs, waits for cleanup and reports the actual failed baseline", async () => {
+  finishing = ["wait:清理中", "wait:等待编辑器更新", "clean", "clean", "clean", "dirty:timeScale 应为 1，实际 0"];
+  const graphics = async (id: string) => {
+    activeDir = runs(id);
+    mkdirSync(activeDir, { recursive: true });
+    return resident.run(activeDir, { ...launch(id), noGraphics: undefined }, async () => {});
+  };
+  for (const id of ["a","b","c"]) {
+    await expect(graphics(id)).resolves.toBe("completed");
+    expect(resident.status).toMatchObject({ state: "idle", pid: 43, runId: id });
+  }
+  expect(io.spawn).toHaveBeenCalledOnce();
+  expect(io.spawn.mock.calls[0]![1]).not.toContain("-nographics");
+  expect(resident.canReuse(launch("d"))).toBe(false);
+  await expect(graphics("d")).rejects.toThrow("timeScale 应为 1，实际 0");
+  expect(resident.status.state).toBe("closed");
+  expect(existsSync(join(runs("d"), "tests.xml"))).toBe(true);
+});
+
 windows("reuses a single child on one project and version, freezes each log and never writes a replacement XML", async () => {
   expect(await execute("a")).toBe("completed");
   expect(resident.status).toMatchObject({ state: "idle", pid: 43, runId: "a" });
@@ -179,6 +246,10 @@ windows("reuses a single child on one project and version, freezes each log and 
   const [exe, args, options] = io.spawn.mock.calls[0]!;
   expect(exe).toBe(editor);
   expect(args).toEqual(expect.arrayContaining(["-batchmode", "-nographics", "-silent-crashes", "-noAudio"]));
+  for (const option of ["-job-worker-count", "-desiredWorkerCount"]) {
+    expect(args.filter((arg: string) => arg === option)).toHaveLength(1);
+    expect(args[args.indexOf(option) + 1]).toBe("2");
+  }
   expect(args).not.toContain("-runTests");
   expect(options.windowsHide).toBe(true);
   expect(options.env.AMO_STUDIO_HOST_TOKEN).toBeUndefined();
@@ -191,6 +262,15 @@ windows("reuses a single child on one project and version, freezes each log and 
   expect(readFileSync(join(runs("b"), "tests.xml"), "utf8")).toBe("the original runner's payload");
   for (const [, argv] of io.command.mock.calls) expect(argv).toEqual(expect.arrayContaining(["--project-path", cwd, "--pid", "43"]));
   expect(io.command.mock.calls.some(([, argv]) => argv.at(-1).includes("RequestScriptReload"))).toBe(true);
+  const next = { ...launch("c"), commit: "b".repeat(40) };
+  expect(await resident.repin(next, launch("a").commit, async () => {})).toBe(true);
+  expect(resident.canReuse(launch("a"))).toBe(false);
+  expect(resident.canReuse(next)).toBe(true);
+  activeDir = runs("c");
+  mkdirSync(activeDir);
+  await resident.run(activeDir, next, async () => {});
+  expect(io.spawn).toHaveBeenCalledOnce();
+  expect(io.command.mock.calls.filter(([, argv]) => argv.at(-1).includes("RequestScriptReload"))).toHaveLength(2);
   await resident.release();
   expect(child.kill).not.toHaveBeenCalled();
   expect(resident.status.state).toBe("closed");

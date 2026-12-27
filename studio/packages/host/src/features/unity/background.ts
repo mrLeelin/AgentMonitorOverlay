@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import type { UnityMetrics } from "@amo-studio/protocol";
 import { queryUnityCapacity, UnityProcessMetrics } from "./process-metrics.js";
 import { EditorOwner, type EditorLaunch } from "./editor-owner.js";
-import { ResidentUnity } from "./resident-unity.js";
+import { ResidentUnity, type ResidentTarget } from "./resident-unity.js";
 import { runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
 import type { UnityReviewRun } from "./shared-review.js";
 
@@ -78,6 +78,8 @@ export class BackgroundUnity {
   private launchError?: { id: string; message: string };
   reason?: string;
   private pressureSince?: number;
+  private capacityBlocked = false;
+  get waitingForMemory() { return this.capacityBlocked; }
   private footprint?: { pid: number; started: number; physical: number; commit: number; runId: string; sampledAt: number; high: number };
   constructor(private readonly pauseUnsafe?: () => void) {
     this.metrics.onSample = (sample, target) => {
@@ -104,27 +106,60 @@ export class BackgroundUnity {
     return !!project && !!this.status.cwd && this.status.state !== "closed" && !relative(project, this.status.cwd);
   }
   async reserve(): Promise<string | undefined> {
+    this.capacityBlocked = false;
     if (this.retiring) await this.retiring;
     if (this.active) return "上一轮正在退出，释放后继续。";
     const generation = this.generation;
     const capacity = await queryUnityCapacity();
     if (this.generation !== generation) return "后台 Unity 正在退出。";
     const wait = capacityWarning(capacity.availableBytes, capacity.commitAvailableBytes);
-    if (wait) { await this.release(); return wait; }
+    if (wait) { this.capacityBlocked = true; await this.release(); return wait; }
     if (!await this.lease.acquire()) return this.lease.reason ?? "另一工作台正在使用后台 Unity，释放后自动继续。";
     if (this.generation !== generation) { this.lease.release(); return "后台 Unity 正在退出。"; }
     clearInterval(this.idleTimer);
     this.idleTimer = undefined;
   }
 
-  start(dir: string, run: UnityReviewRun, spec: UnityLaunch) {
-    if (this.active || this.retiring) throw new Error("后台 Unity 尚未释放上一轮运行。");
+  async warm(directory: string, target: ResidentTarget, signal: AbortSignal) {
+    this.reason = undefined;
+    this.launchError = undefined;
+    await this.bootstrap("standby", target.cwd, undefined, (cancel, started) =>
+      this.resident.warm(directory, target, AbortSignal.any([signal, cancel]), pid => started(pid, target.editor)));
+  }
+
+  async bootstrap<T>(id: string, project: string, logPath: string | undefined, work: (signal: AbortSignal, started: (pid: number, editor: string) => Promise<void>) => Promise<T>) {
+    if (this.busy) throw new Error("后台 Unity 尚未释放。");
     const abort = new AbortController();
     this.pressureSince = undefined;
+    const result = Promise.resolve().then(() => work(abort.signal, async (pid, editor) => {
+      const resident = logPath === undefined ? this.status : undefined;
+      const log = logPath ?? resident?.logPath;
+      if (!log || resident && (resident.pid !== pid || !resident.started)) throw new Error("常驻预热的进程已变化。");
+      const startedAt = resident?.started ?? Date.now();
+      const target = { editor, project, logPath: log, startedAt };
+      await this.lease.noteEditor(pid, target);
+      abort.signal.throwIfAborted();
+      if (this.active?.id !== id) throw new Error("本轮预热已结束。");
+      this.active.pid = pid;
+      this.active.started = startedAt;
+      this.metrics.update({ ...target, pid, ...(!resident && { runId: id, runnerPid: process.pid }) });
+    })).finally(() => { this.active = undefined; this.metrics.close(); });
+    this.active = { id, abort, done: result.then(() => {}, () => {}) };
+    return result;
+  }
+
+  start(dir: string, run: Pick<UnityReviewRun, "id">, spec: UnityLaunch, onPid?: (pid: number) => void, requireResident = false) {
+    if (this.active || this.retiring) throw new Error("后台 Unity 尚未释放上一轮运行。");
+    const abort = new AbortController();
+    if (!requireResident) this.pressureSince = undefined;
     this.launchError = undefined;
+    this.reason = undefined;
+    const priorPid = this.status.pid;
     const done = runUnityReviewProcess(dir, {
       signal: abort.signal,
       spec,
+      execution: pid => this.status.pid === pid ? { execution: priorPid === pid ? "reused" : "resident" } :
+        { execution: "batch", reason: this.reason },
       started: async pid => {
         if (!this.active || this.active.id !== run.id) throw new Error("后台验收的申请已失效。");
         const editor = this.status;
@@ -135,18 +170,21 @@ export class BackgroundUnity {
         if (this.active?.id !== run.id) throw new Error("这次后台验收已经结束。");
         this.active.pid = pid;
         this.active.started = startedAt;
+        onPid?.(pid);
         this.metrics.update({ ...target, pid, runId: run.id, runnerPid: editor.pid ? undefined : process.pid });
       },
-      run: async (input, started) => {
+      run: async (input, started, executing) => {
         if (this.resident.supports(input)) {
           try {
-            const result = await this.resident.run(dir, input, started, abort.signal);
+            const result = await this.resident.run(dir, input, started, abort.signal, requireResident, executing);
             if (result === "completed") { this.reason = undefined; return result; }
           } catch (error) {
             await this.resident.release();
+            this.reason = this.status.reason;
             throw error;
           }
         }
+        if (requireResident) throw new Error(this.reason ?? this.status.reason ?? "连续自检的后台实例已退出，未启动替代进程。");
         await this.resident.release();
         this.reason = this.status.reason ?? "本轮未满足常驻复用条件，使用单次后台批处理。";
         return "unsupported";
@@ -156,6 +194,7 @@ export class BackgroundUnity {
     }).finally(() => { this.active = undefined; });
     this.active = { id: run.id, abort, done };
   }
+  get completion() { return this.active?.done; }
 
   cancel(id: string) {
     if (this.active?.id === id) this.active.abort.abort(new Error("用户已停止本轮后台 Unity 验收。"));

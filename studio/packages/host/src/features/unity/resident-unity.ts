@@ -18,9 +18,10 @@ import { unityEditorEnv as isolatedEnv } from "./editor-env.js";
 const exec = promisify(execFile);
 const unityVersion = "6000.3.6f1";
 type Request = Pick<UnityLaunch, "mode" | "cwd" | "editor" | "method" | "buildTarget"> & { noGraphics?: true };
-type Target = { cwd: string; editor: string; commit: string; buildTarget?: string; noGraphics?: true };
+export type ResidentTarget = Pick<UnityLaunch, "cwd" | "editor" | "commit" | "buildTarget" | "noGraphics">;
+type Target = ResidentTarget;
 type Instance = Target & { child: ChildProcess; cli: string; ctx: ResidentContext; exited: Promise<void>; logPath: string; started: number; runId?: string; stopping?: Promise<void>; reloaded?: string };
-type Status = { state: "idle" | "running" | "closed"; pid?: number; editor?: string; cwd?: string; logPath?: string; runId?: string; started?: number; reason?: string };
+type Status = { state: "idle" | "running" | "closed"; pid?: number; editor?: string; cwd?: string; buildTarget?: Target["buildTarget"]; logPath?: string; runId?: string; started?: number; reason?: string };
 
 function regularText(path: string, limit = 128 * 1024) {
   const st = lstatSync(path);
@@ -66,17 +67,22 @@ export function residentProjectReason(cwd: string, playMode = false): string | u
 
 function eligible(spec: Request) {
   if (spec.mode === "compile") return "仅编译使用单次批处理。";
-  if ((spec.mode === "editmode" || spec.mode === "test") && !spec.noGraphics)
-    return "纯测试仅在明确无需图形时试用常驻，当前使用单次批处理。";
+  // Keep the requested graphics device. A switch between graphics and -nographics requires a new Editor.
   if ((spec.mode === "visual" || !spec.mode) && spec.noGraphics) return "画面验收需要图形设备。";
-  if (process.platform !== "win32") return "此系统暂不支持后台常驻。";
   try {
     if (!batchTestName(spec.method, spec.mode)) return "常驻运行需要已登记的测试方法。";
+  } catch { return "无法确认常驻 Editor 或测试入口，使用单次批处理。"; }
+  return environmentReason(spec, spec.mode !== "editmode");
+}
+
+function environmentReason(spec: Pick<Target, "cwd" | "editor">, playMode: boolean) {
+  if (process.platform !== "win32") return "此系统暂不支持后台常驻。";
+  try {
     if (!officialCli()) return "本机未找到 Unity 官方命令行工具，使用单次批处理。";
     if (!isAbsolute(spec.editor) || basename(spec.editor).toLowerCase() !== "unity.exe" || !lstatSync(spec.editor).isFile() ||
         relative(spec.editor, realpathSync(spec.editor))) return "未确认 Unity Editor 路径。";
   } catch { return "无法确认常驻 Editor 或测试入口，使用单次批处理。"; }
-  return residentProjectReason(spec.cwd, spec.mode !== "editmode");
+  return residentProjectReason(spec.cwd, playMode);
 }
 
 function alive(s: Instance) { return s.child.exitCode === null && s.child.signalCode === null && !!s.child.pid; }
@@ -120,9 +126,9 @@ function closing(s: Instance) {
   })();
 }
 
-async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string) {
+async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string, timeout = 15 * 60_000) {
   // The official Pipeline listener needs a few ticks after startup/reload, and may rebind its port.
-  const deadline = Date.now() + (afterReload ? 120_000 : 15 * 60_000);
+  const deadline = Date.now() + (afterReload ? 120_000 : timeout);
   let retries = 0;
   while (Date.now() < deadline && alive(s)) {
     signal.throwIfAborted();
@@ -132,7 +138,8 @@ async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string
         return "wait";
       });
       if (result === "ready") return;
-      if (result !== "wait") throw new UnityBuildFailure("无法确认后台 Editor 版本、平台、场景初始状态或编译结果，已停止复用。");
+      if (result !== "wait") throw new UnityBuildFailure(typeof result === "string" && result.startsWith("dirty:") ?
+        "后台 Editor 初始环境异常，" + result.slice(6, 406) : "无法确认后台 Editor 版本、平台、场景初始状态或编译结果，已停止复用。");
     }
     await wait(500, undefined, { signal });
   }
@@ -189,7 +196,7 @@ async function waitForXml(s: Instance, dir: string, nonce: string, execution: st
   const log = await open(s.logPath, "r");
   let cursor = 0;
   try {
-    let deadline = Date.now() + 45 * 60_000;
+    let deadline = Date.now() + 45 * 60_000, pending = "";
     while (alive(s) && Date.now() < deadline) {
       signal.throwIfAborted();
       const size = (await log.stat()).size;
@@ -200,18 +207,24 @@ async function waitForXml(s: Instance, dir: string, nonce: string, execution: st
         cursor = size;
       }
       if (await lstat(xml).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; })) {
-        deadline = Math.min(deadline, Date.now() + 30_000);
+        deadline = Math.min(deadline, Date.now() + 90_000);
         await verifyFile(xml);
         const finish = await command(s, finishScript(s.ctx, nonce, execution), signal).catch(() => "wait");
-        if (finish === "wait") { await wait(500, undefined, { signal }); continue; }
-        if (finish === "dirty") throw new UnityBuildFailure("后台测试结束后仍有场景或时间设置变化，无法确认环境已恢复。");
+        if (finish === "wait" || typeof finish === "string" && finish.startsWith("wait:")) {
+          pending = finish === "wait" ? "等待编辑器或 Pipeline 响应" : finish.slice(5, 405);
+          await wait(500, undefined, { signal });
+          continue;
+        }
+        if (typeof finish === "string" && finish.startsWith("dirty:")) throw new UnityBuildFailure("后台环境恢复失败，" + finish.slice(6, 406) + "。已停止复用。");
+        if (finish === "unknown-job") throw new UnityBuildFailure("无法核对本轮 Test Runner 的清理状态，已停止复用。");
+        if (finish === "target" || finish === "graphics") throw new UnityBuildFailure("后台测试结束时" + (finish === "target" ? "构建平台" : "图形设备") + "与启动配置不一致。");
         if (finish === "unsafe") throw new UnityBuildFailure("后台测试结束后仍在播放、暂停或编译失败。");
         if (finish !== "clean") throw new UnityBuildFailure("后台测试收尾或运行号核验失败。");
         return;
       }
       await wait(300, undefined, { signal });
     }
-    throw new UnityBuildFailure(alive(s) ? "后台 Unity 测试或清理超时。" : "后台 Unity 在本轮测试完成前退出。");
+    throw new UnityBuildFailure(alive(s) ? "后台 Unity 测试或清理超时。" + pending : "后台 Unity 在本轮测试完成前退出。");
   } finally { await log.close(); }
 }
 
@@ -223,7 +236,7 @@ export class ResidentUnity {
     const s = this.current;
     if (!s || !alive(s)) return { state: "closed", reason: this.reason ?? (s ? "后台 Unity 已退出。" : undefined) };
     return { state: this.active ? "running" : "idle", pid: s.ctx.pid, cwd: s.cwd, editor: s.editor, logPath: s.logPath,
-      runId: s.runId, started: s.started, reason: this.reason };
+      runId: s.runId, started: s.started, buildTarget: s.buildTarget, reason: this.reason };
   }
 
   supports(spec: Request): boolean {
@@ -235,6 +248,21 @@ export class ResidentUnity {
     const s = this.current;
     return !!s && !this.active && !s.stopping && !relative(s.cwd, target.cwd) && !relative(s.editor, target.editor) &&
       s.commit === target.commit && s.buildTarget === target.buildTarget && s.noGraphics === target.noGraphics && connected(s);
+  }
+
+  /** A freshly frozen snapshot can have the same tree with a different commit id. The checkout owner
+   * verifies both trees before moving detached HEAD. Dispatch still requires a domain reload. */
+  async repin(target: Target, prior: string, update: () => Promise<void>) {
+    const current = this.current;
+    if (!current || !this.canReuse({ ...target, commit: prior })) return false;
+    const attempt = this.active = new AbortController();
+    try {
+      await update();
+      if (current !== this.current || !connected(current) || attempt.signal.aborted) return false;
+      current.commit = target.commit;
+      current.reloaded = undefined;
+      return true;
+    } finally { this.active = undefined; }
   }
 
   async release() {
@@ -269,15 +297,40 @@ export class ResidentUnity {
     } finally { this.active = undefined; }
   }
 
-  private async launch(dir: string, spec: UnityLaunch, signal: AbortSignal): Promise<Instance> {
+  // Warm an already verified checkout without a test filter, run id or evidence directory.
+  // Its first real dispatch uses the same domain reload and receipt checks as any subsequent job.
+  async warm(directory: string, target: Target, signal: AbortSignal, started: (pid: number) => Promise<void>) {
+    if (this.active || this.status.pid) throw new UnityBuildFailure("已有后台 Unity 正在运行。");
+    signal.throwIfAborted();
+    this.reason = environmentReason(target, false);
+    if (this.reason) throw new UnityBuildFailure(this.reason);
+    const attempt = this.active = new AbortController();
+    const cancel = AbortSignal.any([signal, attempt.signal]);
+    try {
+      const cached = lstatSync(join(target.cwd, "Library", "ArtifactDB"), { throwIfNoEntry: false })?.size;
+      const s = await this.launch(directory, target, cancel);
+      await started(s.ctx.pid);
+      await checkReady(s, cancel, undefined, cached ? undefined : 45 * 60_000);
+      cancel.throwIfAborted();
+      if (!connected(s)) throw new UnityBuildFailure("预热完成时无法确认后台 Unity 的进程身份。");
+    } catch (error) {
+      await this.release();
+      throw error;
+    } finally { this.active = undefined; }
+  }
+
+  private async launch(directory: string, spec: Target, signal: AbortSignal): Promise<Instance> {
     const cli = officialCli();
     if (!cli) throw new UnityBuildFailure("未找到 Unity 命令行工具。");
     const project = await ensureUnityShortPath(spec.cwd);
-    const generation = randomUUID(), logs = join(dirname(dirname(dir)), "resident");
+    const generation = randomUUID(), logs = join(directory, "resident");
     await mkdir(logs, { recursive: true });
     if (relative(logs, await realpath(logs))) throw new UnityBuildFailure("常驻日志目录不能经过链接。");
     const logPath = join(logs, generation + ".log");
-    const args = ["-batchmode", ...(spec.noGraphics ? ["-nographics"] : []), "-silent-crashes", "-noAudio", "-job-worker-count", "2", "-projectPath", project, "-logFile", logPath];
+    // Job threads and AssetImportWorker processes have separate limits. Bound both for our batch
+    // instance so idle importers cannot consume the commit headroom needed for the next run.
+    const args = ["-batchmode", ...(spec.noGraphics ? ["-nographics"] : []), "-silent-crashes", "-noAudio",
+      "-job-worker-count", "2", "-desiredWorkerCount", "2", "-projectPath", project, "-logFile", logPath];
     if (spec.buildTarget) args.push("-buildTarget", spec.buildTarget);
     signal.throwIfAborted();
     const started = Date.now();
@@ -298,7 +351,7 @@ export class ResidentUnity {
     return s;
   }
 
-  async run(dir: string, spec: UnityLaunch, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<"completed" | "unsupported"> {
+  async run(dir: string, spec: UnityLaunch, started: (pid: number) => Promise<void>, signal?: AbortSignal, requireResident = false, executing?: () => Promise<void>): Promise<"completed" | "unsupported"> {
     if (this.active) throw new UnityBuildFailure("后台 Unity 正在运行另一项测试。");
     signal?.throwIfAborted();
     if (!this.supports(spec) || !spec.automated || spec.mode === "editmode" && (spec.kit || spec.requireFramework)) {
@@ -314,6 +367,7 @@ export class ResidentUnity {
     const test = batchTestName(spec.method, spec.mode)!;
     sequenceEditorArgs(dir, spec, spec.cwd, test); // Applies the unified name, count and duplicate checks.
     const previous = this.canReuse(spec) ? this.current : undefined;
+    if (requireResident && !previous) throw new UnityBuildFailure("连续自检需要同一后台实例，原实例已退出或无法核实，未启动替代进程。");
     const attempt = this.active = new AbortController();
     const cancel = signal ? AbortSignal.any([attempt.signal, signal]) : attempt.signal;
     let s: Instance | undefined, from = 0;
@@ -322,7 +376,7 @@ export class ResidentUnity {
         throw new UnityBuildFailure("常驻验收目录必须为本轮独立目录。");
       if (!previous && this.current) await closing(this.current);
       cancel.throwIfAborted();
-      s = previous ?? await this.launch(dir, spec, cancel);
+      s = previous ?? await this.launch(dirname(dirname(dir)), spec, cancel);
       s.runId = spec.runId;
       if (previous) from = (await verifyFile(s.logPath)).size;
       await started(s.ctx.pid);
@@ -342,6 +396,7 @@ export class ResidentUnity {
         throw new UnityBuildFailure("后台 Unity 未返回有效的测试执行编号。");
       const execution = match[2];
       if (match[1]) await resumePlay(s, reconnectScript(s.ctx, request, execution), cancel);
+      await executing?.();
       await waitForXml(s, dir, nonce, execution, cancel);
       await copyLog(s, dir, from, nonce);
       cancel.throwIfAborted();

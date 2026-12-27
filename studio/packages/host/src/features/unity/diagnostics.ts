@@ -110,12 +110,13 @@ async function readNunitFailure(testsXmlPath: string, platform: string): Promise
   return { details, empty: false };
 }
 
-async function scanEditorLog(logPath: string): Promise<{ compile: string[]; environment: string[]; runtime: string[] } | undefined> {
+async function scanEditorLog(logPath: string) {
   const info = await stat(logPath).catch(() => null);
   if (!info?.isFile() || !info.size) return;
   const compile: string[] = [];
   const environment: string[] = [];
   const runtime: string[] = [];
+  let exceptionLines = 0, firstException: string | undefined;
   const seenCompile = new Set<string>(), seenEnv = new Set<string>(), seenRuntime = new Set<string>();
   const stream = createReadStream(logPath, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
@@ -130,6 +131,8 @@ async function scanEditorLog(logPath: string): Promise<{ compile: string[]; envi
       } else if (ENV_ERROR.test(line)) {
         pushUnique(environment, seenEnv, line, `L${lineNo}: ${line}`, 6, 260);
       } else if (RUNTIME_ERROR.test(line)) {
+        exceptionLines++;
+        firstException ??= RUNTIME_ERROR.exec(line)?.[0];
         pushUnique(runtime, seenRuntime, line, `L${lineNo}: ${line}`, 6, 260);
       }
     }
@@ -137,7 +140,16 @@ async function scanEditorLog(logPath: string): Promise<{ compile: string[]; envi
     lines.close();
     stream.destroy();
   }
-  return { compile, environment, runtime };
+  return { compile, environment, runtime, exceptionLines, firstException };
+}
+
+// Count lines, not distinct failures. Import-time plug-ins can repeatedly throw before
+// their own configuration is imported. Keep that evidence separate from the test log.
+export async function inspectInitialImport(dir: string) {
+  const log = await scanEditorLog(join(dir, "editor.log"));
+  if (!log) throw new UnityBuildFailure("未取得本次预热的 Editor 日志。");
+  if (log.compile.length || log.environment.length) throw new UnityBuildFailure("预热日志包含编译或环境错误，请查看预热日志。");
+  return { exceptionLines: log.exceptionLines, firstException: log.firstException };
 }
 
 /** Extract concise compile/NUnit/environment failure details from a Unity run directory for leads and status notices. */

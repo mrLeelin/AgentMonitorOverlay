@@ -8,14 +8,47 @@ export interface UnityAcceptanceSettings {
   personal: UnityAcceptanceMode;
   revision: number;
 }
+/** Local desktop preference. A missing projectKey follows the latest managed checkout. */
+export interface UnityStandbyPreference {
+  enabled: boolean;
+  projectKey?: string;
+  revision: number;
+}
+export interface UnityStandbyStatus extends UnityStandbyPreference {
+  projects: { key: string; name: string; source: string; buildTarget?: PlaneUnityBuildTarget; noGraphics?: true; commit: string }[];
+  phase: "off" | "waiting" | "starting" | "ready" | "retrying" | "blocked" | "releasing";
+  message?: string;
+  retryAt?: number;
+  readySince?: number;
+  lastExit?: { at: number; reason: string };
+}
+export type UnitySelfTestScenario = "startup" | "repeat" | "visual" | "failure" | "long" | "full";
+export interface UnitySelfTest {
+  id: string;
+  scenario: UnitySelfTestScenario;
+  state: "preparing" | "running" | "paused" | "passed" | "failed" | "canceled";
+  message: string;
+  total: number;
+  completed: number;
+  directory: string;
+  steps: { name: string; state: "running" | "passed" | "failed" | "canceled"; pid?: number; elapsedMs?: number; message?: string; imagePath?: string; imageDataUrl?: string }[];
+}
 export type UnityControl =
+  | ({ action: "standby" } & UnityStandbyPreference)
+  | { action: "retry-standby"; revision: number }
+  | { action: "self-test"; scenario: UnitySelfTestScenario; previousId?: string }
+  | { action: "clean-self-test"; id: string }
   | { action: "configure"; source: UnityAcceptanceSource; mode: UnityAcceptanceMode; revision: number }
   | { action: "pause" | "resume" }
   | { action: "release"; expected?: { runId?: string; pid?: number; startedAt?: number } }
   | { action: "background" | "cancel" | "stop"; runId: string };
 
 export type UnityConsoleRun = Pick<PlaneUnityRun, "id" | "item" | "commit" | "state" | "mode" | "method" | "editor" | "project" | "buildTarget" | "message" | "timings" | "failureStage" | "reusedFrom" | "image"> & {
+  report?: PlaneUnityRun["report"];
+  warmup?: PlaneUnityRun["warmup"];
+  warmupDirectory?: string;
   taskId: string;
+  selfTest?: boolean;
   source: UnityAcceptanceSource;
   requested: UnityAcceptanceMode;
   actual?: UnityAcceptanceMode;
@@ -31,6 +64,13 @@ export type UnityConsoleRun = Pick<PlaneUnityRun, "id" | "item" | "commit" | "st
   finishedAt?: number;
   evidenceDirectory?: string;
 };
+export interface UnityRunDetail {
+  report: NonNullable<PlaneUnityRun["report"]>;
+  historical?: boolean;
+  pictures: { label: string; diagnostic?: boolean }[];
+  checks: { index: number; passed: boolean; observed: string }[];
+  files: ("nunit" | "log" | "frame-index")[];
+}
 export interface UnitySummary {
   state: "off" | "idle" | "starting" | "busy" | "paused" | "stopping" | "blocked" | "error";
   paused: boolean;
@@ -42,6 +82,8 @@ export interface UnitySummary {
 }
 /** Local desktop only. Timestamps are Unix milliseconds. */
 export interface UnityConsole extends UnitySummary {
+  standby?: UnityStandbyStatus;
+  selfTest?: UnitySelfTest;
   settings: UnityAcceptanceSettings;
   sampledAt: number;
   current?: UnityConsoleRun;

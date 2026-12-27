@@ -1,4 +1,6 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
+import { emptyDirectoryTree, isRegeneratedSetting } from "./generated.js";
 import { join, relative } from "node:path";
 import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
@@ -16,12 +18,74 @@ async function ordinary(root: string, file: string) {
   return info.isFile() && info.nlink === 1 && info.size <= 4 * 1024 * 1024;
 }
 
+async function frozenPackage(root: string, cwd: string, commit: string, key: string) {
+  if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(key)) return false;
+  const manifest = pathKey(relative(root, join(cwd, "Packages", key, "package.json")));
+  if (!await ordinary(root, manifest) || !/^100644 blob /.test(await invoke(root, "ls-tree", "-z", commit, "--", manifest))) return false;
+  const declaration = JSON.parse(await invoke(root, "show", commit + ":" + manifest));
+  return declaration.name === key && isDeepStrictEqual(declaration.dependencies ?? {}, {});
+}
+
+// Unity adds this sidecar on first import even if the package was frozen without it.
+// Never exempt a tracked meta, a different importer or a sidecar with any user settings.
+async function generatedPackageMeta(root: string, cwd: string, commit: string, name: string) {
+  const key = /^Packages\/([^/]+)\/package\.json\.meta$/.exec(pathKey(relative(cwd, join(root, name))))?.[1];
+  if (!key || !await ordinary(root, name)) return false;
+  const text = (await readFile(join(root, name), "utf8")).replace(/\r\n/g, "\n");
+  if (!/^fileFormatVersion: 2\nguid: [0-9a-f]{32}\nPackageManifestImporter:\n  externalObjects: \{\}\n  userData: ?\n  assetBundleName: ?\n  assetBundleVariant: ?\n?$/.test(text)) return false;
+  return !await invoke(root, "ls-tree", "-z", commit, "--", name) && frozenPackage(root, cwd, commit, key);
+}
+
 /** Unity can rewrite a CRLF checkout back to exactly the LF bytes in the commit. Never refresh the index in a live tree. */
-async function exactBlob(root: string, commit: string, name: string) {
+async function matchesInput(root: string, cwd: string, commit: string, name: string, ignored: Set<string>) {
   if (!await ordinary(root, name)) return false;
   const record = await invoke(root, "ls-tree", "-z", commit, "--", name);
   const id = /^100644 blob ([0-9a-f]+)\t/.exec(record)?.[1];
-  return !!id && id === (await invoke(root, "hash-object", "--no-filters", "--", name)).trim();
+  if (!id) return false;
+  if (id === (await invoke(root, "hash-object", "--no-filters", "--", name)).trim()) return true;
+  const path = pathKey(relative(cwd, join(root, name)));
+  const before = await invoke(root, "cat-file", "blob", id);
+  const after = await readFile(join(root, name), "utf8");
+  if (isRegeneratedSetting(path, before, after)) return true;
+  if (path === "Packages/packages-lock.json") {
+    // Unity registers a new embedded package during import. Existing locks, version changes,
+    // transitive dependencies and filesystem references outside this checkout are never exempt.
+    const oldLock = JSON.parse(before), lock = JSON.parse(after);
+    const keys = Object.keys(lock.dependencies).filter(key => !Object.hasOwn(oldLock.dependencies, key));
+    if (!keys.length || keys.length > 8) return false;
+    for (const key of keys) {
+      if (!await frozenPackage(root, cwd, commit, key) ||
+          !isDeepStrictEqual(lock.dependencies[key], { version: "file:" + key, depth: 0, source: "embedded", dependencies: {} })) return false;
+      delete lock.dependencies[key];
+    }
+    return isDeepStrictEqual(oldLock, lock);
+  }
+  if (path.startsWith("Assets/") && path.includes("/Editor/") && path.endsWith(".asset.meta") &&
+      /^guid: [0-9a-f]{32}$/m.test(before) && /^guid: [0-9a-f]{32}$/m.test(after)) {
+    const normalize = (text: string) => text.replace(/\r\n/g, "\n").replace(/^guid: [0-9a-f]{32}$/m, "guid:");
+    if (normalize(before) !== normalize(after)) return false;
+    const asset = name.slice(0, -5);
+    return ignored.has(asset) && generatedEditorSetting(root, commit, asset);
+  }
+  return false;
+}
+
+async function generatedEditorSetting(root: string, commit: string, file: string) {
+  if (!file.endsWith(".asset") || !await ordinary(root, file)) return false;
+  const records = paths(await invoke(root, "ls-tree", "-z", commit, "--", file, file + ".meta"));
+  return records.length === 1 && records[0]!.endsWith("\t" + file + ".meta");
+}
+
+async function editorOutput(root: string, cwd: string, commit: string, name: string) {
+  const file = join(root, name);
+  if (!withinReviewPath(cwd, file) || relative(file, await realpath(file))) return false;
+  const path = pathKey(relative(cwd, file)), info = await lstat(file);
+  if (info.isFile() && info.nlink === 1 && /^[^/]+\.(csproj|sln)$/i.test(path)) return true;
+  if (info.isDirectory()) {
+    if (path === "LogData" && (await readdir(file, { withFileTypes: true })).every(f => f.isFile() && /^\d{4}_\d{2}_\d{2}-\d{2}_\d{2}_\d{2}\.log$/.test(f.name))) return true;
+    return emptyDirectoryTree(file);
+  }
+  return path.startsWith("Assets/") && path.includes("/Editor/") && generatedEditorSetting(root, commit, name);
 }
 
 /** Read-only verification while the exclusive, plugin-owned Editor is open. */
@@ -31,6 +95,7 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
       (await invoke(checkout, "rev-parse", "--abbrev-ref", "HEAD")).trim() !== "HEAD" ||
       (await invoke(checkout, "rev-parse", "HEAD")).trim() !== commit) throw new Error("常驻验收树的路径或提交已改变。");
   const inputs = paths(await invoke(checkout, "status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=none", "--ignored=matching", "--untracked-files=normal"));
+  const ignored = new Set(inputs.filter(row => row.startsWith("!! ")).map(row => row.slice(3)));
   const allowed = ["Library", "Temp", "Logs", "obj", "UserSettings"].map(name => pathKey(relative(checkout, join(cwd, name))) + "/");
   let compared = 0;
   for (const row of inputs) {
@@ -39,9 +104,20 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
       if (relative(join(checkout, name), await realpath(join(checkout, name)))) throw new Error("后台缓存目录存在重定向。");
       continue;
     }
-    if (row.startsWith(" M ") && ++compared <= 32 && await exactBlob(checkout, commit, name)) continue;
+    if (/^(?:!!|\?\?) /.test(row) && name.endsWith("/package.json.meta") && await generatedPackageMeta(checkout, cwd, commit, name)) continue;
+    if (row.startsWith("!! ") && await editorOutput(checkout, cwd, commit, name)) continue;
+    if (row.startsWith(" M ") && ++compared <= 32 && await matchesInput(checkout, cwd, commit, name, ignored)) continue;
     throw new Error("常驻验收树存在额外改动，不能复用：" + name.slice(0, 240));
   }
+}
+
+export async function repinLiveTree(checkout: string, cwd: string, from: string, to: string) {
+  if (!safeCommit(from) || !safeCommit(to)) throw new Error("无法核实快照版本。");
+  const tree = (ref: string) => invoke(checkout, "rev-parse", "--verify", ref + "^{tree}");
+  if (await tree(from) !== await tree(to)) throw new Error("两次冻结的工程文件不同。");
+  await checkLiveTree(checkout, cwd, from);
+  await invoke(checkout, "update-ref", "--no-deref", "HEAD", to, from);
+  await checkLiveTree(checkout, cwd, to);
 }
 
 /** No additions, deletes, mode changes, links, settings or package changes can pass this transition. */

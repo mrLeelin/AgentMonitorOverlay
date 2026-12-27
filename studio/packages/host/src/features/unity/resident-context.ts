@@ -14,9 +14,9 @@ const setVariables = (env: NodeJS.ProcessEnv = {}) =>
 
 // The project pin targets the Pipeline of this project, the PID pin targets this particular Editor and the
 // random process generation also protects against PID reuse. A real Editor outside our own child must do nothing.
-function identity(context: ResidentContext) {
+function identity(context: ResidentContext, testApi = true) {
   return [
-    'using UnityEditor.TestTools.TestRunner.Api;',
+    testApi ? 'using UnityEditor.TestTools.TestRunner.Api;' : "",
     'using UnityEngine.SceneManagement;',
     'using System.IO;',
     'var generation = ' + text(context.generation) + ';',
@@ -26,26 +26,49 @@ function identity(context: ResidentContext) {
   ].join("\n");
 }
 
-export function ready(context: ResidentContext, resetScene = false, finishing = false) {
+export function ready(context: ResidentContext, resetScene = false, finishing?: { nonce: string; execution: string }) {
   return [
-    identity(context),
+    identity(context, !finishing),
+    // RunFinished publishes the XML before Unity exits PlayMode and restores the scene.
+    // The pinned Test Framework 1.6.0 exposes its job state as an internal static method.
+    ...(finishing ? [
+      'var key = generation + "/test";',
+      'var nonce = ' + text(finishing.nonce) + ';',
+      'if (SessionState.GetString(key + "/finished", "") == nonce && SessionState.GetString(key, "") == "") return "clean";',
+      'if (SessionState.GetString(key + "/execution", "") != ' + text(finishing.execution) + ') return "other";',
+      'if (SessionState.GetString(key, "") != "done:" + nonce) return "unfinished";',
+      'var runnerApi = System.Type.GetType("UnityEditor.TestTools.TestRunner.Api.TestRunnerApi, UnityEditor.TestRunner");',
+      'var running = runnerApi?.GetMethod("IsRunning", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public, null, new[] { typeof(string) }, null);',
+      'if (running == null || running.ReturnType != typeof(bool)) return "unknown-job";',
+      'if ((bool)running.Invoke(null, new object[] { SessionState.GetString(key + "/execution", "") })) return "wait:Test Runner 仍在清理";',
+      'if (EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying) return "wait:正在退出 PlayMode";',
+      'if (EditorApplication.isCompiling || EditorApplication.isUpdating) return "wait:仍在编译或导入资源";',
+      'if (SessionState.GetString(key + "/settled", "") != nonce) {',
+      '    EditorApplication.delayCall += () => { if (SessionState.GetString(key, "") == "done:" + nonce) SessionState.SetString(key + "/settled", nonce); };',
+      '    return "wait:等待测试清理后的编辑器更新";',
+      '}',
+    ] : []),
     'if (EditorApplication.isCompiling || EditorApplication.isUpdating) return "wait";',
-    finishing ? 'if (EditorApplication.isPlayingOrWillChangePlaymode) return "wait";' : "",
     'if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPaused || EditorUtility.scriptCompilationFailed) return "unsafe";',
     'if ((UnityEngine.SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) != ' + !!context.noGraphics + ') return "graphics";',
     context.buildTarget ? 'if (EditorUserBuildSettings.activeBuildTarget.ToString() != ' + text(targets[context.buildTarget]) + ') return "target";' : "",
     // The Test Framework replaces an untitled empty scene with a default camera/light scene. Reset only
     // that clean, untitled scratch scene. Never save, discard unsaved edits, or unload a real scene.
-    'if (SceneManager.sceneCount != 1 || SceneManager.GetSceneAt(0).isDirty || SceneManager.GetSceneAt(0).path != "") return "dirty";',
+    'if (SceneManager.sceneCount != 1) return "dirty:场景数应为 1，实际 " + SceneManager.sceneCount;',
+    'var original = SceneManager.GetSceneAt(0);',
+    'if (!original.isLoaded || original != SceneManager.GetActiveScene()) return "dirty:唯一场景未加载或不是活动场景";',
+    'if (original.isDirty) return "dirty:场景有未保存的修改，" + original.name;',
+    'if (original.path != "") return "dirty:应为未命名场景，实际 " + original.path;',
     resetScene ? 'if (SceneManager.GetSceneAt(0).rootCount > 0) UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Single);' : "",
-    'var state = EditorUserBuildSettings.activeBuildTarget + "/" + SceneManager.sceneCount + "/" + Time.timeScale + "/" + Time.fixedDeltaTime;',
-    'for (var i = 0; i < SceneManager.sceneCount; i++) {',
-    '    var scene = SceneManager.GetSceneAt(i);',
-    '    if (scene.isDirty || !scene.isLoaded) return "dirty";',
-    '    state += "/" + scene.path + "/" + String.Join(",", scene.GetRootGameObjects().Select(o => o.GetInstanceID().ToString()));',
-    '}',
-    'if (state != SessionState.GetString(generation + "/scene", state)) return "dirty";',
-    'SessionState.SetString(generation + "/scene", state);',
+    'var scene = SceneManager.GetActiveScene();',
+    'if (SceneManager.sceneCount != 1 || !scene.isLoaded || scene.isDirty || scene.path != "" || scene.rootCount != 0) return "dirty:未恢复空场景，根对象数 " + scene.rootCount;',
+    'var labels = new[] { "平台", "timeScale", "fixedDeltaTime", "captureDeltaTime" };',
+    'var culture = System.Globalization.CultureInfo.InvariantCulture;',
+    'var values = new[] { EditorUserBuildSettings.activeBuildTarget.ToString(), Time.timeScale.ToString("R", culture), Time.fixedDeltaTime.ToString("R", culture), Time.captureDeltaTime.ToString("R", culture) };',
+    'var baseline = SessionState.GetString(generation + "/scene", "").Split(\'/\');',
+    ...(!finishing && resetScene ? ['if (baseline.Length == 1 && baseline[0] == "") { SessionState.SetString(generation + "/scene", String.Join("/", values)); baseline = values; }'] : []),
+    'if (baseline.Length != values.Length) return "dirty:缺少本实例的场景与时间基线";',
+    'for (var i = 0; i < values.Length; i++) if (values[i] != baseline[i]) return "dirty:" + labels[i] + " 应为 " + baseline[i] + "，实际 " + values[i];',
   ].join("\n");
 }
 
@@ -64,11 +87,17 @@ export function readyScript(context: ResidentContext, owner: number, afterReload
 }
 
 function watchdog(owner: number) {
+  // A batch Editor can spin a whole logical CPU between requests. The test slot is set before
+  // Execute and erased only after cleanup. Leave all test frames, compilation and imports unpaced.
   return [
     'if (AppDomain.CurrentDomain.GetData(generation + "/watch") == null) {',
     '    var owner = System.Diagnostics.Process.GetProcessById(' + owner + ');',
+    '    var testSlot = generation + "/test";',
     '    var next = EditorApplication.timeSinceStartup + 10;',
     '    EditorApplication.update += () => {',
+    '        if (Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPaused &&',
+    '            !EditorApplication.isCompiling && !EditorApplication.isUpdating && SessionState.GetString(testSlot, "") == "")',
+    '            System.Threading.Thread.Sleep(50);',
     '        if (EditorApplication.timeSinceStartup < next) return;',
     '        next = EditorApplication.timeSinceStartup + 10;',
     '        if (owner.HasExited) EditorApplication.Exit(1);',
@@ -179,16 +208,13 @@ export function reconnectScript(context: ResidentContext, test: ResidentCase, ex
 
 export function finishScript(context: ResidentContext, nonce: string, execution: string) {
   return [
-    ready(context, true, true),
+    ready(context, true, { nonce, execution }),
     ...watchdog(process.pid),
-    'var key = generation + "/test";',
-    'if (SessionState.GetString(key + "/finished", "") == ' + text(nonce) + ') return "clean";',
-    'if (SessionState.GetString(key + "/execution", "") != ' + text(execution) + ') return "other";',
-    'if (SessionState.GetString(key, "") != "done:" + ' + text(nonce) + ') return "unfinished";',
     'SessionState.EraseString(key);',
     'SessionState.EraseString(key + "/execution");',
     'SessionState.EraseString(key + "/armed");',
     'SessionState.EraseString(key + "/reconnected");',
+    'SessionState.EraseString(key + "/settled");',
     ...setVariables(),
     'SessionState.SetString(key + "/finished", ' + text(nonce) + ');',
     'return "clean";',

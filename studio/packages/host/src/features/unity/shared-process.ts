@@ -2,16 +2,16 @@ import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings, UnityImageFormat } from "@amo-studio/protocol";
+import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings, UnityImageFormat, UnityRunReport } from "@amo-studio/protocol";
 import type { UnityRecipe, UnityRunEvidence } from "../../plugins/unity.js";
 import { UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
 import { readUnityFailureDiagnostics, UnityBuildFailure } from "./diagnostics.js";
-import { batchTestName, encodeSequence, NUnitInspectionError, NUnitResultError, runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
+import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError, NUnitResultError, runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
 export type UnityLaunch = { recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
-export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence };
+export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
   try {
@@ -42,6 +42,24 @@ export async function readUnityChecks(path: string, ordered = false, expected?: 
   return reader.result(expected);
 }
 
+export function summarizeAssertions(outcome: Awaited<ReturnType<typeof readUnityChecks>>, expected?: number): UnityRunReport["assertions"] {
+  const passed = outcome.checks.filter(row => row.passed).length;
+  let total = 0, matched = 0;
+  for (const check of outcome.checks) {
+    try {
+      const binding = JSON.parse(check.observed);
+      if (!binding?.entry || !Array.isArray(binding.samples)) continue;
+      for (const sample of binding.samples) {
+        if (typeof sample?.input !== "string" || typeof sample.expected !== "string" || typeof sample.display !== "string") continue;
+        total++;
+        if (sample.expected === sample.display) matched++;
+      }
+    } catch { /* Ordinary observations are plain text. */ }
+  }
+  return { state: !outcome.complete || !outcome.checks.length ? "unverified" : passed === outcome.checks.length ? "passed" : "failed",
+    total: expected ?? outcome.checks.length, passed, ...(total > 0 && { samples: { total, matched } }) };
+}
+
 export function readyLog(path: string, expected = UNITY_READY): () => Promise<boolean> {
   const marker = Buffer.from(expected);
   let offset = 0;
@@ -69,7 +87,8 @@ export interface ManagedUnityRun {
   signal: AbortSignal;
   spec: UnityLaunch;
   started?(pid: number): Promise<void>;
-  run(spec: UnityLaunch, started: (pid: number) => Promise<void>): Promise<"completed" | "unsupported">;
+  execution?(pid: number): Pick<UnityRunReport, "execution" | "reason">;
+  run(spec: UnityLaunch, started: (pid: number) => Promise<void>, executing: () => Promise<void>): Promise<"completed" | "unsupported">;
 }
 
 export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityRun): Promise<void> {
@@ -93,7 +112,21 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   let image: UnityImageFormat | undefined, message: string | undefined, failureStage: PlaneUnityRun["failureStage"];
   let sequenceStarted = false, resident = false;
   const evidence: UnityRunEvidence = { nunitPassed: false, logVerified: false, video: false, completion: false, assertions: null };
+  const report: UnityRunReport = {};
   let sequenceEncoding = false;
+  let visualFailure: UnityProcessState["visualFailure"];
+  const verifyNunit = async (test: string) => {
+    report.nunit = "unverified";
+    try {
+      await verifySequenceResults(join(dir, "tests.xml"), test, spec.additionalTests, spec.recipe.kind === "sequence", spec.mode === "editmode" ? "EditMode" : "PlayMode");
+      evidence.nunitPassed = true;
+      report.nunit = "passed";
+      report.nunitCount = 1 + (spec.additionalTests?.length ?? 0);
+    } catch (error) {
+      if (error instanceof NUnitResultError) report.nunit = "failed";
+      throw error;
+    }
+  };
   let genericNunitMessage: string | undefined;
   let editorMs: number | undefined, encodingMs: number | undefined, kitLoaded: boolean | undefined, visualAudit: PlaneUnityRun["visualAudit"];
   try {
@@ -114,19 +147,23 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     }
     const started = Date.now();
     try {
+      const testing = test ? `正在运行 ${spec.mode === "editmode" ? "EditMode" : "PlayMode"} 用例 ${test}。` : "正在共享树检查脚本编译。";
       const onStart = async (editorPid: number) => {
         sequenceStarted = true;
+        Object.assign(report, { pid: editorPid }, managed?.execution?.(editorPid) ?? { execution: managed ? "resident" : "batch" });
         await managed?.started?.(editorPid);
         managed?.signal.throwIfAborted();
-        return write({ state: "opening", editorPid, message: test ? `正在运行 ${spec.mode === "editmode" ? "EditMode" : "PlayMode"} 用例 ${test}。` : "正在共享树检查脚本编译。" });
+        const waiting = report.execution === "resident" || report.execution === "reused";
+        return write({ state: "opening", editorPid, report, message: waiting ? "正在等待后台 Unity 就绪，尚未执行测试。" : testing });
       };
-      resident = !!managed && await managed.run(spec, onStart) === "completed";
+      resident = !!managed && await managed.run(spec, onStart, () =>
+        write({ state: "playing", editorPid: report.pid, report, message: testing })) === "completed";
       if (!resident) await runSequenceEditor(dir, spec, test, onStart, managed?.signal);
+      else report.environment = "passed";
       managed?.signal.throwIfAborted();
     } finally { if (sequenceStarted) editorMs = Date.now() - started; }
     if (test) {
-      await verifySequenceResults(join(dir, "tests.xml"), test, spec.additionalTests, recipe.kind === "sequence", spec.mode === "editmode" ? "EditMode" : "PlayMode");
-      evidence.nunitPassed = true;
+      await verifyNunit(test);
       if (spec.kit) kitLoaded = await kitReceipt(dir, spec.kit, spec.runId!, spec.commit, test, !!spec.requireFramework);
     }
     if (recipe.kind !== "sequence") {
@@ -136,6 +173,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       evidence.logVerified = true;
     } else {
       const outcome = await readUnityChecks(log, true, spec.expectedChecks);
+      report.assertions = summarizeAssertions(outcome, spec.expectedChecks);
       evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.every(row => row.passed) };
       if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
         throw new Error(`本轮记录了 ${outcome.checks.length} 项断言，候选交付固定了 ${spec.expectedChecks} 项。${outcome.protocolError ?? ""}`);
@@ -147,24 +185,47 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       await write({ state: "recording", message: "正在核对本轮渲染的截图并生成图片证据。" });
       const encodingAt = Date.now();
       try { image = await encodeSequence(dir, audit => { visualAudit = audit; }, dir, managed?.signal); } finally { encodingMs = Date.now() - encodingAt; }
+      report.visual = "passed";
     }
   } catch (error) {
     if (error instanceof UnityBuildFailure || error instanceof KitError || error instanceof NUnitInspectionError ||
-        (error instanceof Error && (["Unity PlayMode 测试超时。", "Unity 编译超时。"].includes(error.message) ||
+        (error instanceof Error && (["Unity PlayMode 测试超时。", "Unity EditMode 测试超时。", "Unity 编译超时。"].includes(error.message) ||
           /^(?:spawn ffmpeg (?:ENOENT|EACCES|EPERM)|本机 FFmpeg 缺少)/.test(error.message)))) failureStage = "environment";
     message = error instanceof Error ? error.message.slice(0, 1200) : "后台 Unity 验收失败。";
     if (error instanceof NUnitResultError) genericNunitMessage = message;
+    if (sequenceEncoding) { report.visual = "failed"; report.visualIssue = message; }
+    if (sequenceEncoding && error instanceof FrameSamplingError) visualFailure = "sampling";
+    if (report.execution && report.execution !== "batch" && !resident) {
+      report.environment = "failed";
+      report.released = true;
+      report.reason = message;
+    }
+    // Cleanup and non-zero process exits can occur after a genuine NUnit result. Inspect it
+    // independently without promoting the run or suppressing the original failure.
+    if (spec.method && sequenceStarted && !report.nunit && !managed?.signal.aborted) {
+      report.nunit = "unverified";
+      const test = batchTestName(spec.method, spec.mode);
+      if (test && (await stat(join(dir, "tests.xml")).catch(() => undefined))?.isFile()) await verifyNunit(test).catch(() => {});
+    }
     if (!managed?.signal.aborted && sequenceStarted && !sequenceEncoding && spec.recipe?.kind === "sequence") {
-      const outcome = await readUnityChecks(log, true).catch(() => undefined);
+      const outcome = await readUnityChecks(log, true, spec.expectedChecks).catch(() => undefined);
+      if (outcome) {
+        report.assertions = summarizeAssertions(outcome, spec.expectedChecks);
+        evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.length > 0 && outcome.checks.every(row => row.passed) };
+      }
       // Keep the images for diagnosis even when the verifier could not start. The run stays failed.
       const inspectFailed = error instanceof NUnitInspectionError;
-      if (outcome?.complete && (outcome.checks.some((row) => !row.passed) ||
+      if (outcome?.complete && (report.environment === "failed" || outcome.checks.some((row) => !row.passed) ||
           inspectFailed && outcome.checks.length > 0 && outcome.checks.length === spec.expectedChecks)) {
         try {
-          await write({ state: "recording", message: inspectFailed ? "NUnit 核验未完成，正在保存诊断图片。" : "本轮断言未通过，正在保存诊断图片。" });
+          await write({ state: "recording", report, message: report.environment === "failed" ? "环境恢复异常，正在核对诊断图片。" :
+            inspectFailed ? "NUnit 核验未完成，正在保存诊断图片。" : "本轮断言未通过，正在保存诊断图片。" });
           image = await encodeSequence(dir, audit => { visualAudit = audit; }, dir, managed?.signal);
+          report.visual = "passed";
         } catch (error) {
           const detail = error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400);
+          report.visual = "failed";
+          report.visualIssue = detail;
           message += ` 诊断图片未能保存：${detail}`;
         }
       }
@@ -202,6 +263,6 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   }
   if (image) evidence.image = image;
   // The state describes runner completion for existing diagnostics readers. Host publishes the verdict after plugin assessment.
-  await write({ state: (image || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit,
+  await write({ state: (image || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit, visualFailure, report,
     ...(image && { image }), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
 }

@@ -7,9 +7,42 @@ import { Store } from "../../store/store.js";
 import { reviewGit } from "../repository/review-repository.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { configureUnity, pauseUnity, unityControlSchema, unitySettings } from "./acceptance-settings.js";
-import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { rejectedFrameClock, SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import type { UnityProcessState } from "./shared-process.js";
 import { reviewCheckoutRoot, REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
 import { sequenceEditorEnv, verifySequenceResults } from "./shared-sequence.js";
+import { runMessage } from "./console-view.js";
+
+it("does not infer a recoverable clock rejection from words, missing data, a different recipe or other failed checks", () => {
+  const recipe = { kind: "sequence" as const, waitForCompletion: false };
+  const report = { execution: "reused", pid: 43, nunit: "passed", environment: "passed", visual: "failed",
+    assertions: { state: "passed", total: 1, passed: 1 } } as const;
+  const evidence = { nunitPassed: true, logVerified: false, completion: false, assertions: { complete: true, passed: true, count: 1 } };
+  const receipt: UnityProcessState = { state: "failed", visualFailure: "sampling", message: "15 fps", evidence, report };
+  const eligible = (patch: Partial<UnityProcessState>) => rejectedFrameClock({ recipe, expectedChecks: 1 }, { ...receipt, ...patch });
+  expect(eligible({})).toBe(true);
+  expect(rejectedFrameClock({ recipe: { ...recipe, kind: "test" } }, receipt)).toBe(false);
+  expect(rejectedFrameClock({ recipe, expectedChecks: 2 }, receipt)).toBe(false);
+  for (const patch of [
+    { state: "ready" }, { visualFailure: undefined }, { failureStage: "candidate" }, { failureStage: "environment" },
+    { report: { ...report, released: true } }, { report: { ...report, environment: "unverified" } },
+    { report: { ...report, execution: "batch" } }, { report: { ...report, pid: undefined } },
+    { report: { ...report, assertions: { ...report.assertions, samples: { matched: 1, total: 2 } } } },
+    { report: { ...report, nunit: "failed" } }, { report: { ...report, assertions: undefined } }, { report: undefined },
+    { evidence: undefined }, { evidence: { ...evidence, nunitPassed: false } }, { evidence: { ...evidence, assertions: null } },
+    { evidence: { ...evidence, assertions: { ...evidence.assertions, complete: false } } },
+    { evidence: { ...evidence, assertions: { ...evidence.assertions, count: 0 } } }, { image: "png" }, { video: true },
+  ] satisfies Partial<UnityProcessState>[]) expect(eligible(patch)).toBe(false);
+});
+
+it("corrects only the obsolete batch prefix on a historical EditMode record without editing the evidence", () => {
+  const row = { mode: "editmode" as const, message: "Unity PlayMode 测试退出码为 2，请查看 tests.xml 和 Editor 日志。\nPlayMode 日志" };
+  expect(runMessage(row)).toBe("Unity EditMode 测试退出码为 2，请查看 tests.xml 和 Editor 日志。\nPlayMode 日志");
+  expect(row.message).toMatch(/^Unity PlayMode/);
+  expect(runMessage({ ...row, mode: "test" })).toBe(row.message);
+  expect(runMessage({ ...row, message: "Unity PlayMode 测试超时。" })).toBe("Unity EditMode 测试超时。");
+  expect(runMessage({ ...row, message: "Unity PlayMode 测试数据" })).toBe("Unity PlayMode 测试数据");
+});
 
 it("rejects stale preference edits and non-desktop control arguments", () => {
   const store = new Store(":memory:");

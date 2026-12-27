@@ -76,6 +76,7 @@ it.each([
   [REVIEW_RUNS_KEY, '[{"key":"../escape","id":"local","state":"opening"}]', "非法工程目录"],
   [REVIEW_RUNS_KEY, '[{"key":"p","id":"id","state":"queued"},{"key":"p","id":"id","state":"ready"}]', "冲突运行号"],
   ["unity.acceptance.settings", "{}", "损坏的前后台偏好"],
+  ["unity.acceptance.standby", '{"enabled":true,"projectKey":"../other","revision":1}', "无效的常驻工程"],
   ["unity.acceptance.storage", "unknown", "未知的目录登记"],
 ])("isolates invalid Unity data (%s, %s, %s) from Host startup, retention and shutdown", async (key, value) => {
   persist({ state: "queued" });

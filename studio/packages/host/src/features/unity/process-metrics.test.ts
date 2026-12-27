@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryUnityCapacity, UnityProcessMetrics, type UnityProcessTarget } from "./process-metrics.js";
-import { WindowsProcessProbe, type ProcessCounters, type ProcessProbe, type ProcessSample } from "./process-metrics-probe.js";
+import { importWorkerArgument, WindowsProcessProbe, type ProcessCounters, type ProcessProbe, type ProcessSample } from "./process-metrics-probe.js";
 
 const zero = Date.UTC(2026, 11, 26);
 const target: UnityProcessTarget = { pid: 123, editor: "D:\\Editor\\Unity.exe", project: "D:\\data\\worktree", startedAt: zero, runId: "first" };
@@ -18,6 +18,16 @@ function editor(changes?: Partial<ProcessCounters>): ProcessCounters {
 }
 const sample = (...processes: ProcessCounters[]): ProcessSample => ({
   sampledAt: Date.now(), processors: 4, processes, availableBytes: 500, commitAvailableBytes: 300, freeDiskBytes: 400,
+});
+
+it("matches the exact import worker switch emitted by Unity including quoted switches and rejects unrelated Editors", () => {
+  for (const line of ['Unity.exe "-name" "AssetImportWorker0" "-projectPath" "E:/sample"',
+    'Unity.exe -name "AssetImportWorker1"', 'Unity.exe -name AssetImportWorker', 'Unity.exe "-name" AssetImportWorker12 -logFile worker.log'])
+    expect(importWorkerArgument.test(line), line).toBe(true);
+  for (const line of ['Unity.exe -logFile "Logs/AssetImportWorker0.log"', 'Unity.exe -name AssetImportWorker0x',
+    'Unity.exe "-name" "AssetImportWorker1.log"', 'Unity.exe "-name AssetImportWorker2"', 'Unity.exe -othername AssetImportWorker',
+    'Unity.exe -name "AssetImportWorker3', 'Unity.exe /name AssetImportWorker', 'Unity.exe -name Unity'])
+    expect(importWorkerArgument.test(line), line).toBe(false);
 });
 
 describe("UnityProcessMetrics", () => {

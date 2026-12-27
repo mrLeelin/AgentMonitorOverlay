@@ -64,6 +64,7 @@ export function evidenceIntact(dir: string, files?: EvidenceFile[]) {
 // Only deduplicate an already finished request in the current Host. Never infer an
 // unchanged Editor from its install path alone, even for a private, same-task retry.
 export function requestStamp(run: UnityReviewRun, dir: string) {
+  if (run.visualAudit?.screenshots) return;
   try {
     if (relative(resolve(dir), realpathSync(dir))) return;
     const names = ["editor.log"];
@@ -133,7 +134,7 @@ export class UnityReuseCache {
   private readonly seals = new Map<string, Seal>();
 
   async remember(run: UnityReviewRun, dir: string) {
-    if (!run.identity || run.reusedFrom || run.state !== "ready" || !run.sharing ||
+    if (!run.identity || run.reusedFrom || run.visualAudit?.screenshots || run.state !== "ready" || !run.sharing ||
         (run.mode !== "test" && !unityVisualFile(run))) return;
     try {
       const files = await inspectedFiles(dir, run);
