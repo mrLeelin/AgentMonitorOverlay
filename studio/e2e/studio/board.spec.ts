@@ -54,7 +54,7 @@ test("registers a sandbox workspace and shows tasks on the board", async () => {
   await expect(doing).toContainText("待批准", { timeout: 30_000 });
   await expect(review).toContainText("整理一下配置项命名");
   await expect(review).toContainText("空闲", { timeout: 30_000 });
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   await expect(page.getByTestId("column-todo")).toContainText("空");
 
   // Scope filter: a topic holds only its own tasks.

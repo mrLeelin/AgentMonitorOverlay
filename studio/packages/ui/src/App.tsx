@@ -21,7 +21,7 @@ import { BotLeadTopicsDialog } from "./bots/LeadConversation.js";
 import { useBots } from "./bots/roster.js";
 import { useHostState } from "./host/useHostState.js";
 import { QuickStart } from "./newtask/QuickStart.js";
-import { BellGlyph, NeedsGlyph, RecentGlyph, ShortcutMenu, pendingItems, recentSessions } from "./shell/WorkbenchShortcuts.js";
+import { RecentGlyph, ShortcutMenu, pendingItems, recentSessions } from "./shell/WorkbenchShortcuts.js";
 import { useWorkOrderAttention } from "./teamtasks/planeBotAttention.js";
 import { useGorillaWorkbench } from "./platforms/gorilla/useGorillaWorkbench.js";
 import { useTeamBoardBadge } from "./platforms/gorilla/useTeamBoardBadge.js";
@@ -38,6 +38,7 @@ import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
 import { TopBar, useFocusToggle, type TaskBarMeta } from "./shell/TopBar.js";
+import { TopBarActivity } from "./shell/TopBarActivity.js";
 import { TaskBarSourceContext, type TaskBarSource } from "./shell/taskSource.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
 import { backTo, visibleViews, viewAvailable, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
@@ -508,11 +509,49 @@ export function App() {
           onNew: () => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" }),
           search: <div className="wb-search-tools">
             <SearchBox state={navState} onOpen={openHit} deep={live ? { link, bots: availableBots, jump: h => h.topicId ? setView({ kind: "canvas" }, { kind: "topic", id: h.topicId }) : locateTask(h.taskId!,h.sessionId) } : undefined} />
-            {paired ? <PendingButton mode="toolbar"/> : <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />}
+            {paired && <PendingButton mode="toolbar"/>}
           </div>,
         }}
         onView={setView}
-        needs={paired ? 0 : waiting.length}
+        needs={0}
+        activity={<TopBarActivity
+          link={link}
+          tasks={navState.tasks}
+          sessions={navState.sessions}
+          workspaces={state.workspaces}
+          topics={state.topics}
+          decisions={openDecisions}
+          proposals={planning ? proposals : []}
+          planeJobs={planeJobs}
+          bots={availableBots}
+          profiles={state.profiles}
+          paired={paired}
+          peerNotices={paired ? desk.notices.map((n) => ({
+            id: n.id,
+            peer: n.peer,
+            peerName: desk.peers.find((p) => p.peer.id === n.peer)?.peer.name ?? "远程电脑",
+            title: n.title,
+            detail: n.detail,
+            place: n.place,
+          })) : undefined}
+          focus={focus}
+          onOpenDeviceInbox={paired ? () => computers.setInbox(true) : undefined}
+          onNavigate={(target) => {
+            computers.setInbox(false);
+            if (target.kind === "task") {
+              setView({ kind: "task", taskId: target.taskId, ...(target.sessionId ? { sessionId: target.sessionId } : {}), nav: Date.now() });
+            } else if (target.kind === "topic") {
+              setView({ kind: "canvas" }, { kind: "topic", id: target.topicId });
+            } else if (target.kind === "proposal") {
+              transitionOut("wb-page", () => {
+                setShownView({ kind: "board" });
+                requestAnimationFrame(() => document.getElementById(`proposal-${target.proposalId}`)?.focus());
+              });
+            } else if (target.kind === "peer") {
+              desk.open(target.peerId, target.place as never);
+            }
+          }}
+        />}
         scopeName={scopeName}
         scopeExtra={scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
         focus={focus}
@@ -547,7 +586,7 @@ export function App() {
           } : undefined}
           shortcuts={<>
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" />
-            {paired ? <PendingButton mode="sidebar"/> : <ShortcutMenu label="待你处理" icon={<NeedsGlyph />} items={() => waiting} count={waiting.length} empty="当前没有待处理事项" />}
+            {paired && <PendingButton mode="sidebar"/>}
           </>}
           railShortcuts={<>
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" rail />
@@ -558,7 +597,7 @@ export function App() {
             // Apply a fast second click to the view already queued by the first one.
             setShownView(current => ({ kind: s.kind === "topic" && current.kind === "canvas" ? "canvas" : "board" }));
           })}
-          decisions={allDecisions}
+          decisions={openDecisions}
           activeSession={{
             onTask: taskId => setView({ kind: "task", taskId, nav: Date.now() }),
             pending: paired ? [...railPending, ...desk.notices.map(n => ({

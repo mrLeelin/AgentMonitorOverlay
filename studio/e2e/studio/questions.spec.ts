@@ -37,7 +37,7 @@ test("answers Claude's questions in a popup over the conversation", async () => 
   await expect(card.getByRole("heading")).toHaveText("导入失败时要怎么重试？");
   await expect(card.getByRole("radio")).toHaveCount(3);
   await expect(card.getByRole("radio").first()).toContainText("每次等待时间翻倍，最多 3 次");
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   await expect(page.getByTestId("run-status")).toContainText("等你回答");
   await screenshot(app, "stage-12", "S12-B-question-card", page);
 

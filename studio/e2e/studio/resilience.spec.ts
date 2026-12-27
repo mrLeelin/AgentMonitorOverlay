@@ -31,7 +31,7 @@ test("Codex's async question: a card in the composer seat, answered as the next 
   await expect(card.locator(".qc-eyebrow")).toHaveText("Codex 在问你 · 回答会作为你的下一条消息");
   await expect(card.getByRole("heading")).toHaveText("你最喜欢哪个季节？");
   await expect(card.getByRole("radio")).toHaveCount(3);
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   await screenshot(app, "stage-12", "S12-G-async-question", page);
 
   await card.getByRole("radio", { name: /夏天/ }).click();

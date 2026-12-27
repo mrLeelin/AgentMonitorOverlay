@@ -30,6 +30,7 @@ export function TopBar({
   onMarks,
   nav,
   needs,
+  activity,
   scopeName,
   scopeExtra,
   computer,
@@ -49,6 +50,8 @@ export function TopBar({
   /** 书签 (文件标记 before 2026-10-19): the bookmarks window. */
   onMarks?: () => void;
   needs: number;
+  /** Unified TopBar live activity pill & triage popover (2026-12-27, Version 1). */
+  activity?: ReactNode;
   scopeName: string;
   /** 专题名称和关联项目。 */
   scopeExtra?: ReactNode;
@@ -115,12 +118,12 @@ export function TopBar({
       </div>
       {!tabsFirst && viewBar}
       <div className="spacer" />
-      {needs > 0 && (
+      {activity ?? (needs > 0 && (
         <button type="button" className="needs" onClick={() => onView({ kind: "board" })} data-testid="needs-you">
           <span className="dot" style={{ background: "var(--attention)", width: 7, height: 7 }} />
           需要你 {needs}
         </button>
-      )}
+      ))}
       {bar?.search}
       {!!hasTools && <>
         <button type="button" className="tb-btn tb-more" aria-label="更多工具" title="更多工具" popoverTarget={menuId} aria-expanded={open}

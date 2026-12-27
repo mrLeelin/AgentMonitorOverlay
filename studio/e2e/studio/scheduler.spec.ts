@@ -63,7 +63,7 @@ test("scheduler proposals wait on the board until the person approves or rejects
   // The board shows them, and they count as needing the person; nothing has started.
   const cards = page.getByTestId("proposal-card");
   await expect(cards).toHaveCount(2);
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 2/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 2/);
   await expect(cards.first()).toContainText("在 alpha · 现在空闲 · alpha 空闲，这条最早");
   expect((await studio.api<{ tasks: Task[] }>("GET", "/api/state")).tasks).toEqual([]);
 
@@ -106,7 +106,7 @@ test("stage 7 acceptance: a scheduler round by hand, a proposal, approval, work 
   await composer.fill(`[[mcp: schedule_propose {"todoId":"${todo.id}","workspace":"${alpha.id}","profileId":"codex-mock","prompt":"统一 drops.json 的字段","reason":"alpha 空闲"}]]`);
   await composer.press("Enter");
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
 
   await page.getByRole("button", { name: "返回看板" }).click();
   const card = page.getByTestId("proposal-card");

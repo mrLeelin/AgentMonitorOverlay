@@ -74,7 +74,7 @@ export function pageAvailable(page: SettingsTargetPage, settings: SettingsAvaila
 
 // Labels match SettingField, so results can focus the associated control after navigation.
 const fields: Partial<Record<SettingsPage, Record<string, string>>> = {
-  ui: { 应用内通知: "消息 提醒", 提示音: "声音 铃声", 收件箱与运行中分组: "侧边栏" },
+  ui: { 应用内通知: "消息 提醒", 提示音: "声音 铃声", "顶栏「进行中」与折叠栏动态": "顶栏 侧边栏 进行中 收件箱" },
   chat: { 发送与开始快捷键: "输入 回车 Enter 换行", 后续消息处理方式: "排队 插话", 放进待办快捷键: "待办", 工作步骤展示: "简洁 详细", 发送后跳到最新: "滚动", 建议的下一句: "预测" },
   safety: { 归档确认: "", 清理与删除确认: "", 独立工作树自动放宽权限: "" },
   appearance: { "HDR 显示（scRGB）": "亮度" },

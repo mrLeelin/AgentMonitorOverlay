@@ -41,7 +41,7 @@ test("progress on the task page and collaboration hints on the board", async () 
   // Board: counts in the card's own line; the top bar counts the task as needing the person.
   const card = page.getByTestId("task-card").filter({ hasText: "导入重试" });
   await expect(card.getByTestId("card-asks")).toHaveText("1 个待决策 · 1 条留言");
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   await expect(page.getByTestId("task-card").filter({ hasText: "配置键统一" }).getByTestId("card-asks")).toHaveCount(0);
   await screenshot(studio.app, "stage-5", "S5-06-board-hints", page);
 

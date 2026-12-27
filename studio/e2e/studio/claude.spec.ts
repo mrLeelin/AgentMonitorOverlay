@@ -33,7 +33,7 @@ test("a Claude session: approve a command, queue a message, branch, follow a sub
   const card = page.getByTestId("approval").first();
   await expect(card).toHaveAttribute("data-state", "pending", { timeout: 60_000 });
   await expect(card).toContainText("mkdir e2e-claude-dir");
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   expect(existsSync(join(wsDir, "e2e-claude-dir"))).toBe(false);
   await card.getByRole("button", { name: "批准" }).click();
   await expect(card).toHaveAttribute("data-state", "accepted");

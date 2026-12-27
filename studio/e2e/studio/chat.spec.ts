@@ -365,7 +365,7 @@ test("approves and declines commands from the approval card", async () => {
   await expect(status).toContainText("等待你的确认");
   await expect(status.locator(".run-bot")).toBeVisible();
   await expect(status.locator(".card-runner")).toHaveCount(0);
-  await expect(page.getByTestId("needs-you")).toHaveText(/需要你 1/);
+  await expect(page.getByTestId("needs-you")).toHaveText(/待处理 1/);
   await card.getByRole("button", { name: "批准" }).click();
   await expect(card).toHaveAttribute("data-state", "accepted");
   await expect(card).toContainText("已批准");

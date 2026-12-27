@@ -490,13 +490,13 @@ function NotificationPage() {
         </SettingField>
       </SettingCard>
 
-      <SettingCard title="侧边栏" ariaLabel="侧边栏">
+      <SettingCard title="顶栏与折叠栏动态" ariaLabel="顶栏与折叠栏动态">
         <SettingField
           icon={<IconPlan />}
           iconTone="cyan"
-          label="收件箱与运行中分组"
+          label="顶栏「进行中」与折叠栏动态"
           htmlFor={runningGroupId}
-          hint="在左栏顶部汇总待你处理（待批准、等你回答、待审阅、出错）的会话，并将正在自主执行的会话收起到「运行中」折叠分组。"
+          hint="在顶栏态势胶囊与 48px 折叠左栏中汇总正在运行的会话，并在宽面板里集中查看与跳转。"
         >
           <input
             id={runningGroupId}
