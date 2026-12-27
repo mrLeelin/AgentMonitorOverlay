@@ -24,7 +24,7 @@ export function UnityDrawer({ title, subtitle, onClose, children }: {
       if (event.key !== "Escape") return;
       // Only close this drawer if no higher modal (like ConfirmDialog) is sitting above it.
       const topAlert = document.querySelector(".confirm-backdrop");
-      if (topAlert) return;
+      if (topAlert || document.querySelector(".uv-picture-dialog[open]")) return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();

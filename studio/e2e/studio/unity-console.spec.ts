@@ -138,11 +138,76 @@ test("Unity 验收状态恢复 · 真实测试窗口重开、停用、卸载重�
     expect(await restored.state()).toMatchObject(saved);
     expect(restored.actions).toEqual([]);
     await restored.resume.click();
-    await expect(restored.status).toHaveCount(0);
+    await expect(restored.status).toContainText("验收记录");
     const done = await restored.state();
     expect(done).toMatchObject({ ...saved, paused: false, state: "off", queue: [], history: [] });
     expect(done.pid).toBeUndefined();
     expect(restored.actions).toEqual([{ action: "resume" }]);
+    await restored.checkOffscreen();
+  } finally {
+    if (studio) await studio.close();
+    else removeTempDir(root);
+  }
+});
+
+test("Unity 一直常驻 · 选择隔离工程、重开、关闭和过期偏好保护", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-unity-standby-"));
+  let studio: Studio | undefined;
+  try {
+    studio = await launchRecoveryStudio(root);
+    const ui = consoleControls(studio);
+    await management(studio);
+    await ui.card.getByRole("button", { name: "打开验收管理" }).click();
+    const toggle = ui.view.getByRole("switch", { name: "一直常驻" });
+    await expect(toggle).not.toBeChecked();
+    // The switch reflects the acknowledged Host preference, including conflicts with other windows.
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect(ui.view.getByTestId("unity-standby")).toContainText("首次后台验收");
+    expect(await ui.state()).toMatchObject({ standby: { enabled: true, revision: 1, phase: "waiting" }, queue: [], history: [] });
+    await expect(studio.api("POST", "/api/unity/control", { action: "standby", enabled: false, revision: 0 })).rejects.toThrow();
+    await expect(studio.api("POST", "/api/unity/control", { action: "standby", enabled: true, projectKey: "a".repeat(24), revision: 1 })).rejects.toThrow();
+    await expect(studio.api("POST", "/api/unity/control", { action: "standby", enabled: true, path: root, revision: 1 })).rejects.toThrow();
+    await ui.pause.click();
+    await expect(ui.resume).toBeVisible();
+    await studio.close({ keepData: true });
+    studio = undefined;
+
+    // Keep this disposable queue paused. A UI fixture must never authorize an actual Editor launch.
+    const projects = ["North", "South"].map((name, i) => ({
+      id: "example-" + i, taskId: "demo", jobId: "demo", workspaceId: "fixture", resultId: "result", key: String(i + 1).repeat(24),
+      path: join(root, name), project: join(root, "isolation", name), editor: join(root, "Unity.exe"), unityDirectory: name,
+      automated: true, buildTarget: "android", state: "ready", item: name, commit: "a".repeat(40), started: Date.now() - 5000 + i,
+    }));
+    const seed = new DatabaseSync(join(root, "data", "studio.db"));
+    try {
+      seed.prepare("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)").run("plane-unity.runs", JSON.stringify(projects), new Date().toISOString());
+    } finally { seed.close(); }
+    studio = await launchRecoveryStudio(root);
+    const reopened = consoleControls(studio);
+    await reopened.status.click();
+    await expect(reopened.view.getByRole("switch", { name: "一直常驻" })).toBeChecked();
+    const select = reopened.view.getByRole("combobox", { name: "常驻工程" });
+    await select.selectOption({ label: "North" });
+    const pinned = projects[0]!.key;
+    await expect(select).toHaveValue(pinned);
+    expect(await reopened.state()).toMatchObject({ standby: { enabled: true, projectKey: pinned, revision: 2 }, paused: true });
+    await layout(reopened.dialog);
+    await screenshot(studio.app, "studio", "unity-standby-choice", studio.page);
+    await studio.close({ keepData: true });
+    studio = undefined;
+    studio = await launchRecoveryStudio(root);
+    const restored = consoleControls(studio);
+    await restored.status.click();
+    await expect(restored.view.getByRole("combobox", { name: "常驻工程" })).toHaveValue(pinned);
+    const off = restored.view.getByRole("switch", { name: "一直常驻" });
+    await off.click();
+    await expect(off).not.toBeChecked();
+    await expect.poll(async () => (await restored.state()).standby?.enabled).toBe(false);
+    const saved = await restored.state();
+    expect(saved).toMatchObject({ paused: true, standby: { enabled: false, revision: 3, projectKey: pinned },
+      settings: { team: "background", personal: "background", revision: 0 } });
+    expect(saved.pid).toBeUndefined();
     await restored.checkOffscreen();
   } finally {
     if (studio) await studio.close();
@@ -230,7 +295,7 @@ test("Unity 验收独立保存团队和个人偏好，返回时保留筛选，�
     await expect(dialog.getByRole("button", { name: "恢复接单" })).toBeVisible();
     await expect(page.getByTestId("unity-status-link")).toContainText("已暂停");
     await dialog.getByRole("button", { name: "恢复接单" }).click();
-    await expect(page.getByTestId("unity-status-link")).toHaveCount(0);
+    await expect(page.getByTestId("unity-status-link")).toContainText("验收记录");
     await panel.getByRole("tab", { name: "工程与存储" }).click();
     await expect(panel).toContainText("插件数据");
     await layout(dialog);
@@ -311,7 +376,7 @@ test("Unity 验收状态恢复 · 中断测试窗口连接后按 Host 现状恢�
     await ui.resume.click();
     await expect(ui.pause).toBeVisible();
     await expect(ui.view.getByRole("alert")).toContainText("未收到操作回执");
-    await expect(ui.status).toHaveCount(0);
+    await expect(ui.status).toContainText("验收记录");
     expect(await ui.state()).toMatchObject({ paused: false, state: "off", settings: { revision: 2, team: "background", personal: "background" } });
     await ui.refresh.click();
     await expect(ui.view.getByRole("alert")).toHaveCount(0);
@@ -645,7 +710,10 @@ test("后台运行摘要进入同一管理页，资源、历史和单次改道�
     const instance = { project: "D:/AMO/plugins/unity/42afaa/worktree/SampleProject", editor: "D:/Unity/Editor/Unity.exe",
       buildTarget: "win64" as const, completed: 4, idleSince: now - 120_000 };
     state.state = "idle";
-    state.stage = "空闲";
+    state.stage = "常驻就绪";
+    state.standby = { enabled: true, revision: 1, phase: "ready", readySince: instance.idleSince,
+      projectKey: "a".repeat(24), projects: [{ key: "a".repeat(24), name: "SampleProject", source: "D:/SampleProject",
+        buildTarget: "win64", noGraphics: true, commit: "b".repeat(40) }] };
     state.resident = true;
     state.current = undefined;
     state.queue = [];
@@ -663,6 +731,9 @@ test("后台运行摘要进入同一管理页，资源、历史和单次改道�
     await dialog.getByRole("button", { name: "刷新验收状态" }).click();
     await panel.getByRole("tab", { name: "活动实例" }).click();
     await expect(panel).toContainText("本进程已完成 4 轮 · 已空闲 2 分 0 秒");
+    await expect(panel.getByRole("switch", { name: "一直常驻" })).toBeChecked();
+    await expect(panel.getByTestId("unity-bg-instance")).toContainText("常驻就绪");
+    await expect(panel.getByTestId("unity-bg-instance")).toContainText("已运行 20 分 0 秒");
     await expect(panel).toContainText(instance.project);
     await expect(panel).toContainText("常驻工程 · Windows");
     await layout(dialog);

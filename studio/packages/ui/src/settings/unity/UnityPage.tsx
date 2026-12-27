@@ -10,6 +10,7 @@ import {
   Layers,
   Pause,
   Play,
+  Power,
   RefreshCw,
   Unplug,
   UserRound,
@@ -28,12 +29,13 @@ import {
 import type { HostLink } from "../../host/client.js";
 import { ConfirmDialog } from "../../lib/ConfirmDialog.js";
 import { SettingsPageActions } from "../PageActions.js";
-import { SettingCard, SettingField, SettingIconBadge, type SettingIconTone } from "../SettingField.js";
+import { SettingCard, SettingField, SettingIconBadge, SettingSwitch, type SettingIconTone } from "../SettingField.js";
 import { bytes, duration, modeNames, projectLabel, projectPathKey, resultName, runMode, sourceNames, statusNames, statusTone, time } from "./format.js";
 import { UnityDrawer } from "./UnityDrawer.js";
 import { Metrics } from "./UnityMetrics.js";
 import { History, RunInfo, RunRow, UnityProjectNames, UnityTasks, runTone, useRunConfirmation } from "./UnityRuns.js";
 import { UnityStoragePanel, summarizeStorage, useUnityStorage, type UnityStorageState } from "./UnityStorage.js";
+import { SelfTestLauncher, SelfTestResult, selfTestOccupied } from "./UnitySelfTest.js";
 import { useUnityConsole } from "./useUnityConsole.js";
 import "./unity.css";
 
@@ -93,6 +95,45 @@ function engineBadgeTone(state: UnityConsole["state"]): SettingIconTone {
   return "neutral";
 }
 
+function StandbySettings({ data, disabled, change }: { data: UnityConsole; disabled: boolean; change: Control }) {
+  const status = data.standby;
+  if (!status) return null;
+  const { enabled, revision, projectKey, projects, phase, retryAt, lastExit } = status;
+  const selected = projectKey ? projects.find(p => p.key === projectKey) : projects[0];
+  const missing = !!projectKey && !selected;
+  const update = (on: boolean, key?: string) => change({ action: "standby", enabled: on, revision, ...(key && { projectKey: key }) });
+  const retry = phase === "blocked" || phase === "retrying";
+  const detail = selected && [selected.name, selected.buildTarget && PLANE_UNITY_BUILD_TARGETS[selected.buildTarget],
+    selected.noGraphics && "无图形", selected.commit.slice(0, 8)].filter(Boolean).join(" · ");
+  return <SettingCard ariaLabel="后台常驻" testId="unity-standby">
+    <SettingField label="一直常驻" htmlFor="uv-standby" icon={<Power size={16} />} iconTone={enabled ? "green" : "neutral"}
+      hint={enabled ? "启动工作台时预热隔离工程。资源不足时让出内存，恢复后自动重试。" :
+        "按需启动，验收后可复用空闲进程。开启后，工作台会自动预热并在异常退出后恢复。"}>
+      <SettingSwitch id="uv-standby" checked={enabled} disabled={disabled || !enabled && missing}
+        onChange={on => update(on, projectKey)} />
+    </SettingField>
+    {(!!projects.length || !!projectKey) && <SettingField label="常驻工程" htmlFor="uv-standby-project" icon={<Box size={16} />}
+      hint={missing ? "原工程已不可用，请重新选择。" : <span title={selected?.source}>{detail}</span>}>
+      <select className="field uv-standby-target" id="uv-standby-project" value={projectKey ?? ""} disabled={disabled}
+        onChange={e => update(enabled, e.target.value || undefined)}>
+        <option value="">跟随最近的验收工程</option>
+        {missing && <option value={projectKey} disabled>工程不可用</option>}
+        {projects.map(p => <option key={p.key} value={p.key} title={p.source}>
+          {p.name}{projects.some(other => other.key !== p.key && other.name === p.name) ? " · " + p.source : ""}
+        </option>)}
+      </select>
+    </SettingField>}
+    {enabled && (status.message || lastExit) && <div className="settings-card-footer uv-hint uv-standby-note">
+      <div role="status">
+        {status.message && <div>{status.message}{retryAt && " 将在 " + time(retryAt) + " 重试。"}</div>}
+        {lastExit && lastExit.reason !== status.message && <div>上次退出 · {time(lastExit.at)} · {lastExit.reason}</div>}
+      </div>
+      {retry && !missing && <button type="button" className="btn-ghost small" disabled={disabled || data.paused}
+        onClick={() => change({ action: "retry-standby", revision })}><RefreshCw size={13}/>立即重试</button>}
+    </div>}
+  </SettingCard>;
+}
+
 function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onInspectRun }: {
   data: UnityConsole;
   disabled: boolean;
@@ -104,7 +145,7 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
   const current = data.current;
   const instance = data.instance;
   const hasBg = !!(current || instance || data.pid || data.runnerPid || data.state === "busy" || data.state === "starting" || data.state === "idle" || data.state === "stopping");
-  const canRelease = !!(data.pid || current || data.runnerPid) && data.state !== "stopping";
+  const canRelease = !current?.selfTest && !!(data.pid || current || data.runnerPid) && data.state !== "stopping";
   const running = !!(current && current.actual !== "foreground" && !current.canceled);
   const label = data.stage || statusNames[data.state];
   const confirm = useRunConfirmation<EngineAction>(target => !disabled && target.runId === current?.id &&
@@ -117,14 +158,14 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
   const platformLabel = buildTarget ? PLANE_UNITY_BUILD_TARGETS[buildTarget] : undefined;
   const memValue = data.metrics?.privateWorkingSetBytes ?? data.memoryBytes;
   const elapsed = current ? (current.startedAt ?? current.queuedAt) : undefined;
-  const idle = !current && instance;
+  const idle = !current && data.state !== "starting" && data.state !== "stopping" && instance;
   const engineNote = data.message && data.message !== label && data.message !== current?.message && !data.queue.some(row => row.message === data.message)
     ? data.message : undefined;
 
   return <section className="uv-section" aria-label="受管后台进程">
     <div className="uv-sec-head">
       <h3>受管后台进程</h3>
-      <span>由插件独立托管，不影响你的原工程</span>
+      <SelfTestLauncher data={data} disabled={disabled} change={change} />
     </div>
 
     {hasBg ? (
@@ -136,14 +177,16 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
               <div className="uv-entity-titles">
                 <div className="uv-inline">
                   <strong>{projectName}</strong>
+                  {current?.selfTest && <span className="settings-pill brand">插件自检</span>}
                   {current?.ephemeral && <span className="settings-pill brand">个人快照</span>}
                 </div>
                 <div className="uv-hint">
                   {[
                     data.editorVersion && "Unity " + data.editorVersion,
                     platformLabel,
-                    data.resident ? "常驻模式" : "按次运行",
+                    data.resident ? data.standby?.enabled ? "一直常驻" : "可复用" : data.standby?.phase === "starting" ? "预热中" : "按次运行",
                     data.pid && "PID " + data.pid,
+                    data.editorStartedAt && "已运行 " + duration(data.sampledAt - data.editorStartedAt),
                   ].filter(Boolean).join(" · ")}
                 </div>
               </div>
@@ -164,7 +207,7 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
                   </button>
                   <span className="uv-hint">
                     {[
-                      sourceNames[current.source],
+                      !current.selfTest && sourceNames[current.source],
                       runMode(current),
                       elapsed != null && (current.startedAt != null ? "已运行 " : "已等待 ") + duration(data.sampledAt - elapsed),
                       instance && "本进程已完成 " + instance.completed + " 轮",
@@ -176,13 +219,13 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
             ) : idle ? (
               <>
                 <p className="uv-entity-sub">
-                  常驻工程 · {platformLabel ?? "平台未知"} · 本进程已完成 {idle.completed} 轮
+                  {data.standby?.enabled === false ? "空闲工程" : "常驻工程"} · {platformLabel ?? "平台未知"} · 本进程已完成 {idle.completed} 轮
                   {idle.idleSince != null && " · 已空闲 " + duration(data.sampledAt - idle.idleSince)}
                 </p>
                 <div className="uv-hint uv-mono-ellipsis" title={idle.project}>{idle.project}</div>
               </>
             ) : (
-              <p className="uv-entity-sub">{engineNote ?? data.residentReason ?? "后台进程准备中"}</p>
+              <p className="uv-entity-sub">{engineNote ?? (data.standby?.phase === "starting" ? "正在连接 Unity，尚未确认就绪。" : data.residentReason ?? "后台进程准备中")}</p>
             )}
             {data.residentReason && (current || idle) && <p className="uv-hint uv-entity-note">{data.residentReason}</p>}
             {engineNote && (current || idle) && <p className="uv-hint uv-entity-note">{engineNote}</p>}
@@ -195,7 +238,7 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
                 <span>{memValue != null ? bytes(memValue) : "查看资源"} · 曲线与进程</span>
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
-              {current && tasks?.open && tasks.ids.has(current.taskId) && (
+              {current && !current.selfTest && tasks?.open && tasks.ids.has(current.taskId) && (
                 <button type="button" className="btn-ghost small" onClick={() => tasks.open?.(current.taskId)}>查看任务</button>
               )}
             </div>
@@ -224,11 +267,11 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
           </div>
         </article>
       </div>
-    ) : (
+    ) : data.selfTest || data.standby?.enabled ? null : (
       <div className="uv-empty-card" data-testid="unity-bg-empty">
         <SettingIconBadge icon={<Box size={17} />} tone={data.paused ? "amber" : "neutral"} size="md" />
         <strong>{data.paused ? "后台验收已暂停接单" : "暂无后台验收进程"}</strong>
-        <span>{data.paused ? "当前不启动新后台实例，点击右上角「恢复接单」后将继续按需执行。" : "收到后台验收请求时自动按需启动，空闲不占内存。"}</span>
+        <span>{data.paused ? "当前不启动新后台实例，点击右上角「恢复接单」后将继续按需执行。" : "收到验收请求后启动。符合复用条件时保留一个后台进程，内存不足时自动释放。"}</span>
         {data.residentReason && <span className="uv-hint">{data.residentReason}</span>}
         {engineNote && <span className="uv-hint">{engineNote}</span>}
       </div>
@@ -243,7 +286,7 @@ function BackgroundInstanceSection({ data, disabled, change, onOpenMetrics, onIn
         ? { action: "release", expected: { runId: target.runId, pid: target.pid, startedAt: target.startedAt } }
         : target))}
     >
-      <p>{releasing ? "如有正在执行的测试，将等它结束再退出。下次需要验收时请手动恢复接单。" :
+      <p>{releasing ? "如有正在执行的测试，将等它结束再退出。下次需要验收时请手动恢复接单。" : current?.selfTest ? "将停止自检并暂停接单。已生成的诊断资料可在自检目录查看。" :
         "将取消「" + current?.item + "」本轮验收并暂停后台接单，其他排队项会保留。"} 你的原工程不会被关闭。</p>
     </ConfirmDialog>}
   </section>;
@@ -496,6 +539,7 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
           change={change}
           onInspectRun={run => setDrawer({ kind: "run", runId: run.id })}
         />
+        <StandbySettings data={data} disabled={disabled} change={change} />
         <BackgroundInstanceSection
           data={data}
           disabled={disabled}
@@ -503,6 +547,8 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
           onOpenMetrics={() => setDrawer({ kind: "metrics" })}
           onInspectRun={run => setDrawer({ kind: "run", runId: run.id })}
         />
+        {data.selfTest && <SelfTestResult key={data.selfTest.id} link={link} test={data.selfTest}
+          disabled={disabled || !!selfTestOccupied(data)} change={change} />}
         <ForegroundBorrowsSection
           runs={foregroundRuns}
           now={data.sampledAt}
@@ -566,12 +612,12 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
         title={inspectedRun.item}
         subtitle={[
           projectLabel(inspectedRun.project, names),
-          sourceNames[inspectedRun.source],
+          inspectedRun.selfTest ? "插件自检" : sourceNames[inspectedRun.source],
           resultName(inspectedRun),
         ].filter(Boolean).join(" · ")}
         onClose={() => setDrawer(null)}
       >
-        <RunInfo run={inspectedRun} link={link} />
+        <RunInfo key={inspectedRun.id} run={inspectedRun} link={link} />
       </UnityDrawer>
     )}
   </UnityProjectNames.Provider>;
@@ -620,7 +666,8 @@ export default function UnityPage({ link, version, tasks, onOpenTask }: {
     {warning && <div className="uv-alert" role="alert"><CircleAlert size={16} />{warning}</div>}
     {detail ? (
       <UnityTasks.Provider value={navigation}>
-        <UnityPanel link={link} data={detail} version={version} change={control} disabled={busy || !!error} submitting={busy} storage={storage} />
+      <UnityPanel link={link} data={detail} version={version} change={control} disabled={busy || !!error} submitting={busy} storage={storage}
+        initialPanel={detail.state === "off" && detail.history.length && !detail.selfTest && !detail.standby?.enabled ? "history" : "instances"} />
       </UnityTasks.Provider>
     ) : !error && <span className="settings-hint" role="status">正在读取后台状态…</span>}
   </div>;

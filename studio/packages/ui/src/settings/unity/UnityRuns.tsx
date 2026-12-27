@@ -9,10 +9,11 @@ import { showToast } from "../../lib/toast.js";
 import { SettingCard, SettingIconBadge, type SettingIconTone } from "../SettingField.js";
 import { bytes, dateTime, duration, modeNames, projectLabel, projectPathKey, resultName, runMode, sourceNames } from "./format.js";
 import { message } from "./useUnityConsole.js";
+import { RunReport } from "./RunReport.js";
 
 const timings: Record<keyof PlaneUnityTimings, string> = {
   freezeMs: "冻结", preflightWaitMs: "预检等待", preflightMs: "预检", queueMs: "排队", editorWaitMs: "等待 Editor",
-  checkoutMs: "同步", frameworkMs: "框架", editorMs: "Editor", importMs: "导入", testMs: "测试", encodingMs: "编码",
+  checkoutMs: "同步", frameworkMs: "框架", warmupMs: "首次预热", editorMs: "Editor", importMs: "导入", testMs: "测试", encodingMs: "编码",
 };
 
 export const UnityTasks = createContext<{ ids: Set<string>; open?(taskId: string): void } | null>(null);
@@ -59,22 +60,24 @@ export function RunInfo({ run, link }: { run: UnityConsoleRun; link: HostLink })
   const tasks = useContext(UnityTasks);
   const pieces = (Object.keys(timings) as (keyof PlaneUnityTimings)[]).flatMap(key => {
     const ms = run.timings?.[key];
-    return ms == null ? [] : [timings[key] + " " + duration(ms)];
+    return ms == null ? [] : [timings[key] + " " + (ms > 0 && ms < 1000 ? Math.max(1, Math.round(ms)) + " 毫秒" : duration(ms))];
   });
   return <div className="uv-run-detail">
-    {run.message && <div className="uv-run-message">{run.message}</div>}
+    <RunReport key={run.id} run={run} link={link} />
     <dl className="uv-defs">
       <dt>运行编号</dt><dd>{run.id}</dd>
       {run.project && <><dt>工程目录</dt><dd>{run.project}</dd></>}
       {run.editor && <><dt>Editor</dt><dd>{run.editor}</dd></>}
       {run.method && <><dt>测试方法</dt><dd>{run.method}</dd></>}
-      <dt>版本</dt><dd>{run.commit || "未核实"}</dd>
+      {run.selfTest ? <><dt>证据范围</dt><dd>插件自检，仅用于诊断，不能用于业务验收。</dd></> : <><dt>版本</dt><dd>{run.commit || "未核实"}</dd></>}
       {run.ephemeral && <><dt>证据范围</dt><dd>仅供当前个人任务检查，不能用于正式交付。</dd></>}
       <dt>执行方式</dt><dd>申请{modeNames[run.requested]} · {run.reusedFrom ? "复用证据，未启动 Unity" : run.needsBackground ? "等待用户选择" :
-        run.state === "queued" ? "等待执行" : run.actual !== "foreground" && !run.startedAt ? "未启动 Unity" : run.actual ? "实际" + modeNames[run.actual] : "待确定"}</dd>
+        run.state === "queued" ? "等待执行" : run.actual !== "foreground" && !run.startedAt && !run.report?.pid && !run.timings?.editorMs ? "未启动 Unity" : run.actual ? "实际" + modeNames[run.actual] : "待确定"}</dd>
       {run.queuedAt != null && <><dt>申请时间</dt><dd>{dateTime(run.queuedAt)}</dd></>}
       {run.startedAt != null && <><dt>开始时间</dt><dd>{dateTime(run.startedAt)}</dd></>}
       {run.finishedAt != null && <><dt>结束时间</dt><dd>{dateTime(run.finishedAt)}</dd></>}
+      {run.warmup?.pid && <><dt>预热进程</dt><dd>PID {run.warmup.pid} · 与用例分开执行</dd></>}
+      {!!run.warmup?.exceptionLines && <><dt>预热异常</dt><dd>日志中有 {run.warmup.exceptionLines} 行异常，首处为 {run.warmup.firstException}。请核查导入结果。</dd></>}
       {pieces.length > 0 && <><dt>阶段耗时</dt><dd>{pieces.join(" · ")}</dd></>}
       {run.peakBytes != null && <><dt>内存峰值</dt><dd>{bytes(run.peakBytes)}</dd></>}
       {run.failureStage && !run.canceled && <><dt>失败原因</dt><dd>{run.failureStage === "candidate" ? "候选版本" : "运行环境"}</dd></>}
@@ -82,7 +85,9 @@ export function RunInfo({ run, link }: { run: UnityConsoleRun; link: HostLink })
       {folder && <><dt>证据目录</dt><dd>{folder}</dd></>}
     </dl>
     <div className="uv-controls">
-      {tasks?.open && tasks.ids.has(run.taskId) && <button type="button" className="btn-ghost small" onClick={() => tasks.open?.(run.taskId)}>查看任务</button>}
+      {run.warmupDirectory && <button type="button" className="btn-ghost small" onClick={() => void revealInExplorer(link, { path: run.warmupDirectory! }).catch(error => showToast({ text: message(error), error: true }))}>
+        <FolderOpen size={14} />打开预热日志目录</button>}
+      {!run.selfTest && tasks?.open && tasks.ids.has(run.taskId) && <button type="button" className="btn-ghost small" onClick={() => tasks.open?.(run.taskId)}>查看任务</button>}
       {folder && <button type="button" className="btn-ghost small" onClick={() => void revealInExplorer(link, { path: folder }).catch(error => showToast({ text: message(error), error: true }))}>
         <FolderOpen size={14} />打开证据目录</button>}
     </div>
@@ -98,22 +103,23 @@ export function RunRow({ run, link, now, current, change, disabled, onInspect }:
   disabled?: boolean;
   onInspect?(run: UnityConsoleRun): void;
 }) {
-  const pending = !!change && run.state === "queued" && run.actual !== "foreground" && !run.canceled;
+  const pending = !!change && !run.selfTest && run.state === "queued" && run.actual !== "foreground" && !run.canceled;
   const cancel = useRunConfirmation<string>(id => pending && !disabled && run.id === id);
   const completed = !current && !change;
   const origin = run.actual ?? run.requested;
-  const execution = completed && run.actual === "background" && run.resident != null
-    ? (run.resident ? "后台常驻" : "后台按次") : modeNames[origin];
+  const execution = run.reusedFrom ? "复用证据" : completed && run.actual === "background" && run.resident != null
+    ? (run.report?.execution === "reused" ? "复用常驻进程" : run.resident ? "后台常驻" :
+      run.report?.execution === "batch" || run.state === "ready" ? "后台按次" : "后台") : modeNames[origin];
   const tone = runTone(run);
   const elapsed = run.startedAt ?? run.queuedAt;
   const projName = projectLabel(run.project, useContext(UnityProjectNames));
   const meta = [
     projName,
-    sourceNames[run.source],
+    !run.selfTest && sourceNames[run.source],
     execution,
     runMode(run),
     run.buildTarget && PLANE_UNITY_BUILD_TARGETS[run.buildTarget],
-    run.commit?.slice(0, 9),
+    !run.selfTest && run.commit?.slice(0, 9),
     completed ? dateTime(run.finishedAt ?? elapsed) : elapsed != null && (run.startedAt != null ? "已运行 " : "已等待 ") + duration(now - elapsed),
   ].filter(Boolean).join(" · ");
 
@@ -131,6 +137,7 @@ export function RunRow({ run, link, now, current, change, disabled, onInspect }:
           <span className="uv-row-text">
             <span className="uv-row-title">
               {current && <span className="uv-current">当前</span>}
+              {run.selfTest && <span className="settings-pill brand">插件自检</span>}
               {run.ephemeral && <span className="uv-current">个人快照</span>}
               <strong>{run.item}</strong>
             </span>
@@ -162,7 +169,7 @@ export function RunRow({ run, link, now, current, change, disabled, onInspect }:
       <summary aria-controls={href}>
         <ChevronRight size={15} aria-hidden="true" />
         <div className="uv-run-body">
-          <strong>{current && <span className="uv-current">当前</span>}{run.ephemeral && <span className="uv-current">个人快照</span>}{run.item}</strong>
+          <strong>{current && <span className="uv-current">当前</span>}{run.selfTest && <span className="uv-current">插件自检</span>}{run.ephemeral && <span className="uv-current">个人快照</span>}{run.item}</strong>
           <span className="uv-hint">{meta}</span>
         </div>
         <span className={"settings-pill " + tone}>{resultName(run)}</span>
@@ -197,7 +204,7 @@ export function History({ data, link, onInspect }: { data: UnityConsole; link: H
   const selected = projects.some(p => p.key === project) ? project : "";
   const term = query.trim().toLowerCase();
   const runs = data.history.filter(row =>
-    (!source || row.source === source)
+    (!source || (row.selfTest ? "self-test" : row.source) === source)
     && (!mode || row.actual === mode)
     && (!result || (row.canceled ? "canceled" : row.state) === result)
     && (!selected || row.project && projectPathKey(row.project) === selected)
@@ -214,7 +221,7 @@ export function History({ data, link, onInspect }: { data: UnityConsole; link: H
         </select>
       )}
       <select className="field" aria-label="任务来源" value={source} onChange={e => setSource(e.target.value)}>
-        <option value="">全部来源</option><option value="team">团队工单</option><option value="personal">个人任务</option>
+        <option value="">全部来源</option><option value="team">团队工单</option><option value="personal">个人任务</option><option value="self-test">插件自检</option>
       </select>
       <select className="field" aria-label="实际执行方式" value={mode} onChange={e => setMode(e.target.value)}>
         <option value="">全部方式</option><option value="background">后台</option><option value="foreground">前台</option>

@@ -6,9 +6,9 @@ import { useUnityConsole } from "./useUnityConsole.js";
 
 export function UnityStatusLink({ link, rail }: { link: HostLink; rail: boolean }) {
   const { summary, error } = useUnityConsole(link, false);
-  if (!summary || (summary.state === "off" && !summary.pid && !summary.waiting && !summary.paused)) return null;
+  if (!summary) return null;
   const state = error ? "error" : summary.state;
-  const label = error ? "状态已过期" : summary.stage || statusNames[state];
+  const label = error ? "状态已过期" : state === "off" ? "验收记录" : summary.stage || statusNames[state];
   const memory = summary.memoryBytes == null ? undefined : bytes(summary.memoryBytes);
   const title = ["后台 Unity", label, memory && "内存 " + memory, summary.cpuPercent != null && "CPU " + percent(summary.cpuPercent),
     summary.waiting > 0 && "等待 " + summary.waiting + " 项"].filter(Boolean).join(" · ");

@@ -2,6 +2,8 @@ import { workbenchEntries } from "../shell/entries.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
+import { settingsPageForPlugin } from "../modules/internalPlugins.js";
+import { TaskUnityRuns } from "../settings/unity/TaskUnityRuns.js";
 import { useContentFade } from "../shell/motion.js";
 import { planeTicketChatJobId, TODO_CONTEXT, type Id } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type NewSessionInput, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -98,7 +100,7 @@ import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 const SIDEBAR_KEY = "amo.taskSidebar";
 const SIDEBAR_VIEW_KEY = "amo.taskSidebarView";
 const HUB_COMPACT_KEY = "amo.taskHubCompact";
-type SidebarView = "environment" | "activity" | "lead" | "outcomes" | "description";
+type SidebarView = "environment" | "activity" | "lead" | "outcomes" | "description" | "unity";
 /** Whether the embedded session list in the right hub is folded. */
 const SESSIONS_KEY = "amo.sessionsFolded";
 const readFlag = (key: string): boolean => readStored(key) === "1";
@@ -314,6 +316,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   };
   // Active Plane Bot tasks show their local description from the original-work-item menu.
   const showDescriptionTab = !planeBotJob || !!task.archivedAt;
+  const showUnityTab = !copy && !!settings?.internalPlugins?.some(plugin => settingsPageForPlugin(plugin)?.id === "unity-verification");
   const showOutcomesTab = !copy && !task.archivedAt && !task.botId && workspaces.some(w => w.id === task.workspaceId && !w.archivedAt);
   // Paused robots may still have reminders to cancel. Keep the tab available even when the last one is paused.
   const showLeadTab = !copy && (localLead || !!task.botLead || (!inBotWorkspace && (!!task.capabilityBots?.length || !!task.botParticipation?.length || (botsEnabled && (!!executor || !!task.holderSwitch || bots.length > 0)))));
@@ -328,7 +331,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           ? "muted"
           : undefined;
   const activeSidebarView = (sidebarView === "description" && !showDescriptionTab) || (sidebarView === "lead" && !showLeadTab) ||
-    (sidebarView === "outcomes" && !showOutcomesTab) ? "environment" : sidebarView;
+    (sidebarView === "outcomes" && !showOutcomesTab) || (sidebarView === "unity" && !showUnityTab) ? "environment" : sidebarView;
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
   const [sessionsHidden, setSessionsHiddenState] = useState(() => inBotWorkspace || (!justCreated && readFlag(SESSIONS_KEY)));
@@ -1272,6 +1275,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <div className="task-sidebar-head">
               <div className="task-sidebar-views" role="group" aria-label="侧栏内容">
                 <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "environment"} aria-controls="task-sidebar-environment" onClick={() => setSidebarView("environment")} data-testid="sidebar-environment">环境</button>
+                {showUnityTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "unity"} aria-controls="task-sidebar-unity" onClick={() => setSidebarView("unity")} data-testid="sidebar-unity">Unity 验收</button>}
                 <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "activity"} aria-controls="task-sidebar-activity" aria-description={showActivityBadge ? `${sideCount} 项待处理` : undefined} onClick={() => setSidebarView("activity")} data-testid="sidebar-activity">
                   进度和批注
                   {showActivityBadge && <span className="sidebar-count" aria-hidden="true">{sideCount}</span>}
@@ -1286,6 +1290,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <div id="task-sidebar-environment" className="task-sidebar-body" hidden={activeSidebarView !== "environment"}>
               <EnvPanel link={link} session={session} items={items} workspace={sessionWorkspace} branch={sessionBranch} machine={null} />
             </div>
+            {showUnityTab && <div id="task-sidebar-unity" className="task-sidebar-body" hidden={activeSidebarView !== "unity"}>
+              {activeSidebarView === "unity" && <TaskUnityRuns key={task.id} link={link} taskId={task.id} />}
+            </div>}
             <div id="task-sidebar-activity" className="task-sidebar-body" hidden={activeSidebarView !== "activity"}>
               {teamTasksEnabled && !copy && <>
                 {!planeBotJob && <LocalGorillaTask link={link} taskId={task.id} onOpen={onOpenGorillaOriginal} />}

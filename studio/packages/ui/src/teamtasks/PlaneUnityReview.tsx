@@ -18,10 +18,10 @@ export function visualTestEntry(input: string) {
 
 const labels: Record<PlaneUnityRun["state"], string> = {
   queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在保存图片",
-  playing: "试玩占用中", ready: "验证完成", failed: "运行未通过",
+  playing: "运行中", ready: "验证完成", failed: "运行未通过",
 };
 const timingLabels = {
-  freezeMs: "冻结候选", queueMs: "排队", checkoutMs: "准备工作树", editorMs: "Editor 总耗时", importMs: "首次导入", testMs: "PlayMode 用例",
+  freezeMs: "冻结候选", queueMs: "排队", checkoutMs: "准备工作树", warmupMs: "首次预热", editorMs: "Editor 总耗时", importMs: "导入", testMs: "PlayMode 用例",
 } as const;
 
 type Preview = { summary: ReactNode; environment: string | undefined };
