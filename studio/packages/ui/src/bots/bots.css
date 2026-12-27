@@ -8,10 +8,11 @@
   --bot-ring-waiting: light-dark(#64748b, #94a3b8);
   --bot-ring-unread: var(--primary);
 }
-.bot-nav-avatars, .bot-nav-tools { display: flex; align-items: center; }
-.bot-nav-avatars { gap: 3px; padding-inline: 4px; }
-.bot-nav-avatars small { color: var(--text-dim); font-size: var(--fs-cap); }
-.bot-nav-folded-av { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.bot-nav-avatars, .bot-nav-tools { display: flex; align-items: center; margin-left: auto; }
+.bot-nav-avatars { gap: 0; padding-inline: 2px; }
+.bot-nav-avatars small { margin-left: 4px; color: var(--text-faint); font-family: var(--font-code); font-size: 11px; }
+.bot-nav-folded-av { position: relative; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--bg-nav); }
+.bot-nav-folded-av + .bot-nav-folded-av { margin-left: -5px; }
 .bot-suggestion-ring.is-expanded {
   position: absolute; left: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;

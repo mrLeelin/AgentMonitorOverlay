@@ -497,7 +497,6 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {folded && (unread.ids.length > 0 || rows.some(({ unreadLabel }) => unreadLabel)) && <span className="bot-unread-dot" title="有未读 Bot 或群组" />}
         {folded && totalSuggestions > 0 && <span className="bot-suggestion-meta" title={`共有 ${totalSuggestions} 条建议`}><IconSparkle />{totalSuggestions}</span>}
       </button>
-      <span className="nav-rule" aria-hidden="true" />
       {folded ? <div className="bot-nav-avatars" title={avatars.map(({ bot }) => bot.name).join("、")}>
         {avatars.slice(0, 3).map(({ bot, suggestion }) => <span className="bot-nav-folded-av" key={bot.id}>
           <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17} onOpenHome={openHome} />

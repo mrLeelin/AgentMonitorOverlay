@@ -256,9 +256,18 @@ export function UsageFooter({ link, live, sessions = [], rail = false }: { link:
         <span className="usage-peaks" hidden={open || (primaryAccounts.length === 0 && balances.length === 0)}>
           {primaryAccounts.map((u) => {
             const p = peak(u);
+            const left = p === null ? null : remaining(p);
+            const hot = p !== null && p >= 80;
+            const shortLabel = u.label === "Antigravity" ? "AGY" : u.label;
             return (
-              <span key={keyOf(u)} className={p !== null && p >= 80 ? "hot" : undefined}>
-                {u.label} {p === null ? "—" : `剩 ${remaining(p)}%`}
+              <span key={keyOf(u)} className={hot ? "usage-mini-cell hot" : "usage-mini-cell"} title={`${u.label} ${left === null ? "未读取额度" : `剩 ${left}%`}`}>
+                <span className="usage-mini-top">
+                  <span className="usage-mini-name">{shortLabel}</span>
+                  <span className="usage-mini-val">{left === null ? "—" : `${left}%`}</span>
+                </span>
+                <span className="usage-mini-track" aria-hidden="true">
+                  <span className={hot ? "usage-mini-fill hot" : left === null ? "usage-mini-fill muted" : "usage-mini-fill"} style={{ width: `${left ?? 100}%` }} />
+                </span>
               </span>
             );
           })}
@@ -376,9 +385,16 @@ function BalanceAccount({ link, profile }: { link: HostLink; profile: ModelProfi
 /** A channel's balance in the folded line: "DeepSeek ¥88.10". */
 function BalancePeak({ link, profile }: { link: HostLink; profile: ModelProfile }) {
   const { balance } = useBalance(link, profile);
+  const val = balance?.ok ? money(balance.remaining ?? balance.used, balance.unit) : "—";
   return (
-    <span title={balance ? balanceText(balance) : undefined}>
-      {profile.label} {balance?.ok ? money(balance.remaining ?? balance.used, balance.unit) : "—"}
+    <span className="usage-mini-cell" title={balance ? balanceText(balance) : undefined}>
+      <span className="usage-mini-top">
+        <span className="usage-mini-name">{profile.label}</span>
+        <span className="usage-mini-val">{val}</span>
+      </span>
+      <span className="usage-mini-track" aria-hidden="true">
+        <span className="usage-mini-fill muted" style={{ width: "100%" }} />
+      </span>
     </span>
   );
 }

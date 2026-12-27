@@ -11,7 +11,7 @@ import { UsageFooter } from "./UsageFooter.js";
 import { KindIcon } from "./KindIcon.js";
 import { BoardGlyph } from "../shell/WorkbenchShortcuts.js";
 import { IconChevronDown, IconChevronRight, IconPeople, IconPlus } from "../chat/icons.js";
-import { NavAttention, NavTaskRows } from "./NavTaskRows.js";
+import { NavTaskRows } from "./NavTaskRows.js";
 import { navTasks, type NavTask } from "./navTasks.js";
 import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
@@ -149,7 +149,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
   // folding is per machine.
   const settings = useSettings(link);
   const unity = live && settings?.internalPlugins?.some(plugin => settingsPageForPlugin(plugin)?.id === "unity-verification")
-    ? <UnityStatusLink link={link} rail={collapsed} /> : null;
+    ? <UnityStatusLink link={link} rail={collapsed} workspaces={workspaces} /> : null;
   const groupsOf: Record<PinKind, NavGroup[]> = { project: fromProjectGroups(settings?.projectGroups ?? []), topic: fromTopicGroups(settings?.topicGroups ?? []) };
   const ownerOf: Record<PinKind, Map<string, string>> = { project: groupOwners(groupsOf.project), topic: groupOwners(groupsOf.topic) };
   // 画布审阅: questions waiting on each topic's canvas.
@@ -189,8 +189,9 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
     const doing = !!kind && scopedTasks.some((t) => t.column === "doing");
     const review = !!kind && scopedTasks.some((t) => t.column === "review");
     const topic = kind === "topic" ? liveTopics.find(t => t.id === id) : undefined;
+    const itemClass = ["nav-item", pinned ? "pinned" : "", expandable ? "has-expand" : ""].filter(Boolean).join(" ");
     return (
-      <div key={testId} className={pinned ? "nav-item pinned" : "nav-item"} title={title}
+      <div key={testId} className={itemClass} title={title}
         data-plane-drop={teamBoard?.open && target.kind !== "all" ? target.kind : undefined}
         data-plane-drop-id={teamBoard?.open && target.kind !== "all" ? target.id : undefined}
         data-dragging={dragging?.type === "item" && dragging.kind === kind && dragging.id === id || undefined}
@@ -215,10 +216,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
           endDrag();
         }}
       >
-        {expandable && id && <button type="button" className="nav-project-expand" aria-expanded={expanded}
-          aria-label={(expanded ? "收起" : "展开") + name + "的任务"} onClick={() => expandedProjects.toggle(id)}>
-          {expanded ? <IconChevronDown /> : <IconChevronRight />}
-        </button>}
         <button type="button" className={kind ? "nav-row nav-scope-row" : "nav-row"} aria-current={!teamBoard?.open && !panorama?.current && !bots?.current && isCurrent(scope, target)} onClick={() => onScope(target)} onContextMenu={onMenu} data-testid={testId}
           {...(topic && topicSurface(topic, scopedTasks))}
           draggable={!!kind && !!id}
@@ -256,6 +253,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
             </svg>
           </button>
         )}
+        {expandable && id && <button type="button" className="nav-project-expand" aria-expanded={expanded}
+          aria-label={(expanded ? "收起" : "展开") + name + "的任务"} onClick={() => expandedProjects.toggle(id)}>
+          {expanded ? <IconChevronDown /> : <IconChevronRight />}
+        </button>}
       </div>
     );
   };
@@ -390,10 +391,9 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
     <div className="nav-head" draggable title="拖动标题调整项目和专题模块的上下顺序" onDragStart={(e) => startDrag(e, { type: "section", kind })} onDragEnd={endDrag}>
       <button type="button" className="nav-fold" aria-expanded={!folded[kind]} onClick={() => fold(kind)} title={folded[kind] ? "展开" : "折叠：只留置顶的"} data-testid={`fold-${kind}`}>
         {folded[kind] ? <IconChevronRight /> : <IconChevronDown />}
-        {label}
+        <span>{label}</span>
         <span className="nav-total">{total}</span>
       </button>
-      <span className="nav-rule" aria-hidden="true" />
       <button type="button" className="nav-action" onClick={add} aria-label={addLabel} title={addLabel}>
         <IconPlus />
       </button>
@@ -667,18 +667,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         }}
         onDropCapture={dropFolders}
       >
-        {activeSession && (
-          <AgentInboxNav
-            sessions={sessions}
-            tasks={tasks}
-            workspaces={workspaces}
-            topics={topics}
-            currentTaskId={activeSession.taskId}
-            currentSessionId={activeSession.sessionId}
-            onOpen={activeSession.onOpen}
-          />
-        )}
-        {activeSession && <NavAttention groups={summary.groups} total={summary.total} {...taskActions} onOpenHome={bots ? botId => bots.open({ botId, chat: "empty-home" }) : undefined} />}
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
@@ -702,7 +690,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
           )}
           {folded.topic && topicRows.length < liveTopics.length && (
             <button type="button" className="nav-more" onClick={() => fold("topic")}>
-              还有 {liveTopics.length - topicRows.length} 个专题
+              <span className="nav-more-dots" aria-hidden="true">···</span>
+              <span>还有 {liveTopics.length - topicRows.length} 个专题</span>
             </button>
           )}
           {!folded.topic && liveTopics.length === 0 && (
@@ -734,7 +723,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
           )}
           {folded.project && projectRows.length < projects.length && (
             <button type="button" className="nav-more" onClick={() => fold("project")}>
-              还有 {projects.length - projectRows.length} 个项目
+              <span className="nav-more-dots" aria-hidden="true">···</span>
+              <span>还有 {projects.length - projectRows.length} 个项目</span>
             </button>
           )}
           {!folded.project && projects.length === 0 && (
@@ -752,8 +742,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         />}
       </div>
 
-      {unity}
-      <UsageFooter link={link} live={live} sessions={sessions} />
+      <div className="nav-dock">
+        {unity}
+        <UsageFooter link={link} live={live} sessions={sessions} />
+      </div>
       {/* Settings and, at its right, folding the column (2026-10-15: beside 全部任务 it pushed that row short of the
           lists' right edge); folded, the same bottom footer row unfolds it (2026-12-07). */}
       <div className="nav-bottom">
