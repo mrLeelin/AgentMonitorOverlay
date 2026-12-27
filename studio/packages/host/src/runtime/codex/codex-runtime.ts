@@ -119,6 +119,8 @@ export abstract class CodexRuntime extends RuntimeBase {
   /** Shutdown and transfer need the whole connection. A turn only depends on its own subscription. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
   private readonly restoringSessions = new WeakMap<CodexServerHandle["client"], { queue: DispatchQueue; pending: Map<Id, Promise<void>> }>();
+  private readonly deferredThreads = new WeakMap<CodexServerHandle["client"], Map<Id, { threadId: Id; adopted?: boolean; pending?: Promise<void> }>>();
+  private readonly openingThreads = new Set<Promise<void>>();
   private nextRestoreCheck = Promise.resolve();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
   private readonly checkedCatalogs = new WeakMap<CodexServerHandle["client"], Set<Id>>();
@@ -163,6 +165,11 @@ export abstract class CodexRuntime extends RuntimeBase {
       for (const [profile, handle] of kept.handles) {
         this.attach(handle);
         this.appliedThreadPolicies.set(handle.client, kept.snapshot.policies.get(profile) ?? new Map());
+        // Don't touch the relay before its buffered events have drained. On first use,
+        // check whether the old observer actually had this idle thread in memory.
+        const idle = this.store.listSessions().filter(s => s.profileId === profile && s.runtimeRef && !s.archivedAt &&
+          s.kind !== "sub" && !kept.snapshot.sessions.has(s.id) && this.canDefer(s));
+        this.deferredThreads.set(handle.client, new Map(idle.map(s => [s.id, { threadId: s.runtimeRef!, adopted: true }])));
         // The connection still has all its subscriptions. Resuming an already finished
         // thread before the relay drains would mark its unseen final reply interrupted.
         this.restoring.set(handle.client, Promise.resolve());
@@ -184,7 +191,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   /** An injected manager can outlive this Host. Release only our subscriptions, never its clients. */
   override detachObservers(): Promise<void> {
     return this.detaching.run(() => {
-      const pending = [...this.attached.keys()].map(client => this.restoring.get(client));
+      const pending = [...this.attached.keys()].map(client => this.restoring.get(client)).concat([...this.openingThreads]);
       const releases = [...this.attached.values()];
       return stopInOrder(
         () => { this.options.servers.off("ready", this.onReady); },
@@ -199,7 +206,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   checkpoint(handles: Map<string, CodexServerHandle>): CodexCheckpoint | undefined {
     // A failover callback closes over its original dispatch guard. Wait for the next
     // output rather than transferring that authority, or starting the message twice.
-    if (this.goalMutations.size || [...handles.values()].some(h => this.restoringSessions.has(h.client))) return;
+    if (this.goalMutations.size || this.openingThreads.size || [...handles.values()].some(h => this.restoringSessions.has(h.client))) return;
     const sessions = new Map<Id, SessionState>();
     for (const [id, state] of this.state) {
       if (state.failover || state.unconfirmedActive) return;
@@ -1801,17 +1808,68 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   private readonly blockedRestores = new Set<Id>();
 
+  private canDefer(s: Session) {
+    return s.status === "idle" && s.writer === "workbench" && s.goal?.status !== "active" && !this.hasBackgroundWork(s.id);
+  }
+
+  // Resuming unloaded threads starts their stdio MCP processes, even if the user just
+  // requested a model list. An incomplete inventory must never hide a live subscription.
+  private async loadedThreads(handle: CodexServerHandle): Promise<Set<Id> | undefined> {
+    const ids = new Set<Id>(), seen = new Set<string>();
+    let cursor: string | undefined;
+    try {
+      do {
+        if (this.detaching.started || !handle.client.isOpen) return;
+        const result = await handle.client.request("thread/loaded/list", { limit: 500, ...(cursor && { cursor }) }, { timeoutMs: 3_000 });
+        if (!Array.isArray(result.data) || result.data.some(id => typeof id !== "string")) return;
+        for (const id of result.data) ids.add(id);
+        if (result.nextCursor == null) return ids;
+        cursor = result.nextCursor;
+        if (!cursor || typeof cursor !== "string" || seen.has(cursor)) return;
+        seen.add(cursor);
+      } while (cursor);
+    } catch { /* Older servers need the original reattachment path. */ }
+  }
+
+  private async openDeferred(handle: CodexServerHandle, id: Id) {
+    const threads = this.deferredThreads.get(handle.client), gate = threads?.get(id);
+    if (!threads || !gate) return;
+    if (gate.pending) return gate.pending;
+    const opening = Promise.resolve().then(async () => {
+      if (gate.adopted && (await this.loadedThreads(handle))?.has(gate.threadId)) return;
+      const current = this.store.getSession(id);
+      if (this.detaching.started || !handle.client.isOpen || !current || current.archivedAt ||
+          current.profileId !== handle.profileId || current.runtimeRef !== gate.threadId) return;
+      try { await this.resumeThread(handle, current, undefined, { background: true }); }
+      catch (error) { this.emit("log", `thread/resume failed for ${id}: ${String(error)}`); }
+    }).finally(() => { threads.delete(id); this.openingThreads.delete(opening); });
+    gate.pending = opening;
+    this.openingThreads.add(opening);
+    return opening;
+  }
+
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
     const sessions = this.store.listSessions().filter(s => s.profileId === handle.profileId && s.runtimeRef && !s.archivedAt && s.kind !== "sub");
     if (!sessions.length) return;
     const priority = (s: Session) => Number(inTurn(s.status) || s.goal?.status === "active");
     const queue = new DispatchQueue(), pending = new Map<Id, Promise<void>>();
+    const inventory = sessions.some(s => this.canDefer(s)) ? this.loadedThreads(handle) : undefined;
+    const deferred = new Map<Id, { threadId: Id }>();
+    this.deferredThreads.set(handle.client, deferred);
     // Publish every gate before the first RPC. A new thread has no old subscription to wait for.
     for (const s of sessions.sort((a, b) => priority(b) - priority(a))) {
       pending.set(s.id, queue.run(s.id, async () => {
         if (this.detaching.started || !handle.client.isOpen) return;
         try {
-          if (this.sameBinding(s)) await this.resumeThread(handle, s, undefined, { background: true });
+          if (inventory && this.canDefer(s) && (await inventory)?.has(s.runtimeRef!) === false) {
+            const current = this.store.getSession(s.id);
+            if (current && !current.archivedAt && current.profileId === s.profileId &&
+                current.runtimeRef === s.runtimeRef && this.canDefer(current)) {
+              deferred.set(s.id, { threadId: s.runtimeRef! });
+              return;
+            }
+          }
+          if (!this.detaching.started && handle.client.isOpen && this.sameBinding(s)) await this.resumeThread(handle, s, undefined, { background: true });
         } catch (err) {
           this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
         }
@@ -2288,6 +2346,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       restoring.queue.prioritize(scope.id);
       await restoring.pending.get(scope.id);
     }
+    if (typeof scope === "object" && !this.detaching.started) await this.openDeferred(handle, scope.id);
     if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     return handle;
   }

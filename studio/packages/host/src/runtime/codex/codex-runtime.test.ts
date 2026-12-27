@@ -1384,6 +1384,76 @@ describe("CodexRuntime", () => {
       expect(fakeCalls("turn/start")).toHaveLength(5);
     });
 
+    it("keeps unloaded idle histories cold during channel startup, coalesces access and still reconnects live threads", async () => {
+      const rows = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+        runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "history-" + i })));
+      await until(() => rows.every(row => idle(row.id)()));
+      const loaded = rows[0]!, active = rows[1]!, demand = rows[2]!, other = rows[3]!;
+      store.updateSession(active.id, { status: "running" });
+      const { next, cold } = coldHost();
+      const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+      const cursors: unknown[] = [];
+      vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async options => {
+        const client = await connect(options), request = client.request.bind(client);
+        vi.spyOn(client, "request").mockImplementation(((method: string, params: never, options: never) => {
+          if (method === "thread/loaded/list") {
+            const page = (params as { cursor?: string }).cursor;
+            cursors.push(page);
+            return Promise.resolve(page ? { data: [loaded.runtimeRef], nextCursor: null } : { data: ["outside"], nextCursor: "more" });
+          }
+          return request(method as never, params, options);
+        }) as typeof client.request);
+        return client;
+      });
+      const resumed = () => fakeCalls("thread/resume").map(c => (c.params as { threadId: string }).threadId);
+      await (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds");
+      expect(resumed().sort()).toEqual([loaded.runtimeRef, active.runtimeRef].sort());
+      expect(cursors).toHaveLength(2);
+      expect(next.checkpoint(cold.handles)).toBeDefined();
+      await Promise.all([next.getGoal(demand.id), next.getGoal(demand.id)]);
+      expect(resumed().filter(id => id === demand.runtimeRef)).toHaveLength(1);
+      await next.sendMessage(other.id, "resume the selected thread");
+      await until(() => lastAgent(other.id)?.markdown === "FAKE: resume the selected thread" && idle(other.id)());
+      expect(resumed().filter(id => id === other.runtimeRef)).toHaveLength(1);
+      expect(resumed()).toHaveLength(4);
+      await until(() => !!next.checkpoint(cold.handles), "the final turn and goal update settled before handover");
+      const snapshot = next.checkpoint(cold.handles)!;
+      expect(snapshot).toBeDefined();
+      await next.detachObservers();
+      const kept = new CodexRuntime({ store, servers: cold, profiles: PROFILES, kept: { snapshot, handles: cold.handles } });
+      try {
+        expect(resumed()).toHaveLength(4);
+        await kept.getGoal(loaded.id);
+        expect(resumed()).toHaveLength(4);
+        const afterHandover = rows[4]!;
+        await kept.sendMessage(afterHandover.id, "after handover");
+        await until(() => lastAgent(afterHandover.id)?.markdown === "FAKE: after handover" && idle(afterHandover.id)());
+        expect(resumed().slice(4)).toEqual([afterHandover.runtimeRef]);
+      } finally { await kept.detachObservers(); }
+    });
+
+    it.each(["unavailable", "repeated cursor", "missing data"])("falls back to reattachment when thread inventory is %s", async failure => {
+      const row = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "before restart" });
+      await until(idle(row.id));
+      const { next } = coldHost();
+      const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+      let pages = 0;
+      vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async options => {
+        const client = await connect(options), request = client.request.bind(client);
+        vi.spyOn(client, "request").mockImplementation(((method: string, params: never, opts: never) => {
+          if (method !== "thread/loaded/list") return request(method as never, params, opts);
+          pages++;
+          if (failure === "unavailable") return Promise.reject(new Error("unknown method"));
+          return Promise.resolve(failure === "missing data" ? {} : { data: [], nextCursor: "same" });
+        }) as typeof client.request);
+        return client;
+      });
+      await (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds");
+      expect(pages).toBe(failure === "repeated cursor" ? 2 : 1);
+      expect(fakeCalls("thread/resume").at(-1)?.params).toMatchObject({ threadId: row.runtimeRef });
+      await next.detachObservers();
+    });
+
     it("restores an explicitly opened session in the next free slot ahead of idle history", async () => {
       const rows = await Promise.all(Array.from({ length: 12 }, (_, i) =>
         runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "stored-" + i })));
