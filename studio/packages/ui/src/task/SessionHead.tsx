@@ -44,6 +44,7 @@ export function SessionHead({
   onSelectSession,
   onNewSession,
   rightPanel,
+  leadProgress,
   onTerminal,
   onFork,
   onArchive,
@@ -73,6 +74,8 @@ export function SessionHead({
   onNewSession?(): void;
   /** Restore the right task hub sidebar when folded. */
   rightPanel?: { open: boolean; count: number; toggle(): void };
+  /** Compact root-lead subordinate progress capsule + popover (Scheme B, 2026-12-27). */
+  leadProgress?: ReactNode;
   onTerminal?(): void;
   onFork?(): void;
   onArchive(): void;
@@ -154,6 +157,12 @@ export function SessionHead({
       </div>
       <span className="spacer" />
       <div className="thread-island thread-island-right">
+        {leadProgress && (
+          <>
+            {leadProgress}
+            {(onTrack || showFork || showArchive) && <span className="head-sep" aria-hidden="true" />}
+          </>
+        )}
         {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
             is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
         {onTrack && (

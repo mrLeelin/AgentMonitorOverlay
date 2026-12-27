@@ -1,22 +1,379 @@
-.lead-progress {
-  min-width: 0; padding: 10px 14px; border: 1px solid var(--chat-hairline); border-radius: var(--r-l);
-  background: var(--chat-hover); font-size: var(--fs-sm); line-height: 1.55;
+/* Scheme B (2026-12-27): LeadProgress lives as a compact capsule + popover in SessionHead and as a unified
+   subordinate progress panel inside the right sidebar's 主控/机器人 tab, keeping the conversation flow clean. */
+
+/* ── Top Header Capsule (inside .thread-island-right) ── */
+.lead-progress-capsule {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
-.lead-progress-heading, .lead-progress-title { display: flex; align-items: center; gap: 5px 12px; min-width: 0; }
-.lead-progress-heading { flex-wrap: wrap; width: 100%; color: var(--chat-dim-hover); text-align: left; font: inherit; padding: 0; background: none; border: 0; cursor: pointer; }
-.lead-progress-heading strong { color: var(--text); font-weight: 600; }
-.lead-progress-heading:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
-.lead-progress-toggle { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--primary); }
-.lead-progress-toggle svg { width: 13px; height: 13px; }
-.lead-progress-row { padding-top: 7px; overflow-wrap: anywhere; }
-.lead-progress-row + .lead-progress-row { border-top: 1px solid var(--chat-hairline); margin-top: 8px; }
-.lead-progress-title { gap: 8px; }
-.lead-progress-title span { flex: none; color: var(--text-dim); }
-.lead-progress-title [data-tone="running"] { color: var(--running-text); }
-.lead-progress-title [data-tone="ok"] { color: var(--chat-success); }
-.lead-progress-title [data-tone="attention"], .lead-progress-pending { color: var(--chat-warn); }
-.lead-progress-title .link-btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text); }
-.lead-progress-title .link-btn:hover { color: var(--primary); }
-.lead-progress-title time { margin-left: auto; flex: none; font-size: var(--fs-cap); color: var(--chat-dim-hover); font-variant-numeric: tabular-nums; }
-.lead-progress-row p { margin: 3px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.lead-progress-heading[aria-expanded="true"] + div .lead-progress-row p { -webkit-line-clamp: 5; }
+.lead-progress-capsule:hover {
+  background: var(--selected);
+  border-color: var(--border-strong);
+}
+.lead-progress-capsule:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.lead-progress-capsule[aria-expanded="true"] {
+  border-color: var(--primary);
+  background: var(--tint);
+}
+.lead-progress-capsule[data-tone="attention"] {
+  background: var(--attention-bg);
+  border-color: var(--attention-border);
+}
+.lead-progress-capsule[data-tone="attention"]:hover {
+  border-color: var(--attention);
+}
+.lead-progress-capsule[data-tone="running"] {
+  background: color-mix(in srgb, var(--running) 12%, var(--chip));
+  border-color: color-mix(in srgb, var(--running) 34%, transparent);
+}
+.lead-progress-capsule[data-tone="ok"] {
+  background: color-mix(in srgb, var(--chat-success) 10%, var(--chip));
+  border-color: color-mix(in srgb, var(--chat-success) 28%, transparent);
+}
+.lp-capsule-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lp-capsule-note {
+  font-weight: 500;
+}
+.lp-capsule-note[data-tone="attention"] {
+  color: var(--attention);
+}
+.lp-capsule-note[data-tone="running"] {
+  color: var(--running-text);
+}
+.lp-capsule-caret {
+  display: inline-flex;
+  color: var(--text-dim);
+  transition: transform 140ms ease;
+}
+.lp-capsule-caret svg {
+  width: 12px;
+  height: 12px;
+}
+.lp-capsule-caret[data-open="true"] {
+  transform: rotate(180deg);
+  color: var(--primary);
+}
+@container (max-width: 720px) {
+  .lp-capsule-prefix { display: none; }
+}
+
+/* ── Segmented Progress Bars ── */
+.lp-seg-mini, .lp-seg-wide {
+  display: inline-flex;
+  gap: 1.5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border);
+  flex: none;
+}
+.lp-seg-mini {
+  width: 28px;
+  height: 5px;
+}
+.lp-seg-wide {
+  display: flex;
+  width: 100%;
+  height: 5px;
+}
+.lp-seg-ok { background: var(--chat-success); }
+.lp-seg-run { background: var(--primary); }
+.lp-seg-warn { background: var(--attention); }
+.lp-seg-rest { background: transparent; }
+
+/* ── Anchored Popover (portal in document.body) ── */
+.lead-progress-popover {
+  position: fixed;
+  z-index: 70;
+  width: min(440px, calc(100vw - 20px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-l);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 14px 38px var(--shadow);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.lead-progress-popover-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--panel-raised);
+}
+.lead-progress-popover-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  color: var(--text-dim);
+}
+.lead-progress-popover-title strong {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+}
+.lead-progress-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: var(--fs-cap);
+}
+.lead-progress-popover-actions .link-btn {
+  font-size: var(--fs-cap);
+}
+.lead-progress-close {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-cap);
+  cursor: pointer;
+}
+.lead-progress-close:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+.lead-progress-popover-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--divider);
+}
+.lead-progress-popover-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 8px;
+  scrollbar-width: thin;
+}
+
+/* ── Status Chips ── */
+.lp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 11.5px;
+}
+.lp-chip[data-tone="attention"] {
+  color: var(--attention);
+  font-weight: 500;
+}
+.lp-chip[data-tone="running"] {
+  color: var(--running-text);
+  font-weight: 500;
+}
+
+/* ── Shared Progress Rows (Popover + Right Sidebar Panel) ── */
+.lead-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.lead-progress-row {
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: var(--panel-raised);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.lead-progress-row[data-blocked="true"] {
+  background: var(--attention-bg);
+  border-color: var(--attention-border);
+}
+.lead-progress-row[data-tone="ok"] {
+  background: transparent;
+  border-color: var(--divider);
+}
+.lead-progress-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.lead-progress-title > .bot-avatar {
+  flex: none;
+}
+.lp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted-dot);
+}
+.lp-dot[data-tone="running"] {
+  background: var(--running);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--running) 22%, transparent);
+}
+.lp-dot[data-tone="ok"] {
+  background: var(--chat-success);
+}
+.lp-dot[data-tone="attention"] {
+  background: var(--attention);
+}
+.lead-progress-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.lead-progress-label[data-tone="running"] { color: var(--running-text); }
+.lead-progress-label[data-tone="ok"] { color: var(--chat-success); }
+.lead-progress-label[data-tone="attention"] { color: var(--attention); }
+.lead-progress-title .link-btn {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.lead-progress-title .link-btn:hover {
+  color: var(--primary);
+}
+.lead-progress-title time {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.lead-progress-text {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lead-progress-text.compact {
+  font-size: 11.5px;
+  -webkit-line-clamp: 3;
+}
+.lead-progress-review {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.lead-progress-gap {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--attention);
+  font-weight: 500;
+}
+
+/* ── Collapsible Accepted Group ── */
+.lead-progress-accepted-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--divider);
+}
+.lead-progress-accepted-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.lead-progress-accepted-toggle:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+.lead-progress-accepted-toggle svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.lead-progress-accepted-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+/* ── Right Sidebar Panel Overrides ── */
+.lead-progress-panel {
+  gap: 7px;
+}
+.lead-progress-panel .lead-progress-row {
+  padding: 6px 7px;
+}
+
+/* ── Collapsed Sidebar Rail Button ── */
+.rail-quick-btn.lead-progress-rail-btn {
+  position: relative;
+}
+.rail-quick-btn.lead-progress-rail-btn[data-tone="attention"] {
+  background: var(--attention-bg);
+  border-color: var(--attention-border);
+  color: var(--attention);
+}
+.rail-quick-btn.lead-progress-rail-btn[data-tone="running"] {
+  color: var(--running-text);
+}
+.rail-lead-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--attention);
+  color: var(--on-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}

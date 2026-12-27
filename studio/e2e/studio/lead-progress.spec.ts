@@ -64,19 +64,27 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
     await settled(root.session.id);
     await page.getByTestId("scope-all").click();
     await page.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
-    const progress = page.getByTestId("lead-progress");
-    await expect(progress).toHaveCount(0);
+    const capsule = page.getByTestId("lead-progress");
+    const popover = page.getByTestId("lead-progress-popover");
+    await expect(capsule).toHaveCount(0);
     const worker = await create("飞行画面与电影滤镜", "准备预览并验证逆光下的飞行画面", root.task.id);
-    await expect(progress).toContainText(preview, { timeout: 20_000 });
-    await expect(progress).toContainText("执行中 · 未交付");
-    await expect(progress).toContainText("下级已验收 0/1");
+    await expect(capsule).toBeVisible({ timeout: 20_000 });
+    await expect(capsule).toContainText("0/1");
+    await expect(capsule).toContainText("1 进行中");
+    await capsule.click();
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText(preview, { timeout: 20_000 });
+    await expect(popover).toContainText("执行中 · 未交付");
+    await expect(popover).toContainText("下级已验收 0/1");
+    // Scheme B keeps the chat stream clean: no progress box inside .thread-inner.
+    await expect(page.locator(".thread-inner [data-testid='lead-progress']")).toHaveCount(0);
     await expect.poll(async () => (await items(studio, root.session.id)).filter(i => i.type === "user" && i.messagePurpose === "notification" && i.text.includes(milestone))).toHaveLength(1);
     expect(await state(worker.session.id)).toBe("running");
     const workflow = `/api/tasks/${root.task.id}/workflow`;
     expect((await studio.api<TaskWorkflow>("GET", workflow)).results).toHaveLength(0);
     await screenshot(app, "studio", "lead-progress-preview", page);
     await settled(worker.session.id);
-    await expect(progress).not.toContainText(preview);
+    await expect(popover).not.toContainText(preview);
     await settled(root.session.id);
 
     await submitMessage(studio, root.session.id, busy);
@@ -91,9 +99,10 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
     const first = await submit("首版滤镜和机翼反射已完成。", true);
     const delivery = async () => (await items(studio, root.session.id)).find(i => i.id === `i-${first.id}-submit`);
     await expect.poll(delivery).toMatchObject({ delivery: "held" });
-    await expect(progress).toContainText("验收受阻");
-    await expect(progress).toContainText("浏览器中逆光下的机翼轮廓可辨");
-    await expect(progress).not.toContainText("deferTo");
+    await expect(capsule).toContainText("1 受阻");
+    await expect(popover).toContainText("验收受阻");
+    await expect(popover).toContainText("浏览器中逆光下的机翼轮廓可辨");
+    await expect(popover).not.toContainText("deferTo");
     await expect(review(first.id, true, "仅通过离线测试")).rejects.toThrow(/没有共享验收/);
     await expect(page.getByTestId("msg-notice").filter({ hasText: "主控已验收" })).toHaveCount(0);
     await screenshot(app, "studio", "lead-progress-blocked", page);
@@ -105,39 +114,45 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
     const receipt = page.getByTestId("msg-notice").filter({ hasText: reason });
     await expect(receipt).toHaveCount(1);
     await expect(receipt).toBeVisible();
-    await expect(progress).toContainText("已退回");
-    await expect(progress).toContainText(reason);
+    await expect(popover).toContainText("已退回");
+    await expect(popover).toContainText(reason);
 
     const second = await submit("已验证逆光下的机翼轮廓和高光。");
-    await expect(progress).toContainText("待主控验收");
-    await expect(progress).not.toContainText("验收受阻");
+    await expect(popover).toContainText("待主控验收");
+    await expect(popover).not.toContainText("验收受阻");
     await review(second.id, true, "本次补测符合要求。");
-    await expect(progress).toContainText("下级已验收 1/1");
-    await expect(progress).toContainText("总交付尚未提交");
+    await expect(capsule).toContainText("1/1");
+    await expect(popover).toContainText("下级已验收 1/1");
+    await expect(popover).toContainText("总交付尚未提交");
     await expect(page.getByTestId("msg-notice").filter({ hasText: "主控已验收" })).toHaveCount(1);
     await studio.api("POST", "/api/tasks", { title: "独立试飞与浏览器性能复测", managerTaskId: root.task.id, topicId: topic.id, workspaceId: workspace.id });
-    await expect(progress).toContainText("下级已验收 1/2");
-    await progress.getByRole("button", { name: /查看全部/ }).click();
-    await expect(progress.getByTestId("lead-progress-row")).toHaveCount(2);
-    await expect(progress).toContainText("待开始");
-    await expect(progress).toContainText(second.summary);
+    await expect(capsule).toContainText("1/2");
+    await expect(popover).toContainText("下级已验收 1/2");
+    await expect(popover).toContainText("待开始");
+    // Accepted rows start folded behind a toggle when unaccepted rows exist.
+    await popover.getByTestId("lead-progress-accepted-toggle").click();
+    await expect(popover.getByTestId("lead-progress-row")).toHaveCount(2);
+    await expect(popover).toContainText(second.summary);
     for (const theme of ["light", "dark"]) {
       await page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);
       await screenshot(app, "studio", "lead-progress-" + theme, page);
     }
     await page.reload();
-    await expect(page.getByTestId("task-card").or(progress).first()).toBeVisible();
-    if (!await progress.isVisible()) {
+    await expect(page.getByTestId("task-card").or(capsule).first()).toBeVisible();
+    if (!await capsule.isVisible()) {
       await page.getByTestId("scope-all").click();
       await page.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
     }
-    await expect(progress).toContainText("下级已验收 1/2");
+    await expect(capsule).toContainText("1/2");
     await expect(receipt).toHaveCount(1);
-    await progress.getByRole("button", { name: worker.task.title }).click();
-    await expect(progress).toHaveCount(0);
+    await capsule.click();
+    await popover.getByTestId("lead-progress-accepted-toggle").click();
+    await popover.getByRole("button", { name: worker.task.title }).click();
+    await expect(capsule).toHaveCount(0);
     expect(await windowState(app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
 
-    // Restart the isolated Host too. The compact view must read committed receipts without replaying the expired turn.
+    // Restart the isolated Host too. The compact view must read committed receipts without replaying the expired turn,
+    // and the unified right sidebar 「主控」 panel must show the same subordinate progress without horizontal overflow.
     await settled(root.session.id);
     const history = async () => (await items(studio, root.session.id)).filter(i => i.type === "turn" || i.type === "notice" && i.key === "managed-review").map(i => i.id);
     const before = await history();
@@ -148,22 +163,19 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
     await studio.app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)!.setSize(960, 740), restored.url());
     await restored.getByTestId("scope-all").click();
     await restored.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
-    const summary = restored.getByTestId("lead-progress");
-    await expect(summary).toContainText("下级已验收 1/2");
+    const restoredCapsule = restored.getByTestId("lead-progress");
+    await expect(restoredCapsule).toContainText("1/2");
     await expect(restored.getByTestId("msg-notice").filter({ hasText: reason })).toHaveCount(1);
-    await summary.getByRole("button", { name: /查看全部/ }).click();
-    await expect(summary.getByTestId("lead-progress-row")).toHaveCount(2);
-    expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await restored.getByTestId("sidebar-lead").click();
+    const sidePanel = restored.getByTestId("lead-progress-panel");
+    await expect(sidePanel).toContainText("下级已验收 1/2");
+    await sidePanel.getByTestId("lead-progress-accepted-toggle").click();
+    await expect(sidePanel.getByTestId("lead-progress-row")).toHaveCount(2);
+    expect(await sidePanel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await history()).toEqual(before);
-    await expect(summary).toBeInViewport({ ratio: 0.98 });
+    await expect(restoredCapsule).toBeInViewport({ ratio: 0.98 });
+    await expect(sidePanel).toBeInViewport({ ratio: 0.5 });
     await screenshot(studio.app, "studio", "lead-progress-restarted", restored);
-    const bounds = await summary.evaluate(el => {
-      const thread = el.closest(".thread")!;
-      const entry = el.closest(".thread-col")!.querySelector(".composer-dock")!;
-      return { reportBottom: el.getBoundingClientRect().bottom, visibleBottom: Math.min(thread.getBoundingClientRect().bottom, entry.getBoundingClientRect().top),
-        remaining: thread.scrollHeight - thread.clientHeight - thread.scrollTop };
-    });
-    expect(bounds.reportBottom, JSON.stringify(bounds)).toBeLessThanOrEqual(bounds.visibleBottom);
     expect(await windowState(studio.app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
   } finally {
     await studio.close();

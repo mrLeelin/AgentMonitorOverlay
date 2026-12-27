@@ -18,6 +18,8 @@ import type { TaskModelBadge } from "../lib/task-models.js";
 import { COLUMN_NAMES, SESSION_LOOK } from "../lib/status.js";
 import { HolderSwitchDialog } from "./HolderTag.js";
 import { botResponsibleTasks, executionHolder, holderOriginSummary, holderSwitchBlock, projectRecord } from "./holder.js";
+import { LeadProgressPanel } from "./LeadProgress.js";
+import type { RootDeliveryHook } from "./RootDeliveryReview.js";
 import "./task-bot-panel.css";
 
 const BLOCKER = {
@@ -89,6 +91,7 @@ function MemberInfo({ bot, name, onOpen }: {
  */
 export function TaskBotPanel({
   link, task, sessions, tasks, workspaces, profiles, bots, model, directory, botsEnabled = true, currentSessionId,
+  rootDelivery, waiting,
   onSelectSession, onOpenTask, onOpenBot, onAppendWork, onChooseUpgrade, onRepair, onError,
 }: {
   link: HostLink;
@@ -102,6 +105,8 @@ export function TaskBotPanel({
   directory?: LeadDirectory;
   botsEnabled?: boolean;
   currentSessionId: Id | null;
+  rootDelivery?: RootDeliveryHook;
+  waiting?: Record<Id, Id[]> | null;
   onSelectSession(sessionId: Id): void;
   onOpenTask(taskId: Id, sessionId?: Id): void;
   onOpenBot?(botId: Id): void;
@@ -544,7 +549,9 @@ export function TaskBotPanel({
             )}
           </div>
 
-          {directTasks.length > 0 && (
+          {rootDelivery?.isRoot && (rootDelivery.error || (rootDelivery.childLatest.length > 0 && rootDelivery.workflow.rootTaskId === rootDelivery.root?.id)) ? (
+            <LeadProgressPanel delivery={rootDelivery} sessions={sessions} waiting={waiting ?? null} onOpen={onOpenTask} />
+          ) : directTasks.length > 0 && (
             <div className="tbp-fleet" data-testid="task-bot-fleet">
               <div className="tbp-fleet-head">
                 <span>下辖直属任务</span>

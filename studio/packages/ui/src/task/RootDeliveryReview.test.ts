@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deliveryGaps, gapSummary } from "./DeliveryGaps.js";
 import type { Session, SharedContextView, Task, TaskResult, TaskWorkflow } from "@amo-studio/protocol";
-import { leadProgressRows } from "./LeadProgress.js";
+import { leadProgressRows, leadProgressSummary } from "./LeadProgress.js";
 import { deriveRootDelivery, describeContextMismatch, rootResultStatusBadge } from "./RootDeliveryReview.js";
 import { deliveryChildRows, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
 
@@ -70,6 +70,25 @@ describe("root acceptance gates", () => {
     const row = (id: string) => leadProgressRows(makeDelivery(root, [root, item], [{ ...result, id }], { checkBlockers: { [result.id]: "缺少浏览器实测证据" } }), [], null)[0];
     expect(row(result.id)).toMatchObject({ label: "验收受阻", text: "缺少浏览器实测证据", accepted: false });
     expect(row("new")).toMatchObject({ label: "待主控验收", text: result.summary });
+  });
+
+  it("summarizes accepted, running, pending, blocked and awaiting root summary counts for the header capsule and sidebar", () => {
+    const runningTask = makeTask({ id: "w-run", managerTaskId: root.id, column: "doing" });
+    const blockedTask = makeTask({ id: "w-block", managerTaskId: root.id, column: "review" });
+    const pendingTask = makeTask({ id: "w-pend", managerTaskId: root.id, column: "review" });
+    const runningSession = { id: "s-run", kind: "main", taskId: runningTask.id, status: "running" } as Session;
+    const delivery = makeDelivery(root, [root, child, runningTask, blockedTask, pendingTask], [
+      accepted,
+      makeResult({ id: "r-block", taskId: blockedTask.id, managerTaskId: root.id, state: "submitted" }),
+      makeResult({ id: "r-pend", taskId: pendingTask.id, managerTaskId: root.id, state: "submitted" }),
+    ], { checkBlockers: { "r-block": "缺少实测图" } });
+    expect(leadProgressSummary(delivery, [runningSession], null)).toMatchObject({
+      total: 4, accepted: 1, running: 1, blocked: 1, pending: 1, attentionCount: 2, awaitingSummary: false,
+    });
+    const activeRoot = { ...root, column: "doing" as const };
+    const doneDelivery = makeDelivery(activeRoot, [activeRoot, child], [accepted]);
+    expect(leadProgressSummary(doneDelivery, [], null)).toMatchObject({ total: 1, accepted: 1, awaitingSummary: true });
+    expect(leadProgressSummary(makeDelivery(root, [root], []), [], null)).toBeNull();
   });
 
   it("preserves a reviewed completion archive and blocks a reopened, stale, or superseded child", () => {

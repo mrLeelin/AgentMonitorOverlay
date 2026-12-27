@@ -78,7 +78,7 @@ import { TaskManagement } from "./TaskManagement.js";
 import { Team } from "../bots/Team.js";
 import { TaskContext } from "./TaskContext.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
-import { LeadProgress } from "./LeadProgress.js";
+import { LeadProgressCapsule, leadProgressSummary } from "./LeadProgress.js";
 import { moveTask } from "./moveTask.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -321,9 +321,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // Paused robots may still have reminders to cancel. Keep the tab available even when the last one is paused.
   const showLeadTab = !copy && (localLead || !!task.botLead || (!inBotWorkspace && (!!task.capabilityBots?.length || !!task.botParticipation?.length || (botsEnabled && (!!executor || !!task.holderSwitch || bots.length > 0)))));
   const botTabLabel = localLead && !task.botLead ? "主控" : "机器人";
-  const botTabDotTone = (task.holderSwitch && task.holderSwitch.state !== "failed") || task.botLead?.kind === "pending-upgrade" || (task.botLead?.kind === "appointed" && task.botLead.term.state === "handing-off")
+  const leadSummary = task.lead && !copy && rootDelivery.isRoot ? leadProgressSummary(rootDelivery, sessions, prerequisites) : null;
+  const leadAttentionCount = leadSummary ? leadSummary.blocked + leadSummary.pending + leadSummary.questions : 0;
+  const botTabDotTone = (task.holderSwitch && task.holderSwitch.state !== "failed") || task.botLead?.kind === "pending-upgrade" || (task.botLead?.kind === "appointed" && task.botLead.term.state === "handing-off") || leadAttentionCount > 0 || !!leadSummary?.awaitingSummary
     ? "attention"
-    : own.some((s) => !s.archivedAt && s.status === "running") || (task.botLead?.kind === "appointed" && task.botLead.term.runState === "running")
+    : own.some((s) => !s.archivedAt && s.status === "running") || (task.botLead?.kind === "appointed" && task.botLead.term.runState === "running") || (leadSummary?.running ?? 0) > 0
       ? "running"
       : task.botLead?.kind === "appointed" || localLead
         ? "lead"
@@ -836,6 +838,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 ...(!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") ? { onNewSession: triggerNewSession } : {}),
                 rightPanel: { open: sidebar, count: sideCount, toggle: () => setSidebar(!sidebar) },
               } : {})}
+              leadProgress={task.lead && !leadReadOnly && leadSummary ? (
+                <LeadProgressCapsule
+                  key={session.id}
+                  delivery={rootDelivery}
+                  sessions={sessions}
+                  waiting={prerequisites}
+                  sidebarOpen={sidebar}
+                  onOpen={openTask}
+                  onOpenSidebar={showLeadTab ? () => { setSidebar(true); setSidebarView("lead"); } : undefined}
+                />
+              ) : undefined}
               topicId={task.topicId}
               model={[shortModel(profile(session.profileId)), modelText].filter(Boolean).join(" · ")}
               badge={sessionBadge ?? undefined}
@@ -934,8 +947,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotations={annotations}
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
-              afterTranscript={task.lead && !leadReadOnly && session && rootDelivery.isRoot &&
-                <LeadProgress key={session.id} delivery={rootDelivery} sessions={sessions} waiting={prerequisites} onOpen={openTask} />}
               composerNotice={<>
                 {teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
@@ -1337,6 +1348,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 directory={directory}
                 botsEnabled={botsEnabled}
                 currentSessionId={session?.id ?? null}
+                rootDelivery={task.lead && !copy && rootDelivery.isRoot ? rootDelivery : undefined}
+                waiting={prerequisites}
                 onSelectSession={setSelected}
                 onOpenTask={openTask}
                 {...(onOpenBot ? { onOpenBot } : {})}
@@ -1391,6 +1404,28 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   <path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11zM2.5 9.5h3.2l1 1.5h2.6l1-1.5h3.2" />
                 </svg>
                 <span className="rail-attention-dot" aria-hidden="true" />
+              </button>
+            )}
+            {!inBotWorkspace && !copy && showLeadTab && leadSummary && (
+              <button
+                type="button"
+                className="rail-quick-btn lead-progress-rail-btn"
+                data-tone={leadAttentionCount > 0 || leadSummary.awaitingSummary ? "attention" : leadSummary.running > 0 ? "running" : "normal"}
+                aria-label={`主控汇总：下级已验收 ${leadSummary.accepted}/${leadSummary.total}`}
+                title={[
+                  `主控汇总 · 下级已验收 ${leadSummary.accepted}/${leadSummary.total}`,
+                  leadSummary.blocked > 0 && `${leadSummary.blocked} 项验收受阻`,
+                  leadSummary.pending > 0 && `${leadSummary.pending} 项待主控验收`,
+                  leadSummary.running > 0 && `${leadSummary.running} 项执行中`,
+                  "点击展开侧栏查看",
+                ].filter(Boolean).join(" · ")}
+                onClick={() => { setSidebar(true); setSidebarView("lead"); }}
+                data-testid="rail-lead-progress"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 4h10M3 8h7M3 12h5" />
+                </svg>
+                {leadAttentionCount > 0 && <span className="rail-lead-badge" aria-hidden="true">{leadAttentionCount}</span>}
               </button>
             )}
             {!inBotWorkspace && !task.archivedAt && !changingLead && !(copy && copy.state === "revoked") && (
