@@ -76,6 +76,7 @@ import { TaskManagement } from "./TaskManagement.js";
 import { Team } from "../bots/Team.js";
 import { TaskContext } from "./TaskContext.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
+import { LeadProgress } from "./LeadProgress.js";
 import { moveTask } from "./moveTask.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -265,7 +266,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [sentPulseKey, setSentPulseKey] = useState(0);
   const [jumpQuickReject, setJumpQuickReject] = useState(() => consumeJumpToRootDelivery(task.id));
   const lastDeliveryTaskId = useRef(task.id);
-  const rootDelivery = useRootDelivery(link, task, tasks, !copy && !inBotWorkspace && !planeBotJob, deliveryReviewOpen);
+  const rootDelivery = useRootDelivery(link, task, tasks, !copy && !inBotWorkspace && !planeBotJob, deliveryReviewOpen, task.lead && !task.managerTaskId ? sessions : undefined);
   const rootDeliveryPending = rootDelivery.isRoot && !!rootDelivery.pendingReview && !planeBotJob;
   const rootDeliveryBadge = rootResultStatusBadge(rootDelivery.latestRootResult);
   const deliveryTarget = taskInfoSurface(task, "交付与验收", [rootDelivery.version > 0 && `第 ${rootDelivery.version} 版交付`, rootDeliveryBadge.text].filter(Boolean).join(" · "), "松手引用交付状态 · 不验收");
@@ -930,6 +931,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotations={annotations}
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
+              afterTranscript={task.lead && !leadReadOnly && session && rootDelivery.isRoot &&
+                <LeadProgress key={session.id} delivery={rootDelivery} sessions={sessions} waiting={prerequisites} onOpen={openTask} />}
               composerNotice={<>
                 {teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />

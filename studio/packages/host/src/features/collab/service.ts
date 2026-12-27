@@ -1,6 +1,8 @@
 import { inTurn, managementRoot, type Id, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type ChecklistItem, type MessagePurpose, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
+import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
+import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, boundedText, MAX_NOTE_CHARS, MAX_QUESTION_CHARS, MAX_OPTION_CHARS, MAX_DECISION_OPTIONS } from "../../core/shared.js";
 import { businessPreview } from "../../core/communication.js";
 import { Feature } from "../../core/feature.js";
@@ -62,17 +64,18 @@ export class CollabFeature extends Feature<"sessions"> {
     return mail;
   }
 
-  /** Where a managed task's mail to its direct manager goes in: the session left for, else the manager's latest main one. */
+  /** Only the current management session receives automatic mail. A newer historical chat has no authority. */
   managerSessionFor(mail: MailMessage): Session | undefined {
     const task = mail.fromTaskId ? this.store.getTask(mail.fromTaskId) : undefined;
     if (!task?.managerTaskId || !managementRoot(id => this.store.getTask(id), task.id)) return undefined;
-    const live = (s: Session) => s.kind === "main" && !s.archivedAt && s.runtime !== "remote" && s.writer !== "archived" && s.writer !== "terminal-handoff";
-    if (mail.to.kind === "session") {
-      const to = this.store.getSession(mail.to.sessionId);
-      return to?.taskId === task.managerTaskId && live(to) ? to : undefined;
-    }
-    if (mail.to.kind !== "task" || mail.to.taskId !== task.managerTaskId) return undefined;
-    return this.store.listSessions({ taskId: task.managerTaskId }).filter(live).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (mail.to.kind === "topic" || (mail.to.kind === "task" && mail.to.taskId !== task.managerTaskId)) return undefined;
+    const term = new BotLeadStore(this.store).currentTerm(task.managerTaskId);
+    if (term && (term.state !== "active" || !term.sessionId)) return undefined;
+    const manager = term?.sessionId ? this.store.getSession(term.sessionId)
+      : this.store.listSessions({ taskId: task.managerTaskId }).find(s => isLocalLeadSession(this.store, s, { allowPaused: true }));
+    if (!manager || (term && !leadSessionShape(this.store, manager, term))) return undefined;
+    if (mail.to.kind === "session" && mail.to.sessionId !== manager.id) return undefined;
+    return manager;
   }
 
   updateMail(id: Id, state: unknown): MailMessage {

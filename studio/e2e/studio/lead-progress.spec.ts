@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
-import type { Session, SessionItem, Task, Topic, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot } from "../support/studio.js";
+import type { Session, SessionItem, Task, TaskResult, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
+import { defaultScript } from "@amo-studio/testkit";
+import { items, project, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { launchStudio, screenshot, windowState } from "../support/studio.js";
 
 test("lead follows an authentic report back to the submitting session", async () => {
   const studio = await launchStudio();
@@ -27,6 +29,142 @@ test("lead follows an authentic report back to the submitting session", async ()
     await screenshot(app, "studio", "lead-report-source", page);
     await source.click();
     await expect(page.getByTestId("msg-user").filter({ hasText: "检查设置页文字是否完整。" }).first()).toBeVisible();
+  } finally {
+    await studio.close();
+  }
+});
+
+test("a local lead shows an ongoing preview and keeps the review after the queued notice expires", async () => {
+  const preview = "已生成 index.html，正在复测技能换序和飞行画面。";
+  const milestone = "阶段预览可打开，浏览器帧率仍待验证。";
+  const busy = "保留现有模型，继续核对光影";
+  let managerId = "";
+  let studio = await launchStudio({ taskSidebar: false, transcriptView: "standard", mockScript: req => {
+    if (req.lastUserText.startsWith("准备预览")) {
+      if (req.afterToolOutput) return { kind: "text", text: "预览的离线验证已结束。", waitMs: 8000 };
+      const call = defaultScript({ ...req, lastUserText: `[[mcp: mailbox_send ${JSON.stringify({ toTaskId: managerId, text: milestone })}]]` });
+      if (call.kind === "function_call") return { ...call, commentary: preview };
+    }
+    if (req.lastUserText.startsWith(busy)) return { kind: "text", text: "已经安排后续工作。", waitMs: 8000 };
+    if (req.lastUserText.includes(milestone)) return { kind: "text", text: "收到预览，整合测试仍在进行。" };
+    return { kind: "text", text: "继续核对这一版的验证记录。" };
+  } });
+  const { page, app } = studio;
+  try {
+    const workspace = await project(studio, "lead-progress");
+    const topic = await studio.api<Topic>("POST", "/api/topics", { title: "飞行体验", workspaceIds: [workspace.id] });
+    const create = (title: string, text: string, managerTaskId?: string) => studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+      title, workspaceId: workspace.id, topicId: topic.id, ...(managerTaskId ? { managerTaskId } : { lead: true, leadMode: "local" }),
+      firstSession: { profileId: "codex-mock", text },
+    });
+    const root = await create("飞行体验总控", "协调试玩版和实机复测");
+    managerId = root.task.id;
+    const state = async (id: string) => (await snapshot(studio)).sessions.find(s => s.id === id)?.status;
+    const settled = (id: string) => expect.poll(() => state(id), { timeout: 20_000 }).toBe("idle");
+    await settled(root.session.id);
+    await page.getByTestId("scope-all").click();
+    await page.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
+    const progress = page.getByTestId("lead-progress");
+    await expect(progress).toHaveCount(0);
+    const worker = await create("飞行画面与电影滤镜", "准备预览并验证逆光下的飞行画面", root.task.id);
+    await expect(progress).toContainText(preview, { timeout: 20_000 });
+    await expect(progress).toContainText("执行中 · 未交付");
+    await expect(progress).toContainText("下级已验收 0/1");
+    await expect.poll(async () => (await items(studio, root.session.id)).filter(i => i.type === "user" && i.messagePurpose === "notification" && i.text.includes(milestone))).toHaveLength(1);
+    expect(await state(worker.session.id)).toBe("running");
+    const workflow = `/api/tasks/${root.task.id}/workflow`;
+    expect((await studio.api<TaskWorkflow>("GET", workflow)).results).toHaveLength(0);
+    await screenshot(app, "studio", "lead-progress-preview", page);
+    await settled(worker.session.id);
+    await expect(progress).not.toContainText(preview);
+    await settled(root.session.id);
+
+    await submitMessage(studio, root.session.id, busy);
+    await expect.poll(() => state(root.session.id)).toBe("running");
+    const submit = (summary: string, untested = false) => studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, {
+      sessionId: worker.session.id, summary, verification: "已比对同一机位的截图。", acceptanceChecks: [{
+        criterion: "浏览器中逆光下的机翼轮廓可辨", status: untested ? "unverified" : "verified", detail: untested ? "浏览器启动受限。" : "机翼边缘清晰。",
+        testEvidence: { isolation: "独立用户目录", diffReview: "无测试文件进入发布目录" },
+      }],
+    });
+    const review = (id: string, accept: boolean, review: string) => studio.api("POST", workflow + "/review", { sessionId: root.session.id, resultId: id, accept, review });
+    const first = await submit("首版滤镜和机翼反射已完成。", true);
+    const delivery = async () => (await items(studio, root.session.id)).find(i => i.id === `i-${first.id}-submit`);
+    await expect.poll(delivery).toMatchObject({ delivery: "held" });
+    await expect(progress).toContainText("验收受阻");
+    await expect(progress).toContainText("浏览器中逆光下的机翼轮廓可辨");
+    await expect(progress).not.toContainText("deferTo");
+    await expect(review(first.id, true, "仅通过离线测试")).rejects.toThrow(/没有共享验收/);
+    await expect(page.getByTestId("msg-notice").filter({ hasText: "主控已验收" })).toHaveCount(0);
+    await screenshot(app, "studio", "lead-progress-blocked", page);
+    const reason = "保留机身反射，补测逆光下的机翼轮廓。";
+    await review(first.id, false, reason);
+    await expect.poll(delivery).toMatchObject({ delivery: "expired", deliveryReason: expect.stringContaining("主控已退回") });
+    await settled(root.session.id);
+    await settled(worker.session.id);
+    const receipt = page.getByTestId("msg-notice").filter({ hasText: reason });
+    await expect(receipt).toHaveCount(1);
+    await expect(receipt).toBeVisible();
+    await expect(progress).toContainText("已退回");
+    await expect(progress).toContainText(reason);
+
+    const second = await submit("已验证逆光下的机翼轮廓和高光。");
+    await expect(progress).toContainText("待主控验收");
+    await expect(progress).not.toContainText("验收受阻");
+    await review(second.id, true, "本次补测符合要求。");
+    await expect(progress).toContainText("下级已验收 1/1");
+    await expect(progress).toContainText("总交付尚未提交");
+    await expect(page.getByTestId("msg-notice").filter({ hasText: "主控已验收" })).toHaveCount(1);
+    await studio.api("POST", "/api/tasks", { title: "独立试飞与浏览器性能复测", managerTaskId: root.task.id, topicId: topic.id, workspaceId: workspace.id });
+    await expect(progress).toContainText("下级已验收 1/2");
+    await progress.getByRole("button", { name: /查看全部/ }).click();
+    await expect(progress.getByTestId("lead-progress-row")).toHaveCount(2);
+    await expect(progress).toContainText("待开始");
+    await expect(progress).toContainText(second.summary);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);
+      await screenshot(app, "studio", "lead-progress-" + theme, page);
+    }
+    await page.reload();
+    await expect(page.getByTestId("task-card").or(progress).first()).toBeVisible();
+    if (!await progress.isVisible()) {
+      await page.getByTestId("scope-all").click();
+      await page.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
+    }
+    await expect(progress).toContainText("下级已验收 1/2");
+    await expect(receipt).toHaveCount(1);
+    await progress.getByRole("button", { name: worker.task.title }).click();
+    await expect(progress).toHaveCount(0);
+    expect(await windowState(app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
+
+    // Restart the isolated Host too. The compact view must read committed receipts without replaying the expired turn.
+    await settled(root.session.id);
+    const history = async () => (await items(studio, root.session.id)).filter(i => i.type === "turn" || i.type === "notice" && i.key === "managed-review").map(i => i.id);
+    const before = await history();
+    const folder = studio.root;
+    await studio.close({ keepData: true });
+    studio = await launchStudio({ root: folder, transcriptView: "compact", taskSidebar: true });
+    const restored = studio.page;
+    await studio.app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)!.setSize(960, 740), restored.url());
+    await restored.getByTestId("scope-all").click();
+    await restored.getByTestId("task-card").filter({ hasText: root.task.title }).first().click();
+    const summary = restored.getByTestId("lead-progress");
+    await expect(summary).toContainText("下级已验收 1/2");
+    await expect(restored.getByTestId("msg-notice").filter({ hasText: reason })).toHaveCount(1);
+    await summary.getByRole("button", { name: /查看全部/ }).click();
+    await expect(summary.getByTestId("lead-progress-row")).toHaveCount(2);
+    expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await history()).toEqual(before);
+    await expect(summary).toBeInViewport({ ratio: 0.98 });
+    await screenshot(studio.app, "studio", "lead-progress-restarted", restored);
+    const bounds = await summary.evaluate(el => {
+      const thread = el.closest(".thread")!;
+      const entry = el.closest(".thread-col")!.querySelector(".composer-dock")!;
+      return { reportBottom: el.getBoundingClientRect().bottom, visibleBottom: Math.min(thread.getBoundingClientRect().bottom, entry.getBoundingClientRect().top),
+        remaining: thread.scrollHeight - thread.clientHeight - thread.scrollTop };
+    });
+    expect(bounds.reportBottom, JSON.stringify(bounds)).toBeLessThanOrEqual(bounds.visibleBottom);
+    expect(await windowState(studio.app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
   } finally {
     await studio.close();
   }

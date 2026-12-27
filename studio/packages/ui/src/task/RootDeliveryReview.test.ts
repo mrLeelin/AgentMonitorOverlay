@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deliveryGaps, gapSummary } from "./DeliveryGaps.js";
-import type { SharedContextView, Task, TaskResult, TaskWorkflow } from "@amo-studio/protocol";
+import type { Session, SharedContextView, Task, TaskResult, TaskWorkflow } from "@amo-studio/protocol";
+import { leadProgressRows } from "./LeadProgress.js";
 import { deriveRootDelivery, describeContextMismatch, rootResultStatusBadge } from "./RootDeliveryReview.js";
 import { deliveryChildRows, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
 
@@ -39,6 +40,37 @@ describe("root acceptance gates", () => {
   const root = makeTask({ id: "root", title: "主控", lead: true });
   const child = makeTask({ id: "child", title: "执行", managerTaskId: root.id, column: "done" });
   const accepted = makeResult({ id: "child-v1", taskId: child.id, managerTaskId: root.id, state: "accepted", reviewedBy: "manager" });
+
+  it("surfaces an in-flight preview, the previous return and all current deliveries without declaring final acceptance", () => {
+    const worker = makeTask({ id: "worker", managerTaskId: root.id, column: "doing" });
+    const pending = makeTask({ id: "check", managerTaskId: root.id });
+    const later = "2026-12-08T12:05:00.000Z";
+    const delivery = makeDelivery(root, [root, child, worker, pending], [
+      accepted, makeResult({ id: "filter-v1", taskId: worker.id, managerTaskId: root.id, state: "returned", reviewedBy: "manager", review: "加强滤镜" }),
+      makeResult({ id: "check-v1", taskId: pending.id, managerTaskId: root.id, summary: "性能测试" }),
+    ], { runningProgress: { worker: { at: later, sessionId: "s", itemId: "preview", text: "新版已生成，尚未实测" } } });
+    const session = { id: "s", kind: "main", taskId: worker.id, status: "running" } as Session;
+    const rows = leadProgressRows(delivery, [session], null);
+    expect(rows[0]).toMatchObject({ label: "执行中 · 上版退回", text: "新版已生成，尚未实测", at: later, accepted: false });
+    expect(rows.find(r => r.task.id === child.id)).toMatchObject({ accepted: true, label: "已验收" });
+    expect(rows.find(r => r.task.id === pending.id)).toMatchObject({ label: "待主控验收", text: "性能测试", accepted: false });
+    expect(leadProgressRows(delivery, [], null).find(r => r.task.id === worker.id)).toMatchObject({ label: "已退回", text: "加强滤镜" });
+  });
+
+  it("never presents an obsolete, reassigned or merely finished result as accepted", () => {
+    const rows = (result: TaskResult, staleResultIds?: string[]) => leadProgressRows(makeDelivery(root, [root, child], [result], { staleResultIds }), [], null);
+    expect(rows(accepted, [accepted.id])[0]).toMatchObject({ accepted: false, label: "待复核" });
+    expect(rows({ ...accepted, managerTaskId: "old" })[0]).toMatchObject({ accepted: false, text: "" });
+    expect(rows({ ...accepted, state: "manual" })[0]?.accepted).toBe(false);
+  });
+
+  it("shows the unmet criterion on the current submission without carrying the blocker into a revision", () => {
+    const item = { ...child, column: "review" as const };
+    const result = makeResult({ taskId: item.id, managerTaskId: root.id });
+    const row = (id: string) => leadProgressRows(makeDelivery(root, [root, item], [{ ...result, id }], { checkBlockers: { [result.id]: "缺少浏览器实测证据" } }), [], null)[0];
+    expect(row(result.id)).toMatchObject({ label: "验收受阻", text: "缺少浏览器实测证据", accepted: false });
+    expect(row("new")).toMatchObject({ label: "待主控验收", text: result.summary });
+  });
 
   it("preserves a reviewed completion archive and blocks a reopened, stale, or superseded child", () => {
     const archived = { ...child, archivedAt: now, completionArchived: true as const };

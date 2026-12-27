@@ -1,0 +1,22 @@
+.lead-progress {
+  min-width: 0; padding: 10px 14px; border: 1px solid var(--chat-hairline); border-radius: var(--r-l);
+  background: var(--chat-hover); font-size: var(--fs-sm); line-height: 1.55;
+}
+.lead-progress-heading, .lead-progress-title { display: flex; align-items: center; gap: 5px 12px; min-width: 0; }
+.lead-progress-heading { flex-wrap: wrap; width: 100%; color: var(--chat-dim-hover); text-align: left; font: inherit; padding: 0; background: none; border: 0; cursor: pointer; }
+.lead-progress-heading strong { color: var(--text); font-weight: 600; }
+.lead-progress-heading:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
+.lead-progress-toggle { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--primary); }
+.lead-progress-toggle svg { width: 13px; height: 13px; }
+.lead-progress-row { padding-top: 7px; overflow-wrap: anywhere; }
+.lead-progress-row + .lead-progress-row { border-top: 1px solid var(--chat-hairline); margin-top: 8px; }
+.lead-progress-title { gap: 8px; }
+.lead-progress-title span { flex: none; color: var(--text-dim); }
+.lead-progress-title [data-tone="running"] { color: var(--running-text); }
+.lead-progress-title [data-tone="ok"] { color: var(--chat-success); }
+.lead-progress-title [data-tone="attention"], .lead-progress-pending { color: var(--chat-warn); }
+.lead-progress-title .link-btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text); }
+.lead-progress-title .link-btn:hover { color: var(--primary); }
+.lead-progress-title time { margin-left: auto; flex: none; font-size: var(--fs-cap); color: var(--chat-dim-hover); font-variant-numeric: tabular-nums; }
+.lead-progress-row p { margin: 3px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lead-progress-heading[aria-expanded="true"] + div .lead-progress-row p { -webkit-line-clamp: 5; }

@@ -167,6 +167,10 @@ export interface DispatchHistory {
 export interface TaskWorkflow {
   /** The live task badge requests only the current result per card, retaining the root version number. */
   rootResultCount?: number;
+  /** The current desktop workflow. A published update in an ongoing work turn is never acceptance evidence. */
+  runningProgress?: Record<Id, { sessionId: Id; itemId: Id; at: Timestamp; text: string }>;
+  /** First failed review precondition per submitted result, never reused on a later version. */
+  checkBlockers?: Record<Id, string>;
   dispatchHistory?: Record<Id, DispatchHistory>;
   /** Local review only, one accepted instruction per card, shared by its revisions. */
   assignments?: Record<Id, string>;

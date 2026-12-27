@@ -96,6 +96,95 @@ function publish(lead: string, root: string) {
 }
 
 describe("durable management notification lifecycle", () => {
+  it("exposes the real review blocker for local test evidence and keeps the original result pending", () => {
+    const root = task("总主控", true), child = task("试玩版", false, root.id), manager = session(root), worker = session(child);
+    store.updateSession(worker.id, { status: "idle" });
+    const result = service.orchestration.submit(worker.id, "已生成试玩版", "待实测", { acceptanceChecks: [
+      { criterion: "浏览器实测", status: "unverified", detail: "环境受限", testEvidence: { isolation: "独立缓存", diffReview: "无临时改动" } },
+    ] });
+    const issue = service.orchestration.workflow(root.id, "current").checkBlockers?.[result.id];
+    expect(issue).toMatch(/浏览器实测.*没有共享验收/);
+    expect(() => service.orchestration.review(manager.id, result.id, true, "先通过")).toThrow(issue!);
+    expect(service.orchestration.results(child.id).at(-1)?.state).toBe("submitted");
+    expect(store.findItems(manager.id, "notice", { key: "managed-review" })).toHaveLength(0);
+  });
+
+  it("keeps a review visible to the person even when the busy lead handles a submission before inbox dispatch", async () => {
+    const root = task("总主控", true), child = task("画面滤镜", false, root.id), manager = session(root), worker = session(child);
+    store.updateSession(worker.id, { status: "idle" });
+    const result = service.orchestration.submit(worker.id, "已提供预览", "离线验证", { acceptanceChecks: [{ criterion: "实机", status: "unverified", detail: "待复测" }] });
+    const id = `i-${result.id}-submit`;
+    await vi.waitFor(() => expect(store.getItem(id)).toMatchObject({ delivery: "held" }));
+    const review = () => service.orchestration.review(manager.id, result.id, false, "保留精模，补测浏览器");
+    review();
+    await vi.waitFor(() => expect(store.getItem(id)).toMatchObject({ delivery: "expired" }));
+    expect(store.getItem(id)).toMatchObject({ deliveryReason: expect.stringContaining("主控已退回") });
+    review();
+    const receipts = store.findItems(manager.id, "notice", { key: "managed-review" });
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({ message: expect.stringMatching(/已退回.*画面滤镜.*保留精模，补测浏览器/) });
+    expect(store.getSession(manager.id)?.collaborationNoticeAt).toBe(receipts[0]!.createdAt);
+    expect(store.findItems(manager.id, "turn")).toHaveLength(0);
+    expect(service.orchestration.workflow(root.id, "pending").deliveryIssues).toEqual([]);
+  });
+
+  it("shows the current worker's published progress before a turn ends without treating it as delivery or waking the lead", () => {
+    const root = task("总主控", true), child = task("试玩版", false, root.id), manager = session(root), worker = session(child);
+    store.updateTask(child.id, { column: "doing" });
+    const progress = () => service.orchestration.workflow(root.id, "current").runningProgress?.[child.id];
+    const at = new Date().toISOString();
+    const base = { sessionId: worker.id, createdAt: at };
+    store.appendItem({ ...base, id: "last-round", type: "agent", markdown: "旧版", streaming: false });
+    store.appendItem({ ...base, id: "work", type: "turn", state: "running", startedAt: at, turnId: "active" });
+    expect(progress()).toBeUndefined();
+    store.appendItem({ ...base, id: "ready", type: "agent", markdown: "index.html 已生成，正在复测", streaming: false });
+    store.appendItem({ ...base, id: "draft", type: "agent", markdown: "未写完", streaming: true });
+    expect(progress()).toEqual({ sessionId: worker.id, itemId: "ready", at, text: "index.html 已生成，正在复测" });
+    const summary = (caller: string) => service.orchestration.workflowSummary(root.id, {}, caller).tasks.find(row => row.taskId === child.id);
+    expect(summary(manager.id)?.runningProgress).toEqual(progress());
+    expect(summary(session(root).id)?.runningProgress).toBeUndefined();
+    expect(summary(worker.id)?.runningProgress).toBeUndefined();
+    expect(service.orchestration.readReply(manager.id, "ready").text).toBe("index.html 已生成，正在复测");
+    expect(service.orchestration.workflow(root.id, "pending").runningProgress).toBeUndefined();
+    expect(service.orchestration.results(child.id)).toEqual([]);
+    expect(store.listItems(manager.id)).toEqual([]);
+    store.updateTask(child.id, { managerTaskId: null });
+    expect(progress()).toBeUndefined();
+    expect(() => service.orchestration.readReply(manager.id, "ready")).toThrow(/直属任务/);
+  });
+
+  it("routes a milestone to the appointed lead even after another main session was opened on the same task", async () => {
+    const root = task("主控", true), child = task("预览", false, root.id), manager = session(root), worker = session(child);
+    const other = session(root);
+    expect(other.id).not.toBe(manager.id);
+    store.db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run("2099-01-01", other.id);
+    const mail = service.collab.sendMail(worker.id, { kind: "task", taskId: root.id }, "预览已就绪");
+    await vi.waitFor(() => expect(store.getMail(mail.id)?.state).toBe("forwarded"));
+    expect(store.getMail(mail.id)?.receivedBy).toBe(manager.id);
+    const addressed = service.collab.sendMail(worker.id, { kind: "session", sessionId: other.id }, "指定旧会话的留言");
+    expect(service.collab.managerSessionFor(addressed)).toBeUndefined();
+    expect(store.getMail(addressed.id)?.state).toBe("unread");
+    expect(store.findItems(other.id, "user")).toEqual([]);
+  });
+
+  it("limits the lead's live progress to direct execution and keeps drafts, inquiries and stale replies out", () => {
+    const root = task("主控", true), middle = task("分组主控", true, root.id), child = task("执行", false, middle.id);
+    const manager = session(root), direct = session(middle), worker = session(child);
+    store.updateTask(child.id, { column: "doing" });
+    const at = new Date().toISOString(), base = { sessionId: worker.id, createdAt: at };
+    const view = () => service.orchestration.workflowSummary(middle.id, {}, direct.id).tasks.find(row => row.taskId === child.id)?.runningProgress;
+    for (const purpose of ["inquiry", "notification", "work"] as const) {
+      store.appendItem({ ...base, type: "turn", id: "t-" + purpose, turnId: purpose, startedAt: at, state: "running", messagePurpose: purpose });
+      store.appendItem({ ...base, type: "agent", id: "a-" + purpose, streaming: false, markdown: "内部核对", raw: { runtime: "codex", method: "agent", turnId: "old" } });
+      expect(view()).toBeUndefined();
+      store.appendItem({ ...base, type: "agent", id: "reply-" + purpose, streaming: false, markdown: "进度".repeat(400) });
+      if (purpose !== "work") expect(view()).toBeUndefined();
+    }
+    expect(view()?.text.length).toBeLessThanOrEqual(240);
+    expect(service.orchestration.workflowSummary(root.id, {}, manager.id).tasks.find(row => row.taskId === child.id)?.runningProgress).toBeUndefined();
+    expect(service.orchestration.workflowSummary(middle.id, {}, manager.id).tasks.find(row => row.taskId === child.id)?.runningProgress).toBeUndefined();
+  });
+
   it("terminates a frozen v1 notice at explicit upgrade and reissues valid business with v2", async () => {
     const root = task("主控", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     const contextId = publish(manager.id, root.id);

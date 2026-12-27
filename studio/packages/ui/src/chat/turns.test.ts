@@ -37,6 +37,15 @@ it("carries only the latest unfinished plan in this session until completed, rep
   expect(previousPlan(buildTranscript([...history, update, clear, ...next], false), "s", first)).toBeUndefined();
 });
 
+it("keeps a managed review visible even when the final reply only mentions the next assignment", () => {
+  const receipt: SessionItem = { ...base(), type: "notice", key: "managed-review", message: "已退回 · 滤镜", level: "info" };
+  const answer = agent("已安排下一轮升级", "t1");
+  const [seg] = buildTranscript([turn("t1"), user("提升画质", "t1"), think("核对", "t1"), receipt, answer], false);
+  expect(seg?.answer).toBe(answer);
+  expect(foldable(seg!)).toBe(true);
+  expect(seg?.tail).toEqual([receipt]);
+});
+
 it("keeps a one-time proposal with the answer even when work is folded", () => {
   const notice: SessionItem = { ...base(), type: "notice", message: "单次修改待确认", level: "info",
     leadPatch: { state: "pending", scope: "scope", taskId: "task", cwd: "root", path: "README.md", line: 2, before: "错字", after: "正字", reason: "勘误", baseHash: "before", resultHash: "after" } };

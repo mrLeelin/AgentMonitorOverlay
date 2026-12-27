@@ -12,6 +12,19 @@ const samples = [
 const evidence = { isolation: "隔离预览", diffReview: "核对新增文件", binding: { entry, samples } };
 const child = (id: string, acceptanceChecks: TaskAcceptanceCheck[]) => ({ id, acceptanceChecks }) as TaskResult;
 
+it("only suggests a shared runtime field on eligible unverified checks and never treats prose as proof", () => {
+  const local = [{ ...pending, criterion: "浏览器实测", detail: "deferTo=shared，环境受限" }];
+  const reason = (shared: boolean) => {
+    try { assertReviewChecks(local, "dynamic-ui", shared); }
+    catch (error) { return (error as Error).message; }
+    throw new Error("unverified runtime check was accepted");
+  };
+  expect(reason(false)).toMatch(/浏览器实测.*没有共享验收.*实测证据/);
+  expect(reason(false)).not.toContain("deferTo");
+  expect(reason(true)).toContain("deferTo=shared");
+  expect(() => assertReviewChecks([{ ...pending, status: "failed" }], "isolated", true)).toThrow(/修复并复测/);
+});
+
 it("preserves visible steps through aggregation and rejects relabeling or taking them off the shared run", () => {
   const rows = parseAcceptanceChecks([{ ...pending, videoStep: "拖动合并", deferTo: "shared" }]);
   const summary = parseAcceptanceChecks([pending]);

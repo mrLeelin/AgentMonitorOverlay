@@ -162,7 +162,7 @@ export type MockReply =
       | { kind: "text"; text: string; chunks?: number; delayMs?: number; waitMs?: number }
       | { kind: "function_call"; name: string; arguments: Record<string, unknown>; namespace?: string }
       | { kind: "custom_tool_call"; name: string; input: string }
-    ) & { reasoning?: string })
+    ) & { reasoning?: string; commentary?: string })
   | { kind: "disconnect" };
 
 export interface MockModelRequest {
@@ -367,6 +367,16 @@ async function streamReply(res: ServerResponse, reply: MockReply, seq: number): 
     }
     const item = { type: "reasoning", id, summary: [], content: [{ type: "reasoning_text", text: reply.reasoning }], encrypted_content: null };
     send({ type: "response.output_item.done", output_index: 0, item });
+    output.push(item);
+  }
+  if (reply.commentary) {
+    // Codex publishes a complete progress message before calling a tool in the same turn.
+    const id = `msg_progress_${seq}`, output_index = output.length;
+    const message = { type: "message", id, role: "assistant", phase: "commentary" };
+    send({ type: "response.output_item.added", output_index, item: { ...message, status: "in_progress", content: [] } });
+    send({ type: "response.output_text.delta", item_id: id, output_index, content_index: 0, delta: reply.commentary });
+    const item = { ...message, status: "completed", content: [{ type: "output_text", text: reply.commentary, annotations: [] }] };
+    send({ type: "response.output_item.done", output_index, item });
     output.push(item);
   }
   const index = output.length;

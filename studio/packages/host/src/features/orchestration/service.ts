@@ -17,7 +17,7 @@ import { HostError, PENDING_DELIVERY_DECISION, sessionMoving, textPage, textPrev
 import { recordResult } from "../../store/topic-memory.js";
 import { RESULTS_KEY, taskResults } from "../../store/task-results.js";
 import { newId, type Store } from "../../store/store.js";
-import { BOT_COMMISSION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
+import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
 import { assignmentOf, closeDispatchRound, dispatchHistory, observeDispatch, recordDispatch, taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { leadFingerprint } from "../../store/bot-leads.js";
@@ -25,7 +25,7 @@ import { holderSwitch } from "../../store/holder-switch.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { inOrderWorktree, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
-import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks } from "./acceptance-checks.js";
+import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, reviewCheckErrors } from "./acceptance-checks.js";
 import { assertEvidenceProvided, evidenceChecks, inlineEvidence, modelEvidencePage, type ResultRead } from "./evidence.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
@@ -153,8 +153,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   workflow(taskId: Id, view: "full" | "pending" | "local" | "current" = "full"): TaskWorkflow {
     const owner = this.requireTask(taskId);
     const tasks = this.store.listTasks();
-    const ids = new Set([taskId, ...this.deliveryTree(taskId, tasks).descendants.map((t) => t.id)]);
+    const { descendants } = this.deliveryTree(taskId, tasks);
+    const ids = new Set([taskId, ...descendants.map((t) => t.id)]);
     const currentRoot = view === "current" && !owner.managerTaskId ? this.results(taskId).filter(r => !r.managerTaskId) : undefined;
+    const checkBlockers: Record<Id, string> = {};
     const local = view === "local" ? {
       assignments: {} as NonNullable<TaskWorkflow["assignments"]>,
       dispatchHistory: {} as NonNullable<TaskWorkflow["dispatchHistory"]>,
@@ -162,12 +164,21 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return {
       ...local,
       ...(currentRoot && { rootResultCount: currentRoot.length }),
+      ...(currentRoot && owner.lead && descendants.length && { runningProgress: this.runningProgress(descendants) }),
       rootTaskId: managementRoot(tasks, taskId, DELIVERY_TREE)?.id ?? null,
       results: [...ids].flatMap((id) => {
         const owner = this.store.getTask(id);
         if (!owner || !retainsDelivery(owner)) return [];
         const results = id === taskId && currentRoot ? currentRoot : this.results(id);
-        if (view === "current") return results.slice(-1);
+        if (view === "current") {
+          const latest = results.at(-1);
+          if (latest && latest.managerTaskId && latest.managerTaskId === owner.managerTaskId && latest.state === "submitted") {
+            const checks = latest.acceptanceChecks ?? [];
+            const issue = checks.length ? reviewCheckErrors(checks, taskOwnership(this.store, id)?.testScope, !!workOrder(this.store, id)?.sharedCheckout)[0] : "交付缺少逐项验收检查，请补齐后重提。";
+            if (issue) checkBlockers[latest.id] = textPreview(issue, 320);
+          }
+          return latest ? [latest] : [];
+        }
         if (local) {
           const original = assignmentOf(this.store, id);
           const history = dispatchHistory(this.store, id);
@@ -179,9 +190,27 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (latest?.state === "manual" || latest?.withdrawn || (independentBotWork(owner) && owner.commissionedReviewDisabled)) return [];
         return latest && !this.acceptedInTree(owner, latest, latest.id, tasks) ? [latest] : [];
       }),
+      ...(Object.keys(checkBlockers).length && { checkBlockers }),
       decisions: this.store.listDecisions({ state: "open" }).filter((d) => d.routedToTaskId === taskId),
       ...this.workflowNotices(ids, view === "pending" || view === "current"),
     };
+  }
+
+  /** Read the selected executor's public reply, never tool output, reasoning, a peer's reply or a previous round. */
+  private runningProgress(tasks: readonly Task[]) {
+    const progress: NonNullable<TaskWorkflow["runningProgress"]> = {};
+    for (const task of tasks) {
+      if (task.column !== "doing" || task.archivedAt || task.holderSwitch) continue;
+      const session = this.targetSession(task.id);
+      if (session?.status !== "running") continue;
+      const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
+      if (turn?.type !== "turn" || turn.state !== "running" || keepsAcceptance(turn.messagePurpose ?? "work")) continue;
+      const [reply] = this.store.findItems(session.id, "agent", { streaming: false }, { newest: true, limit: 1 });
+      if (reply?.type !== "agent" || reply.seq <= turn.seq || (reply.raw?.turnId && reply.raw.turnId !== turn.turnId)) continue;
+      const text = textPreview(reply.markdown.replace(/\s+/gu, " ").trim(), 240);
+      if (text) progress[task.id] = { sessionId: session.id, itemId: reply.id, at: reply.createdAt, text };
+    }
+    return progress;
   }
 
   private workflowNotices(ids: Set<Id>, pending: boolean) {
@@ -260,16 +289,21 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   /** Final tree check without copying delivery prose or transport history. Full evidence stays addressable by id. */
-  workflowSummary(taskId: Id, waiting: Readonly<Record<Id, readonly Id[]>>) {
+  workflowSummary(taskId: Id, waiting: Readonly<Record<Id, readonly Id[]>>, callerSessionId?: Id) {
     const task = this.requireTask(taskId), tasks = this.store.listTasks();
     const pending = this.workflow(taskId, "pending");
+    const tree = this.deliveryTree(taskId, tasks);
+    // The desktop can show the full tree. Agent reply access is one hop, even for the top lead.
+    const progress = callerSessionId && task.lead && this.targetSession(task.id)?.id === callerSessionId
+      ? this.runningProgress(tree.direct) : undefined;
     return {
       rootTaskId: pending.rootTaskId,
-      tasks: [task, ...this.deliveryTree(taskId, tasks).descendants].filter(retainsDelivery).map((t) => {
+      tasks: [task, ...tree.descendants].filter(retainsDelivery).map((t) => {
         const latest = this.results(t.id).at(-1);
         return {
           taskId: t.id, title: t.title, managerTaskId: t.managerTaskId ?? null, lead: !!t.lead, column: t.column, archived: !!t.archivedAt,
           latestResult: latest ? resultHeader(latest) : null,
+          ...(progress?.[t.id] && { runningProgress: progress[t.id] }),
           acceptedCurrent: !!latest && this.acceptedInTree(t, latest, latest.id, tasks),
           prerequisiteResultIds: this.f.sharedContext.prerequisites(t.id),
           waitingForTaskIds: waiting[t.id] ?? [],
@@ -1468,6 +1502,18 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const queuedReturn = !accept && !expectedManager && this.queuePlaneReturn?.(child.id, resultId);
       if (!accept && !queuedReturn) this.queue({ id: `i-${next.id}-return`, sourceTaskId: expectedManager ?? child.id, targetTaskId: child.id, direction: expectedManager ? "down" : "user-return", resultId, text: returnNotice(next) });
       this.f.tasks.updateTask(child.id, { column: accept ? "done" : "doing" });
+      // The lead can review while the submission is still held in its inbox. Its expiry must not erase the
+      // person's receipt. Keep this in the same transaction, outside the model inbox and the idempotent retry path.
+      if (actor && expectedManager) {
+        const title = textPreview(current.title.replace(/\s+/gu, " ").trim() || "未命名任务", 60);
+        const detail = textPreview(review.replace(/\s+/gu, " ").trim(), 180);
+        const message = `主控${accept ? "已验收" : "已退回"} · ${title}　${detail}`;
+        const item = this.store.appendItem({ id: `i-${resultId}-review`, sessionId: actor.sessionId, createdAt: updatedAt,
+          type: "notice", key: "managed-review", level: "info", message });
+        this.store.setKv(COLLABORATION_NOTICE_PREFIX + actor.sessionId, updatedAt);
+        this.publish({ type: "item.appended", item });
+        this.publish({ type: "session.upserted", session: this.requireSession(actor.sessionId) });
+      }
       if (accept && expectedManager && currentResults.some(r => r.correction)) this.startRechecks(currentManager, next);
       acceptedNow = accept;
       return next;
@@ -2339,7 +2385,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const legacyExpired = !!row && this.f.sessions.inbox.expireLegacy(row);
       if (legacyExpired) { this.expireNotice(notice, "旧管理通知已作废，保留历史且不再重放。"); continue; }
       if (!this.valid(notice)) {
-        this.expireNotice(notice, "任务归属、交付或问题状态已变化；原通知永久作废。");
+        const result = notice.direction === "up" && notice.resultId ? this.results(notice.sourceTaskId).at(-1) : undefined;
+        const reviewed = result && result.id === notice.resultId && result.managerTaskId === notice.targetTaskId && result.reviewedBy === "manager";
+        this.expireNotice(notice, reviewed ? `直属主控已${result.state === "accepted" ? "验收" : "退回"}这版交付，无需重复通知。` : "任务归属、交付或问题状态已变化；原通知永久作废。");
         continue;
       }
       if (this.retarget(notice)) continue;

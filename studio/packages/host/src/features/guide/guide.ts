@@ -1,5 +1,5 @@
 // AMO Studio's full usage for agents (stage 16): amo_guide returns one section, or the overview with the list.
-import { DELIVERY_GUIDANCE, NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
+import { DELIVERY_GUIDANCE, MANAGED_REPORTING, NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
 import { LEAD_REQUEST_GUIDANCE } from "../../core/lead-request.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 
@@ -85,7 +85,7 @@ ${TEST_DATA_GUIDANCE}
 
 主控可以读取、分配任务、管理任务和画布、维护 Studio 内的专题文档；不能用 session_start 在主控任务里另开执行会话，具体实现和本地文件修改应分配到执行任务。
 
-- mailbox_send：给一个会话、任务或专题留言；mailbox_read：读给你的留言。留言什么时候进对话由人决定。
+- mailbox_send 给直属主控的留言会在主控空闲时自动送入会话，其他留言由人转送或由收件人用 mailbox_read 读取。${MANAGED_REPORTING.managed}
 - decision_request：执行卡不用 task_message 上报。常规技术问题自行解决，合并需要拍板的关联问题，继续未受影响的工作。业务问题先自动交直属主控（给几个选项），只有总主控直接请人拍板。主控用 task_decision_answer 回答，答案自动回原会话。
 - task_workflow：看交付历史和直属待决问题。执行任务做完用 task_submit_result 提交摘要与验证证据，直属主控用 task_review_result 验收或退回；结果和退回意见自动进入对应会话。handoff_submit、普通回复、会话停止都不代替验收。主控须先验收全部直属工作，再提交汇总；总主控最后统一向人交付，保持待审阅，等待用户在 Studio「交付与验收」明确验收或退回，AI 不能自行通过。
 - session_routes：普通任务会话和 AMO 子会话都能查询本条消息的派工组、行为、渠道、型号、思考强度和 Fast。人用 @派工组 指定本条消息使用的组，未指定时用设置中的默认组。派工组不授予任务管理权限。
@@ -94,6 +94,8 @@ ${TEST_DATA_GUIDANCE}
   lead: `# 主控
 
 在任务的只读主控会话中：
+
+${MANAGED_REPORTING.root}
 
 1. ${LEAD_DISPATCH_GUIDANCE} 需要了解专题规则或既有布局时，按需用 topic_get、canvas_read、topic_docs。任务 ID、上下级和专题持续沿用。
 2. task_plan_propose 回执确认任务已创建，满足启动条件的任务在后台启动。每项写清范围和第一句话。若角色卡启用了主控派工组，自动派工执行卡时只填对应的 route（或 "fallback"），不要填 model；未启用派工组时，${DISPATCH_MODEL_GUIDANCE}派二级主控填 lead: true，默认以当前模型渠道和型号启动本地只读会话，也可指定 model。需要任命特定机器人时才填 leadBotId，可用 task_lead_bots 查询。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。

@@ -4,7 +4,7 @@ import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js
 import { gitGuidance, workerGuidance } from "../../guidance/work-order.js";
 import { TEST_DATA_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
-import { memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
+import { MANAGED_REPORTING, memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, reportingRole, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isOrderWorker } from "../../store/work-order-identity.js";
 import { workOrder } from "../../store/work-order.js";
@@ -106,6 +106,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     const plane = root ? workOrder(service.store, root.id) : undefined;
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
+      const report = reportingRole(f);
+      if (report) lines.push("- " + MANAGED_REPORTING[report]);
       if (usesLeadTree(service.store, root.id) || plane?.leadTree) {
         // A Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
         const dispatch = plane?.sharedCheckout

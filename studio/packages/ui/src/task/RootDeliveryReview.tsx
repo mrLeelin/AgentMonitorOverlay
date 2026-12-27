@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { independentBotReview, managementRoot, reopenedCompletion, taskManagement, type Id, type ModelProfile, type SharedContextView, type Task, type TaskResult, type TaskWorkflow } from "@amo-studio/protocol";
+import { independentBotReview, managementRoot, reopenedCompletion, taskManagement, type Id, type ModelProfile, type Session, type SharedContextView, type Task, type TaskResult, type TaskWorkflow } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
@@ -87,12 +87,14 @@ export interface RootDeliveryHook extends RootDeliverySummary {
   reload(): void;
 }
 
-export function useRootDelivery(link: HostLink, task: Task, tasks: readonly Task[], enabled: boolean, full: boolean): RootDeliveryHook {
+export function useRootDelivery(link: HostLink, task: Task, tasks: readonly Task[], enabled: boolean, full: boolean, progressSessions?: readonly Session[]): RootDeliveryHook {
   const root = enabled ? deliveryRoot(task, tasks) : null;
   const rootId = root?.id ?? null;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const members = useMemo(() => new Set(rootId ? [rootId, ...taskManagement(tasks, rootId, { includeCompletedArchives: true }).descendants.map(row => row.id)] : []), [tasks, rootId]);
+  const sources = useMemo(() => new Set(progressSessions?.filter(s => s.taskId && s.taskId !== rootId && members.has(s.taskId) &&
+    s.kind === "main" && !s.parentId && !s.startedBy && !s.archivedAt && !s.holderRetired).map(s => s.id)), [progressSessions, members, rootId]);
   // A badge may still show the previous version when a new result arrives. Pin only the dialog's own response.
   const request = useMemo(() => ({ link, rootId, full }), [link, rootId, full]);
   const [snapshot, , reload] = useLiveResource<{ request: typeof request; value: TaskWorkflow } | null>({
@@ -105,6 +107,8 @@ export function useRootDelivery(link: HostLink, task: Task, tasks: readonly Task
       if (event.type === "bot-lead.changed") return members.has(event.taskId);
       if (event.type === "decision.upserted") return !!event.decision.taskId && members.has(event.decision.taskId);
       if (event.type === "session.upserted") return !!event.session.taskId && members.has(event.session.taskId);
+      if (!full && (event.type === "item.appended" || event.type === "item.updated") && event.item.type === "agent" && !event.item.streaming)
+        return sources.has(event.item.sessionId);
       return full && (event.type === "bots.changed" || event.type === "task.note.added" || event.type === "item.updated" && event.item.type === "user");
     },
     reloadDelay: 60,

@@ -121,17 +121,26 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
   }
 }
 
-export function assertReviewChecks(checks: TaskAcceptanceCheck[], scope: TaskTestScope | undefined, shared: boolean): void {
+/** The lead's progress view and the actual review must describe the same unresolved checks. */
+export function reviewCheckErrors(checks: TaskAcceptanceCheck[], scope: TaskTestScope | undefined, shared: boolean): string[] {
   const errors: string[] = [];
-  if (checks.some(row => row.status === "failed")) errors.push("交付仍有未通过的 failed 检查项，不能验收通过，请先修复并复测。");
+  const failed = checks.find(row => row.status === "failed");
+  if (failed) errors.push(`检查项「${failed.criterion}」未通过（failed），请先修复并复测。`);
   for (const row of checks) {
     if (row.deferTo && (!shared || row.status !== "unverified")) errors.push("待正式验证项缺少对应的共享验收阶段。");
     const separateHumanCheck = row.status === "needs-human" && row.nonBindingReason && !row.testEvidence;
     if ((scope || row.testEvidence) && row.status !== "verified" && !row.deferTo && !separateHumanCheck) {
-      errors.push("测试项尚未通过，请补证或为确需共享运行的未测项填写 deferTo=shared：" + row.criterion);
+      const action = !shared ? "本卡没有共享验收阶段，请补充实测证据。环境受限时请报告阻塞和所需入口。"
+        : row.status === "unverified" ? "请补充实测证据。确需共享运行时，在该项填写 deferTo=shared，写进说明不会生效。" : "请补充实测证据。";
+      errors.push(`测试项尚未通过（${row.criterion}）。${action}`);
     }
   }
-  if (errors.length) throw new HostError("conflict", [...new Set(errors)].join("\n"));
+  return [...new Set(errors)];
+}
+
+export function assertReviewChecks(checks: TaskAcceptanceCheck[], scope: TaskTestScope | undefined, shared: boolean): void {
+  const errors = reviewCheckErrors(checks, scope, shared);
+  if (errors.length) throw new HostError("conflict", errors.join("\n"));
 }
 
 /** The frozen row determines the entry and expected convergence policy, never the log alone. */
