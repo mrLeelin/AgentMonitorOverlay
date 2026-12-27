@@ -7,11 +7,32 @@ import { Store } from "../../store/store.js";
 import { reviewGit } from "../repository/review-repository.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { configureUnity, pauseUnity, unityControlSchema, unitySettings } from "./acceptance-settings.js";
-import { rejectedFrameClock, SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { rejectedFrameClock, rejectedOversizeChecks, SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
 import type { UnityProcessState } from "./shared-process.js";
 import { reviewCheckoutRoot, REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
 import { sequenceEditorEnv, verifySequenceResults } from "./shared-sequence.js";
 import { runMessage } from "./console-view.js";
+
+it("only rechecks the health of an otherwise complete resident run with a typed length rejection", () => {
+  const recipe = { kind: "sequence" as const, waitForCompletion: false };
+  const report = { execution: "reused", pid: 43, nunit: "passed", environment: "passed",
+    assertions: { state: "unverified", total: 1, passed: 0 } } as const;
+  const evidence = { nunitPassed: true, logVerified: false, completion: false, assertions: { complete: false, passed: false, count: 0 } };
+  const receipt: UnityProcessState = { state: "failed", onlyOversizeChecks: true, message: "CHECK 1 的 observed 长度 2399，上限 1800", evidence, report };
+  const eligible = (patch: Partial<UnityProcessState>) => rejectedOversizeChecks({ recipe, expectedChecks: 1 }, { ...receipt, ...patch });
+  expect(eligible({})).toBe(true);
+  expect(rejectedOversizeChecks({ recipe }, receipt)).toBe(false);
+  expect(rejectedOversizeChecks({ recipe, expectedChecks: 2 }, receipt)).toBe(false);
+  expect(rejectedOversizeChecks({ recipe: { ...recipe, kind: "test" }, expectedChecks: 1 }, receipt)).toBe(false);
+  for (const patch of [
+    { state: "ready" }, { onlyOversizeChecks: undefined }, { failureStage: "candidate" }, { failureStage: "environment" },
+    { report: { ...report, environment: "failed" } }, { report: { ...report, execution: "batch" } }, { report: { ...report, released: true } },
+    { report: { ...report, pid: undefined } }, { report: { ...report, nunit: "failed" } }, { report: { ...report, assertions: undefined } },
+    { report: { ...report, assertions: { ...report.assertions, samples: { matched: 0, total: 1 } } } },
+    { evidence: undefined }, { evidence: { ...evidence, nunitPassed: false } }, { evidence: { ...evidence, assertions: null } },
+    { evidence: { ...evidence, assertions: { ...evidence.assertions, complete: true } } }, { image: "png" }, { visualFailure: "sampling" },
+  ] satisfies Partial<UnityProcessState>[]) expect(eligible(patch)).toBe(false);
+});
 
 it("does not infer a recoverable clock rejection from words, missing data, a different recipe or other failed checks", () => {
   const recipe = { kind: "sequence" as const, waitForCompletion: false };

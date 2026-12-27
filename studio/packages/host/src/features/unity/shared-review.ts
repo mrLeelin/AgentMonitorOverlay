@@ -57,10 +57,18 @@ type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?
   screeningAt?: number; screenedCommit?: string; waitingEditorAt?: number;
   requested?: UnityAcceptanceMode; routeRevision?: number; backgroundAt?: number; canceled?: boolean;
   snapshot?: WorkingSnapshot; checkNote?: string; noGraphics?: true; requestSource?: UnityAcceptanceSource; peakBytes?: number;
-  resident?: boolean; instanceSince?: number; importing?: true; warmupDirectory?: string;
+  resident?: boolean; instanceSince?: number; preparedPid?: number; importing?: true; warmupDirectory?: string;
   interrupted?: true;
   recipe?: Pick<UnityRecipe, "kind" | "waitForCompletion"> };
 export type UnityReviewRun = Run;
+function processReport(run: Run, status: UnityProcessState) {
+  const report = status.report;
+  if (!report) return run.report;
+  // The Pipeline can disconnect while preparing the framework after a successful transition.
+  const replaced = run.preparedPid && report.execution && (report.execution !== "reused" || run.preparedPid !== report.pid);
+  const reuseReason = replaced ? `准备完成后，进程 ${run.preparedPid} 未能接手本轮测试。` : run.report?.reuseReason;
+  return reuseReason ? { ...report, reuseReason } : report;
+}
 const live = (run: Run) => ["preparing", "opening", "recording", "playing"].includes(run.state);
 export const needsBackground = (run: Run) => run.state === "queued" && run.requested === "foreground" && run.backgroundAt === undefined;
 const admission = (run: Run) => run.queuedAt ?? 0;
@@ -85,6 +93,22 @@ export function rejectedFrameClock(run: Pick<Run, "recipe" | "expectedChecks">, 
   return !!checks?.complete && checks.passed && checks.count > 0 && checks.count === report.assertions.passed &&
     checks.count === report.assertions.total && (run.expectedChecks === undefined || checks.count === run.expectedChecks) &&
     (!report.assertions.samples || report.assertions.samples.total === report.assertions.samples.matched);
+}
+
+// The runner saw every original CHECK before applying the length limit. Its bounded error
+// message and the surviving subset of checks cannot establish that on their own.
+export function rejectedOversizeChecks(run: Pick<Run, "recipe" | "expectedChecks">, status: UnityProcessState) {
+  const report = status.report, count = run.expectedChecks;
+  if (run.recipe?.kind !== "sequence" || !count || status.onlyOversizeChecks !== true || status.state !== "failed" ||
+      status.failureStage || status.visualFailure || status.image || status.video || status.visualAudit ||
+      !report?.pid || (report.execution !== "resident" && report.execution !== "reused") || report.released ||
+      report.environment !== "passed" || report.nunit !== "passed" || report.visual || report.visualIssue ||
+      report.assertions?.state !== "unverified" || report.assertions.total !== count ||
+      report.assertions.samples && report.assertions.samples.matched !== report.assertions.samples.total) return false;
+  const evidence = unityRunEvidence.safeParse(status.evidence);
+  if (!evidence.success || !evidence.data.nunitPassed || evidence.data.image || evidence.data.video) return false;
+  const checks = evidence.data.assertions;
+  return !!checks && !checks.complete && checks.count < count && checks.count === report.assertions.passed;
 }
 
 function hasImportCache(cwd: string) {
@@ -1127,7 +1151,7 @@ export class SharedUnityReviews {
           }
         }
         checkoutStart = Date.now();
-        const cwd = await this.prepare(run);
+        const cwd = await this.prepare(run, timings);
         timings.checkoutMs = Date.now() - checkoutStart;
         checkoutStart = undefined;
         if (!this.canAdvance(run) || canceled()) return;
@@ -1204,7 +1228,7 @@ export class SharedUnityReviews {
     if (status?.state === "ready" || status?.state === "failed") {
       if (!this.startProcess && this.background.busy) return;
       if (run.started) run.peakBytes = this.background.metrics.peakFor(run.id);
-      if (status.report) run.report = { ...status.report };
+      run.report = processReport(run, status);
       if (this.background.status.runId === run.id) {
         run.instanceSince = this.background.status.started;
         run.resident = true;
@@ -1243,7 +1267,7 @@ export class SharedUnityReviews {
       let retainFailed = state === "failed" && !failureStage && !run.canceled && run.report?.environment === "passed" &&
         !!run.report.pid && run.report.pid === this.background.status.pid && this.background.status.runId === run.id &&
         (run.report.nunit === "failed" || run.report.nunit === "passed" && run.report.assertions?.state === "failed" ||
-          rejectedFrameClock(run, status)) && !!recipe;
+          rejectedFrameClock(run, status) || rejectedOversizeChecks(run, status)) && !!recipe;
       if (state === "ready" || retainFailed) {
         try {
           if (status.image || status.evidence?.image) {
@@ -1256,6 +1280,9 @@ export class SharedUnityReviews {
           if (!run.project || relative(cwd, run.project)) throw conflict("验收使用的 Unity 工程目录与这版验收记录不匹配。");
           this.assertSharedCheckout(source, checkout);
           if (reviewRef(checkout) !== run.commit || reviewBranch(checkout)) throw conflict("验收期间共享验收树的提交已变化。");
+          if (retainFailed && (!this.background.owns(cwd) || !run.instanceSince || this.background.status.started !== run.instanceSince ||
+              this.background.status.state !== "idle" || this.background.status.runId !== run.id || this.background.status.pid !== run.report?.pid))
+            throw new UnityReviewFailure("environment", "收尾时无法核对本轮常驻 Editor 的归属。");
           if (this.background.owns(cwd)) {
             try { await checkLiveTree(checkout, cwd, run.commit); }
             catch (error) { throw new UnityReviewFailure("environment", error instanceof Error ? error.message : "验收树残留无法确认。"); }
@@ -1306,7 +1333,8 @@ export class SharedUnityReviews {
     }
     if (status && ["opening", "recording", "playing"].includes(status.state) &&
         (status.state !== run.state || status.message !== run.message || status.image !== run.image || status.video !== run.video || status.awaitingRecord !== run.awaitingRecord)) {
-      this.save({ ...run, state: status.state, message: status.message, image: status.image, video: status.video, report: status.report ?? run.report, awaitingRecord: status.awaitingRecord });
+      this.save({ ...run, state: status.state, message: status.message, image: status.image, video: status.video,
+        report: processReport(run, status), awaitingRecord: status.awaitingRecord });
     }
     // New runners share the Runtime PID. A live Runtime or an idle resident Editor says
     // nothing about whether this particular request is still being executed.
@@ -1457,44 +1485,66 @@ export class SharedUnityReviews {
     }
   }
 
-  private async prepare(run: Run): Promise<string> {
+  private async prepare(run: Run, timings: NonNullable<PlaneUnityRun["timings"]>): Promise<string> {
     this.requireRun(run);
     const { source, directory, checkout, cwd, unityDirectory } = this.runTree(run);
     if (!withinReviewPath(source, run.path) || withinReviewPath(source, directory) || withinReviewPath(directory, source)) {
       throw conflict("共享验收数据目录须在原 Git 仓库之外。");
     }
-    if (this.background.status.pid) {
+    const previousPid = this.background.status.pid;
+    run.preparedPid = undefined;
+    if (previousPid) {
+      const prepared = (reuseReason: string) => {
+        run.preparedPid = previousPid;
+        run.report = { reuseReason };
+        return cwd;
+      };
       const target = { ...run, cwd };
       const prior = this.background.owns(cwd) && reviewRef(checkout);
       const resident = this.background.resident;
-      if (prior && resident.canReuse({ ...target, commit: prior }) && resident.supports(target)) {
+      let reason = prior ? resident.reuseProblem({ ...target, commit: prior }) : "其他隔离工程或无法核实原版本。";
+      if (prior && !reason && !resident.supports(target)) reason = resident.status.reason ?? "本轮需要单次批处理。";
+      if (prior && !reason) {
+        let transitionStart: number | undefined;
         try {
+          reason = "无法核对常驻工作树。";
           this.assertSharedCheckout(source, checkout);
           await checkLiveTree(checkout, cwd, prior);
-          if (prior === run.commit) return cwd;
+          if (prior === run.commit) return prepared("常驻 Editor 已加载本轮版本。");
           const priorTree = commitTree(checkout, prior);
+          reason = "无法核对两次冻结的文件树。";
           if (priorTree && priorTree === commitTree(checkout, run.commit) && await resident.repin(target, prior, async () => {
             this.requireRun(run);
             this.assertSharedCheckout(source, checkout);
             if (!this.current(run) || this.runs().find(row => row.id === run.id)?.canceled) throw conflict("快照已失效。");
             await repinLiveTree(checkout, cwd, prior, run.commit);
-          })) return cwd;
-          const files = await liveChanges(checkout, cwd, prior, run.commit);
+          })) return prepared("两次快照的文件内容相同，已更新常驻工程的版本记录。");
+          const testSource = run.screenedCommit === run.commit && run.method?.startsWith("UnityTests.PlayMode.") ? run.unityTestSource : undefined;
+          reason = "变更超出可换版范围，或无法核实脚本和资源。";
+          const files = await liveChanges(checkout, cwd, prior, run.commit, testSource);
+          if (files) {
+            transitionStart = Date.now();
+            reason = "未能确认常驻 Editor 已加载新版本。";
+          }
           if (files && await resident.transition(target, prior, files, async () => {
             this.requireRun(run);
             this.assertSharedCheckout(source, checkout);
             if (!this.current(run) || this.runs().find(row => row.id === run.id)?.canceled) throw conflict("换版申请已失效。");
-            await syncLiveTree(checkout, cwd, prior, run.commit, files);
+            await syncLiveTree(checkout, cwd, prior, run.commit, files, testSource);
           })) {
+            reason = "换版后未通过工作树核验。";
             await checkLiveTree(checkout, cwd, run.commit);
-            return cwd;
+            return prepared(files[0]!.startsWith("Packages/") ? "已在常驻 Editor 中更新并核对登记的嵌入包测试脚本。" :
+              `已在常驻 Editor 中更新并核对 ${files.length} 个脚本或资源。`);
           }
-        } catch { /* Close before any checkout normalization. */ }
+        } catch { /* Report the failing stage, never raw Git output or Pipeline commands. */ }
+        finally { if (transitionStart !== undefined) timings.transitionMs = Date.now() - transitionStart; }
       }
+      run.report = { reuseReason: `未复用进程 ${previousPid}。${reason}` };
       await resident.release();
       this.requireRun(run);
       if (!this.current(run) || this.runs().find(row => row.id === run.id)?.canceled) throw conflict("换版申请已失效。");
-    }
+    } else if (!this.startProcess) run.report = { reuseReason: "准备工程时没有可用的常驻 Editor。" };
     const fresh = !lstatSync(checkout, { throwIfNoEntry: false });
     if (fresh) {
       await mkdir(directory, { recursive: true });

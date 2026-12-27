@@ -20,7 +20,8 @@ const unityVersion = "6000.3.6f1";
 type Request = Pick<UnityLaunch, "mode" | "cwd" | "editor" | "method" | "buildTarget"> & { noGraphics?: true };
 export type ResidentTarget = Pick<UnityLaunch, "cwd" | "editor" | "commit" | "buildTarget" | "noGraphics">;
 type Target = ResidentTarget;
-type Instance = Target & { child: ChildProcess; cli: string; ctx: ResidentContext; exited: Promise<void>; logPath: string; started: number; runId?: string; stopping?: Promise<void>; reloaded?: string };
+type Instance = Target & { child: ChildProcess; cli: string; ctx: ResidentContext; exited: Promise<void>; logPath: string; started: number; runId?: string; stopping?: Promise<void>;
+  reloaded?: { nonce: string; runId: string; logStart: number } };
 type Status = { state: "idle" | "running" | "closed"; pid?: number; editor?: string; cwd?: string; buildTarget?: Target["buildTarget"]; logPath?: string; runId?: string; started?: number; reason?: string };
 
 function regularText(path: string, limit = 128 * 1024) {
@@ -169,7 +170,7 @@ async function copyLog(s: Instance, dir: string, from: number, nonce?: string) {
       if (line === "AMO_RESIDENT_BEGIN " + nonce && markers === 0) markers++;
       else if (line === "AMO_RESIDENT_STARTED " + nonce && markers === 1) markers++;
       else if (line === "AMO_RESIDENT_END " + nonce && markers === 2) markers++;
-      else if (/^AMO_RESIDENT_/.test(line) || markers !== 2 && /^AMO_UNITY_(RUN_READY|CHECK |RUN_COMPLETE)/.test(line))
+      else if (/^AMO_RESIDENT_/.test(line.trimStart()) || markers !== 2 && /^AMO_UNITY_(RUN_READY|CHECK |RUN_COMPLETE)/.test(line.trimStart()))
         throw new UnityBuildFailure("后台 Unity 日志混入其他轮次的测试回执。");
     }
   } finally { lines.close(); source.destroy(); }
@@ -244,10 +245,17 @@ export class ResidentUnity {
     return this.reason === undefined;
   }
 
-  canReuse(target: Target): boolean {
+  reuseProblem(target: Target): string | undefined {
     const s = this.current;
-    return !!s && !this.active && !s.stopping && !relative(s.cwd, target.cwd) && !relative(s.editor, target.editor) &&
-      s.commit === target.commit && s.buildTarget === target.buildTarget && s.noGraphics === target.noGraphics && connected(s);
+    if (!s || s.stopping || this.active) return "常驻 Editor 不在空闲状态。";
+    if (relative(s.cwd, target.cwd) || relative(s.editor, target.editor)) return "隔离工程或 Editor 路径已变化。";
+    if (s.commit !== target.commit) return "常驻 Editor 的版本与隔离工作树不符。";
+    if (s.buildTarget !== target.buildTarget || s.noGraphics !== target.noGraphics) return "构建平台或图形模式已变化。";
+    if (!connected(s)) return "无法核对常驻 Editor 的 Pipeline 连接。";
+  }
+
+  canReuse(target: Target): boolean {
+    return !this.reuseProblem(target);
   }
 
   /** A freshly frozen snapshot can have the same tree with a different commit id. The checkout owner
@@ -275,20 +283,22 @@ export class ResidentUnity {
 
   /** The checkout owner validates the Git inputs and supplies a narrow sync operation. A project or build
    * target change always needs an exit. A failed handshake never authorizes continuing with old assemblies. */
-  async transition(target: Target, oldCommit: string, relativeAssetPaths: readonly string[], sync: () => Promise<void>): Promise<boolean> {
+  async transition(target: Target & { id?: string }, oldCommit: string, relativeAssetPaths: readonly string[], sync: () => Promise<void>): Promise<boolean> {
     const s = this.current;
     const paths = [...relativeAssetPaths];
     if (!s || oldCommit === target.commit || !eligibleChanges(paths) || !this.canReuse({ ...target, commit: oldCommit })) return false;
     const attempt = this.active = new AbortController();
     const nonce = randomUUID();
     try {
+      const logStart = (await verifyFile(s.logPath)).size;
       await transitionAssets(s.cwd, s.ctx, paths, nonce, script => command(s, script, attempt.signal), sync,
         () => checkReady(s, attempt.signal, nonce));
       attempt.signal.throwIfAborted();
       if (s !== this.current || !connected(s)) throw new UnityBuildFailure("切换版本时后台进程已变化。");
       s.commit = target.commit;
       // Transition already required a new domain. Recheck its receipt at dispatch instead of reloading twice.
-      s.reloaded = nonce;
+      // Only the request that performed the transition may claim its compilation log and reload receipt.
+      s.reloaded = target.id ? { nonce, runId: target.id, logStart } : undefined;
       return true;
     } catch {
       this.reason = "无法确认常驻 Editor 已完整加载新版本，退出后重新准备本轮。";
@@ -378,16 +388,17 @@ export class ResidentUnity {
       cancel.throwIfAborted();
       s = previous ?? await this.launch(dirname(dirname(dir)), spec, cancel);
       s.runId = spec.runId;
-      if (previous) from = (await verifyFile(s.logPath)).size;
+      const transition = previous?.reloaded?.runId === spec.runId ? previous.reloaded : undefined;
+      if (previous) from = transition?.logStart ?? (await verifyFile(s.logPath)).size;
       await started(s.ctx.pid);
       const nonce = randomUUID();
-      if (previous && !s.reloaded) {
+      if (previous && !transition) {
         // Reload can tear down the Pipeline socket before its response arrives. The nonce in SessionState
         // and the cleared AppDomain marker, checked together after reconnect, are the actual receipt.
         const reload = await command(s, reloadScript(s.ctx, nonce), cancel).catch(() => undefined);
         if (reload !== undefined && reload !== "requested") throw new UnityBuildFailure("后台 Unity 状态有残留，已停止复用。");
         await checkReady(s, cancel, nonce);
-      } else await checkReady(s, cancel, s.reloaded);
+      } else await checkReady(s, cancel, transition?.nonce);
       s.reloaded = undefined;
       const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])] } as const;
       const reply = await command(s, testScript(s.ctx, request), cancel);

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { ready, text, type ResidentContext } from "./resident-context.js";
 
 type Asset = { path: string; hash: string; guid: string; meta: string; dependency: string; assembly: string; loaded: string };
 
 export function eligibleChanges(paths: readonly string[]) {
   return paths.length > 0 && paths.length <= 8 && new Set(paths.map(p => p.toLowerCase())).size === paths.length &&
-    paths.every(path => path.length <= 220 && path.startsWith("Assets/") && /\.(cs|prefab)$/.test(path) &&
+    paths.every(path => path.length <= 220 && (path.startsWith("Assets/") && /\.(cs|prefab)$/.test(path) ||
+      paths.length === 1 && /^Packages\/[a-z0-9]+(?:[.-][a-z0-9]+)+\/Tests\/.+\.cs$/.test(path)) &&
       path.split("/").every(part => part.length && !part.startsWith(".") && !/[ .]$|[\0-\x1f<>:"\\|?*]/.test(part)));
 }
 
@@ -15,6 +16,31 @@ async function ordinary(path: string, max: number) {
   const info = await lstat(path);
   if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > max || relative(path, await realpath(path))) throw new Error("换版资源缺失、过大或路径不一致。");
   return readFile(path);
+}
+
+// A package can contain both runtime and test assemblies. Only accept an unambiguous test
+// definition below Tests/ and verify Unity resolved the very same file at each handshake.
+export async function embeddedTestAssembly(cwd: string, path: string) {
+  const root = path.split("/").slice(0, 2).join("/");
+  for (let dir = posix.dirname(path); dir.startsWith(root + "/Tests"); dir = posix.dirname(dir)) {
+    const definitions = (await readdir(join(cwd, dir))).filter(name => /\.asm(def|ref)$/i.test(name));
+    if (!definitions.length) continue;
+    if (definitions.length !== 1 || !definitions[0]!.endsWith(".asmdef")) break;
+    const definition = dir + "/" + definitions[0];
+    const bytes = await ordinary(join(cwd, definition), 256 * 1024);
+    const { name, optionalUnityReferences } = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+    if (typeof name === "string" && name.trim() && Array.isArray(optionalUnityReferences) && optionalUnityReferences.includes("TestAssemblies"))
+      return { root, definition, name };
+    break;
+  }
+  throw new Error("无法确认嵌入包测试脚本所属的测试程序集。");
+}
+
+// The Editor may report the short project junction or its physical path.
+async function sameProjectPath(cwd: string, project: string, expected: string, value: unknown) {
+  if (typeof value !== "string" || !value) return false;
+  const actual = resolve(project, value), physical = join(cwd, expected);
+  return (!relative(physical, actual) || !relative(join(project, expected), actual)) && !relative(physical, await realpath(actual));
 }
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -59,7 +85,13 @@ function observe(ctx: ResidentContext, paths: readonly string[]) {
     '        }',
     '        loaded = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(state.ToString()))).Replace("-", "").ToLowerInvariant();',
     '    }',
-    '    assets.Add(new { path, hash, guid, dependency = dep.ToString(), assembly, loaded });',
+    ...(paths[0]!.startsWith("Packages/") ? [
+      '    var packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(path);',
+      '    if (packageInfo == null || packageInfo.source != UnityEditor.PackageManager.PackageSource.Embedded ||',
+      '        packageInfo.name != path.Split(\'/\')[1] || packageInfo.assetPath != "Packages/" + packageInfo.name) return "package";',
+      '    var definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(path);',
+      '    assets.Add(new { path, hash, guid, dependency = dep.ToString(), assembly, loaded, packageInfo.resolvedPath, definition });',
+    ] : ['    assets.Add(new { path, hash, guid, dependency = dep.ToString(), assembly, loaded });']),
     '}',
     '}',
     'return assets;',
@@ -79,6 +111,13 @@ async function readAssets(cwd: string, ctx: ResidentContext, paths: readonly str
   }
   const observed = await send(observe(ctx, paths));
   if (!Array.isArray(observed) || observed.length !== paths.length) throw new Error("无法确认已加载的换版资源。");
+  if (paths[0]!.startsWith("Packages/")) {
+    const test = await embeddedTestAssembly(cwd, paths[0]!);
+    const actual = observed[0];
+    if (actual?.assembly !== test.name || typeof actual.resolvedPath !== "string" || !isAbsolute(actual.resolvedPath) ||
+        !await sameProjectPath(cwd, ctx.project, test.root, actual.resolvedPath) ||
+        !await sameProjectPath(cwd, ctx.project, test.definition, actual.definition)) throw new Error("Editor 加载的测试包或程序集与冻结版本不一致。");
+  }
   return expected.map((row, i): Asset => {
     const actual = observed[i];
     if (actual?.path !== row.path || actual.hash !== row.hash || actual.guid !== row.guid || typeof actual.dependency !== "string" ||

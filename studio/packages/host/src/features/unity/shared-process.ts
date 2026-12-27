@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings, UnityImageFormat, UnityRunReport } from "@amo-studio/protocol";
 import type { UnityRecipe, UnityRunEvidence } from "../../plugins/unity.js";
-import { UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
+import { bindingSamples, UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
 import { readUnityFailureDiagnostics, UnityBuildFailure } from "./diagnostics.js";
 import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError, NUnitResultError, runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
 export type UnityLaunch = { recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
-export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
+export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; onlyOversizeChecks?: true; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
   try {
@@ -22,19 +22,36 @@ export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> 
       if (seconds !== undefined) timings.testMs = Number(seconds) * 1000;
     } finally { await file.close(); }
   } catch { /* The Editor can exit before NUnit writes a result. */ }
-  const stream = createReadStream(join(dir, "editor.log"), { encoding: "utf8", end: 32 * 1024 * 1024 });
+  const stream = createReadStream(join(dir, "editor.log"), { encoding: "utf8" });
+  let scriptBuild = false, buildMs: number | undefined;
   try {
     for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
-      const seconds = /^Asset Pipeline Refresh .*?Total: (\d+(?:\.\d+)?) seconds.*InitialRefreshV2/.exec(line)?.[1];
-      if (seconds !== undefined) { timings.importMs = Number(seconds) * 1000; break; }
-      if (line.startsWith(UNITY_READY)) break;
+      // An incremental Bee build may finish outside the refresh that reports "compile time".
+      // Prefer the actual ScriptAssemblies steps, never add the two overlapping measurements.
+      if (line.startsWith("Starting: ") && line.includes("bee_backend")) scriptBuild = /\sScriptAssemblies\s*$/.test(line);
+      if (scriptBuild && line.startsWith("*** Tundra ")) {
+        const seconds = /^\*\*\* Tundra (?:build success|build failed|requires additional run) \((\d+(?:\.\d+)?) seconds\)/.exec(line)?.[1];
+        if (seconds !== undefined) buildMs = (buildMs ?? 0) + Math.round(Number(seconds) * 1000);
+        scriptBuild = false;
+      }
+      // Unity can report several refreshes on either side of Play Mode. Reload profiling
+      // already includes the domain work in the scripting summary, so count it only once.
+      const reload = /^Domain Reload Profiling:\s*(\d+(?:\.\d+)?)\s*ms\s*$/.exec(line)?.[1];
+      if (reload !== undefined) timings.reloadMs = (timings.reloadMs ?? 0) + Number(reload);
+      const compile = /^\s*Scripting: domain reloads=\d+,.*?\bcompile time=(\d+(?:\.\d+)?)\s*ms\b/.exec(line)?.[1];
+      if (compile !== undefined) timings.compileMs = (timings.compileMs ?? 0) + Number(compile);
+      if (timings.importMs === undefined) {
+        const seconds = /^Asset Pipeline Refresh .*?Total: (\d+(?:\.\d+)?) seconds.*InitialRefreshV2/.exec(line)?.[1];
+        if (seconds !== undefined) timings.importMs = Number(seconds) * 1000;
+      }
     }
   } catch { /* The Editor can exit before writing a log. */ }
   finally { stream.destroy(); }
+  if (buildMs !== undefined) timings.compileMs = buildMs;
   return timings;
 }
 
-export async function readUnityChecks(path: string, ordered = false, expected?: number) {
+async function readRunnerChecks(path: string, ordered: boolean, expected?: number) {
   const reader = new UnityCheckReader(ordered);
   const stream = createReadStream(path, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
@@ -42,19 +59,17 @@ export async function readUnityChecks(path: string, ordered = false, expected?: 
   return reader.result(expected);
 }
 
+export async function readUnityChecks(path: string, ordered = false, expected?: number) {
+  const { onlyOversizeChecks: _, ...outcome } = await readRunnerChecks(path, ordered, expected);
+  return outcome;
+}
+
 export function summarizeAssertions(outcome: Awaited<ReturnType<typeof readUnityChecks>>, expected?: number): UnityRunReport["assertions"] {
   const passed = outcome.checks.filter(row => row.passed).length;
   let total = 0, matched = 0;
   for (const check of outcome.checks) {
-    try {
-      const binding = JSON.parse(check.observed);
-      if (!binding?.entry || !Array.isArray(binding.samples)) continue;
-      for (const sample of binding.samples) {
-        if (typeof sample?.input !== "string" || typeof sample.expected !== "string" || typeof sample.display !== "string") continue;
-        total++;
-        if (sample.expected === sample.display) matched++;
-      }
-    } catch { /* Ordinary observations are plain text. */ }
+    const samples = bindingSamples(check.observed);
+    if (samples) { total += samples.total; matched += samples.matched; }
   }
   return { state: !outcome.complete || !outcome.checks.length ? "unverified" : passed === outcome.checks.length ? "passed" : "failed",
     total: expected ?? outcome.checks.length, passed, ...(total > 0 && { samples: { total, matched } }) };
@@ -110,7 +125,8 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     await rename(file + ".tmp", file);
   };
   let image: UnityImageFormat | undefined, message: string | undefined, failureStage: PlaneUnityRun["failureStage"];
-  let sequenceStarted = false, resident = false;
+  let sequenceStarted = false, resident = false, onlyOversizeChecks = false;
+  let parsedChecks: Awaited<ReturnType<typeof readRunnerChecks>> | undefined;
   const evidence: UnityRunEvidence = { nunitPassed: false, logVerified: false, video: false, completion: false, assertions: null };
   const report: UnityRunReport = {};
   let sequenceEncoding = false;
@@ -128,7 +144,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     }
   };
   let genericNunitMessage: string | undefined;
-  let editorMs: number | undefined, encodingMs: number | undefined, kitLoaded: boolean | undefined, visualAudit: PlaneUnityRun["visualAudit"];
+  let editorMs: number | undefined, testReadyMs: number | undefined, encodingMs: number | undefined, kitLoaded: boolean | undefined, visualAudit: PlaneUnityRun["visualAudit"];
   try {
     managed?.signal.throwIfAborted();
     const test = batchTestName(spec.method, spec.mode);
@@ -156,8 +172,10 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
         const waiting = report.execution === "resident" || report.execution === "reused";
         return write({ state: "opening", editorPid, report, message: waiting ? "正在等待后台 Unity 就绪，尚未执行测试。" : testing });
       };
-      resident = !!managed && await managed.run(spec, onStart, () =>
-        write({ state: "playing", editorPid: report.pid, report, message: testing })) === "completed";
+      resident = !!managed && await managed.run(spec, onStart, () => {
+        testReadyMs = Date.now() - started;
+        return write({ state: "playing", editorPid: report.pid, report, message: testing });
+      }) === "completed";
       if (!resident) await runSequenceEditor(dir, spec, test, onStart, managed?.signal);
       else report.environment = "passed";
       managed?.signal.throwIfAborted();
@@ -172,11 +190,15 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       if (diagnostics?.category === "compile" || diagnostics?.category === "environment") throw new Error(diagnostics.summary);
       evidence.logVerified = true;
     } else {
-      const outcome = await readUnityChecks(log, true, spec.expectedChecks);
+      const outcome = parsedChecks = await readRunnerChecks(log, true, spec.expectedChecks);
       report.assertions = summarizeAssertions(outcome, spec.expectedChecks);
       evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.every(row => row.passed) };
       if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
-        throw new Error(`本轮记录了 ${outcome.checks.length} 项断言，候选交付固定了 ${spec.expectedChecks} 项。${outcome.protocolError ?? ""}`);
+        // This exception still rejects the run. Only a fully completed resident request
+        // may ask the Host to check the process, never a diagnostic reread after a failure.
+        onlyOversizeChecks = resident && !!report.pid && (report.execution === "resident" || report.execution === "reused") &&
+          report.environment === "passed" && report.nunit === "passed" && outcome.onlyOversizeChecks === true;
+        throw new Error(`本轮要求 ${spec.expectedChecks} 项断言，可核对 ${outcome.checks.length} 项。${outcome.protocolError ?? ""}`);
       }
       if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row) => !row.passed)) {
         throw new Error(outcome.protocolError ?? "本轮 Editor 日志缺少完整且通过的逐项实测回执。");
@@ -208,7 +230,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       if (test && (await stat(join(dir, "tests.xml")).catch(() => undefined))?.isFile()) await verifyNunit(test).catch(() => {});
     }
     if (!managed?.signal.aborted && sequenceStarted && !sequenceEncoding && spec.recipe?.kind === "sequence") {
-      const outcome = await readUnityChecks(log, true, spec.expectedChecks).catch(() => undefined);
+      const outcome = parsedChecks ?? await readUnityChecks(log, true, spec.expectedChecks).catch(() => undefined);
       if (outcome) {
         report.assertions = summarizeAssertions(outcome, spec.expectedChecks);
         evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.length > 0 && outcome.checks.every(row => row.passed) };
@@ -246,8 +268,9 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   // A resident runner owns the checkout between tests, but its current NUnit file and log
   // belong to this run and should explain a failed assertion just like a one-shot run.
   if (sequenceStarted && !managed?.signal.aborted && ((!image && !evidence.logVerified) || message)) {
-    const diagnostics = await readUnityFailureDiagnostics(dir, spec.mode).catch(() => undefined);
+    const diagnostics = await readUnityFailureDiagnostics(dir, spec.mode, onlyOversizeChecks).catch(() => { onlyOversizeChecks = false; return undefined; });
     if (diagnostics) {
+      onlyOversizeChecks = false;
       if (diagnostics.category === "environment") failureStage = "environment";
       if (diagnostics.category === "nunit" && genericNunitMessage && genericNunitMessage === message) {
         message = diagnostics.summary;
@@ -256,7 +279,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       }
     }
   }
-  const timings = sequenceStarted ? { editorMs, encodingMs, ...await readUnityTimings(dir) } : undefined;
+  const timings = sequenceStarted ? { editorMs, testReadyMs, encodingMs, ...await readUnityTimings(dir) } : undefined;
   if (managed?.signal.aborted) {
     message = managed.signal.reason instanceof Error ? managed.signal.reason.message : "后台验收已停止，本轮没有通过。";
     failureStage = "environment";
@@ -264,5 +287,5 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   if (image) evidence.image = image;
   // The state describes runner completion for existing diagnostics readers. Host publishes the verdict after plugin assessment.
   await write({ state: (image || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit, visualFailure, report,
-    ...(image && { image }), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
+    ...(onlyOversizeChecks && !failureStage && { onlyOversizeChecks: true }), ...(image && { image }), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
 }

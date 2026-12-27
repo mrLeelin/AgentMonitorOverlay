@@ -3,6 +3,7 @@ import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PlaneUnityRun } from "@amo-studio/protocol";
+import { UNITY_CHECK } from "../../plugins/unity-checks.js";
 import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-contract.js";
 
 export class UnityBuildFailure extends Error {}
@@ -110,7 +111,7 @@ async function readNunitFailure(testsXmlPath: string, platform: string): Promise
   return { details, empty: false };
 }
 
-async function scanEditorLog(logPath: string) {
+async function scanEditorLog(logPath: string, checkedRows = false) {
   const info = await stat(logPath).catch(() => null);
   if (!info?.isFile() || !info.size) return;
   const compile: string[] = [];
@@ -124,6 +125,8 @@ async function scanEditorLog(logPath: string) {
     let lineNo = 0;
     for await (const raw of lines) {
       lineNo++;
+      // Once the runner verified the CHECK envelopes, their observed strings are sample data.
+      if (checkedRows && raw.startsWith(UNITY_CHECK)) continue;
       const line = raw.trim();
       if (!line) continue;
       if (COMPILE_ERROR.test(line)) {
@@ -153,11 +156,11 @@ export async function inspectInitialImport(dir: string) {
 }
 
 /** Extract concise compile/NUnit/environment failure details from a Unity run directory for leads and status notices. */
-export async function readUnityFailureDiagnostics(dir: string, mode?: PlaneUnityRun["mode"]): Promise<UnityFailureDiagnostics | undefined> {
+export async function readUnityFailureDiagnostics(dir: string, mode?: PlaneUnityRun["mode"], checkedRows = false): Promise<UnityFailureDiagnostics | undefined> {
   const platform = mode === "editmode" ? "EditMode" : mode === "compile" ? "NUnit" : "PlayMode";
   const [nunit, log] = await Promise.all([
     readNunitFailure(join(dir, "tests.xml"), platform),
-    scanEditorLog(join(dir, "editor.log")),
+    scanEditorLog(join(dir, "editor.log"), checkedRows),
   ]);
   if (log?.compile.length) {
     const details = log.compile;

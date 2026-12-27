@@ -326,6 +326,12 @@ windows("rejects delayed visual output outside this run and retires the instance
   expect(resident.status.state).toBe("closed");
 });
 
+windows("rejects whitespace-prefixed trailing markers even when the report reader would trim them", async () => {
+  extra = "  AMO_UNITY_RUN_COMPLETE\n";
+  await expect(execute("a")).rejects.toThrow("其他轮次");
+  expect(resident.status.state).toBe("closed");
+});
+
 windows("discards the process on an interrupted Git handoff and cannot use the previous assembly", async () => {
   await execute("a");
   const target = { ...launch("b"), commit: "b".repeat(40) };

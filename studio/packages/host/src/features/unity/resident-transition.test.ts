@@ -11,6 +11,9 @@ const guid = "abcdef0123456789".repeat(2);
 const nonce = "attempt";
 const scriptPath = "Assets/Tests/Test.cs";
 const prefabPath = "Assets/Widget.prefab";
+const packageRoot = "Packages/com.example.tests";
+const packageScript = packageRoot + "/Tests/PlayMode/Render.cs";
+const packageDefinition = packageRoot + "/Tests/Render.asmdef";
 const metadata = "fileFormatVersion: 2\nguid: " + guid + "\n";
 
 beforeEach(() => {
@@ -23,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => removeTempDir(cwd));
 
-function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "mvid" | "attachment" | "assembly" | "dependency" | "metadata" | "no-op" | "sync" | "reload") {
+function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "mvid" | "attachment" | "assembly" | "dependency" | "metadata" | "no-op" | "sync" | "reload" | "foreignPackage" | "definition") {
   const phases: string[] = [];
   let before = true;
   const send = vi.fn(async (script: string) => {
@@ -37,9 +40,11 @@ function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "m
     return paths.map(path => {
       const bytes = readFileSync(join(cwd, path));
       const value = before || reject === "mvid" ? "1" : "2";
-      const loaded = path === scriptPath ? value.repeat(8) + "-3429-4439-a8de-4144d33b0258" : value.repeat(64);
+      const loaded = path.endsWith(".cs") ? value.repeat(8) + "-3429-4439-a8de-4144d33b0258" : value.repeat(64);
       return { path, hash: createHash("sha256").update(bytes).digest("hex"), guid: !before && reject === "attachment" ? "e".repeat(32) : guid,
         dependency: (before || reject === "dependency" ? "c" : "d").repeat(32), loaded,
+        ...(path === packageScript && { resolvedPath: join(cwd, reject === "foreignPackage" ? "Library/PackageCache/com.example.tests" : packageRoot),
+          definition: !before && reject === "definition" ? "Assets/Other.asmdef" : packageDefinition }),
         assembly: path === prefabPath ? "" : !before && reject === "assembly" ? "Changed" : "User.Tests" };
     });
   });
@@ -63,9 +68,41 @@ function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "m
 
 it("rejects out-of-scope files, aliases, duplicates and oversized batches", () => {
   for (const paths of [[], ["../x.cs"], ["Assets/sub/../y.cs"], ["Assets/a\\b.cs"], ["Assets/.x.cs"], ["Assets/a.cs.meta"],
-    ["Assets/sub:/x.cs"], ["Assets/S.cs", "Assets/s.cs"], ["Packages/a.cs"], Array.from({ length: 9 }, (_, i) => "Assets/" + i + ".cs")])
+    ["Assets/sub:/x.cs"], ["Assets/S.cs", "Assets/s.cs"], ["Packages/a.cs"], [packageRoot + "/Runtime/App.cs"], [packageRoot + "/Tests/Widget.prefab"],
+    ["Packages/com.example@1.0/Tests/Test.cs"], [packageScript, scriptPath], [packageScript, packageRoot + "/Tests/Another.cs"],
+    [packageRoot + "/Tests/../Runtime/Other.cs"], Array.from({ length: 9 }, (_, i) => "Assets/" + i + ".cs")])
     expect(eligibleChanges(paths)).toBe(false);
   expect(eligibleChanges(["Assets/测试/奖励.prefab", "Assets/A B.cs"])).toBe(true);
+});
+
+it("requires an embedded package and the same resolved test assembly before and after the reload", async () => {
+  mkdirSync(join(cwd, packageRoot, "Tests/PlayMode"), { recursive: true });
+  writeFileSync(join(cwd, packageScript), "v1");
+  writeFileSync(join(cwd, packageScript + ".meta"), metadata);
+  const define = (name: string) => writeFileSync(join(cwd, packageDefinition), JSON.stringify({ name, optionalUnityReferences: ["TestAssemblies"] }));
+  define("Other.Tests");
+  const mismatch = fixture([packageScript]);
+  await expect(mismatch.run()).rejects.toThrow(/冻结版本/);
+  expect(mismatch.sync).not.toHaveBeenCalled();
+  define("User.Tests");
+  const foreign = fixture([packageScript], "foreignPackage");
+  await expect(foreign.run()).rejects.toThrow(/冻结版本/);
+  expect(foreign.sync).not.toHaveBeenCalled();
+  const f = fixture([packageScript]);
+  await f.run();
+  expect(f.phases).toEqual(["before", "freeze", "sync", "import", "reload", "after"]);
+  for (const index of [0, 3]) {
+    const command = f.send.mock.calls[index]![0];
+    expect(command).toContain("PackageInfo.FindForAssetPath(path)");
+    expect(command).toContain("PackageSource.Embedded");
+    expect(command).toContain("GetAssemblyDefinitionFilePathFromScriptPath");
+  }
+  for (const issue of ["definition", "mvid", "assembly", "dependency"] as const) {
+    writeFileSync(join(cwd, packageScript), "v1");
+    const failed = fixture([packageScript], issue);
+    await expect(failed.run()).rejects.toThrow();
+    expect(failed.sync).toHaveBeenCalledOnce();
+  }
 });
 
 it("finishes both the managed module and prefab handshakes before a new Git version is reusable", async () => {

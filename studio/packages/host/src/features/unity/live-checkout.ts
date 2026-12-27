@@ -4,7 +4,7 @@ import { emptyDirectoryTree, isRegeneratedSetting } from "./generated.js";
 import { join, relative } from "node:path";
 import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
-import { eligibleChanges } from "./resident-transition.js";
+import { eligibleChanges, embeddedTestAssembly } from "./resident-transition.js";
 
 const invoke = (checkout: string, ...args: string[]) => git(checkout, [...gitConfig, ...args], 4 * 1024 * 1024, 30_000);
 const safeCommit = (id: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id);
@@ -24,6 +24,22 @@ async function frozenPackage(root: string, cwd: string, commit: string, key: str
   if (!await ordinary(root, manifest) || !/^100644 blob /.test(await invoke(root, "ls-tree", "-z", commit, "--", manifest))) return false;
   const declaration = JSON.parse(await invoke(root, "show", commit + ":" + manifest));
   return declaration.name === key && isDeepStrictEqual(declaration.dependencies ?? {}, {});
+}
+
+const embeddedLock = (entry: unknown, key: string) => isDeepStrictEqual(entry, { version: "file:" + key, depth: 0, source: "embedded", dependencies: {} });
+
+// The committed lock can predate Unity's first import of the embedded package. Check the
+// actual lock as well as the immutable declarations, even when Git reports no lock change.
+async function frozenTestPackage(root: string, cwd: string, commit: string, prefix: string, path: string) {
+  const key = path.split("/")[1]!;
+  const lock = prefix + "Packages/packages-lock.json";
+  if (!await frozenPackage(root, cwd, commit, key) || !await ordinary(root, lock) ||
+      !embeddedLock(JSON.parse(await readFile(join(root, lock), "utf8")).dependencies[key], key)) return false;
+  const { definition } = await embeddedTestAssembly(cwd, path);
+  const files = [prefix + path + ".meta", prefix + definition, prefix + definition + ".meta"];
+  if (!await ordinary(root, files[2]!)) return false;
+  const entries = paths(await invoke(root, "--literal-pathspecs", "ls-tree", "-z", commit, "--", ...files));
+  return files.every(file => entries.some(entry => entry.startsWith("100644 blob ") && entry.endsWith("\t" + file)));
 }
 
 // Unity adds this sidecar on first import even if the package was frozen without it.
@@ -54,8 +70,7 @@ async function matchesInput(root: string, cwd: string, commit: string, name: str
     const keys = Object.keys(lock.dependencies).filter(key => !Object.hasOwn(oldLock.dependencies, key));
     if (!keys.length || keys.length > 8) return false;
     for (const key of keys) {
-      if (!await frozenPackage(root, cwd, commit, key) ||
-          !isDeepStrictEqual(lock.dependencies[key], { version: "file:" + key, depth: 0, source: "embedded", dependencies: {} })) return false;
+      if (!await frozenPackage(root, cwd, commit, key) || !embeddedLock(lock.dependencies[key], key)) return false;
       delete lock.dependencies[key];
     }
     return isDeepStrictEqual(oldLock, lock);
@@ -120,8 +135,8 @@ export async function repinLiveTree(checkout: string, cwd: string, from: string,
   await checkLiveTree(checkout, cwd, to);
 }
 
-/** No additions, deletes, mode changes, links, settings or package changes can pass this transition. */
-export async function liveChanges(checkout: string, cwd: string, from: string, to: string) {
+/** Package changes are limited to a single, explicitly registered test script. */
+export async function liveChanges(checkout: string, cwd: string, from: string, to: string, testSource?: string) {
   if (!safeCommit(from) || !safeCommit(to) || from === to || !withinReviewPath(checkout, cwd)) return;
   const prefix = cwd === checkout ? "" : pathKey(relative(checkout, cwd)) + "/";
   const rows = paths(await invoke(checkout, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to));
@@ -132,23 +147,26 @@ export async function liveChanges(checkout: string, cwd: string, from: string, t
     const file = rows[i + 1]!;
     if (!entry || !file.startsWith(prefix) || !eligibleChanges([file.slice(prefix.length)]) || !await ordinary(checkout, file) ||
         !await ordinary(checkout, file + ".meta")) return;
+    const path = file.slice(prefix.length);
+    if (path.startsWith("Packages/") && (rows.length !== 2 || !testSource || file !== pathKey(testSource) ||
+        !await frozenTestPackage(checkout, cwd, from, prefix, path).catch(() => false))) return;
     const size = Number(await invoke(checkout, "cat-file", "-s", entry[2]!));
     if (!size || size > 4 * 1024 * 1024) return;
     const filter = paths(await invoke(checkout, "check-attr", "-z", "filter", "working-tree-encoding", "--", file));
     if (filter.length !== 6 || filter[2] !== "unspecified" || filter[5] !== "unspecified") return;
-    names.push(file.slice(prefix.length));
+    names.push(path);
   }
   return eligibleChanges(names) ? names : undefined;
 }
 
 /** Caller has suspended asset imports, verified ownership and pinned HEAD. A partial write requires closing the Editor. */
-export async function syncLiveTree(checkout: string, cwd: string, from: string, to: string, assets: readonly string[]) {
+export async function syncLiveTree(checkout: string, cwd: string, from: string, to: string, assets: readonly string[], testSource?: string) {
   await checkLiveTree(checkout, cwd, from);
-  const confirmed = await liveChanges(checkout, cwd, from, to);
+  const confirmed = await liveChanges(checkout, cwd, from, to, testSource);
   if (!confirmed || confirmed.length !== assets.length || confirmed.some((name, i) => name !== assets[i]))
     throw new Error("常驻验收树的变更清单已失效。");
   const files = confirmed.map(name => pathKey(relative(checkout, join(cwd, name))));
-  await invoke(checkout, "restore", "--source=" + to, "--staged", "--worktree", "--", ...files);
+  await invoke(checkout, "--literal-pathspecs", "restore", "--source=" + to, "--staged", "--worktree", "--", ...files);
   if ((await invoke(checkout, "write-tree")).trim() !== (await invoke(checkout, "rev-parse", to + "^{tree}")).trim() ||
       (await invoke(checkout, "rev-parse", "--abbrev-ref", "HEAD")).trim() !== "HEAD") throw new Error("同步后的索引与冻结版本不一致。");
   await invoke(checkout, "update-ref", "--no-deref", "HEAD", to, from);

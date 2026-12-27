@@ -60,15 +60,24 @@ Transform:
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 `;
-const play = String.raw`using UnityEngine;
+const embedded = "Packages/com.example.amo.tests";
+const packageScript = embedded + "/Tests/PlayMode/SampleGraphics.cs";
+type Revision = "A" | "B" | "oversize";
+const play = (revision?: Revision) => String.raw`using UnityEngine;
 using NUnit.Framework;
 using System.IO;
 using System;
 public class SampleGraphics {
     static string earlyRun;
+    static readonly string revision = "${revision ?? ""}";
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void BeforeSceneLoad(){ earlyRun=Environment.GetEnvironmentVariable("AMO_UNITY_RUN_ID"); }
     [Test] public void Bootstrap() { Assert.IsTrue(Application.isPlaying); }
+    [Test] public void RenderPackage() {
+        Debug.Log("PACKAGE_RUN " + revision + " " + earlyRun + " " + typeof(SampleGraphics).Module.ModuleVersionId);
+        if (revision=="B") Draw(Color.blue, 20f);
+        else Draw(Color.red, -16f);
+    }
     [Test] public void A() { Draw(Color.red, -16f); }
     [Test] public void B() { Draw(Color.blue, 20f); }
     [Test] public void RejectColor() { Draw(Color.red, -16f, 0, true, true); }
@@ -114,7 +123,10 @@ public class SampleGraphics {
             File.WriteAllBytes(Path.Combine(dir,"frames","frame-"+index.ToString("D4")+".png"),frame.EncodeToPNG());
             if (!complete) return;
             Debug.Log("AMO_UNITY_RUN_READY");
-            Debug.Log("AMO_UNITY_CHECK {\"index\":1,\"passed\":true,\"observed\":\"center pixel "+ ColorUtility.ToHtmlStringRGB(observed) +"\"}");
+            var report = "center pixel " + ColorUtility.ToHtmlStringRGB(observed);
+            if (revision=="oversize") report=report.PadRight(2399, 'x');
+            Debug.Log("AMO_UNITY_CHECK {\"index\":1,\"passed\":true,\"observed\":\""+ report +"\"}");
+            if (revision=="B") Debug.Log("AMO_UNITY_CHECK {\"index\":2,\"passed\":true,\"observed\":\"revision B\"}");
             Debug.Log("AMO_UNITY_RUN_COMPLETE");
         } finally {
             RenderTexture.active=previous;
@@ -133,19 +145,22 @@ function writeVersion(project: string, value: "1901" | "1802") {
   writeFileSync(join(project, prefabPath), prefab.replace("1901", value));
 }
 
-async function seed(root: string, project: string, editor: string, host: typeof sourceHost) {
-  for (const child of ["Packages", "ProjectSettings", "Assets/Edit", "Assets/Play"]) mkdirSync(join(project, child), { recursive: true });
+async function seed(root: string, project: string, editor: string, host: typeof sourceHost, inPackage: boolean) {
+  const playDir = inPackage ? embedded + "/Tests/PlayMode" : "Assets/Play";
+  for (const child of ["Packages", "ProjectSettings", "Assets/Edit", playDir]) mkdirSync(join(project, child), { recursive: true });
   writeFileSync(join(project, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: " + version + "\n");
   writeFileSync(join(project, "Packages/manifest.json"), JSON.stringify({ dependencies: {
     "com.unity.pipeline": "1.1.0", "com.unity.test-framework": "1.6.0", "com.unity.modules.jsonserialize": "1.0.0",
     "com.unity.modules.uielements": "1.0.0", "com.unity.modules.screencapture": "1.0.0",
   } }));
   writeFileSync(join(project, "Assets/Edit/Sample.Edit.asmdef"), JSON.stringify({ name: "Sample.Edit", optionalUnityReferences: ["TestAssemblies"], includePlatforms: ["Editor"] }));
-  writeFileSync(join(project, "Assets/Play/Sample.Play.asmdef"), JSON.stringify({ name: "Sample.Play", optionalUnityReferences: ["TestAssemblies"] }));
+  if (inPackage) writeFileSync(join(project, embedded, "package.json"), JSON.stringify({ name: basename(embedded), version: "1.0.0" }));
+  writeFileSync(join(project, playDir, "Sample.Play.asmdef"), JSON.stringify({ name: "Sample.Play", optionalUnityReferences: ["TestAssemblies"],
+    ...(inPackage && { autoReferenced: false, defineConstraints: ["UNITY_INCLUDE_TESTS", "UNITY_EDITOR"] }) }));
   writeVersion(project, "1901");
   writeFileSync(join(project, siblingPath), sibling);
   writeFileSync(join(project, "Assets/Edit/SampleControl.cs"), controlScript);
-  writeFileSync(join(project, "Assets/Play/SampleGraphics.cs"), play);
+  writeFileSync(join(project, playDir, "SampleGraphics.cs"), play(inPackage ? "A" : undefined));
   writeFileSync(join(project, ".gitignore"), "/Library/\n/Logs/\n/Temp/\n/UserSettings/\n/obj/\n");
 
   // Generate the default project settings, package lock and GUIDs with Unity itself before freezing baseline A.
@@ -183,7 +198,7 @@ function removeSampleAlias(root: string, project: string) {
   if (lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink() && !relative(physical, realpathSync(alias))) unlinkSync(alias);
 }
 
-it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight stop, resume and distinct PlayMode frames", async () => {
+async function exerciseResident(scenario: "lifecycle" | "package") {
   const editor = process.env.AMO_STUDIO_UNITY_EDITOR;
   if (!editor || !isAbsolute(editor) || basename(editor).toLowerCase() !== "unity.exe" || !lstatSync(editor).isFile() ||
       !editor.split(/[\\/]/).includes(version)) throw new Error("请指定 AMO_STUDIO_UNITY_EDITOR 为已安装的 Unity 6000.3.6f1 编辑器路径。");
@@ -199,8 +214,9 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
   const verification = new host.UnityVerification(store);
   const { reviews } = verification;
   const projects = new Set([repo]);
+  let keepSample = process.env.AMO_UNITY_KEEP_SAMPLE === "1";
   try {
-    await seed(root, repo, editor, host);
+    await seed(root, repo, editor, host, scenario === "package");
     const git = (...args: string[]) => host.reviewGit(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
       "-c", "core.hooksPath=/dev/null", ...args]).trim();
     git("init", "-qb", "main");
@@ -214,12 +230,14 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
     reviews.resume();
 
     const refs = () => git("for-each-ref", "--format=%(objectname)", "refs/amo-verify/");
-    const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[], expected?: "clock" | "color") => {
+    const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[], expected?: "clock" | "color" | "oversize", revision?: Revision) => {
       const commit = git("rev-parse", "HEAD");
       if (snapshotPaths) await reviews.control({ action: "pause" });
       const requested = await verification.verifyUnityForTask(session, { action: "start", mode, method, commit, buildTarget: "win64", rerun: true,
         ...(snapshotPaths && { snapshotPaths }),
-        ...(mode === "editmode" ? { noGraphics: true as const } : { criteria: [{ criterion: "中心色符合本轮输入" }] }) });
+        ...(revision && { playModeFile: packageScript }),
+        ...(mode === "editmode" ? { noGraphics: true as const } : { criteria: revision === "B"
+          ? [{ criterion: "中心色符合本轮输入" }, { criterion: "运行版本 B" }] : [{ criterion: "中心色符合本轮输入" }] }) });
       if (!("runId" in requested) || !requested.runId) throw new Error("未返回运行号。");
       if (snapshotPaths) {
         expect(requested).toMatchObject({ ephemeral: true, source: "working-tree-snapshot", head: commit, snapshotPaths });
@@ -237,6 +255,8 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
         const row = state.history.find(r => r.id === requested.runId);
         if (row) {
           if (row.project) projects.add(row.project);
+          if (revision) console.info("Unity live package", JSON.stringify({ revision, pid: state.pid, editorStartedAt: state.editorStartedAt,
+            reason: state.residentReason, log: row.evidenceDirectory && join(row.evidenceDirectory, "editor.log"), row }));
           if (row.state !== (expected ? "failed" : "ready") || !row.evidenceDirectory || !state.resident || !state.pid)
             throw new Error([row.state, row.message, state.residentReason, row.evidenceDirectory].filter(Boolean).join(" / "));
           expect(row.commit).toBe(requested.commit);
@@ -252,21 +272,67 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
             expect(row.image).toBeUndefined();
             expect(state.state).toBe("idle");
             if (expected === "color") expect(xml).toContain("AMO_EXPECTED_COLOR_FAILURE");
-            else {
+            else if (expected === "oversize") {
+              expect(row.message).toContain("2399");
+              expect(row.message).not.toContain("COMPLETE");
+              expect(row.report?.assertions?.state).toBe("unverified");
+            } else {
               expect(row.report?.visual).toBe("failed");
               expect(row.report?.visualIssue).toContain("15 fps");
             }
           }
           if (!snapshotPaths) expect(git("status", "--porcelain")).toBe("");
-          console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs, row.state, row.report?.execution, row.timings?.warmupMs);
-          return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory,
-            runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs };
+          if (!revision) console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs, row.state, row.report?.execution, row.timings?.warmupMs);
+          return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory, report: row.report, xml,
+            runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs, timings: row.timings };
         }
         if (state.state === "blocked") throw new Error(state.message ?? "后台 Unity 暂不可用。");
         await new Promise(resolve => setTimeout(resolve, 500));
       }
       throw new Error("隔离验收未在三分钟内返回。");
     };
+
+    if (scenario === "package") {
+      // Only this declared source changes. The selector stays fixed so stale assemblies cannot pass by dispatching a different method.
+      const rounds: Awaited<ReturnType<typeof run>>[] = [];
+      let previousModule: string | undefined;
+      for (const revision of ["A", "B", "A", "oversize", "B"] as const) {
+        if (rounds.length) {
+          writeFileSync(join(repo, packageScript), play(revision));
+          git("add", "--", packageScript);
+          git("commit", "-qm", "embedded version " + revision);
+          expect(git("diff", "--name-only", "HEAD^", "HEAD")).toBe(packageScript);
+        }
+        const result = await run("visual", "UnityTests.PlayMode.SampleGraphics.RenderPackage", undefined, revision === "oversize" ? "oversize" : undefined, revision);
+        expect(result.report).toMatchObject({ execution: rounds.length ? "reused" : "resident", released: false });
+        expect(result.timings?.testReadyMs).toBeGreaterThan(0);
+        expect(result.timings?.testReadyMs).toBeLessThanOrEqual(result.timings!.editorMs!);
+        expect(result.started).toBeTruthy();
+        if (rounds.length) {
+          expect(result.timings?.transitionMs).toBeGreaterThan(0);
+          expect(result.timings?.transitionMs).toBeLessThanOrEqual(result.timings!.checkoutMs!);
+          expect(result.pid).toBe(rounds[0]!.pid);
+          expect(result.started).toBe(rounds[0]!.started);
+        }
+        const marker = /^PACKAGE_RUN (\w+) ([\da-f-]+) ([\da-f-]+)\r?$/m.exec(result.log);
+        expect(marker?.slice(1, 3)).toEqual([revision, result.runId]);
+        expect(marker![3]).not.toBe(previousModule);
+        previousModule = marker![3];
+        expect(result.log).toContain(revision === "B" ? "center pixel 0000FF" : "center pixel FF0000");
+        if (revision !== "oversize") {
+          expect(result.report?.assertions).toMatchObject({ state: "passed", total: revision === "B" ? 2 : 1 });
+          expect(result.report?.visual).toBe("passed");
+        }
+        rounds.push(result);
+      }
+      for (const key of ["runId", "dir", "xml"] as const) expect(new Set(rounds.map(item => item[key])).size).toBe(rounds.length);
+      const frame = (index: number) => readFileSync(join(rounds[index]!.dir, "runtime.png"));
+      expect(frame(0).equals(frame(1))).toBe(false);
+      expect(frame(0)).toEqual(frame(2));
+      expect(frame(1)).toEqual(frame(4));
+      expect(existsSync(join(rounds[3]!.dir, "runtime.png"))).toBe(false);
+      return;
+    }
 
     let firstPid: number | undefined;
     for (const value of ["1901", "1802", "1901"] as const) {
@@ -466,14 +532,24 @@ it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight st
       expect(reopened.consoleState().selfTest).toBeUndefined();
       expect(git("status", "--porcelain")).toBe("");
     } finally { await reopened.stop(); }
+  } catch (error) {
+    if (scenario === "package") {
+      keepSample = true;
+      const state = reviews.consoleState();
+      console.error("Unity package failure", JSON.stringify({ root, reason: state.residentReason, current: state.current ?? state.queue[0] ?? state.history[0] }));
+    }
+    throw error;
   } finally {
     await reviews.stop();
     await plugin.stop();
     store.close();
-    if (process.env.AMO_UNITY_KEEP_SAMPLE === "1") console.info("Unity live workspace", root);
+    if (keepSample) console.info("Unity live workspace", root);
     else {
       for (const project of projects) removeSampleAlias(root, project);
       removeTempDir(root);
     }
   }
-}, 1_200_000);
+}
+
+it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight stop, resume and distinct PlayMode frames", () => exerciseResident("lifecycle"), 1_200_000);
+it.runIf(live)("reuses a resident embedded PlayMode package across A-B-A and a rejected oversized check", () => exerciseResident("package"), 1_200_000);

@@ -41,7 +41,9 @@ export type PlaneReviewSelfTest = {
 export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64: "Windows", osxuniversal: "macOS", linux64: "Linux", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "UWP", visionos: "visionOS" } as const;
 export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
 export type PlaneUnityEvidenceFile = "nunit" | "frame-index" | "observations";
-export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; warmupMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number };
+export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWaitMs?: number; checkoutMs?: number; warmupMs?: number; editorMs?: number; importMs?: number; testMs?: number; frameworkMs?: number; encodingMs?: number; preflightWaitMs?: number; preflightMs?: number;
+  /** Transition is part of checkout, test preparation is part of Editor time. Unity's log counters may overlap both. */
+  transitionMs?: number; testReadyMs?: number; compileMs?: number; reloadMs?: number };
 export type TaskUnityMode = "compile" | "editmode" | "test" | "visual";
 export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[];
   screenshots?: { label: string; sha256: string }[] };
@@ -52,6 +54,7 @@ export interface UnityRunReport {
   pid?: number;
   released?: boolean;
   reason?: string;
+  reuseReason?: string;
   environment?: UnityCheckState;
   nunit?: UnityCheckState;
   nunitCount?: number;

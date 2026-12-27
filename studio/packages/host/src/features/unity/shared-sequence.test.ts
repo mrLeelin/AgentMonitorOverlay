@@ -54,6 +54,26 @@ it("reads Editor import and NUnit durations from their own artifacts", async () 
     const timings = await readUnityTimings(dir);
     expect(timings.importMs).toBe(66504);
     expect(timings.testMs).toBeCloseTo(6787.6601);
+    expect(timings.reloadMs).toBeUndefined();
+    expect(timings.compileMs).toBeUndefined();
+    const summary = (ms: number) => "\t\tScripting: domain reloads=2, domain reload time=3534 ms, compile time=" + ms + " ms, other=211 ms";
+    writeFileSync(join(dir, "editor.log"), [
+      "Domain Reload Profiling: 812ms",
+      "Asset Pipeline Refresh (id=test): Total: 66.999 seconds - Initiated by InitialRefreshV2(ForceSynchronousImport)",
+      summary(27778), "Domain Reload Profiling: 4904ms", summary(1),
+      "AMO_UNITY_RUN_READY", "AMO_UNITY_RUN_COMPLETE", "Domain Reload Profiling: 5509ms", summary(2),
+      "Game: Domain Reload Profiling: 7777ms", "other: compile time=888 ms", "Asset Pipeline Refresh (id=again): Total: 123 seconds - Initiated by InitialRefreshV2(Synchronous)",
+    ].join("\r\n"));
+    expect(await readUnityTimings(dir)).toMatchObject({ importMs: 66999, reloadMs: 11225, compileMs: 27781 });
+    writeFileSync(join(dir, "editor.log"), summary(0));
+    expect(await readUnityTimings(dir)).toMatchObject({ compileMs: 0 });
+    const build = "Starting: Editor/bee_backend.exe --ipc ScriptAssemblies";
+    writeFileSync(join(dir, "editor.log"), [
+      build, "*** Tundra requires additional run (0.70 seconds), 2 items updated",
+      build, "*** Tundra build success (1.20 seconds), 5 items updated", summary(1), summary(1),
+      "Starting: Editor/bee_backend.exe OtherTarget", "*** Tundra build success (4.00 seconds), 2 items updated",
+    ].join("\n"));
+    expect(await readUnityTimings(dir)).toMatchObject({ compileMs: 1900 });
   } finally { removeTempDir(dir); }
 });
 
@@ -261,6 +281,8 @@ it.runIf(process.platform === "win32")("tracks initial readiness, test execution
     });
     expect(stages).toEqual(["opening", expect.stringContaining("尚未执行"), "playing"]);
     expect(status()).toMatchObject({ state: "failed", visualFailure: "sampling", report: { pid: 43, nunit: "passed", environment: "passed", visual: "failed" } });
+    expect(status().timings.testReadyMs).toBeGreaterThanOrEqual(0);
+    expect(status().timings.testReadyMs).toBeLessThanOrEqual(status().timings.editorMs);
     expect(status().image).toBeUndefined();
   } finally { removeTempDir(dir); }
 });
@@ -318,6 +340,44 @@ it.skipIf(!localDecoder).each([1, 2, 18])("publishes only a decoded screenshot o
     expect(readdirSync(dir).filter(name => /\.(mp4|webm|mov)$|partial\./i.test(name))).toEqual([]);
   } finally { removeTempDir(dir); }
 }, 20_000);
+
+it.each(["oversize", "compile", "environment", "unknown", "nunit", "other", "canceled"] as const)("requests a health check only for a completed resident run with oversized assertions (%s)", async scenario => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-oversize-"));
+  const verification = vi.spyOn(sequence, "verifySequenceResults").mockResolvedValue(undefined);
+  if (scenario === "nunit") verification.mockRejectedValue(new sequence.NUnitInspectionError("核验进程不可用"));
+  const abort = new AbortController();
+  try {
+    const spec = fixtureLaunch({ cwd: dir, mode: "visual", commit: "a".repeat(40), runId: "oversize", method: "UnityTests.PlayMode." + method, expectedChecks: 1, automated: true });
+    const log = join(dir, "editor.log");
+    await runUnityReviewProcess(dir, { spec, signal: abort.signal, execution: () => ({ execution: "reused" }),
+      async run(_, started, executing) {
+        await started(43);
+        await executing();
+        const observed = "Displayed text: NullReferenceException".padEnd(2399, "x");
+        const lines = ["AMO_UNITY_RUN_READY", "AMO_UNITY_CHECK " + JSON.stringify({ index: 1, passed: true, observed }), "AMO_UNITY_RUN_COMPLETE"];
+        if (scenario === "compile") lines.push("Assets/Game.cs(1,2): error CS1234: missing");
+        if (scenario === "environment") lines.push("Another Unity instance is running");
+        if (scenario === "unknown") lines.push("NullReferenceException: missing object");
+        if (scenario === "other") lines.push("AMO_UNITY_RUN_COMPLETE");
+        if (scenario === "canceled") abort.abort();
+        writeFileSync(log, lines.join("\n"));
+        return "completed";
+      },
+    });
+    const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    expect(status.state).toBe("failed");
+    expect(status.image).toBeUndefined();
+    expect(status.onlyOversizeChecks).toBe(scenario === "oversize" ? true : undefined);
+    if (scenario === "oversize") {
+      expect(status).toMatchObject({ evidence: { nunitPassed: true, assertions: { complete: false, count: 0, passed: false } },
+        report: { pid: 43, execution: "reused", environment: "passed", nunit: "passed", assertions: { state: "unverified", total: 1, passed: 0 } } });
+      expect(status.message).toContain("本轮要求 1 项断言，可核对 0 项");
+      expect(status.message).toContain("2399");
+      expect(status.message).not.toContain("COMPLETE");
+      expect(await readUnityChecks(log, true, 1)).not.toHaveProperty("onlyOversizeChecks");
+    }
+  } finally { verification.mockRestore(); removeTempDir(dir); }
+});
 
 it("requires one ordered PlayMode assertion sequence from ready to complete", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-checks-"));

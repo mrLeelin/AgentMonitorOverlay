@@ -7,6 +7,54 @@ import { reviewGit } from "../repository/review-repository.js";
 import { checkLiveTree, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
 
+it("moves only the declared embedded test script and rechecks its package before writing the detached tree", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-package-checkout-"));
+  const repo = join(dir, "source"), tree = join(dir, "checkout"), cwd = join(tree, "Game");
+  const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+  const commit = () => { git("add", "."); git("commit", "-qm", "test script"); return git("rev-parse", "HEAD"); };
+  const name = "com.example.amo.tests", pkg = "Packages/" + name, test = pkg + "/Tests/PlayMode/Render.cs", file = "Game/" + test;
+  const asmdef = "Game/" + pkg + "/Tests/Render.asmdef", lock = "Game/Packages/packages-lock.json";
+  const manifest = "Game/" + pkg + "/package.json";
+  const definition = JSON.stringify({ name: "Game.Play.Tests", optionalUnityReferences: ["TestAssemblies"] });
+  const setLock = (source: string) => writeFileSync(join(tree, lock), JSON.stringify({ dependencies: {
+    [name]: { version: "file:" + name, depth: 0, source, dependencies: {} } } }));
+  try {
+    mkdirSync(join(repo, "Game", pkg, "Tests/PlayMode"), { recursive: true });
+    git("init", "-q");
+    writeFileSync(join(repo, lock), '{"dependencies":{}}');
+    writeFileSync(join(repo, manifest), JSON.stringify({ name, version: "1.0.0" }));
+    writeFileSync(join(repo, asmdef), definition);
+    writeFileSync(join(repo, asmdef + ".meta"), "guid: " + "a".repeat(32) + "\n");
+    writeFileSync(join(repo, file), "class A {}");
+    writeFileSync(join(repo, file + ".meta"), "guid: " + "b".repeat(32) + "\n");
+    const a = commit();
+    writeFileSync(join(repo, file), "class B {}");
+    const b = commit();
+    writeFileSync(join(repo, asmdef), JSON.stringify({ name: "Game.Play.Tests" }));
+    const mixed = commit();
+    git("worktree", "add", "--detach", tree, a);
+    setLock("registry");
+    expect(await liveChanges(tree, cwd, a, b, file)).toBeUndefined();
+    setLock("embedded");
+    for (const source of [undefined, test, file.toLowerCase(), file + ".meta"]) expect(await liveChanges(tree, cwd, a, b, source)).toBeUndefined();
+    expect(await liveChanges(tree, cwd, a, mixed, file)).toBeUndefined();
+    writeFileSync(join(tree, asmdef), JSON.stringify({ name: "Game.Runtime" }));
+    expect(await liveChanges(tree, cwd, a, b, file)).toBeUndefined();
+    writeFileSync(join(tree, asmdef), definition);
+    expect(await liveChanges(tree, cwd, a, b, file)).toEqual([test]);
+    expect(await liveChanges(tree, cwd, a, b, file.replaceAll("/", "\\"))).toEqual([test]);
+    expect(await liveChanges(tree, cwd, a, b, "other/../" + file)).toBeUndefined();
+    await expect(syncLiveTree(tree, cwd, a, b, [test])).rejects.toThrow(/清单/);
+    expect(reviewGit(tree, ["rev-parse", "HEAD"]).trim()).toBe(a);
+    await syncLiveTree(tree, cwd, a, b, [test], file);
+    expect(readFileSync(join(tree, file), "utf8")).toBe("class B {}");
+    await syncLiveTree(tree, cwd, b, a, [test], file);
+    expect(readFileSync(join(tree, file), "utf8")).toBe("class A {}");
+    expect(git("rev-parse", "HEAD")).toBe(mixed);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally { removeTempDir(dir); }
+}, 30_000);
+
 it("moves only detached, unchanged plugin checkouts between two small asset revisions", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-live-checkout-"));
   const repo = join(dir, "source"), tree = join(dir, "checkout");
