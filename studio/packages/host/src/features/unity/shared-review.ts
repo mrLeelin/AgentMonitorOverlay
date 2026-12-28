@@ -58,7 +58,10 @@ type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?
   requested?: UnityAcceptanceMode; routeRevision?: number; backgroundAt?: number; canceled?: boolean;
   snapshot?: WorkingSnapshot; checkNote?: string; noGraphics?: true; requestSource?: UnityAcceptanceSource; peakBytes?: number;
   resident?: boolean; instanceSince?: number; preparedPid?: number; importing?: true; warmupDirectory?: string;
-  interrupted?: true;
+  interrupted?: true; restoredTree?: string;
+  // Written before projecting any standalone files. Kept independently of the
+  // queue state until recovery has confirmed the original or restored checkout.
+  cleanup?: { from: string | null; retryAt?: number };
   recipe?: Pick<UnityRecipe, "kind" | "waitForCompletion"> };
 export type UnityReviewRun = Run;
 function processReport(run: Run, status: UnityProcessState) {
@@ -78,6 +81,8 @@ function checkoutPosition(current: Run, runs: Run[]) {
     .sort((a, b) => admission(a) - admission(b)).findIndex(row => row.id === current.id) + 1 || undefined;
 }
 const pending = (run: Run) => live(run) || run.state === "queued";
+const restoring = (run: Run) => !!run.cleanup && !pending(run);
+const holdsCheckout = (run: Run) => pending(run) || !!run.cleanup;
 
 // A rejected timeline never supplies a screenshot or a passing verdict. Only this precise
 // runner outcome can use the same checkout/ownership checks as a clean assertion failure.
@@ -289,7 +294,7 @@ export class SharedUnityReviews {
     return { root: reviewRoot(run.path), directory: run.unityDirectory ?? "", commit: run.commit, base: run.base ?? run.commit,
       editor: run.editor, buildTarget: run.buildTarget, cacheRoot: join(this.root(), run.key) };
   }
-  async precheck(candidate: UnityCandidate, { buildTarget, method, mode, additionalTests }: Pick<Run, "buildTarget" | "method" | "mode" | "additionalTests">) {
+  async precheck(candidate: UnityCandidate & { snapshot?: WorkingSnapshot }, { buildTarget, method, mode, additionalTests }: Pick<Run, "buildTarget" | "method" | "mode" | "additionalTests">) {
     this.requireRun(candidate);
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("当前冻结版本没有 Unity 工程。");
@@ -308,7 +313,7 @@ export class SharedUnityReviews {
     if (!test) throw new HostError("bad_request", "核对测试入口需要完整的 EditMode 或 PlayMode 测试方法。");
     if (candidate.unityTestSource) {
       try {
-        await preflightFrozenTest(layout.root, candidate.commit, layout.directory, test, candidate.unityTestSource, false, additionalTests);
+        await preflightFrozenTest(layout.root, candidate.commit, layout.directory, test, candidate.unityTestSource, false, additionalTests, candidate.snapshot?.testSource?.assembly);
         return { ...result, sourcePreflight: "checked", method: test, additionalTests, message: result.message + " 已在冻结源码核对方法声明，未启动 Unity。" };
       } catch (e) {
         const message = e instanceof Error ? e.message.slice(0, 900) : "无法核实冻结版本的测试源码。";
@@ -460,7 +465,7 @@ export class SharedUnityReviews {
     if (!this.canAdvance(run)) return;
     const runs = this.runs(), i = runs.findIndex((row) => row.id === run.id);
     const prior = runs[i];
-    if (prior?.canceled) {
+    if (prior?.canceled && !(restoring(prior) && run.canceled && run.state === "failed")) {
       if (!pending(prior)) return;
       if (pending(run) && run.state !== "queued") return;
       run = { ...run, state: "failed", failureStage: "environment", canceled: true, message: "本轮验收已取消，未计为通过。" };
@@ -477,7 +482,7 @@ export class SharedUnityReviews {
     if (i < 0) runs.push(run); else runs[i] = run;
     if (followup) runs.push(followup);
     this.store.setKv(KEY, JSON.stringify(runs));
-    if (!pending(run) && run.snapshot && !runs.some(row => pending(row) && row.snapshot?.snapshotId === run.snapshot?.snapshotId))
+    if (!holdsCheckout(run) && run.snapshot && !runs.some(row => holdsCheckout(row) && row.snapshot?.snapshotId === run.snapshot?.snapshotId))
       void this.snapshots.release(run.snapshot);
     if (!pending(run)) this.waiters.get(run.id)?.forEach(done => done());
     // Updating queue positions must not run the full worktree preflight for every waiter.
@@ -504,7 +509,7 @@ export class SharedUnityReviews {
   }
 
   private worktreeBusy(key: string): boolean {
-    return this.running.has(key) || this.standby.key === key || this.runs().some((run) => run.key === key && (pending(run) || this.background.owns(run.project)));
+    return this.running.has(key) || this.standby.key === key || this.runs().some((run) => run.key === key && (holdsCheckout(run) || this.background.owns(run.project)));
   }
 
   pluginBusy(): boolean {
@@ -542,7 +547,7 @@ export class SharedUnityReviews {
     includeOrders = includeOrders && pluginEnabled(this.store, "orders");
     // An unattached order waiting in the queue cannot start here. An already running Editor still owns the tree.
     const idle = () => this.available() && (!includeOrders || pluginEnabled(this.store, "orders")) && !stopping() && !this.running.size && !this.standby.busy &&
-      this.schedule()?.rows.some(r => live(r) || r.state === "queued" && (includeOrders || this.attached(r) && this.canAdvance(r))) === false;
+      this.schedule()?.rows.some(r => r.cleanup || live(r) || r.state === "queued" && (includeOrders || this.attached(r) && this.canAdvance(r))) === false;
     if (!idle()) return;
     const reclaim = () => reclaimUnityStorage(this.store, this.root(), this.runs(), now, idle, run => {
       if (!this.available() || (includeOrders && !pluginEnabled(this.store, "orders"))) return;
@@ -669,6 +674,7 @@ export class SharedUnityReviews {
     // precedence even before the provider has reattached after a restart.
     const foreground = requested === "foreground";
     const busy = this.selfCheck.busy || foreground || unityPaused(this.store) || this.running.size > 0 || rows.some(row =>
+      row.key === key && !!row.cleanup ||
       (live(row) || row.state === "queued" && !needsBackground(row) && row.screeningAt === undefined) && this.admitted(row));
     const screen = !foreground && automated && (!this.startProcess || (candidate.unityTestSource || framework?.required) && batchTestName(method, mode));
     claimReviewCheckoutRoot(this.store);
@@ -892,7 +898,7 @@ export class SharedUnityReviews {
       if (this.background.pid || this.background.activeRunId) void this.releaseEditor();
       return;
     }
-    this.snapshots.recover(() => new Set(data.rows.flatMap(run => pending(run) && run.snapshot ? [run.snapshot.snapshotId] : [])));
+    this.snapshots.recover(() => new Set(data.rows.flatMap(run => holdsCheckout(run) && run.snapshot ? [run.snapshot.snapshotId] : [])));
     this.dispatch(data);
   }
 
@@ -908,7 +914,7 @@ export class SharedUnityReviews {
     let error: unknown;
     try {
       const method = batchTestName(run.method, run.mode);
-      if (method) await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", method, run.unityTestSource, run.framework?.required, run.additionalTests);
+      if (method) await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", method, run.unityTestSource, run.framework?.required, run.additionalTests, run.snapshot?.testSource?.assembly);
       const result = await offlinePrecheck(this.checkInput(run));
       run.checkNote = result.message;
       if (result.status === "failed") throw new Error(result.message);
@@ -935,13 +941,19 @@ export class SharedUnityReviews {
     if (!this.available() || this.restartFence || this.selfCheck.busy) return;
     const data = snapshot ?? this.schedule();
     if (!data) { this.standby.reset(); return; }
-    const rows = data.rows.filter(row => pending(row) && this.admitted(row));
+    // A canceled/failed attempt can still own an installed test. Do not let
+    // another candidate replace its checkout before cleanup, even after restart.
+    const protectedKeys = new Set(data.rows.filter(row => row.cleanup).map(row => row.key));
+    // A saved preparation has not launched anything and must wait too. Drain
+    // actual in-flight Editors before attempting recovery of their checkout.
+    const rows = data.rows.filter(row => holdsCheckout(row) && this.admitted(row) &&
+      (row.cleanup || !protectedKeys.has(row.key) || live(row) && row.state !== "preparing"));
     const first = new Map<string, Run>();
     const paused = unityPaused(this.store);
-    const next = rows.find(row => !needsBackground(row) && (!paused || live(row)));
+    const next = rows.find(row => !restoring(row) && !needsBackground(row) && (!paused || live(row)));
     if (this.standby.reconcile({ setting: data.standby, projects: data.standby.enabled ? standbyProjects(data.rows) : [], paused,
       foreground: data.settings.team === "foreground" && data.settings.personal === "foreground",
-      work: !!(next || this.running.size || this.screenings.size || this.releasing), next })) return;
+      work: !!(next || protectedKeys.size || this.running.size || this.screenings.size || this.releasing), next })) return;
     // After a crash the preparation promise is gone. A persisted pause must not launch an
     // Editor on reopening, but an already owned Editor still needs its terminal receipt.
     if (paused) for (const row of rows) {
@@ -954,6 +966,10 @@ export class SharedUnityReviews {
     const executing = rows.some(r => live(r) && r.state !== "preparing");
     const occupied = executing || rows.some(r => r.state === "preparing");
     for (const row of rows) {
+      if (restoring(row)) {
+        if (!occupied && !this.running.size && (row.cleanup!.retryAt ?? 0) <= Date.now()) first.set(row.key, row);
+        continue;
+      }
       if (needsBackground(row)) continue;
       if (row.screeningAt !== undefined) {
         if (this.screenings.size < 2 && !this.screenings.has(row.key) && this.attached(row) && this.canAdvance(row)) {
@@ -977,11 +993,13 @@ export class SharedUnityReviews {
     }
     for (const [key, run] of [...first].sort(([, a], [, b]) => admission(a) - admission(b))) {
       if (!this.attached(run) || !this.canAdvance(run)) continue;
-      if (run.waitingEditor && Date.now() - (run.preparingAt ?? 0) < 30_000 &&
+      if (!restoring(run) && run.waitingEditor && Date.now() - (run.preparingAt ?? 0) < 30_000 &&
           editorInstance(join(this.root(), key, "worktree", run.unityDirectory ?? "")) === run.waitingEditor) continue;
       // Register ownership before plugin callbacks or notifications can re-enter the scheduler.
       const advance = Promise.resolve().then(() => {
         const latest = this.runs().find(row => row.id === run.id);
+        if (latest && restoring(latest) && this.canAdvance(latest))
+          return this.withRunWork(latest, () => this.finishRun(latest));
         if (latest && pending(latest) && this.canAdvance(latest) && (live(latest) || !unityPaused(this.store) && !needsBackground(latest)))
           return this.withRunWork(latest, () => this.advance(latest));
       }).catch((error: unknown) => { if (this.canAdvance(run)) console.warn("Unity review:", error); }).finally(async () => {
@@ -1002,7 +1020,7 @@ export class SharedUnityReviews {
       this.running.set(key, advance);
       if (!live(run) || run.state === "preparing") break;
     }
-    if (this.timer || !rows.some(row => this.attached(row) && !needsBackground(row) && (!paused || live(row)))) return;
+    if (this.timer || !rows.some(row => this.attached(row) && (restoring(row) || !needsBackground(row) && (!paused || live(row))))) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.resume();
@@ -1025,7 +1043,7 @@ export class SharedUnityReviews {
     const dir = this.directory(run);
     await mkdir(dir, { recursive: true });
     this.requireRun(run);
-    const spec: UnityLaunch = { recipe, runId: run.id, mode: run.mode, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, additionalTests: run.additionalTests,
+    const spec: UnityLaunch = { recipe, testAssembly: run.snapshot?.testSource?.assembly, runId: run.id, mode: run.mode, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, additionalTests: run.additionalTests,
       seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks, kit, noGraphics: run.noGraphics,
       ...(run.framework?.required && { requireFramework: true }) };
     const file = join(dir, "launch.json");
@@ -1101,6 +1119,79 @@ export class SharedUnityReviews {
     await this.cleanCheckout(run, checkout, cwd, dir);
   }
 
+  // Persist before the first worktree mutation. A later queue transition is not
+  // evidence of a clean checkout, and a restarted Host has no preparation promise.
+  private armCleanup(run: Run, cwd: string, from: string | null) {
+    const row = this.runs().find(r => r.id === run.id);
+    if (!row || row.state !== "preparing" || row.canceled || row.commit !== run.commit || !this.current(run))
+      throw conflict("准备独立测试前申请或快照已变化。");
+    if (row.cleanup && from !== row.cleanup.from && from !== run.commit && from !== run.snapshot?.head)
+      throw conflict("重试之前隔离树已换版，保留现场。");
+    run.project = cwd;
+    run.cleanup = row.cleanup ?? { from };
+    this.save({ ...row, project: cwd, cleanup: run.cleanup });
+  }
+
+  private async restoreStandalone(run: Run) {
+    const { snapshot, cleanup, project } = run;
+    if (!snapshot?.testSource || !cleanup || !project || run.commit !== snapshot.commit ||
+        run.executionSessionId !== snapshot.sessionId || run.taskId !== snapshot.taskId ||
+        this.store.getWorkspace(run.workspaceId!)?.path !== run.path)
+      throw conflict("无法核实独立测试的工程和快照归属。");
+    if (!this.startProcess) {
+      const warning = await this.background.reserveCleanup();
+      if (warning) throw conflict(warning);
+    }
+    const { source, directory, checkout, cwd } = this.runTree(run);
+    const verifyOwner = () => {
+      this.requireRun(run);
+      if (relative(project, cwd) || !isWorkingSnapshotValid(run.path, snapshot)) throw conflict("隔离工程归属或快照已变化。");
+      this.assertSharedCheckout(source, checkout);
+      if (reviewBranch(checkout)) throw conflict("隔离工程已切换到分支，保留现场。");
+    };
+    // Interrupted before worktree add, or after the reset but before saving the receipt.
+    if (cleanup.from === null && !lstatSync(checkout, { throwIfNoEntry: false }) && !run.started) return;
+    verifyOwner();
+    if (this.background.owns(cwd)) {
+      if (this.background.busy || this.background.status.runId !== run.id) throw conflict("无法确认后台 Editor 已结束本轮用例。");
+      await this.background.resident.release();
+      if (run.report) run.report.released = true;
+      verifyOwner();
+    }
+    lockEditor(cwd);
+    const actual = reviewRef(checkout);
+    if (actual === snapshot.commit) {
+      await this.cleanCheckout({ ...run, commit: snapshot.head }, checkout, cwd, join(directory, "environment-recovery", run.id));
+    } else if (actual && (actual === snapshot.head || !run.started && actual === cleanup.from)) {
+      // Never reset a different checkout. Only recognize an already clean, known tree.
+      verifyTree(checkout, relative(checkout, join(cwd, "Library")).replaceAll("\\", "/"), actual);
+      if (actual !== snapshot.head) return;
+    } else throw conflict("隔离工程提交已变化，保留现场。");
+    verifyOwner();
+    const tree = commitTree(checkout, snapshot.head);
+    if (!tree || reviewRef(checkout) !== snapshot.head) throw conflict("无法核实已恢复的基线。");
+    run.restoredTree = tree;
+  }
+
+  private async finishRun(run: Run, followup?: Run) {
+    if (run.cleanup && this.canAdvance(run)) {
+      const retry = restoring(run) && !!run.cleanup.retryAt;
+      try {
+        await this.restoreStandalone(run);
+        run.cleanup = undefined;
+        if (retry) run.message = [run.message?.replace("独立测试待恢复，将重试清理。", ""), "隔离树已恢复，原失败结论保留。"].filter(Boolean).join("\n");
+        if (run.state === "ready" && !this.current(run)) throw conflict("清理期间任务候选已变化。");
+      } catch (error) {
+        if (run.cleanup) run.cleanup.retryAt = Date.now() + 10_000;
+        run.state = "failed";
+        run.failureStage = "environment";
+        if (run.report) run.report.environment = "failed";
+        if (!retry) run.message = [run.message, run.cleanup ? "独立测试待恢复，将重试清理。" : "", error instanceof Error ? error.message : ""].filter(Boolean).join("\n");
+      }
+    }
+    this.save(run, followup);
+  }
+
   private async advance(run: Run): Promise<void> {
     if (!this.canAdvance(run)) return;
     const dir = this.directory(run);
@@ -1109,10 +1200,10 @@ export class SharedUnityReviews {
         const current = this.runs().find(row => row.id === run.id);
         if (!current || !pending(current)) return true;
         if (!current.canceled) return false;
+        if (run.snapshot?.testSource && run.project) throw conflict("准备独立测试时验收已取消。");
         this.save({ ...current, state: "failed" });
         return true;
       };
-      if (canceled()) return;
       if (run.waitingEditor) {
         const editorWaitMs = (run.timings?.editorWaitMs ?? 0) + Math.max(0, Date.now() - (run.waitingEditorAt ?? run.preparingAt ?? Date.now()));
         run = { ...run, preparingAt: undefined, waitingEditor: undefined, waitingEditorAt: undefined, message: undefined, timings: { ...run.timings, editorWaitMs } };
@@ -1121,6 +1212,7 @@ export class SharedUnityReviews {
       const timings: NonNullable<PlaneUnityRun["timings"]> = { ...run.timings, ...(run.queuedAt !== undefined && { queueMs: preparingAt - run.queuedAt }) };
       let checkoutStart: number | undefined;
       try {
+        if (canceled()) return;
         if (!this.current(run)) throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
         const recipe = await this.recipe(run);
         if (!this.canAdvance(run) || canceled()) return;
@@ -1133,7 +1225,7 @@ export class SharedUnityReviews {
         if (test && run.screenedCommit !== run.commit && (run.unityTestSource || run.framework?.required)) {
           const start = Date.now();
           try {
-            await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", test, run.unityTestSource, run.framework?.required, run.additionalTests);
+            await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", test, run.unityTestSource, run.framework?.required, run.additionalTests, run.snapshot?.testSource?.assembly);
             run = { ...run, screenedCommit: run.commit };
           } catch (error) {
             if (error instanceof KitError) throw error;
@@ -1207,7 +1299,7 @@ export class SharedUnityReviews {
           this.save({ ...run, state: "queued", preparingAt: Date.now(), waitingEditorAt: Date.now(), waitingEditor: error.pid, message: error.message });
           return;
         }
-        this.save({ ...run, state: "failed", timings: { ...timings, ...(checkoutStart !== undefined && timings.checkoutMs === undefined && { checkoutMs: Date.now() - checkoutStart }) }, failureStage: error instanceof KitError ? "environment" : error instanceof UnityReviewFailure ? error.stage : undefined,
+        await this.finishRun({ ...run, state: "failed", timings: { ...timings, ...(checkoutStart !== undefined && timings.checkoutMs === undefined && { checkoutMs: Date.now() - checkoutStart }) }, failureStage: error instanceof KitError ? "environment" : error instanceof UnityReviewFailure ? error.stage : undefined,
           message: error instanceof Error ? error.message.slice(0, 900) : "无法准备共享验收树。" });
       }
       return;
@@ -1217,7 +1309,7 @@ export class SharedUnityReviews {
     const problem = this.background.error(run.id);
     if (problem) {
       await this.background.release();
-      this.save({ ...run, state: "failed", failureStage: "environment", message: problem.slice(0, 900) });
+      await this.finishRun({ ...run, state: "failed", failureStage: "environment", message: problem.slice(0, 900) });
       return;
     }
     if (status?.editorPid && run.project && run.started && !this.startProcess && !this.background.pid) {
@@ -1236,11 +1328,17 @@ export class SharedUnityReviews {
       else if (owner?.pid === process.pid && !this.startProcess) run.resident = false;
       if (run.canceled) {
         await this.background.release();
-        this.save({ ...run, state: "failed", failureStage: "environment", awaitingRecord: undefined });
+        await this.finishRun({ ...run, state: "failed", failureStage: "environment", awaitingRecord: undefined });
         return;
       }
       let { state, message } = status;
       let failureStage: PlaneUnityRun["failureStage"] = status.failureStage;
+      if (state === "ready" && run.snapshot?.testSource && status.verifiedAssembly !== run.snapshot.testSource.assembly) {
+        state = "failed";
+        failureStage = "environment";
+        message = "缺少本轮独立测试程序集的 NUnit 归属回执，请重新验收。";
+        if (run.report) run.report.nunit = "unverified";
+      }
       const recipe = run.recipe;
       if (recipe) {
         const verdict = await callPlugin(this.store, "unity", "unity.assessRun", () => {
@@ -1252,7 +1350,7 @@ export class SharedUnityReviews {
         if (!this.canAdvance(run)) return;
         if (!verdict) {
           await this.background.release();
-          this.save({ ...run, state: "failed", failureStage: "environment", awaitingRecord: undefined,
+          await this.finishRun({ ...run, state: "failed", failureStage: "environment", awaitingRecord: undefined,
             message: "Unity 验收插件未能核对本轮结果。已保留原始证据，恢复插件后请重新核验。", image: status.image, video: status.video });
           return;
         }
@@ -1327,7 +1425,7 @@ export class SharedUnityReviews {
       if (run.report?.pid && !run.report.released && (state === "ready" || retainFailed) && !this.releasing &&
           liveEditor.state === "idle" && liveEditor.runId === run.id && liveEditor.pid === run.report.pid &&
           liveEditor.started === run.instanceSince && this.background.owns(run.project)) run.report.released = false;
-      this.save({ ...run, state, message, failureStage, image: status.image, video: status.video, visualAudit: status.visualAudit, awaitingRecord: undefined,
+      await this.finishRun({ ...run, state, message, failureStage, image: status.image, video: status.video, visualAudit: status.visualAudit, awaitingRecord: undefined,
         timings: { ...run.timings, ...status.timings, ...(run.started !== undefined && status.timings?.editorMs === undefined && { editorMs: Date.now() - run.started }) } });
       return;
     }
@@ -1366,7 +1464,7 @@ export class SharedUnityReviews {
       const followup = !managed && !run.canceled && owner && run.automated && !run.executionSessionId && !run.recoveredFrom && run.base && sequenceTestName(run.method) && this.current(run)
         ? this.crashRecovery(run) : undefined;
       const message = followup ? "运行进程已中断，Host 已按同一冻结提交自动重排一次。" : "运行进程已中断。请确认共享验收 Editor 已退出，再重试。";
-      this.save({ ...run, state: "failed", failureStage: "environment", message, interrupted: owner && !this.startProcess && run.routeRevision !== undefined ? true : undefined,
+      await this.finishRun({ ...run, state: "failed", failureStage: "environment", message, interrupted: owner && !this.startProcess && run.routeRevision !== undefined ? true : undefined,
         image: status?.image, video: status?.video, awaitingRecord: undefined }, followup);
     }
   }
@@ -1503,6 +1601,7 @@ export class SharedUnityReviews {
       const prior = this.background.owns(cwd) && reviewRef(checkout);
       const resident = this.background.resident;
       let reason = prior ? resident.reuseProblem({ ...target, commit: prior }) : "其他隔离工程或无法核实原版本。";
+      if (run.snapshot?.testSource) reason = "独立测试程序集须在关闭 Editor 后投放和恢复。";
       if (prior && !reason && !resident.supports(target)) reason = resident.status.reason ?? "本轮需要单次批处理。";
       if (prior && !reason) {
         let transitionStart: number | undefined;
@@ -1546,6 +1645,16 @@ export class SharedUnityReviews {
       if (!this.current(run) || this.runs().find(row => row.id === run.id)?.canceled) throw conflict("换版申请已失效。");
     } else if (!this.startProcess) run.report = { reuseReason: "准备工程时没有可用的常驻 Editor。" };
     const fresh = !lstatSync(checkout, { throwIfNoEntry: false });
+    if (run.snapshot?.testSource) {
+      if (!fresh) {
+        this.assertSharedCheckout(source, checkout);
+        if (reviewBranch(checkout)) throw conflict("独立测试不能覆盖已切换到分支的隔离工程。");
+        lockEditor(cwd);
+      }
+      const from = fresh ? null : reviewRef(checkout);
+      if (!fresh && !from) throw conflict("无法确认独立测试检出前的提交。");
+      this.armCleanup(run, cwd, from ?? null);
+    }
     if (fresh) {
       await mkdir(directory, { recursive: true });
       this.requireRun(run);

@@ -15,7 +15,11 @@ export function standbyProjects(rows: Run[]) {
     if (!Number.isSafeInteger(row.started) || !row.started || row.reusedFrom || row.automated !== true ||
         !/^[a-f0-9]{24}$/.test(row.key) || [row.workspaceId, row.project, row.path, row.editor, row.commit].some(s => typeof s !== "string" || !s) ||
         row.unityDirectory !== undefined && typeof row.unityDirectory !== "string") continue;
-    if ((latest.get(row.key)?.started ?? 0) <= row.started) latest.set(row.key, row);
+    // Never load a standalone test in an idle Editor. The evidence keeps the
+    // original commit, but standby can only reopen the verified restored tree.
+    if (row.snapshot?.testSource && !row.restoredTree) continue;
+    if ((latest.get(row.key)?.started ?? 0) <= row.started) latest.set(row.key, row.snapshot?.testSource
+      ? { ...row, commit: row.snapshot.head, tree: row.restoredTree, snapshot: undefined } : row);
   }
   return [...latest.values()].sort((a, b) => b.started! - a.started!);
 }

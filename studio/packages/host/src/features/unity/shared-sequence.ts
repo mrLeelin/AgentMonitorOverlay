@@ -92,12 +92,18 @@ export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, 
   }
   const parameters = { $project: cwd, $log: join(dir, "editor.log"), $target: spec.buildTarget, $test: test && playModeNames(test, spec.additionalTests).join(";"),
     $results: join(dir, "tests.xml"), $method: spec.method };
-  return spec.recipe.args.map(arg => {
+  const args = spec.recipe.args.map(arg => {
     if (!arg.startsWith("$")) return arg;
     const value = parameters[arg as keyof typeof parameters];
     if (!value) throw new Error("Unity 验证模式与测试方法不匹配。");
     return value;
   });
+  if (spec.testAssembly) {
+    if (spec.mode !== "editmode" || !test || !/^Amo\.EditMode\.Tests\.[0-9a-f]{16}$/.test(spec.testAssembly))
+      throw new Error("独立 EditMode 用例缺少有效的冻结程序集。");
+    args.push("-assemblyNames", spec.testAssembly);
+  }
+  return args;
 }
 
 async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
@@ -155,7 +161,7 @@ export class NUnitInspectionError extends Error {}
 export class NUnitResultError extends Error {}
 
 /** Both the primary and additional names are NUnit fullnames without the launch selector. */
-export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false, platform: "PlayMode" | "EditMode" = "PlayMode"): Promise<void> {
+export async function verifySequenceResults(path: string, test: string, additionalTests?: readonly string[], visualBatch = false, platform: "PlayMode" | "EditMode" = "PlayMode", assembly?: string): Promise<void> {
   const names = playModeNames(test, additionalTests);
   await regularFile(path);
   // XML arrives from Unity's NUnit runner and may contain arbitrary CDATA/log text. Compare XML elements only.
@@ -184,6 +190,12 @@ try {
   foreach ($case in $cases) {
     # PowerShell exposes the NUnit name attribute as .Name. Use the DOM getters.
     if (!$expected.Remove($case.GetAttribute('fullname'))) { exit 7 }
+    if ($env:AMO_NUNIT_ASSEMBLY) {
+      $assemblies = $case.SelectNodes("ancestor::test-suite[@type='Assembly']")
+      if ($assemblies.Count -ne 1) { exit 11 }
+      $actual = $assemblies[0].GetAttribute('name')
+      if ($actual -cne $env:AMO_NUNIT_ASSEMBLY -and $actual -cne ($env:AMO_NUNIT_ASSEMBLY + '.dll')) { exit 11 }
+    }
     if (!$case.SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='$env:AMO_NUNIT_PLATFORM']")) { exit 8 }
     if ($case.get_Name() -cne 'test-case' -or $case.get_NamespaceURI() -or
         ($case.HasAttribute('executed') -and $case.GetAttribute('executed') -ne 'true') -or
@@ -236,7 +248,7 @@ try {
   try {
     await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", inspect], {
       windowsHide: true, timeout: 30_000, env: { ...process.env, AMO_NUNIT_RESULT_PATH: resolve(path), AMO_NUNIT_TEST_NAME: names.join(";"),
-        AMO_NUNIT_PLATFORM: platform, AMO_NUNIT_PRIMARY: visualBatch && names.length > 1 ? test : "" },
+        AMO_NUNIT_PLATFORM: platform, AMO_NUNIT_ASSEMBLY: assembly ?? "", AMO_NUNIT_PRIMARY: visualBatch && names.length > 1 ? test : "" },
     });
   } catch (error) {
     const code = (error as { code?: number }).code;
@@ -244,6 +256,7 @@ try {
     const issue = new Map([[4,"根节点或命名空间不符"], [5,"未执行任何用例"], [6,"实际用例数与筛选清单不同"], [7,"用例全名重复或不在清单内"], [8,"缺少 " + platform + " 平台记录"]]).get(code ?? 0);
     if (issue) throw new Error("本轮 tests.xml " + issue + "，预期 " + names.join(";"));
     if (code === 9) throw new Error("本轮 tests.xml 的 XML 格式无效或包含不允许的外部定义，请核对 NUnit 原始文件。");
+    if (code === 11) throw new NUnitInspectionError("本轮 tests.xml 未证实全部用例来自冻结的独立测试程序集 " + assembly + "。");
     if (code === 10) throw new NUnitResultError(`本轮 tests.xml 记录了 ${platform} 用例失败：${names.join(";")}`);
     if (code === 2) throw new Error(`本轮 tests.xml 未证实指定 ${platform} 用例${names.length === 1 ? "单独通过" : "各执行一次且全部通过"}：${names.join(";")}`);
     const reason = (error as { killed?: boolean }).killed ? "检查超时" :

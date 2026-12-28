@@ -6,7 +6,7 @@ const targets: Record<PlaneUnityBuildTarget, string> = { android: "Android", ios
   linux64: "StandaloneLinux64", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "WSAPlayer", visionos: "VisionOS" };
 
 export type ResidentContext = { pid: number; generation: string; project: string; version: string; buildTarget?: PlaneUnityBuildTarget; noGraphics?: true };
-export type ResidentCase = { mode: "EditMode" | "PlayMode"; env: NodeJS.ProcessEnv; directory: string; methods: readonly string[]; nonce: string };
+export type ResidentCase = { mode: "EditMode" | "PlayMode"; env: NodeJS.ProcessEnv; directory: string; methods: readonly string[]; nonce: string; testAssembly?: string };
 const variables = ["AMO_UNITY_EVIDENCE_DIR", "AMO_UNITY_RUN_ID", "AMO_UNITY_COMMIT", "AMO_UNITY_KIT_DLL", "AMO_UNITY_KIT_ID", "AMO_UNITY_KIT_SHA256",
   "AMO_UNITY_KIT_METHOD", "AMO_UNITY_KIT_MODE"];
 const setVariables = (env: NodeJS.ProcessEnv = {}) =>
@@ -168,6 +168,7 @@ export function testScript(context: ResidentContext, test: ResidentCase) {
     'if (SessionState.GetString(key, "") != "" || File.Exists(Path.Combine(directory, "tests.xml"))) return "occupied";',
     'var api = ScriptableObject.CreateInstance<TestRunnerApi>();',
     'var filter = new Filter { testMode = TestMode.' + (test.mode === "EditMode" ? "EditMode" : "PlayMode") + ', testNames = new [] { ' + test.methods.map(text).join(", ") + ' } };',
+    ...(test.testAssembly ? ['filter.assemblyNames = new [] { ' + text(test.testAssembly) + ' };'] : []),
     ...setVariables(test.env),
     'SessionState.SetString(key, nonce);',
     'if (reconnect) {',

@@ -7,6 +7,11 @@ import { freezeWorkingSnapshot, releaseWorkingSnapshot, type WorkingSnapshot, ty
 export const SNAPSHOT_LEASES_KEY = "unity.acceptance.snapshots";
 type Lease = { workspaceId: string; path: string; snapshot: WorkingSnapshot; cleanupPending?: true };
 
+function claims(snapshot: WorkingSnapshot): SnapshotFiles {
+  const { taskId, worktree, changedPaths, testSource } = snapshot;
+  return { taskId, worktree, changedPaths: testSource ? [...changedPaths, testSource.file] : changedPaths };
+}
+
 /** Persist before publishing the ref: an interruption before enqueue or inside an offline precheck otherwise leaves no run to recover. */
 export class WorkingSnapshotLeases {
   private readonly held = new Set<string>();
@@ -26,12 +31,13 @@ export class WorkingSnapshotLeases {
 
   async freeze(workspaceId: string, input: WorkingSnapshotInput) {
     let recorded: WorkingSnapshot | undefined;
-    const claim = { taskId: input.taskId, worktree: reviewRoot(input.cwd), changedPaths: input.paths };
+    const inputs = (paths: readonly string[]) => input.testSource ? [...paths, input.testSource.file] : paths;
+    const claim = { taskId: input.taskId, worktree: reviewRoot(input.cwd), changedPaths: inputs(input.paths) };
     const verify = (files: SnapshotFiles) => {
       const rows = this.read();
       const active = rows.filter(({ snapshot: s, cleanupPending }) =>
         !this.releasing.has(s.snapshotId) && (this.held.has(s.snapshotId) || !this.recovery && !cleanupPending));
-      checkSnapshotOwners(this.store(), files, [...this.freezing, ...active.map(r => r.snapshot)]);
+      checkSnapshotOwners(this.store(), files, [...this.freezing, ...active.map(r => claims(r.snapshot))]);
       return rows;
     };
     verify(claim);
@@ -42,14 +48,15 @@ export class WorkingSnapshotLeases {
         const store = this.store();
         if (store.getWorkspace(workspaceId)?.path !== input.projectPath) throw new HostError("conflict", "冻结期间登记工程已变化。");
         // Newly created or deleted assets can also require metadata. Check the exact frozen set before publication.
-        const rows = verify(snapshot);
+        const rows = verify(claims(snapshot));
         store.setKv(SNAPSHOT_LEASES_KEY, JSON.stringify([...rows, { workspaceId, path: input.projectPath, snapshot }]));
         this.held.add(snapshot.snapshotId);
         recorded = snapshot;
       }, paths => {
         // Reserve inferred sidecars too, before the first Git blob is written. The final check still covers later edits.
-        verify({ ...claim, changedPaths: paths });
-        claim.changedPaths = paths;
+        const changedPaths = inputs(paths);
+        verify({ ...claim, changedPaths });
+        claim.changedPaths = changedPaths;
       });
     } catch (error) {
       if (recorded) await this.release(recorded);

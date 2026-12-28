@@ -766,6 +766,31 @@ function requireNextRootVersion(sessionId: string, taskId: string): void {
 }
 
 describe("managed delivery workflow", () => {
+  it("counts current blocked submissions across collapsed branches without sending evidence or accepting them", () => {
+    delivery();
+    const top = task("总主控", true), branch = task("中控", true, top.id), child = task("浏览器复验", false, branch.id);
+    session(top);
+    const manager = session(branch), worker = session(child);
+    const result = service.orchestration.submit(worker.id, "离线检查结束", "未启动浏览器", {
+      acceptanceChecks: ["实机画面", "音效"].map(criterion => ({ criterion, status: "unverified" as const, detail: "只能离线验证", testEvidence: { isolation: "隔离副本", diffReview: "无变更" } })),
+    });
+    const issue = service.orchestration.workflow(top.id, "current").checkBlockers?.[result.id];
+    expect(issue).toContain("实机画面");
+    const home = () => service.orchestration.workflowSummaryPage(top.id, { limit: 1 }, summaryInputs);
+    const page = home();
+    const blocker = { criterion: "实机画面", message: issue };
+    expect(page.tasks[0]?.branchProgress).toEqual({ total: 2, accepted: 0, blocked: 1, unverified: 2, firstBlocker: blocker });
+    expect(page.tasks[1]?.branchProgress).toMatchObject({ total: 1, blocked: 1, firstBlocker: blocker });
+    expect(page.pendingUserReviewResultId).toBeNull();
+    const row = () => service.orchestration.workflowSummaryPage(top.id, { parentTaskId: branch.id }, summaryInputs).tasks[0];
+    expect(row()?.checkBlocker).toEqual(blocker);
+    expect(row()?.latestResult).not.toHaveProperty("acceptanceChecks");
+    expect(() => service.orchestration.review(manager.id, result.id, true, "尝试验收")).toThrow(/没有共享验收/);
+    service.orchestration.review(manager.id, result.id, false, "请补验");
+    expect(row()?.checkBlocker).toBeUndefined();
+    expect(home().tasks[0]?.branchProgress).toEqual({ total: 2, accepted: 0, blocked: 0, unverified: 0 });
+  });
+
   it("binds cursors to one root, branch and revision; pages evidence without sending the whole tree", () => {
     delivery();
     const top = task("总主控", true), manager = session(top), branch = task("中控", true, top.id);

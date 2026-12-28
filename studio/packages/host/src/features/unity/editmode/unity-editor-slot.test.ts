@@ -376,7 +376,7 @@ it("retains the prepared method across wake-up and returns a recipe only on a gr
 it("guides eligible original-project owners before acquisition and updates a retained Codex thread only once", () => {
   const a = worker();
   const text = roleCard(host, a.id);
-  for (const word of ["unity_editor_slot", "先离线", "预编译", "断言", "Assets", "result", "retestGranted", "未保存", "release", "EditMode", "不启动游戏", "5 分钟", "10 分钟", "progress"]) expect(text).toContain(word);
+  for (const word of ["unity_editor_slot", "testSource", "businessSource=head", "UnityTests/EditMode/", "先离线", "预编译", "断言", "Assets", "result", "retestGranted", "未保存", "release", "EditMode", "不启动游戏", "5 分钟", "10 分钟", "progress"]) expect(text).toContain(word);
   expect(roleCardFor(host, { taskId: a.taskId, workspaceId, kind: "main", runtime: "codex", topicId: null })).toContain("先离线");
   recordRole(host, a.id);
   const key = "role-stamp:" + a.id, old = JSON.parse(store.getKv(key)!.value);

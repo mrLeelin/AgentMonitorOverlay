@@ -10,8 +10,8 @@ import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
-export type UnityLaunch = { recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
-export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; onlyOversizeChecks?: true; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
+export type UnityLaunch = { testAssembly?: string; recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
+export type UnityProcessState = { verifiedAssembly?: string; state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; onlyOversizeChecks?: true; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
   try {
@@ -134,7 +134,9 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   const verifyNunit = async (test: string) => {
     report.nunit = "unverified";
     try {
-      await verifySequenceResults(join(dir, "tests.xml"), test, spec.additionalTests, spec.recipe.kind === "sequence", spec.mode === "editmode" ? "EditMode" : "PlayMode");
+      const xml = join(dir, "tests.xml");
+      if (spec.testAssembly) await verifySequenceResults(xml, test, spec.additionalTests, false, "EditMode", spec.testAssembly);
+      else await verifySequenceResults(xml, test, spec.additionalTests, spec.recipe.kind === "sequence", spec.mode === "editmode" ? "EditMode" : "PlayMode");
       evidence.nunitPassed = true;
       report.nunit = "passed";
       report.nunitCount = 1 + (spec.additionalTests?.length ?? 0);
@@ -287,5 +289,6 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   if (image) evidence.image = image;
   // The state describes runner completion for existing diagnostics readers. Host publishes the verdict after plugin assessment.
   await write({ state: (image || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit, visualFailure, report,
+    verifiedAssembly: evidence.nunitPassed ? spec.testAssembly : undefined,
     ...(onlyOversizeChecks && !failureStage && { onlyOversizeChecks: true }), ...(image && { image }), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
 }

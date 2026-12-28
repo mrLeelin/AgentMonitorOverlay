@@ -402,6 +402,56 @@ it("requires one ordered PlayMode assertion sequence from ready to complete", as
   } finally { removeTempDir(dir); }
 });
 
+it.skipIf(process.platform !== "win32")("restricts standalone EditMode launches and every NUnit case to the frozen assembly", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-editmode-assembly-"));
+  try {
+    const testAssembly = "Amo.EditMode.Tests.0123456789abcdef", extra = method + "Again";
+    const spec = fixtureLaunch({ cwd: dir, commit: "fixture", automated: true, mode: "editmode",
+      method: "UnityTests.EditMode." + method, testAssembly, additionalTests: [extra] });
+    const args = sequence.sequenceEditorArgs(dir, spec, dir, method);
+    expect(args.slice(-2)).toEqual(["-assemblyNames", testAssembly]);
+    expect(args[args.indexOf("-testFilter") + 1]).toEqual(method + ";" + extra);
+    expect(sequence.sequenceEditorArgs(dir, { ...spec, testAssembly: undefined }, dir, method)).not.toContain("-assemblyNames");
+    const file = join(dir, "tests.xml");
+    const suite = (assembly: string, name: string) => `<test-suite type="Assembly" name="${assembly}" result="Passed"><properties><property name="platform" value="EditMode"/></properties><test-suite type="TestFixture" result="Passed"><test-case fullname="${name}" result="Passed"/></test-suite></test-suite>`;
+    const check = (body: string, count = 1, extras?: string[]) => {
+      writeFileSync(file, `<test-run result="Passed" total="${count}" passed="${count}">${body}</test-run>`);
+      return verifySequenceResults(file, method, extras, false, "EditMode", testAssembly);
+    };
+    await check(suite(testAssembly + ".dll", method));
+    await check(suite(testAssembly, method) + suite(testAssembly, extra), 2, [extra]);
+    await expect(check(suite("OldTests.dll", method))).rejects.toThrow(/冻结的独立测试程序集/);
+    await expect(check(suite(testAssembly, method).replace('type="Assembly"', 'type="TestFixture"'))).rejects.toThrow(/程序集/);
+    await expect(check(suite(testAssembly, method) + suite("OldTests", extra), 2, [extra])).rejects.toThrow(/程序集/);
+    await expect(check(suite(testAssembly, method) + suite("OldTests", method), 2)).rejects.toThrow(/用例数/);
+    await expect(check("", 0)).rejects.toThrow(/未执行/);
+  } finally { removeTempDir(dir); }
+}, 25_000);
+
+it.runIf(process.platform === "win32").each(["matching", "old"])("binds the runner receipt to the %s EditMode assembly in tests.xml", async kind => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-test-receipt-"));
+  try {
+    const testAssembly = "Amo.EditMode.Tests.0123456789abcdef";
+    const spec = fixtureLaunch({ cwd: dir, commit: "a".repeat(40), mode: "editmode", automated: true,
+      method: "UnityTests.EditMode." + method, testAssembly });
+    await runUnityReviewProcess(dir, { spec, signal: new AbortController().signal, async run(_, started, executing) {
+      await started(43);
+      await executing();
+      writeFileSync(join(dir, "editor.log"), "test run finished");
+      const name = kind === "matching" ? testAssembly : "OldAssembly";
+      writeFileSync(join(dir, "tests.xml"), `<test-run total="1" result="Passed" passed="1"><test-suite type="Assembly" name="${name}.dll" result="Passed"><properties><property name="platform" value="EditMode"/></properties><test-case fullname="${method}" result="Passed"/></test-suite></test-run>`);
+      return "completed";
+    } });
+    const result = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    if (kind === "matching") {
+      expect(result).toMatchObject({ state: "ready", verifiedAssembly: testAssembly, report: { nunit: "passed" } });
+    } else {
+      expect(result).toMatchObject({ state: "failed", report: { nunit: "unverified" }, evidence: { nunitPassed: false } });
+      expect(result.verifiedAssembly).toBeUndefined();
+    }
+  } finally { removeTempDir(dir); }
+}, 15_000);
+
 it.skipIf(process.platform !== "win32")("requires a passing NUnit case for the exact PlayMode test selected by the candidate", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-sequence-"));
   try {

@@ -16,6 +16,7 @@ import { UnityVerification } from "./task-review.js";
 import type { UnityReviewRun } from "./shared-review.js";
 import { freezeWorkingSnapshot, isWorkingSnapshotValid } from "./working-snapshot.js";
 import { SNAPSHOT_LEASES_KEY } from "./working-snapshot-leases.js";
+import { standbyProjects } from "./standby.js";
 
 let root: string, repo: string, head: string, workspaceId: string, session: string;
 let store: Store, plugin: ReturnType<typeof bindUnityTestPlugin>, verification: UnityVerification;
@@ -70,6 +71,7 @@ beforeEach(() => {
   session = localSession();
   // The actual Host, Git index, isolation tree and verification plugin stay in use. Never reserve or spawn a real Editor.
   vi.spyOn(BackgroundUnity.prototype, "reserve").mockResolvedValue(undefined);
+  vi.spyOn(BackgroundUnity.prototype, "reserveCleanup").mockResolvedValue(undefined);
   vi.spyOn(BackgroundUnity.prototype, "start").mockImplementation((dir, _run, spec) => {
     writeFileSync(join(dir, "editor.log"), "verified " + spec.commit);
     writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", evidence: {
@@ -245,6 +247,210 @@ it.runIf(process.platform === "win32")("runs a fresh personal check on demand wh
   expect(BackgroundUnity.prototype.start).toHaveBeenCalledTimes(2);
   expect(runs().map(run => run.id)).toEqual([first, second]);
 }, 60_000);
+
+const externalFile = "UnityTests/EditMode/PanelTests.cs";
+const externalBody = "namespace UnityTests.EditMode { class PanelTests { [NUnit.Framework.Test] public void Run() {} } }";
+function standalone() {
+  mkdirSync(join(repo, "UnityTests/EditMode"), { recursive: true });
+  writeFileSync(join(repo, externalFile), externalBody);
+  return { action: "start" as const, mode: "editmode" as const, method: "UnityTests.EditMode.UnityTests.EditMode.PanelTests.Run",
+    commit: head, businessSource: "head" as const, testSource: { file: externalFile, assemblyReferences: ["Game.Runtime"] } };
+}
+
+it.runIf(process.platform === "win32").each(["ready", "failed"])("runs the frozen standalone source, restores the detached checkout and releases its lease on %s", async state => {
+  const input = standalone();
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  const launch = vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, run, spec) => {
+    const entry = runs().find(row => row.id === run.id)!;
+    expect(entry.unityTestSource).toBe(entry.snapshot!.testSource!.projectedFile);
+    expect(spec.testAssembly).toBe(entry.snapshot!.testSource!.assembly);
+    expect(spec.method).toBe(input.method);
+    expect(spec.cwd).not.toBe(repo);
+    expect(readFileSync(join(spec.cwd, entry.unityTestSource!), "utf8").trim()).toBe(externalBody);
+    expect(readFileSync(join(spec.cwd, script), "utf8").trim()).toBe("class Panel {}");
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state, verifiedAssembly: spec.testAssembly, message: state === "failed" ? "expected failure" : undefined,
+      evidence: { nunitPassed: state === "ready", logVerified: true, completion: false, assertions: null } }));
+  });
+  const result = await verification.verifyUnityForTask(session, input);
+  if (!("runId" in result) || !result.runId) throw new Error("missing run");
+  const runId = result.runId;
+  expect(result).toMatchObject({ ephemeral: true, head, businessSource: "head", testSource: { file: externalFile } });
+  expect(await verification.verifyUnityForTask(session, input)).toMatchObject({ runId });
+  await expect(verification.verifyUnityForTask(localSession(), input)).rejects.toThrow(/另一任务/);
+  writeFileSync(join(repo, externalFile), "// pending revision");
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(["ready", "failed"]).toContain(runs()[0]?.state), { timeout: 40_000 });
+  const row = runs()[0]!;
+  expect(row.state, row.message).toBe(state);
+  if (state === "failed") expect(row.message).toContain("expected failure");
+  expect(launch).toHaveBeenCalledOnce();
+  expect(row.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
+  expect(standbyProjects([row])[0]).toMatchObject({ commit: head, tree: row.restoredTree });
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+  expect(existsSync(join(repo, row.unityTestSource!))).toBe(false);
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(readFileSync(join(repo, externalFile), "utf8")).toBe("// pending revision");
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId })).toMatchObject({
+    matchesWorkingTree: false, testSource: { file: externalFile }, outcome: { id: runId, state, ephemeral: true },
+  });
+}, 60_000);
+
+it.runIf(process.platform === "win32")("does not launch or share a canceled external source and permits a fresh request after cleanup", async () => {
+  const input = standalone();
+  const result = await verification.verifyUnityForTask(session, input);
+  if (!("runId" in result) || !result.runId) throw new Error("missing run");
+  await verification.reviews.control({ action: "cancel", runId: result.runId });
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  expect(await verification.verifyUnityForTask(localSession(), { ...input, action: "precheck" })).toMatchObject({
+    sourcePreflight: "checked", testSource: { file: externalFile },
+  });
+  expect(refs()).toBe("");
+}, 35_000);
+
+it.runIf(process.platform === "win32")("keeps a standalone cleanup obligation across restart, retries while paused and never upgrades the failure", async () => {
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, _run, spec) => {
+    vi.mocked(BackgroundUnity.prototype.reserveCleanup).mockResolvedValueOnce("another host owns the editor");
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", verifiedAssembly: spec.testAssembly, evidence: {
+      nunitPassed: true, logVerified: true, completion: false, assertions: null,
+    } }));
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 30_000 });
+  const row = runs()[0]!;
+  expect(row.message).toContain("another host owns the editor");
+  expect(row.failureStage).toBe("environment");
+  expect(standbyProjects([row])).toEqual([]);
+  expect(row.restoredTree).toBeUndefined();
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(true);
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe(row.commit);
+  expect(row.cleanup?.retryAt).toBeGreaterThan(0);
+  await verification.reviews.stop();
+  await plugin.stop();
+  const path = store.path;
+  store.close();
+  store = new Store(path);
+  plugin = bindUnityTestPlugin(store);
+  verification = new UnityVerification(store);
+  // A manual team request can skip automated screening. It must still respect
+  // the pending restoration even on a fresh Host with no in-memory worker.
+  const orders = verification.forOrders();
+  orders.connect({ enabled: () => true, changed() {}, current: () => true });
+  const manual = { taskId: "other-order", jobId: "other-job", path: repo, base: head, commit: head, item: "review", resultId: "review" };
+  const otherId = orders.reviews.enqueue(manual, { ...manual, editor: row.editor, method: "UnityTests.PlayMode.Manual.Review" });
+  expect(runs().find(other => other.id === otherId)?.state).toBe("queued");
+  pauseUnity(store, true);
+  await verification.reviews.control({ action: "cancel", runId: otherId });
+  verification.reviews.resume();
+  await vi.waitFor(() => expect(runs()[0]?.restoredTree).toBeDefined(), { timeout: 30_000, interval: 200 });
+  expect(runs()[0]?.state).toBe("failed");
+  expect(runs()[0]?.cleanup).toBeUndefined();
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+  expect(BackgroundUnity.prototype.start).toHaveBeenCalledOnce();
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+}, 60_000);
+
+it.runIf(process.platform === "win32")("restores a projected standalone checkout when preparation fails before returning the project", async () => {
+  const reviews = verification.reviews as unknown as { cleanCheckout: (run: UnityReviewRun, checkout: string, cwd: string) => Promise<void> };
+  vi.spyOn(reviews, "cleanCheckout").mockImplementationOnce(async (run, _checkout, cwd) => {
+    expect(existsSync(join(cwd, run.unityTestSource!))).toBe(true);
+    expect(runs()[0]).toMatchObject({ project: cwd, cleanup: { from: null }, state: "preparing" });
+    throw new Error("post-checkout fixture failure");
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 30_000 });
+  const row = runs()[0]!;
+  expect(row.message).toContain("post-checkout fixture failure");
+  expect(row.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+}, 45_000);
+
+it.runIf(process.platform === "win32").each(["capacity", "paused restart"])("cleans up an installed standalone test canceled after %s requeues the first import", async reason => {
+  let importing: string | undefined;
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(true);
+  vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (dir, spec) => {
+    importing = store.getKv(REVIEW_RUNS_KEY)!.value;
+    mkdirSync(join(spec.cwd, "Library"), { recursive: true });
+    writeFileSync(join(spec.cwd, "Library/ArtifactDB"), "imported");
+    writeFileSync(join(dir, "editor.log"), "Application.AssetDatabase Initial Refresh End\n");
+    vi.mocked(BackgroundUnity.prototype.reserve).mockResolvedValue("low capacity");
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.message).toBe("low capacity"), { timeout: 30_000 });
+  if (reason === "paused restart") {
+    // Reopen from the actual durable record taken during import, before the retry was saved.
+    await verification.reviews.stop();
+    await plugin.stop();
+    pauseUnity(store, true);
+    store.setKv(REVIEW_RUNS_KEY, importing!);
+    expect(runs()[0]).toMatchObject({ state: "preparing", importing: true, cleanup: { from: null } });
+    const path = store.path;
+    store.close();
+    store = new Store(path);
+    plugin = bindUnityTestPlugin(store);
+    verification = new UnityVerification(store);
+    verification.reviews.resume();
+    await verification.reviews.snapshots.drain();
+    expect(refs()).toBe(runs()[0]!.commit);
+  }
+  const row = runs()[0]!;
+  expect(row.state).toBe("queued");
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(true);
+  await verification.reviews.control({ action: "cancel", runId: row.id });
+  await vi.waitFor(() => expect(runs()[0]?.restoredTree).toBeDefined(), { timeout: 20_000 });
+  expect(runs()[0]).toMatchObject({ canceled: true, state: "failed" });
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+  expect(BackgroundUnity.prototype.reserveCleanup).toHaveBeenCalled();
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+}, 55_000);
+
+it.runIf(process.platform === "win32")("rejects a standalone pass without a matching assembly receipt", async () => {
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation(dir => {
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", verifiedAssembly: "Existing",
+      evidence: { nunitPassed: true, logVerified: true, completion: false, assertions: null } }));
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 30_000 });
+  expect(runs()[0]?.message).toContain("程序集");
+  expect(runs()[0]?.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
+}, 45_000);
+
+it.runIf(process.platform === "win32")("restores the standalone checkout on a stop during import without starting the test", async () => {
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(true);
+  vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_, spec, _test, _started, signal) => {
+    await verification.reviews.control({ action: "stop", runId: spec.runId! });
+    signal!.throwIfAborted();
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 30_000 });
+  const row = runs()[0]!;
+  expect(row.canceled).toBe(true);
+  expect(row.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
+  expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+}, 45_000);
 
 it.runIf(process.platform === "win32")("cancels an isolated request, releases its ref, keeps its original version and rejects another task's lookup", async () => {
   const { runId, commit } = await start();

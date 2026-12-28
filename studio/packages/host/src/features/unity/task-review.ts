@@ -17,10 +17,12 @@ import { SharedUnityReviews } from "./shared-review.js";
 import type { OrderReview, OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../verification/order-contract.js";
 import { hasUnityEditorProject } from "./project.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
+import { validatePersonalInputs, type ExternalTestSource } from "../verification/editmode-source.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
 type LocalRequest = (TaskVerificationInput | { action: "precheck"; buildTarget?: PlaneUnityBuildTarget; method?: string; playModeFile?: string; additionalTests?: string[] }) & {
   commit?: string; mode?: TaskUnityMode; runId?: string; snapshotPaths?: string[]; noGraphics?: true; editModeFile?: string; rerun?: true;
+  businessSource?: "head"; testSource?: ExternalTestSource;
 };
 function taskSession(store: Store, sessionId: string) {
   const session = store.getSession(sessionId);
@@ -82,8 +84,11 @@ function snapshotCandidate(candidate: UnityCandidate, snapshot: WorkingSnapshot)
 }
 
 function snapshotScope(snapshot: WorkingSnapshot) {
-  return { ephemeral: true as const, source: snapshot.source, head: snapshot.head, snapshotPaths: snapshot.changedPaths,
-    scopeNote: "只验证列出的改动及必要的配套 .meta。其余文件沿用 HEAD，未申报的新文件不参与。不能用于正式交付。" };
+  return { ephemeral: true as const, source: snapshot.source, head: snapshot.head,
+    ...(snapshot.headOnly ? { businessSource: "head" as const } : { snapshotPaths: snapshot.changedPaths }),
+    ...(snapshot.testSource && { testSource: snapshot.testSource }),
+    scopeNote: (snapshot.headOnly ? "业务文件全部沿用 HEAD。" : "只验证列出的改动及必要的配套 .meta，其余文件沿用 HEAD。") +
+      (snapshot.testSource ? "独立测试仅加入隔离快照。" : "") + "不能用于正式交付。" };
 }
 
 /** Local sessions and approved orders share one queue. Only an installed order provider may advance an order run. */
@@ -161,30 +166,32 @@ export class UnityVerification {
       await this.reviews.waitForRun(snapshot ? snapshotCandidate(candidate, snapshot) : candidate, input.runId);
     }
     // Recheck the session, working tree and commit after any wait.
+    const useSnapshot = !!(input.snapshotPaths?.length || input.businessSource || input.testSource);
     const explicit = input.action === "log" || snapshotStatus ||
-      (input.action === "start" || input.action === "precheck") && !!input.snapshotPaths?.length;
+      (input.action === "start" || input.action === "precheck") && useSnapshot;
     const { candidate: current, changes, root, mayStart } = taskUnityCandidate(this.store, sessionId, explicit ? "snapshot" : "workspace");
     if (input.action === "log") return this.reviews.readRunLog(current, input);
     if (input.action === "start" || input.action === "precheck") {
       if (!mayStart || currentMessagePurpose(this.store, sessionId) === "inquiry") throw new HostError("read_only", "只读会话或只读询问不能启动 Unity 验收。");
       if ((input.action === "start" || input.commit) && input.commit !== current.commit)
         throw conflict("候选提交与本会话的当前 Git 提交不一致。请用 status 核对完整提交号，不能把预检的临时快照提交号当成当前 HEAD。");
-      if (changes.length && !input.snapshotPaths?.length) throw conflict("任务执行目录有未提交改动。请用 snapshotPaths 只列出这次要验证的改动，其他文件沿用 HEAD。");
+      if (changes.length && !useSnapshot) throw conflict("任务执行目录有未提交改动。请用 snapshotPaths 只列出这次要验证的改动，或用 businessSource=head 仅验收提交。");
+      validatePersonalInputs(input, input.mode === "editmode");
       if (input.editModeFile && (input.mode !== "editmode" || !input.method || input.playModeFile) || input.playModeFile && input.mode === "editmode")
         throw new HostError("bad_request", "请为指定方法提供匹配的 editModeFile 或 playModeFile。");
       return withPluginWork(this.store, "unity", async () => {
         let snapshot: WorkingSnapshot | undefined, accepted = false;
         try {
-          if (input.snapshotPaths) {
+          if (useSnapshot) {
             snapshot = await this.reviews.snapshots.freeze(current.workspaceId, { cwd: root, projectPath: current.path, head: current.commit,
-              paths: input.snapshotPaths, taskId: current.taskId, sessionId });
+              paths: input.snapshotPaths ?? [], headOnly: input.snapshotPaths ? undefined : true, testSource: input.testSource, taskId: current.taskId, sessionId });
             const after = taskUnityCandidate(this.store, sessionId, "snapshot");
             if (!after.mayStart || after.candidate.jobId !== current.jobId || after.candidate.commit !== current.commit ||
                 relative(root, after.root) || currentMessagePurpose(this.store, sessionId) === "inquiry") throw conflict("快照期间任务或版本已变化。");
           }
           const selected = snapshot && input.action === "start" ? this.reviews.pendingSnapshot(current, snapshot) ?? snapshot : snapshot;
           const candidate = selected ? snapshotCandidate(current, selected) : current;
-          if (input.action === "precheck") return { ...await this.reviews.precheck({ ...candidate, unityTestSource: input.editModeFile ?? input.playModeFile },
+          if (input.action === "precheck") return { ...await this.reviews.precheck({ ...candidate, unityTestSource: selected?.testSource?.projectedFile ?? input.editModeFile ?? input.playModeFile },
             input), commit: candidate.commit,
             ...(snapshot ? snapshotScope(snapshot) : { ephemeral: false, source: "commit" }) };
           const result = this.start(candidate, input);
@@ -215,7 +222,7 @@ export class UnityVerification {
       screenshotPaths: (imagePath || videoPath) && outcome ? outcome.screenshotPaths ?? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
       history: review?.history.slice(0, 20), ...(!snapshot && { dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)) }),
       ...(snapshot ? { message: matches ? "申报范围与快照一致，未比较其他工作区改动。" : "申报文件或基线已变化，本轮仅保留为旧快照记录。" } :
-        changes.length ? { message: "当前提交不包含工作区的未提交改动。可用 snapshotPaths 只冻结这次要验证的改动，其余文件沿用 HEAD。" } : {}) };
+        changes.length ? { message: "可用 businessSource=head 仅验收提交，或用 snapshotPaths 只冻结这次要验证的改动。独立 EditMode 用例请用 testSource 单独声明。" } : {}) };
   }
 
   private start(candidate: UnityCandidate & { snapshot?: WorkingSnapshot }, input: Extract<LocalRequest, { action: "start" }>) {
@@ -233,7 +240,7 @@ export class UnityVerification {
       }
     }
     const editor = this.reviews.botEditor(candidate);
-    const runId = this.reviews.enqueue({ ...candidate, unityTestSource: input.editModeFile ?? input.playModeFile, noGraphics: input.noGraphics }, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds,
+    const runId = this.reviews.enqueue({ ...candidate, unityTestSource: candidate.snapshot?.testSource?.projectedFile ?? input.editModeFile ?? input.playModeFile, noGraphics: input.noGraphics }, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds,
       requireFramework: input.requireFramework, additionalTests: input.additionalTests, reuse: input.reuse, criteria: input.criteria }, true, input.criteria?.length, mode, input.rerun);
     return { runId, mode, resultId: candidate.resultId, commit: candidate.commit };
   }

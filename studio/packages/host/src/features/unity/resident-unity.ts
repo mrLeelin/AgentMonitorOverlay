@@ -400,7 +400,7 @@ export class ResidentUnity {
         await checkReady(s, cancel, nonce);
       } else await checkReady(s, cancel, transition?.nonce);
       s.reloaded = undefined;
-      const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])] } as const;
+      const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])], testAssembly: spec.testAssembly } as const;
       const reply = await command(s, testScript(s.ctx, request), cancel);
       const match = typeof reply === "string" && /^(reconnect:)?([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(reply);
       if (!match || !match[2] || match[1] && mode !== "PlayMode")

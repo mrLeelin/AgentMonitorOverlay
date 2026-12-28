@@ -9,12 +9,16 @@ import { snapshotIndexEntry } from "../checkout/snapshot.js";
 import { gitConfig, gitEnv, reviewGit } from "../repository/review-repository.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { projectInputs } from "../unityproject/unity-project.js";
+import { externalTestSource, type ExternalTestSource } from "../verification/editmode-source.js";
+import { editModeProjection, type FrozenEditModeSource } from "./external-editmode.js";
 
 export type WorkingSnapshot = {
   ephemeral: true; source: "working-tree-snapshot"; snapshotId: string; taskId: string; sessionId: string;
   head: string; commit: string; tree: string; digest: string; worktree: string; directory: string; changedPaths: string[];
+  headOnly?: true; testSource?: FrozenEditModeSource;
 };
-export type WorkingSnapshotInput = { cwd: string; projectPath: string; head: string; paths: readonly string[]; taskId: string; sessionId: string };
+export type WorkingSnapshotInput = { cwd: string; projectPath: string; head: string; paths: readonly string[]; taskId: string; sessionId: string;
+  headOnly?: true; testSource?: ExternalTestSource };
 type Repo = { root: string; common: string; index: string; head: string };
 const conflict = (message: string) => new HostError("conflict", message);
 const unavailable = () => conflict("无法安全读取工作区或冻结 Git 版本。请检查工作树、暂存区和文件权限。");
@@ -291,12 +295,12 @@ async function checkMovedAssets(repo: Repo, index: string, directory: string, fi
 }
 
 const fullIndex = ["-c", "core.sparseCheckout=false", "-c", "index.sparse=false"];
-async function readFileInput(root: string, path: string) {
+async function readFileInput(root: string, path: string, limit = maxBytes) {
   const absolute = join(root, path);
   const stat = await lstat(absolute);
   if (!stat.isFile() || stat.nlink !== 1 || relative(absolute, await realpath(absolute)))
     throw conflict("快照只收录工程内无链接的普通文件：" + path);
-  if (stat.size > maxBytes) throw conflict("快照文件超过 50 MB，请单独处理该资源：" + path);
+  if (stat.size > limit) throw conflict("快照文件超过 " + limit / 1024 / 1024 + " MB，请单独处理该资源：" + path);
   const handle = await open(absolute, "r");
   try {
     const opened = await handle.stat();
@@ -315,13 +319,41 @@ async function readFileInput(root: string, path: string) {
   } finally { await handle.close(); }
 }
 
-async function inspect(repo: Repo, index: string, directory: string, paths: readonly string[], write: boolean, reserveInputs?: (paths: readonly string[]) => void) {
-  const files = await changes(repo, index, directory, paths);
+async function projectTest(repo: Repo, index: string, directory: string, source: ExternalTestSource, changed: Map<string, string>) {
+  const parsed = externalTestSource.safeParse(source);
+  if (!parsed.success) throw conflict("独立测试请指定 Git 根目录 UnityTests/EditMode/ 下的 .cs 文件及有效程序集名称。");
+  validatePath(parsed.data.file);
+  const { buf } = await readFileInput(repo.root, parsed.data.file, 1024 * 1024).catch(e => {
+    if (e instanceof HostError) throw e;
+    throw conflict("无法读取独立测试源码，请核对文件是否存在：" + parsed.data.file);
+  });
+  const projection = editModeProjection(directory, parsed.data, buf);
+  const parent = posix.dirname(projection.folder);
+  const siblings = list(await invoke(repo.root, ["ls-tree", "--name-only", "-z", repo.head, "--", parent + "/"], index));
+  const folder = projection.folder.toLowerCase();
+  for (const path of [...siblings, ...changed.keys()]) {
+    const key = path.toLowerCase();
+    if (key === folder || key === folder + ".meta" || key.startsWith(folder + "/"))
+      throw conflict("独立测试的隔离目录与业务文件冲突：" + path);
+  }
+  const attrs = list(await invoke(repo.root, ["--attr-source=" + repo.head, "check-attr", "-z", "--stdin", "filter"], index,
+    stdinPaths([...projection.files.keys()])));
+  if (attrs.length !== projection.files.size * 3 || attrs.some((value, i) => i % 3 === 2 && value !== "unspecified" && value !== "unset"))
+    throw conflict("独立测试目录不能应用自定义 Git 过滤器。");
+  return projection;
+}
+
+async function inspect(repo: Repo, index: string, directory: string, paths: readonly string[], write: boolean,
+  source?: ExternalTestSource, reserveInputs?: (paths: readonly string[]) => void) {
+  const files = paths.length ? await changes(repo, index, directory, paths) : new Map<string, string>();
   reserveInputs?.([...files.keys()]);
+  const projection = source && await projectTest(repo, index, directory, source, files);
   const includedGuids = new Set<string>();
   const digest = createHash("sha256");
   const entries: string[] = [];
-  for (const [path, mode] of files) {
+  const inputs = new Map(files);
+  if (projection) for (const path of projection.files.keys()) inputs.set(path, "100644");
+  for (const [path, mode] of inputs) {
     if (mode === "000000") {
       // A staged deletion can have a now-ignored replacement on disk.
       const missing = await lstat(join(repo.root, path)).then(() => false, e => (e as NodeJS.ErrnoException).code === "ENOENT");
@@ -329,7 +361,8 @@ async function inspect(repo: Repo, index: string, directory: string, paths: read
       entries.push("0 " + "0".repeat(repo.head.length) + "\t" + path);
       continue;
     }
-    const { buf, executable } = await readFileInput(repo.root, path);
+    const generated = projection?.files.get(path);
+    const { buf, executable } = generated ? { buf: generated, executable: false } : await readFileInput(repo.root, path);
     if (write && path.endsWith(".meta") && files.has(path.slice(0, -5))) {
       const guid = guidLine.exec(buf.toString("utf8", 0, 1024))?.[1];
       if (guid) includedGuids.add(guid.toLowerCase());
@@ -343,10 +376,11 @@ async function inspect(repo: Repo, index: string, directory: string, paths: read
     digest.update(JSON.stringify([path, buf.length])).update(buf);
   }
   if (write) await checkMovedAssets(repo, index, directory, files, includedGuids);
+  if (projection) digest.update(JSON.stringify(projection.frozen));
   digest.update(JSON.stringify(entries));
   if ((await invoke(repo.root, ["rev-parse", "--verify", "HEAD^{commit}"])).trim() !== repo.head)
     throw conflict("冻结时 HEAD 已变化，请重新核对当前版本。");
-  return { entries, digest: digest.digest("hex"), changedPaths: [...files.keys()] };
+  return { entries, digest: digest.digest("hex"), changedPaths: [...files.keys()], testSource: projection?.frozen };
 }
 
 async function scratch<T>(fn: (index: string) => Promise<T>) {
@@ -360,11 +394,13 @@ const refName = (id: string) => "refs/amo-verify/" + id;
 const subject = (id: string) => "amo-ephemeral:" + id;
 // Bind the exact caller and disk inputs without exposing task/session ids or filenames in the Git log.
 const stamp = (s: Omit<WorkingSnapshot, "commit">) => createHash("sha256")
-  .update(JSON.stringify([s.snapshotId, s.taskId, s.sessionId, s.head, s.tree, s.worktree, s.directory, s.changedPaths, s.digest])).digest("hex");
+  .update(JSON.stringify([s.snapshotId, s.taskId, s.sessionId, s.head, s.tree, s.worktree, s.directory, s.changedPaths, s.digest,
+    ...(s.headOnly || s.testSource ? [s.headOnly, s.testSource] : [])])).digest("hex");
 
 export async function freezeWorkingSnapshot(input: WorkingSnapshotInput, beforePublish?: (snapshot: WorkingSnapshot) => void, reserveInputs?: (paths: readonly string[]) => void): Promise<WorkingSnapshot> {
   if (!input.taskId || !input.sessionId || !isObjectId(input.head)) throw conflict("请提供本任务、会话及完整基线提交。");
   if (input.paths.length > 2048) throw conflict("每轮最多申报 2048 个改动文件。");
+  if ((input.paths.length === 0) !== (input.headOnly === true)) throw conflict("仅验收 HEAD 需要明确选择，且不能同时申报业务改动。");
   const layout = resolveUnityLayout(input.projectPath, input.head);
   if (!layout) throw conflict("当前提交没有可验收的 Unity 工程。");
   const [repo, registered] = await Promise.all([identify(input.cwd), identify(input.projectPath)]);
@@ -372,12 +408,12 @@ export async function freezeWorkingSnapshot(input: WorkingSnapshotInput, beforeP
   const snapshotId = randomUUID();
   const snapshot = await scratch(async index => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const frozen = await inspect(repo, index, layout.directory, input.paths, true, reserveInputs);
+      const frozen = await inspect(repo, index, layout.directory, input.paths, true, input.testSource, reserveInputs);
       // The copied index is only a disk inspection aid. Never carry its staged entries (including
       // unrelated conflicts) into the candidate, even on a retry.
       const outputIndex = index + "-head-" + attempt;
       await invoke(repo.root, [...fullIndex, "read-tree", repo.head], outputIndex);
-      await invoke(repo.root, [...fullIndex, "update-index", "-z", "--index-info"], outputIndex, stdinPaths(frozen.entries));
+      if (frozen.entries.length) await invoke(repo.root, [...fullIndex, "update-index", "-z", "--index-info"], outputIndex, stdinPaths(frozen.entries));
       const tree = (await invoke(repo.root, [...fullIndex, "write-tree"], outputIndex)).trim();
       if (!isObjectId(tree)) throw unavailable();
       const actual = list(await invoke(repo.root, ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-abbrev", "--no-commit-id", repo.head, tree, "--"], index));
@@ -387,10 +423,11 @@ export async function freezeWorkingSnapshot(input: WorkingSnapshotInput, beforeP
         written.push((mode === "000000" ? "0" : mode) + " " + oid + "\t" + actual[i + 1]);
       }
       if (JSON.stringify(written.sort()) !== JSON.stringify([...frozen.entries].sort())) throw conflict("磁盘输入与生成的快照文件不一致，请核对暂存状态与 Git 属性。");
-      const after = await inspect(repo, index, layout.directory, input.paths, false);
+      const after = await inspect(repo, index, layout.directory, input.paths, false, input.testSource);
       if (after.digest !== frozen.digest) continue;
       const data = { ephemeral: true, source: "working-tree-snapshot", snapshotId, head: input.head, tree, worktree: repo.root, directory: layout.directory,
-        taskId: input.taskId, sessionId: input.sessionId, changedPaths: frozen.changedPaths, digest: frozen.digest } as const;
+        taskId: input.taskId, sessionId: input.sessionId, changedPaths: frozen.changedPaths, digest: frozen.digest,
+        ...(input.headOnly && { headOnly: true as const }), ...(frozen.testSource && { testSource: frozen.testSource }) } as const;
       const commit = (await invoke(repo.root, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
         "commit-tree", tree, "-p", repo.head, "-m", subject(snapshotId), "-m", stamp(data)], index)).trim();
       if (!isObjectId(commit)) throw unavailable();
@@ -408,7 +445,8 @@ export async function freezeWorkingSnapshot(input: WorkingSnapshotInput, beforeP
 function recognized(s: WorkingSnapshot) {
   return s?.ephemeral === true && s.source === "working-tree-snapshot" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s.snapshotId)
     && !!s.taskId && !!s.sessionId && isObjectId(s.head) && isObjectId(s.commit) && isObjectId(s.tree)
-    && typeof s.worktree === "string" && typeof s.directory === "string" && Array.isArray(s.changedPaths) && s.changedPaths.length > 0 && /^[a-f0-9]{64}$/.test(s.digest);
+    && typeof s.worktree === "string" && typeof s.directory === "string" && Array.isArray(s.changedPaths)
+    && (s.headOnly === true ? !s.changedPaths.length : s.changedPaths.length > 0) && /^[a-f0-9]{64}$/.test(s.digest);
 }
 
 const refArgs = (s: WorkingSnapshot) => ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(tree)%00%(parent)%00%(subject)%00%(symref)%00%(contents:body)", refName(s.snapshotId)];
@@ -423,8 +461,9 @@ export async function matchesWorkingSnapshot(cwd: string, s: WorkingSnapshot): P
   try {
     if (!recognized(s)) return false;
     const repo = await identify(cwd);
+    const source = s.testSource && { file: s.testSource.file, assemblyReferences: s.testSource.assemblyReferences, sha256: s.testSource.sha256 };
     return repo.head === s.head && !relative(repo.root, s.worktree) && await scratch(async index =>
-      (await inspect(repo, index, s.directory, s.changedPaths, false)).digest === s.digest);
+      (await inspect(repo, index, s.directory, s.changedPaths, false, source)).digest === s.digest);
   } catch { return false; }
 }
 

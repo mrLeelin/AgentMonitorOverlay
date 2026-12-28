@@ -324,6 +324,41 @@ it.skipIf(process.platform !== "win32")("offers only matching personal test mode
 
 const git = (...args: string[]) => reviewGit(game, ["-c", "user.name=AMO test", "-c", "user.email=amo@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
 
+it.skipIf(process.platform !== "win32")("preflights a standalone EditMode source through MCP against explicit HEAD without installing it", async () => {
+  git("init", "-qb", "main");
+  mkdirSync(join(game, "Assets"));
+  writeFileSync(join(game, "Assets/Board.cs"), "class Board {}");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const commit = git("rev-parse", "HEAD"), call = tool(worker().id, "team_unity_verification");
+  const file = "UnityTests/EditMode/MergeEnergyTests.cs";
+  mkdirSync(join(game, "UnityTests/EditMode"), { recursive: true });
+  writeFileSync(join(game, file), "namespace UnityTests.EditMode { class MergeEnergyTests { [NUnit.Framework.Test] public void VerifyMerge() {} } }");
+  writeFileSync(join(game, "Assets/Board.cs"), "class Unrelated {}");
+  const status = git("status", "--porcelain"), refs = git("for-each-ref");
+  const method = "UnityTests.EditMode.MergeEnergyTests.VerifyMerge";
+  const fields = { mode: "editmode", method, testSource: { file, assemblyReferences: ["Game.Hotfix"] }, businessSource: "head" };
+  const planned = await call({ ...fields, action: "plan", commit, checks: ["source", "editmode"] });
+  expect(planned).toMatchObject({ blocked: [], launches: 0, shared: { tests: [method], startFields: fields } });
+  const input = { ...planned.shared.startFields, action: "precheck", commit };
+  const checked = await call(input);
+  expect(checked).toMatchObject({ head: commit, ephemeral: true, method, sourcePreflight: "checked", businessSource: "head",
+    testSource: { ...fields.testSource, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+  expect(git("show", checked.commit + ":Assets/Board.cs")).toBe("class Board {}");
+  expect(git("show", checked.commit + ":" + checked.testSource.projectedFile)).toContain("VerifyMerge");
+  expect(await call({ ...input, method: "MergeEnergyTests.VerifyMerge" })).toMatchObject({ sourcePreflight: "unverified", status: "failed" });
+  expect(await call({ ...input, additionalTests: ["Other.Tests.SameName"] })).toMatchObject({
+    sourcePreflight: "unverified", status: "failed", message: expect.stringContaining("同一份测试源码"),
+  });
+  await expect(call({ ...input, snapshotPaths: ["Assets/Board.cs"] })).rejects.toThrow(/HEAD/);
+  await expect(call({ ...input, mode: "test" })).rejects.toThrow(/EditMode/);
+  await expect(call({ action: "status", testSource: fields.testSource })).rejects.toThrow(/快照/);
+  await expect(call({ ...input, action: "start", commit: "b".repeat(40) })).rejects.toThrow(/提交/);
+  expect(git("status", "--porcelain")).toBe(status);
+  expect(git("for-each-ref")).toBe(refs);
+  expect(idle.probeEditor).not.toHaveBeenCalled();
+}, 60_000);
+
 it.skipIf(process.platform !== "win32")("checks a declared EditMode method through the real personal MCP snapshot without collecting unrelated or ignored changes", async () => {
   git("init", "-qb", "main");
   mkdirSync(join(game, "Assets"));

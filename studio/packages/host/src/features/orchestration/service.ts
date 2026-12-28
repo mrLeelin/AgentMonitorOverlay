@@ -7,7 +7,7 @@ import type { HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { recheckFiles } from "./recheck-files.js";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
-import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
+import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskCheckBlocker, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorkflowSummaryRow, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
@@ -25,7 +25,7 @@ import { holderSwitch } from "../../store/holder-switch.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { inOrderWorktree, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
-import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, reviewCheckErrors } from "./acceptance-checks.js";
+import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, reviewCheckIssues } from "./acceptance-checks.js";
 import { assertEvidenceProvided, evidenceChecks, inlineEvidence, modelEvidencePage, type ResultRead } from "./evidence.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
@@ -40,7 +40,8 @@ const WORKER_DECISION = "orchestration.workerDecision:";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
+import { parsePracticeUses } from "../botdata/experience.js";
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; practiceUses?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export { RESULT_SECTIONS } from "./evidence.js";
 const SUMMARY_PAGE_SIZE = 30;
@@ -142,6 +143,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   releaseSubmission?: (result:TaskResult) => void;
   deliveryFiled?: (task: Task, result: TaskResult) => void;
 
+  private submittedCheckBlocker(task: Task, result: TaskResult): TaskCheckBlocker | undefined {
+    if (!result.managerTaskId || result.managerTaskId !== task.managerTaskId || result.state !== "submitted") return;
+    const checks = result.acceptanceChecks ?? [];
+    if (!checks.length) return { criterion: "缺少验收检查", message: "交付缺少逐项验收检查，请补齐后重提。" };
+    const issue = reviewCheckIssues(checks, taskOwnership(this.store, task.id)?.testScope, !!workOrder(this.store, task.id)?.sharedCheckout)[0];
+    return issue && { criterion: textPreview(issue.criterion, 80), message: textPreview(issue.message, 320) };
+  }
+
   private deliveryTree(taskId: Id, tasks: readonly Task[] = this.store.listTasks()) {
     const tree = taskManagement(tasks, taskId, DELIVERY_TREE);
     const scope = workOrder(this.store, taskId);
@@ -172,10 +181,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const results = id === taskId && currentRoot ? currentRoot : this.results(id);
         if (view === "current") {
           const latest = results.at(-1);
-          if (latest && latest.managerTaskId && latest.managerTaskId === owner.managerTaskId && latest.state === "submitted") {
-            const checks = latest.acceptanceChecks ?? [];
-            const issue = checks.length ? reviewCheckErrors(checks, taskOwnership(this.store, id)?.testScope, !!workOrder(this.store, id)?.sharedCheckout)[0] : "交付缺少逐项验收检查，请补齐后重提。";
-            if (issue) checkBlockers[latest.id] = textPreview(issue, 320);
+          if (latest) {
+            const issue = this.submittedCheckBlocker(owner, latest);
+            if (issue) checkBlockers[latest.id] = issue.message;
           }
           return latest ? [latest] : [];
         }
@@ -349,6 +357,45 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       return accepted.get(task.id)!;
     };
+    // Fold the tree once. A collapsed or paginated branch still needs its full count.
+    type Progress = NonNullable<TaskWorkflowSummaryRow["branchProgress"]>;
+    const progress = new Map<Id, Progress>();
+    const blockers = new Map<Id, TaskCheckBlocker>();
+    const submitted = new Map<Id, TaskResult>();
+    for (const child of descendants) {
+      if (child.archivedAt || child.column !== "review") continue;
+      const result = latestFor(child.id);
+      if (result?.state === "submitted" && !result.withdrawn && result.managerTaskId === child.managerTaskId) submitted.set(child.id, result);
+    }
+    // All pending versions share one prerequisite evaluation, including cross-branch dependencies.
+    const stale = new Set(this.f.sharedContext.staleDeliveries([...submitted.values()]));
+    const summarize = (parent: Task): Progress => {
+      const summary: Progress = { total: 0, accepted: 0, blocked: 0, unverified: 0 };
+      for (const child of childrenByManager.get(parent.id) ?? []) {
+        if (child.archivedAt) continue;
+        summary.total++;
+        if (child.column === "done" && acceptedFor(child)) summary.accepted++;
+        const result = submitted.get(child.id);
+        const issue = result && !stale.has(result.id) && this.submittedCheckBlocker(child, result);
+        if (result && issue) {
+          blockers.set(child.id, issue);
+          summary.blocked++;
+          summary.unverified += result.acceptanceChecks?.filter(check => check.status === "unverified").length ?? 0;
+          summary.firstBlocker ??= issue;
+        }
+        if (child.lead) {
+          const nested = summarize(child);
+          summary.total += nested.total;
+          summary.accepted += nested.accepted;
+          summary.blocked += nested.blocked;
+          summary.unverified += nested.unverified;
+          if (nested.firstBlocker) summary.firstBlocker ??= nested.firstBlocker;
+        }
+      }
+      if (summary.total) progress.set(parent.id, summary);
+      return summary;
+    };
+    summarize(root);
     const execution = descendants.filter((task) => !task.lead);
     const counts = { directTasks: direct.filter((task) => !task.archivedAt).length, executionTasks: execution.length, acceptedExecutionTasks: execution.filter((task) => task.column === "done" && acceptedFor(task)).length };
     const open = this.openDecisionsForTasks(tree);
@@ -368,7 +415,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const result = latestFor(task.id), session = this.targetSession(task.id, { allowPaused: true });
       const botLead = this.projectBotLead?.(task.id) ?? task.botLead;
       const waitingForWorktree = inputs.waitingForWorktree(task.id);
-      return { taskId: task.id, title: task.title, managerTaskId: task.managerTaskId ?? null, lead: !!task.lead, column: task.column, ...(botLead ? { botLead } : {}), directTaskCount: childrenByManager.get(task.id)?.filter((child) => !child.archivedAt).length ?? 0, latestResult: result ? resultHeader(result) : null, acceptedCurrent: acceptedFor(task), prerequisiteResultIds: this.f.sharedContext.prerequisites(task.id), waitingForTaskIds: inputs.waitingFor(task.id), ...(waitingForWorktree.length ? { waitingForWorktree } : {}), session: session ? { id: session.id, status: session.status, createdAt: session.createdAt } : null };
+      return { taskId: task.id, title: task.title, managerTaskId: task.managerTaskId ?? null, lead: !!task.lead, column: task.column, ...(botLead ? { botLead } : {}), directTaskCount: childrenByManager.get(task.id)?.filter((child) => !child.archivedAt).length ?? 0,
+        ...(blockers.has(task.id) && { checkBlocker: blockers.get(task.id) }), ...(progress.has(task.id) && { branchProgress: progress.get(task.id) }),
+        latestResult: result ? resultHeader(result) : null, acceptedCurrent: acceptedFor(task), prerequisiteResultIds: this.f.sharedContext.prerequisites(task.id), waitingForTaskIds: inputs.waitingFor(task.id), ...(waitingForWorktree.length ? { waitingForWorktree } : {}), session: session ? { id: session.id, status: session.status, createdAt: session.createdAt } : null };
     }) };
   }
 
@@ -1041,7 +1090,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      const practiceUses = parsePracticeUses(this.store,current,sessionId,input?.practiceUses,acceptanceChecks);
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.practiceUses) === JSON.stringify(practiceUses) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
@@ -1062,7 +1112,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const profile = this.profiles.find(p => p.id === source.profileId);
       const model = request?.model ?? source.options.model ?? profile?.model ?? null;
       const routeKey = taskDispatchRoute(this.store, current.id);
-      const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
+      const attribution = { ...(practiceUses ? { practiceUses } : {}), ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
       const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityEditorMethod && { unityEditorMethod }), ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       if (previous?.state === "returned" && !plane && !worktrees?.some(row => row.changeDigest)) {
         const paths = taskOwnership(this.store, current.id)?.ownedPaths;

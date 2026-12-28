@@ -91,6 +91,19 @@ describe("BackgroundUnity", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
+  it("requires the checkout lease but not launch capacity to recover a standalone test", async () => {
+    fake.capacity.mockResolvedValue({ availableBytes: gib });
+    expect(await service.reserve()).toMatch(/内存/);
+    expect(EditorLease.prototype.acquire).not.toHaveBeenCalled();
+    vi.mocked(EditorLease.prototype.acquire).mockResolvedValueOnce(false);
+    expect(await service.reserveCleanup()).toMatch(/工作台/);
+    expect(await service.reserveCleanup()).toBeUndefined();
+    expect(EditorLease.prototype.acquire).toHaveBeenCalledTimes(2);
+    expect(fake.capacity).toHaveBeenCalledOnce();
+    expect(fake.execute).not.toHaveBeenCalled();
+    await service.release();
+  });
+
   function complete(id: string, physicalMB: number, commitMB: number, overrides: Partial<UnityMetrics> = {}) {
     fake.status.runId = id;
     const bytes = (v: number) => v * 1024 ** 2;

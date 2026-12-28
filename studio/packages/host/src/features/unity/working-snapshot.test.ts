@@ -33,6 +33,83 @@ function repoFixture() {
 }
 const index = (cwd: string) => readFileSync(git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"));
 
+const testFile = "UnityTests/EditMode/棋盘/MergeEnergyTests.cs";
+const testBody = "namespace UnityTests.EditMode { public class MergeEnergyTests { [NUnit.Framework.Test] public void VerifyMerge() {} } }";
+
+it("projects an external EditMode file and its isolated assembly into a nested snapshot, binding only declared inputs", async () => {
+  const { repo, head } = repoFixture();
+  write(repo, ".gitignore", "UnityTests/\n");
+  write(repo, testFile, testBody);
+  write(repo, script, "staged unrelated change");
+  git(repo, "add", script);
+  const before = index(repo);
+  const input = { cwd: repo, projectPath: join(repo, "Game"), head, taskId: "task", sessionId: "session", paths: [],
+    headOnly: true as const, testSource: { file: testFile, assemblyReferences: ["MagicWarrior.Hotfix", "LFramework.Runtime"] } };
+  const s = await freezeWorkingSnapshot(input);
+  const source = s.testSource!;
+  expect(isWorkingSnapshotValid(repo, s)).toBe(true);
+  expect(isWorkingSnapshotValid(repo, { ...s, testSource: { ...source, sha256: "0".repeat(64) } })).toBe(false);
+  expect(source.sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(source.projectedFile).toMatch(/^Game\/Assets\/AmoEditMode_\w+\/Tests.cs$/);
+  const dir = source.projectedFile.slice(0, -"/Tests.cs".length);
+  const show = (path: string) => git(repo, "show", s.commit + ":" + path);
+  expect(show(source.projectedFile)).toEqual(testBody);
+  expect(show(script)).toBe("sample");
+  const asmdef = dir + "/" + source.assembly + ".asmdef";
+  expect(JSON.parse(show(asmdef))).toEqual({ name: source.assembly, references: ["LFramework.Runtime", "MagicWarrior.Hotfix"],
+    optionalUnityReferences: ["TestAssemblies"], includePlatforms: ["Editor"], autoReferenced: false });
+  const ids = [dir, asmdef, source.projectedFile].map(path => /^guid: (\w{32})$/m.exec(show(path + ".meta"))?.[1]);
+  expect(ids).not.toContain(undefined);
+  expect(new Set(ids).size).toBe(3);
+  expect(git(repo, "diff", "--name-only", head, s.commit).split("\n")).toHaveLength(5);
+  expect(existsSync(join(repo, dir))).toBe(false);
+  expect(index(repo)).toEqual(before);
+  expect(s.changedPaths).toEqual([]);
+  expect(await matchesWorkingSnapshot(repo, s)).toBe(true);
+  write(repo, script, "business edit");
+  expect(await matchesWorkingSnapshot(repo, s)).toBe(true);
+  const mixed = await freezeWorkingSnapshot({ ...input, headOnly: undefined, paths: [script] });
+  expect(git(repo, "show", mixed.commit + ":" + script)).toBe("business edit");
+  expect(mixed.testSource).toEqual(source);
+  expect(mixed.changedPaths).toEqual([script]);
+  expect(await matchesWorkingSnapshot(repo, mixed)).toBe(true);
+  write(repo, testFile, testBody + "\n// revised");
+  expect(await matchesWorkingSnapshot(repo, mixed)).toBe(false);
+  await expect(freezeWorkingSnapshot({ ...input, testSource: { ...input.testSource, sha256: source.sha256 } })).rejects.toThrow(/sha256/);
+  expect(await releaseWorkingSnapshot(repo, s)).toBe(true);
+  expect(await releaseWorkingSnapshot(repo, mixed)).toBe(true);
+  expect(git(repo, "for-each-ref", "refs/amo-verify/")).toBe("");
+}, 30_000);
+
+it("requires explicit HEAD scope and never admits malformed, linked, sensitive or colliding test inputs", async () => {
+  const { repo, head } = repoFixture();
+  const base = { cwd: repo, projectPath: repo, head, taskId: "task", sessionId: "session", paths: [] };
+  await expect(freezeWorkingSnapshot(base)).rejects.toThrow(/HEAD/);
+  const input = { ...base, headOnly: true as const };
+  const s = await freezeWorkingSnapshot(input);
+  expect(s.tree).toBe(git(repo, "rev-parse", "HEAD^{tree}"));
+  expect(await matchesWorkingSnapshot(repo, s)).toBe(true);
+  expect(await releaseWorkingSnapshot(repo, s)).toBe(true);
+  const freeze = (file: string) => freezeWorkingSnapshot({ ...input, testSource: { file } });
+  await expect(freeze("UnityTests/EditMode/../Other.cs")).rejects.toThrow(/独立测试/);
+  await expect(freeze(script)).rejects.toThrow(/独立测试/);
+  write(repo, testFile, "password = \"fake_test_value\";");
+  await expect(freeze(testFile)).rejects.toThrow(/敏感/);
+  writeFileSync(join(repo, testFile), Buffer.from([0xff, 0xff]));
+  await expect(freeze(testFile)).rejects.toThrow(/UTF-8/);
+  write(repo, testFile, testBody);
+  const projected = await freeze(testFile);
+  await releaseWorkingSnapshot(repo, projected);
+  const collision = projected.testSource!.projectedFile;
+  write(repo, collision, "owned by the project");
+  write(repo, collision + ".meta", "guid: " + "2".repeat(32));
+  write(repo, dirname(collision) + ".meta", "guid: " + "3".repeat(32));
+  await expect(freezeWorkingSnapshot({ ...base, paths: [collision], testSource: { file: testFile } })).rejects.toThrow(/冲突/);
+  linkSync(join(repo, testFile), join(repo, "second.cs"));
+  await expect(freeze(testFile)).rejects.toThrow(/链接/);
+  expect(git(repo, "for-each-ref", "refs/amo-verify/")).toBe("");
+}, 25_000);
+
 it("freezes only the declared working copy version, includes new and deleted asset sidecars and preserves the staged index", async () => {
   const { repo, freeze, head } = repoFixture();
   write(repo, script, "staged\n");

@@ -114,6 +114,16 @@ export class BackgroundUnity {
     if (this.generation !== generation) return "后台 Unity 正在退出。";
     const wait = capacityWarning(capacity.availableBytes, capacity.commitAvailableBytes);
     if (wait) { this.capacityBlocked = true; await this.release(); return wait; }
+    return this.claimCheckout(generation);
+  }
+  // Restoring files never starts an Editor. It still needs the cross-Host lease,
+  // even when the machine does not have enough free memory for a new Editor.
+  async reserveCleanup(): Promise<string | undefined> {
+    if (this.retiring) await this.retiring;
+    if (this.active) return "上一轮正在退出，释放后继续。";
+    return this.claimCheckout(this.generation);
+  }
+  private async claimCheckout(generation: number): Promise<string | undefined> {
     if (!await this.lease.acquire()) return this.lease.reason ?? "另一工作台正在使用后台 Unity，释放后自动继续。";
     if (this.generation !== generation) { this.lease.release(); return "后台 Unity 正在退出。"; }
     clearInterval(this.idleTimer);

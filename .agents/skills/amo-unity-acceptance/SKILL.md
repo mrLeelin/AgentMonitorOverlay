@@ -17,6 +17,12 @@ description: Prepare and diagnose AMO Studio personal and team Unity Test accept
 4. 个人按 `status` 核对完整 `commit` 和 `dirtyPaths`。可先 `action=precheck` 做三态离线检查，未知和已通过都不能替代 Unity 实测。`plan`、`precheck` 和 `start` 可通过 `snapshotPaths` 只声明本轮需要的 Git 根相对文件。其余文件用 HEAD，不加入无关修改。移动资源须列新旧路径，已跟踪的 .meta 变更须单列。提供 `method` 和对应的 `editModeFile` 或 `playModeFile` 核对冻结源码，忽略目录中的本地文件不能用于隔离验收。用 `runId` 查询 `ephemeral` 及 `matchesWorkingTree`，后者只核对所选范围和基线。快照禁止正式交付或跨任务复用。干净提交和团队正式候选仍核对提交号，不自行建树。
 5. 后台 `mode=editmode` 跑已有 EditMode，`test` 跑纯 PlayMode，`visual` 跑逐项断言和截图。纯测试明确无需图形时才传 `noGraphics=true`。Host 负责选择常驻或按次批处理，新增验收禁用依赖普通可见窗口的静态入口。组件测试从空测试场景加载真实对象，使用合成数据，禁止触碰真实玩家数据。
 
+## 个人后台独立 EditMode 用例
+
+个人任务已获准补测试但不能改原工程时，将可信的单个 UTF-8 测试文件写到 Git 根的 `UnityTests/EditMode/` 下，避免覆盖其他任务的用例。在 `plan`、`precheck` 和 `start` 上用 `testSource={file,assemblyReferences}` 单独指定 Git 根相对路径和所需的程序集名称。`method` 和 `additionalTests` 使用源码中的完整 C# 名称，不加运行器前缀。不能同时填 `editModeFile`、`playModeFile`，也不要在 `snapshotPaths` 中列独立用例。
+
+业务版本只用当前提交时填 `businessSource=head`。若本轮有未提交业务改动，改填 `snapshotPaths`，二者互斥。预检后可将返回的 `testSource.sha256` 填入原请求，锁定启动时的测试文件。Host 在临时快照生成 Editor 测试程序集，原工作树无需 .meta 或 .asmdef。用运行号核对 NUnit 真实用例数、断言及环境恢复。个人结果不替代团队验收。详见[验收手册](../../../studio/docs/unity-acceptance.md)。
+
 ## 个人和团队共用的插件框架
 
 静态步骤可用已有适配器的 `Session.Screenshot(label, png)`，每个步骤一张真实 PNG，也可以由原生夹具在 `AMO_UNITY_EVIDENCE_DIR/frames` 从 `frame-0000.png` 起连续编号。单图不需要清单，2 至 32 张独立截图在证据根目录写 `screenshots.json`，内容为按序排列的步骤名称数组。连续动作使用 `Frame` 和 `frame-index.tsv`，不要混合两种格式。查看 `screenshotPaths` 全部图片，独立截图的 `videoRanges` 以 0 为首张编号，单步可填相同起止序号。不得把无效的连续帧索引改写为静态截图通过验收。

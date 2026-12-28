@@ -8,6 +8,30 @@ import { previewVerification } from "./unity-input.js";
 
 const plan = { action: "plan", method: "Game.Tests.Open", additionalTests: ["Game.Tests.Reset"] };
 
+it("keeps personal business versions separate from exact external C# test names and formal orders", () => {
+  const testSource = { file: "UnityTests/EditMode/BoardTests.cs", assemblyReferences: ["Game.Hotfix"] };
+  const input = { action: "plan", testSource, method: "UnityTests.EditMode.BoardTests.Open",
+    additionalTests: ["UnityTests.EditMode.BoardTests.Reopen"] };
+  const preview = (data: object) => previewVerification(data, "original", true, "background");
+  expect(preview(input)).toMatchObject({ blocked: [], shared: { plannedLaunches: 1, tests: [input.method, ...input.additionalTests],
+    startFields: { mode: "editmode", method: input.method, testSource, additionalTests: input.additionalTests } } });
+  expect(preview({ action: "plan", checks: ["compile"], businessSource: "head" })).toMatchObject({
+    blocked: [], shared: { startFields: { mode: "compile", businessSource: "head" } } });
+  expect(previewVerification(input, "original", false, "foreground").shared?.plannedLaunches).toBe(0);
+  expect(() => previewVerification(input, "order")).toThrow(/团队/);
+  expect(() => previewVerification({ ...plan, businessSource: "head" }, "order")).toThrow(/团队/);
+  expect(() => preview({ ...input, businessSource: "head", snapshotPaths: ["Assets/File.cs"] })).toThrow(/HEAD/);
+  expect(() => preview({ ...input, checks: ["visual"] })).toThrow(/EditMode/);
+  expect(() => preview({ ...input, editModeFile: "Assets/Example.cs" })).toThrow(/EditMode/);
+  expect(() => preview({ ...input, method: "UnityTests.PlayMode.BoardTests.Open" })).toThrow(/混用/);
+  for (const file of ["C:/Game.cs", "UnityTests/EditMode/../File.cs", "UnityTests/EditMode/Test.dll", "Assets/Test.cs",
+    "UnityTests/EditMode/aux.cs", "UnityTests/EditMode/.git/hidden.cs", "UnityTests/EditMode/test.cs:extra.cs"]) {
+    expect(() => preview({ ...input, testSource: { file } })).toThrow();
+  }
+  for (const assemblyReferences of [["../Library/Example.dll"], ["System.dll"], ["A", "a"], ["-unsafe+"], [""]])
+    expect(() => preview({ ...input, testSource: { ...testSource, assemblyReferences } })).toThrow();
+});
+
 it("keeps only the requested snapshot paths and the matching primary source in personal plans", () => {
   const snapshotPaths = ["Game/Assets/Panel.cs", "Game/Assets/Tests/PanelTests.cs"];
   const request = { action: "plan", checks: ["source", "editmode"], snapshotPaths };

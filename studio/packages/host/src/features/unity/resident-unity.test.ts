@@ -141,6 +141,12 @@ it("checks process generation before any operation, requires a genuine domain ch
   const path = 'a"; EditorApplication.Exit(42); //';
   const script = testScript(context, { directory: path, methods: ["A.B"], nonce: "rnd", mode: "EditMode", env: { AMO_UNITY_EVIDENCE_DIR: path } });
   expect(script).not.toContain(path);
+  expect(script).not.toContain("filter.assemblyNames");
+  const testAssembly = "Amo.EditMode.Tests.0123456789abcdef";
+  const scoped = testScript(context, { directory: path, methods: ["A.B"], nonce: "rnd", mode: "EditMode", env: {}, testAssembly });
+  expect(scoped).toContain("filter.assemblyNames = new []");
+  expect(scoped).toContain(Buffer.from(testAssembly).toString("base64"));
+  expect(scoped.indexOf("filter.assemblyNames")).toBeLessThan(scoped.indexOf("api.Execute"));
   expect(script.indexOf('return "foreign"')).toBeLessThan(script.indexOf("api.Execute"));
   expect(script).toContain("TestRunnerApi.SaveResultToFile");
   expect(script).toContain("SessionState.GetString(key");

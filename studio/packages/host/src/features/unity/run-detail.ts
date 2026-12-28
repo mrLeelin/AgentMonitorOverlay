@@ -6,7 +6,7 @@ import { readUnityChecks, summarizeAssertions } from "./shared-process.js";
 import { frameName, maxScreenshots, regularEvidence, savedScreenshot, verifiedScreenshots } from "./screenshots.js";
 import { isUnityImage } from "./visual-review.js";
 
-type Run = Pick<PlaneUnityRun, "id" | "method" | "mode" | "additionalTests" | "state" | "commit" | "reusedFrom" | "image" | "visualAudit" | "failureStage" | "message" | "report"> & { expectedChecks?: number };
+type Run = Pick<PlaneUnityRun, "id" | "method" | "mode" | "additionalTests" | "state" | "commit" | "reusedFrom" | "image" | "visualAudit" | "failureStage" | "message" | "report"> & { expectedChecks?: number; snapshot?: { testSource?: { assembly: string } } };
 const isVisual = (run: Run) => run.mode === "visual" || !run.mode && !!run.method?.startsWith("UnityTests.PlayMode.");
 const filenames = { log: "editor.log", nunit: "tests.xml", "frame-index": "frame-index.tsv" };
 const limit = { log: 256 * 1024 * 1024, nunit: 64 * 1024 * 1024, "frame-index": 4 * 1024 * 1024 };
@@ -64,7 +64,7 @@ async function legacyReport(dir: string, run: Run, result: UnityRunDetail) {
     const test = batchTestName(run.method, run.mode);
     if (test) {
       try {
-        await verifySequenceResults(xml.path, test, run.additionalTests, isVisual(run), run.mode === "editmode" ? "EditMode" : "PlayMode");
+        await verifySequenceResults(xml.path, test, run.additionalTests, isVisual(run), run.mode === "editmode" ? "EditMode" : "PlayMode", run.snapshot?.testSource?.assembly);
         report.nunit = "passed";
         report.nunitCount = 1 + (run.additionalTests?.length ?? 0);
       } catch (error) { report.nunit = error instanceof NUnitResultError ? "failed" : "unverified"; }

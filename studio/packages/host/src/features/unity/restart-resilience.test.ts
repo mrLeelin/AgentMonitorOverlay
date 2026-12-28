@@ -202,6 +202,25 @@ it("finishes cancellation even if a terminal receipt arrives while the assessmen
   expect(runUnityReviewProcess).not.toHaveBeenCalled();
 });
 
+it("does not resume another persisted preparation ahead of standalone cleanup for the same checkout", async () => {
+  const { row } = persist({ state: "failed", cleanup: { from: null, retryAt: Date.now() + 3_000 } });
+  const manual = { ...row, id: "manual", automated: undefined, state: "preparing", cleanup: undefined };
+  store.setKv(REVIEW_RUNS_KEY, JSON.stringify([manual, row]));
+  const plan = vi.fn(async () => compileRecipe());
+  queue["recipe"] = plan;
+  const restore = vi.fn(async () => {});
+  queue["restoreStandalone"] = restore;
+  queue.resume();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(plan).not.toHaveBeenCalled();
+  expect(restore).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(restore).toHaveBeenCalledOnce();
+  expect(plan).toHaveBeenCalledOnce();
+  expect(restore.mock.invocationCallOrder[0]).toBeLessThan(plan.mock.invocationCallOrder[0]!);
+  expect(runUnityReviewProcess).not.toHaveBeenCalled();
+});
+
 it("returns an interrupted preparation to the paused queue instead of starting an Editor on reopen", async () => {
   const { row } = persist({ state: "preparing", preparingAt: Date.now() - 1_000 });
   pauseUnity(store, true);

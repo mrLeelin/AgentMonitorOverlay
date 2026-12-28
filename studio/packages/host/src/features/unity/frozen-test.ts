@@ -7,7 +7,7 @@ import { KitError } from "./acceptance-kit.js";
 const exec = promisify(execFile);
 
 // Probe only the frozen tree. The workspace, Library and the last run can all be on different revisions.
-export async function preflightFrozenTest(root: string, commit: string, directory: string, method: string, file?: string, required = false, extra: string[] = []) {
+export async function preflightFrozenTest(root: string, commit: string, directory: string, method: string, file?: string, required = false, extra: string[] = [], assembly?: string) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error("缺少冻结提交。");
   const prefix = directory ? directory.replaceAll("\\", "/") + "/" : "";
   const run = async (...args: string[]) => (await exec("git", [...gitConfig, ...args], {
@@ -42,6 +42,7 @@ export async function preflightFrozenTest(root: string, commit: string, director
     }
     if (!found) throw new KitError("冻结版本未发现现成的 AMO_UNITY_KIT_DLL 加载入口，公共框架未验证。已跳过启动，禁止向 Unity 工程添加文件。");
   }
+  if (!file && assembly) throw new Error("缺少独立测试程序集对应的冻结源码。");
   if (!file) return;
   const path = file.replaceAll("\\", "/");
   if (!path.startsWith(prefix) || !/^(Assets|Packages)\/.+\.cs$/i.test(path.slice(prefix.length)) ||
@@ -49,6 +50,7 @@ export async function preflightFrozenTest(root: string, commit: string, director
   const primary = testDeclarations(await read(path));
   if (!primary.has(method)) throw new Error("冻结版本缺少指定的命名空间、类或方法声明 " + method);
   const missing = new Set(extra.filter(name => !primary.has(name)));
+  if (assembly && missing.size) throw new Error("独立测试的附加用例必须声明在同一份测试源码中：" + [...missing].join("、"));
   const entries = new Set([path]);
   if (missing.size) {
     // One index-independent search across the frozen tree for all remaining classes.
@@ -78,6 +80,7 @@ export async function preflightFrozenTest(root: string, commit: string, director
   for (const entry of entries) {
     const matches = definitions.filter(name => entry.startsWith(name.slice(0, name.lastIndexOf("/") + 1)));
     const nearest = matches.sort((a, b) => b.lastIndexOf("/") - a.lastIndexOf("/"))[0];
+    if (!nearest && assembly) throw new Error("冻结版本缺少独立测试程序集 " + assembly);
     if (!nearest) continue;
     if (matches[1]?.lastIndexOf("/") === nearest.lastIndexOf("/")) throw new Error("同一目录有多个程序集定义或引用 " + nearest);
     const raw = await read(nearest);
@@ -85,6 +88,7 @@ export async function preflightFrozenTest(root: string, commit: string, director
       const definition = JSON.parse(raw.replace(/^\uFEFF/, ""));
       const name = nearest.toLowerCase().endsWith(".asmref") ? definition.reference : definition.name;
       if (typeof name !== "string" || !name.trim()) throw new Error();
+      if (assembly && (name !== assembly || !nearest.endsWith(".asmdef"))) throw new Error();
     } catch {
       throw new Error("冻结版本的程序集定义或引用无效 " + nearest);
     }
