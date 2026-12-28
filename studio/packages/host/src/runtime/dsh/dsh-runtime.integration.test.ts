@@ -193,7 +193,7 @@ describe("DSH runtime", () => {
     expect(host.service.orchestration.results(s.taskId!).at(-1)?.state).toBe("accepted");
     await expect(host.service.sessions.resend(s.id, "i-dsh-inquiry")).rejects.toThrow(/无法保证本轮只读询问/);
     // Selecting stricter options is not proof of the sandbox saved by DSH.
-    await host.service.sessions.updateSessionOptions(s.id, { permission: "read-only" });
+    await expect(host.service.sessions.updateSessionOptions(s.id, { permission: "read-only" })).rejects.toThrow(/无法可靠收紧/);
     await expect(host.service.sessions.resend(s.id, "i-dsh-inquiry")).rejects.toThrow(/无法保证本轮只读询问/);
   });
 
@@ -602,13 +602,13 @@ describe("DSH runtime", () => {
     let host = await boot();
     const s = await start(host, "第一句");
     await idle(host, s.id);
-    await call(host, "PATCH", `/api/sessions/${s.id}/options`, { model: "deepseek-official/deepseek-v4-pro", effort: "max", permission: "read-only" });
+    await call(host, "PATCH", `/api/sessions/${s.id}/options`, { model: "deepseek-official/deepseek-v4-pro", effort: "max", permission: "full-access" });
     await running.pop()!.shutdown();
 
     host = await boot();
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[env]]" });
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
-    expect(replies(await items(host, s.id))[1]).toBe('ENV permission=read-only key=yes home=yes model=["deepseek-official","deepseek-v4-pro"] effort=max');
+    expect(replies(await items(host, s.id))[1]).toBe('ENV permission=danger-full-access key=yes home=yes model=["deepseek-official","deepseek-v4-pro"] effort=max');
     await idle(host, s.id);
   });
 
@@ -855,13 +855,15 @@ describe("DSH runtime", () => {
     expect(builtin.models.map((m) => m.label)).toEqual(["deepseek-v4-flash", "DeepSeek-V4.1-Flash", "DeepSeek-V4-Pro"]);
   });
 
-  it("完全访问 chosen mid-turn counts at once (what waits is granted, and what DSH asks after), and the process restarts with it once the turn ends (2026-10-19, 10-22)", async () => {
+  it("keeps an old approval pending when full access is selected for the next DSH process", async () => {
     const host = await boot();
     const s = await start(host, "[[ask: New-Item a.txt]]");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
     await call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" });
     await until(() => items(host, s.id), (l) => l.some((i) => i.type === "notice" && i.message.includes("已切到完全访问")));
-    // Nobody answered: the waiting request was granted by the switch.
+    const pending = (await items(host, s.id)).find(i => i.type === "approval");
+    expect(pending).toMatchObject({ state: "pending" });
+    await call(host, "POST", `/api/approvals/${pending!.approvalId}`, { sessionId: s.id, decision: "accept" });
     await idle(host, s.id);
     expect((await items(host, s.id)).find((i) => i.type === "approval")).toMatchObject({ state: "accepted" });
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[env]]" });
@@ -876,12 +878,12 @@ describe("DSH runtime", () => {
     expect((await items(host, s.id)).filter((i) => i.type === "approval").every((i) => i.type === "approval" && i.state === "accepted")).toBe(true);
   });
 
-  it("a stricter permission on a session that has started: it says DSH keeps the old one; the request still asks the person", async () => {
+  it("does not persist an ineffective downgrade on an existing DSH thread", async () => {
     const host = await boot();
     const s = await start(host, "[[ask: New-Item b.txt]]");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
-    await call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "read-only" });
-    await until(() => items(host, s.id), (l) => l.some((i) => i.type === "notice" && i.message.includes("收紧权限不会生效")));
+    await expect(call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "read-only" })).rejects.toThrow(/无法可靠收紧/);
+    expect(host.service.store.getSession(s.id)?.options.permission).not.toBe("read-only");
     const approval = (await items(host, s.id)).find((i) => i.type === "approval");
     expect(approval).toMatchObject({ state: "pending" });
     await call(host, "POST", `/api/approvals/${approval?.type === "approval" ? approval.approvalId : ""}`, { sessionId: s.id, decision: "decline" });

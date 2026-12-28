@@ -141,6 +141,7 @@ export class CodexEvents {
         if (!s) return;
         const st = this.core.sessionState(s.id);
         const turnId = turnKey(st, n.params.turn as { id: string; rootTurnId?: string | null });
+        if (this.core.store.getKv("execution.stopping:" + s.id)?.value === turnId) this.core.store.deleteKv("execution.stopping:" + s.id);
         if (s.taskId) endLeadTurn(this.core.store, s, turnId);
         const attempt = st.failover;
         delete st.failover;

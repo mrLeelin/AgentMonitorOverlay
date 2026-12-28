@@ -39,7 +39,7 @@ export interface RuntimePolicy {
   withBotContextGuidance(prompt?: string): string;
   botPromptText(store: Store, session: Id, task: Id | null, itemIds: readonly Id[], text: string): string;
   replaceWorktreeInstructions(prompt: string | undefined, instructions: string): string;
-  sessionWorktreeInstructions(store: Store, task: Id | null, cwd?: string): string;
+  sessionWorktreeInstructions(store: Store, task: Id | null, cwd?: string, managedPeer?: boolean): string;
   buildHandoffDigest(items: readonly SessionItem[], meta: HandoffDigestMeta): HandoffDigest;
   agentCommandProblem(store: Store, cwd?: string, command?: string | null): string | undefined;
   guardAgentShell(store: Store, cwd: string | undefined, env: NodeJS.ProcessEnv): void;

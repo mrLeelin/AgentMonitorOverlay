@@ -2,13 +2,14 @@ import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { botCanSeeProject, leadFileRule, managementRoot, readOnlyBotPermission, sessionKeepsBusy, type Session, type Task } from "@amo-studio/protocol";
 import { readLeadPolicy } from "../../store/lead-policy.js";
-import { leadTurnBusy, leadTurnReserved, reserveLeadTurn } from "../../store/lead-turn.js";
+import { executionGrant, leadFixedKey, projectExecutionRule } from "../../store/execution-policy.js";
+import { leadTurnBusy, leadTurnFull, leadTurnReserved, reserveLeadTurn } from "../../store/lead-turn.js";
 import { activeManagementTerm, isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
-import { writableExecutionTaskIds } from "../../store/task-execution-permission.js";
+import { isManagedPeer, taskExecutionPermission, writableExecutionTaskIds } from "../../store/task-execution-permission.js";
 import { BotLeadStore, grantedLeadSessions, manualLeadPermission } from "../../store/bot-leads.js";
 import { worktreePathKey } from "../checkout/registry.js";
 import { patchHash } from "./lead-patch-file.js";
@@ -66,6 +67,7 @@ function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, 
 export function checkManualLeadWrite(service: LeadPatchHost, sessionId: string, grant = false) {
   const session = service.store.getSession(sessionId);
   if (!session?.taskId || !service.store.getTask(session.taskId)?.lead || (!grant && !manualLeadPermission(service.store, session))) return;
+  if (service.store.getKv(leadFixedKey(session.id))) throw new HostError("read_only", "本会话已固定只读，请先恢复跟随设置。");
   if (!leadMayWrite(service, session)) throw new HostError("read_only", "自动接单、下级主控和工作范围外的机器人只能只读。");
   checkLeadScope(service, session, true);
 }
@@ -87,10 +89,22 @@ export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
   const { store } = service;
   const s = store.getSession(sessionId);
   if (!s || s.runtime !== "codex" || !s.taskId) return { automatic: false, reserved: false };
+  if (!store.getTask(s.taskId)?.lead) {
+    const managed = !!taskExecutionPermission(store, s.taskId) || isManagedPeer(store, s);
+    const record = managed ? executionGrant(store, s.taskId) : undefined;
+    const sources = { default: "全局默认", project: "项目设置", person: "本卡单独设置", tree: "本次任务设置", batch: "批量调整" };
+    return { automatic: false, reserved: false, managed, ...(managed ? {
+      source: record ? sources[record.source] : "主控派工",
+      network: s.options.permission !== "read-only" && service.tasks.networkAccess(s.taskId).enabled,
+      pending: !!store.getKv("execution.wait:" + s.taskId),
+    } : {}) };
+  }
   const term = s.botLeadTerm && new BotLeadStore(store).currentTerm(s.taskId);
-  const automatic = leadFileRule(readLeadPolicy(store), s.workspaceId, term?.botId).mode === "autowrite"
+  const fixed = !!store.getKv(leadFixedKey(s.id));
+  const automatic = !fixed && projectExecutionRule(store, s.workspaceId)?.mode !== "read-only"
+    && leadFileRule(readLeadPolicy(store), s.workspaceId, term?.botId).mode === "autowrite"
     && store.getWorkspace(s.workspaceId)?.builtin !== "common" && leadMayWrite(service, s);
-  return { automatic, reserved: leadTurnReserved(store, s) };
+  return { automatic, reserved: leadTurnReserved(store, s), fixed, full: leadTurnFull(store, s) };
 }
 
 export function leadPatchScope(service: LeadPatchHost, sessionId: string) {
@@ -139,6 +153,7 @@ export function reserveAutomaticLeadWrite(service: LeadPatchHost, session: Sessi
   const { store } = service;
   const task = store.getTask(session.taskId);
   if (!task?.lead || task.managerTaskId || workOrder(store, task.id)) return false;
+  if (store.getKv(leadFixedKey(session.id)) || projectExecutionRule(store, session.workspaceId)?.mode === "read-only") return false;
   const workspace = store.getWorkspace(task.workspaceId);
   if (!workspace || workspace.builtin === "common") return false;
   const term = session.botLeadTerm ? activeManagementTerm(store, session) : null;
@@ -155,7 +170,7 @@ export function reserveAutomaticLeadWrite(service: LeadPatchHost, session: Sessi
   try {
     if (!leadMayWrite(service, session) || (!term && !isLocalLeadSession(store, session))) return false;
     const { cwd } = checkLeadScope(service, session, true);
-    reserveLeadTurn(store, session, cwd);
+    reserveLeadTurn(store, session, cwd, !session.botLeadTerm && item.desktopInput === true && !!projectExecutionRule(store, session.workspaceId)?.leadFollows);
     return true;
   } catch { return false; }
 }

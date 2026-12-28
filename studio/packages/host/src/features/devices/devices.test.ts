@@ -385,7 +385,7 @@ it("restricts models and topics, orders incremental pages and refuses mixed-prof
   await expect(command({op:"create",topicId:topic.id,text:"test",requestId:randomUUID()})).rejects.toThrow("未授权");
   const add=vi.spyOn(server.tasks,"addSession").mockResolvedValue(s);
   await command({op:"start",taskId:s.taskId!,profileId:s.profileId,text:"更多",requestId:randomUUID()});
-  expect(add).toHaveBeenCalledWith(s.taskId,{profileId:s.profileId,text:"更多"});
+  expect(add).toHaveBeenCalledWith(s.taskId,{profileId:s.profileId,text:"更多"},expect.any(Function));
   for(let i=0;i<67;i++) store.appendItem({id:"u"+i,type:"user",sessionId:s.id,text:String(i),createdAt:s.createdAt});
   const first=await command({op:"history",edition:2,after:0,sessionId:s.id});
   const next=await command({op:"history",edition:2,after:first.cursor,sessionId:s.id});
@@ -536,7 +536,7 @@ it("exposes only authorized visible model choices and carries supported effort i
   expect(create).toHaveBeenCalledWith(expect.objectContaining({firstSession:{profileId:"test",text:"task",options:{model:"astra",effort:"ultra"}}}));
   const start=vi.spyOn(server.tasks,"addSession").mockResolvedValue(session);
   await command({op:"start",taskId:session.taskId!,text:"session",profileId:"test",options:{model:"astra",effort:"persistent"},requestId:randomUUID()});
-  expect(start).toHaveBeenCalledWith(session.taskId,{profileId:"test",text:"session",options:{model:"astra",effort:"persistent"}});
+  expect(start).toHaveBeenCalledWith(session.taskId,{profileId:"test",text:"session",options:{model:"astra",effort:"persistent"}},expect.any(Function));
   await devices.configure({op:"edit",id,grant:{mode:"personal",workspaceId:"",profileId:"",rights:["create","manage"]},personalConfirmed:true});
   const addTopic=vi.spyOn(server.topics,"addTopicSession").mockResolvedValue(session);
   await command({op:"desk",requestId:randomUUID(),command:{type:"topicChat",id:topic.id,workspaceId:session.workspaceId,profileId:"test",text:"topic",options:{model:"astra",effort:"max"}}});

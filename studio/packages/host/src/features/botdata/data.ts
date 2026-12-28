@@ -4,9 +4,11 @@ import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
 import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permissions.js";
-import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_RULE } from "../checkout/registry.js";
+import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_PEER_RULE, SPARSE_RULE } from "../checkout/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
+import { botCanSeeProject, executionPermissionId } from "@amo-studio/protocol";
+import { executionGrant, projectExecutionRule, type WriteMode } from "../../store/execution-policy.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
@@ -98,9 +100,25 @@ export function assignedExecutor(store: Store, executor: TaskExecutor, workspace
   if (bot.profileId !== executor.profileId) throw new HostError("conflict", "机器人渠道已变化，请重新派工。");
   if (!policy) return executor;
   const mode = policy.mode;
-  const permission = mode === "read-only" || bot.permission === "read-only" || !bot.permission ? "read-only"
+  const workspace = store.getWorkspace(workspaceId);
+  if (mode === "project" && (!workspace || !botCanSeeProject({ id: executor.bot.id, preferences: bot.preferences }, workspace))) {
+    throw new HostError("read_only", "该项目已不在机器人的工作范围内。");
+  }
+  // Following a project is an explicit, per-project work authorization. Chat permissions do not grant it.
+  const project = mode === "project" && policy.workspaceIds.includes(workspaceId) ? projectExecutionRule(store, workspaceId) : undefined;
+  const permission = mode === "project" ? (project ? executionPermissionId(project.mode, "codex")! : "read-only")
+    : mode === "read-only" || bot.permission === "read-only" || !bot.permission ? "read-only"
     : mode === "follow" && policy.workspaceIds.includes(workspaceId) ? bot.permission : "workspace-write";
-  return { ...executor, assignment: { workspaceId, mode, permission }, options: { ...executor.options, permission } };
+  return { ...executor, assignment: { workspaceId, mode, permission }, options: { ...executor.options, permission, ...(project ? { executionMode: project.mode } : {}) } };
+}
+
+/** Never convert a duty to write into permission for an unlisted or read-only Bot. */
+export function assertProjectAssignment(executor: TaskExecutor, mode: WriteMode) {
+  const ceiling = executor.options.executionMode;
+  if (executor.assignment?.mode !== "project" || executor.assignment.permission === "read-only" || !ceiling || ceiling === "read-only" ||
+      (mode === "full" && ceiling !== "full") || (mode === "standard" && ceiling === "limited")) {
+    throw new HostError("read_only", "机器人没有此项目所需的执行授权，请检查工作范围和接单执行权限。");
+  }
 }
 
 export function assignmentPermission(store: Store, taskId: Id | null) {
@@ -111,9 +129,25 @@ export function assignmentPermission(store: Store, taskId: Id | null) {
   if (!task || task.lead || task.workspaceId !== workspaceId || taskExecutionPermission(store, taskId) === "read-only") return "read-only";
   const live = assignedExecutor(store, executor, workspaceId);
   const current = enabledExecutorBot(store, executor.bot.id);
-  if (!current.assignmentPolicy || current.profileId !== executor.profileId || live.assignment?.permission !== permission)
+  if (!current.assignmentPolicy || current.profileId !== executor.profileId || live.assignment?.permission !== permission ||
+      live.assignment.mode !== executor.assignment.mode || live.options.executionMode !== executor.options.executionMode)
     throw new HostError("conflict", "机器人接单权限已变化，请在当前项目重新指派后继续。");
+  const grant = executionGrant(store, taskId);
+  if (!grant && executor.assignment.mode === "project" && taskExecutionPermission(store, taskId) === "workspace-write") {
+    throw new HostError("conflict", "本卡执行授权已失效，不能沿用机器人的项目权限。请在电脑端重新核对持卡人。");
+  }
+  if (grant) assertProjectAssignment(live, grant.mode);
   return permission;
+}
+
+/** The card owns its grant. An untrusted caller cannot choose a new one by changing session options. */
+export function cardPermission(store: Store, taskId: Id | null, runtime: string): string | undefined {
+  const assigned = assignmentPermission(store, taskId);
+  const grant = executionGrant(store, taskId);
+  if (!grant) return assigned;
+  if (runtime !== "codex") throw new HostError("conflict", "当前卡的执行权限只适用于 Codex，请先在原卡调整权限。");
+  if (assigned && taskExecutor(store, taskId)?.assignment?.mode !== "project") return assigned;
+  return executionPermissionId(grant.mode, "codex");
 }
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {
@@ -162,7 +196,7 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
   const task = store.getTask(taskId);
   if (task?.lead || (task?.managerTaskId && options.permission === readOnlyBotPermission(runtime))) return { ...options, permission: readOnlyBotPermission(runtime) };
   const grant = taskExecutionPermission(store, taskId);
-  if (grant) return { ...options, permission: assignmentPermission(store, taskId) ?? dispatchPermissionId(runtime, grant) };
+  if (grant) return { ...options, permission: cardPermission(store, taskId, runtime) ?? dispatchPermissionId(runtime, grant) };
   const executor = taskExecutor(store, taskId);
   if (executor) return { ...options, permission: executor.options.permission ?? fallback };
   const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE task_id = ?").get(taskId) as { profileId: string; permission: string | null } | undefined;
@@ -192,7 +226,7 @@ export function updatedChatOptions(store: Store, session: Session, options: Sess
   const fallback = defaultBotPermission(session.runtime);
   if (store.getTask(session.taskId)?.lead || isManagedPeer(store, session)) return { ...options, permission: readOnlyBotPermission(session.runtime) };
   const grant = taskExecutionPermission(store, session.taskId);
-  if (grant) return { ...options, permission: assignmentPermission(store, session.taskId) ?? dispatchPermissionId(session.runtime, grant) };
+  if (grant) return { ...options, permission: cardPermission(store, session.taskId, session.runtime) ?? dispatchPermissionId(session.runtime, grant) };
   return isBotTask(store, session.taskId) || taskExecutor(store, session.taskId) ? { ...options, permission: session.options.permission ?? fallback } : options;
 }
 
@@ -272,8 +306,8 @@ export function botSessionPrompt(store: Store, id: Id): string | undefined {
   const saved = store.getKv(botSessionPromptKey(id))?.value;
   const session = store.getSession(id);
   if (!session?.taskId || !session.cwd || session.runtime === "remote") return saved;
-  const current = sessionWorktreeInstructions(store, session.taskId, session.cwd);
-  return current.startsWith(SPARSE_RULE) || current.startsWith(PLAIN_SPARSE_RULE) || saved?.includes("工作树约束：项目读写、构建和验证只使用 AMO") ?
+  const current = sessionWorktreeInstructions(store, session.taskId, session.cwd, isManagedPeer(store, session));
+  return current.startsWith(SPARSE_RULE) || current.startsWith(PLAIN_SPARSE_RULE) || current.startsWith(SPARSE_PEER_RULE) || saved?.includes("工作树约束：项目读写、构建和验证只使用 AMO") ?
     replaceWorktreeInstructions(saved, current) : saved;
 }
 

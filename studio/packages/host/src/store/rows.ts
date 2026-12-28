@@ -227,6 +227,7 @@ function parseOptions(v: unknown): SessionOptions {
     const o = JSON.parse(v) as Record<string, unknown>;
     const out: SessionOptions = {};
     for (const k of ["model", "effort", "permission"] as const) if (typeof o[k] === "string" && o[k]) out[k] = o[k] as string;
+    if (o.executionMode === "read-only" || o.executionMode === "limited" || o.executionMode === "standard" || o.executionMode === "full") out.executionMode = o.executionMode;
     if (typeof o.fast === "boolean") out.fast = o.fast;
     // MCP 设置 (2026-11-04): the session's own choices by server name.
     if (o.mcp && typeof o.mcp === "object" && !Array.isArray(o.mcp)) {

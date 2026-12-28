@@ -980,10 +980,8 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     const live = this.live.get(sessionId);
     if (!live) return updated;
     if (from !== to) {
-      live.permission = to;
-      if (to === "full-access") {
-        for (const w of [...live.waiting.values()]) this.settleWaiting(sessionId, live, w, "accept");
-      }
+      // Pending requests belong to the old process. Only a fresh launch uses a wider grant.
+      if (to !== "full-access") live.permission = to;
       live.restartPending = true;
       if (!live.inflight) void this.release(sessionId);
     }

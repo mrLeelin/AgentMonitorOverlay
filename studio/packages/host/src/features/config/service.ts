@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, normalizeTeamBoardBadge, validateTeamBoardBadgeInput, type TeamBoardBadgeSettings, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
 import { MAX_ROUTING_GROUPS, ROUTING_PROMPT_MAX, supportsIsolatedReply } from "@amo-studio/protocol";
 import { readLeadPolicy, saveLeadPolicy } from "../../store/lead-policy.js";
+import { readExecutionPolicy } from "../../store/execution-policy.js";
 import { EXECUTION_PLAN_MODE_KEY, isExecutionPlanMode, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { checkRoutingConfig, enabledRouteBots, readRoutingConfig, routeBot, ROUTING_CONFIG_KEY } from "./routing.js";
 import { generateRoutingGroup } from "./routing-ai.js";
@@ -86,6 +87,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       topicGroups: this.topicGroups(),
       routingConfig: this.routingConfig(),
       leadFilePolicy: readLeadPolicy(this.store),
+      executionPolicy: readExecutionPolicy(this.store),
     };
   }
 

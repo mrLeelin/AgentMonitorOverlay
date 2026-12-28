@@ -7,7 +7,9 @@ import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, ty
 import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { verificationGuides } from "../../core/verification-guides.js";
-import { endLeadTurn } from "../../store/lead-turn.js";
+import { endLeadTurn, leadTurnFull } from "../../store/lead-turn.js";
+import { executionGrant } from "../../store/execution-policy.js";
+import { executionPermissionId } from "@amo-studio/protocol";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { workerGuidance } from "../../guidance/work-order.js";
@@ -21,7 +23,7 @@ import { McpIdentities } from "../../mcp/identity.js";
 import { activeManagementTerm } from "../../core/bot-lead-access.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
-import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
+import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions, type CodexPermission } from "../choices.js";
 import { RuntimeBase, STOP_GRACE_MS, type ForkTarget, type InterruptOptions, type ReplyOnlyInput, type RuntimeEvents, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { personsMessage, unreadDelivery, withDelivery } from "../items.js";
 import { isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
@@ -146,7 +148,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       handleFor: (profileId, id) => this.handleFor(profileId, { id }),
       profile: (id) => this.profile(id),
     };
-    this.asks = new CodexAsks(core, (...args) => this.sessionPolicy.agentCommandProblem(...args));
+    this.asks = new CodexAsks(core, (...args) => this.sessionPolicy.agentCommandProblem(...args), (...args) => this.sessionPolicy.assignmentPermission(...args));
     if (options.balanceFor) this.turnCharges = new CodexTurnCharges(options.balanceFor);
     this.events = new CodexEvents(
       core,
@@ -275,7 +277,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     // Bot chats supply their own persona in place of the standard role card.
     const developerInstructions = [persona, input.supplementalInstructions, worker?.text, identities && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
     const cwd = input.cwd ?? input.workspace.path;
-    const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id, false, !!input.managedPeer);
+    const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id, false, !!input.managedPeer, options.executionMode);
     const permissions = this.permissions(options, input.taskId);
     input.beforeStart?.();
     const token = identities?.issueForThread(bot);
@@ -288,6 +290,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       ...(options.model ? { model: options.model } : {}),
       ...(developerInstructions ? { developerInstructions } : {}),
     });
+    this.verifyThreadAccess(started, permissions, lead.policyKey, input.taskId, !!input.managedPeer);
     // A relayed reopen whose first input was never queued can bind a newly subscribed thread to its existing Studio session.
     let recovered: Session | undefined;
     if (input.reopenSessionId) {
@@ -365,7 +368,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const target = await this.resumeConfig(handle, { ...source, cwd });
       // resume replaces the thread's developer instructions. Sessions started before 2026-12-08 (or by their first
       // message) kept no copy, so rebuild their role card the way thread/start gave it instead of leaving only the rule.
-      const developerInstructions = this.sessionPolicy.replaceWorktreeInstructions(target.developerInstructions ?? this.startInstructions(source), this.sessionPolicy.sessionWorktreeInstructions(this.store, source.taskId, cwd));
+      const developerInstructions = this.sessionPolicy.replaceWorktreeInstructions(target.developerInstructions ?? this.startInstructions(source), this.sessionPolicy.sessionWorktreeInstructions(this.store, source.taskId, cwd, isManagedPeer(this.store, source)));
       const permissions = this.permissions(source.options, source.taskId);
       const expected = this.turnOptions(source).sandboxPolicy;
       const config = { ...target.config, ...(expected.type === "workspaceWrite" ? {
@@ -382,9 +385,11 @@ export abstract class CodexRuntime extends RuntimeBase {
         }
       };
       validate();
+      let releaseCatalog: (() => void) | undefined;
       try {
         await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
         validate();
+        releaseCatalog = this.options.identities?.holdForWorktreeSwitch(sessionId);
         const result = await handle.client.request("thread/resume", { threadId, cwd, config, developerInstructions, ...permissions, excludeTurns: true }, { timeoutMs: 10000 });
         // Some app-servers reopen an idle thread read-only in a new directory. turn/start sets the actual session
         // sandbox explicitly together with cwd. Only accept an exact policy or that stricter idle policy.
@@ -408,7 +413,7 @@ export abstract class CodexRuntime extends RuntimeBase {
           if (restored.thread.id === threadId && await sameDirectory(before.cwd, restored.cwd)) this.blockedRestores.delete(sessionId);
         } catch (rollback) { this.emit("log", `could not restore the previous directory of ${sessionId}: ${String(rollback)}`); }
         throw err;
-      }
+      } finally { releaseCatalog?.(); }
     });
   }
 
@@ -423,30 +428,36 @@ export abstract class CodexRuntime extends RuntimeBase {
     return [persona, worker?.text].filter(Boolean).join("\n\n") || undefined;
   }
 
-  private async reloadRestrictedThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, expected: codex.v2.SandboxPolicy, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {
+  private async reloadRestrictedThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, expected: codex.v2.SandboxPolicy, recheck: () => void,
+    policy: { approvalPolicy: CodexPermission["approvalPolicy"]; approvalsReviewer: CodexPermission["reviewer"]; sandbox: CodexPermission["sandbox"] } = { sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: "user" }): Promise<codex.v2.ThreadResumeResponse> {
     const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
-    if (before.thread.id !== threadId || before.thread.status?.type !== "idle" || (expected.type !== "readOnly" && expected.type !== "workspaceWrite")) throw conflict("Codex 原线程无法重新加载受限权限，请先结束当前工作。");
-    const sandbox = expected.type === "readOnly" ? "read-only" : "workspace-write";
-    const reload = async (reviewer: "user" | "auto_review") => {
+    const sandbox = expected.type === "readOnly" ? "read-only" : expected.type === "workspaceWrite" ? "workspace-write" : expected.type === "dangerFullAccess" ? "danger-full-access" : null;
+    if (!sandbox || policy.sandbox !== sandbox || before.thread.id !== threadId || before.thread.status?.type !== "idle") throw conflict("Codex 原线程无法重新加载执行权限，请先结束当前工作。");
+    const reload = async (probe: boolean) => {
+      const approvalPolicy = probe ? "never" : policy.approvalPolicy;
+      const reviewer = probe ? (policy.approvalsReviewer === "user" ? "auto_review" : "user") : policy.approvalsReviewer;
+      const wanted = probe ? { type: "readOnly", networkAccess: false } : expected;
       recheck();
       await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
       recheck();
       const result = await handle.client.request("thread/resume", {
-        threadId, cwd: before.cwd, sandbox, approvalPolicy: "never", approvalsReviewer: reviewer, config, excludeTurns: true,
+        threadId, cwd: before.cwd, sandbox: probe ? "read-only" : sandbox, approvalPolicy, approvalsReviewer: reviewer, config, excludeTurns: true,
       }, { timeoutMs: 10000 });
+      recheck();
       if (result.thread.id !== threadId || result.thread.status?.type !== "idle" || relative(before.cwd, result.cwd) ||
-          !isDeepStrictEqual(result.sandbox, expected) || result.approvalPolicy !== "never" || result.approvalsReviewer !== reviewer) {
+          !isDeepStrictEqual(result.sandbox, wanted) || result.approvalPolicy !== approvalPolicy || result.approvalsReviewer !== reviewer) {
         throw conflict("Codex 未确认原线程已重新加载权限。若有连接此会话的终端或窗口，请先退出再重试。");
       }
       return result;
     };
     // A hot rejoin ignores config. When the old thread already matched the sandbox, prove it reloaded by changing the
     // approval reviewer with approvals disabled, then restore the normal reviewer before committing the role.
-    if (isDeepStrictEqual(before.sandbox, expected) && before.approvalPolicy === "never" && before.approvalsReviewer === "user") {
-      await reload("auto_review");
+    if (isDeepStrictEqual(before.sandbox, expected) && before.approvalPolicy === policy.approvalPolicy && before.approvalsReviewer === policy.approvalsReviewer) {
+      await reload(true);
     }
-    const result = await reload("user");
+    const result = await reload(false);
     await this.verifyLeadTools(handle, threadId);
+    recheck();
     return result;
   }
 
@@ -575,7 +586,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id, startedBy: session.startedBy }) : undefined;
       const cwd = session.cwd ?? workspace.path;
       const params = this.threadParams(profile, token, cwd);
-      const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session));
+      const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session), session.options.executionMode);
       const permissions = this.permissions(session.options, session.taskId);
       options.beforeDispatch?.();
       if (this.writable(sessionId).profileId !== session.profileId) throw Object.assign(new Error("模型渠道已变化，请重新发送。"), { code: "conflict" });
@@ -585,8 +596,9 @@ export abstract class CodexRuntime extends RuntimeBase {
         ...params,
         ...(lead.config ? { config: { ...params.config, ...lead.config } } : {}),
         ...(session.options.model ? { model: session.options.model } : {}),
-        ...(role ? { developerInstructions: this.sessionPolicy.replaceWorktreeInstructions(role, this.sessionPolicy.sessionWorktreeInstructions(this.store, session.taskId, cwd)) } : {}),
+        ...(role ? { developerInstructions: this.sessionPolicy.replaceWorktreeInstructions(role, this.sessionPolicy.sessionWorktreeInstructions(this.store, session.taskId, cwd, isManagedPeer(this.store, session))) } : {}),
       });
+      this.verifyThreadAccess(started, permissions, lead.policyKey, session.taskId, isManagedPeer(this.store, session));
       if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") {
         if (!isDeepStrictEqual(started.sandbox, { type: "readOnly", networkAccess: false }) || started.approvalPolicy !== "never") {
           throw Object.assign(new Error("Codex 未确认新线程处于只读模式。"), { code: "conflict" });
@@ -650,7 +662,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
@@ -681,7 +693,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       }
     }
     // A row shown already goes with an id, so its echo settles it rather than adding another.
-    if (!row && (options.fromPerson || options.communication)) row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.communication ? { communication: options.communication } : {}), messagePurpose: options.purpose ?? "work",
+    if (!row && (options.fromPerson || options.communication)) row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.communication ? { communication: options.communication } : {}), messagePurpose: options.purpose ?? "work",
       ...(images.length ? { images: images.map((a) => ({ id: a.id, path: a.path })) } : {}), delivery: "waiting" }, { method: "user" }).id;
     const clientId = row ? randomUUID() : undefined;
     if (row && clientId) {
@@ -827,10 +839,11 @@ export abstract class CodexRuntime extends RuntimeBase {
     const defaults = fillDefaults({}, choices, prefs);
     const model = choices.models.find(m => m.id === defaults.model) ?? choices.models.find(m => m.isDefault) ?? choices.models[0];
     // An automatic handoff may not adopt a more permissive default from the backup.
-    const options: SessionOptions = { ...defaults, model: model?.id ?? target.model ?? undefined, permission: source.options.permission ?? CODEX_DEFAULT_PERMISSION, mcp: source.options.mcp };
+    const options: SessionOptions = { ...defaults, model: model?.id ?? target.model ?? undefined, permission: source.options.permission ?? CODEX_DEFAULT_PERMISSION,
+      ...(source.options.executionMode ? { executionMode: source.options.executionMode } : {}), mcp: source.options.mcp };
     const cwd = source.cwd ?? this.store.getWorkspace(source.workspaceId)?.path;
     if (!cwd) throw new Error("找不到会话所属的项目目录。");
-    const lead = await this.leadConfig(handle, source.taskId, cwd, source.workspaceId, false, isManagedPeer(this.store, source));
+    const lead = await this.leadConfig(handle, source.taskId, cwd, source.workspaceId, false, isManagedPeer(this.store, source), options.executionMode);
     const permissions = this.permissions(options, source.taskId);
     const token = isolatedOrderOwner(this.store, source.taskId) ? undefined : this.options.identities?.tokenFor(source.id);
     const params = this.threadParams(target, token, cwd);
@@ -841,6 +854,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       ...(options.model ? { model: options.model } : {}), ...(developerInstructions ? { developerInstructions } : {}),
     });
     const threadId = started.thread.id;
+    this.verifyThreadAccess(started, permissions, lead.policyKey, source.taskId, isManagedPeer(this.store, source));
     try {
       check();
       if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") {
@@ -886,7 +900,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const current = this.store.getSession(id);
     return !!current && current.runtimeRef === runtimeRef && !current.archivedAt && current.writer === "workbench" && current.status === "idle" && !current.goal &&
       (this.sessionPolicy.isBotHome(this.store, id) || (current.botLeadTerm ? !!this.sessionPolicy.botSessionPrompt(this.store, id) && !!activeManagementTerm(this.store, current)
-        : this.threadPolicyKey(current.taskId, current.workspaceId) !== undefined)) &&
+        : this.threadPolicyKey(current.taskId, current.workspaceId, false, current.options.executionMode) !== undefined)) &&
       !this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + id) &&
       !this.store.findItems(id, "turn", {}, { limit: 1 }).length && !this.store.findItems(id, "agent", {}, { limit: 1 }).length &&
       !this.store.findItems(id, "user").some((item) => item.type === "user" && item.id !== sendingRow && !item.delivery);
@@ -910,7 +924,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     try {
       const resumed = await handle.client.request("thread/resume", { threadId, ...config, ...permissions, excludeTurns: true });
       if (resumed.thread.id !== threadId || resumed.thread.status.type !== "idle") return;
-      if (this.staleThreadPolicy(handle, session)) await this.reloadRestrictedThread(handle, threadId, resumed, config.config, this.turnOptions(session).sandboxPolicy, checkDispatch);
+      if (this.staleThreadPolicy(handle, session)) await this.reloadRestrictedThread(handle, threadId, resumed, config.config, this.turnOptions(session).sandboxPolicy, checkDispatch, permissions);
       this.rememberThreadPolicy(handle, threadId, policyKey);
       this.blockedRestores.delete(id);
       return threadId;
@@ -933,6 +947,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     try {
       checkDispatch();
       if (!stillEmpty()) return;
+      this.verifyThreadAccess(started, permissions, policyKey, session.taskId, isManagedPeer(this.store, session));
       if (permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${id}`, started.thread.id);
       this.blockedRestores.delete(id);
       this.updateSession(id, { runtimeRef: started.thread.id });
@@ -1117,9 +1132,8 @@ export abstract class CodexRuntime extends RuntimeBase {
         const handle = await this.handleFor(session.profileId, session);
         await this.syncGoalSettings(handle, { ...this.writable(sessionId), options });
       }
-      const updated = this.updateSession(sessionId, { options });
-      if (options.permission === "full-auto") await this.asks.acceptAll(sessionId);
-      return updated;
+      // Changing a default never answers an earlier request.
+      return this.updateSession(sessionId, { options });
     });
   }
 
@@ -1475,6 +1489,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const grace = this.options.stopGraceMs ?? STOP_GRACE_MS;
     this.armStopGrace(sessionId, grace, () => this.state.get(sessionId)?.activeTurnId === turnId, () => {
       st.activeTurnId = null;
+      if (turnId && session.taskId && taskExecutionPermission(this.store, session.taskId)) this.store.setKv("execution.stopping:" + sessionId, turnId);
       this.settleTurn(sessionId, false);
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 Codex 还没停下，Studio 不再等它，把这一轮记成已停止。发一条消息即可接着对话；还不行的话重启 Studio。` });
       this.setStatus(sessionId, "idle");
@@ -1493,8 +1508,8 @@ export abstract class CodexRuntime extends RuntimeBase {
     const profile = this.profile(profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId, parent);
     const cwd = target?.cwd ?? parent.cwd;
-    const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path, parent.workspaceId);
     const options = target ? this.sessionPolicy.updatedChatOptions(this.store, parent, target.options ?? parent.options) : parent.options;
+    const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path, parent.workspaceId, false, isManagedPeer(this.store, parent), options.executionMode);
     const permissions = this.permissions(options, parent.taskId);
     const token = this.options.identities?.issueForThread(this.sessionPolicy.isBotTask(this.store, parent.taskId));
     const params = this.threadParams(profile, token, cwd);
@@ -1502,7 +1517,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const storedPrompt = this.sessionPolicy.botSessionPrompt(this.store, parent.id);
     const forkBase = storedPrompt && profile.id !== parent.profileId ? this.sessionPolicy.botTaskInstructions(this.store, parent.taskId) : storedPrompt;
     const forkPrompt = cwd !== parent.cwd || profile.id !== parent.profileId && storedPrompt && cwd
-      ? this.sessionPolicy.replaceWorktreeInstructions(forkBase ?? this.startInstructions(parent), this.sessionPolicy.sessionWorktreeInstructions(this.store, parent.taskId, cwd)) : forkBase;
+      ? this.sessionPolicy.replaceWorktreeInstructions(forkBase ?? this.startInstructions(parent), this.sessionPolicy.sessionWorktreeInstructions(this.store, parent.taskId, cwd, isManagedPeer(this.store, parent))) : forkBase;
     const release = this.events.holdForks(parent.runtimeRef);
     let created: string | undefined;
     try {
@@ -1516,6 +1531,7 @@ export abstract class CodexRuntime extends RuntimeBase {
         ...(lead.config || forkConfig ? { config: { ...params.config, ...forkConfig, ...lead.config } } : {}),
       });
       created = r.thread.id;
+      this.verifyThreadAccess(r, permissions, lead.policyKey, parent.taskId, isManagedPeer(this.store, parent));
       if (cwd && !await sameDirectory(cwd, r.cwd)) throw new Error("Codex 没有在所选工作目录创建分支。");
       if (target) {
         const last = r.thread.turns.at(-1) ?? (await handle.client.request("thread/turns/list", { threadId: created, limit: 1, sortDirection: "desc" })).data[0];
@@ -1899,7 +1915,11 @@ export abstract class CodexRuntime extends RuntimeBase {
     // An automatic reattachment may resume an active Goal. If blocked, an eligible explicit action retries reattachment.
     try {
       const recoveringWork = current.goal?.status === "active" || (!purpose && inTurn(current.status));
-      this.assertExecutionReady(current.id, recoveringWork ? "work" : purpose ?? "inquiry");
+      // Subscribing to the old turn lets us observe its real completion. A queued
+      // authorization change must block fresh input, not the completion handshake.
+      const observing = background && !purpose && current.taskId &&
+        (this.store.getKv("execution.wait:" + current.taskId) || this.store.getKv("execution.stopping:" + current.id));
+      if (!observing) this.assertExecutionReady(current.id, recoveringWork ? "work" : purpose ?? "inquiry");
     } catch (error) {
       this.blockedRestores.add(current.id);
       throw error;
@@ -1916,14 +1936,15 @@ export abstract class CodexRuntime extends RuntimeBase {
       throw error;
     });
     const expected = this.turnOptions(current).sandboxPolicy;
-    const differentPolicy = verifyLoadedPolicy && policyKey && r && (!isDeepStrictEqual(r.sandbox, expected) || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user");
+    const desired = this.permissions(current.options, current.taskId);
+    const differentPolicy = verifyLoadedPolicy && policyKey && r && (!isDeepStrictEqual(r.sandbox, expected) || r.approvalPolicy !== desired.approvalPolicy || r.approvalsReviewer !== desired.approvalsReviewer);
     if ((refresh || marked || differentPolicy) && r) {
       this.blockedRestores.add(current.id);
       if (r.thread.status?.type === "idle" && (await this.readGoal(handle, current)).goal?.status !== "active") {
         const recheck = () => {
           const latest = this.requireSession(current.id);
           if (latest.runtimeRef !== threadId || latest.profileId !== current.profileId || latest.archivedAt || latest.goal?.status === "active"
-              || this.threadPolicyKey(latest.taskId, latest.workspaceId) !== policyKey) {
+              || this.threadPolicyKey(latest.taskId, latest.workspaceId, false, latest.options.executionMode) !== policyKey) {
             throw Object.assign(new Error("Codex 会话或授权已变化，请重试。"), { code: "conflict" });
           }
           this.assertExecutionReady(current.id, purpose ?? "inquiry");
@@ -1971,7 +1992,7 @@ export abstract class CodexRuntime extends RuntimeBase {
           validate();
           this.store.deleteKv(CODEX_PROMOTED_THREAD_PREFIX + current.id);
           this.appliedThreadPolicies.get(handle.client)?.delete(threadId);
-        } else r = await this.reloadRestrictedThread(handle, threadId, r, config.config, expected, recheck);
+        } else r = await this.reloadRestrictedThread(handle, threadId, r, config.config, expected, recheck, desired);
         this.rememberThreadPolicy(handle, threadId, policyKey);
       } else if (promoted) {
         if (r.thread.id !== threadId || r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user") {
@@ -2008,6 +2029,10 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!settled) active = !!st.activeTurnId;
     else if (active) active = !!st.activeTurnId || st.unconfirmedActive;
     if (!active && settled && this.leadTask(current.taskId) && r.thread.status?.type === "idle") endLeadTurn(this.store, current);
+    if (!active && settled && r.thread.status?.type === "idle" && this.store.getKv("execution.stopping:" + current.id)) {
+      this.store.deleteKv("execution.stopping:" + current.id);
+      this.updateSession(current.id, {});
+    }
     if (retryingTurnStart) return !active;
     if (!active && settled) {
       st.activeTurnId = null;
@@ -2106,23 +2131,50 @@ export abstract class CodexRuntime extends RuntimeBase {
     return { approvalPolicy: p.approvalPolicy, approvalsReviewer: p.reviewer, sandbox: p.sandbox };
   }
 
+  private verifyThreadAccess(result: Pick<codex.v2.ThreadStartResponse, "sandbox" | "approvalPolicy" | "approvalsReviewer">,
+    desired: { sandbox: CodexPermission["sandbox"]; approvalPolicy: string; approvalsReviewer: string }, policyKey: string | undefined, taskId: Id | null, peer: boolean) {
+    if (!policyKey) return;
+    const expected = desired.sandbox === "read-only" ? { type: "readOnly", networkAccess: false } :
+      desired.sandbox === "danger-full-access" ? { type: "dangerFullAccess" } : {
+        type: "workspaceWrite", writableRoots: [], networkAccess: !peer && !isolatedOrderOwner(this.store, taskId) && taskExecutionNetworkAccess(this.store, taskId),
+        excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+      };
+    if (!isDeepStrictEqual(result.sandbox, expected) || result.approvalPolicy !== desired.approvalPolicy || result.approvalsReviewer !== desired.approvalsReviewer) {
+      throw Object.assign(new Error("Codex 没有确认本次执行权限，未发送任务。请核对沙箱、网络和审批设置。"), { code: "conflict" });
+    }
+  }
+
   private permissionOf(options: SessionOptions, taskId: Id | null) {
     if (isolatedOrderOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     // 2026-11-07: 主控 manages tasks and canvases through AMO, never escalates into local file editing.
     if (this.restrictedTask(taskId, options)) return { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const };
     const assigned = this.sessionPolicy.assignmentPermission(this.store, taskId);
+    const grant = executionGrant(this.store, taskId);
+    if (options.executionMode && !grant && taskExecutionPermission(this.store, taskId)) {
+      throw new Error("原卡归属或工作范围已变化，请由本人重新确认执行权限。");
+    }
+    if (grant && !isOrderWorktreeWorker(this.store, taskId)) {
+      if (options.permission !== executionPermissionId(grant.mode, "codex")) throw new Error("执行权限已变化，请等待当前卡刷新后再试。");
+      if (grant.mode === "limited") return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
+      return codexPermission(options.permission);
+    }
     if (assigned && assigned !== options.permission) throw new Error("当前会话与机器人接单权限不一致，请重新指派。");
     if (assigned && assigned !== "workspace-write" && !isOrderWorktreeWorker(this.store, taskId)) return codexPermission(assigned);
     if (taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId)) {
       return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     }
+    if (options.executionMode === "limited" && options.permission === "workspace-write") return { ...codexPermission("workspace-write"), approvalPolicy: "never" as const };
+    if (options.executionMode === "read-only" && options.permission === "read-only") return { ...codexPermission("read-only"), approvalPolicy: "never" as const };
     const p = codexPermission(options.permission);
     return { approvalPolicy: this.options.approvalPolicy ?? p.approvalPolicy, sandbox: this.options.sandbox ?? p.sandbox, reviewer: p.reviewer };
   }
 
   private async requestTurn(handle: CodexServerHandle, session: Session, params: codex.v2.TurnStartParams) {
+    if (session.taskId && (this.store.getKv("execution.wait:" + session.taskId) || this.store.getKv("execution.stopping:" + session.id))) {
+      throw new Error("执行权限调整或原生回合退出尚未确认，未启动新回合。");
+    }
     const channel = this.profile(session.profileId).label;
-    const automatic = params.sandboxPolicy?.type === "workspaceWrite" && session.options.permission === "read-only" && this.leadTask(session.taskId);
+    const automatic = (params.sandboxPolicy?.type === "workspaceWrite" || params.sandboxPolicy?.type === "dangerFullAccess") && session.options.permission === "read-only" && this.leadTask(session.taskId);
     const result = await handle.client.request("turn/start", params).catch((error: unknown) => {
       // A transport error may hide a successful start. Only an explicit rejection releases the checkout.
       if (automatic && error instanceof RpcError && !this.sessionState(session.id).activeTurnId) endLeadTurn(this.store, session);
@@ -2134,7 +2186,8 @@ export abstract class CodexRuntime extends RuntimeBase {
       const st = this.state.get(session.id);
       if (st && result.turn?.id) {
         const turnId = result.turn.id;
-        if (automatic) this.appendItem(session.id, { type: "notice", level: "info", message: "主控读写权限 · 本轮可修改工作区文件，下一轮重新检查。" }, { method: "lead/auto-write", turnId });
+        if (automatic) this.appendItem(session.id, { type: "notice", level: "info", message: params.sandboxPolicy?.type === "dangerFullAccess"
+          ? "执行权限 · 本轮主控按项目授权使用完全访问，下一轮重新检查。" : "执行权限 · 主控本轮可修改工作区文件，下一轮重新检查。" }, { method: "lead/auto-write", turnId });
         const request = { profileId: session.profileId, channel, model: params.model ?? undefined, effort: params.effort ?? undefined, serviceTier: params.serviceTier ?? undefined };
         const id = st.turns.get(turnId);
         if (id) this.updateItem(id, it => it.type === "turn" ? { ...it, request } : it);
@@ -2160,11 +2213,13 @@ export abstract class CodexRuntime extends RuntimeBase {
     // Only an explicit work turn consumes the user's grant. Resume, forks and unattended Goal settings stay read-only.
     const manual = (purpose === "work" || purpose === "reopen") && this.leadTask(taskId) && manualLeadPermission(this.store, session);
     const automatic = purpose === "work" && !!itemId && this.leadTask(taskId) && this.reserveLeadWrite(session, itemId);
-    const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" || manual || automatic
-      ? { approvalPolicy: "never" as const, sandbox: automatic ? "workspace-write" : !manual ? "read-only" : options.permission === "full-auto" ? "danger-full-access" : "workspace-write", reviewer: "user" as const }
+    const automaticFull = automatic && leadTurnFull(this.store, session);
+    const inquiry = purpose === "inquiry" || (purpose === "notification" && !!executionGrant(this.store, taskId));
+    const { approvalPolicy, sandbox, reviewer } = inquiry || manual || automatic
+      ? { approvalPolicy: "never" as const, sandbox: inquiry ? "read-only" : automaticFull || (manual && options.permission === "full-auto") ? "danger-full-access" : "workspace-write", reviewer: "user" as const }
       : this.permissionOf(options, taskId);
     const selfTest = !!isolatedOrderOwner(this.store, taskId);
-    const onlyWorktree = sandbox === "workspace-write" && (manual || automatic || selfTest || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId));
+    const onlyWorktree = sandbox === "workspace-write" && (manual || automatic || selfTest || !!options.executionMode || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
@@ -2220,18 +2275,21 @@ export abstract class CodexRuntime extends RuntimeBase {
     return !!taskId && this.store.getTask(taskId)?.lead === true;
   }
 
-  private threadPolicyKey(taskId: Id | null, workspaceId: Id, promoting = false): string | undefined {
+  private threadPolicyKey(taskId: Id | null, workspaceId: Id, promoting = false, mode?: SessionOptions["executionMode"]): string | undefined {
     if (isolatedOrderOwner(this.store, taskId)) return "plane-self-test";
     if (promoting || this.leadTask(taskId)) return "read-only-lead";
     const grant = taskExecutionPermission(this.store, taskId);
     const assigned = this.sessionPolicy.assignmentPermission(this.store, taskId);
-    if (assigned && assigned !== "workspace-write") return "assignment:" + assigned;
+    const execution = executionGrant(this.store, taskId);
+    if (execution) return [execution.mode, execution.scope, taskExecutionNetworkAccess(this.store, taskId, workspaceId)].join(":");
+    if (assigned && assigned !== "workspace-write") return "assignment:" + assigned + ":" + taskExecutionNetworkAccess(this.store, taskId, workspaceId);
     if (grant || isOrderWorktreeWorker(this.store, taskId)) return `${grant ?? "workspace-write"}:${taskExecutionNetworkAccess(this.store, taskId, workspaceId)}`;
+    if (mode && mode !== "full") return "project:" + mode;
   }
 
   private staleThreadPolicy(handle: CodexServerHandle, session: Session): boolean {
     if (session.runtimeRef && !this.leadTask(session.taskId) && this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + session.id)?.value === session.runtimeRef) return true;
-    const key = this.threadPolicyKey(session.taskId, session.workspaceId);
+    const key = this.threadPolicyKey(session.taskId, session.workspaceId, false, session.options.executionMode);
     return !!key && !!session.runtimeRef && this.appliedThreadPolicies.get(handle.client)?.get(session.runtimeRef) !== key;
   }
 
@@ -2259,10 +2317,10 @@ export abstract class CodexRuntime extends RuntimeBase {
   }
 
   /** MCP servers run outside the command sandbox: a read-only lead must not inherit their write tools. */
-  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd: string | undefined, workspaceId: Id, promoting = false, managedPeer = false): Promise<{ config?: CodexConfig; policyKey?: string }> {
+  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd: string | undefined, workspaceId: Id, promoting = false, managedPeer = false, mode?: SessionOptions["executionMode"]): Promise<{ config?: CodexConfig; policyKey?: string }> {
     const bot = this.sessionPolicy.isBotTask(this.store, taskId);
     const selfTest = isolatedOrderOwner(this.store, taskId);
-    const worktreeWorker = managedPeer || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId);
+    const worktreeWorker = managedPeer || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId) || (!!mode && mode !== "full");
     const lead = promoting || this.leadTask(taskId);
     const executor = !!this.sessionPolicy.taskExecutor(this.store, taskId);
     const restricted = selfTest || bot || lead || worktreeWorker || executor;
@@ -2278,7 +2336,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const amo = servers && typeof servers === "object" && !Array.isArray(servers) ? servers.amo : undefined;
       return amo && typeof amo === "object" && !Array.isArray(amo) ? { config: { "mcp_servers.amo.enabled": true } } : {};
     }
-    const policyKey = this.threadPolicyKey(taskId, workspaceId, promoting);
+    const policyKey = this.threadPolicyKey(taskId, workspaceId, promoting, mode);
     const networkAccess = !managedPeer && !selfTest && !lead && taskExecutionNetworkAccess(this.store, taskId, workspaceId);
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
     if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动受限会话。");
@@ -2319,7 +2377,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private async resumeConfig(handle: CodexServerHandle, session: Session): Promise<{ config: CodexConfig; policyKey?: string; cwd?: string; developerInstructions?: string }> {
     this.requireLeadThread(session);
     const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
-    const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session));
+    const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session), session.options.executionMode);
     const savedPrompt = this.sessionPolicy.botSessionPrompt(this.store, session.id);
     const hasBot = session.botLeadTerm || this.sessionPolicy.isBotTask(this.store, session.taskId) || (!!this.sessionPolicy.taskExecutor(this.store, session.taskId) && !this.leadTask(session.taskId));
     const prompt = hasBot ? this.sessionPolicy.withBotContextGuidance(savedPrompt ?? this.startInstructions(session)) : savedPrompt;

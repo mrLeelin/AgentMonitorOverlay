@@ -60,6 +60,8 @@ export interface SendOptions {
   restartClaudeRef?: string;
   /** Set by the authenticated user's composer route, never by model or HTTP body. */
   fromPerson?: boolean;
+  /** Trusted desktop actions only. Paired devices can send as a person but do not grant desktop execution. */
+  desktopInput?: true;
   /** Host-only. A paused coordinator may already be attached with a read-only MCP catalog. */
   resumingLead?: boolean;
   /** Host-only original composer text, before role/shared context is appended. */

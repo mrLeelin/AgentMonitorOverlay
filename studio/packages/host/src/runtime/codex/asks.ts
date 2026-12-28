@@ -7,8 +7,9 @@ import { inputQuestions } from "./describe.js";
 import { clockFor } from "./turn-clock.js";
 import { approvalKey, ELICITATION, isApprovalMethod, USER_INPUT, type CodexCore, type PendingApproval, type PendingQuestion } from "./state.js";
 
-/** Codex's 完全访问 (never + danger-full-access), as the session's permission option. */
-const FULL_ACCESS = "full-auto";
+import { executionGrant } from "../../store/execution-policy.js";
+import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { currentMessagePurpose } from "../message-purpose.js";
 
 export interface KeptAsks {
   approvals: [string, Omit<PendingApproval, "client">][];
@@ -24,7 +25,8 @@ export class CodexAsks {
   /** question item id -> the server request waiting for its answer */
   private readonly questions = new Map<Id, PendingQuestion>();
 
-  constructor(private readonly core: CodexCore, private readonly agentCommandProblem: RuntimePolicy["agentCommandProblem"]) {}
+  constructor(private readonly core: CodexCore, private readonly agentCommandProblem: RuntimePolicy["agentCommandProblem"],
+    private readonly checkAssignment: RuntimePolicy["assignmentPermission"]) {}
 
   // Only a handover of the *same* live RPC connection can reuse an approval receipt.
   // A newly spawned server can reuse request numbers and must take cancelStale instead.
@@ -55,6 +57,13 @@ export class CodexAsks {
   onServerRequest(handle: CodexServerHandle, r: ServerRequest): void {
     const scope = r.params as { threadId?: string; serverName?: string };
     const owner = scope.threadId ? this.core.findByThread(scope.threadId) : undefined;
+    // A permission profile lasts for a turn or a whole thread. A single-command
+    // confirmation must never be translated to that wider, differently shaped response.
+    if (r.method === "item/permissions/requestApproval") {
+      handle.client.respond(r.id, { permissions: {}, scope: "turn" });
+      if (owner) this.core.appendItem(owner.id, { type: "notice", level: "warning", message: "没有授予整轮或整会话权限。请针对需要的命令申请单次批准。" }, { method: r.method });
+      return;
+    }
     if (owner?.taskId && this.core.store.getTask(owner.taskId)?.lead && isApprovalMethod(r.method) && (r.method !== ELICITATION || scope.serverName !== "amo")) {
       // A stale turn can still ask after its task becomes 主控. Never turn this into a writable approval.
       handle.client.respond(r.id, r.method === ELICITATION ? { action: "decline", content: null, _meta: null } : { decision: "decline" });
@@ -76,7 +85,19 @@ export class CodexAsks {
     const toolItemId = params.itemId ? this.core.sessionState(s.id).items.get(params.itemId) : undefined;
     const tool = toolItemId ? this.core.store.getItem(toolItemId) : undefined;
     const toolSummary = tool?.type === "tool" ? (kind === "command" ? tool.input : tool.summary) || undefined : undefined;
-    const problem = kind === "command" && this.agentCommandProblem(this.core.store, s.cwd, toolSummary ?? (Array.isArray(params.command) ? params.command.join(" ") : params.command));
+    const details = r.params as { kind?: string; networkApprovalContext?: unknown; environmentId?: string };
+    const command = Array.isArray(params.command) ? params.command.join(" ") : params.command;
+    const grant = executionGrant(this.core.store, s.taskId);
+    const scoped = !!grant || !!s.options.executionMode;
+    if (!elicitation && (isManagedPeer(this.core.store, s) || taskExecutionPermission(this.core.store, s.taskId) === "read-only" ||
+        currentMessagePurpose(this.core.store, s.id) === "inquiry" ||
+        (scoped && ((grant?.mode ?? s.options.executionMode) !== "standard" || r.method !== "item/commandExecution/requestApproval" ||
+          !command || !params.turnId || (details.kind && details.kind !== "command") || details.networkApprovalContext)))) {
+      handle.client.respond(r.id, { decision: "decline" });
+      this.core.appendItem(s.id, { type: "notice", level: "warning", message: "当前执行权限不允许这项申请。标准开发仅支持明确的单条命令审批。" }, { method: r.method });
+      return;
+    }
+    const problem = kind === "command" && this.agentCommandProblem(this.core.store, params.cwd ?? s.cwd, command || toolSummary);
     if (problem) {
       handle.client.respond(r.id, { decision: "decline" });
       this.core.appendItem(s.id, { type: "notice", level: "warning", message: problem }, { method: r.method });
@@ -86,22 +107,16 @@ export class CodexAsks {
       type: "approval",
       approvalId,
       kind,
-      summary: elicitation ? (params.message ?? `MCP 服务 ${params.serverName ?? ""} 请求批准`) : (toolSummary ?? params.command ?? params.reason ?? r.method),
-      ...(elicitation ? (params.serverName ? { detail: `MCP：${params.serverName}` } : {}) : params.cwd ? { detail: params.cwd } : {}),
+      summary: elicitation ? (params.message ?? `MCP 服务 ${params.serverName ?? ""} 请求批准`) : (command || toolSummary || params.reason || r.method),
+      ...(elicitation ? (params.serverName ? { detail: `MCP：${params.serverName}` } : {}) : scoped ? {
+        detail: [params.cwd, details.environmentId, params.reason, "仅批准本次命令及其子进程，可能访问项目外文件和网络。"].filter(Boolean).join(" · "),
+      } : params.cwd ? { detail: params.cwd } : {}),
       state: "pending",
     }, { method: r.method, ...(params.itemId ? { itemId: params.itemId } : {}), ...(params.turnId ? { turnId: params.turnId } : {}) });
-    this.approvals.set(key, { kind: elicitation ? "elicitation" : "approval", sessionId: s.id, itemId: item.id, approvalId, profileId: handle.profileId, requestId: r.id, threadId, client: handle.client });
+    this.approvals.set(key, { kind: elicitation ? "elicitation" : "approval", sessionId: s.id, itemId: item.id, approvalId, profileId: handle.profileId, requestId: r.id, threadId, client: handle.client,
+      ...(scoped && !elicitation ? { turnId: params.turnId, executionScope: grant?.scope } : {}) });
     clockFor(this.core.sessionState(s.id), params.turnId)?.wait(item.id, true);
     this.core.setStatus(s.id, "awaiting-approval");
-    // Switched to 完全访问 during the turn (which still runs under the policy it started with): granted at once.
-    if (!elicitation && this.core.store.getSession(s.id)?.options.permission === FULL_ACCESS) void this.acceptAll(s.id);
-  }
-
-  /** 完全访问 chosen mid-turn (2026-10-22): the session's waiting approvals (not MCP forms) are accepted at once. */
-  async acceptAll(sessionId: Id): Promise<void> {
-    for (const a of [...this.approvals.values()].filter((x) => x.sessionId === sessionId && x.kind === "approval" && !x.claimed)) {
-      await this.respondApproval(sessionId, a.approvalId, "accept").catch(() => undefined);
-    }
   }
 
   /** request_user_input, or an MCP form with fields to fill in: a question item instead of an approval. */
@@ -152,6 +167,14 @@ export class CodexAsks {
       throw conflict("审批原会话或 Codex 连接已变更，请刷新并处理仍有效的请求。");
     }
     if (!handle.client.isOpen) throw conflict("Codex 连接当前不可用，审批尚未发送，请刷新后重试。");
+    if (pending.turnId && decision === "accept") {
+      this.checkAssignment(this.core.store, session.taskId);
+      const grant = executionGrant(this.core.store, session.taskId);
+      if (pending.turnId !== this.core.sessionState(sessionId).activeTurnId || grant?.scope !== pending.executionScope ||
+          (grant?.mode ?? session.options.executionMode) !== "standard" || (session.taskId && this.core.store.getKv("execution.wait:" + session.taskId))) {
+        throw conflict("本次执行权限已变化或正在收回。请拒绝旧请求，或取消待生效的权限修改后再核对。");
+      }
+    }
     if (session.taskId && this.core.store.getTask(session.taskId)?.lead) {
       if (pending.kind !== "elicitation" || item.detail !== "MCP：amo") decision = "decline";
     }

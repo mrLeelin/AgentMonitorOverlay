@@ -8,6 +8,7 @@ import { deskSchema, executeDesk } from "./desk.js";
 import { sessionMoving } from "../../core/shared.js";
 import { DeviceError, hash } from "./transport.js";
 import { deviceRight } from "../../plugins/remote.js";
+import { usesDesktopExecution } from "../../store/execution-policy.js";
 import { missed } from "./watch.js";
 import { history, projectItem } from "./projection.js";
 import { companion, readDocument } from "./documents.js";
@@ -99,8 +100,13 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     const tuning=await forNewSession(host,permitted,profileId,action.options);
     const before=host.store.getTask(task.id);
     if(!before||!permitted.canSeeTask(before)||before.workspaceId!==task.workspaceId||before.updatedAt!==task.updatedAt)throw denied();
+    const checkAccess=()=>{
+      const current=host.store.getTask(task.id);
+      if(!current||!permitted.canSeeTask(current)||usesDesktopExecution(host.store,current))throw new DeviceError("此任务使用电脑端执行授权，请在电脑上启动。");
+    };
+    checkAccess();
     remember(action.requestId);
-    const session=await host.tasks.addSession(task.id,{profileId,text:action.text,...(tuning?{options:tuning}:{})});
+    const session=await host.tasks.addSession(task.id,{profileId,text:action.text,...(tuning?{options:tuning}:{})},checkAccess);
     return {...base,sessionId:session.id};
   }
   const s=host.store.getSession(action.sessionId);
@@ -129,6 +135,11 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     return {...base,image:"data:"+a.mime+";base64,"+readFileSync(a.path).toString("base64")};
   }
   if (child(s)||s.holderRetired||task?.archivedAt) throw new DeviceError("此会话仅可查看");
+  // Device send/dispatch grants do not include a desktop project's execution consent.
+  // Check before dispatching either attachment or text, including input to a running turn.
+  if (["send","answer","approve","setModel"].includes(action.op) && task && usesDesktopExecution(host.store,task)) {
+    throw new DeviceError("这个任务使用了电脑端的执行授权，请在电脑上处理。");
+  }
   if (task?.botId&&!permitted.bots.find(b=>b.id===task.botId)?.enabled) throw new DeviceError("机器人已暂停");
   if (task&&!ordinary(task)&&!task.botId&&["send","answer"].includes(action.op)) need("dispatch");
   if (action.op==="archive") {

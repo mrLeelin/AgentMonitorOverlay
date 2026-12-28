@@ -15,11 +15,10 @@ import {
 import { captureSessionGitBase, recordInitialPendingSegment } from "./features/repository/session-changes.js";
 import { buildHandoffDigest } from "./features/sessions/handoff.js";
 import { replaceWorktreeInstructions, sessionWorktreeInstructions } from "./features/checkout/registry.js";
-import { guardShellEnv } from "./features/checkout/sparse-shell.js";
-import { sparseCommandProblem } from "./features/checkout/sparse-unity.js";
+import { checkoutCommandProblem, guardShellEnv } from "./features/checkout/sparse-shell.js";
 
 export function agentCommandProblem(store: Store, cwd: string | undefined, command?: string | null) {
-  return modelCommandProblem(command) ?? sparseCommandProblem(store, cwd, command);
+  return modelCommandProblem(command) ?? checkoutCommandProblem(store, cwd, command);
 }
 
 export function guardAgentShell(store: Store, cwd: string | undefined, env: NodeJS.ProcessEnv) {

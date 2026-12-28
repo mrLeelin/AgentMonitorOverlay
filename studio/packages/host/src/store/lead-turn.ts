@@ -7,7 +7,7 @@ import type { Store } from "./store.js";
 // Reserve before turn/start. The request can finish after turn/completed, or lose its reply.
 // A lost reply is not proof of revocation: keep the reservation until the same thread confirms idle.
 const prefix = "codex-lead-turn:";
-type Reservation = { thread: string; path: string; turn?: string; finished?: boolean };
+type Reservation = { thread: string; path: string; turn?: string; finished?: boolean; full?: boolean };
 function current(store: Store, id: string): Reservation | undefined {
   const row = store.getKv(prefix + id);
   return row && JSON.parse(row.value);
@@ -16,8 +16,12 @@ export function leadTurnReserved(store: Store, session: Session) {
   const r = current(store, session.id);
   return !!r && !r.finished && r.thread === session.runtimeRef;
 }
-export function reserveLeadTurn(store: Store, session: Session, cwd: string) {
-  store.setKv(prefix + session.id, JSON.stringify({ thread: session.runtimeRef, path: worktreePathKey(cwd) }));
+export function leadTurnFull(store: Store, session: Session) {
+  const r = current(store, session.id);
+  return !!r?.full && !r.finished && r.thread === session.runtimeRef;
+}
+export function reserveLeadTurn(store: Store, session: Session, cwd: string, full = false) {
+  store.setKv(prefix + session.id, JSON.stringify({ thread: session.runtimeRef, path: worktreePathKey(cwd), full }));
 }
 export function startLeadTurn(store: Store, session: Session, turn: string) {
   const r = current(store, session.id);

@@ -36,18 +36,29 @@ export class McpIdentities {
   // Only the catalog waits. An unbound token never authorizes a tool call.
   issueForThread(bot: boolean): string {
     const token = this.issue(bot);
+    this.holdCatalog(token);
+    return token;
+  }
+
+  /** A native resume can request the old directory's catalog while the new cwd is being verified. */
+  holdForWorktreeSwitch(sessionId: Id) {
+    const token = this.boundToken(sessionId);
+    if (token && !this.starting.has(token)) return this.holdCatalog(token);
+  }
+
+  private holdCatalog(token: string) {
     let resolve!: () => void;
     const ready = new Promise<void>(done => { resolve = done; });
     const finish = () => {
       clearTimeout(timer);
-      this.starting.delete(token);
+      if (this.starting.get(token)?.ready === ready) this.starting.delete(token);
       resolve();
     };
     // Bound the wait if startup fails or a client waits for its MCP servers before returning.
     const timer = setTimeout(finish, 5000);
     timer.unref();
     this.starting.set(token, { ready, finish });
-    return token;
+    return finish;
   }
 
   catalogReady(token?: string) { return token ? this.starting.get(token)?.ready : undefined; }

@@ -681,8 +681,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
    * Model and effort go to DSH before the next turn. A new permission restarts the session's process (at once when it
    * is idle, else once the running turn ends), which is all an older DSH needed. DSH 0.2 writes the permission a session
    * starts with into the session itself and keeps it across restarts (2026-10-22: a session switched to 完全访问 went on
-   * asking after a stop and 继续), so: 完全访问 is Studio saying yes to whatever DSH asks, the requests already waiting
-   * included, from the moment it is chosen (as in DSH's own CLI); a stricter permission cannot reach a session that
+   * asking after a stop and 继续), so: 完全访问 applies only to subsequent processes, keeping earlier approvals pending.
+   * A stricter permission cannot reach a session that
    * has started, and the session says so.
    */
   async setOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
@@ -692,15 +692,15 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   private async setGoalOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
     const before = this.requireSession(sessionId);
     options = this.sessionPolicy.updatedChatOptions(this.store, before, options);
-    const updated = this.updateSession(sessionId, { options });
     const from = dshPermissionMode(before.options.permission);
     const to = dshPermissionMode(options.permission);
+    if (from !== to && to !== "danger-full-access" && before.runtimeRef) {
+      throw Object.assign(new Error("DSH 已启动的会话无法可靠收紧权限，请使用较低权限新开会话。"), { code: "conflict" });
+    }
+    const updated = this.updateSession(sessionId, { options });
     const live = this.live.get(sessionId);
     if (from !== to && before.runtimeRef) {
-      const message =
-        to === "danger-full-access"
-          ? "已切到完全访问：DSH 再要权限时 Studio 直接同意（正在等的也一并同意）"
-          : "DSH 把会话开始时的权限记在会话里，已经开始的会话收紧权限不会生效（放宽到完全访问可以）；要更严的权限，请新开一个会话";
+      const message = "已切到完全访问，下一轮生效。本轮已有的申请仍需单独处理。";
       this.appendItem(sessionId, { type: "notice", level: "info", message }, { method: "dsh/permission", ...(live?.inflight ? live.transcript.turnRef() : {}) });
     }
     if (!live) return updated;
@@ -711,7 +711,6 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       try { await this.applyOptions(sessionId, live); }
       catch (error) { await this.pauseNativeGoal(sessionId).catch(() => undefined); throw error; }
     }
-    if (to === "danger-full-access") for (const w of [...live.waiting.values()]) this.settleWaiting(sessionId, live, w, "allow");
     // Not while DSH goes on by itself either: a restart would cut it off (it restarts when that turn ends).
     if (!live.inflight && !live.auto) {
       if (live.permission !== to) await this.release(sessionId);
@@ -1577,9 +1576,9 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       return { outcome: { outcome: "cancelled" } };
     }
     const approvalId = newId("ap");
-    // Switched to 完全访问 while this process still runs under its old sandbox: what it asks is granted at once.
+    // A saved permission may only take effect when the old process has quit.
     const allow = (p.options ?? []).find((o) => o.kind === DSH_ALLOW);
-    if (allow && dshPermissionMode(this.store.getSession(sessionId)?.options.permission) === "danger-full-access") {
+    if (allow && live.permission === "danger-full-access" && dshPermissionMode(this.store.getSession(sessionId)?.options.permission) === "danger-full-access") {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: [shown.detail, "完全访问：Studio 已直接同意"].filter(Boolean).join(" · "), state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }

@@ -312,6 +312,10 @@ export class Store extends DocumentStore {
     if (patch.completionArchived && next.archivedAt) this.setKv(TASK_COMPLETION_ARCHIVE_PREFIX + id, next.archivedAt);
     if (patch.archivedAt === null && task.completionArchived) this.deleteKv(TASK_COMPLETION_ARCHIVE_PREFIX + id);
     if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || (next.lead && !task.lead)) setTaskExecutionNetworkAccess(this, id, null);
+    if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || !!next.lead !== !!task.lead || !!task.archivedAt !== !!next.archivedAt) {
+      // Moving a whole branch away and back must not revive its descendants' authorizations.
+      this.setKv("execution.epoch:" + id, newId("assignment"));
+    }
     if (patch.routingGroupId !== undefined) {
       if (routingGroupId) this.setKv(`task.routing-group:${id}`, routingGroupId);
       else this.deleteKv(`task.routing-group:${id}`);
