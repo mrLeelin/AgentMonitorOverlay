@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>新建任务 · AMO Studio 精简原型</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#f7f8fb,#0f1014);--surface:light-dark(#fff,#191a20);--soft:light-dark(#f4f5f8,#24252d);--ink:light-dark(#191b25,#f3f4fa);--secondary:light-dark(#52576a,#b9bccb);--subtle:light-dark(#646a7e,#a4aabc);--line:light-dark(#e0e3ec,#353741);--edge:light-dark(#c6cbd9,#555967);--accent:light-dark(#3651d4,#a6b5ff);--tint:light-dark(#edf0ff,#252b4d);--stroke:light-dark(#8d9cea,#6172c7);--action:#3e59de;--action-hover:#3047c4;--switch-off:light-dark(#777f91,#717686);--icon-bg:light-dark(#e2e8ff,#333c65);--white:#fff;--note:light-dark(#80500b,#ffcb82);--warning:light-dark(#fff5e3,#3d3020);--success:light-dark(#14714e,#82d5b4);--positive:light-dark(#e8f7f0,#17352e);--scrim:rgb(12 15 30/.38);--shadow:0 2px 4px #181c3405,0 10px 32px #181c3407;--time:180ms}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+button,select,textarea,input{font:inherit;color:inherit}button,select,a,label:has(input){cursor:pointer;touch-action:manipulation}
+button,select,a,.choice,.rail{transition:background var(--time),color var(--time),border-color var(--time),box-shadow var(--time),opacity var(--time)}
+button,a,select{min-height:44px;min-width:44px}button,a{display:inline-flex;align-items:center;justify-content:center;gap:9px;background:none;border:0;border-radius:10px;text-decoration:none;color:var(--secondary);font-weight:550;font-size:.9375rem}button:hover,a:hover,select:hover{background:var(--soft);color:var(--ink)}button:active,a:active,.choice:active,.switch:active{opacity:.76}button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible+.rail,input:focus-visible+.choice{outline:3px solid var(--accent);outline-offset:3px}
+[hidden]{display:none!important}svg,img{display:block;flex-shrink:0}svg{vertical-align:middle}h1,h2,h3,p{margin:0}h1{font-size:1.875rem;line-height:1.35;font-weight:650;letter-spacing:-.04em}h2,legend{font-size:1rem;font-weight:650;padding:0}p,small{color:var(--secondary);font-size:.875rem;line-height:1.65}small{display:block}strong{font-weight:600}.indigo{color:var(--accent)}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;margin:0}
+.shell{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{background:var(--surface);border-bottom:1px solid var(--line)}.frame{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;max-width:1536px;margin:auto;padding:12px clamp(20px,3vw,54px);gap:22px}
+.brand,.tools,nav,.row,.between,.name,.switch,.slot,.meta,.choice,.badge,.end{display:flex;align-items:center}.between{justify-content:space-between;gap:16px}.brand{gap:11px;white-space:nowrap}.brand b{font-size:1.0625rem;letter-spacing:-.035em;font-weight:650}.brand img{border-radius:8px}.brand span{font-size:.75rem;color:var(--secondary);padding-left:11px;border-left:1px solid var(--line)}
+nav{gap:6px}nav a{padding:0 17px;white-space:nowrap}nav a[aria-current=page]{background:var(--tint);color:var(--accent);font-weight:650}
+nav svg,.tools svg{width:18px;height:18px}.tools{justify-content:flex-end;gap:8px}.tools button{font-size:.875rem;padding:0 11px}.tools #theme{padding:0}
+main{width:min(100% - 40px,728px);margin:0 auto;flex:1;display:flex;flex-direction:column;justify-content:center;padding:clamp(32px,6vh,80px) 0 clamp(50px,11vh,136px)}
+.view:not([hidden]){animation:enter .22s ease-out}@keyframes enter{from{opacity:.2;transform:translateY(4px)}to{opacity:1;transform:none}}
+.panel{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:18px}
+.hero{text-align:center;margin-bottom:30px}.drawing{height:auto;width:min(100%,350px);display:block;margin:0 auto 11px;color:var(--accent)}
+.composer{padding:18px 21px 0;position:relative;box-shadow:0 0 0 4px color-mix(in srgb,var(--surface) 45%,transparent),0 2px 4px #28315b09,0 16px 48px #28315b0b}
+.first{font-size:.8125rem;color:var(--secondary);display:block;margin:17px 4px 0;font-weight:550}
+textarea{display:block;padding:7px 4px;width:100%;height:105px;line-height:1.72;background:transparent;border:0;outline:none;border-radius:6px;font-size:1.0625rem;resize:vertical;min-height:82px;max-height:50vh}
+textarea:focus-visible{outline-width:2px;outline-offset:1px}textarea::placeholder{color:var(--subtle)}
+.end{gap:18px;justify-content:space-between;min-height:88px;border-top:1px solid var(--line);padding:15px 3px}
+.switch{position:relative;min-height:48px;gap:13px;text-align:left;min-width:0;line-height:1.45}.copy{display:grid;gap:3px}.copy strong{font-size:.9375rem}.copy small{font-size:.8125rem;color:var(--subtle)}
+.rail{width:40px;height:24px;display:block;background:var(--switch-off);border-radius:15px;flex-shrink:0;padding:3px}.rail:after{content:"";display:block;background:var(--white);width:18px;height:18px;border-radius:50%;box-shadow:0 1px 3px #10132130;transition:transform var(--time)}input:checked+.rail{background:var(--action)}input:checked+.rail:after{transform:translateX(16px)}.switch:hover .rail{box-shadow:0 0 0 4px var(--tint)}
+.primary{color:var(--white);background:var(--action);padding:0 21px;min-height:46px;white-space:nowrap;gap:12px;box-shadow:0 2px 3px #26347317}.primary:hover{color:var(--white);background:var(--action-hover)}.primary svg{width:19px;height:19px}.error{padding:8px 4px;color:var(--note)}
+.subhead{display:flex;align-items:center;gap:16px;margin-bottom:26px}.subhead p{margin-top:5px}.badge{width:52px;height:52px;justify-content:center;background:var(--icon-bg);color:var(--accent);flex:none;border-radius:15px}.badge svg{height:26px;width:26px}
+.settings{padding:25px 27px 10px}fieldset{padding:0;margin:0;border:0;min-width:0}.choices{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0 25px}.choices label{position:relative;min-width:0}.choice{height:100%;gap:12px;align-items:flex-start;border-radius:12px;border:1px solid var(--edge);padding:17px 14px}.choice>svg{margin-top:2px}
+.choice small{margin-top:5px;font-size:.8125rem}.dot{width:18px;height:18px;background:var(--surface);border-radius:50%;border:1px solid var(--subtle);margin:4px 0 0 auto;flex:none}input:checked+.choice{background:var(--tint);border-color:var(--accent);box-shadow:inset 0 0 0 .5px var(--accent)}input:checked+.choice .dot{border:5px solid var(--action);background:var(--white)}input:checked+.choice strong,input:checked+.choice>svg{color:var(--accent)}.choice:hover{border-color:var(--accent)}
+.rule{border-top:1px solid var(--line);padding-top:21px;margin-bottom:5px}.projectRow{padding:15px 0 16px}.projectRow+.projectRow{border-top:1px solid var(--line)}.name{gap:12px;min-width:0;overflow-wrap:anywhere}.name>svg{color:var(--secondary)}.name strong{display:block;font-size:.975rem}.name small{margin-top:1px;font-size:.8125rem}
+.plugin{padding:24px 26px}.plugin .name{gap:16px}.plugin .switch{gap:10px;flex-shrink:0;font-size:.875rem}.plugin .rail{order:2}.cube{background:var(--soft);border:1px solid var(--line);padding:12px;border-radius:13px;flex:none}.cube svg{width:26px;height:26px}
+.notice{padding:15px 0 0;border-top:1px solid var(--line);margin-top:19px;display:flex;gap:9px;color:var(--secondary)}.notice svg{width:17px;height:17px;margin-top:3px}.notice.warn,.warn p{color:var(--note)}
+.meta{justify-content:space-between;margin:15px 3px 0;gap:16px}.meta a{color:var(--accent);font-size:.875rem;padding:0 8px;white-space:nowrap}.meta a:hover{background:var(--tint)}.meta svg{height:17px;width:17px}.meta small{font-size:.8125rem}.meta small:before{content:"";display:inline-block;border-radius:100%;width:7px;height:7px;margin-right:8px;background:var(--success);vertical-align:2px}
+footer{font-size:.8125rem;text-align:center;color:var(--subtle);padding:14px 18px 25px;line-height:1.65}
+dialog{padding:27px;width:min(420px,100% - 32px);background:var(--surface);border:1px solid var(--line);border-radius:18px;color:var(--ink);box-shadow:var(--shadow);max-height:90svh}dialog::backdrop{background:var(--scrim)}dialog h2{font-size:1.25rem;margin-bottom:9px}dialog p{overflow-wrap:anywhere}.dialogTask{color:var(--ink);max-height:24svh;overflow:auto;padding:12px 15px;background:var(--soft);border-radius:10px;margin:14px 0}.buttons{justify-content:flex-end;gap:12px;margin-top:22px}.buttons button{padding:0 18px}
+@media(max-width:600px){.brand span{display:none}.frame{padding:7px 12px 11px}nav{gap:5px}nav a{padding:0 5px;gap:6px;font-size:.8125rem}nav svg{width:16px;height:16px}main{width:calc(100% - 32px)}h1{font-size:1.55rem}.hero{margin-bottom:20px}.drawing{max-width:268px}.composer{padding:15px 15px 0}.end{padding:14px 0;flex-wrap:wrap;gap:12px}.switch{gap:10px}.copy strong{font-size:.875rem}.copy small{font-size:.75rem}.end .primary{margin-left:auto;padding:0 14px;gap:8px}.settings,.plugin{padding:18px}.choices{grid-template-columns:1fr;gap:10px;margin:12px 0 20px}.choice{padding:14px}.projectRow{flex-wrap:wrap;gap:10px}.projectRow:last-child{padding-bottom:1px}.plugin .between{flex-wrap:wrap;gap:12px}.plugin .switch{width:100%;justify-content:space-between}.name{gap:9px}.subhead{gap:11px;margin-bottom:20px}.badge{width:42px;height:42px;border-radius:13px}.badge svg{width:22px;height:22px}.meta{flex-wrap:wrap;gap:0;margin-top:10px}.meta a{padding:0}.tools{gap:0}footer{font-size:.75rem}}
+@media(max-width:380px){nav svg{display:none}.end .primary{width:100%}.brand b{font-size:.9375rem}.brand{gap:8px}}
+@media(max-height:680px){.drawing{display:none}main{padding:27px 0}.hero{margin-bottom:18px}}
+.frame{container-type:inline-size}textarea{height:6.5625rem}.tools #reset{white-space:nowrap}.buttons{flex-wrap:wrap}
+@container (max-width:19rem){.tools #reset span{display:none}.brand b{font-size:.86rem}.tools #reset{padding:0}nav{flex-wrap:wrap;gap:8px}nav a{flex:1 1 5rem}}
+@container (max-width:15rem){nav a{flex:1 1 100%;justify-content:flex-start;gap:12px;padding:4px 12px}nav svg{display:block}}
+.projects,.segments{display:flex;flex-wrap:wrap;gap:8px}
+.projects label,.segments label{position:relative;display:flex;min-width:0}
+.projects .option,.segments .option{display:flex;gap:8px;align-items:center;justify-content:center;border-radius:9px;font-size:.875rem;line-height:1.35;min-height:44px;padding:8px 14px;font-weight:550;text-align:center;color:var(--secondary);width:100%;transition:background var(--time),color var(--time),box-shadow var(--time)}
+.projects .option svg{width:17px;height:17px}
+.projects label:hover .option,.segments label:hover .option{color:var(--ink);background:var(--soft)}
+.projects input:checked+.option{color:var(--accent);background:var(--tint);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--stroke) 48%,transparent)}
+.segments{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--soft);padding:4px;border-radius:12px;border:1px solid var(--line);min-width:0;width:19.75rem;max-width:100%}
+.segments .option{gap:4px;padding:8px 6px;position:relative}
+.segments label:hover .option{background:var(--surface)}
+.segments input:checked+.option{color:var(--accent);background:var(--surface);font-weight:650;box-shadow:0 1px 4px #12193312,inset 0 0 0 1.5px var(--stroke)}
+.segments input:checked+.option:before{content:"";width:.47rem;height:.25rem;border-left:2px solid;border-bottom:2px solid;transform:translateY(-1px) rotate(-45deg);margin-right:2px;flex:none}
+input:focus-visible+.option{outline:3px solid var(--accent);outline-offset:1px}
+.segments label:active,.projects label:active{opacity:.75}
+.composer,.settings,.intake{container-type:inline-size}
+.end{flex-wrap:wrap;gap:16px}.end>.primary{margin-left:auto}.end>.segments{margin-left:auto}
+.end>.segments:not([hidden])+.primary{margin-left:0}
+.projectRow{flex-wrap:wrap}.projectRow .name{flex:1 0 auto;max-width:100%}
+.intake{padding:23px 24px 0}.ticketTitle{margin-top:4px;margin-bottom:22px;font-size:1.12rem;line-height:1.55}
+.ticketTag{display:flex;align-items:center;gap:9px;font-size:.8125rem;color:var(--secondary)}
+.intake .projects{margin:8px 0 17px}.intake .projects label{flex:1}.intake .projects .option,.branch .option{border:1px solid var(--line)}.intake .projects input:checked+.option{border-color:transparent}
+.intake .branch{margin-bottom:21px}.intake .branch label{flex:0 1 auto}.intake .branch .option{font-family:Consolas,monospace;font-weight:500}
+.intake legend{font-size:.875rem;color:var(--secondary);font-weight:550}
+.intake .primary{padding:0 16px;gap:7px}.intake .end{gap:12px}
+.receipt{padding:23px 25px}.receipt .name{color:var(--success);gap:8px}
+.receipt dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 24px;margin:18px 0;font-size:.9375rem}.receipt dt{color:var(--secondary)}.receipt dd{margin:0;font-weight:600;overflow-wrap:anywhere}.receipt .between{padding-top:18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.receipt h2{outline:none}.receipt h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:1100px){.brand span{display:none}.frame{gap:10px;padding-inline:20px}nav a{padding:0 11px}}
+@media(max-width:915px){.frame{grid-template-columns:1fr auto;gap:6px;padding:6px 16px 11px}nav{grid-area:2/1/3/3}nav a{flex:1;font-size:.875rem}.brand img{width:27px;height:27px}.brand span{display:inline}main{padding:32px 0 52px}}
+@media(max-width:640px){.brand span{display:none}.frame{padding:7px 12px 11px}nav{gap:4px}nav a{padding:0 4px;gap:5px;font-size:.8125rem}nav svg{width:16px;height:16px}.intake,.receipt{padding:17px}.intake{padding-bottom:0}}
+@media(max-width:510px){nav svg{display:none}.end .primary{width:100%}.projects .option{padding:8px 9px;font-size:.8125rem}.projects{gap:5px}.projects .option svg{display:none}.settings .projectRow{padding:15px 0;gap:11px}.settings .projectRow:last-child{padding-bottom:0}}
+@media(max-width:365px){nav{display:grid;grid-template-columns:repeat(2,1fr);width:100%}nav svg{display:block}}
+@container (max-width:40.5rem){
+ .end{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center}
+ .end:has(.segments:not([hidden]))>.switch{grid-column:1/-1;justify-self:start}
+ .end>.segments{width:100%}
+}
+@container (max-width:35rem){.projectRow .segments{width:100%}.projectRow{gap:10px}}
+@container (max-width:30rem){.end{display:flex;gap:14px}.end>.primary{width:100%}.end>.segments{width:100%}.projects .option{padding-inline:9px}.projects .option svg{display:none}}
+@container (max-width:21.5rem){.projects{gap:4px}.projects .option{font-size:.8125rem;padding-inline:7px}.segments{gap:3px;padding:3px}.segments .option{padding:7px 3px;font-size:.8125rem}.segments input:checked+.option:before{width:.42rem}}
+@container (max-width:17.5rem){.segments .option{font-size:.75rem}.segments .option:before{display:none}.projects label{flex:1 1 100%}.intake .projects label{flex:1 1 100%}}
+@container (max-width:16rem){.segments{grid-template-columns:1fr}.segments .option{padding:8px}.segments .option:before{display:block}.end .switch,.intake .switch{align-items:flex-start}.receipt dl{grid-template-columns:1fr}}
+@container (max-width:19rem){nav{display:grid;grid-template-columns:repeat(2,1fr)}nav a{padding:0 3px}}
+@container (max-width:15rem){nav{grid-template-columns:1fr}}
+@media(forced-colors:active){input:checked+.option{outline:2px solid Highlight}input:checked+.rail{background:Highlight}.rail{outline:1px solid CanvasText}.rail:after{background:CanvasText}}
+@media(prefers-reduced-motion:reduce){*,*:after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header>
+  <div class="frame">
+    <div class="brand"><img width="30" height="30" alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADqUlEQVR4nMxXS0wTYRCe3VqBGnwFQio28ZEgpFYiLwkBNCFRYkAhBo3Go4JoUBC8KTHhwM1ojEHg4E3CQyiCFw+CoITEFMRaQTwQgrBB6otqoZTuulN2l+12226JpHzJn/13dma+2dn5/3+WhBCDhBBjk/jGbrfrwtRk0YjZrJcqJhoMFpU6/B4ogMu5eNOXDxroQbVaM+AVgNNpz2huanlRXX17u5zTpKTkJVbHw1gODof9HIvaoSHTZukzrVbrOnW6wM76yeX9iDJAFtXVPYrkFaXGBQWFdlAAlwsGUtPSHBQ1o5I+oyhK9bzTqKmqrExnbz0DMJvNW1EByXv7+h/SND0odcxGPRUoAI1GM8V+Sn15RUWGWE6SZPqx7Kwy5BB/nk1yTpA8LEzTDGsEBsFePOzZT4OXMqnuxloFvnDw/P0YEsgagmAKAYgo/9qMlWGIDrba73xsKp+FAAiYASRXAdlHEHA5MDmCiEJdtEHbQNpCAHq9/mVefv5Caek1GxbcqgJZAwTEQbBgbdy2HNAnLkEscuRaVeOAm5BKBRmoyBWRG4kXHswpe3M5MNaRpzeixRxqNehkNyK5yuViXCO5ty3H4bGUFRUhjx2R4VB7NQd0Mdug0WgCY99nt/xi7iE4cWQffJ9fhI7eUXg9PKnYZ1DL8GyOHlISdkHMzi1QeiZFkJ/M2A8Je6MhM1EH8XuCS1hQGZj7/VeYT3+zCfOftiVhPv9nEYJBUAG094yBiiDdGWh99UmQt7Fzy8Qs/LItwvvxgEt/7QEgFpaW4VnvGMz+WM1Gj2kCxiatkByvhVH2um4BIMHdS0dhxmoD0xjlHhQ7Tz6gheLCZLcOL1uXANB5Q4cJ8rLiID9zZfDAoLr7x4Mi9wpAbqPAzUS8nhs6h6Dr7Rd3NnBQczZB7g3GKvWPm534pBUCwE7mVlXlk9jY3cvijgUPlpVzYBX4lt1vcIyDP6CtmLy9reUDNj14NPNBCPuAxWI53t3VFYEdC02DjpfjqQYM+GeSZYdxty0HfHMkx4YEuXh5wI0Ij1QX0NkMA43SlPpgtqIu2ig5jhUVIeeomBv/FRuzI8IGkuvhRDKYCtSS8+CrXerTbwCOBTvFz7F7BUkDKe3nfYH/v+BbfDGwAPFqMBjmvQJIPJxaX3Kl9Hr947pIOcfT018Vb1pGY4eGJxMDuyHsuJxOWvjDIsQKmLqR4XclYREardRY6a8Zn37xUhP7cDjpVnHHRUCIEfJV8A8AAP//r5rKCQAAAAZJREFUAwCrx7AOu5X2EAAAAABJRU5ErkJggg=="><b>AMO Studio</b><span>交互原型</span></div>
+    <nav aria-label="原型页面">
+      <a href="#task" aria-current="page"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-square-pen" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path></svg>新建任务</a>
+      <a href="#team"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layers" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg>团队接单</a>
+      <a href="#settings"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-git-fork" aria-hidden="true"><circle cx="12" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="6" r="3"></circle><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"></path><path d="M12 12v3"></path></svg>工作树设置</a>
+      <a href="#plugins"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-blocks" aria-hidden="true"><rect width="7" height="7" x="14" y="3" rx="1"></rect><path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3"></path></svg>插件管理</a>
+    </nav>
+    <div class="tools">
+      <button type="button" id="reset" title="恢复原型的示例设置" aria-label="重置示例设置"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg><span>重置</span></button>
+      <button type="button" id="theme" aria-label="切换明暗主题"><span id="moon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg></span><span id="sun" hidden><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sun" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg></span></button>
+    </div>
+  </div>
+</header>
+<main>
+  <section class="view" id="task" aria-labelledby="draftTitle">
+    <div class="hero">
+      <svg aria-hidden="true" viewBox="0 0 350 90" fill="none" class="drawing">
+        <defs>
+          <pattern id="grid" x="0" y="0" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="1" fill="var(--stroke)"/></pattern>
+          <radialGradient id="fade"><stop offset="0%" stop-color="white"/><stop offset="100%" stop-color="black"/></radialGradient>
+          <mask id="feather"><ellipse cx="175" cy="45" rx="174" ry="46" fill="url(#fade)"/></mask>
+        </defs>
+        <rect width="350" height="90" mask="url(#feather)" opacity=".6" fill="url(#grid)"/>
+        <g stroke="var(--stroke)" stroke-width="1.6" stroke-linecap="round">
+          <path d="M53 48H151M199 48h41c18 0 18-22 36-22h17" stroke-dasharray="3 5"/>
+          <path d="M84 22h17c22 0 18 26 43 26h7m48 0h14c23 0 19 23 44 23h10"/>
+          <circle cx="82" cy="22" r="4" fill="var(--surface)"/><circle cx="268" cy="71" r="4" fill="var(--surface)"/>
+          <circle cx="55" cy="48" r="3" fill="var(--stroke)"/><circle cx="293" cy="26" r="3" fill="var(--stroke)"/>
+        </g>
+        <rect x="143" y="15" width="64" height="64" rx="19" fill="var(--icon-bg)" transform="rotate(-10 175 47)"/>
+        <rect x="145" y="16" width="60" height="60" rx="17" fill="var(--surface)" stroke="var(--stroke)"/>
+        <g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M167 37v18m0-3c0-9 16-2 16-15"/><circle cx="167" cy="34" r="3.5" fill="var(--tint)"/><circle cx="183" cy="34" r="3.5" fill="var(--tint)"/><circle cx="167" cy="58" r="3.5" fill="var(--tint)"/>
+          <path d="M182 50v10m-5-5h10" />
+        </g>
+      </svg>
+      <h1 id="draftTitle">新建任务</h1>
+    </div>
+    <form class="panel composer" id="compose" novalidate>
+      <fieldset class="projects" id="project">
+          <legend class="sr">任务项目</legend>
+          <label><input class="sr" type="radio" name="project" value="j" checked><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-box" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>JellybeanUnity</span></label>
+          <label><input class="sr" type="radio" name="project" value="a"><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-code" aria-hidden="true"><path d="M10 10.5 8 13l2 2.5"></path><path d="m14 10.5 2 2.5-2 2.5"></path><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"></path></svg>AmoStudio</span></label>
+          <label><input class="sr" type="radio" name="project" value="n"><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-open" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>本地资料夹</span></label>
+        </fieldset>
+      <label class="first" for="prompt">任务内容</label>
+      <textarea id="prompt" rows="3" maxlength="4000" placeholder="描述你想完成的任务…" required aria-describedby="inputError"></textarea>
+      <p class="error" id="inputError" role="alert" hidden>请先写下任务内容。</p>
+      <div class="end">
+        <label class="switch" id="treeToggle">
+          <input id="tree" class="sr" type="checkbox" role="switch" checked aria-labelledby="treeLabel" aria-describedby="treeHint">
+          <span class="rail" aria-hidden="true"></span>
+          <span class="copy"><strong id="treeLabel">使用独立工作树</strong><small id="treeHint" aria-live="polite"></small></span>
+        </label>
+        <div class="name" id="noGit" hidden><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-open" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg><div><strong>使用原目录</strong><small>此目录没有 Git 仓库</small></div></div>
+        <fieldset class="segments" id="treeMode" aria-describedby="treeHint">
+          <legend class="sr">本次任务检出方式</legend>
+          <label><input class="sr" type="radio" name="treeMode" value="inherit" checked><span class="option">跟随设置</span></label>
+          <label><input class="sr" type="radio" name="treeMode" value="full"><span class="option">完整检出</span></label>
+          <label><input class="sr" type="radio" name="treeMode" value="sparse"><span class="option">按需检出</span></label>
+        </fieldset>
+        <button type="submit" class="primary" title="模拟开始任务（Ctrl + Enter）" aria-keyshortcuts="Control+Enter Meta+Enter">开始 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></button>
+      </div>
+    </form>
+  </section>
+
+  <section class="view" id="team" aria-labelledby="teamTitle" hidden>
+    <div class="subhead"><span class="badge"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layers" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg></span><div><h1 id="teamTitle">团队接单</h1><p>本次选择只用于这张工单，接单后锁定。</p></div></div>
+    <form class="panel intake" id="intake">
+      <p class="ticketTag"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-text" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>示例工单</p>
+      <h2 class="ticketTitle" id="sampleOrder">修复列表滚动后选中项丢失的问题</h2>
+      <p id="workLabel">本地项目</p>
+      <fieldset class="projects" id="teamProject">
+          <legend class="sr">本地项目</legend>
+          <label><input class="sr" type="radio" name="teamProject" value="j" checked><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-box" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>JellybeanUnity</span></label>
+          <label><input class="sr" type="radio" name="teamProject" value="a"><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-code" aria-hidden="true"><path d="M10 10.5 8 13l2 2.5"></path><path d="m14 10.5 2 2.5-2 2.5"></path><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"></path></svg>AmoStudio</span></label>
+        </fieldset>
+      <p>起始分支</p>
+      <fieldset class="projects branch" id="branch">
+          <legend class="sr">起始分支</legend>
+          <label><input class="sr" type="radio" name="branch" value="master" checked><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-git-branch" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>master</span></label>
+          <label><input class="sr" type="radio" name="branch" value="develop"><span class="option"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-git-branch" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>develop</span></label>
+        </fieldset>
+      <div class="end">
+        <label class="switch" id="teamToggle">
+          <input id="teamTree" class="sr" type="checkbox" role="switch" checked aria-labelledby="teamLabel" aria-describedby="teamHint">
+          <span class="rail" aria-hidden="true"></span>
+          <span class="copy"><strong id="teamLabel">使用独立工作树</strong><small id="teamHint" aria-live="polite"></small></span>
+        </label>
+        <fieldset class="segments" id="teamMode" aria-describedby="teamHint">
+          <legend class="sr">本单检出方式</legend>
+          <label><input class="sr" type="radio" name="teamMode" value="inherit" checked><span class="option">跟随设置</span></label>
+          <label><input class="sr" type="radio" name="teamMode" value="full"><span class="option">完整检出</span></label>
+          <label><input class="sr" type="radio" name="teamMode" value="sparse"><span class="option">按需检出</span></label>
+        </fieldset>
+        <button type="submit" class="primary">开始接单 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></button>
+      </div>
+    </form>
+    <section class="panel receipt" id="ticketReceipt" hidden aria-labelledby="receiptTitle">
+      <div class="name"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-check" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg><h2 id="receiptTitle" tabindex="-1">已模拟接单</h2></div>
+      <h3 class="ticketTitle" id="receiptName"></h3>
+      <dl>
+        <dt>本地项目</dt><dd id="receiptProject"></dd>
+        <dt>起始分支</dt><dd id="receiptBranch"></dd>
+        <dt>工作目录</dt><dd id="receiptLocation"></dd>
+        <dt id="receiptKey">检出方式</dt><dd id="receiptMode"></dd>
+      </dl>
+      <div class="between"><p>本单选择已锁定，不受后续设置变化影响。</p><button type="button" class="primary" id="nextOrder">模拟下一单</button></div>
+    </section>
+  </section>
+
+  <section class="view" id="settings" aria-labelledby="settingsTitle" hidden>
+    <div class="subhead"><span class="badge"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-git-fork" aria-hidden="true"><circle cx="12" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="6" r="3"></circle><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"></path><path d="M12 12v3"></path></svg></span><div><h1 id="settingsTitle">工作树设置</h1><p>这里只设默认值。新建任务和团队接单时都能改选。</p></div></div>
+    <div class="panel settings">
+      <fieldset><legend>全局默认检出方式</legend>
+        <div class="choices">
+          <label><input type="radio" name="checkout" value="full" class="sr" checked>
+            <span class="choice"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-files" aria-hidden="true"><path d="M20 7h-3a2 2 0 0 1-2-2V2"></path><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"></path><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"></path></svg><span><strong>完整检出</strong><small>取出提交中的所有文件。</small></span><i class="dot" aria-hidden="true"></i></span></label>
+          <label><input type="radio" name="checkout" value="sparse" class="sr">
+            <span class="choice"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-tree" aria-hidden="true"><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"></path><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"></path><path d="M3 5a2 2 0 0 0 2 2h3"></path><path d="M3 3v13a2 2 0 0 0 2 2h3"></path></svg><span><strong>按需检出</strong><small>先取需要的文件，之后可追加。</small></span><i class="dot" aria-hidden="true"></i></span></label>
+        </div>
+      </fieldset>
+      <h2 class="rule">按项目设置</h2>
+      <div class="projectRow between">
+        <div class="name"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-box" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg><div><strong>JellybeanUnity</strong><small id="jHint"></small></div></div>
+        <fieldset class="segments" id="jMode" aria-describedby="jHint">
+          <legend class="sr">JellybeanUnity 默认检出方式</legend>
+          <label><input class="sr" type="radio" name="jMode" value="inherit"><span class="option">跟随全局</span></label>
+          <label><input class="sr" type="radio" name="jMode" value="full"><span class="option">完整检出</span></label>
+          <label><input class="sr" type="radio" name="jMode" value="sparse" checked><span class="option">按需检出</span></label>
+        </fieldset>
+      </div>
+      <div class="projectRow between">
+        <div class="name"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-code" aria-hidden="true"><path d="M10 10.5 8 13l2 2.5"></path><path d="m14 10.5 2 2.5-2 2.5"></path><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"></path></svg><div><strong>AmoStudio</strong><small id="aHint"></small></div></div>
+        <fieldset class="segments" id="aMode" aria-describedby="aHint">
+          <legend class="sr">AmoStudio 默认检出方式</legend>
+          <label><input class="sr" type="radio" name="aMode" value="inherit" checked><span class="option">跟随全局</span></label>
+          <label><input class="sr" type="radio" name="aMode" value="full"><span class="option">完整检出</span></label>
+          <label><input class="sr" type="radio" name="aMode" value="sparse"><span class="option">按需检出</span></label>
+        </fieldset>
+      </div>
+    </div>
+    <div class="meta"><small id="settingsMsg" role="status">仅更新默认值，不影响已接工单</small><a href="#task">返回新建任务 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></div>
+  </section>
+
+  <section class="view" id="plugins" aria-labelledby="pluginsTitle" hidden>
+    <div class="subhead"><span class="badge"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-blocks" aria-hidden="true"><rect width="7" height="7" x="14" y="3" rx="1"></rect><path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3"></path></svg></span><div><h1 id="pluginsTitle">插件管理</h1><p>启停插件不会改变工作树的检出方式。</p></div></div>
+    <div class="panel plugin">
+      <div class="between">
+        <div class="name"><div class="cube"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-boxes" aria-hidden="true"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"></path><path d="m7 16.5-4.74-2.85"></path><path d="m7 16.5 5-3"></path><path d="M7 16.5v5.17"></path><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"></path><path d="m17 16.5-5-3"></path><path d="m17 16.5 4.74-2.85"></path><path d="M17 16.5v5.17"></path><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"></path><path d="M12 8 7.26 5.15"></path><path d="m12 8 4.74-2.85"></path><path d="M12 13.5V8"></path></svg></div><div><h2 id="unityTitle">Unity 验收</h2><small>为 Unity 任务提供编译、测试和画面验收。</small></div></div>
+        <label class="switch"><input type="checkbox" id="unity" class="sr" role="switch" aria-labelledby="unityTitle" aria-describedby="notice" checked><span class="rail" aria-hidden="true"></span><strong id="unityState"></strong></label>
+      </div>
+      <div id="notice" class="notice" role="status"><span id="okIcon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-info" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg></span><span id="warnIcon" hidden><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-alert" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></svg></span><p id="pluginHint"></p></div>
+    </div>
+    <div class="meta"><small>插件状态仅在预览中生效</small><a href="#task">返回新建任务 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a></div>
+  </section>
+</main>
+<footer>仅供预览，不会创建任务、认领工单或修改 Studio 设置。</footer>
+</div>
+<dialog id="result" aria-labelledby="resultTitle" aria-describedby="resultInfo">
+  <h2 id="resultTitle">模拟开始任务</h2><p class="dialogTask" id="resultText"></p><p id="resultInfo"></p>
+  <div class="buttons row"><button type="button" id="back">返回编辑</button><button type="button" class="primary" id="another">再写一个</button></div>
+</dialog>
+<script>
+const el=id=>document.getElementById(id);
+const label={full:'完整检出',sparse:'按需检出'};
+const projectNames={j:'JellybeanUnity',a:'AmoStudio',n:'本地资料夹'};
+const treeDraft=(project='j')=>({project,on:project!=='n',mode:'inherit',branch:'master'});
+const initial=()=>({
+  global:'full',mode:{j:'sparse',a:'inherit'},unity:true,task:treeDraft(),team:treeDraft(),locked:null,
+  drafts:{j:'奖励列表里，体力排在金币前面。',a:'检查新建任务时切换项目会不会丢失草稿。',n:'把本周的会议记录整理成一份待办清单。'}
+});
+let model=initial();
+const effective=p=>model.mode[p]==='inherit'?model.global:model.mode[p];
+const resolveMode=draft=>draft.on?(draft.mode==='inherit'?effective(draft.project):draft.mode):null;
+const mark=(name,value)=>document.querySelectorAll('input[name="'+name+'"]').forEach(item=>item.checked=item.value===value);
+function renderCheckout(scope){
+  const d=model[scope],isTeam=scope==='team',id=isTeam?'team':'tree',toggle=el(isTeam?'teamTree':'tree');
+  const project=d.project,git=project!=='n',mode=resolveMode(d);
+  mark(isTeam?'teamProject':'project',project);
+  if(!isTeam){el('treeToggle').hidden=!git;el('noGit').hidden=git}
+  else mark('branch',d.branch);
+  toggle.disabled=!git;toggle.checked=git&&d.on;
+  const picker=el(id+'Mode');
+  picker.hidden=!mode;picker.disabled=!mode;
+  mark(id+'Mode',d.mode);
+  const source=d.mode!=='inherit'?(isTeam?'仅本单':'仅本次'):(model.mode[project]==='inherit'?'全局默认':'项目默认');
+  el(id+'Hint').textContent=mode?label[mode]+' · '+source:
+    (isTeam?'在原目录使用 '+d.branch+' 分支':'直接在原项目目录工作');
+}
+function renderSettings(){
+  mark('checkout',model.global);
+  for(const p of ['j','a']){
+    mark(p+'Mode',model.mode[p]);
+    el(p+'Hint').textContent=model.mode[p]==='inherit'?'当前使用'+label[effective(p)]:'单独设置，不随全局变化';
+  }
+}
+function renderPlugin(){
+  const on=model.unity;
+  el('unity').checked=on;
+  el('unityState').textContent=on?'已启用':'已停用';
+  el('unityState').classList.toggle('indigo',on);
+  el('notice').classList.toggle('warn',!on);el('warnIcon').hidden=on;el('okIcon').hidden=!on;
+  el('pluginHint').textContent=on?'普通任务按需使用。已要求 Unity 实测的工单仍须提供验收结果。':'普通任务仍可开始。要求 Unity 实测的工单需重新启用插件才能完成验收。';
+}
+function clearError(){
+  el('inputError').hidden=true;el('prompt').removeAttribute('aria-invalid');
+}
+function showDraft(){
+  el('prompt').value=model.drafts[model.task.project];clearError();renderCheckout('task');
+}
+function renderTeam(){
+  const receipt=model.locked;
+  el('intake').hidden=!!receipt;
+  el('ticketReceipt').hidden=!receipt;
+  if(!receipt){renderCheckout('team');return}
+  el('receiptName').textContent=el('sampleOrder').textContent;
+  el('receiptProject').textContent=projectNames[receipt.project];
+  el('receiptBranch').textContent=receipt.branch;
+  el('receiptLocation').textContent=receipt.mode?'工单共享的独立工作树':'原项目目录';
+  el('receiptKey').hidden=el('receiptMode').hidden=!receipt.mode;
+  el('receiptMode').textContent=label[receipt.mode]||'';
+}
+function route(){
+  if(el('result').open)el('result').close();
+  const page=['task','team','settings','plugins'].find(id=>location.hash==='#'+id)||'task';
+  document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!==page);
+  for(const a of document.querySelectorAll('nav a')){if(a.hash==='#'+page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+  document.title=el(page).querySelector('h1').textContent+' · AMO Studio 精简原型';
+  if(page==='settings')el('settingsMsg').textContent='仅更新默认值，不影响已接工单';
+  window.scrollTo(0,0);
+}
+function refresh(){
+  showDraft();renderSettings();renderTeam();renderPlugin();route();
+}
+for(const scope of ['task','team']){
+  const team=scope==='team';
+  el(team?'teamProject':'project').onchange=e=>{
+    model[scope]=treeDraft(e.target.value);
+    if(team)renderTeam();else showDraft();
+  };
+  el(team?'teamTree':'tree').onchange=e=>{model[scope].on=e.target.checked;renderCheckout(scope)};
+  el(team?'teamMode':'treeMode').onchange=e=>{model[scope].mode=e.target.value;renderCheckout(scope)};
+}
+el('branch').onchange=e=>{model.team.branch=e.target.value;renderCheckout('team')};
+el('prompt').oninput=e=>{model.drafts[model.task.project]=e.target.value;clearError()};
+el('unity').onchange=e=>{model.unity=e.target.checked;renderPlugin()};
+function changed(summary){renderSettings();renderCheckout('task');renderTeam();el('settingsMsg').textContent=summary}
+document.querySelectorAll('input[name=checkout]').forEach(r=>r.onchange=()=>{model.global=r.value;changed('全局默认已改为'+label[r.value])});
+for(const p of ['j','a'])el(p+'Mode').onchange=e=>{
+  model.mode[p]=e.target.value;
+  changed(projectNames[p]+' 默认使用'+label[effective(p)]);
+};
+el('compose').onsubmit=e=>{
+  e.preventDefault();
+  const d=model.task,task=model.drafts[d.project].trim(),mode=resolveMode(d);
+  if(!task){el('inputError').hidden=false;el('prompt').setAttribute('aria-invalid','true');el('prompt').focus();return}
+  el('resultText').textContent=task;
+  el('resultInfo').textContent=projectNames[d.project]+' · '+(mode?'独立工作树 · '+label[mode]:'原项目目录')+'。本次仅预览，未执行任务。';
+  el('result').showModal();
+};
+el('intake').onsubmit=e=>{
+  e.preventDefault();
+  if(model.locked)return;
+  const {project,branch}=model.team;
+  model.locked={project,branch,mode:resolveMode(model.team)};
+  renderTeam();el('receiptTitle').focus();
+};
+el('nextOrder').onclick=()=>{
+  model.team=treeDraft(model.locked.project);model.locked=null;renderTeam();
+  el('teamProject').querySelector('input:checked').focus();
+};
+el('prompt').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();el('compose').requestSubmit()}};
+el('back').onclick=()=>{el('result').close();el('prompt').focus()};
+el('another').onclick=()=>{
+  const p=model.task.project;model.drafts[p]='';model.task=treeDraft(p);
+  el('result').close();showDraft();el('prompt').focus();
+};
+el('reset').onclick=()=>{model=initial();refresh();if(location.hash!=='#task')location.hash='task';el('prompt').style.removeProperty('height')};
+const scheme=matchMedia('(prefers-color-scheme: dark)');
+function dark(){return document.documentElement.dataset.theme?document.documentElement.dataset.theme==='dark':scheme.matches}
+function applyTheme(){
+  el('moon').hidden=dark();el('sun').hidden=!dark();
+  const hint=dark()?'切换至浅色':'切换至深色';
+  el('theme').title=hint;el('theme').setAttribute('aria-label',hint);
+}
+el('theme').onclick=()=>{document.documentElement.dataset.theme=dark()?'light':'dark';applyTheme()};
+scheme.addEventListener('change',applyTheme);
+window.addEventListener('hashchange',route);
+refresh();applyTheme();
+</script></body></html>

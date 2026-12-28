@@ -1,0 +1,24 @@
+.story .brand{padding:8px 14px}
+main.story[data-case="4"] header .brand,main.story[data-case="4"] header .brand span{color:#173848!important}
+.story .tag.hero{background:#183447;color:white;border-color:#77edcc}
+.story .tag small{color:#178167}.story .hero small{color:#89fada}
+.story .tag:hover{outline:2px solid #13a487}
+.story .reel{position:absolute;bottom:22px;width:min(680px,92vw);left:50%;transform:translateX(-50%);padding:11px 16px;background:#fffffffa;box-shadow:0 14px 57px #153c5e33}
+.message,.chapters,.edit,.join{display:flex;align-items:center;gap:12px}
+.message span{font-size:13px}.message small{margin-left:auto;font:12px Consolas;color:#556c83}
+.message button{gap:6px;white-space:nowrap}
+.reel input{display:block;width:100%;margin:6px 0;accent-color:#138978;cursor:pointer}
+.chapters{gap:5px}
+.chapters button{flex:1;padding:9px 0;border-radius:10px;font-size:13px;white-space:nowrap}
+.chapters button[aria-pressed=true]{background:#16354a;color:white}
+.chapters button:first-child,.chapters button:last-child{background:#e2f5ee;color:#126e60;flex:.72}
+.edit,.join{font-size:13px;margin:14px 0}
+.edit input{width:55%;font:inherit;padding:9px;border:1px solid #c4d5dd;border-radius:8px}
+.edit button{margin-left:auto;color:#147d6f}
+.story .identity b{margin-left:auto;font-size:13px;color:#147d6f}
+.story .back{bottom:160px}
+.story .list button{grid-template-columns:34px 1fr auto}
+.story .list b{font-size:12px;color:#197b72}
+.story .list button>span:last-child{grid-row:2}
+.story .zone{white-space:nowrap}
+@media(max-width:850px){.story .switch button{padding:8px}.message small{display:none}.story .brand{padding:4px}.story .mark{display:none}}

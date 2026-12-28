@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作树与验收 · AMO Studio 方案预览</title>
+<style>
+:root{color-scheme:light;--paper:#f4f5f1;--card:#fff;--ink:#192f2d;--muted:#566966;--line:#d9e1da;--accent:#006858;--tint:#e3f2e9;--dark:#113e39;--warn:#973e15;--warm:#fff1dd;--warmLine:#e9bc80;--panel:#f7f9f6;--shadow:0 2px 5px #173c2c06}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.65 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main,header>div{max-width:1156px;margin:auto;padding:0 32px}header{border-bottom:1px solid var(--line);background:var(--card)}header>div,.line,.top,.brand,.tabs,.row{display:flex;align-items:center}.line,.top,header>div{justify-content:space-between}header>div{height:60px}svg{display:block;flex:none}button,select,input{font:inherit;cursor:pointer;color:inherit;accent-color:var(--accent)}button,select{background:var(--card);border:1px solid var(--line);border-radius:8px}button{padding:7px 13px}button:hover,select:hover{border-color:var(--accent)}:focus-visible{outline:3px solid #db8e36;outline-offset:3px}
+.brand{gap:12px}.brand b{font:700 17px "Segoe UI",sans-serif;letter-spacing:-.4px}.brand small{border-left:1px solid var(--line);padding-left:13px}
+small,.sub{font-size:13px;color:var(--muted)}.mono,.n{font-family:Consolas,monospace;font-variant-numeric:tabular-nums}h1,h2,h3,p{margin:0}h1{font-size:30px;font-weight:700;letter-spacing:-.8px;line-height:1.35;margin:0 0 7px}h2{font-size:17px}h3{font-size:16px}.top{margin:27px 0 21px;gap:14px}.top p{color:var(--muted)}#reset{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:13px}.tabs{gap:9px;flex-wrap:wrap;margin-bottom:18px}.tabs button{font-size:13px;border-radius:40px;background:transparent;padding:7px 16px;border-color:#bccdc3}.tabs button[aria-pressed=true]{color:white;background:var(--dark);border-color:var(--dark)}.tabs button:hover{border-color:var(--accent)}.tabs small{margin-right:4px}
+.layout{display:grid;grid-template-columns:1.11fr 1fr;gap:22px;align-items:start}
+.sheet,.outcome,.data{background:var(--card);box-shadow:var(--shadow);border-radius:15px;border:1px solid var(--line);overflow:hidden;min-width:0}.sheet{padding:0 24px}.block{padding:18px 0}.block+.block{border-top:1px solid var(--line)}.block h2{display:flex;align-items:center;gap:9px;margin-bottom:11px}.n{font-size:13px;color:var(--accent);letter-spacing:1px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.cols+.cols{margin-top:10px}label{display:block;color:var(--muted);font-size:13px}select{display:block;width:100%;padding:8px 10px;margin-top:4px;font-size:14px;color:var(--ink);min-height:39px}select:disabled{opacity:.8;background:var(--panel);cursor:default}
+.row{gap:8px;min-height:24px;color:var(--ink);margin-top:9px}.row input{margin:0;width:16px;height:16px;flex:none}.row span{color:var(--muted);margin-left:auto;font-size:12px;text-align:right}
+#projectHint,#optionHint{font-size:12px;margin-top:9px;color:var(--muted)}[hidden]{display:none!important}
+.opt{margin-top:10px}.opt select{font-weight:600}.toggle{margin:0;gap:7px;font-size:12px;color:var(--muted)}.toggle input{appearance:none;background:#85958f;border:0;border-radius:12px;width:32px;height:19px;padding:3px}.toggle input:checked{background:var(--accent)}.toggle input:before{display:block;content:"";background:white;width:13px;height:13px;border-radius:100%;transition:transform .15s}.toggle input:checked:before{transform:translateX(13px)}.line h2{margin-bottom:0}
+.status{padding:18px 23px;background:var(--tint);color:var(--accent);border-bottom:1px solid var(--line)}.status strong{font-size:22px;line-height:1.4}.status .line{gap:12px;justify-content:flex-start}.status p{font-size:13px;margin-top:6px}.status[data-error=true]{background:var(--warm);color:var(--warn);border-color:var(--warmLine)}
+.route{padding:21px 23px}.route section{display:flex;gap:15px;position:relative}.route section:not(:last-child){padding-bottom:18px}.route section:not(:last-child):before{content:"";position:absolute;top:34px;bottom:0;left:16px;border-left:1px dashed #96b4a7}.icon{border:1px solid var(--line);width:34px;height:34px;border-radius:9px;background:var(--panel);display:grid;place-items:center;color:var(--accent);flex:none}.route p{font-size:13px;color:var(--muted);margin-top:3px}.route h3{line-height:1.5}.route small{display:block;font-size:11.5px;margin-bottom:2px;letter-spacing:.5px}.data{margin-top:16px;padding:17px 22px}.data strong{font-size:14px}.data p{font-size:12px;color:var(--muted);margin-top:11px}.measure{display:grid;grid-template-columns:100px 1fr 66px;gap:12px;align-items:center;margin:10px 0;font-size:12.5px}.track{height:7px;background:var(--panel);border-radius:5px;overflow:hidden}.track i{display:block;height:100%;background:#8cafa2;border-radius:5px;min-width:3px}.measure.active i{background:var(--accent)}.measure.active{font-weight:bold;color:var(--accent)}.measure b{text-align:right;font-size:13px}
+footer{padding:22px 0 30px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:14px}footer a{color:var(--accent);white-space:nowrap}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#101918;--card:#192423;--ink:#edf5f2;--muted:#a8bcb7;--line:#354744;--accent:#70d9c1;--tint:#123f36;--dark:#096052;--warn:#ffc785;--warm:#462a19;--warmLine:#885f3b;--panel:#243432}.tabs button{border-color:var(--line)}.toggle input:checked{background:#06816a}}
+@media(max-width:860px){.layout{grid-template-columns:1fr}.top{align-items:flex-start}main,header>div{padding:0 18px}.brand small{display:none}.top h1{font-size:25px}.tabs small{width:100%}.sheet{padding:0 18px}.route,.status,.data{padding:16px 18px}}
+@media(max-width:500px){.cols{grid-template-columns:1fr;gap:8px}.tabs button{padding:6px 10px}.row{flex-wrap:wrap}.row span{margin-left:24px}.top{position:relative;display:block}#reset{position:absolute;right:0;top:0;padding:4px 9px}.top p{font-size:13px;margin-top:13px}.measure{grid-template-columns:95px 1fr 57px;gap:7px}.toggle{flex-wrap:nowrap}footer{flex-wrap:wrap}}
+#summary{display:none}
+@media(max-width:860px){#summary{display:flex;position:sticky;top:0;z-index:2;align-items:center;justify-content:space-between;gap:8px;background:var(--tint);color:var(--accent);border:1px solid var(--line);border-radius:9px;text-decoration:none;font-size:13px;padding:10px 13px;margin-bottom:12px}#summary[data-error=true]{background:var(--warm);color:var(--warn);border-color:var(--warmLine)}#status,select,input{scroll-margin-top:65px}}
+@media(max-width:375px){.top h1{font-size:21px}header>div>small{font-size:11px}.brand{gap:7px}.brand b{font-size:15px}}
+</style>
+</head>
+<body>
+<header><div><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#095e51"/><path d="M10 24V8m0 11c0-5 12-1 12-10" stroke="white" stroke-width="2" fill="none"/><g fill="#b7f6cc"><circle cx="10" cy="8" r="3"/><circle cx="10" cy="24" r="3"/><circle cx="22" cy="8" r="3"/></g></svg><b>AMO Studio</b><small>工作树与验收</small></div><small>设计预览 · 仅在本页模拟</small></div></header>
+<main>
+<div class="top"><div><h1>开工前，选好工作目录</h1><p>在哪改、拿到哪些文件、如何验证，分别决定。切换下方场景查看结果。</p></div>
+<button id="reset"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4v5h5M3 9a7 7 0 1 1 2 6"/></svg>重置</button></div>
+<nav class="tabs" aria-label="示例场景"><small>试试这些场景</small>
+<button data-case="script">只改脚本</button><button data-case="asset">迁移资源</button><button data-case="required">工单必验 · 插件关</button><button data-case="optional">工单可选 · 插件关</button><button data-case="web">普通 Git 项目</button><button data-case="large">多模块仓库</button></nav>
+<a id="summary" href="#status"><b id="quick"></b>查看依据 ↓</a>
+<div class="layout">
+<form class="sheet" id="form" autocomplete="off">
+<section class="block"><h2><span class="n">01</span>工作目录</h2>
+<div class="cols"><label>项目<select id="project"><option value="j">JellybeanUnity</option><option value="a">AmoStudio</option><option value="m">多模块仓库示例</option><option value="f">普通文件夹 · 无 Git</option></select></label>
+<label>任务场景<select id="task"><option value="personal">普通任务</option><option value="lead">专题总主控</option><option value="order">团队工单 · 未指定插件</option><option value="required">团队工单 · Unity 必验</option></select></label></div>
+<label class="row"><input type="checkbox" id="tree">使用独立工作树<span id="owner"></span></label><p id="projectHint"></p></section>
+<section class="block" id="range"><h2><span class="n">02</span>检出范围</h2>
+<div class="cols"><label>全局默认<select id="global"><option value="auto">自动</option><option value="full">完整检出</option><option value="sparse">按需检出</option></select></label>
+<label>项目偏好<select id="preference"><option value="inherit">继承全局</option><option value="auto">自动</option><option value="full">完整检出</option><option value="sparse">按需检出</option></select></label></div>
+<label class="opt">本次选择<select id="once"><option value="inherit">跟随项目</option><option value="auto">自动</option><option value="full">完整检出</option><option value="sparse">按需检出</option></select></label>
+<label class="row" id="groupRow"><input type="checkbox" id="group">项目已设起始文件组<span id="groupName"></span></label>
+<label class="row" id="localRow"><input type="checkbox" id="local">需要在开发目录打开 Unity</label></section>
+<section class="block" id="verify"><div class="line"><h2><span id="number" class="n">03</span>验收方式</h2>
+<label class="row toggle" id="toggle"><input type="checkbox" role="switch" id="plugin" aria-label="启用 Unity 验收插件"><span id="pluginState"></span></label></div>
+<label class="opt" id="choice"><select id="use" aria-label="本次验收方式"><option value="off">按项目约定，不使用插件</option><option value="back">使用 Unity 后台验收</option><option value="front">借用原工程 · 前台检查</option><option value="must" disabled>共享 Unity 实测 · 工单要求</option></select></label>
+<p id="optionHint"></p></section>
+</form>
+<div aria-live="polite" aria-atomic="true"><div class="outcome">
+<div class="status" id="status"><div class="line"><svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path id="mark" d="M7 12l3 3 7-7"/></svg><strong id="headline"></strong></div><p id="why"></p></div>
+<div class="route" id="route"></div></div>
+<div class="data"><div class="line"><strong id="caption"></strong><small id="unit"></small></div><div id="bars"></div><p id="note"></p></div>
+</div>
+</div>
+<footer><span>模拟新任务，不写入设置，不会建树或启动 Editor。演示耗时来自本机的一次独立测量。</span><a href="done/worktree-and-acceptance.md">阅读设计文档 ↗</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), text=(id,str)=>$(id).textContent=str;
+const scenes={
+ script:['j','personal','inherit',true,false,'off'],
+ asset:['j','personal','full',true,true,'back'],
+ required:['j','required','full',true,false,'must'],
+ optional:['j','order','inherit',true,false,'off'],
+ web:['a','personal','inherit',false,false,'off'],
+ large:['m','lead','inherit',true,false,'off']
+};
+const paths=['M3 6h7l2 2h9v12H3z','M6 3v18m0-8c10 0 12-2 12-9M3 4h6M3 20h6m6-16h6','M4 5h16v12H4zM8 21h8m-4-4v4M8 11l3 3 5-6'];
+function row(i,label,title,detail){
+ const section=document.createElement('section');
+ section.innerHTML='<div class="icon"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg></div><div><small></small><h3></h3><p></p></div>';
+ for(const [q,s] of [['small',label],['h3',title],['p',detail]])section.querySelector(q).textContent=s;
+ $('route').appendChild(section);
+}
+const samples={
+ j:[['单脚本起步',2.47,'small'],['业务脚本等三处',15.10,'group'],['完整检出',68.25,'full']],
+ a:[['单文件起步',1.24,'small'],['完整检出',2.39,'full']]
+};
+function update(){
+ const p=$('project').value,unity=p==='j',git=p!=='f';
+ for(const opt of $('task').options)opt.disabled=opt.value==='required'&&!unity || opt.value==='order'&&!git;
+ if($('task').selectedOptions[0].disabled)$('task').value='personal';
+ const task=$('task').value,must=task==='required',shared=task!=='personal',ticket=must||task==='order';
+ if(!git)$('tree').checked=false;
+ $('tree').disabled=!git;
+ const tree=$('tree').checked, group=$('group').checked,local=unity&&tree&&$('local').checked;
+ $('range').hidden=!tree;
+ $('localRow').hidden=!unity;$('toggle').hidden=$('choice').hidden=!unity;
+ text('number',tree?'03':'02');
+ text('owner',tree?(shared?'总主控与执行卡共用':'仅本任务使用'):'在原目录工作');
+ text('projectHint',!git?'没有 Git 提交，无法建立独立工作树。':tree?'从选定提交开始，原目录的未提交修改留在原处。':'直接读写原目录，开始前先核对已有改动。');
+ text('groupName',p==='j'?'业务脚本、包、项目设置':p==='a'?'Host 和协议':'支付模块与共享库');
+ if(must)$('use').value='must';else if($('use').value==='must')$('use').value='off';
+ $('use').disabled=must;
+ const use=unity?$('use').value:'off',plugin=unity&&$('plugin').checked;
+ text('pluginState',plugin?'插件已启用':'插件已停用');
+ text('optionHint',!unity?'沿用项目约定的测试或人工核查。':must?'只有更换示例场景才会改变本单要求。停用插件不会取消必验。':ticket?'示例假定团队允许其他验收方式，批准时仍须写明证据和审核人。':'是否使用插件由本次任务选择。实际开关在插件管理中。');
+ const from=$('once').value!=='inherit'?'once':$('preference').value!=='inherit'?'preference':'global';
+ const source={once:'本次选择',preference:'项目偏好',global:'全局默认'}[from],value=$(from).value;
+ const auto=value==='auto',sparse=tree&&(auto?group&&!local:value==='sparse');
+ const failures=[];
+ if(local&&sparse)failures.push('稀疏树不能打开 Unity。改为完整检出，或取消就地运行。');
+ if(use!=='off'&&!plugin)failures.push(must?'本单要求共享 Unity 实测。启用插件后再认领，工作树选择保留。':'插件已停用。可启用插件，或改选获准的其他验收方式。');
+ if(use==='front'&&tree)failures.push('独立树不能借用原工程 Editor。可选后台验证，或核对后改用原目录。');
+ if(must&&!tree)failures.push('本例同时要求隔离开发，请使用独立工作树。');
+ const ok=!failures.length;
+ $('status').dataset.error=String(!ok);
+ $('mark').setAttribute('d',ok?'M7 12l3 3 7-7':'M12 6v8m0 2v2');
+ text('headline',ok?(ticket?'可进入批准流程':'可以开工'):(must?'暂不能认领':'需要调整选择'));
+ $('summary').dataset.error=String(!ok);
+ text('quick',$('headline').textContent+' · '+(!tree?'原项目目录':sparse?'按需检出':'完整检出'));
+ text('why',ok?(use==='off'?'当前约定不依赖 Unity 插件。验收结果按实际证据填写。':use==='front'?'需在原工程现有 Editor 空闲且获权后执行。':'开发和验收各用自己的目录。提交版本后再安排验收。'):failures.join(' '));
+ if(!unity)text('why',tree?'使用项目自己的构建和验收流程。':'在原目录开展工作，保留已有修改。');
+ $('route').replaceChildren();
+ row(0,'在哪改',tree?(shared?'主控共享工作树':'本任务独立工作树'):'原项目目录',tree?(shared?'每个项目一棵树，执行卡沿用同一目录。':'单独检出基准版本，不自动搬入原目录改动。'):'先核对未提交文件，任务修改会直接出现在这里。');
+ const why=auto?(local?'需要就地打开工程，所以自动选完整。':group?'已配置起始组，自动从这组文件开始。':'未指定起始组，自动取完整提交。'):'已明确选择检出方式。';
+ if(tree)row(1,'拿到哪些文件 · '+source,sparse?'按需检出':'完整检出',why+(sparse?(group?' 文件组包括'+$('groupName').textContent+'，可随时查找和追加。':' 只取规则和明确引用的路径，尚未选业务文件时先查找。'):(unity?' 取全部跟踪文件，Library 可能仍需导入。':' 依赖安装与构建另行安排。')));
+ const validation=!unity?'项目自身验收':use==='off'?'本次不用 Unity 插件':use==='front'?'原工程前台检查':must?'共享 Unity 实测 · 必验':'独立全量工程 · 后台验收';
+ row(2,'怎么验证',validation,!unity?(git?'按任务要求提供构建、测试或审查证据。':'可在原目录自测，无法用 Git 提交冻结版本。'):use==='off'?(sparse?'可做源码检查和允许的离线测试。没有实际运行 Unity 时标为未验证。':'按约定自测或人工审查，保留未验证项。'):use==='front'?'仅限检查、编译或已有 EditMode，不能替代正式候选验收。':ticket?'按批准的冻结候选核验。缺少实测证据不能交付通过。':'后台取指定提交或明确申报的个人快照，未申报的改动不会带入。');
+ const list=samples[p]||[];
+ text('caption',list.length?$('project').selectedOptions[0].text+' · 建树实测':'本项目没有实测样本');
+ text('unit',list.length?'NTFS · 秒':'');
+ $('bars').replaceChildren();
+ for(const [name,time,key] of list){
+   const bar=document.createElement('div');
+   const active=tree&&(sparse?(group?'group':'small'):'full')===key;
+   bar.className='measure'+(active?' active':'');
+   bar.innerHTML='<span>'+name+'</span><div class="track"><i style="width:'+100*time/list.at(-1)[1]+'%"></i></div><b class="mono">'+time.toFixed(2)+'</b>';
+   $('bars').appendChild(bar);
+ }
+ text('note',p==='j'?'完整树约 5.10 GiB，业务脚本等三处约 57 MiB。均未导入 Library，耗时不含 Unity 验收。':p==='a'?'完整树约 129 MiB。项目较小时，完整检出方便跨目录查找。':git?'用已知的模块边界配置起始组，不套用其他仓库的耗时。':'没有可检出的 Git 提交。');
+}
+function selectScenario(id){
+ const [p,t,once,group,plugin,use]=scenes[id];
+ $('form').reset();
+ $('project').value=p;$('task').value=t;$('once').value=once;$('group').checked=group;$('plugin').checked=plugin;$('use').value=use;$('tree').checked=true;
+ document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.case===id)));
+ update();
+}
+document.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>selectScenario(b.dataset.case));
+$('reset').onclick=()=>selectScenario('script');
+$('form').addEventListener('change',e=>{
+ document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed','false'));
+ if(e.target.id==='project'){
+   const p=e.target.value;
+   $('group').checked=['j','m'].includes(p);$('tree').checked=p!=='f';$('local').checked=false;
+   $('once').value='inherit';$('preference').value='inherit';$('use').value='off';
+ }
+ update();
+});
+selectScenario('script');
+</script></body></html>
