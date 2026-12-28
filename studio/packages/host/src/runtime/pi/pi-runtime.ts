@@ -8,6 +8,7 @@ import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHtt
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
@@ -334,6 +335,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       if (options.permission !== "read-only") throw unsupported("Pi 主控必须通过只读工具启动。");
       return;
     }
+    if (isTaskEffectivelyReadOnly(this.store, taskId)) throw unsupported("普通 Pi 会话不支持只读模式，请换用支持只读的渠道。");
     if (options.permission && options.permission !== "full-access") throw unsupported("Pi 普通执行会话需要完全访问权限。");
     if (purpose === "inquiry") throw unsupported("Pi 不提供可核验的只读沙箱，不能接收只读询问；请选择支持只读的模型。");
   }

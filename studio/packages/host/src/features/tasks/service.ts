@@ -12,7 +12,8 @@ import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { rememberGroup } from "../botdata/team-choice.js";
 import { bindPractices, refreshPendingPractices } from "../botdata/experience.js";
 import { assignedExecutor, cardPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
-import { executionGrant, pendingExecutionCommand, projectExecutionRule, requireModelExecution } from "../../store/execution-policy.js";
+import { bumpTaskExecutionEpoch, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, requireModelExecution, saveTaskExecutionSetting, taskExecutionView, taskSubtreeIds } from "../../store/execution-policy.js";
+import { isElevatedExecutionMode, type TaskExecutionUpdate, type TaskExecutionView } from "@amo-studio/protocol";
 import { readBotFiles } from "../botdata/files.js";
 import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
@@ -380,8 +381,29 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (refusal) throw new HostError("bad_request", refusal);
     if (input.capabilityBotIds !== undefined) this.resolveCapabilities(input.capabilityBotIds, workspace.id);
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
+    // 2026-12-28: Validate optional task-level execution setting before creating any worktree or switching branches.
+    const setting = input.executionSetting;
+    if (setting !== undefined) {
+      if (!setting || typeof setting !== "object" || (setting.mode !== "read-only" && setting.mode !== "standard" && setting.mode !== "full")) {
+        throw new HostError("bad_request", "请检查任务执行权限设置。");
+      }
+      if (setting.mode !== "read-only") {
+        if (input.managerTaskId && isTaskEffectivelyReadOnly(this.store, input.managerTaskId)) {
+          throw new HostError("read_only", "上级任务当前为只读，子任务不能放宽执行权限。");
+        }
+        const proj = projectExecutionRule(this.store, workspace.id);
+        const elevated = isElevatedExecutionMode(setting.mode, proj?.mode) || proj?.mode === "read-only";
+        if (elevated && setting.confirmElevation !== true) {
+          throw new HostError("bad_request", "提高任务执行权限须由本人明确确认范围和结束条件。");
+        }
+      }
+    }
+    const plannedMode = setting?.mode ?? (input.managerTaskId && isTaskEffectivelyReadOnly(this.store, input.managerTaskId) ? "read-only" : projectExecutionRule(this.store, workspace.id)?.mode);
+    if (plannedMode === "read-only" && (input.worktree !== undefined || input.leadBranch !== undefined || input.leadWorktree === true)) {
+      throw new HostError("read_only", "只读任务不能自行切换分支或新建工作树。");
+    }
     const leadBranch = input.leadBranch;
-    const planTree = localLead && !input.managerTaskId ? this.planLocalLead : undefined;
+    const planTree = localLead && !input.managerTaskId && plannedMode !== "read-only" ? this.planLocalLead : undefined;
     const leadCheckoutMode = checkCheckoutMode(input.leadCheckoutMode, !!planTree && !!topic && !isCommon(workspace) && input.leadWorktree !== false);
     if (input.leadWorktree === true && !planTree) throw new HostError("bad_request", "当前任务不能创建主控独立工作树。");
     if (leadBranch !== undefined) {
@@ -396,8 +418,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (input.firstSession) {
       const profile = this.requireProfile(input.firstSession.profileId);
       if (fromPerson && !executor && !input.lead && !input.firstSession.resumeFrom) {
-        const rule = projectExecutionRule(this.store, workspace.id);
-        if (rule) requireModelExecution(rule.mode, profile.runtime, sessionOptions(input.firstSession.options).permission);
+        if (plannedMode) requireModelExecution(plannedMode, profile.runtime, sessionOptions(input.firstSession.options).permission);
       }
       if (localLead) this.checkLocalLeadInput(input.firstSession);
       if (input.firstSession.workspaceId && input.firstSession.workspaceId !== workspace.id) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
@@ -441,7 +462,17 @@ export class TasksFeature extends Feature<TaskDependencies> {
       } : link;
       // 总主控的共享执行树 (2026-12-02): a top local lead records with the task where its tree works: one shared tree, or
       // (the person turned it off) everyone in the project folder.
-      const record = startTree ? (created: Task) => { bind?.(created); startTree(created.id); } : bind;
+      const record = (created: Task) => {
+        bind?.(created);
+        startTree?.(created.id);
+        if (setting) {
+          saveTaskExecutionSetting(this.store, created, {
+            choice: setting.mode,
+            includeChildren: setting.includeChildren,
+            confirmElevation: setting.confirmElevation,
+          });
+        }
+      };
       // Making the checkout awaited: a lead above may have recorded its policy meanwhile (the catch removes the checkout).
       if (worktree && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
       if (leadBranch !== undefined && input.leadWorktree === false) await switchProjectBranch(workspace.path, leadBranch);
@@ -815,6 +846,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       const terms = new BotLeadStore(this.store);
       const term = terms.currentTerm(id);
       if (term) terms.setRunState(term.termId, "paused", "任务归档前已暂停主控，恢复后可手动继续。");
+      bumpTaskExecutionEpoch(this.store, id);
       const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString(), ...(preserveDelivery ? { completionArchived: true } : {}) });
       this.publish({ type: "task.upserted", task: archived });
     });
@@ -959,6 +991,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const since = task.archivedAt;
     this.checkManagementPlacement({ ...task, archivedAt: null });
     this.host.transaction(() => {
+      bumpTaskExecutionEpoch(this.store, id);
       const restored = this.store.updateTask(id, { archivedAt: null });
       this.publish({ type: "task.upserted", task: restored });
       if (restored.leadMode === "local" && restored.column !== "todo") this.f.canvases.ensureManagementCards(restored.id);
@@ -1207,10 +1240,10 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const executor = taskExecutor(this.store, owner.taskId);
     const personal = fromPerson && original && !original.lead && !executor && !original.botId &&
       !owner.managedPeer && !owner.delegatedBy && !input.resumeFrom && !taskExecutionPermission(this.store, original.id) && !isWorkOrderTask(this.store, original.id);
-    const limit = personal ? projectExecutionRule(this.store, workspace.id)?.mode : undefined;
+    const limit = personal ? effectiveTaskExecution(this.store, original.id).mode : undefined;
     let directRoots: Session[] | undefined;
     const check = () => {
-      if (personal && projectExecutionRule(this.store, workspace.id)?.mode !== limit) throw new HostError("conflict", "启动期间执行权限已变化，请按最新设置重新开始。");
+      if (personal && effectiveTaskExecution(this.store, original.id).mode !== limit) throw new HostError("conflict", "启动期间执行权限已变化，请按最新设置重新开始。");
       if (original) {
         this.host.assertPlatformAvailable(original.id);
         const current = this.requireTask(original.id);
@@ -1325,6 +1358,25 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const preview = await this.wrap(() => this.runtime.outsidePreview?.(ref) ?? Promise.resolve(null));
     if (!preview) throw new HostError("not_found", "找不到这个会话的对话记录");
     return preview;
+  }
+
+  executionSetting(id: Id): TaskExecutionView {
+    return taskExecutionView(this.store, id);
+  }
+
+  updateExecutionSetting(id: Id, update: TaskExecutionUpdate): { view: TaskExecutionView; tightenedTaskIds: Id[] } {
+    const task = this.requireTask(id);
+    const before = isTaskEffectivelyReadOnly(this.store, id);
+    this.host.transaction(() => {
+      saveTaskExecutionSetting(this.store, task, update);
+      for (const memberId of taskSubtreeIds(this.store, id)) {
+        const row = this.store.getTask(memberId);
+        if (row) this.publish({ type: "task.upserted", task: this.store.updateTask(memberId, {}) });
+      }
+    });
+    const after = isTaskEffectivelyReadOnly(this.store, id);
+    const tightenedTaskIds = after && !before ? taskSubtreeIds(this.store, id) : after ? taskSubtreeIds(this.store, id) : [];
+    return { view: taskExecutionView(this.store, id), tightenedTaskIds };
   }
 
   /** 接续已有会话 (2026-11-05): the outside Claude session a new one goes on from, checked; undefined when none. */

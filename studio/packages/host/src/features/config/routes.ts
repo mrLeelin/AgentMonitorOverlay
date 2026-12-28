@@ -4,18 +4,32 @@ import { checkNetwork, testNetwork } from "../../runtime/network.js";
 import { HostError } from "../../core/shared.js";
 import { desktopPlan } from "../../plugins/desktop.js";
 import { robotOfficeLayout } from "../../plugins/robot-office.js";
-import { saveExecutionPolicy } from "../../store/execution-policy.js";
+import { isTaskEffectivelyReadOnly, previewExecutionPolicyChange, saveExecutionPolicy } from "../../store/execution-policy.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function configRoutes(service: HostService): Route[] {
   return [
     route("GET /api/settings", () => service.config.settings()),
-    route("PUT /api/execution-policy", ({ body }) => service.transaction(() => {
-      saveExecutionPolicy(service.store, obj(body));
-      const settings = service.config.settings();
-      service.publish({ type: "settings.updated", settings });
+    route("POST /api/execution-policy/preview", ({ body }) => {
+      const b = obj(body);
+      return previewExecutionPolicyChange(service.store, b.value as never);
+    }),
+    route("PUT /api/execution-policy", async ({ body }) => {
+      const b = obj(body);
+      const preview = previewExecutionPolicyChange(service.store, b.value as never);
+      const settings = service.transaction(() => {
+        saveExecutionPolicy(service.store, b);
+        const next = service.config.settings();
+        service.publish({ type: "settings.updated", settings: next });
+        return next;
+      });
+      if (preview.tighteningToReadOnly) {
+        service.taskPlans.execution.recheckPending();
+        const readOnlyTasks = service.store.listTasks().filter(t => !t.archivedAt && !t.remote && isTaskEffectivelyReadOnly(service.store, t.id)).map(t => t.id);
+        await service.sessions.invalidateReadOnlyApprovals(readOnlyTasks);
+      }
       return settings;
-    })),
+    }),
     route("POST /api/desktop-assistant/plan", ({ body }) => desktopPlan(service.internalPlugins, body)),
     route("POST /api/internal-plugins/robot-office/layout", ({ body }) => robotOfficeLayout(service.internalPlugins, body)),
     route("POST /api/external-plugins/preview", ({ body }) => service.externalPlugins.preview(body)),

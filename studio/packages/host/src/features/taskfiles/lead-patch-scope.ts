@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { botCanSeeProject, leadFileRule, managementRoot, readOnlyBotPermission, sessionKeepsBusy, type Session, type Task } from "@amo-studio/protocol";
 import { readLeadPolicy } from "../../store/lead-policy.js";
-import { executionGrant, leadFixedKey, projectExecutionRule } from "../../store/execution-policy.js";
+import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, leadFixedKey, projectExecutionRule, taskTighteningStatus } from "../../store/execution-policy.js";
 import { leadTurnBusy, leadTurnFull, leadTurnReserved, reserveLeadTurn } from "../../store/lead-turn.js";
 import { activeManagementTerm, isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
@@ -67,6 +67,7 @@ function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, 
 export function checkManualLeadWrite(service: LeadPatchHost, sessionId: string, grant = false) {
   const session = service.store.getSession(sessionId);
   if (!session?.taskId || !service.store.getTask(session.taskId)?.lead || (!grant && !manualLeadPermission(service.store, session))) return;
+  if (isTaskEffectivelyReadOnly(service.store, session.taskId)) throw new HostError("read_only", "当前任务生效为只读，请先在任务执行权限中调整。");
   if (service.store.getKv(leadFixedKey(session.id))) throw new HostError("read_only", "本会话已固定只读，请先恢复跟随设置。");
   if (!leadMayWrite(service, session)) throw new HostError("read_only", "自动接单、下级主控和工作范围外的机器人只能只读。");
   checkLeadScope(service, session, true);
@@ -88,7 +89,20 @@ function leadMayWrite(service: LeadPatchHost, session: Session) {
 export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
   const { store } = service;
   const s = store.getSession(sessionId);
-  if (!s || s.runtime !== "codex" || !s.taskId) return { automatic: false, reserved: false };
+  if (!s || !s.taskId) return { automatic: false, reserved: false };
+  const eff = effectiveTaskExecution(store, s.taskId);
+  const tight = taskTighteningStatus(store, s.taskId);
+  const taskMeta = {
+    ...(eff.mode ? { effectiveMode: eff.mode } : {}),
+    ...(eff.source ? { effectiveSource: eff.source } : {}),
+    isException: eff.isException,
+    needsReconfirm: eff.needsReconfirm,
+    tightening: tight.tightening,
+    ...(tight.reasons.length ? { tighteningReasons: tight.reasons } : {}),
+    lockedByAncestor: !!eff.lockedByAncestor,
+    taskReadOnly: isTaskEffectivelyReadOnly(store, s.taskId),
+  };
+  if (s.runtime !== "codex") return { automatic: false, reserved: false, ...taskMeta };
   if (!store.getTask(s.taskId)?.lead) {
     const managed = !!taskExecutionPermission(store, s.taskId) || isManagedPeer(store, s);
     const record = managed ? executionGrant(store, s.taskId) : undefined;
@@ -97,14 +111,14 @@ export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
       source: record ? sources[record.source] : "主控派工",
       network: s.options.permission !== "read-only" && service.tasks.networkAccess(s.taskId).enabled,
       pending: !!store.getKv("execution.wait:" + s.taskId),
-    } : {}) };
+    } : {}), ...taskMeta };
   }
   const term = s.botLeadTerm && new BotLeadStore(store).currentTerm(s.taskId);
   const fixed = !!store.getKv(leadFixedKey(s.id));
-  const automatic = !fixed && projectExecutionRule(store, s.workspaceId)?.mode !== "read-only"
+  const automatic = !fixed && !taskMeta.taskReadOnly
     && leadFileRule(readLeadPolicy(store), s.workspaceId, term?.botId).mode === "autowrite"
     && store.getWorkspace(s.workspaceId)?.builtin !== "common" && leadMayWrite(service, s);
-  return { automatic, reserved: leadTurnReserved(store, s), fixed, full: leadTurnFull(store, s) };
+  return { automatic, reserved: leadTurnReserved(store, s), fixed, full: leadTurnFull(store, s), ...taskMeta };
 }
 
 export function leadPatchScope(service: LeadPatchHost, sessionId: string) {
@@ -118,6 +132,10 @@ function checkLeadScope(service: LeadPatchHost, session: Session | undefined, ma
   if (!session || !task?.lead || task.remote || task.archivedAt || session.workspaceId !== task.workspaceId ||
       !session.runtimeRef || (!manual && session.options.permission !== readOnlyBotPermission(session.runtime)) || directory.isolated) {
     throw new HostError("read_only", "只有现任只读主控会话可以提出单次修改。");
+  }
+  // 2026-12-28: Any task effectively read-only blocks both proposing and applying lead patches (including earlier pending ones).
+  if (isTaskEffectivelyReadOnly(store, task.id)) {
+    throw new HostError("read_only", "当前任务生效为只读，禁止发起或应用单次文档修改提案。");
   }
   if (!isLocalLeadSession(store, session, { allowPaused: manual })) service.botLeads.assertManagementSession(session.id);
   if (!manual && keepsAcceptance(currentMessagePurpose(store, session.id))) throw new HostError("read_only", "只读询问和通知回合不能提出或应用单次修改。");
@@ -153,7 +171,7 @@ export function reserveAutomaticLeadWrite(service: LeadPatchHost, session: Sessi
   const { store } = service;
   const task = store.getTask(session.taskId);
   if (!task?.lead || task.managerTaskId || workOrder(store, task.id)) return false;
-  if (store.getKv(leadFixedKey(session.id)) || projectExecutionRule(store, session.workspaceId)?.mode === "read-only") return false;
+  if (store.getKv(leadFixedKey(session.id)) || isTaskEffectivelyReadOnly(store, session.taskId)) return false;
   const workspace = store.getWorkspace(task.workspaceId);
   if (!workspace || workspace.builtin === "common") return false;
   const term = session.botLeadTerm ? activeManagementTerm(store, session) : null;

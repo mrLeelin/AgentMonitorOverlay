@@ -21,6 +21,15 @@ export function tasksRoutes(service: HostService): Route[] {
     }),
     route("POST /api/sessions/:id/lead-patches/:itemId", ({ params, body }) => service.taskFiles.decide(params.id!, params.itemId!, body)),
     route("GET /api/tasks/:id/management", ({ params }) => service.tasks.management(params.id!)),
+    route("GET /api/tasks/:id/execution-setting", ({ params }) => service.tasks.executionSetting(params.id!)),
+    route("PUT /api/tasks/:id/execution-setting", async ({ params, body }) => {
+      const { view, tightenedTaskIds } = service.tasks.updateExecutionSetting(params.id!, obj(body) as never);
+      if (tightenedTaskIds.length) {
+        service.taskPlans.execution.recheckPending();
+        await service.sessions.invalidateReadOnlyApprovals(tightenedTaskIds);
+      }
+      return service.tasks.executionSetting(params.id!) ?? view;
+    }),
     route("GET /api/tasks/:id/network-access", ({ params }) => service.tasks.networkAccess(params.id!)),
     route("PATCH /api/tasks/:id/network-access", ({ params, body }) => {
       const { enabled } = obj(body);

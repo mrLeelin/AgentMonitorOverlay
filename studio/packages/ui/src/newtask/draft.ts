@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readOnlyBotPermission, supportsLeadRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { readOnlyBotPermission, supportsLeadRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type Task, type TaskExecutionChoice } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, type ModelPick } from "../lib/recents.js";
@@ -34,6 +34,10 @@ export interface TaskDraft {
   leadCheckoutMode?: NewTaskInput["leadCheckoutMode"];
   /** Explicit Goal mode; the first sentence is the native objective. */
   goal?: DraftGoal;
+  /** Optional task-level execution permission choice (2026-12-28). Historical drafts never retain write elevation. */
+  executionChoice?: TaskExecutionChoice;
+  executionIncludeChildren?: boolean;
+  executionConfirmed?: boolean;
   capabilityBots?: Task["capabilityBots"];
   /**
    * What the「@名字」in the text point at (2026-10-29: projects, tasks, sessions, as in a session's composer); the first
@@ -63,6 +67,8 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
     // permission picker, so it must not restart with an invisible permission override.
     const { permission, executionMode: _mode, ...stored } = d.options && typeof d.options === "object" ? d.options : {};
     const options = permission === "read-only" || permission === "plan" || permission === "workspace-write" ? { ...stored, permission } : stored;
+    // Historical drafts may retain an explicit read-only restriction, but never auto-restore a writable exception.
+    const restoredChoice = d.executionChoice === "read-only" ? ("read-only" as const) : undefined;
     const saved = d.worktreeSelection;
     const worktreeSelection = !d.localLead && typeof d.projectId === "string" && saved?.workspaceId === d.projectId &&
       saved.choice && typeof saved.choice === "object" && !Array.isArray(saved.choice) ? {
@@ -89,6 +95,7 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
         ...(typeof d.projectId === "string" && d.leadWorktree !== false && (d.leadCheckoutMode === "full" || d.leadCheckoutMode === "sparse") ? { leadCheckoutMode: d.leadCheckoutMode } : {}),
       } : {}),
       ...(d.goal && typeof d.goal === "object" ? { goal: { tokenBudget: typeof d.goal.tokenBudget === "string" ? d.goal.tokenBudget : "", roundBudget: typeof d.goal.roundBudget === "string" ? d.goal.roundBudget : "" } } : {}),
+      ...(restoredChoice ? { executionChoice: restoredChoice } : {}),
       ...(capabilityBots.length ? { capabilityBots } : {}),
       ...(d.refs && typeof d.refs === "object" ? { refs: cleanRefs(d.refs) } : {}),
     };
@@ -227,6 +234,13 @@ export async function submitDraft(link: HostLink, draft: TaskDraft & Pick<NewTas
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),
     ...(worktree ? { worktree } : {}),
+    ...(draft.executionChoice && draft.executionChoice !== "inherit" ? {
+      executionSetting: {
+        mode: draft.executionChoice,
+        ...(draft.executionIncludeChildren ? { includeChildren: true } : {}),
+        ...(draft.executionConfirmed ? { confirmElevation: true } : {}),
+      },
+    } : {}),
     // 放进待办 (2026-11-05): the sentence is kept on the task for its first session; it used to be cut to the title.
     ...(file
       ? { firstMessage: attachments.length ? { text, attachments: [...attachments] } : text }

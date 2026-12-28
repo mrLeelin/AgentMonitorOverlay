@@ -649,17 +649,17 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       writeFileSync(join(fixtures, "Probe.cs"), probe);
       const paths = ["JellybeanUnity/Assets/MagicWarrior/Tests/Probe.cs"];
       expect(gitAt(worker.cwd!, "check-ignore", "--", ...paths)).toBe(paths[0]);
-      for (const sessionId of [worker.id, lead.id]) {
-        const tool = amoToolsFor(host, { sessionId }).find(t => t.name === "task_git")!;
-        // A notification can be the last idle turn. Simulate the person's inquiry followed by explicit work.
-        queueMessagePurpose(store, sessionId, "inquiry", false);
-        expect((await tool.run({ action: "stage", paths, force: true })).isError).toBe(true);
-        queueMessagePurpose(store, sessionId, "work", false);
-        const result = await tool.run({ action: "stage", paths, force: true });
-        expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
-        expect(gitAt(worker.cwd!, "diff", "--cached", "--name-only")).toBe(paths[0]);
-        expect((await tool.run({ action: "commit", paths, message: "forbidden" })).isError).toBe(true);
-      }
+      // 2026-12-28: Coordinating leads never stage/commit Git directly; writable execution cards stage accepted files in independent worktrees.
+      expect(amoToolsFor(host, { sessionId: lead.id }).some(t => t.name === "task_git")).toBe(false);
+      const tool = amoToolsFor(host, { sessionId: worker.id }).find(t => t.name === "task_git")!;
+      // A notification can be the last idle turn. Simulate the person's inquiry followed by explicit work.
+      queueMessagePurpose(store, worker.id, "inquiry", false);
+      expect((await tool.run({ action: "stage", paths, force: true })).isError).toBe(true);
+      queueMessagePurpose(store, worker.id, "work", false);
+      const result = await tool.run({ action: "stage", paths, force: true });
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      expect(gitAt(worker.cwd!, "diff", "--cached", "--name-only")).toBe(paths[0]);
+      expect((await tool.run({ action: "commit", paths, message: "forbidden" })).isError).toBe(true);
       expect(git("diff", "--cached", "--name-only")).toBe("");
     }
     if (unityPlayModeTest) {
@@ -3868,10 +3868,8 @@ it("keeps a legacy local sub-lead read-only in the original checkout even when t
   store.db.prepare("INSERT INTO plane_bot_managed_members (task_id, job_id, plan_hash) VALUES (?, 'job', 'v1')").run(lead.id);
   expect(() => host.taskPlans.worktrees.assertStartable(lead.id, repo)).not.toThrow();
   writeFileSync(join(repo, "fixture.txt"), "must stay unstaged");
-  const tool = amoToolsFor(host, { sessionId: session.id }).find(t => t.name === "task_git")!;
-  const result = await tool.run({ action: "stage", paths: ["fixture.txt"] });
-  expect(result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toContain("主控共享工作树");
+  // 2026-12-28: Coordinating leads no longer receive task_git at all.
+  expect(amoToolsFor(host, { sessionId: session.id }).some(t => t.name === "task_git")).toBe(false);
   expect(git("diff", "--cached", "--name-only")).toBe("");
   expect(() => leadPatchScope(host, session.id)).toThrow("主控共享工作树");
 });

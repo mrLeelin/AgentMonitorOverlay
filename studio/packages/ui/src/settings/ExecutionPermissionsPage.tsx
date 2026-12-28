@@ -24,6 +24,7 @@ import {
   projectWorkspaces,
   type ExecutionMode,
   type ExecutionPolicy,
+  type ExecutionPolicyPreview,
   type StudioBot,
   type Workspace,
 } from "@amo-studio/protocol";
@@ -48,6 +49,7 @@ type Proposal = {
   clearing: boolean;
   full: boolean;
   lead: boolean;
+  preview?: ExecutionPolicyPreview;
 };
 
 const MAIN_CHOICES: readonly {
@@ -253,7 +255,25 @@ export function ExecutionPermissionsPage(props: Props) {
     setError("");
     const onlyUncheckingLeadFollows = change.full && !!currentRow?.leadFollows && !leadFollows && next === "full";
     const wideningFromRestricted = (currentMode === "read-only" || currentMode === "limited") && next !== "read-only" && next !== "limited";
+    const tighteningToReadOnly = effective === "read-only" && currentMode !== "read-only";
     if (onlyUncheckingLeadFollows) void save(change);
+    else if (tighteningToReadOnly) {
+      void (async () => {
+        setBusy(true);
+        try {
+          const preview = await call(link, "POST /api/execution-policy/preview", {}, { value });
+          if (preview.exceptions.length > 0 || preview.inFlight.length > 0) {
+            setProposal({ ...change, preview });
+          } else {
+            await save(change);
+          }
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        } finally {
+          setBusy(false);
+        }
+      })();
+    }
     else if (change.full || next === undefined || wideningFromRestricted) setProposal(change);
     else void save(change);
   }
@@ -660,8 +680,26 @@ export function ExecutionPermissionsPage(props: Props) {
           onConfirm={() => void save(proposal)}
         >
           <p>
-            {proposal.target}的新开发任务和执行卡将使用「{proposal.label}」。已有执行卡不会自动放宽，只读审核保持只读。
+            {proposal.preview?.tighteningToReadOnly
+              ? `${proposal.target}将收紧为「只读」。跟随项目的任务（含已打开的旧会话）从下一轮起立即只读；未经本人再次确认的例外将阻断新写入，排队调权批次将暂停复核，已有挂起写审批将直接失效。`
+              : `${proposal.target}的新开发任务和执行卡将使用「${proposal.label}」。已有执行卡不会自动放宽，只读审核保持只读。`}
           </p>
+          {proposal.preview?.exceptions && proposal.preview.exceptions.length > 0 && (
+            <div className="execution-preview-lines" data-testid="tighten-exceptions-preview">
+              <strong>受影响的既有可写例外与排队批次（{proposal.preview.exceptions.length} 项）：</strong>
+              {proposal.preview.exceptions.map((entry, i) => (
+                <div key={i}>· {entry.title}：{entry.detail}</div>
+              ))}
+            </div>
+          )}
+          {proposal.preview?.inFlight && proposal.preview.inFlight.length > 0 && (
+            <div className="execution-preview-lines" data-testid="tighten-inflight-preview">
+              <strong>仍在运行或挂起的在途操作（{proposal.preview.inFlight.length} 项）：</strong>
+              {proposal.preview.inFlight.map((entry, i) => (
+                <div key={i}>· {entry.title}：{entry.detail}</div>
+              ))}
+            </div>
+          )}
           {proposal.full && (
             <p>
               {EXECUTION_HINTS.full} 选择跟随项目且获准在相应项目接单的机器人也可使用完全访问。

@@ -531,7 +531,9 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
     const waitsForTurn = session && this.inNativeTurn(session) && (options.afterTurn || !joinsPurpose(purpose, currentMessagePurpose(this.store, sessionId)));
     if (session?.runtime !== "remote" && (waitsForTurn || this.dispatching.has(sessionId) || this.purposeBoundaries.has(sessionId) || options.queuedFromDevice)) {
       if (!this.context?.defer) throw Object.assign(new Error("当前回合用途不同，请等这一轮结束后再发送。"), { code: "conflict" });
-      return this.context.defer(sessionId, input, images, { ...options, purpose });
+      // 2026-12-28: A read-only inquiry sent while a writable turn is running waits for that turn to finish separately.
+      const deferOpts = purpose === "inquiry" && waitsForTurn ? { ...options, purpose, afterTurn: true, now: false } : { ...options, purpose };
+      return this.context.defer(sessionId, input, images, deferOpts);
     }
     return this.dispatchMessage(sessionId, purpose, () => this.forSession(sessionId).sendMessage(sessionId, input, images, { ...options, purpose, beforeDispatch }));
   }

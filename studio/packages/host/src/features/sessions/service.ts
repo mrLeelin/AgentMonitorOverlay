@@ -1,5 +1,5 @@
 import { cardPermission } from "../botdata/data.js";
-import { executionGrant, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
+import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
 import { executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
@@ -514,7 +514,10 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be forked");
     if (profileId && profileId !== s.profileId && taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的分支须沿用原会话的模型渠道。");
     const profile = profileId ? this.requireProfile(profileId) : undefined;
-    if (target?.newWorktree) this.assertForkCheckout(s);
+    if (target?.newWorktree) {
+      if (s.taskId && isTaskEffectivelyReadOnly(this.store, s.taskId)) throw new HostError("read_only", "只读任务不能切分支或新建工作树。");
+      this.assertForkCheckout(s);
+    }
     if (orderDirectory(this.store, s.taskId).sharedWorker) {
       if (profile && profile.runtime !== s.runtime) throw new HostError("bad_request", "原生会话分支须沿用同一运行时。要切换运行时，请在此执行卡新建会话。");
     }
@@ -803,9 +806,45 @@ export class SessionsFeature extends Feature<SessionDependencies> {
   }
 
   async respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void> {
-    this.requireSession(sessionId);
+    const s = this.requireSession(sessionId);
     if (decision !== "accept" && decision !== "decline") throw new HostError("bad_request", `unknown decision ${String(decision)}`);
+    // 2026-12-28: Once tightened to read-only, stale approval buttons must never execute writes.
+    if (decision === "accept" && s.taskId && isTaskEffectivelyReadOnly(this.store, s.taskId)) {
+      await this.runtime.respondApproval(sessionId, approvalId, "decline").catch(() => undefined);
+      throw new HostError("read_only", "项目或任务已收紧为只读，原审批请求已失效，无法批准写入。");
+    }
     await this.wrap(() => this.runtime.respondApproval(sessionId, approvalId, decision), "conflict");
+  }
+
+  /** Invalidate all pending approvals on tasks tightened to read-only so stale buttons cannot authorize writes. */
+  async invalidateReadOnlyApprovals(taskIds: readonly Id[]): Promise<number> {
+    let count = 0;
+    for (const taskId of taskIds) {
+      if (!isTaskEffectivelyReadOnly(this.store, taskId)) continue;
+      for (const s of this.store.listSessions({ taskId })) {
+        if (s.archivedAt || s.holderRetired || s.runtime === "remote") continue;
+        const pending = this.store.findItems(s.id, "approval", { state: "pending" });
+        if (!pending.length) continue;
+        for (const item of pending) {
+          if (item.type !== "approval") continue;
+          await this.runtime.respondApproval(s.id, item.approvalId, "decline").catch(() => undefined);
+          const fresh = this.store.getItem(item.id);
+          if (fresh?.type === "approval" && fresh.state === "pending") {
+            this.publish({ type: "item.updated", item: this.store.replaceItem({ ...fresh, state: "declined" }) });
+          }
+          count++;
+        }
+        if (this.store.getSession(s.id)?.status === "awaiting-approval") {
+          this.publish({ type: "session.upserted", session: this.store.updateSession(s.id, { status: "idle" }) });
+        }
+        const notice = this.store.appendItem({
+          id: newId("i"), type: "notice", sessionId: s.id, level: "warning", createdAt: new Date().toISOString(),
+          message: "执行权限已收紧为只读，原有挂起审批已直接失效。",
+        });
+        this.publish({ type: "item.appended", item: notice });
+      }
+    }
+    return count;
   }
 
   /**
@@ -993,11 +1032,25 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     }
     const options: SessionOptions = picked.model ? { model: picked.model } : {};
     const level = peerPermissionLevel(input.permission);
+    const taskReadOnly = isTaskEffectivelyReadOnly(this.store, task.id);
+    if (taskReadOnly && level && level !== "read-only") {
+      throw new HostError("read_only", "当前任务生效为只读，禁止开启可写子会话。请省略 permission 或填写 read-only。");
+    }
+    if (taskReadOnly && workspace.id !== task.workspaceId) {
+      throw new HostError("read_only", "只读任务的子会话只能留在当前任务项目目录，不能切换到其他项目。");
+    }
     if (managedPeer && level && level !== "read-only") throw new HostError("read_only", "受管协作子会话只读，写入和交付由本卡负责会话完成。请省略 permission 或填写 read-only。");
     if (managedPeer && workspace.id !== task.workspaceId) throw new HostError("read_only", "受管协作子会话须使用本卡项目。");
-    const permission = await this.peerPermission(from, profileId, managedPeer ? "read-only" : level);
+    const permission = await this.peerPermission(from, profileId, managedPeer || taskReadOnly ? "read-only" : level);
     if (permission) options.permission = permission;
-    if (!managedPeer && from.options.executionMode) {
+    if (taskReadOnly) {
+      const readNative = executionPermissionId("read-only", this.requireProfile(profileId).runtime);
+      if (!readNative || permission !== readNative) {
+        throw new HostError("read_only", "该渠道不支持普通只读子会话，请换用支持只读的渠道。");
+      }
+      options.executionMode = "read-only";
+    }
+    if (!managedPeer && !taskReadOnly && from.options.executionMode) {
       const mode = level === "read-only" ? "read-only" : from.options.executionMode;
       const native = executionPermissionId(mode, this.requireProfile(profileId).runtime);
       if (workspace.id !== from.workspaceId || !native || permission !== native) {

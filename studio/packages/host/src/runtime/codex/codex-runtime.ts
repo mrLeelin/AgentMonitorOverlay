@@ -8,7 +8,7 @@ import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { verificationGuides } from "../../core/verification-guides.js";
 import { endLeadTurn, leadTurnFull } from "../../store/lead-turn.js";
-import { executionGrant } from "../../store/execution-policy.js";
+import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { executionPermissionId } from "@amo-studio/protocol";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -552,7 +552,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     let session = this.writable(sessionId);
     if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     this.checkGoalPurpose(session, options.purpose);
-    if (session.runtimeRef) this.requireLeadThread(session);
+    if (session.runtimeRef) this.requireLeadThread(session, true);
     const handle = await this.handleFor(session.profileId, session);
     if (this.exclusiveTurn(sessionId)) throw Object.assign(new Error("Codex 正在压缩上下文或审阅代码，请等这一轮结束后再发。"), { code: "conflict" });
     // A different thread on the same profile may have reattached this one while
@@ -1681,7 +1681,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   private async runCommandUnlocked(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
     const session = this.writable(sessionId);
-    if (session.runtimeRef) this.requireLeadThread(session);
+    if (session.runtimeRef) this.requireLeadThread(session, true);
     const st = this.sessionState(sessionId);
     if (name === "compact" || name === "code-review") {
       if (!session.runtimeRef) throw Object.assign(new Error("请先在当前模型渠道发一条消息，再运行此命令。"), { code: "conflict" });
@@ -2007,6 +2007,9 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
     this.blockedRestores.delete(current.id);
     if (!r) return false;
+    if (policyKey && r.sandbox?.type === "readOnly" && !r.sandbox.networkAccess && r.approvalPolicy === "never") {
+      this.store.setKv(`codex-lead-readonly:${current.id}`, threadId);
+    }
     const st = this.sessionState(current.id);
     await this.readGoal(handle, current);
     // The session may have been switched to another channel or thread, or archived, while the thread was read: what was
@@ -2165,6 +2168,11 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
     if (options.executionMode === "limited" && options.permission === "workspace-write") return { ...codexPermission("workspace-write"), approvalPolicy: "never" as const };
     if (options.executionMode === "read-only" && options.permission === "read-only") return { ...codexPermission("read-only"), approvalPolicy: "never" as const };
+    // 2026-12-28: Re-check the task's effective execution rule on every turn so existing sessions tighten immediately when a project/task narrows.
+    const eff = taskId ? effectiveTaskExecution(this.store, taskId) : undefined;
+    if (eff?.mode === "standard" && options.permission === "full-auto" && !this.leadTask(taskId)) {
+      return codexPermission("workspace-write");
+    }
     const p = codexPermission(options.permission);
     return { approvalPolicy: this.options.approvalPolicy ?? p.approvalPolicy, sandbox: this.options.sandbox ?? p.sandbox, reviewer: p.reviewer };
   }
@@ -2210,14 +2218,17 @@ export abstract class CodexRuntime extends RuntimeBase {
     const profile = this.options.profiles.find(p => p.id === profileId);
     const rule = profile?.codexOverrides?.find(r => r.model === (options.model ?? profile.model));
     const effort = rule && !rule.efforts.includes(options.effort ?? "") ? rule.defaultEffort : options.effort;
-    // Only an explicit work turn consumes the user's grant. Resume, forks and unattended Goal settings stay read-only.
-    const manual = (purpose === "work" || purpose === "reopen") && this.leadTask(taskId) && manualLeadPermission(this.store, session);
-    const automatic = purpose === "work" && !!itemId && this.leadTask(taskId) && this.reserveLeadWrite(session, itemId);
+    // Only an explicit work turn consumes the user's grant. Resume, forks, unattended Goal settings and effectively read-only tasks stay read-only.
+    const taskReadOnly = !!taskId && isTaskEffectivelyReadOnly(this.store, taskId);
+    const manual = !taskReadOnly && (purpose === "work" || purpose === "reopen") && this.leadTask(taskId) && manualLeadPermission(this.store, session);
+    const automatic = !taskReadOnly && purpose === "work" && !!itemId && this.leadTask(taskId) && this.reserveLeadWrite(session, itemId);
     const automaticFull = automatic && leadTurnFull(this.store, session);
     const inquiry = purpose === "inquiry" || (purpose === "notification" && !!executionGrant(this.store, taskId));
-    const { approvalPolicy, sandbox, reviewer } = inquiry || manual || automatic
-      ? { approvalPolicy: "never" as const, sandbox: inquiry ? "read-only" : automaticFull || (manual && options.permission === "full-auto") ? "danger-full-access" : "workspace-write", reviewer: "user" as const }
-      : this.permissionOf(options, taskId);
+    const { approvalPolicy, sandbox, reviewer } = taskReadOnly
+      ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const }
+      : inquiry || manual || automatic
+        ? { approvalPolicy: "never" as const, sandbox: inquiry ? "read-only" : automaticFull || (manual && options.permission === "full-auto") ? "danger-full-access" : "workspace-write", reviewer: "user" as const }
+        : this.permissionOf(options, taskId);
     const selfTest = !!isolatedOrderOwner(this.store, taskId);
     const onlyWorktree = sandbox === "workspace-write" && (manual || automatic || selfTest || !!options.executionMode || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
@@ -2278,6 +2289,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private threadPolicyKey(taskId: Id | null, workspaceId: Id, promoting = false, mode?: SessionOptions["executionMode"]): string | undefined {
     if (isolatedOrderOwner(this.store, taskId)) return "plane-self-test";
     if (promoting || this.leadTask(taskId)) return "read-only-lead";
+    if (taskId && isTaskEffectivelyReadOnly(this.store, taskId)) return "effective-read-only";
     const grant = taskExecutionPermission(this.store, taskId);
     const assigned = this.sessionPolicy.assignmentPermission(this.store, taskId);
     const execution = executionGrant(this.store, taskId);
@@ -2304,9 +2316,13 @@ export abstract class CodexRuntime extends RuntimeBase {
     return this.sessionPolicy.isReadOnlyTask(this.store, taskId, "codex", options);
   }
 
-  private requireLeadThread(session: Session): void {
+  private requireLeadThread(session: Session, beforeResume = false): void {
     if (!this.restrictedTask(session.taskId, session.options)) {
       this.store.deleteKv(`codex-lead-readonly:${session.id}`);
+      return;
+    }
+    // 2026-12-28: Ordinary desktop sessions tightened later to read-only reload their thread via resumeThread before sending.
+    if (beforeResume && !this.leadTask(session.taskId) && !this.sessionPolicy.isBotTask(this.store, session.taskId) && !this.sessionPolicy.taskExecutor(this.store, session.taskId) && isTaskEffectivelyReadOnly(this.store, session.taskId)) {
       return;
     }
     if (this.store.getKv(`codex-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
@@ -2320,7 +2336,8 @@ export abstract class CodexRuntime extends RuntimeBase {
   private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd: string | undefined, workspaceId: Id, promoting = false, managedPeer = false, mode?: SessionOptions["executionMode"]): Promise<{ config?: CodexConfig; policyKey?: string }> {
     const bot = this.sessionPolicy.isBotTask(this.store, taskId);
     const selfTest = isolatedOrderOwner(this.store, taskId);
-    const worktreeWorker = managedPeer || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId) || (!!mode && mode !== "full");
+    const taskReadOnly = !!taskId && isTaskEffectivelyReadOnly(this.store, taskId);
+    const worktreeWorker = managedPeer || taskReadOnly || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId) || (!!mode && mode !== "full");
     const lead = promoting || this.leadTask(taskId);
     const executor = !!this.sessionPolicy.taskExecutor(this.store, taskId);
     const restricted = selfTest || bot || lead || worktreeWorker || executor;
@@ -2375,7 +2392,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   }
 
   private async resumeConfig(handle: CodexServerHandle, session: Session): Promise<{ config: CodexConfig; policyKey?: string; cwd?: string; developerInstructions?: string }> {
-    this.requireLeadThread(session);
+    this.requireLeadThread(session, true);
     const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
     const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session), session.options.executionMode);
     const savedPrompt = this.sessionPolicy.botSessionPrompt(this.store, session.id);

@@ -248,3 +248,65 @@ test("execution permissions settings list overrides, skip redundant clicks, show
     await screenshot(studio.app, "studio", "execution-settings-refactored-narrow", page);
   } finally { await studio.close(); }
 });
+
+test("task-level read-only, project tightening preview, and one-shot inquiry work end-to-end", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("ReadOnlyFlow") });
+    const expected = (await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy!;
+    await studio.api("PUT", "/api/execution-policy", { expected, value: { projects: [{ workspaceId: ws.id, path: ws.path, mode: "standard" }] } });
+
+    // Create a task with a confirmed full-access exception via API and open it.
+    const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+      title: "浏览器验收例外",
+      workspaceId: ws.id,
+      executionSetting: { mode: "full", confirmElevation: true },
+      firstSession: { profileId: "codex-mock", text: "准备验收" },
+    });
+    await expect.poll(async () => (await firstSession(studio, task.id)).status, { timeout: 20_000 }).toBe("idle");
+
+    await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+    await expect(page.getByTestId("switch-permission")).toContainText("例外 · 完全访问");
+    await expect(page.getByTestId("send-inquiry")).toBeVisible();
+    await screenshot(studio.app, "studio", "task-readonly-exception-bar", page);
+
+    // Open settings and tighten the project to read-only: must show the exception impact list before applying.
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    await selectSettingsPage(settings, "执行权限");
+    await settings.getByLabel("执行权限范围").selectOption(ws.id);
+    await settings.getByTestId("execution-mode-read-only").click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm.getByTestId("tighten-exceptions-preview")).toContainText("浏览器验收例外");
+    await screenshot(studio.app, "studio", "execution-tighten-preview", page);
+    await confirm.getByTestId("confirm-action").click();
+    await expect(confirm).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // Back in the task: bottom bar shows pending reconfirmation; dialog shows reconfirm banner and task-level choices.
+    await expect(page.getByTestId("switch-permission")).toContainText("待重确认");
+    await page.getByTestId("switch-permission").click();
+    await page.getByTestId("task-execution-setting-open").click();
+    const dialog = page.getByTestId("task-execution-setting-dialog");
+    await expect(dialog.getByTestId("task-reconfirm-banner")).toBeVisible();
+    await screenshot(studio.app, "studio", "task-execution-setting-dialog", page);
+
+    // Switch this task explicitly to read-only.
+    await dialog.getByTestId("task-exec-choice-read-only").check();
+    await dialog.getByTestId("task-exec-save").click();
+    await expect(dialog.getByTestId("task-execution-summary")).toContainText("只读");
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(page.getByTestId("switch-permission")).toContainText("任务只读");
+
+    // Send a one-shot read-only inquiry via the composer button.
+    const box = page.getByRole("textbox", { name: "输入消息", exact: true });
+    await box.fill("只查一下当前进展");
+    await page.getByTestId("send-inquiry").click();
+    await expect.poll(async () => {
+      const items = await studio.api<Array<{ type: string; text?: string; messagePurpose?: string }>>("GET", "/api/sessions/" + session.id + "/items");
+      return items.some(i => i.type === "user" && i.text === "只查一下当前进展" && i.messagePurpose === "inquiry");
+    }, { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => (await firstSession(studio, task.id)).status, { timeout: 20_000 }).toBe("idle");
+  } finally { await studio.close(); }
+});

@@ -3,7 +3,6 @@ import { lstatSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
 import { writeAsync, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
 import type { FeatureHost } from "../../core/feature.js";
@@ -11,6 +10,7 @@ import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { taskOwnership } from "../../store/task-ownership.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 
 const run = promisify(execFile);
 const schema = z.object({
@@ -39,11 +39,14 @@ function checkFile(root: string, file: string) {
 
 export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "worktrees">, caller: McpCaller | null): AmoTool[] {
   const session = caller && service.store.getSession(caller.sessionId);
-  if (!session?.taskId || (!service.store.getTask(session.taskId)?.lead && taskExecutionPermission(service.store, session.taskId) !== "workspace-write")) return [];
-  if ((session.options.permission === "read-only" && !service.store.getTask(session.taskId)?.lead) || isManagedPeer(service.store, session) || workOrder(service.store, session.taskId)?.originalDirectory !== undefined) return [];
+  if (!session?.taskId) return [];
+  const task = service.store.getTask(session.taskId);
+  // 2026-12-28: Coordinating leads never stage/commit Git directly; read-only tasks are always blocked.
+  if (!task || task.lead || taskExecutionPermission(service.store, session.taskId) !== "workspace-write" || isTaskEffectivelyReadOnly(service.store, session.taskId)) return [];
+  if (session.options.permission === "read-only" || isManagedPeer(service.store, session) || workOrder(service.store, session.taskId)?.originalDirectory !== undefined) return [];
   return [{
     name: "task_git", title: "暂存文件或本地提交",
-    description: "Only in work or reopen turns, stage explicit project-relative paths in the assigned tree. Never stage in notification or inquiry turns. Use force only for explicitly needed ignored files. For a user-requested local commit, first stage, then pass action=commit, the same paths and message. No push. Plane jobs only stage in independent worktrees.",
+    description: "Only in work or reopen turns on a writable execution card, stage explicit project-relative paths in the assigned tree. Never stage in notification, inquiry or read-only tasks. Use force only for explicitly needed ignored files. For a user-requested local commit, first stage, then pass action=commit, the same paths and message. No push. Plane jobs only stage in independent worktrees.",
     inputSchema: schema.shape, readOnly: false, autoApprove: true,
     run: args => writeAsync(caller, async c => {
       const parsed = schema.safeParse(args);
@@ -60,14 +63,12 @@ export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "wo
         const directory = orderDirectory(store, s?.taskId ?? null);
         if (!s || !task || task.id !== session.taskId || task.remote || task.archivedAt || task.column === "done" || s.archivedAt || s.writer !== "workbench" || s.kind !== "main" ||
             s.workspaceId !== task.workspaceId || directory.isolated) throw denied("只有本机当前任务的主会话可以操作 Git。");
-        if (task.lead) {
-          if (!isLocalLeadSession(store, s)) service.botLeads.assertManagementSession(s.id);
-        } else {
-          service.botLeads.assertOrdinarySession(s.id);
-          if (s.options.permission === "read-only" || !task.managerTaskId || taskExecutionPermission(store, task.id) !== "workspace-write") throw denied("此执行卡没有写权限。");
-          const owned = taskOwnership(store, task.id)?.ownedPaths;
-          if (owned?.length && paths.some(p => !owned.some(o => p === o || p.startsWith(o.replace(/\/$/, "") + "/")))) throw denied("文件超出本卡派工范围。");
-        }
+        if (isTaskEffectivelyReadOnly(store, task.id)) throw denied("当前任务为只读，禁止暂存或提交 Git。");
+        if (task.lead) throw denied("主控不直接暂存或提交 Git，请交由有写权限的执行卡处理。");
+        service.botLeads.assertOrdinarySession(s.id);
+        if (s.options.permission === "read-only" || !task.managerTaskId || taskExecutionPermission(store, task.id) !== "workspace-write") throw denied("此执行卡没有写权限。");
+        const owned = taskOwnership(store, task.id)?.ownedPaths;
+        if (owned?.length && paths.some(p => !owned.some(o => p === o || p.startsWith(o.replace(/\/$/, "") + "/")))) throw denied("文件超出本卡派工范围。");
         const order = directory.order;
         if (order && (action === "commit" || order.originalDirectory !== undefined)) throw denied("猩球工单只能在独立工作树暂存验收文件，由交付流程生成版本。");
         const workspace = store.getWorkspace(s.workspaceId);
@@ -75,12 +76,8 @@ export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "wo
         const cwd = s.cwd ?? workspace.path;
         const trees = service.taskPlans.worktrees;
         service.worktrees.assertAvailable(cwd);
-        if (order && task.lead) {
-          trees.assertOrderLeadWrite(task.id, cwd);
-        } else {
-          trees.assertStartable(task.id, cwd);
-          if (relative(workspace.path, cwd) && !trees.view(task.id).worktree) throw denied("会话目录不是当前任务的工作树。");
-        }
+        trees.assertStartable(task.id, cwd);
+        if (relative(workspace.path, cwd) && !trees.view(task.id).worktree) throw denied("会话目录不是当前任务的工作树。");
         for (const file of paths) checkFile(cwd, file);
         return realpathSync(cwd);
       };

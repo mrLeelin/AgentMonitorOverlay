@@ -3,8 +3,15 @@ import type { Id, SessionRuntime, Workspace } from "./entities.js";
 // The task's read/write responsibility stays separate from the execution environment.
 export const EXECUTION_MODES = ["read-only", "standard", "full", "limited"] as const;
 export type ExecutionMode = typeof EXECUTION_MODES[number];
+export const TASK_EXECUTION_CHOICES = ["inherit", "read-only", "standard", "full"] as const;
+export type TaskExecutionChoice = typeof TASK_EXECUTION_CHOICES[number];
+export type TaskExecutionMode = Exclude<TaskExecutionChoice, "inherit">;
+export type TaskExecutionSource = "default" | "project" | "task" | "ancestor" | "tree" | "person" | "batch";
 export const EXECUTION_LABELS: Record<ExecutionMode, string> = {
   "read-only": "只读", standard: "标准开发", full: "完全访问", limited: "仅限工作目录",
+};
+export const TASK_EXECUTION_CHOICE_LABELS: Record<TaskExecutionChoice, string> = {
+  inherit: "跟随项目", "read-only": "只读", standard: "标准开发", full: "完全访问",
 };
 export const EXECUTION_HINTS: Record<ExecutionMode, string> = {
   "read-only": "只能查看，不能改文件。适合分析和审核。",
@@ -12,6 +19,65 @@ export const EXECUTION_HINTS: Record<ExecutionMode, string> = {
   full: "命令直接执行，可联网并修改项目外的文件。只用于信任的项目。",
   limited: "只能在工作目录写入，超出范围直接拒绝。",
 };
+export interface NewTaskExecutionSetting {
+  mode: TaskExecutionMode;
+  includeChildren?: boolean;
+  confirmElevation?: boolean;
+}
+export interface ExecutionImpactEntry {
+  kind: "task" | "tree" | "card" | "pending-batch" | "lead-manual" | "bot-card" | "running-turn" | "pending-approval" | "background" | "terminal" | "auto-wake";
+  taskId: Id;
+  title: string;
+  sessionId?: Id;
+  mode?: ExecutionMode;
+  detail: string;
+  needsReconfirm?: boolean;
+}
+export interface ExecutionPolicyPreview {
+  tighteningToReadOnly: boolean;
+  exceptions: ExecutionImpactEntry[];
+  inFlight: ExecutionImpactEntry[];
+}
+export interface TaskExecutionView {
+  taskId: Id;
+  workspaceId: Id;
+  workspaceName: string;
+  choice: TaskExecutionChoice;
+  effectiveMode?: ExecutionMode;
+  source?: TaskExecutionSource;
+  isException: boolean;
+  needsReconfirm: boolean;
+  lockedByAncestor?: { taskId: Id; title: string };
+  tightening: boolean;
+  tighteningReasons: string[];
+  includeChildren: boolean;
+  hasChildren: boolean;
+  isLead: boolean;
+  projectMode?: ExecutionMode;
+  projectSource?: "project" | "default";
+  endingConditions: string[];
+  inFlight: ExecutionImpactEntry[];
+}
+export interface TaskExecutionUpdate {
+  choice: TaskExecutionChoice;
+  includeChildren?: boolean;
+  confirmElevation?: boolean;
+  reconfirm?: boolean;
+}
+export function executionModeRank(mode?: ExecutionMode): number {
+  switch (mode) {
+    case "read-only": return 0;
+    case "limited": return 1;
+    case "standard": return 2;
+    case "full": return 3;
+    default: return -1;
+  }
+}
+export function isElevatedExecutionMode(requested: TaskExecutionMode, baseline?: ExecutionMode): boolean {
+  if (requested === "read-only") return false;
+  if (!baseline) return requested === "full";
+  return executionModeRank(requested) > executionModeRank(baseline);
+}
 export interface ExecutionPolicy {
   /** An absent rule preserves pre-existing channel and dispatch choices. */
   defaultMode?: ExecutionMode;
@@ -41,7 +107,7 @@ export function modelExecution(limit: ExecutionMode, runtime: SessionRuntime, re
   const read = executionPermissionId("read-only", runtime);
   if (runtime === "remote") return;
   if (requested && requested === read) return { permission: read, executionMode: "read-only" };
-  if (!requested && !native && limit === "standard" && read) return { permission: read, executionMode: "read-only" };
+  if (!requested && !native && (limit === "standard" || limit === "limited") && read) return { permission: read, executionMode: "read-only" };
   if (!native) return;
   if (!requested || requested === native) return { permission: native, executionMode: limit };
   if (limit !== "full") return;
@@ -88,6 +154,14 @@ export interface SessionExecutionStatus {
   source?: string;
   network?: boolean;
   pending?: boolean;
+  effectiveMode?: ExecutionMode;
+  effectiveSource?: TaskExecutionSource;
+  isException?: boolean;
+  needsReconfirm?: boolean;
+  tightening?: boolean;
+  tighteningReasons?: string[];
+  lockedByAncestor?: boolean;
+  taskReadOnly?: boolean;
 }
 export interface ExecutionBatch {
   scopeId: Id;

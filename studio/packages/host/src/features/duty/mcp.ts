@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DUTY_DONE_MARK, type DutyItem, type DutyItemInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { answer, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 
 /**
  * The AMO MCP tools of 值守 (gathered in mcp/tools.ts; the user, 2026-10-31): an agent the person asks ("写个脚本，每
@@ -53,6 +54,9 @@ export function dutyTools({ service, caller }: ToolContext): AmoTool[] {
           // A session in the caller's own task with its model; commands in the caller's project.
           const session = service.store.getSession(c.sessionId);
           const task = session?.taskId ? service.store.getTask(session.taskId) : null;
+          if (task && isTaskEffectivelyReadOnly(service.store, task.id)) {
+            throw new HostError("read_only", "当前任务生效为只读，禁止新建或修改值守定时任务。");
+          }
           const withDefaults = async (a: Record<string, unknown>): Promise<Record<string, unknown>> => {
             const { model, permission, effort, ...out } = a;
             if (a.kind === "session") {

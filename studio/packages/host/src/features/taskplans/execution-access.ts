@@ -1,7 +1,7 @@
 import { EXECUTION_LABELS, executionPermissionId, managementRoot, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
-import { executionDigest, executionGrant, executionScope, isExecutionMode, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
+import { currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { assertProjectAssignment, assignmentPermission, taskExecutor } from "../botdata/data.js";
 
@@ -52,6 +52,7 @@ export class ExecutionAccess {
     const busy = tasks.hasStartingSession(task.id) || this.queue.starting(task.id) || live.some(s =>
       sessionMoving(s) || pendingExecutionCommand(store, s.id) || !!runtime.hasPendingDispatch?.(s.id));
     const blocked = readOnly ? "只读审核不能改为开发卡" :
+      isTaskEffectivelyReadOnly(store, task.id) ? "当前任务或上级任务生效为只读，请先在任务执行权限中调整" :
       !scope || task.lead || taskExecutionPermission(store, task.id) !== "workspace-write" ? "仅支持本人本地派出的可写卡" :
       task.holderSwitch ? "请先完成交接" :
       holderProblem ? holderProblem :
@@ -85,11 +86,20 @@ export class ExecutionAccess {
   }
 
   private fingerprint(view: View, ids: Id[], undo = false, restoresProject = false) {
-    return executionDigest([executionScope(this.host.store, view.root), view.tree, restoresProject && projectExecutionRule(this.host.store, view.root.workspaceId), ids.map(id => {
-      const t = view.targets.find(c => c.card.id === id);
-      return t && [id, t.scope, t.grant, t.profileId, t.card.mode, t.card.network, t.card.sandboxNetwork, t.card.ceiling, t.task.holderGeneration,
-        !undo && t.sessions.map(s => [s.id, s.runtimeRef, s.cwd, s.options.permission])];
-    })]);
+    // 2026-12-28: Always pin the latest project rule, tighten epoch, and task effective policy so a queued batch can never bypass a switch to read-only.
+    return executionDigest([
+      executionScope(this.host.store, view.root),
+      view.tree,
+      projectExecutionRule(this.host.store, view.root.workspaceId),
+      currentTightenEpoch(this.host.store, view.root.workspaceId),
+      effectiveTaskExecution(this.host.store, view.root.id),
+      restoresProject,
+      ids.map(id => {
+        const t = view.targets.find(c => c.card.id === id);
+        return t && [id, t.scope, t.grant, t.profileId, t.card.mode, t.card.network, t.card.sandboxNetwork, t.card.ceiling, t.task.holderGeneration,
+          !undo && t.sessions.map(s => [s.id, s.runtimeRef, s.cwd, s.options.permission])];
+      }),
+    ]);
   }
 
   view(id: Id): ExecutionBatch {
@@ -158,6 +168,9 @@ export class ExecutionAccess {
 
   private apply(v: View, change: Change) {
     const { store } = this.host;
+    if (!change.undo && isTaskEffectivelyReadOnly(store, v.root.id)) {
+      throw conflict("项目或任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
+    }
     if (change.expected !== this.fingerprint(v, change.rows.map(r => r.id), change.undo, !!change.tree && !change.tree.grant)) throw conflict(scopeChanged);
     const targets = change.rows.map(row => {
       const t = v.targets.find(c => c.task.id === row.id);
@@ -224,9 +237,36 @@ export class ExecutionAccess {
   watch() {
     for (const row of this.host.store.listKv("execution.wait:")) this.waiting.add(row.value);
     this.host.observe(e => {
-      if (e.type === "task.upserted" || e.type === "session.upserted" || (e.type === "item.updated" && e.item.type === "background")) this.schedule();
+      if (e.type === "settings.updated" || e.type === "task.upserted" || e.type === "session.upserted" || (e.type === "item.updated" && e.item.type === "background")) this.schedule();
     });
     this.schedule();
+  }
+
+  /** Re-validate queued execution batches immediately after project or task rules tighten to read-only. */
+  recheckPending() {
+    for (const row of this.host.store.listKv("execution.wait:")) this.waiting.add(row.value);
+    const store = this.host.store;
+    for (const id of [...this.waiting]) {
+      const pending = (JSON.parse(store.getKv(batchKey(id))?.value ?? "{}") as Batch).pending;
+      if (!pending || pending.reason) continue;
+      const root = store.getTask(id);
+      if (!root || !root.lead || root.archivedAt || !executionScope(store, root)) {
+        this.cancel(id, pending, scopeChanged);
+        continue;
+      }
+      try {
+        const v = this.read(id);
+        if (!pending.undo && isTaskEffectivelyReadOnly(store, v.root.id)) {
+          throw conflict("项目或任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
+        }
+        if (pending.expected !== this.fingerprint(v, pending.rows.map(r => r.id), pending.undo, !!pending.tree && !pending.tree.grant)) {
+          throw conflict(scopeChanged);
+        }
+      } catch (error) {
+        const previous: Batch = JSON.parse(store.getKv(batchKey(id))!.value);
+        this.remember(root, { ...previous, pending: { ...pending, reason: (error instanceof HostError ? error.message : scopeChanged) + "请取消本批后重新选择。" } });
+      }
+    }
   }
 
   private schedule() {

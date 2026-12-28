@@ -435,6 +435,15 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const mode: SendMode = live.running ? "queue" : "start";
     if (!live.running) {
       queueMessagePurpose(this.store, sessionId, options.purpose ?? "work", false, !!again && isBotConversationInput(this.store.getItem(again)));
+      // 2026-12-28: Re-apply effective permission mode on every new Claude turn so existing writable sessions tighten immediately when a project/task switches to read-only or an inquiry begins.
+      if (!live.readOnlyWorkflow && live.q) {
+        const latest = this.requireSession(sessionId);
+        const readOnlyNow = this.readOnlyTask(sessionId) || options.purpose === "inquiry";
+        const targetMode = readOnlyNow ? "plan" : claudePermissionMode(latest.options.permission);
+        live.ready = live.ready.then(() => live.q?.setPermissionMode(targetMode).catch((err: unknown) => {
+          this.emit("log", `could not re-apply Claude permission mode ${targetMode} in ${sessionId}: ${String(err)}`);
+        })).then(() => undefined);
+      }
       this.turns.started(sessionId, live, "person");
     }
     const delivery = mode === "queue" && live.capabilities.has("msg_lifecycle_v1") ? "waiting" : undefined;

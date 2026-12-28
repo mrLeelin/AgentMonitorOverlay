@@ -139,6 +139,8 @@ export type NewTaskInput = {
   leadCheckoutMode?: WorktreeCheckoutMode;
   /** The selected local branch of the top lead's project. Omit to use the current checkout. */
   leadBranch?: string;
+  /** Optional task-level execution permission exception confirmed by the person (2026-12-28). */
+  executionSetting?: import("./execution-permissions.js").NewTaskExecutionSetting;
 };
 
 /** 接续已有会话 (2026-11-05): a Claude session started outside Studio, as GET /api/claude/outside-sessions lists it. */
@@ -858,7 +860,10 @@ export interface HostRoutes
   "PATCH /api/tasks/:id": { req: { title?: string; description?: string; firstMessage?: string; lead?: boolean; routingGroupId?: Id | null; managerTaskId?: Id | null; relayAuto?: boolean; column?: TaskColumn; workspaceId?: Id | null; topicId?: Id | null }; res: Task };
   "GET /api/tasks/:id/management": { req: void; res: TaskManagement };
   "GET /api/tasks/:id/network-access": { req: void; res: TaskNetworkAccess };
+  "POST /api/execution-policy/preview": { req: { value: import("./execution-permissions.js").ExecutionPolicy }; res: import("./execution-permissions.js").ExecutionPolicyPreview };
   "PUT /api/execution-policy": { req: { expected: import("./execution-permissions.js").ExecutionPolicy; value: import("./execution-permissions.js").ExecutionPolicy }; res: StudioSettings };
+  "GET /api/tasks/:id/execution-setting": { req: void; res: import("./execution-permissions.js").TaskExecutionView };
+  "PUT /api/tasks/:id/execution-setting": { req: import("./execution-permissions.js").TaskExecutionUpdate; res: import("./execution-permissions.js").TaskExecutionView };
   "GET /api/tasks/:id/execution": { req: void; res: import("./execution-permissions.js").ExecutionBatch };
   "PATCH /api/tasks/:id/execution": { req: import("./execution-permissions.js").ExecutionChange; res: import("./execution-permissions.js").ExecutionBatch };
   "PATCH /api/tasks/:id/network-access": { req: { enabled: boolean }; res: TaskNetworkAccess };

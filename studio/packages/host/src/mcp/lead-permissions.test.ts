@@ -61,8 +61,10 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
     await expect(service.sessions.updateSessionOptions(sessionId, { permission: "full-auto" })).rejects.toThrow(/现任主控/);
   });
 
-  it("stages ignored files as a read-only lead and commits only the named files", async () => {
-    appoint();
+  it("validates task_git paths, staging, partial staging, and commit for writable execution cards while blocking leads", async () => {
+    const manager = store.createTask({ title: "主控", workspaceId: store.getTask(taskId)!.workspaceId, topicId: store.getTask(taskId)!.topicId, lead: true, leadMode: "local" }).id;
+    store.updateTask(taskId, { managerTaskId: manager });
+    setTaskExecutionPermission(store, taskId, "workspace-write");
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true }).trim();
     git("init", "-q");
     git("config", "user.name", "AMO Test");
@@ -100,7 +102,7 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
     expect(amoToolsFor(service, { sessionId }).some(t => t.name === "task_git")).toBe(false);
   });
 
-  it("preserves a local coordinator's identity and refuses an old session's settings", async () => {
+  it("preserves a local coordinator's identity, blocks lead task_git, and refuses an old session's settings", async () => {
     const original = store.getSession(sessionId)!;
     store.updateTask(taskId, { lead: true, leadMode: "local" });
     store.updateSession(sessionId, { runtimeRef: "local", options: { permission: "read-only" } });
@@ -110,7 +112,7 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
     await expect(service.sessions.updateSessionOptions(old.id, { permission: "full-auto" })).rejects.toThrow(/历史会话/);
     for (const permission of ["workspace-write", "read-only"]) {
       expect((await service.sessions.updateSessionOptions(sessionId, { permission })).options.permission).toBe(permission);
-      expect(amoToolsFor(service, { sessionId }).some(t => t.name === "task_git")).toBe(true);
+      expect(amoToolsFor(service, { sessionId }).some(t => t.name === "task_git")).toBe(false);
     }
   });
   it("exposes management tools without approval while keeping execution and settings tools hidden", async () => {
@@ -118,7 +120,7 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
     const tools = amoToolsFor(service, { sessionId });
     expect(tools.filter((t) => !t.readOnly).map((t) => t.name).sort()).toEqual([
       "bot_ask", "bot_collaborate", "bot_contact", "bot_peer_reply", "bot_work_item_reassign", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place",
-      "checklist_check", "context_adopt", "context_apply", "context_publish", "context_save", "decision_request", "handoff_submit", "mailbox_read", "mailbox_send", "plan_review", "task_command_recovery", "task_decision_answer", "task_describe", "task_git", "task_holder_set", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_patch_propose", "task_plan_propose", "task_review_result", "task_submit_result", "task_update", "task_worker_review", "topic_doc_write", "topic_memory_save",
+      "checklist_check", "context_adopt", "context_apply", "context_publish", "context_save", "decision_request", "handoff_submit", "mailbox_read", "mailbox_send", "plan_review", "task_command_recovery", "task_decision_answer", "task_describe", "task_holder_set", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_patch_propose", "task_plan_propose", "task_review_result", "task_submit_result", "task_update", "task_worker_review", "topic_doc_write", "topic_memory_save",
     ]);
     expect(tools.every((t) => t.autoApprove)).toBe(true);
     expect(tools.some((t) => t.name === "topic_docs")).toBe(true);

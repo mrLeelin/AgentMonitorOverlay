@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelExecution, narrowerExecutionMode, executionRule } from "./execution-permissions.js";
+import { modelExecution, narrowerExecutionMode, executionRule, isElevatedExecutionMode, sessionExecutionMode } from "./execution-permissions.js";
 
 describe("model execution limits", () => {
   it.each([
@@ -28,5 +28,18 @@ describe("model execution limits", () => {
     expect(executionRule(policy, { id: "project", path: "one" })?.mode).toBe("read-only");
     expect(executionRule(policy, { id: "project", path: "renamed" })).toBeUndefined();
     expect(narrowerExecutionMode("standard","limited")).toBe("limited");
+  });
+
+  it("preserves legacy limited mode without silently elevating to standard", () => {
+    expect(sessionExecutionMode({ permission: "workspace-write", executionMode: "limited" })).toBe("limited");
+    expect(modelExecution("limited", "codex")).toEqual({ permission: "workspace-write", executionMode: "limited" });
+    expect(modelExecution("limited", "codex", "workspace-write")).toEqual({ permission: "workspace-write", executionMode: "limited" });
+    expect(modelExecution("limited", "claude")).toEqual({ permission: "plan", executionMode: "read-only" });
+    expect(modelExecution("limited", "dsh")).toEqual({ permission: "read-only", executionMode: "read-only" });
+    expect(modelExecution("limited", "pi")).toBeUndefined();
+    expect(isElevatedExecutionMode("standard", "read-only")).toBe(true);
+    expect(isElevatedExecutionMode("full", "standard")).toBe(true);
+    expect(isElevatedExecutionMode("standard", "standard")).toBe(false);
+    expect(isElevatedExecutionMode("read-only", "full")).toBe(false);
   });
 });

@@ -545,7 +545,11 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // A channel handoff clears pendingHandoff before sendMessage. A new native thread
     // is checked again in prompt(), after its read-only launch has been recorded.
     if (!session.runtimeRef && this.readOnlyTask(session) && dshPermissionMode(session.options.permission) === "read-only") return;
-    if (currentMessagePurpose(this.store, session.id) === "inquiry" && this.store.getKv(`dsh-session-readonly:${session.id}`)?.value !== session.runtimeRef && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
+    const isReadOnlyThread = !!session.runtimeRef && (this.store.getKv(`dsh-session-readonly:${session.id}`)?.value === session.runtimeRef || this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value === session.runtimeRef);
+    if (session.runtimeRef && this.readOnlyTask(session) && !isReadOnlyThread) {
+      throw Object.assign(new Error("当前任务已收紧为只读，原有可写 DSH 线程无法可靠收紧，请新开只读会话继续。"), { code: "read_only" });
+    }
+    if (currentMessagePurpose(this.store, session.id) === "inquiry" && !isReadOnlyThread) {
       throw Object.assign(new Error("这个 DSH 会话保存的是可写权限，无法保证本轮只读询问；消息未发送。请在只读 DSH 会话中询问，或由主控明确以 work/reopen 继续工作。"), { code: "read_only" });
     }
   }
