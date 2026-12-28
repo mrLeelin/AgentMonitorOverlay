@@ -2,7 +2,11 @@ import { readOnlyBotPermission, supportsLeadRuntime, taskManagement, type BotLea
 import { BotLeadStore, leadSessionShape, manualLeadPermission, matchesLeadTerm } from "../store/bot-leads.js";
 import type { Store } from "../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../store/kv-keys.js";
+import { taskResults } from "../store/task-results.js";
 import { HostError } from "./shared.js";
+
+// Share lead-input turn tracking, including messages queued before a restart.
+export const GROUP_WORK_INPUT = "lead-input-group";
 
 export function appointmentRequired(taskId?: Id): never {
   const message = taskId
@@ -14,27 +18,34 @@ export function appointmentRequired(taskId?: Id): never {
 /** Check a prospective appointment or reparenting against both ends of the moved branch. */
 export function assertDistinctLeadChain(store: Store, task: Pick<Task, "id" | "managerTaskId">, botId?: Id): void {
   const records = new BotLeadStore(store);
+  const members = (card?: Task) => {
+    const latest=card && taskResults(store,card.id).at(-1);
+    return [...card?.capabilityBots ?? [], ...card?.botParticipation?.filter(ref => !ref.resultId && ref.workspaceId===card.workspaceId) ?? [],
+      ...latest?.state==="submitted" ? latest.participatingBots ?? [] : []];
+  };
   const ancestors = new Set<Id>(), visited = new Set([task.id]);
   for (let id = task.managerTaskId; id && !visited.has(id); id = store.getTask(id)?.managerTaskId) {
     visited.add(id);
+    for (const member of members(store.getTask(id))) ancestors.add(member.id);
     const bot = records.currentTerm(id)?.botId;
     if (bot) ancestors.add(bot);
   }
   const own = botId ?? records.currentTerm(task.id)?.botId;
+  const ownMembers = members(store.getTask(task.id));
+  const reviewers = new Set([...ancestors,...ownMembers.map(m=>m.id),...(own?[own]:[])]);
   const descendants = taskManagement(store.listTasks(), task.id).descendants;
   const duplicate = (own && ancestors.has(own)) || descendants.some((child) => {
     const bot = records.currentTerm(child.id)?.botId;
-    return bot && (bot === own || ancestors.has(bot));
+    return bot && reviewers.has(bot);
   });
   if (duplicate) throw new HostError("conflict", "同一管理链上的主控需要使用不同机器人。");
   // Bot 持卡 step 3 (2026-12-11): a Bot holding an execution card in the branch cannot manage it from above either, the
   // reverse of assertHolderOffChain. Covers appointing a lead over its own cards and moving a held card under it; the
   // card itself may be held by its new lead Bot (an execution card upgraded to a lead by the same Bot).
   const ownHolder = task.id ? executorBotId(store, task.id) : undefined;
-  const members = (card?: Task) => [...card?.capabilityBots ?? [], ...card?.botParticipation?.filter(ref => !ref.resultId) ?? []];
-  const held = (ownHolder && ancestors.has(ownHolder)) || members(store.getTask(task.id)).some(ref => ancestors.has(ref.id)) || descendants.some((child) => {
+  const held = (ownHolder && ancestors.has(ownHolder)) || ownMembers.some(ref => ancestors.has(ref.id)) || descendants.some((child) => {
     const bot = executorBotId(store, child.id);
-    return (bot && (bot === own || ancestors.has(bot))) || members(child).some(ref => ref.id === own || ancestors.has(ref.id));
+    return (bot && reviewers.has(bot)) || members(child).some(ref => reviewers.has(ref.id));
   });
   if (held) throw new HostError("conflict", "这个 Bot 持有这条管理链下的执行卡，不能再当它们的主控：主控没法验收自己的交付。");
 }

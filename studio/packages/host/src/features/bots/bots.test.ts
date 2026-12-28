@@ -1436,6 +1436,20 @@ it("stops only the group reply requested, including a message held behind a diff
   expect(turns).toHaveLength(2);
 }, 20_000);
 
+it("keeps group identity and rejects member changes together with a conflicting rename", () => {
+  const { host } = start();
+  const alpha = host.bots.save(input);
+  const beta = host.bots.save({ ...input, name: "回归审核员" });
+  const gamma = host.bots.save({ ...input, name: "测试员" });
+  const group = host.bots.saveGroup({ name: "界面设计", memberIds: [alpha.id, beta.id] });
+  host.bots.saveGroup({ name: "验收组", memberIds: [alpha.id, gamma.id] });
+  const memberIds = [beta.id, gamma.id];
+  expect(() => host.bots.patchGroup(group.id, { name: "验收组", memberIds })).toThrow("已有同名群组");
+  expect(host.bots.groups()).toContainEqual(group);
+  expect(host.bots.patchGroup(group.id, { name: "交互设计", memberIds })).toEqual({ id: group.id, name: "交互设计", memberIds });
+  expect(host.bots.patchGroup(group.id, { name: "体验设计" })).toEqual({ id: group.id, name: "体验设计", memberIds });
+});
+
 it("preserves ordinary group messages, update fields independently and retain historical replies when deleting members", async () => {
   const { host, store } = start();
   const alpha = host.bots.save(input);

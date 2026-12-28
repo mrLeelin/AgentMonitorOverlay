@@ -271,6 +271,7 @@ export class BotWork {
     const saved = this.read(botId);
     const receipt = saved.homeReceipts?.find(r => r.taskId === task.id && r.kind === (task.lead ? "lead" : "execute"));
     const start = saved.starts.find(r => r.taskId === task.id && r.workspaceId === task.workspaceId);
+    if (start?.operationId.startsWith("group:")) return;
     const id = receipt?.sessionId ?? start?.sessionId;
     if (!id) return;
     this.assertProject(botId, task.workspaceId);
@@ -612,14 +613,23 @@ export class BotWork {
     }
   }
 
-  private card(bot: Principal, task: Task, project: string, data: Saved, tasks: Task[], visible: Map<Id, Task>, sessions: Session[], topic?: string): BotWorkCard {
+  /** A person's group card uses the same progress rules, without exposing private follow or commission data. */
+  groupCards(roots: Task[], tasks: Task[], projects: Map<Id, string>): BotWorkCard[] {
+    const groups = this.sessionGroups(roots.map(t => t.id));
+    const visible = new Map(tasks.filter(t => !t.archivedAt && !t.remote && !t.botId && projects.has(t.workspaceId)).map(t => [t.id, t]));
+    const cards = roots.map(t => this.card(null, t, projects.get(t.workspaceId)!, { starts: [], follows: [] }, tasks, visible, groups.get(t.id) ?? []));
+    this.addProgress(cards, groups);
+    return cards;
+  }
+
+  private card(bot: Principal | null, task: Task, project: string, data: Saved, tasks: Task[], visible: Map<Id, Task>, sessions: Session[], topic?: string): BotWorkCard {
     const manager = task.managerTaskId && visible.get(task.managerTaskId);
     const origin = data.starts.find(r => r.taskId === task.id && r.workspaceId === task.workspaceId);
     const homeLead = task.lead && data.homeReceipts?.find(r => r.taskId === task.id && r.kind === "lead");
     const watch = data.follows.find(f => f.taskId === task.id && f.workspaceId === task.workspaceId && f.state !== "stopped");
     const roles: BotWorkRole[] = [];
-    if (task.holderBot?.id === bot.id) roles.push(task.lead ? "lead" : "execute");
-    if (!roles.length && task.capabilityBots?.some(member => member.id === bot.id)) roles.push("member");
+    if (bot && task.holderBot?.id === bot.id) roles.push(task.lead ? "lead" : "execute");
+    if (bot && !roles.length && task.capabilityBots?.some(member => member.id === bot.id)) roles.push("member");
     if (watch && (!roles.length || !watch.delivery && !roles.includes("execute"))) roles.push("follow");
     const latest = hasFormalReview(task) ? this.cb.latest(task.id) : undefined;
     const result = latest && (latest.managerTaskId ?? null) === (task.managerTaskId ?? null) ? latest : undefined;
@@ -653,7 +663,7 @@ export class BotWork {
       taskId: source.id, title: source.title, resultId: origin.resultId,
       current: !!basis && basis.id === origin.resultId && basis.state === "accepted" && this.cb.accepted(source, basis, tasks),
     } : undefined;
-    const executions = independentBotWork(task) && task.holderBot?.id === bot.id && !task.holderSwitch
+    const executions = bot && independentBotWork(task) && task.holderBot?.id === bot.id && !task.holderSwitch
       ? sessions.filter(s => s.kind === "main" && !s.parentId && s.writer === "workbench") : [];
     return { taskId: task.id, title: task.title, workspaceId: task.workspaceId, project, roles, column: task.column,
       ...(executions.length === 1 ? { executionSessionId: executions[0]!.id } : {}),
@@ -989,13 +999,13 @@ export class BotWork {
     });
   }
 
-  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void): Promise<BotWorkStartReceipt> {
+  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void, fromGroup = false): Promise<BotWorkStartReceipt> {
     return this.serial(id, async () => {
       const bot = this.bots.bot(id);
       this.assertActive(bot);
       const workspace = this.project(bot, boundedText(raw.workspaceId, "项目编号", 200));
       const requestedSession = raw.sessionId ? boundedText(raw.sessionId, "来源聊天", 200) : undefined;
-      const sessionId = continuation && requestedSession && !this.store.getSession(requestedSession) ? bot.homeSessionId ?? undefined : requestedSession ?? bot.homeSessionId ?? undefined;
+      const sessionId = fromGroup ? undefined : continuation && requestedSession && !this.store.getSession(requestedSession) ? bot.homeSessionId ?? undefined : requestedSession ?? bot.homeSessionId ?? undefined;
       if (sessionId && (!bot.taskId || this.store.getSession(sessionId)?.taskId !== bot.taskId)) throw new HostError("read_only", "请使用自己的聊天。");
       if (raw.attachments !== undefined && (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string"))) throw new HostError("bad_request", "任务附件无效。");
       const data: BotWorkStart = {
@@ -1035,7 +1045,7 @@ export class BotWork {
       let notice: SessionItem | undefined;
       await this.cb.create(bot, data, task => {
         // The callback runs in the new task's transaction, before a session can be started.
-        const origin = basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
+        const origin = fromGroup ? undefined : basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
         const required = repairChecks(data.text, origin);
         freezeBrief(this.store, task, origin, required);
         if (data.testScope) setTaskOwnership(this.store, task.id, { testScope: data.testScope });

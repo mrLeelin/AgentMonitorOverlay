@@ -231,6 +231,7 @@ export function updatedChatOptions(store: Store, session: Session, options: Sess
 }
 
 export function isReadOnlyTask(store: Store, taskId: Id | null, runtime: string, options: SessionOptions): boolean {
+  if (options.executionMode === "read-only") return true;
   if (!taskId) return false;
   const task = store.getTask(taskId);
   if (task?.lead || (task?.managerTaskId && options.permission === readOnlyBotPermission(runtime))) return true;

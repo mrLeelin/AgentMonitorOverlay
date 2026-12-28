@@ -57,6 +57,8 @@ export function toTask(r: Row): Task {
     ...(typeof r.executor_bot === "string" ? { executorBot: JSON.parse(r.executor_bot) as NonNullable<Task["executorBot"]> } : {}),
     ...held,
     ...(typeof r.assignment_mode === "string" ? { assignmentMode: r.assignment_mode as Task["assignmentMode"] } : {}),
+    ...(r.dispatch_permission === "read-only" || r.dispatch_permission === "workspace-write" || r.dispatch_permission === "full-access"
+      ? { dispatchPermission: r.dispatch_permission === "read-only" ? "read-only" as const : "workspace-write" as const } : {}),
     ...(typeof r.task_brief === "string" ? JSON.parse(r.task_brief) as Pick<Task, "originBrief" | "requiredChecks"> : {}),
     ...(typeof profile === "string" && profile ? { plannedModel: plannedModel(profile, { model, effort, fast }) } : {}),
     ...holderSwitch(r),

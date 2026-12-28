@@ -1,8 +1,17 @@
-import { route, type Route } from "../../http/route.js";
+import { obj, route, type Route } from "../../http/route.js";
+import { HostError } from "../../core/shared.js";
+import { GroupWork } from "./group-work.js";
 import type { HostService } from "../../service.js";
 
 export function botLeadsRoutes(host: HostService): Route[] {
+  const groupAction = (id: string) => {
+    if (!host.config.featureOn("botGroupWork")) throw new HostError("read_only", "群聊交办已关闭，可在设置的功能开关里恢复。");
+    return new GroupWork(host, id);
+  };
   return [
+    route("GET /api/bot-groups/:id/work", ({ params, query }) => new GroupWork(host, params.id!).board(query.get("picker") === "1" && host.config.featureOn("botGroupWork"))),
+    route("POST /api/bot-groups/:id/work/preview", ({ params, body }) => groupAction(params.id!).preview(obj(body))),
+    route("POST /api/bot-groups/:id/work/dispatch", ({ params, body }) => groupAction(params.id!).submit(obj(body))),
     route("POST /api/tasks/:id/lead-change", ({ params, body }) => host.botLeads.changeLocalLead(params.id, body)),
     route("GET /api/bot-leads/legacy-issues", () => host.botLeads.legacyIssues()),
     route("POST /api/bot-leads/appointments", ({ body }) => host.botLeads.appointFromUi(body)),

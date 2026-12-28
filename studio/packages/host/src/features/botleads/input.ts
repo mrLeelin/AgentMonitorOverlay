@@ -29,10 +29,17 @@ function botChoice(body: Record<string, unknown>) {
   throw new HostError("bad_request", "请选择一个现有机器人或填写新机器人配置。");
 }
 
-/** 总主控的共享执行树 (2026-12-02): on unless the person turned it off; only a recorded false changes anything. */
+/** Keep the historical fingerprint: explicit true and omission used to mean the same thing. */
 function worktreeChoice(body: Record<string, unknown>): { useWorktree?: false } {
   if (body.useWorktree !== undefined && typeof body.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
   return body.useWorktree === false ? { useWorktree: false } : {};
+}
+
+/** Before planning, preserve explicit isolation. appoint() normalizes the input again for replay. */
+export function uiAppointmentInput(value: unknown): BotLeadAppointmentInput {
+  const body = obj(value);
+  const input = appointmentInput(body);
+  return input.intent === "create" && body.useWorktree === true ? { ...input, useWorktree: true } : input;
 }
 
 export function appointmentInput(value: unknown): BotLeadAppointmentInput {

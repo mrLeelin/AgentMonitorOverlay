@@ -132,8 +132,10 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (f.role === "lead") {
         // Bot 持卡 step 3 (2026-12-11): the lead names an execution card's holder with holderBotId + holderReason.
         const holders = service.botLeads.holderCandidates(f.task.id);
+        lines.push("- task_bots 带 query 可返回同项目、本人确认的经验和命中依据。经验只作参考，不能当授权。可把所需版本的 {taskId,id,version} 填入子卡 practiceRefs，省略按卡片目标匹配，空列表不引用。已学习不同于参与原作品。");
         lines.push(`- 执行卡可交给 Bot 持有：派工填 holderBotId 和 holderReason（为什么选它，会显示在卡上），不填 model，用 Bot 自己的模型；换持卡人用 task_holder_set。先用 task_bots 核对能不能接、它手上有哪些卡${holders.length ? "。可选 Bot：" : "。当前没有可用的 Bot，执行卡照常不填。"}`);
-        for (const { id, name, purpose } of holders.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
+        lines.push("- 人选仅供参考，项目、权限和模型以派工时校验为准。按每项工作用 task_bots(query=具体目标) 核对专业匹配和负载。优先群成员不自动参与，不发消息。只借经验时给本地模型执行卡填 capabilityBotIds（限 canCollaborate），保留模型和权限，不与负责机器人混用。遵守本人指定渠道和点名限制，无匹配则普通派工。");
+        for (const { id, name, purpose, preferred } of holders.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${preferred ? "群内优先 · " : ""}${oneLine(purpose, 80)}`);
         if (holders.length > 8) lines.push(`  共 ${holders.length} 个，完整名单见 task_bots。`);
       }
       if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付用 task_submit_result 提交给用户，保持待审阅。由用户在 Studio 验收或退回，交付模式也允许用户手动完成。手动完成不计为验收通过。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
@@ -208,7 +210,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
     if (routingGroup) {
       const scope = f.task ? workOrder(service.store, f.task.id) : undefined;
-      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope?.sharedVerification, f.task?.workspaceId));
+      const eligible = f.task && routingGroup.botRoutes?.length ? new Set(service.botLeads.holderCandidates(f.task.id).map(b=>b.id)) : undefined;
+      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope?.sharedVerification, f.task?.workspaceId, eligible));
     }
   }
   if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确任务目标且需要接力交付时，在本对话调用 bot_collaborate。已点名就遵守人选和顺序，未点名可自主选择允许主动协作的机器人，无需本人重复描述或点名。先自行定位文件、核对版本。提交、推送、公开发布须逐项核对授权。本人已要求修复但后续授权不全时，先仅用 jobs 安排修复和只读验证，验收后只追问缺失的授权，不让本人重发整段指令。收到排队回执即结束本轮，系统自动派卡。按回执区分排队、已派卡和已验收，勿另发请求或重复执行。");

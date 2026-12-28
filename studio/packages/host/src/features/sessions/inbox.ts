@@ -8,9 +8,11 @@ import { Feature, type FeatureHost } from "../../core/feature.js";
 import type { SessionsFeature } from "./service.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { managesTask } from "../../core/role.js";
+import { activeManagementTerm, GROUP_WORK_INPUT, isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { ORDER_CHAT_INSTRUCTION, orderChatForRoot } from "../../store/work-order-identity.js";
-import { isBotHome } from "../botdata/data.js";
+import { enabledExecutorBot, isBotHome } from "../botdata/data.js";
+import { acceptsBotMessages, botCanSeeProject } from "@amo-studio/protocol";
 import { prepareCommunication, prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { recordCommunication } from "../../store/communication.js";
 
@@ -183,6 +185,24 @@ export class SessionInbox extends Feature<"sharedContext"> {
       await this.sessions.sendMessage(sessionId, text);
       return { delivered: true, waiting: 0 };
     }
+    const item = this.stage(s, text, relayFromSessionId, messageId, options);
+    if (this.pauses().has(sessionId)) this.tellPaused(sessionId);
+    await this.flush(sessionId);
+    const now = this.store.getItem(item.id);
+    return { delivered: now?.type === "user" && (now.delivery === undefined || now.delivery === "waiting"), waiting: this.held(sessionId).length };
+  }
+
+  /** Commit the link and held message together. The group work handler flushes only after commit. */
+  stageGroupWork(sessionId: Id, text: string, operationId: Id): Id {
+    const s = this.requireSession(sessionId);
+    if (!isLocalLeadSession(this.store, s)) throw new HostError("conflict", "本地主控已变化，请重新选择。");
+    return this.stage(s, text, undefined, GROUP_WORK_INPUT + "-local-" + operationId, {
+      purpose: "work", afterTurn: true, queuedSkillText: "", communication: { kind: "relay" },
+    }).id;
+  }
+
+  private stage(s: Session, text: string, relayFromSessionId: Id | undefined, messageId: Id | undefined, options: InboxMessageOptions) {
+    const sessionId = s.id;
     // Durable producers may retry after a Host restart: the same inbox row must not start another turn.
     messageId ??= options.prepared?.id;
     const existing = messageId ? this.store.getItem(messageId) : undefined;
@@ -205,10 +225,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     const item = existing ?? this.append(s, this.sessions.withContext(sessionId, role ? this.sessions.withRole(text, role.lines) : text), relayFromSessionId, messageId, options);
     if (!existing) role?.told();
     this.remember(sessionId);
-    if (this.pauses().has(sessionId)) this.tellPaused(sessionId);
-    await this.flush(sessionId);
-    const now = this.store.getItem(item.id);
-    return { delivered: now?.type === "user" && (now.delivery === undefined || now.delivery === "waiting"), waiting: this.held(sessionId).length };
+    return item;
   }
 
   private async dispatch(sessionId: Id, item: Extract<SessionItem, { type: "user" }>, options: { now?: boolean } = {}) {
@@ -546,6 +563,23 @@ export class SessionInbox extends Feature<"sharedContext"> {
   /** Rechecked at actual dispatch, including held messages surviving a Host restart or manual retry. */
   checkSource(item: SessionItem): void {
     this.validateProducerMessage(item);
+    if (item.id.startsWith(GROUP_WORK_INPUT + "-")) {
+      const s = this.store.getSession(item.sessionId);
+      const task = s?.taskId && this.store.getTask(s.taskId);
+      const local = item.id.startsWith(GROUP_WORK_INPUT + "-local-");
+      const term = !local && s && activeManagementTerm(this.store, s);
+      let valid = !!s && !!task && !task.managerTaskId && task.column === "doing" && (local ? isLocalLeadSession(this.store, s) : !!term);
+      if (term && task && valid) {
+        const project = this.store.getWorkspace(task.workspaceId);
+        const bot = enabledExecutorBot(this.store, term.botId);
+        valid = !!project && acceptsBotMessages(bot) && botCanSeeProject({ id: term.botId, preferences: bot.preferences }, project);
+      }
+      if (!valid) {
+        const reason = "原主控、工作范围或任务状态已变化，请回原卡核对要求。";
+        this.expire(item.id, reason);
+        throw new HostError("read_only", reason);
+      }
+    }
     if (item.type === "user" && item.delivery === "expired") throw new HostError("read_only", item.deliveryReason ?? "这条通知已过期，不能重新发送。");
     if (!this.f.sharedContext.validateMessage(item.sessionId, item.id)) { this.expire(item.id, "共同需求通知已失效，请读取当前任务的共同需求。"); throw new HostError("read_only", "共同需求通知已失效，请读取当前任务的共同需求。"); }
     if (item.type !== "user") return;

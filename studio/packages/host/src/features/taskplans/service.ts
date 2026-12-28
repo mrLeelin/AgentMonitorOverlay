@@ -1,4 +1,6 @@
 import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
+import { assertAutoMember, collaborators } from "../botdata/team-choice.js";
+import { bindPractices, plannedPractices } from "../botdata/experience.js";
 import { createHash } from "node:crypto";
 import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
@@ -94,7 +96,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     return this.assertManagementSession(sessionId, expectedTerm);
   }
 
-  private checkProjectScope(manager: Task, workspaceId: Id): void {
+  checkProjectScope(manager: Task, workspaceId: Id): void {
     if (workspaceId === manager.workspaceId) return;
     const tasks = this.store.listTasks(), root = managementRoot(tasks, manager.id);
     if (root && tasks.some((task) => task.workspaceId === workspaceId && managementRoot(tasks, task.id)?.id === root.id)) return;
@@ -177,6 +179,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
    */
   async holderExecutor(botId: Id, card: { workspaceId: Id; managerTaskId: Id | null; executionPermission?: TaskPlanExecutionPermission; networkAccess?: boolean }, source: TaskHolderSource, generation = 1): Promise<TaskExecutor> {
     const executor = this.f.tasks.botExecutor(botId, source, generation);
+    if (source !== "person" && card.managerTaskId) assertAutoMember(this.store, card.managerTaskId, card.workspaceId, botId);
     assertHolderOffChain(this.store, card.managerTaskId, botId);
     const name = executor.bot.name;
     const refusal = workspaceBotRefusal(this.store, card.workspaceId, botId, name);
@@ -188,7 +191,23 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (error instanceof HostError) throw new HostError("bad_request", `Bot「${name}」的模型渠道不支持这张卡的「${label}」授权，换一个 Bot，或先改这张卡的派工权限。`);
       throw error;
     });
-    return assignedExecutor(this.store, { ...executor, options: { ...executor.options, permission } }, card.workspaceId, card.executionPermission);
+    if (source !== "person" && card.managerTaskId) {
+      const current=assertAutoMember(this.store,card.managerTaskId,card.workspaceId,botId);
+      if (current.profileId!==executor.profileId) throw new HostError("conflict","机器人渠道已变化，请重新核对。");
+    }
+    const resolved = assignedExecutor(this.store, { ...executor, options: { ...executor.options, permission } }, card.workspaceId, card.executionPermission);
+    const manager = card.managerTaskId && this.store.getTask(card.managerTaskId);
+    if (manager && card.executionPermission === "workspace-write" && !workOrder(this.store,manager.id)) {
+      if (resolved.assignment && resolved.assignment.permission === "read-only") throw new HostError("read_only","机器人接单授权为只读，不能接开发卡。");
+      const rule = dispatchExecutionRule(this.store,manager,card.workspaceId);
+      if (resolved.assignment?.mode === "project") {
+        if (!rule || rule.mode==="read-only") throw new HostError("read_only","该项目没有可用的执行授权。");
+        assertProjectAssignment(resolved,rule.mode);
+      } else if (rule && (rule.mode==="read-only" || resolved.options.permission==="read-only")) {
+        throw new HostError("read_only","当前授权只读，无法接手开发卡。");
+      }
+    }
+    return resolved;
   }
 
   validateChecker(task: Task) {
@@ -322,6 +341,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (declinesRouteBot && !routeBotId) throw new HostError("bad_request", `task ${key}: holderBotId: null 只用于派工组里交给 Bot 的路线，表示这张卡不用那个 Bot；其他执行卡不填 holderBotId。`);
       if (declinesRouteBot && !holderReason) throw new HostError("bad_request", `task ${key}: 不用路线的 Bot 时要写 holderReason：为什么不用它。`);
       const holderBotId = declinesRouteBot ? undefined : namedBotId ?? routeBotId;
+      if (t.capabilityBotIds !== undefined && (!managedWorker || plane || holderBotId))
+        throw new HostError("bad_request", "协作能力只能派给本地由模型负责的执行卡，不能同时指定负责机器人。");
+      const capabilityBotIds = t.capabilityBotIds === undefined ? undefined :
+        collaborators(this.store, facts.task!.id, workspaceId, t.capabilityBotIds).map(ref => ref.id);
+      if (t.practiceRefs !== undefined && (!managedWorker || plane)) throw new HostError("bad_request","项目经验只能用于本地受管执行卡。");
+      const practiceRefs = t.practiceRefs === undefined ? undefined : plannedPractices(this.store, workspaceId, t.practiceRefs);
       const fromRoute = !!holderBotId && holderBotId === routeBotId;
       const routeLabel = routed ? `派工组「${routed.group.name}」的路线「${routed.routeKey}（${routed.behavior?.name ?? "兜底"}）」` : "";
       const holder = holderBotId ? await this.holderExecutor(holderBotId, { workspaceId, managerTaskId: facts.task!.id, executionPermission, networkAccess: t.networkAccess === true }, fromRoute ? "route" : "lead").catch((error: unknown) => {
@@ -398,7 +423,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionRule ? { executionRule } : {}), ...(t.networkAccess === false ? { requireOffline: true } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
+      tasks.push({ key, title, workspaceId, ...(practiceRefs ? { practiceRefs } : {}), ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionRule ? { executionRule } : {}), ...(t.networkAccess === false ? { requireOffline: true } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
     }
     checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -495,7 +520,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.executionRule ? { executionRule: original.executionRule } : {}), ...(original.requireOffline ? { requireOffline: true } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(original.practiceRefs ? { practiceRefs: original.practiceRefs } : {}), ...(original.capabilityBotIds ? { capabilityBotIds: original.capabilityBotIds } : {}), ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.executionRule ? { executionRule: original.executionRule } : {}), ...(original.requireOffline ? { requireOffline: true } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.topicPrerequisites(plan.topicId));
@@ -536,6 +561,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         if (!t.leadBotId) throw new HostError("bad_request", "请先为旧专题提案中的主控选择负责机器人。");
       }
       if (t.leadBotId && !this.appointPlannedLead) throw new HostError("conflict", "当前无法任命中控机器人。");
+      if (t.leadBotId && manager && !plane) assertAutoMember(this.store,manager.id,t.workspaceId,t.leadBotId);
       if (t.lead && !t.leadBotId) {
         if (!t.profileId) throw new HostError("bad_request", "请选择二级主控的模型渠道。");
         this.requireDispatchProfile(t.profileId, true);
@@ -558,7 +584,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       holders.set(t.key, { ...executor, ...(t.holderReason ? { reason: t.holderReason } : {}) });
     }
-    const checkDispatch = kept.some(t => requestedPaths(t).length)
+    const checkDispatch = leadBases.size || kept.some(t => requestedPaths(t).length)
       ? await this.worktrees.preflightDispatch(kept, plane, leadRoot?.id, leadBases) : undefined;
     if (checkDispatch && this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未登记新的派工路径。");
     if (manager) this.f.topics.leadTopicTitle(manager.id, plan.topicTitle);
@@ -592,6 +618,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       for (const t of kept) {
         const description = taskDescription(t);
+        if (t.capabilityBotIds) collaborators(this.store, manager?.id ?? null, t.workspaceId, t.capabilityBotIds);
+        if (t.holderBotId) assertAutoMember(this.store, manager?.id ?? null, t.workspaceId, t.holderBotId);
         if (t.executionRule) {
           const now = manager && dispatchExecutionRule(this.store, this.requireTask(manager.id), t.workspaceId);
           if (!now || now.source !== t.executionRule.source || now.mode === "read-only" ||
@@ -602,12 +630,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           workspaceId: t.workspaceId,
           topicId,
           managerTaskId: manager?.id ?? null,
+          ...(t.capabilityBotIds ? { capabilityBotIds: t.capabilityBotIds } : {}),
           ...(t.lead ? { lead: true } : {}),
           ...(t.lead && !t.leadBotId ? { leadMode: "local" as const } : {}),
           ...(description ? { description } : {}),
           column: "todo",
           ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}),
         }, (created) => {
+          if (t.executionPermission) setTaskExecutionPermission(this.store, created.id, t.executionPermission);
           const origin = manager?.originBrief?.workspaceId === created.workspaceId ? manager.originBrief : undefined;
           const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
           const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
@@ -622,6 +652,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
             }
           }
           freezeBrief(this.store, created, origin, criteria, runtimeChecks);
+          if (manager && !plane && !t.lead) bindPractices(this.store, created, t.practiceRefs);
           if (!plan.planePlanHash) saveAssignment(this.store, created.id, t.firstMessage || this.startInstruction(created));
           if (t.leadBotId) this.appointPlannedLead!(created, t.leadBotId, plan.id, t.key, run);
           else if (t.routeKey) setTaskDispatchRoute(this.store, created.id, t.routeKey, t.routeBotDeclined ? t.holderReason : undefined);
@@ -635,7 +666,6 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
             saveTaskExecutor(this.store, created.id, holder);
           }
         }, plane?.planHash, run && t.profileId && !t.leadBotId ? plannedModel(t.profileId, t.options) : undefined);
-        if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
         if (t.networkAccess && manager) setTaskExecutionNetworkAccess(this.store, task.id, manager.id);
         setTaskOwnership(this.store, task.id, t);
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
@@ -879,6 +909,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   private verifyDispatch(entry: PendingStart, expected: readonly TaskResult[]): void {
     const task = this.store.getTask(entry.taskId);
     if (this.pending()[entry.taskId]?.planId !== entry.planId || !this.validStart(entry, task) || this.pausedStart(entry)) throw new HostError("conflict", START_HELD);
+    if (task.capabilityBots?.length && task.managerTaskId) {
+      const automatic = task.capabilityBots.filter(b=>b.delegated);
+      if (automatic.length) collaborators(this.store, task.managerTaskId, task.workspaceId, automatic.map(b => b.id));
+    }
+    if (task.holderBot && task.managerTaskId && task.holderSource !== "person") assertAutoMember(this.store, task.managerTaskId, task.workspaceId, task.holderBot.id);
     const deps = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
     if (deps.some((dep) => !dep || !this.finished(dep, task))) throw new HostError("conflict", START_HELD);
     const results = deps.flatMap((dep) => this.acceptedPrerequisite(task.id, dep!.id)?.id ?? []);

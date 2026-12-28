@@ -9,6 +9,7 @@ import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { DIRECT_WORKTREE_PREFIX, worktreePathKey } from "../checkout/registry.js";
 import { foreignOutcomePath, outcomeFileScope, privateOutcomePath, realOutcomeFile } from "./outcome-paths.js";
+import { conclusions, retainedSource } from "../botdata/experience.js";
 
 type Input = Record<string, unknown>;
 type Content = Omit<OutcomeLibraryPreview, "entry" | "revision">;
@@ -225,7 +226,8 @@ export class OutcomeLibrary {
         }
       }
     }
-    for (const note of this.conclusions(task.id)) if (note.workspaceId === project.id) {
+    for (const note of conclusions(this.store,task.id)) if (note.workspaceId === project.id &&
+      (!note.experience || note.experience.enabled && retainedSource(this.store,note.experience))) {
       rows.push({ entry: make("conclusion/" + note.id, note.title, "结论", note.at, "已保存 · " + shortId(note.id)),
         search: note.text, open: () => ({ text: note.text }) });
     }

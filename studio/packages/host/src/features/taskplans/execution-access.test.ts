@@ -230,6 +230,45 @@ it("applies ordinary desktop defaults only to new personal work", async () => {
   expect((await create(false)).session?.options.executionMode).toBeUndefined();
 });
 
+it("keeps channel preferences and old presets out of the ordinary desktop session's grant", async () => {
+  store.setKv("settings:model-prefs", JSON.stringify({ local: { permission: "full-auto", effort: "low" } }));
+  store.setKv("settings:presets", JSON.stringify([{ id: "old", profileId: "local", name: "旧预设", options: { permission: "full-auto", model: "fake-model" } }]));
+  expect(host.config.settings().modelPrefs.local).toEqual({ effort: "low" });
+  expect(host.config.settings().presets[0]?.options).toEqual({ model: "fake-model" });
+  host.config.updateSettings({ presets: [{ profileId: "local", name: "旧客户端", options: { model: "fake-model", permission: "full-auto" } }] });
+  expect(JSON.parse(store.getKv("settings:presets")!.value)[0].options).toEqual({ model: "fake-model" });
+  permission("read-only");
+  const create = (options = {}) => host.tasks.createTask({ workspaceId: ws.id, firstSession: { profileId: "local", text: "查看", options } }, undefined, undefined, true);
+  const count = store.listTasks().length;
+  await expect(create({ permission: "full-auto" })).rejects.toThrow(/超出/);
+  expect(store.listTasks()).toHaveLength(count);
+  const { session } = await create();
+  await wait(session!.id);
+  expect(session!.options).toMatchObject({ permission: "read-only", executionMode: "read-only" });
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  expect(() => host.sessions.updateSessionOptions(session!.id, { permission: "full-auto" })).toThrow(/超出/);
+  const reset = await host.sessions.updateSessionOptions(session!.id, { permission: null });
+  expect(reset.options).toMatchObject({ permission: "read-only", executionMode: "read-only" });
+  await expect(host.tasks.addSession(session!.taskId!, { profileId: "local", options: { permission: "workspace-write" } }, undefined, undefined, true)).rejects.toThrow(/超出/);
+  expect(store.listSessions({ taskId: session!.taskId! })).toHaveLength(1);
+});
+
+it("can narrow a standard session but not turn a model or approval choice into full access", async () => {
+  permission("standard");
+  const { session } = await host.tasks.createTask({ workspaceId: ws.id, firstSession: { profileId: "local", text: "测试" } }, undefined, undefined, true);
+  await wait(session!.id);
+  for (const permission of ["ask", "on-request", "auto-review", "full-auto"]) {
+    expect(() => host.sessions.updateSessionOptions(session!.id, { permission })).toThrow(/超出/);
+  }
+  const strict = await host.sessions.updateSessionOptions(session!.id, { permission: "read-only" });
+  expect(strict.options.executionMode).toBe("read-only");
+  const restored = await host.sessions.updateSessionOptions(session!.id, { permission: null });
+  expect(restored.options.executionMode).toBe("standard");
+  permission("read-only");
+  const changed = await host.sessions.updateSessionOptions(session!.id, { model: "fake-slow" });
+  expect(changed.options).toMatchObject({ executionMode: "read-only", permission: "read-only" });
+});
+
 it("rejects a device's new session and existing sends and keeps duty off the desktop's grant", async () => {
   const { s, taskId } = await dispatch("device");
   apply([taskId], "full");

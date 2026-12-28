@@ -12,6 +12,9 @@ import { Store } from "../../store/store.js";
 import { setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { team, teamRoles } from "../bots/team.js";
+import { rememberGroup } from "../botdata/team-choice.js";
+import { Experiences } from "../bots/experiences.js";
+import { practiceRef, bindings, currentPractices } from "../botdata/experience.js";
 
 // 主控怎么选持卡人 (Bot 持卡 step 3, 2026-12-11, plans/bot-card-holder.md): holderBotId on dispatch, task_bots and
 // task_holder_set, all through the same 持卡人硬检查.
@@ -153,6 +156,39 @@ it("lists candidates with why a Bot cannot hold the card and whose cards write t
   expect(short).not.toContain(leadBotId());
 });
 
+it("prefers current members of the original group without waking them or borrowing reviewers", async () => {
+  const artist = service.bots.save({ ...bot, name:"武器美术", purpose:"近防炮射击表现" });
+  const userOnly = service.bots.save({ ...bot, name:"生图", purpose:"仅在本人点名时使用。禁止自动调用。" });
+  const other = service.bots.save({ ...bot, name:"后来加入" });
+  const group = service.bots.saveGroup({ name:"游戏", memberIds:[artist.id,userOnly.id] });
+  rememberGroup(store,leadTask,group.id);
+  expect(service.botLeads.holderCandidates(leadTask.id)[0]).toMatchObject({id:artist.id,preferred:true});
+  expect(store.getTask(leadTask.id)?.capabilityBots).toBeUndefined();
+  expect(service.bots.requests(null)).toHaveLength(0);
+  const choices = await service.botLeads.holderChoices(leadSession.id,{ query:"调整近防炮" });
+  expect(choices.bots[0]).toMatchObject({botId:artist.id,preferred:true,matches:["近防炮"]});
+  expect(choices.bots.find(b => b.botId===userOnly.id)).toMatchObject({canCollaborate:false,canHold:false});
+  await expect(dispatch({capabilityBotIds:[userOnly.id]})).rejects.toThrow("点名");
+  service.bots.patchGroup(group.id,{memberIds:[other.id,userOnly.id]});
+  expect(service.botLeads.holderCandidates(leadTask.id).some(b=>b.preferred)).toBe(false);
+  service.tasks.changeCapability(leadTask.id,{add:artist.id});
+  expect(service.botLeads.holderCandidates(leadTask.id).some(b=>b.id===artist.id)).toBe(false);
+  await expect(dispatch({capabilityBotIds:[artist.id]})).rejects.toThrow("直属主控");
+});
+
+it("attaches collaborators before startup, preserving the worker model, and fingerprints the choice", async () => {
+  const a = service.bots.save({ ...bot, name:"战斗", profileId:"p-claude" });
+  const other = service.bots.save({ ...bot, name:"场景" });
+  const data = { ...card({capabilityBotIds:[a.id,a.id]}), operationKey:"caps" };
+  const plan = await service.taskPlans.propose(leadSession.id,data);
+  const task = store.getTask(plan.created![0]!.taskId)!;
+  expect(task.capabilityBots).toEqual([{id:a.id,name:a.name,delegated:true}]);
+  expect(task.holderBot).toBeUndefined();
+  expect(plan.tasks[0]?.profileId).toBe("p-ds");
+  await expect(service.taskPlans.propose(leadSession.id,{...card({capabilityBotIds:[other.id]}),operationKey:"caps"})).rejects.toThrow("operationKey");
+  await expect(dispatch({holderBotId:other.id,holderReason:"one",capabilityBotIds:[a.id]})).rejects.toThrow("不能同时");
+});
+
 it("lets only the card's direct lead switch its holder, with a reason", async () => {
   const first = service.bots.save({ ...bot, name: "甲" });
   const second = service.bots.save({ ...bot, name: "乙", model: "b-model" });
@@ -168,6 +204,47 @@ it("lets only the card's direct lead switch its holder, with a reason", async ()
   expect(old).toMatchObject({ holderRetired: true, archivedAt: expect.any(String) });
   expect(fresh!.holderRetired).toBeUndefined();
 });
+
+it("offers only matching versioned project practices and verifies only actual accepted evidence", async () => {
+  const task=store.createTask({title:"攻击版",workspaceId:alpha.id,column:"done"});
+  const api=new Experiences(service,r=>service.outcomeLibrary.preview(r),r=>service.outcomes.preview(r));
+  const note=service.outcomeLibrary.saveConclusion({workspaceId:alpha.id,taskId:task.id,title:"连射手感",text:"射击散布逐渐增大"});
+  const pick={workspaceId:alpha.id,taskId:task.id,entryId:note.id};
+  const source={...pick,revision:service.outcomeLibrary.preview(pick).revision};
+  const student=service.bots.save({...bot,name:"测试学习者"});
+  const input={...api.draft(source),topics:["近防炮","连射散布"],check:"比较前后画面",operationId:"remember",enabled:true,learners:[student.id],authorIds:[]};
+  expect(()=>api.save({...input,authorIds:[student.id]})).toThrow("未参与");
+  const saved=api.save(input);
+  expect(api.save(input)).toEqual(saved);
+  expect(service.orchestration.results(task.id)).toHaveLength(0);
+  const choices=await service.botLeads.holderChoices(leadSession.id,{query:"调优近防炮表现"});
+  expect(choices.experiences.map(x=>x.method)).toEqual([input.method]);
+  expect(choices.bots.find(b=>b.botId===student.id)?.examples).toMatchObject([{relation:"已学习"}]);
+  const unrelated=await dispatch({title:"地图",firstMessage:"调整地图",ownedPaths:["map"]});
+  expect(bindings(store,unrelated.id)).toEqual([]);
+  const child=await dispatch({title:"调优近防炮",firstMessage:"保持连射散布",ownedPaths:["tank"]});
+  expect(child.holderBot).toBeUndefined();
+  expect(bindings(store,child.id).map(r=>r.id)).toEqual([saved.id]);
+  const view=()=>api.list({workspaceId:alpha.id,taskId:child.id}).uses[0];
+  await vi.waitFor(()=>expect(view()?.state).toBe("provided"),{timeout:8000});
+  const worker=store.listSessions({taskId:child.id})[0]!;
+  const ref=practiceRef(saved);
+  const checks=[{criterion:input.check,status:"verified" as const,detail:"已对照两次取样"}];
+  const submit=(checkIndex:number)=>service.orchestration.submit(worker.id,"武器效果","已附逐帧结果",{
+    acceptanceChecks:checks,practiceUses:[{...ref,applied:"按建议处理连射扩散",checkIndex}],
+  });
+  expect(()=>submit(8)).toThrow("检查项");
+  const result=submit(0);
+  expect(view()?.state).toBe("adopted");
+  service.orchestration.review(leadSession.id,result.id,true,"逐项核对已通过");
+  expect(view()).toMatchObject({state:"verified",proof:expect.stringContaining("取样")});
+  const second=api.save({...input,operationId:"disable",expected:ref,enabled:false});
+  expect(second.history).toHaveLength(1);
+  expect(view()?.state).toBe("disabled");
+  expect(currentPractices(store,child)?.live).toEqual([]);
+  expect(()=>api.save({...input,expected:ref,operationId:"stale"})).toThrow();
+  await expect(dispatch({title:"另一个武器",practiceRefs:[ref]})).rejects.toThrow("停用");
+},20000);
 
 // Bot 持卡 step 4 (2026-12-11): a 主控派工组 route handed to a Bot puts that Bot on the card.
 function routeToBot(botId: string) {
@@ -260,6 +337,8 @@ it("refuses a Bot off the project's 可接卡 list on dispatch, 换持卡人, ca
   // A planned card in another project is checked against that project's list (empty: every Bot).
   mkdirSync(join(root, "beta"));
   const beta = store.addWorkspace({ path: join(root, "beta"), name: "beta" });
+  // A different project's roster only applies after it joins this management tree.
+  store.createTask({title:"授权范围内的另一项目",workspaceId:beta.id,topicId:topic.id,managerTaskId:leadTask.id});
   const there = await service.botLeads.holderChoices(leadSession.id, { project: beta.name, permission: "workspace-write" });
   expect(there.bots.find((item) => item.botId === second.id)).toMatchObject({ canHold: true });
   await expect(service.tasks.createTask({ title: "人选乙", workspaceId: alpha.id, executorBotId: second.id, firstSession: { profileId: "p-ds", text: "做" } })).rejects.toThrow("可接卡");

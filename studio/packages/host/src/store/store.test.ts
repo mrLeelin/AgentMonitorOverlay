@@ -81,7 +81,13 @@ it("reuses the fixed task and session queries while observing writes, deletions 
   } finally { spy.mockRestore(); }
 });
 
+// These fixtures rewind the migration ledger and must drop the corresponding v67 field as well.
+function removeCheckoutMode(store: Store): void {
+  store.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN checkout_mode");
+}
+
 function removeBotReplyAttentionSchema(store: Store): void {
+  removeCheckoutMode(store);
   // These fixtures replay migrations 62 and 63. Keeping the v63 table would add effort twice.
   store.db.exec("DROP TABLE tm_preferences; ALTER TABLE sessions DROP COLUMN previous_attention_at; ALTER TABLE sessions DROP COLUMN reply_reported;");
 }
@@ -192,6 +198,7 @@ describe("Store", () => {
     const path = tempDbPath();
     const old = makeStore(path);
     const { ws, main } = seed(old);
+    removeCheckoutMode(old);
     old.db.exec("DROP INDEX items_with_files; DELETE FROM schema_migrations WHERE version >= 64");
     const item = old.appendItem({ type: "tool", name: "edit", status: "completed", summary: "change",
       id: "edit", sessionId: main.id, createdAt: "2026-12-23T00:00:00Z",
@@ -218,6 +225,7 @@ describe("Store", () => {
   it("upgrades long histories for indexed status checks and ordered outcome discovery", () => {
     const path = tempDbPath(), old = makeStore(path);
     const { main, other } = seed(old);
+    removeCheckoutMode(old);
     old.db.exec("DROP INDEX items_kind; DROP INDEX items_plan; DELETE FROM schema_migrations WHERE version >= 65");
     const base = { sessionId: main.id, createdAt: "2026-10-12T10:00:00.000Z" };
     const reply = old.appendItem({ ...base, id: "reply", type: "agent", markdown: "[doc](doc.md)", streaming: false });
@@ -524,7 +532,7 @@ describe("Store", () => {
 
     const migrated = makeStore(path);
     expect(migrated.schemaVersion()).toBe(MIGRATIONS.length);
-    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1, archived_at: null, start_branch: null });
+    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1, archived_at: null, start_branch: null, checkout_mode: null });
   });
 
   it("adds deferred first-message attachment storage without changing existing task data", () => {

@@ -481,4 +481,6 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX IF NOT EXISTS communication_seen ON communication_events(session_id, epoch, digest);
   CREATE INDEX IF NOT EXISTS items_compaction ON items(session_id, seq) WHERE type='compaction';
   `,
+  // 67: Freeze the development checkout at intake, independently of Unity verification.
+  teamSchema[67],
 ];

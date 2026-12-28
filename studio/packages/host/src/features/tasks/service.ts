@@ -9,9 +9,10 @@ import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, 
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
+import { rememberGroup } from "../botdata/team-choice.js";
+import { bindPractices, refreshPendingPractices } from "../botdata/experience.js";
 import { assignedExecutor, cardPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
-import { executionPermissionId } from "@amo-studio/protocol";
-import { executionGrant, pendingExecutionCommand, projectExecutionRule } from "../../store/execution-policy.js";
+import { executionGrant, pendingExecutionCommand, projectExecutionRule, requireModelExecution } from "../../store/execution-policy.js";
 import { readBotFiles } from "../botdata/files.js";
 import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
@@ -24,7 +25,7 @@ import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchive
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
 import { directTaskCwd, rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
-import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { checkCheckoutMode, resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { assignmentContext, prepareCommunication, type CommunicationSpec } from "../../core/communication.js";
@@ -380,9 +381,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (input.capabilityBotIds !== undefined) this.resolveCapabilities(input.capabilityBotIds, workspace.id);
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     const leadBranch = input.leadBranch;
-    const startTree = localLead && !input.managerTaskId ? this.startLeadTree : undefined;
+    const planTree = localLead && !input.managerTaskId ? this.planLocalLead : undefined;
+    const leadCheckoutMode = checkCheckoutMode(input.leadCheckoutMode, !!planTree && !!topic && !isCommon(workspace) && input.leadWorktree !== false);
+    if (input.leadWorktree === true && !planTree) throw new HostError("bad_request", "当前任务不能创建主控独立工作树。");
     if (leadBranch !== undefined) {
-      if (!startTree || !topic || isCommon(workspace) || typeof leadBranch !== "string" || !leadBranch) {
+      if (!planTree || !topic || isCommon(workspace) || typeof leadBranch !== "string" || !leadBranch) {
         throw new HostError("bad_request", "选择主控起始分支需要指定 Git 项目和专题。");
       }
       if (input.leadWorktree === false && !input.firstSession) throw new HostError("bad_request", "在项目原目录切换分支需要直接开始任务。");
@@ -392,9 +395,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
     }
     if (input.firstSession) {
       const profile = this.requireProfile(input.firstSession.profileId);
-      if (fromPerson && !executor && !localLead && !input.managerTaskId && !input.firstSession.resumeFrom && !input.firstSession.options?.permission) {
+      if (fromPerson && !executor && !input.lead && !input.firstSession.resumeFrom) {
         const rule = projectExecutionRule(this.store, workspace.id);
-        if (rule && !executionPermissionId(rule.mode, profile.runtime)) throw new HostError("bad_request", "此渠道不能按项目的执行权限工作，请选择兼容渠道或明确选择会话权限。");
+        if (rule) requireModelExecution(rule.mode, profile.runtime, sessionOptions(input.firstSession.options).permission);
       }
       if (localLead) this.checkLocalLeadInput(input.firstSession);
       if (input.firstSession.workspaceId && input.firstSession.workspaceId !== workspace.id) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
@@ -405,6 +408,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     }
     if (input.column !== undefined && !TASK_COLUMNS.includes(input.column)) throw new HostError("bad_request", `unknown column ${String(input.column)}`);
     const leadBase = leadBranch === undefined ? undefined : await resolveProjectBranch(workspace.path, leadBranch);
+    const startTree = planTree ? await planTree(workspace, input.leadWorktree, leadBase, leadCheckoutMode) : undefined;
     let worktree: Awaited<ReturnType<typeof createForkWorktree>> | undefined;
     if (input.worktree !== undefined) {
       if (!input.worktree || typeof input.worktree !== "object" || Array.isArray(input.worktree) || (input.worktree.branch !== undefined && typeof input.worktree.branch !== "string") || (input.worktree.commit !== undefined && typeof input.worktree.commit !== "string") || (input.worktree.sparse !== undefined && typeof input.worktree.sparse !== "boolean")) {
@@ -414,7 +418,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
         throw new HostError("bad_request", "新建工作树需要选择 Git 项目，并直接开始新的会话。");
       }
       const settings = resolveProjectWorktreeSettings(this.store, workspace.id);
-      const sparse = input.worktree.sparse ?? settings.checkoutMode !== "full";
+      const sparse = input.worktree.sparse ?? settings.checkoutMode === "sparse";
       worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit, {
         settings,
         checkout: !sparse ? { kind: "full" } : {
@@ -437,11 +441,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
       } : link;
       // 总主控的共享执行树 (2026-12-02): a top local lead records with the task where its tree works: one shared tree, or
       // (the person turned it off) everyone in the project folder.
-      const record = startTree ? (created: Task) => { bind?.(created); startTree(created.id, input.leadWorktree !== false, leadBase); } : bind;
+      const record = startTree ? (created: Task) => { bind?.(created); startTree(created.id); } : bind;
       // Making the checkout awaited: a lead above may have recorded its policy meanwhile (the catch removes the checkout).
       if (worktree && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
       if (leadBranch !== undefined && input.leadWorktree === false) await switchProjectBranch(workspace.path, leadBranch);
-      const create = () => this.createTaskRecord({ ...input, title: input.title?.trim() || withoutRoutingBrief(input.firstSession?.text ?? "").trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
+      const create = () => this.createTaskRecord({ ...input, title: input.title?.trim() || withoutRoutingBrief(input.firstSession?.text ?? "").trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record, undefined, undefined, input.firstSession?.text);
       const first = input.firstSession ?? { profileId: "" };
       let session: Session | null;
       if (this.resumeFrom(first)) {
@@ -566,7 +570,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   }
 
   /** The same task creation rules, without a runtime await: plans can file their whole split atomically. */
-  createTaskRecord(input: Omit<NewTaskInput, "firstSession">, link?: (task: Task) => void, planePlanHash?: string, queuedModel?: Task["plannedModel"]): Task {
+  createTaskRecord(input: Omit<NewTaskInput, "firstSession">, link?: (task: Task) => void, planePlanHash?: string, queuedModel?: Task["plannedModel"], openingText?:string): Task {
     if (input.leadMode !== undefined && (input.leadMode !== "local" || input.lead !== true)) throw new HostError("bad_request", "主控任务设置无效。");
     const localLead = input.leadMode === "local";
     if (input.lead === true && !localLead && !link) appointmentRequired();
@@ -593,21 +597,27 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const placeOnStart = !!topic && column !== "todo";
     const center = input.canvasCenter;
     if (center !== undefined && (!topic || !Number.isFinite(center?.x) || !Number.isFinite(center?.y))) throw new HostError("bad_request", "请选择有效的专题和画布位置。");
-    const task = order || managedCard || link || placeOnStart || center || input.capabilityBotIds?.length ? this.host.transaction(() => {
+    // A plain card without a topic also needs its experience version before the first session starts.
+    const task = this.host.transaction(() => {
       const created = create();
+      if (input.preferredBotGroupId !== undefined) {
+        if (!localLead || typeof input.preferredBotGroupId !== "string") throw new HostError("bad_request", "仅本机总主控可指定推荐群组。");
+        rememberGroup(this.store, created, input.preferredBotGroupId);
+      }
       if (input.capabilityBotIds?.length) {
         const refs = this.resolveCapabilities(input.capabilityBotIds, workspace.id);
         for (const ref of refs) assertHolderOffChain(this.store, managerTaskId, ref.id);
-        this.store.setKv(TASK_CAPABILITIES_PREFIX + created.id, JSON.stringify(refs));
+        this.store.setKv(TASK_CAPABILITIES_PREFIX + created.id, JSON.stringify(queuedModel && managerTaskId ? refs.map(ref=>({...ref,delegated:true})) : refs));
       }
       order?.recordMember(created.id);
       link?.(created);
+      if (!created.managerTaskId && !order) bindPractices(this.store, openingText ? {...created,firstMessage:openingText} : created);
       if (created.lead && !localLead && !appointments.currentTerm(created.id)) appointmentRequired(created.id);
       if (managedCard) this.f.canvases.ensureManagementCards(created.id, center);
       else if (placeOnStart) this.f.canvases.setTaskOnCanvas(created.id, { onCanvas: true }, center);
       else if (center) this.store.setKv(canvasCenterKey(created.id), JSON.stringify({ x: center.x, y: center.y }));
       return this.store.getTask(created.id)!;
-    }) : create();
+    });
     // The queue is committed after all dependency ids are known. Include its model on the first board event.
     this.publish({ type: "task.upserted", task: queuedModel && !task.holderBot ? { ...task, plannedModel: queuedModel } : task });
     return task;
@@ -738,6 +748,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
       const movingLocalLead = current.leadMode === "local" && clean.topicId !== undefined;
       if (!movingLocalLead && clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
       const task = this.store.updateTask(id, clean);
+      if (movingProject || clean.title !== undefined || clean.firstMessage !== undefined || clean.description !== undefined)
+        refreshPendingPractices(this.store,task);
       if (movingLocalLead && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
       // A former lead can load writable tools as a worker. Its old isolation proof must not survive another promotion.
       if (clean.lead === false && current.lead) {
@@ -1033,7 +1045,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   /** What nothing was chosen for, from 设置 → 模型 (the CLI's own defaults when the person set none). */
   async withDefaults(profileId: Id, options: SessionOptions): Promise<SessionOptions> {
     const prefs = readModelPrefs(this.store)[profileId];
-    if (!prefs || (options.model && options.effort && options.permission && (prefs.fast !== true || options.fast !== undefined))) return options;
+    if (!prefs || (options.model && options.effort && (prefs.fast !== true || options.fast !== undefined))) return options;
     try {
       return fillDefaults(options, await this.f.config.choices(profileId), prefs);
     } catch {
@@ -1185,7 +1197,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
 
   prepareWorktree?: (taskId: Id, beforeAllocate?: () => void) => Promise<{ cwd: string } | null>;
   /** Records a new top lead's tree policy (总主控的共享执行树, 2026-12-02); wired to taskPlans in service.ts. */
-  startLeadTree?: (rootId: Id, useTree: boolean, baseCommit?: string) => boolean;
+  planLocalLead?: (workspace: Workspace, useTree?: boolean, baseCommit?: string, mode?: NewTaskInput["leadCheckoutMode"]) => Promise<(rootId: Id) => void>;
   /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
   moveLeadHome?: (rootId: Id) => void;
 
@@ -1193,8 +1205,12 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
+    const personal = fromPerson && original && !original.lead && !executor && !original.botId &&
+      !owner.managedPeer && !owner.delegatedBy && !input.resumeFrom && !taskExecutionPermission(this.store, original.id) && !isWorkOrderTask(this.store, original.id);
+    const limit = personal ? projectExecutionRule(this.store, workspace.id)?.mode : undefined;
     let directRoots: Session[] | undefined;
     const check = () => {
+      if (personal && projectExecutionRule(this.store, workspace.id)?.mode !== limit) throw new HostError("conflict", "启动期间执行权限已变化，请按最新设置重新开始。");
       if (original) {
         this.host.assertPlatformAvailable(original.id);
         const current = this.requireTask(original.id);
@@ -1234,18 +1250,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       if (record) requested.executionMode = record.mode;
       else delete requested.executionMode;
     }
-    // Project defaults are a desktop choice. Duty, device, work order, helper and bot chats have their own authority.
-    if (fromPerson && original && !original.lead && !original.managerTaskId && !executor && !original.botId && !grant && !owner.delegatedBy &&
-        !input.resumeFrom && !requested.permission && !isWorkOrderTask(this.store, original.id)) {
-      const policy = projectExecutionRule(this.store, workspace.id);
-      if (policy) {
-        const runtime = this.requireProfile(input.profileId).runtime;
-        const native = executionPermissionId(policy.mode, runtime);
-        if (!native) throw new HostError("bad_request", "此渠道不能按项目的执行权限工作，请选择兼容渠道或明确选择会话权限。");
-        requested.permission = native;
-        if (runtime === "codex") requested.executionMode = policy.mode;
-      }
-    }
+    if (limit) Object.assign(requested, requireModelExecution(limit, this.requireProfile(input.profileId).runtime, requested.permission));
     const options = await this.withDefaults(input.profileId, requested);
     if (original?.leadMode === "local") options.permission = readOnlyBotPermission(this.requireProfile(input.profileId).runtime);
     // MCP 设置 (2026-11-04): no level of its own for a task; a new session goes on with the task's latest choices.

@@ -54,6 +54,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "taskplans.pending-starts", scope: "global", owner: "features/taskplans/service.ts", what: "主控分配任务的待启动项和前置依赖" },
   { key: "task.botParticipation:", scope: "task", owner: "features/bots/service.ts", what: "实际参与执行轮次的机器人及其最近一次交付" },
   { key: "task.capabilities:", scope: "task", owner: "features/tasks/service.ts", what: "任务引用的机器人能力（仅编号和显示名）" },
+  { key: "task.botGroupHint:", scope: "task", owner: "features/botdata/team-choice.ts", what: "主控优先人选，仅保留群编号和当时的成员编号，查询时核对当前资格" },
+  { key: "task.experienceBindings:", scope: "task", owner: "features/botdata/experience.ts", what: "按卡保存本人确认的项目经验版本及实际收到的会话编号" },
   { key: "task.delivery-mode:", scope: "task", owner: "features/tasks/service.ts", what: "本地任务的交付或严格验收模式，按负责人类型隔离" },
   { key: "task.routing-group:", scope: "task", owner: "store/store.ts", what: "任务指定的主控派工组" },
   { key: "task.canvas-center:", scope: "task", owner: "features/tasks/service.ts", what: "从画布存入待办时选中的位置，开工或换专题后清除" },
@@ -147,6 +149,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.items:", scope: "bot", owner: "features/bots/items.ts", what: "Bot 用 bot_item_add / bot_item_set 记的事项（交付或要用户决定的事），结束的留两周，随 Bot 删除" },
   { key: "bots.lessonHistory:", scope: "bot", owner: "features/botdata/lessons.ts", what: "经验冲突处理前的规则、来源和选择，随机器人删除" },
   { key: "bots.work:", scope: "bot", owner: "features/bots/work.ts", what: "按机器人记录跟进条件、通知和独立工作来源，任务进度读取原卡" },
+  { key: "bots.groupWork:", scope: "bot", owner: "features/botleads/group-work.ts", what: "按群组记录本人选定的来源和交办回执，删群时清除关联，任务保留" },
   { key: "bots.commission:", scope: "task", owner: "features/bots/work.ts", what: "机器人独立交办。1 为正式验收，chat 为仅在对话中交付" },
   { key: "bots.topicProposals:", scope: "bot", owner: "features/bots/proposals.ts", what: "Bot 用 bot_topic_propose 提的开专题方案：等用户同意或拒绝，处理过的留 30 天，最多留 50 条，随 Bot 删除" },
   { key: "bots.sessionPrompt:", scope: "session", owner: "features/botdata/data.ts", what: "Bot 聊天启动时解析的技能引用" },
@@ -207,6 +210,7 @@ export const MCP_TOKEN_PREFIX = "mcp-identity:token:";
 export const MESSAGE_PURPOSE_PREFIX = "message-purpose:";
 export const TASK_PARTICIPATION_PREFIX = "task.botParticipation:";
 export const TASK_CAPABILITIES_PREFIX = "task.capabilities:";
+export const GROUP_WORK_PREFIX = "bots.groupWork:";
 export const TASK_EXECUTOR_PREFIX = "bots.taskExecutor:";
 export const BOT_COMMISSION_PREFIX = "bots.commission:";
 export const DELIVERY_MODE_PREFIX = "task.delivery-mode:";

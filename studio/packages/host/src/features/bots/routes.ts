@@ -3,9 +3,26 @@ import { obj, route, type Route } from "../../http/route.js";
 import { importOrcaBot } from "./import-link.js";
 import { workSearch } from "./work-search.js";
 import { team } from "./team.js";
+import { discussion, returnDiscussion, sendDiscussion } from "./discussion.js";
+import { Experiences } from "./experiences.js";
+import { HostError } from "../../core/shared.js";
 
 export function botsRoutes(host: HostService): Route[] {
+  const discussionInput = (body:unknown) => {
+    if (!host.config.featureOn("botGroupWork")) throw new HostError("read_only","群聊交办已关闭。");
+    return obj(body);
+  };
+  const source = (input:Record<string,unknown>) => host.outcomeLibrary.preview(input);
+  const experience = new Experiences(host,source,raw=>host.outcomes.preview(raw));
   return [
+    route("POST /api/experiences/draft",({body})=>experience.draft(obj(body))),
+    route("POST /api/experiences/save",({body})=>experience.save(obj(body))),
+    route("POST /api/experiences/train",({body})=>experience.train(obj(body))),
+    route("POST /api/experiences/list",({body})=>experience.list(obj(body))),
+    route("POST /api/experiences/skill",({body})=>experience.skill(obj(body))),
+    route("POST /api/bot-discussions/preview", ({body}) => discussion(host,discussionInput(body),source).result),
+    route("POST /api/bot-discussions/send", ({body}) => sendDiscussion(host,discussionInput(body),source)),
+    route("POST /api/bot-discussions/return", ({body}) => returnDiscussion(host,discussionInput(body),source)),
     route("GET /api/sessions/:id/release-plans", ({params}) => host.releasePlans.history(params.id!)),
     route("POST /api/sessions/:id/release-plan", ({params,body}) => host.releasePlans.command(params.id!, obj(body))),
     route("POST /api/tasks/:id/team", ({ params, body }) => team(host, params.id!, obj(body))),

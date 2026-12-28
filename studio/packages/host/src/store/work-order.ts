@@ -101,6 +101,8 @@ export class WorkOrder {
   get baseCommit() { return this.scope.base_commit; }
   get originalDirectory() { return this.scope.use_worktree ? undefined : this.scope.project_path; }
   get sharedVerification() { return usesPlaneSharedUnity(this.store, this.scope); }
+  // Orders approved before checkout_mode was recorded retain their Unity execution policy.
+  get checkoutMode() { return this.scope.checkout_mode ?? (this.sharedVerification ? "sparse" as const : undefined); }
   get sharedCheckout() { return usesPlaneSharedCheckout(this.store, this.scope); }
   get leadTree() { return usesPlaneLeadTree(this.store, this.scope); }
   get sharedTree() { return this.sharedCheckout || this.leadTree; }

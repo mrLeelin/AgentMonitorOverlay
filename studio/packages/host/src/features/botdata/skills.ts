@@ -59,12 +59,15 @@ function pluginChoice(runtime: string, pluginId: string, skill: { name: string; 
     description: skill.description, path: skill.path, ...(unavailable ? { unavailable } : {}) };
 }
 
+export function portableSkillId(part: string, workspaceId?: string) {
+  return key("agents", workspaceId ?? "", caseKey(part));
+}
 async function portableSkills(root: string, workspaceId?: string): Promise<BotSkillChoice[]> {
   const source = await scanSkillSource("agents", "公共 Agent", root);
   return source.skills.flatMap((skill) => {
     const part = under(root, skill.entryPath ?? skill.path);
     if (!part || skill.diagnostics.length) return [];
-    return [{ id: key("agents", workspaceId ?? "", caseKey(part)), name: skill.name, description: skill.description, path: skill.path,
+    return [{ id: portableSkillId(part, workspaceId), name: skill.name, description: skill.description, path: skill.path,
       source: workspaceId ? "project" : "global", label: workspaceId ? "项目 · 公共 Agent" : "本机全局 · 公共 Agent" }];
   });
 }

@@ -477,6 +477,140 @@ it("keeps a card's own earlier checkout and leaves trees of unregistered leads p
     .rejects.toThrow(/不能另建工作树/);
 }, 20_000);
 
+it("refuses explicit isolation for a detached HEAD missing the project without leaving a card in the original directory", async () => {
+  repo(alpha.path);
+  git(alpha.path, "switch", "--detach", "HEAD");
+  const path = join(alpha.path, "untracked-project");
+  mkdirSync(path);
+  const workspace = store.addWorkspace({ path, name: "本地子项目" });
+  const lead = { title: "需要隔离", workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local" as const };
+  const before = store.listTasks().length;
+  for (const choice of [{ leadWorktree: true }, { leadCheckoutMode: "full" as const }, { leadCheckoutMode: "sparse" as const }]) {
+    await expect(service.tasks.createTask({ ...lead, ...choice })).rejects.toThrow(/无法创建独立工作树/);
+  }
+  expect(store.listTasks()).toHaveLength(before);
+  expect(checkouts(alpha.path)).toBe(1);
+  const { task } = await service.tasks.createTask({ ...lead, leadWorktree: false });
+  expect(usesLeadTree(store, task.id)).toBe(false);
+}, 30_000);
+
+it("previews mandatory sparse inputs on the selected lead baseline before filing a task", async () => {
+  repo(alpha.path);
+  const original = git(alpha.path, "branch", "--show-current");
+  git(alpha.path, "switch", "-qc", "with-assets");
+  mkdirSync(join(alpha.path, "src"));
+  for (const name of ["one", "two"]) writeFileSync(join(alpha.path, "src", name), name);
+  git(alpha.path, "add", "src");
+  git(alpha.path, "commit", "-qm", "assets");
+  git(alpha.path, "switch", "-q", original);
+  const configure = (checkoutMode: "full" | "sparse", maxFiles: number) => writeWorktreeSettings(store, {
+    checkoutMode, projects: { [alpha.id]: { sparsePolicy: { alwaysInclude: ["src"], maxFiles } } },
+  });
+  const input = { title: "预算预检", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" as const, leadBranch: "with-assets" };
+  const before = store.listTasks().length;
+  configure("full", 1);
+  await expect(service.tasks.createTask({ ...input, leadCheckoutMode: "sparse" })).rejects.toThrow(/上限/);
+  configure("sparse", 1);
+  await expect(service.tasks.createTask(input)).rejects.toThrow(/上限/);
+  expect(store.listTasks()).toHaveLength(before);
+  expect(checkouts(alpha.path)).toBe(1);
+  configure("sparse", 2);
+  const { task } = await service.tasks.createTask(input);
+  const target = await service.taskPlans.worktrees.prepare(task.id);
+  expect(readFileSync(join(target!.cwd, "src", "two"), "utf8")).toBe("two");
+  expect(git(alpha.path, "branch", "--show-current")).toBe(original);
+}, 45_000);
+
+it("rejects a new full project changing to sparse while a sibling preview is pending", async () => {
+  repo(alpha.path);
+  repo(beta.path);
+  for (const ws of [alpha, beta]) {
+    mkdirSync(join(ws.path, "src"));
+    for (const name of ["one", "two"]) writeFileSync(join(ws.path, "src", name), name);
+    git(ws.path, "add", "src");
+    git(ws.path, "commit", "-qm", "inputs");
+  }
+  const configure = (checkoutMode: "full" | "sparse") => writeWorktreeSettings(store, {
+    checkoutMode, projects: { [alpha.id]: { checkoutMode: "sparse" }, [beta.id]: { sparsePolicy: { maxFiles: 1 } } },
+  });
+  configure("full");
+  const trees = service.taskPlans.worktrees;
+  trees.startLeadTree(leadTask.id);
+  const bases = new Map([[beta.id, trees.projectHead(beta.id)!]]);
+  const pending = trees.preflightDispatch([
+    { workspaceId: beta.id, key: "B", title: "B", requiredPaths: ["src"], dependsOn: [] },
+    { workspaceId: alpha.id, key: "A", title: "A", requiredPaths: ["src/one"], dependsOn: [] },
+  ], undefined, leadTask.id, bases);
+  configure("sparse");
+  expect(await pending).toThrow(/预览期间/);
+  expect(trees.hasLeadTree(leadTask.id, beta.id)).toBe(false);
+  expect(checkouts(beta.path)).toBe(1);
+}, 30_000);
+
+it("can retry a blocked legacy first allocation with a higher budget without changing frozen inputs", async () => {
+  repo(alpha.path);
+  mkdirSync(join(alpha.path, "src"));
+  for (const name of ["one", "two"]) writeFileSync(join(alpha.path, "src", name), name);
+  git(alpha.path, "add", "src");
+  git(alpha.path, "commit", "-qm", "inputs");
+  const configure = (maxFiles: number, path = "src") => writeWorktreeSettings(store, {
+    projects: { [alpha.id]: { checkoutMode: "sparse", sparsePolicy: { alwaysInclude: [path], maxFiles } } },
+  });
+  const trees = service.taskPlans.worktrees;
+  configure(1);
+  trees.startLeadTree(leadTask.id);
+  await expect(trees.prepare(leadTask.id)).rejects.toThrow(/上限/);
+  expect(checkouts(alpha.path)).toBe(1);
+  configure(2, "other");
+  await expect(trees.prepare(leadTask.id)).rejects.toThrow(/上限/);
+  configure(2);
+  const target = await trees.prepare(leadTask.id);
+  expect(readFileSync(join(target!.cwd, "src", "two"), "utf8")).toBe("two");
+  configure(10);
+  expect(trees.sparseContext(leadTask.id)?.policy?.maxFiles).toBe(2);
+}, 30_000);
+
+it("uses the reclaimed head, not the original base, when budgeting a new sparse dispatch", async () => {
+  repo(alpha.path);
+  mkdirSync(join(alpha.path, "src"));
+  writeFileSync(join(alpha.path, "src/one"), "one");
+  git(alpha.path, "add", "src");
+  git(alpha.path, "commit", "-qm", "one file");
+  writeWorktreeSettings(store, { checkoutMode: "sparse", projects: { [alpha.id]: { sparsePolicy: { maxFiles: 1 } } } });
+  const trees = service.taskPlans.worktrees;
+  trees.startLeadTree(leadTask.id);
+  const { cwd, id } = (await trees.prepare(leadTask.id))!;
+  mkdirSync(join(cwd, "src"), { recursive: true });
+  writeFileSync(join(cwd, "src/two"), "two");
+  git(cwd, "add", "--sparse", "src/two");
+  git(cwd, "commit", "-qm", "added input");
+  const entry = trees.managedCheckouts().find(e => e.id === id)!;
+  const head = git(cwd, "rev-parse", "HEAD");
+  await trees.removeManagedCheckout(entry, head, async () => { git(alpha.path, "worktree", "remove", "--", cwd); });
+  const request = [{ workspaceId: alpha.id, key: "A", title: "A", requiredPaths: ["src"], dependsOn: [] }];
+  await expect(trees.preflightDispatch(request, undefined, leadTask.id, new Map())).rejects.toThrow(/上限/);
+  expect(trees.managedCheckouts().find(e => e.id === id)?.ready).toBe(false);
+}, 30_000);
+
+it("keeps the lead's one-off checkout choice on its home project only", async () => {
+  repo(alpha.path);
+  const betaBase = repo(beta.path);
+  writeWorktreeSettings(store, { checkoutMode: "sparse", projects: { [alpha.id]: { checkoutMode: "full" } } });
+  const lead = { title: "本次检出", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" as const };
+  await expect(service.tasks.createTask({ ...lead, leadWorktree: false, leadCheckoutMode: "full" })).rejects.toThrow(/检出方式/);
+  const { task } = await service.tasks.createTask({ ...lead, leadCheckoutMode: "sparse" });
+  const { task: inherited } = await service.tasks.createTask(lead);
+  writeWorktreeSettings(store, { checkoutMode: "full" });
+  const trees = service.taskPlans.worktrees;
+  expect((await trees.prepare(task.id))!.sparsePaths).toEqual([]);
+  expect((await trees.prepare(inherited.id))!.sparsePaths).toBeUndefined();
+  trees.assignLeadTree(task.id, beta.id, betaBase);
+  const other = store.createTask({ title: "另一项目", workspaceId: beta.id, topicId: topic.id, managerTaskId: task.id });
+  const target = await trees.prepare(other.id);
+  expect(target?.cwd).toBeTruthy();
+  expect(target?.sparsePaths).toBeUndefined();
+}, 45_000);
+
 it("gives a new local top lead its tree when it is created, its session starts there read-only, and the person may turn it off", async () => {
   const base = repo(alpha.path);
   const { task: local } = await service.tasks.createTask({ title: "本地总主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });

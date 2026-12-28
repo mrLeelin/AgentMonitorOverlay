@@ -1,6 +1,6 @@
 import { cardPermission } from "../botdata/data.js";
-import { executionGrant } from "../../store/execution-policy.js";
-import { executionPermissionId } from "@amo-studio/protocol";
+import { executionGrant, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
+import { executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -156,9 +156,20 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (granted && next.permission !== ((!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, s.runtime)) || dispatchPermissionId(s.runtime, granted))) {
       throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
     }
-    if (!granted && s.options.permission !== next.permission) {
-      if (s.options.executionMode && (sessionMoving(s) || this.runtime.hasPendingDispatch?.(s.id))) throw new HostError("conflict", "请先处理本轮请求并等会话空闲，再修改执行权限。");
-      delete next.executionMode;
+    if (!granted && (s.options.permission !== next.permission || s.options.model !== next.model)) {
+      const permissionChange = s.options.permission !== next.permission;
+      const project = personalExecutionLimit(this.store, s);
+      const limit = permissionChange ? project : narrowerExecutionMode(project, s.options.executionMode);
+      if (limit && (permissionChange || limit !== "full")) {
+        const selection = permissionChange ? requireModelExecution(limit, s.runtime, next.permission)
+          : modelExecution(limit, s.runtime, next.permission) ?? requireModelExecution(limit, s.runtime);
+        delete next.executionMode;
+        Object.assign(next, selection);
+      } else if (permissionChange) delete next.executionMode;
+      if ((limit || s.options.executionMode) && (s.options.permission !== next.permission || s.options.executionMode !== next.executionMode) &&
+          (sessionMoving(s) || pendingExecutionCommand(this.store, s.id) || this.runtime.hasPendingDispatch?.(s.id) || s.writer !== "workbench")) {
+        throw new HostError("conflict", "请先处理本轮请求、结束后台命令并收回终端，再修改执行权限。");
+      }
     }
     if ("fast" in p) {
       if (typeof p.fast === "boolean") next.fast = p.fast;
@@ -431,14 +442,16 @@ export class SessionsFeature extends Feature<SessionDependencies> {
   private forkLocks(s: Session) {
     // A new main conversation must not step into a Bot's or a lead's role.
     const siblingLocked = this.isLeadSession(s) || isBotTask(this.store, s.taskId) || !!taskExecutor(this.store, s.taskId) || !!s.botLeadTerm || !!s.holderRetired;
-    const permissionLocked = siblingLocked || !!s.options.executionMode || !!taskExecutionPermission(this.store, s.taskId) || !!workOrder(this.store, s.taskId);
+    const permissionLocked = siblingLocked || !!s.options.executionMode || !!personalExecutionLimit(this.store, s) || !!taskExecutionPermission(this.store, s.taskId) || !!workOrder(this.store, s.taskId);
     return { ...(permissionLocked ? { permissionLocked: true } : {}), ...(siblingLocked ? { siblingLocked: true } : {}) };
   }
 
   private async forkSettings(s: Session, request: SessionForkRequest) {
     const patch = request.options ?? {};
+    const limit = personalExecutionLimit(this.store, s);
     const recheck = () => {
       const current = this.requireTurnForkSession(s.id);
+      if (limit !== personalExecutionLimit(this.store, current)) throw new HostError("conflict", "项目执行权限已变化，请重新创建分支。");
       if (s.runtimeRef !== current.runtimeRef || s.profileId !== current.profileId || s.cwd !== current.cwd || s.taskId !== current.taskId ||
           s.parentId !== current.parentId || !isDeepStrictEqual(current.options, s.options)) throw new HostError("conflict", "原会话已变化，请重新创建分支。");
       if (request.newWorktree) this.assertForkCheckout(current);
@@ -448,6 +461,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     };
     recheck();
     const options = { ...s.options, ...patch };
+    if (limit && limit !== "full") Object.assign(options, requireModelExecution(limit, s.runtime, options.permission));
     if (Object.keys(patch).length) {
       const choices = await this.f.config.choices(s.profileId);
       if (patch.permission && !choices.permissions.some(p => p.id === patch.permission && !p.unavailable)) throw new HostError("bad_request", "请选择此渠道可用的权限。");
@@ -621,6 +635,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
     const workspace = this.store.getWorkspace(s.workspaceId);
     if (!workspace) throw new HostError("not_found", "找不到会话所属的项目目录。");
+    const botHome = !!homeOptions && isBotHome(this.store, sessionId);
 
     // Switching back to the origin profile before sending cancels the queued handoff and restores the original native ref.
     if (s.pendingHandoff && target.id === s.pendingHandoff.fromProfileId) {
@@ -629,6 +644,21 @@ export class SessionsFeature extends Feature<SessionDependencies> {
         ...homeOptions,
         ...(input.model ? { model: input.model } : {}),
       };
+      const limit = narrowerExecutionMode(personalExecutionLimit(this.store, s),
+        narrowerExecutionMode(sessionExecutionMode(nextOptions), sessionExecutionMode(s.options)));
+      if (!botHome && !taskExecutionPermission(this.store, s.taskId)) {
+        if (limit && limit !== "full") {
+          const restoredOptions = requireModelExecution(limit, target.runtime);
+          if (target.runtime === "dsh" && s.pendingHandoff.fromRuntimeRef && restoredOptions.permission !== nextOptions.permission)
+            throw new HostError("conflict", "原 DSH 会话无法收紧到当前权限。请按当前权限新开会话。");
+          Object.assign(nextOptions, restoredOptions);
+        } else if (s.options.permission && !sessionExecutionMode(s.options) && sessionExecutionMode(nextOptions) === "full") {
+          // Native interactive approval modes do not have a safe full-access equivalent.
+          if (s.runtime !== target.runtime) throw new HostError("conflict", "原渠道无法保留当前审批方式。请先切为只读，或继续使用当前渠道。");
+          nextOptions.permission = s.options.permission;
+          delete nextOptions.executionMode;
+        }
+      }
       const restored = this.store.updateSession(sessionId, {
         runtime: s.pendingHandoff.fromRuntime,
         profileId: s.pendingHandoff.fromProfileId,
@@ -670,13 +700,19 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const filled = homeOptions ? { ...baseOptions, ...homeOptions } : targetChoices ? fillDefaults(baseOptions, targetChoices, prefs) : baseOptions;
     const granted = s.taskId && !this.store.getTask(s.taskId)?.lead ? taskExecutionPermission(this.store, s.taskId) : undefined;
     const scope = isManagedPeer(this.store, s) ? "read-only" : granted;
-    const pinned = !scope && s.options.executionMode ? executionPermissionId(s.options.executionMode, target.runtime) : undefined;
-    if (!scope && s.options.executionMode && !pinned) throw new HostError("conflict", "目标渠道无法保持此会话的执行权限，已保留原渠道。");
-    // Pin the effective permission on the session so the target runtime receives the exact mode the UI displays
-    // (2026-12-07: leaving permission undefined made the UI show defaultPermission like 完全访问 while the runtime fell back to ask/default).
+    // Preserve the conversation's restriction even when the destination's own default
+    // would grant more. A newly relaxed project never promotes an existing conversation.
+    const previous = sessionExecutionMode(s.options);
+    const limit = personalExecutionLimit(this.store, s);
+    const ceiling = narrowerExecutionMode(previous, limit);
+    const pinned = !scope && !botHome && ceiling && (ceiling !== "full" || !!s.options.executionMode)
+      ? requireModelExecution(ceiling, target.runtime) : undefined;
+    const sameRuntime = target.runtime === s.runtime ? s.options.permission : undefined;
     const resolvedPermission = scope
       ? (!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, target.runtime)) || await this.f.config.resolveDispatchPermission(target.id, scope)
-      : pinned ?? filled.permission ?? (targetChoices?.defaultPermission || undefined);
+      : pinned?.permission ?? filled.permission ?? sameRuntime ?? (targetChoices?.defaultPermission || undefined);
+    if (!scope && !botHome && previous !== "full" && sessionExecutionMode({ permission: resolvedPermission }) === "full")
+      throw new HostError("read_only", "目标渠道只能完全访问，无法沿用当前会话的权限。已保留原渠道。");
     const current = this.requireSession(sessionId);
     if (current.archivedAt || busy(current) || current.profileId !== s.profileId || current.runtimeRef !== s.runtimeRef || current.pendingHandoff?.fromRuntimeRef !== s.pendingHandoff?.fromRuntimeRef
         || this.runtime.hasPendingDispatch?.(sessionId) || taskExecutionPermission(this.store, s.taskId) !== granted || this.isLeadSession(current)
@@ -686,7 +722,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     }
     const nextOptions: SessionOptions = {
       ...filled,
-      ...(s.options.executionMode ? { executionMode: s.options.executionMode } : {}),
+      ...(pinned ? pinned : scope && s.options.executionMode ? { executionMode: s.options.executionMode } : {}),
       ...(resolvedPermission ? { permission: resolvedPermission } : {}),
     };
 
@@ -963,7 +999,8 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (permission) options.permission = permission;
     if (!managedPeer && from.options.executionMode) {
       const mode = level === "read-only" ? "read-only" : from.options.executionMode;
-      if (workspace.id !== from.workspaceId || this.requireProfile(profileId).runtime !== "codex" || permission !== executionPermissionId(mode, "codex")) {
+      const native = executionPermissionId(mode, this.requireProfile(profileId).runtime);
+      if (workspace.id !== from.workspaceId || !native || permission !== native) {
         throw new HostError("read_only", "协作会话需要沿用原项目和执行权限，或使用同项目的只读会话。");
       }
     }

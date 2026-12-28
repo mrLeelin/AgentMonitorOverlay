@@ -63,6 +63,7 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
       inputSchema: {
         taskId: z.string().optional().describe("An existing execution card of your topic."),
         project: z.string().optional().describe("A planned card's project (id or name), default yours."),
+        query: z.string().max(800).optional().describe("Specific work to match with project experience, prior work, purpose and skills."),
         permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).optional().describe("A planned card's grant (default read-only)."),
         networkAccess: z.boolean().optional(),
         ownedPaths: z.array(z.string()).max(100).optional(),
@@ -108,6 +109,8 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
             testScope: z.enum(TASK_TEST_SCOPES).optional().describe("For managed execution cards using test/preview data set isolated, or dynamic-ui for variable UI bindings. Requires testEvidence on the relevant acceptanceChecks row. Omit for unrelated work. Fixed design elements alone are not dynamic bindings."),
             lead: z.boolean().describe("Set true to create a read-only middle lead. With no leadBotId the new lead uses the specified model channel or inherits the caller's channel and model.").optional(),
             leadBotId: z.string().describe("Optional Bot appointment for this middle lead. Get eligible IDs from task_lead_bots.").optional(),
+            capabilityBotIds: z.array(z.string().min(1)).min(1).max(12).optional().describe("Borrow eligible collaborators on a local model-owned execution card only. Does not change its model or start peer chats. Never combine with a Bot holder."),
+            practiceRefs: z.array(z.object({ taskId:z.string(), id:z.string(), version:z.number().int().positive() })).max(3).optional().describe("Optional versioned project experience from task_bots(query). Omit for matching by task scope. [] skips suggestions. Does not add a Bot."),
             holderBotId: z.string().nullable().describe("Optional Bot to hold this execution card (see task_bots): the card runs on that Bot's own model, effort and Fast, so omit model, effort and fast; with a 主控派工组 still give route. Requires holderReason. A route handed to a Bot (your role card shows → 交给 Bot) puts that Bot on the card without this field; name another Bot here to switch, or pass null to keep Bots off the card and run it on the group's fallback lane (both need holderReason).").optional(),
             holderReason: z.string().max(500).describe("Why this Bot (or, with holderBotId null, why not the route's Bot), in one sentence; shown on the card. Required with holderBotId.").optional(),
             firstMessage: z.string().describe("Brief actionable assignment: goal, scope, decisions this task must inherit and how to verify. Studio attaches references to accepted dependencies. Put detailed requirements in description and completionCriteria once; the worker can read them with task_get(section=description).").optional(),
@@ -134,8 +137,8 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, testScope, ownedPaths, networkAccess, holderBotId, holderSource }) =>
-            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, testScope, ownedPaths, networkAccess, holderBotId, holderSource, capabilityBotIds }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
           const warnings = plan.state === "accepted" ? service.taskPlans.dispatchWarnings(plan) : [];
           return {
             proposalId: plan.id,
