@@ -8,7 +8,7 @@ import { useProfiles } from "../lib/balance.js";
 
 const NONE: ModelProfile[] = [];
 
-// 设置 → 常用预设: saved combinations of model profile, 型号, 思考强度 and 权限. They show as chips next to the composer of
+// 设置 → 常用预设: saved combinations of model profile, 型号 and 思考强度. They show as chips next to the composer of
 // sessions on the same profile (one click switches) and on the new-task page.
 
 export function PresetsSection({ link, presets }: { link: HostLink; presets: readonly SessionPreset[] }) {
@@ -48,7 +48,6 @@ export function PresetsSection({ link, presets }: { link: HostLink; presets: rea
   return (
     <section className="settings-section" aria-label="常用预设">
       <span className="settings-heading">常用预设</span>
-      <span className="settings-hint">把常用的「模型 + 型号 + 思考强度 + 权限」存起来，会话输入框旁和新建任务页会显示成按钮，一键切换。</span>
       {presets.length > 0 && (
         <ul className="preset-list">
           {presets.map((p) => (
@@ -110,12 +109,12 @@ export function PresetsSection({ link, presets }: { link: HostLink; presets: rea
   );
 }
 
-/** "Codex · GPT 订阅 · gpt-6.1-sol · 高 · 完全访问", with the profile's own names for the options. */
+/** A preset names a model and effort, independent of the eventual project. */
 function PresetSummary({ link, preset, profile }: { link: HostLink; preset: SessionPreset; profile: string }) {
   const { choices } = useProfileChoices(link, preset.profileId);
   return (
     <span className="settings-hint">
-      {profile} · {optionsSummary(choices, preset.options)}
+      {profile} · {optionsSummary(choices, preset.options, "")}
     </span>
   );
 }

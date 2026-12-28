@@ -1,7 +1,7 @@
 import type { ProfileChoices, SessionOptions } from "@amo-studio/protocol";
 import { activeModel, defaultModel, effortLabel } from "../lib/choices.js";
 
-// 型号 / 思考强度 / 权限 for one profile, as its CLI offers them. Empty values mean the profile's defaults.
+// A model preset never includes the authority to execute commands.
 
 export function OptionsPicker({
   choices,
@@ -22,8 +22,7 @@ export function OptionsPicker({
   const hidden = choices.hiddenModels?.find((m) => m.id === value.model);
   const fallback = defaultModel(choices);
   const efforts = model?.efforts ?? [];
-  const permissionDefault = choices.permissions.find((p) => p.id === choices.defaultPermission);
-  type Field = "model" | "effort" | "permission";
+  type Field = "model" | "effort";
   const set = (patch: Partial<Record<Field, string>>) => {
     const next: SessionOptions = { ...value };
     for (const [k, v] of Object.entries(patch) as Array<[Field, string]>) {
@@ -58,18 +57,6 @@ export function OptionsPicker({
           {efforts.map((e) => (
             <option key={e} value={e}>
               {effortLabel(e)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="inline-field">
-        权限
-        <select value={value.permission ?? ""} disabled={disabled} onChange={(e) => set({ permission: e.target.value })}>
-          <option value="">默认{permissionDefault ? `（${permissionDefault.label}）` : ""}</option>
-          {choices.permissions.map((p) => (
-            <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>
-              {p.label}
-              {p.unavailable ? "（此机器不可用）" : ""}
             </option>
           ))}
         </select>

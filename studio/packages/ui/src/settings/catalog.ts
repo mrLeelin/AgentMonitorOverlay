@@ -36,7 +36,7 @@ export const PAGES = uniqueEntries([
   ...internalPluginPages,
   { id: "common", group: "advanced", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
   { id: "worktrees", group: "advanced", layout: "wide", label: "工作树管理", keywords: "Git worktree sparse 工作树设置 位置 远程分支 子模块 分支命名 前缀 按需检出 完整检出 稀疏工作树 文件组 检出上限 自动清理 释放时间 目录 占用 删除 工单 回收" },
-  { id: "lead-permissions", group: "advanced", layout: "form", label: "执行权限", keywords: "主控读写权限 主控 权限 自动 读写 只读 工作区可写 工作目录 默认 项目 单独 配置 机器人 Bot 委托 接单 标准开发 完全访问 自动放宽权限 沙箱 浏览器 Chrome Playwright" },
+  { id: "lead-permissions", group: "advanced", layout: "form", label: "执行权限", keywords: "默认权限 模型权限 渠道权限 主控读写权限 主控 权限 自动 读写 只读 工作区可写 工作目录 默认 项目 单独 配置 机器人 Bot 委托 接单 标准开发 完全访问 自动放宽权限 沙箱 浏览器 Chrome Playwright" },
   { id: "safety", group: "advanced", layout: "form", label: "操作确认", keywords: "界面 归档 清理 删除 独立工作树" },
   { id: "git-editor", group: "advanced", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
   { id: "bots", group: "tools", layout: "split", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接" },

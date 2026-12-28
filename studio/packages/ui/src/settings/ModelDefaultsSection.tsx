@@ -8,7 +8,7 @@ import { useProfiles } from "../lib/balance.js";
 import { pickable } from "../lib/profiles.js";
 
 // 设置 → 模型 → a channel's page → 型号顺序和默认 (S18: the channel is the page's): drag the models into the order every picker shows, mark the one new sessions
-// start on, and the default reasoning effort, permissions and Codex Fast preference. Saved at once; the pickers follow.
+// start on, and the default reasoning effort and Codex Fast preference. Saved at once; the pickers follow.
 
 export function ModelDefaultsSection({ link, settings, profile }: { link: HostLink; settings: StudioSettings | null; profile: ModelProfile }) {
   const profileId = profile.id;
@@ -101,7 +101,7 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
   const defaultId = choices?.models.find((m) => m.isDefault)?.id ?? null;
   const efforts = [...new Set(choices?.models.flatMap((m) => m.efforts) ?? [])].filter(e => profile.runtime !== "codex" || e !== "persistent" || prefs.continuousMode || prefs.effort === e);
   const showFast = profile.runtime === "codex" && (prefs.fast === true || choices?.models.some((m) => m.fast) || hiddenModels.some((m) => m.fast));
-  const canReset = !!(prefs.order || prefs.model || prefs.effort || prefs.permission || prefs.fast || prefs.continuousMode);
+  const canReset = !!(prefs.order || prefs.model || prefs.effort || prefs.fast || prefs.continuousMode);
 
   const dropOn = (id: string) => ({
     onDragOver: (e: DragEvent) => {
@@ -147,12 +147,12 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
           </>}
         </div>
       )}
-      <div className="model-pref-head">
+      {(!choices || efforts.length > 0 || profile.runtime === "codex" || canReset) && <div className="model-pref-head">
         <h3>新会话默认设置</h3>
-        {canReset && <button type="button" className="btn-ghost small" onClick={() => void save({ order: undefined, model: undefined, effort: undefined, permission: undefined, fast: undefined, continuousMode: undefined })}>
+        {canReset && <button type="button" className="btn-ghost small" onClick={() => void save({ order: undefined, model: undefined, effort: undefined, fast: undefined, continuousMode: undefined })}>
           {profile.runtime === "deepseek" ? "恢复型号顺序和默认" : "恢复 CLI 的顺序和默认"}
         </button>}
-      </div>
+      </div>}
       {loadError && (
         <div className="model-pull-row">
           <span className="form-error" role="alert">{loadError}</span>
@@ -171,32 +171,19 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
       {!choices && !loadError && <span className="settings-hint">正在读取可选型号…</span>}
       {choices && (
         <>
-          <div className="model-pref-fields">
-            {efforts.length > 0 && (
-              <label className="model-pref-select">
-                <span className="settings-label">默认思考强度</span>
-                <select className="field" value={prefs.effort ?? ""} onChange={(e) => void save({ effort: e.target.value || undefined })} aria-label="默认思考强度">
-                  <option value="">跟随型号自己的默认</option>
-                  {efforts.map((x) => (
-                    <option key={x} value={x}>
-                      {effortLabel(x)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+          {efforts.length > 0 && (
             <label className="model-pref-select">
-              <span className="settings-label">默认权限</span>
-              <select className="field" value={prefs.permission ?? ""} onChange={(e) => void save({ permission: e.target.value || undefined })} aria-label="默认权限">
-                <option value="">{profile.runtime === "deepseek" ? "使用默认（只读）" : "跟随 CLI 的默认"}</option>
-                {choices.permissions.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!!p.unavailable}>
-                    {p.label}
+              <span className="settings-label">默认思考强度</span>
+              <select className="field" value={prefs.effort ?? ""} onChange={(e) => void save({ effort: e.target.value || undefined })} aria-label="默认思考强度">
+                <option value="">跟随型号自己的默认</option>
+                {efforts.map((x) => (
+                  <option key={x} value={x}>
+                    {effortLabel(x)}
                   </option>
                 ))}
               </select>
             </label>
-          </div>
+          )}
           {profile.runtime === "codex" && (
             <div className="model-pref-modes">
               <SettingField label="持续模式" htmlFor="model-continuous" hint="在支持的型号上显示 ∞，不影响 /goal 目标。">

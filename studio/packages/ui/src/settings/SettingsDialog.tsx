@@ -52,6 +52,7 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   appearance: "深色和浅色作为不同皮肤管理：选一套预设或自由组合配色、背景、阅读与机器人状态，保存后 Studio 各窗口同步生效。",
   "topic-memory": "各专题独立保存记忆。只整理新增内容。",
   "execution-plan": "选择模型何时在对话里列出步骤、更新进度。所有模型渠道共用此设置。",
+  "lead-permissions": "新建任务与主控派工共用此权限，只读审核与工作树不自动放宽。",
   routing: "主控派任务和普通会话开子会话共用这里的模型、强度和 Fast。开子会话时可在输入框 @派工组，未指定时用默认组。交给 Bot 的行为仅用于主控派任务。",
   "prompt-templates": "管理全局和各项目的常用提示词。在输入框中输入 /，选择「提示词模板…」即可粘入。",
   quota: "Studio 能跟踪的额度：GPT、Claude 订阅的用量，和设置了余额查询的渠道（在 设置 → 模型 里给渠道选查询方式）。左下角点开能看每个窗口剩多少、什么时候重置。",
@@ -359,7 +360,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
                   {page === "execution-plan" && <ExecutionPlanPage link={link} settings={settings} />}
                   {page === "topic-memory" && <TopicMemoryPage link={link} profiles={state.profiles} tasks={state.tasks} topics={state.topics} />}
-                  {page === "lead-permissions" && <ExecutionPermissionsPage link={link} state={state} settings={settings} />}
+                  {page === "lead-permissions" && <ExecutionPermissionsPage link={link} state={state} settings={settings} onOpenBots={() => open("bots")} />}
                   {page === "routing" && <RoutingGroupsPage initialGroupId={startRoutingId} link={link} settings={settings} />}
                   {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
                   {page === "quota" && <QuotaPage link={link} settings={settings} />}
@@ -428,6 +429,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                       retentionDays={entries.orders ? settings?.planeWorktreeRetentionDays : undefined}
                       frameDays={entries.unity ? settings?.unityFrameRetentionDays : undefined}
                       worktreeSettings={settings?.worktrees}
+                      settingsPending={!settings}
                       workspaces={state.workspaces}
                       initialProject={startWorktreeProject}
                       onOpenTask={onOpenTask}

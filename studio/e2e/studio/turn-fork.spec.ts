@@ -174,7 +174,7 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   await trigger.click();
   await expect(branch).toHaveText("main");
   await selectAlternate();
-  await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
+  await dialog.getByRole("radio", { name: "完整检出" }).check();
   await screenshot(app, "studio", "newtask-worktree-options", page);
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === url)!.setSize(960, 600);
@@ -192,7 +192,13 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
 
   await page.getByRole("textbox", { name: "第一句话" }).fill("[[shell: cmd /c type marker.txt]]");
   await page.getByTestId("draft-start").click();
-  await expect(page.getByTestId("msg-agent").last()).toHaveText("MOCK-DONE");
+  // The historical draft above supplied full-auto. Neither it nor the checkout may grant access.
+  const request = page.getByTestId("approval").first();
+  await expect(request).toHaveAttribute("data-state", "pending", { timeout: 30_000 });
+  await expect(request).toContainText("cmd /c type marker.txt");
+  await expect(page.getByTestId("switch-permission")).toContainText("逐条询问");
+  await request.getByRole("button", { name: "批准", exact: true }).click();
+  await expect(page.getByTestId("msg-agent").last()).toHaveText("MOCK-DONE", { timeout: 30_000 });
   await expect(page.getByTestId("turn-foot").last().getByRole("button", { name: "复制回复" })).toHaveCount(1);
   await expect(page.getByTestId("turn-fork")).toHaveCount(0);
   await screenshot(app, "studio", "newtask-worktree-reply", page);
@@ -209,7 +215,7 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   expect(readFileSync(join(dir, "untracked.txt"), "utf8")).toBe("keep me");
 });
 
-test("普通任务的独立工作树默认稀疏检出，也可以完整检出", async () => {
+test("普通任务的独立工作树跟随全局完整检出，也可以单次按需检出", async () => {
   studio = await launchStudio({ taskSidebar: false });
   const { page, app } = studio;
   const { dir } = repository(studio);
@@ -221,20 +227,23 @@ test("普通任务的独立工作树默认稀疏检出，也可以完整检出",
     const open = page.getByTestId("draft-worktree-open");
     await open.click();
     const dialog = page.getByTestId("draft-worktree-dialog");
-    const select = dialog.getByRole("combobox", { name: "检出方式" });
+    const select = dialog.getByRole("radiogroup", { name: "检出方式" });
     await expect(select).toHaveCount(0);
     await dialog.getByRole("switch", { name: "新建工作树" }).check();
-    await expect(select).toHaveValue("sparse");
-    if (mode === "full") await select.selectOption("full");
+    await expect(select.getByRole("radio", { name: "跟随设置" })).toBeChecked();
+    await expect(dialog).toContainText("全局默认为完整检出");
+    if (mode === "sparse") await select.getByRole("radio", { name: "按需检出" }).check();
     await dialog.getByRole("button", { name: "应用" }).click();
     await open.click();
-    await expect(select).toHaveValue(mode);
+    await expect(select.getByRole("radio", { name: mode === "sparse" ? "按需检出" : "跟随设置" })).toBeChecked();
     await expect(open).toContainText(mode === "sparse" ? "稀疏工作树" : "完整工作树");
     if (mode === "sparse") await screenshot(app, "studio", "ordinary-worktree-sparse", page);
     await dialog.getByRole("button", { name: "应用" }).click();
     const prompt = `核对检出方式 ${mode}`;
     await page.getByRole("textbox", { name: "第一句话" }).fill(prompt);
     await page.getByTestId("draft-start").click();
+    // Wait for Git allocation separately from the mock reply, as in the settings flow.
+    await expect(page.getByTestId("msg-user").last()).toHaveText(prompt, { timeout: 30_000 });
     await expect(page.getByTestId("msg-agent").last()).toHaveText(`MOCK: ${prompt}`);
     const state = await studio.api<StateSnapshot>("GET", "/api/state");
     const task = state.tasks.find((t) => t.title === prompt)!;
@@ -275,7 +284,7 @@ test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一�
     const dialog = page.getByTestId("draft-worktree-dialog");
     await dialog.getByRole("button", { name: /^分支：/ }).click();
     await dialog.getByRole("option", { name: "feature/alternate", exact: true }).click();
-    await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
+    await dialog.getByRole("radio", { name: "完整检出" }).check();
     if (entry.runtime === "claude") await screenshot(app, "studio", "newtask-worktree-claude", page);
     await dialog.getByRole("button", { name: "应用" }).click();
     await page.getByRole("textbox", { name: "第一句话" }).fill(entry.start);

@@ -91,8 +91,15 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   await expect(continuous).not.toBeChecked();
   await expect(setting).not.toBeChecked();
   await expect.poll(async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).modelPrefs[profileId]?.fast).toBeUndefined();
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [] } });
+  await expect(section.getByLabel("默认权限")).toHaveCount(0);
+  await expect(section).not.toContainText(/执行权限|统一设置|全局默认|项目设置优先/);
+  await section.getByLabel("默认思考强度").scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "model-defaults-gpt", page);
   await dialog.locator('[data-testid="channel-nav"][data-id="claude-mock"]').click();
-  await expect(section.getByRole("combobox", { name: "默认权限" })).toBeVisible();
+  await expect(section.getByLabel("默认思考强度")).toBeVisible();
+  await expect(section.getByRole("combobox", { name: "默认权限" })).toHaveCount(0);
+  await expect(section).not.toContainText(/执行权限|统一设置|全局默认|项目设置优先/);
   await expect(setting).toHaveCount(0);
   await expect(continuous).toHaveCount(0);
 });
@@ -334,7 +341,8 @@ test("设置 → 额度: which accounts show at the bottom of the left column (F
   const { page, app } = studio;
   const channel = await studio.api<ModelChannel>("POST", "/api/channels", { kind: "codex", label: "中转 GPT", baseUrl: studio.mock!.baseUrl, key: "mock-channel-key", balance: { template: "general" } });
   const footer = page.locator(".usage-toggle");
-  await expect(footer).toContainText("中转 GPT $12.50");
+  const account = footer.locator(".usage-mini-cell").filter({ has: page.getByText("中转 GPT", { exact: true }) });
+  await expect(account.locator(".usage-mini-val")).toHaveText("$12.50");
 
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
@@ -621,9 +629,10 @@ test("型号管理：长列表收起、搜索和恢复", async () => {
     await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
     await section.scrollIntoViewIfNeeded();
     expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    const fields = section.locator(".model-pref-select");
-    const tops = await fields.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
-    expect(tops[0] === tops[1]).toBe(width === 1280);
+    const effort = section.getByLabel("默认思考强度");
+    await expect(section.locator(".model-pref-select")).toHaveCount(1);
+    await expect(effort).toBeVisible();
+    expect(await effort.evaluate(el => el.clientWidth >= el.closest(".model-preferences")!.clientWidth * 0.8)).toBe(true);
     await section.screenshot({ path: "screenshots/studio/model-defaults-" + theme + ".png" });
   }
   await section.locator("summary").click();

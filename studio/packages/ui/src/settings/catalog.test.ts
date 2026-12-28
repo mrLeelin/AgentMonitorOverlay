@@ -16,7 +16,7 @@ describe("settings catalog", () => {
     expect(matchingFields("safety", ["归档"])).toEqual(["归档确认"]);
     expect(settingsPages(["自动放宽"]).map(p => p.id)).toEqual(["lead-permissions"]);
     expect(settingsPages(["主控读写权限"]).map(p => p.id)).toEqual(["lead-permissions"]);
-    for (const term of ["工作区可写", "chrome", "playwright"]) {
+    for (const term of ["默认权限", "模型权限", "工作区可写", "chrome", "playwright"]) {
       expect(settingsPages([term]).map(p => p.label)).toContain("执行权限");
     }
     expect(settingsPages(["外部插件"]).map(p => p.id)).toEqual(["plugins"]);

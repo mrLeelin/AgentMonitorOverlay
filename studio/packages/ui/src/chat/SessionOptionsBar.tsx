@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { supportsFast, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SessionPreset } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
+import { executionChoices, useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
 import { FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "./EffortPicker.js";
@@ -11,7 +11,7 @@ import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
 import { showToast } from "../lib/toast.js";
-import { EXECUTION_LABELS, type SessionExecutionStatus } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, type ExecutionMode, type SessionExecutionStatus } from "@amo-studio/protocol";
 import { ExecutionDialog } from "../task/ExecutionDialog.js";
 
 // Under the composer: what the session runs with — model, effort, permissions — each one click away
@@ -32,6 +32,7 @@ export function SessionOptionsBar({
   disabled,
   botChat = false,
   hasManager = false,
+  executionLimit,
   lockPermission = false,
   lead = false,
   onRequestPatch,
@@ -54,6 +55,7 @@ export function SessionOptionsBar({
   disabled: boolean;
   botChat?: boolean;
   hasManager?: boolean;
+  executionLimit?: ExecutionMode;
   lockPermission?: boolean;
   lead?: boolean;
   onRequestPatch?(): void;
@@ -131,7 +133,7 @@ export function SessionOptionsBar({
     return () => clearTimeout(t);
   }, [note]);
 
-  // Fast is sent only when it is what changed: presets carry model, effort and permissions, not speed.
+  // Model/effort changes and presets must not re-submit an obsolete grant from the renderer.
   async function apply(next: SessionOptions, what: string, fast?: boolean) {
     setBusy(true);
     setTray(null);
@@ -140,7 +142,8 @@ export function SessionOptionsBar({
         link,
         "PATCH /api/sessions/:id/options",
         { id: session.id },
-        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null, ...(lockPermission ? {} : { permission: next.permission ?? null }) } : { fast },
+        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null,
+          ...(!lockPermission && next.permission !== session.options.permission ? { permission: next.permission ?? null } : {}) } : { fast },
       );
       setNote({ text: `${what}，${when}` });
     } catch (err) {
@@ -196,9 +199,10 @@ export function SessionOptionsBar({
   const setEffort = (effort: string | null) => apply(withEffort(session.options, effort), effort === null ? "已恢复默认强度" : "思考强度已改");
   const setFast = (on: boolean) => void apply(session.options, on ? "Fast 已开" : "Fast 已关", on);
   const fastProps = { fast: supportsFast(session.runtime) ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
+  const access = executionChoices(choices, session.runtime, executionLimit);
   const permissionChoices = choices && lead ? { ...choices, permissions: ["read-only", "workspace-write", "full-auto"].flatMap(id =>
     choices.permissions.filter(p => p.id === id).map(p => id === "read-only" && leadAccess.automatic ? { ...p, label: "跟随设置" } :
-      id === "workspace-write" ? { ...p, label: EXECUTION_LABELS.limited } : p)) } : choices;
+      id === "workspace-write" ? { ...p, label: EXECUTION_LABELS.limited } : p)) } : choices && { ...choices, permissions: access.permissions };
   const setPermission = (id: string) => void apply({ ...session.options, permission: id }, id === "read-only" && leadAccess.automatic ? "已恢复跟随主控读写设置" : `权限换成「${permissionChoices?.permissions.find((p) => p.id === id)?.label ?? id}」`);
   const offerPatch = lead && !followsPolicy && !leadAccess.reserved && !!onRequestPatch && (session.options.permission === "read-only" || session.options.permission === "plan");
 
@@ -259,6 +263,7 @@ export function SessionOptionsBar({
             <strong>单次修改</strong><span>主控保持只读。你看过差异并确认后，Studio 只改一行说明文字。</span>
           </button>}
           {lead && hasManager && <p className="side-note">下级主控保持只读。请从总主控调整执行卡。</p>}
+          {executionLimit && <p className="side-note">{access.permission ? "执行权限上限 · " + EXECUTION_LABELS[executionLimit] : "当前渠道不支持这项执行权限，请切换兼容渠道。"}</p>}
           {session.taskId && !session.startedBy && (managed || (lead && !lockPermission && !hasManager)) && <button type="button" className="execution-open" data-testid="execution-open"
             onClick={() => { setTray(null); setEditTask(session.taskId!); }}><strong>{lead ? "调整下级执行卡" : "调整本卡执行权限"}</strong><span>查看范围 →</span></button>}
           {managed && <p className="side-note">{session.startedBy ? "同卡协作助手固定只读。" :
@@ -268,13 +273,14 @@ export function SessionOptionsBar({
           {lead && !lockPermission && session.options.permission === "read-only" && <button type="button" className="link-btn" disabled={busy || session.status !== "idle"}
             onClick={() => void fixLead(!leadAccess.fixed)}>{leadAccess.fixed ? "恢复跟随设置" : "本会话固定只读"}</button>}
           {!lockPermission && !managed && !leadAccess.fixed && permissionChoices && <PermissionTiles preserveOrder={lead} choices={permissionChoices}
-            descriptions={lead ? { "read-only": leadAccess.automatic ? "跟随设置，工作回合可自动读写" : "默认只读，Git 操作另按任务规则", "workspace-write": "能修改工作目录，超出范围直接拒绝", "full-auto": "高风险，无沙箱限制，不再询问" } : undefined}
+            descriptions={lead ? { "read-only": leadAccess.automatic ? "跟随设置，工作回合可自动读写" : "默认只读，Git 操作另按任务规则", "workspace-write": "能修改工作目录，超出范围直接拒绝", "full-auto": "高风险，无沙箱限制，不再询问" }
+              : executionLimit ? { "read-only": "只能查看，不能修改文件", plan: "只能查看，不能修改文件", "workspace-write": executionLimit === "limited" ? "只可修改工作目录，超出范围直接拒绝" : "可修改工作目录，超出范围需单次批准" } : undefined}
             value={session.options.permission ?? null} onChange={ultra.permission} disabled={busy || lead && session.status !== "idle"} />}
           <SandboxHint
             link={link}
             workspaceId={session.workspaceId}
             active={session.runtime === "dsh" && (session.options.permission ?? choices.defaultPermission) === "workspace-write"}
-            onUseFull={() => setPermission(DSH_FULL_ACCESS)}
+            onUseFull={executionLimit && executionLimit !== "full" ? undefined : () => setPermission(DSH_FULL_ACCESS)}
           />
         </div>
       )}
@@ -542,8 +548,8 @@ export function SessionOptionsBar({
             className={`preset-chip${sameOptions(p.options, session.options) ? " active" : ""}`}
             aria-pressed={sameOptions(p.options, session.options)}
             disabled={disabled || busy}
-            title={optionsSummary(choices, p.options)}
-            onClick={() => void apply(lead ? { ...p.options, permission: session.options.permission } : p.options, `已换成预设「${p.name}」`)}
+            title={optionsSummary(choices, p.options, "")}
+            onClick={() => void apply({ ...p.options, permission: session.options.permission }, `已换成预设「${p.name}」`)}
             data-testid="preset-chip"
           >
             {p.name}

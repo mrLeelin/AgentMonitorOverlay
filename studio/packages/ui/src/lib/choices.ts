@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ModelOption, ModelProfile, ProfileChoices, Session, SessionOptions } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, modelExecution, sessionExecutionMode, type ExecutionMode, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SessionRuntime } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { readStoredJson, writeStoredJson } from "./stored.js";
@@ -204,6 +204,34 @@ export function sessionModel(choices: ProfileChoices, options: SessionOptions): 
   return (!options.model && choices.hiddenModels?.find((m) => m.isDefault)) || activeModel(choices, options);
 }
 
+/** An explicit, narrower choice belongs to this draft, not the picked model. Null
+ * means the destination cannot keep it. Never carry full access into another runtime. */
+export function draftPermission(permission: string | undefined, profiles: readonly ModelProfile[], from: string, to: string) {
+  if (!permission || from === to) return permission;
+  const source = profiles.find(p => p.id === from)?.runtime;
+  const target = profiles.find(p => p.id === to)?.runtime;
+  if (source && source === target) return permission;
+  const mode = sessionExecutionMode({ permission });
+  if (mode === "full") return undefined;
+  return target ? modelExecution(mode ?? "read-only", target)?.permission ?? null : null;
+}
+
+/** Mirror the Host's project limit, including narrower providers. Never list a wider
+ * native mode simply because the channel advertises it. */
+export function executionChoices(choices: ProfileChoices | null, runtime?: SessionRuntime, limit?: ExecutionMode) {
+  const permissions = choices?.permissions ?? [];
+  if (!limit || !runtime) return { permissions, permission: choices?.defaultPermission };
+  const resolved = modelExecution(limit, runtime);
+  const allowed = permissions.flatMap(p => {
+    const choice = modelExecution(limit, runtime, p.id);
+    if (!choice) return [];
+    const mode = choice.executionMode;
+    return mode ? [{ ...p, label: EXECUTION_LABELS[mode], ...(mode === "read-only" ? { description: "只能查看，不能修改文件" } : {}) }] : [p];
+  });
+  return { permissions: allowed, permission: resolved?.permission,
+    follow: !resolved ? "此渠道不支持当前执行权限" : resolved.executionMode !== limit ? "仅支持只读" : "跟随 · " + EXECUTION_LABELS[limit] };
+}
+
 /** "GPT-6.1 Sol · 高 · 逐条询问" — what a session runs with, defaults filled in. */
 export function optionsSummary(choices: ProfileChoices | null, options: SessionOptions, permissionLabel?: string): string {
   if (!choices) return [options.model, options.effort && effortLabel(options.effort)].filter(Boolean).join(" · ") || "默认";
@@ -213,7 +241,7 @@ export function optionsSummary(choices: ProfileChoices | null, options: SessionO
   return [model?.label ?? options.model ?? "默认模型", effort ? effortLabel(effort) : null, permissionLabel ?? permission?.label].filter(Boolean).join(" · ");
 }
 
-export const sameOptions = (a: SessionOptions, b: SessionOptions) => (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "") && (a.permission ?? "") === (b.permission ?? "");
+export const sameOptions = (a: SessionOptions, b: SessionOptions) => (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "");
 
 /** Choices of several profiles at once (the model drawer); a profile still loading or failing maps to null. */
 export function useChoicesFor(link: HostLink, profileIds: readonly string[]): ReadonlyMap<string, ProfileChoices | null> {

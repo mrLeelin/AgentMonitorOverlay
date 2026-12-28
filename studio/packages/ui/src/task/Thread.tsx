@@ -1,4 +1,4 @@
-import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention } from "@amo-studio/protocol";
+import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention, executionRule } from "@amo-studio/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { draftRoutingPicks, readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
 import { listenOutcomeDraft } from "../bots/outcomeDraft.js";
@@ -1275,6 +1275,8 @@ ${d}` : restored));
             <SlashMenu slash={slash} />
             <div className="chat-bar">
               <SessionOptionsBar choices={choices} hasManager={!!task?.managerTaskId}
+                executionLimit={task && !task.lead && !task.dispatchPermission && !task.holderBot && !task.botId && !task.remote && !session.startedBy
+                  ? executionRule(settings?.executionPolicy, projects?.find(w => w.id === session.workspaceId))?.mode : undefined}
                 onRequestPatch={task?.lead && !readOnly && !isRemote && !goalMode && !assignment.busy ? () => {
                   const prefix = "请用 task_patch_propose 提议单次修改说明文档，等我确认后再应用。";
                   setDraft(d => d.startsWith(prefix) ? d : prefix + "\n" + d);

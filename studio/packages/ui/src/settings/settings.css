@@ -514,7 +514,7 @@
 .model-pref-head { justify-content: space-between; flex-wrap: wrap; }
 .model-pref-head h3 { margin: 0; font-size: 14px; font-weight: 650; }
 .model-pref-head h3 span, .model-archive summary span { font-size: 12px; margin-left: 4px; color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
-.model-pref-fields, .model-pref-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px 16px; }
+.model-pref-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px 16px; }
 .model-pref-select { display: grid; gap: 6px; min-width: 0; }
 .model-pref-select select.field { width: 100%; min-width: 0; }
 .model-pref-modes .setting-field { padding-block: 6px; gap: 12px; }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { EXECUTION_LABELS, executionPermissionId, executionRule, leadFileRule, type ModelProfile, type NewSessionInput, type SessionOptions, type Task, type Workspace } from "@amo-studio/protocol";
+import { executionRule, leadFileRule, modelExecution, type ModelProfile, type NewSessionInput, type SessionOptions, type Task, type Workspace } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
-import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, draftPermission, executionChoices, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { showToast } from "../lib/toast.js";
 import { defaultProfile, pickable, rememberProfile, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, samePick, type ModelPick } from "../lib/recents.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -110,6 +111,17 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
   const modelButton = useRef<HTMLButtonElement>(null);
   const modelPickerId = useId();
   const settings = useSettings(link);
+  function chooseModel(next: ModelPick, preset: SessionOptions = {}) {
+    const carried = draftPermission(options.permission, profiles, pick.profileId, next.profileId);
+    if (carried === null) {
+      showToast({ text: "该渠道不支持你选择的执行权限，已保留原模型。", error: true });
+      return;
+    }
+    setPick(next);
+    setOptions({ ...preset, ...(carried ? { permission: carried } : {}) });
+    setDrawer(false);
+    modelButton.current?.focus();
+  }
   const composer = useTodoComposer(link, task, pick.profileId, busy, submit, firstMessage, remote ? undefined : supplement, settings?.routingConfig);
 
   const modelHidden = isHiddenPick(pick.profileId, pick.model);
@@ -131,10 +143,15 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
   const project = executionRule(settings?.executionPolicy, workspace);
   const leadWrite = runtime === "codex" && !task.managerTaskId && settings?.leadFilePolicy && project?.mode !== "read-only" &&
     leadFileRule(settings.leadFilePolicy, task.workspaceId).mode === "autowrite";
-  const rule = !task.lead && !task.managerTaskId && !task.holderBot && !task.botId && !task.remote ? project : undefined;
-  const native = rule && runtime ? executionPermissionId(rule.mode, runtime) : undefined;
-  const inherited = rule ? (native ? "跟随 · " + EXECUTION_LABELS[rule.mode] : "此渠道不支持项目权限") : task.managerTaskId ? "按本卡设置" : undefined;
-  const permission = options.permission ?? native ?? (inherited ? undefined : choices?.defaultPermission);
+  const rule = !task.lead && !task.dispatchPermission && !task.holderBot && !task.botId && !task.remote ? project : undefined;
+  const access = executionChoices(choices, runtime, rule?.mode);
+  const inherited = access.follow;
+  const permission = options.permission ?? access.permission;
+  useEffect(() => {
+    if (rule && runtime && options.permission && !modelExecution(rule.mode, runtime, options.permission)) {
+      setOptions(({ permission: _stale, ...rest }) => rest);
+    }
+  }, [rule?.mode, runtime, options.permission]);
 
   const ultra = useUltraGuard(
     runtime === "codex" && !localLead ? `${pick.profileId}/${model?.id}` : null,
@@ -178,7 +195,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
       ...(pick.model ? { model: pick.model } : {}),
       ...(options.effort ? { effort: options.effort } : {}),
       ...(options.fast !== undefined && model?.fast ? { fast: options.fast } : {}),
-      ...(!localLead && options.permission ? { permission: options.permission } : {}),
+      ...(!localLead && !task.dispatchPermission && options.permission ? { permission: options.permission } : {}),
     };
     onStart({ profileId: pick.profileId, ...(Object.keys(nextOptions).length ? { options: nextOptions } : {}), ...composer?.opening() });
   }
@@ -204,7 +221,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
       ) : variant === "stage" && (
         <div className="new-session-body new-session-body--empty">
           <div className="new-session-stage-title">{localLead ? "还没有主控会话" : "这个任务还没有会话"}</div>
-          <div className="new-session-kicker">选好模型与权限后，点击右侧按钮开始编辑草稿。</div>
+          <div className="new-session-kicker">选好模型后，点击右侧按钮开始编辑草稿。</div>
         </div>
       )}
 
@@ -224,12 +241,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
             profiles={drawerProfiles}
             choices={drawerChoices}
             pick={pick}
-            onPick={(next, isDefault) => {
-              setPick(isDefault ? { ...next, model: null } : next);
-              setOptions({});
-              setDrawer(false);
-              modelButton.current?.focus();
-            }}
+            onPick={(next, isDefault) => chooseModel(isDefault ? { ...next, model: null } : next)}
           />
         </div>
       )}
@@ -238,7 +250,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
         link={link}
         workspaceId={task.workspaceId}
         active={!localLead && runtime === "dsh" && permission === "workspace-write"}
-        onUseFull={() => setOptions((prev) => ({ ...prev, permission: DSH_FULL_ACCESS }))}
+        onUseFull={rule && rule.mode !== "full" ? undefined : () => setOptions((prev) => ({ ...prev, permission: DSH_FULL_ACCESS }))}
       />
 
       {presets.length > 0 && (
@@ -246,7 +258,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
           <span className="pick-lab">预设</span>
           {presets.map((p) => {
             const presetPick = { profileId: p.profileId, model: p.options.model ?? null };
-            const { model: _model, ...rest } = p.options;
+            const { model: _model, permission: _ignored, ...rest } = p.options;
             const active = samePick(presetPick, pick) && sameOptions(rest, options);
             return (
               <button
@@ -254,11 +266,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
                 type="button"
                 className="chip small"
                 aria-pressed={active}
-                onClick={() => {
-                  setPick(presetPick);
-                  setOptions(rest);
-                  setDrawer(false);
-                }}
+                onClick={() => chooseModel(presetPick, rest)}
                 data-testid="preset-chip"
               >
                 {p.name}
@@ -309,6 +317,8 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
 
           {localLead ? (
             <span className="drawer-note">{leadWrite ? (project?.leadFollows ? "主控无冲突时可完全访问" : "主控无冲突时可修改工作目录") : "主控只读项目，具体修改交给执行任务"}</span>
+          ) : task.dispatchPermission ? (
+            <span className="drawer-note" data-testid="dispatch-permission">{task.dispatchPermission === "read-only" ? "按本卡设置 · 只读" : "按本卡执行权限"}</span>
           ) : choices ? (
             <label
               className="composer-permission"
@@ -325,7 +335,7 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
                 }}
               >
                 {inherited && <option value="">{inherited}</option>}
-                {choices.permissions.map((p) => (
+                {access.permissions.filter(p => !access.follow || p.id !== access.permission || p.id === options.permission).map((p) => (
                   <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>
                     {p.label}
                   </option>

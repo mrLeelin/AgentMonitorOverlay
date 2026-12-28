@@ -124,6 +124,13 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await expect(branches.getByRole("radio", { name: original, exact: true })).toBeChecked();
   await branches.getByText("feature/lead-start", { exact: true }).click();
   await expect(branches.getByRole("radio", { name: "feature/lead-start" })).toBeChecked();
+  const checkout = branches.getByRole("radiogroup", { name: "检出方式" });
+  await expect(checkout.getByRole("radio", { name: "跟随设置" })).toBeChecked();
+  await checkout.getByRole("radio", { name: "按需检出" }).check();
+  await branches.getByRole("button", { name: "应用" }).click();
+  await worktreeBtn.click();
+  await expect(checkout.getByRole("radio", { name: "按需检出" })).toBeChecked();
+  await screenshot(app, "studio", "checkout-mode-lead", page);
   await capture(own, info, "newtask-lead-starting-branch");
   await branches.getByRole("button", { name: "应用" }).click();
   await expect(worktreeBtn).toContainText("feature/lead-start");
@@ -139,6 +146,7 @@ test("a local lead created from the new-task form dispatches work and delivers i
   expect(rootSession).toMatchObject({ profileId: "codex-mock", options: { permission: "read-only" } });
   expect(rootSession.cwd).not.toBe(ws.path);
   expect(git(rootSession.cwd!, "rev-parse", "HEAD")).toBe(selectedHead);
+  expect(git(rootSession.cwd!, "config", "--bool", "core.sparseCheckout")).toBe("true");
   expect(git(ws.path, "rev-parse", "HEAD")).toBe(originalHead);
   expect(rootSession.botLeadTerm).toBeUndefined();
   expect(rootSession.cwd).toMatch(/[\\/]worktree$/);
@@ -218,6 +226,7 @@ test("a local lead can start on a different branch in the project folder", async
   await button.click();
   await picker.getByText(branch, { exact: true }).click();
   await picker.getByTestId("draft-lead-worktree").uncheck();
+  await expect(picker.getByRole("radiogroup", { name: "检出方式" })).toHaveCount(0);
   await expect(picker.getByRole("radio", { name: branch })).toBeChecked();
   await capture(studio, info, "newtask-lead-starting-branch-in-place");
   await picker.getByRole("button", { name: "应用" }).click();

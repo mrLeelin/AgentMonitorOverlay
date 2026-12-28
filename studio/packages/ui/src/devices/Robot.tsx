@@ -35,7 +35,7 @@ export function BotEditor({hub,targets,close,card,detail}:{hub:Hub;targets:Conne
         onChange={v=>patch({model:v.model??null,effort:v.effort??null,fast:v.fast??null})}/>}
       {c&&!c.data?.modelPicker&&<small>此电脑尚不支持读取型号。当前机器人使用 {form.model||"电脑默认型号"}。</small>}
       <Switch title="允许群成员转问" value={!!form.allowGroupAsk} change={v=>patch({allowGroupAsk:v})}/>
-      <small>{card?"电脑端的技能、记忆和自动接单配置保持原样。切换渠道将使用该渠道的默认权限。":"新机器人默认只读，自动接单关闭。需要其他执行权限时请在电脑调整。"}</small>
+      <small>{card?"切换渠道后，机器人聊天恢复只读。接单执行权限请在电脑端核对。":"新机器人默认只读，自动接单关闭。需要其他执行权限时请在电脑调整。"}</small>
       {!choices.length&&<div className="rw-alert">这台电脑上没有可用于新建只读机器人的渠道。</div>}
       {error&&<div className="rw-alert" role="alert">{error}</div>}
       <button className="rw-primary" disabled={!c||!form.name.trim()||!form.purpose.trim()||!selected||busy||!has(c,"configureBots")}>{busy?"正在保存…":card?"保存机器人设置":"创建机器人"}</button>
@@ -108,7 +108,7 @@ export function RobotPage({hub,card}:{hub:Hub;card:Card}){
       </div>
       {!b.enabled&&<p className="rw-alert">已暂停，仍可查看已有记录。{!has(c,"configureBots")?"请在电脑启用或授权配置机器人。":""}</p>}
       {detail?.config?.purpose&&<p className="hub-desc">{detail.config.purpose.slice(0,220)}</p>}
-      {detail&&<small>权限 · {detail.permission==="read-only"?"只读":detail.permission||"渠道默认"}{detail.skillNames.length?"　技能 · "+detail.skillNames.join("、"):""}</small>}
+      {detail&&<small>聊天权限 · {detail.permission==="read-only"||detail.permission==="plan"?"只读":detail.permission||"机器人默认"}{detail.skillNames.length?"　技能 · "+detail.skillNames.join("、"):""}</small>}
       <div className="hub-primary">
         {(home||has(c,"send")&&has(c,"create"))&&<button className="rw-primary" disabled={!home&&!talk} onClick={()=>home?hub.open(card,home):compose({fresh:false})}><MessageCircle size={18}/>主聊天</button>}
         {has(c,"dispatch")&&has(c,"create")&&<button disabled={!b.enabled} onClick={()=>hub.start({computer:c.peer.id,botId:b.id,workspaceId:b.workspaceId||undefined})}><Send size={17}/>派任务</button>}

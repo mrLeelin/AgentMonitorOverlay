@@ -75,7 +75,7 @@ export function ChangeModel({bridge,card,session,back,refresh}:{bridge:Bridge;ca
         {c.data?.catalog?.profiles.map(p=><option key={p.id} value={p.id} disabled={p.unavailable}>{p.name}</option>)}
       </select></label>
       <ModelPicker bridge={bridge} target={c} profileId={selected} sessionId={session.id} value={value} onChange={set}/>
-      {switching&&<small>更换渠道会沿用该渠道的默认权限。电脑端的渠道与派工限制仍然生效。</small>}
+      {switching&&<small>切换渠道仍受当前会话和电脑端执行权限限制。</small>}
       {session.profileId!==origin&&<p className="rw-alert">当前渠道已在其他设备更改，请关闭后重新打开。</p>}
       {error&&<div role="alert" className="rw-alert">{error}</div>}
       <button className="rw-primary" disabled={busy||!channel||session.profileId!==origin||!!c.error} onClick={()=>void save()}>{busy?"正在保存…":"保存模型设置"}</button>

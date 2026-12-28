@@ -1,6 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { HostLink } from "../host/client.js";
-import { recheckChoices, loadChoices, refreshProfileChoices, reloadProfileChoices } from "./choices.js";
+import { draftPermission, executionChoices, recheckChoices, loadChoices, refreshProfileChoices, reloadProfileChoices } from "./choices.js";
+import type { ModelProfile } from "@amo-studio/protocol";
+
+it("carries a draft's restrictions across models and refuses incompatible channels", () => {
+  const profiles: ModelProfile[] = (["codex", "claude", "pi", "dsh", "codex"] as const).map((runtime, i) => ({ id: String(i), label: runtime, runtime, provider: null, model: null }));
+  expect(draftPermission("read-only", profiles, "0", "4")).toBe("read-only");
+  expect(draftPermission("read-only", profiles, "0", "1")).toBe("plan");
+  expect(draftPermission("plan", profiles, "1", "2")).toBeNull();
+  expect(draftPermission("workspace-write", profiles, "0", "3")).toBe("workspace-write");
+  expect(draftPermission("full-auto", profiles, "0", "3")).toBeUndefined();
+  expect(executionChoices(null, "claude", "standard").follow).toBe("仅支持只读");
+  expect(executionChoices(null, "pi", "standard").permission).toBeUndefined();
+});
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock("../host/client.js", () => ({ call }));

@@ -1,6 +1,6 @@
 import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
-import type { ProfileChoices, StudioSettings, Workspace } from "@amo-studio/protocol";
+import type { ProfileChoices, Session, StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 型号 / 思考强度 / 权限: chosen for a new task, switched inside a session (panel or a 常用预设 chip), and each choice
@@ -15,6 +15,81 @@ test.afterEach(async () => {
 
 type ResponsesBody = { model?: string; reasoning?: { effort?: string } };
 
+test("a dispatched worker keeps card permissions while a manually linked task follows the project", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("roles") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "权限归属", workspaceIds: [ws.id] });
+  const plan = { summary: "审核", tasks: [{ title: "只读复核", permission: "read-only", firstMessage: "检查" }] };
+  const { task: lead } = await studio.api<{ task: Task }>("POST", "/api/tasks", {
+    title: "本地带队", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", leadWorktree: false,
+    firstSession: { profileId: "codex-mock", text: "[[mcp: task_plan_propose " + JSON.stringify(plan) + "]]" },
+  });
+  const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
+  const worker = async () => (await state()).tasks.find(t => t.managerTaskId === lead.id && t.title === "只读复核");
+  await expect.poll(worker, { timeout: 20_000 }).toMatchObject({ dispatchPermission: "read-only" });
+  const id = (await worker())!.id;
+  await expect.poll(async () => (await state()).sessions.find(s => s.taskId === id)?.status).toBe("idle");
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "standard", projects: [] } });
+  const { task: linked } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "手动挂靠", workspaceId: ws.id, topicId: topic.id, managerTaskId: lead.id });
+  await page.getByTestId("scope-topic-" + topic.title).click();
+  await page.getByTestId("board-fold-leads").uncheck();
+  const open = (taskId: string) => page.locator(`[data-testid="task-card"][data-task-id="${taskId}"]`).click();
+  await open(linked.id);
+  const form = page.getByTestId("new-session-card");
+  await expect(form.getByLabel("权限", { exact: true }).locator("option:checked")).toHaveText("跟随 · 标准开发");
+  await page.getByRole("button", { name: "返回看板", exact: true }).click();
+  await open(id);
+  await page.getByTestId("new-session-toggle").click();
+  await expect(form.getByTestId("dispatch-permission")).toHaveText("按本卡设置 · 只读");
+  await expect(form.getByLabel("权限", { exact: true })).toHaveCount(0);
+});
+
+test("a channel or preset change keeps a personal read-only selection inside full project access", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("permission-limit") });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [] } });
+  await studio.api("PUT", "/api/settings", { presets: [{ name: "更换渠道", profileId: "claude-mock", options: { permission: "bypassPermissions", effort: "high" } }] });
+  const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "保留只读", workspaceId: ws.id, firstMessage: "查看项目" });
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  const form = page.getByTestId("new-session-card");
+  const picker = form.getByLabel("权限", { exact: true });
+  await expect(picker.locator("option:checked")).toHaveText("跟随 · 完全访问");
+  await picker.selectOption("read-only");
+  await form.getByTestId("all-models").click();
+  await form.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
+  await expect(picker).toHaveValue("read-only");
+  await form.getByTestId("preset-chip").filter({ hasText: "更换渠道" }).click();
+  await expect(picker).toHaveValue("plan");
+  await expect(picker.locator("option:checked")).toHaveText("只读");
+  await form.getByRole("button", { name: "开始新会话" }).click();
+  const current = async (): Promise<Session | undefined> => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.taskId === task.id);
+  await expect.poll(current).toMatchObject({ profileId: "claude-mock", options: { permission: "plan", executionMode: "read-only" } });
+  await expect(page.getByTestId("switch-permission")).toContainText("只读");
+});
+
+test("a read-only project never offers wider model choices or honors a saved full-access preset", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("read-only") });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" }] } });
+  await studio.api("PUT", "/api/settings", { modelPrefs: { "codex-mock": { permission: "full-auto", effort: "low" } },
+    presets: [{ name: "旧预设", profileId: "codex-mock", options: { permission: "full-auto", effort: "high" } }] });
+  const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "模型跟随项目", workspaceId: ws.id, firstMessage: "核查" });
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  const form = page.getByTestId("new-session-card");
+  await form.getByTestId("preset-chip").click();
+  await expect(form.getByLabel("权限", { exact: true }).locator("option")).toHaveText(["跟随 · 只读"]);
+  await form.getByRole("button", { name: "开始新会话" }).click();
+  const toggle = page.getByTestId("switch-permission");
+  await expect(toggle).toContainText("只读");
+  await toggle.click();
+  await expect(page.getByTestId("options-tray").locator(".ptile b")).toHaveText(["只读"]);
+  await expect(page.getByTestId("options-tray")).toContainText("不能修改文件");
+  await screenshot(app, "studio", "model-project-read-only", page);
+});
+
 test("model, effort and permissions: new task, presets, switching inside a session", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
@@ -22,20 +97,22 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const lastBody = (text: string) => mock.requests.filter((r) => r.lastUserText === text).at(-1)?.body as ResponsesBody | undefined;
 
-  // A preset in 设置: full access (no more approvals) with low effort.
+  // The preset carries the desired effort only.
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await selectSettingsPage(dialog, "模型与渠道");
   await dialog.getByTestId("models-nav-presets").click();
   const presets = dialog.getByRole("region", { name: "常用预设" });
-  await presets.getByLabel("预设名称").fill("快速全自动");
+  await presets.getByLabel("预设名称").fill("快速回复");
   await presets.getByLabel("预设的模型").selectOption("codex-mock");
   await presets.getByLabel("思考强度").selectOption("low");
-  await presets.getByLabel("权限").selectOption("full-auto");
+  await expect(presets.getByLabel("权限")).toHaveCount(0);
+  await expect(presets).not.toContainText(/权限|统一设置/);
   await presets.getByRole("button", { name: "添加预设" }).click();
-  await expect(presets.getByTestId("preset-row")).toContainText("快速全自动");
+  await expect(presets.getByTestId("preset-row")).toContainText("快速回复");
   await expect(presets.getByTestId("preset-row")).toContainText("低");
   await presets.evaluate((el) => el.scrollIntoView());
+  await screenshot(app, "studio", "model-presets", page);
   await screenshot(app, "stage-9", "options-presets", page);
   await page.keyboard.press("Escape");
 
@@ -46,7 +123,7 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   await page.getByTestId("effort").click();
   await page.getByRole("slider", { name: "推理强度" }).press("End");
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("preset-chip")).toHaveText("快速全自动");
+  await expect(page.getByTestId("preset-chip")).toHaveText("快速回复");
   await screenshot(app, "stage-9", "options-newtask", page);
   await page.getByLabel("第一句话").fill("first effort");
   await page.getByRole("button", { name: "开始" }).click();
@@ -58,9 +135,12 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   await expect(summary).toContainText("最高");
   await expect(summary).toContainText("逐条询问");
 
-  // One click on the preset: low effort, full access — a command runs without an approval card.
-  await page.getByTestId("preset-chip").filter({ hasText: "快速全自动" }).click();
-  await expect(page.getByTestId("preset-chip").filter({ hasText: "快速全自动" })).toHaveAttribute("aria-pressed", "true");
+  // Changing the model preset preserves the current authority. Only a separate personal action changes it.
+  await page.getByTestId("preset-chip").filter({ hasText: "快速回复" }).click();
+  await expect(page.getByTestId("preset-chip").filter({ hasText: "快速回复" })).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toContainText("逐条询问");
+  await page.getByTestId("switch-permission").click();
+  await page.getByTestId("options-tray").getByRole("button", { name: /完全访问/ }).click();
   await expect(summary).toContainText("完全访问");
   const composer = page.getByLabel("输入消息");
   await composer.fill("[[shell: cmd /c echo auto-run]]");
@@ -187,7 +267,7 @@ test("Claude sessions offer Claude Code's models, efforts and permission modes",
   expect(studio.claudeMock!.requests.filter((r) => r.lastUserText === "hello" && r.tools.length).at(-1)?.body).toMatchObject({ output_config: { effort: "high" } });
 });
 
-test("设置 → 模型: models in the person's order, their default model, effort and permissions for new sessions", async () => {
+test("设置 → 模型: models in the person's order and effort follow channel preferences while permissions follow the project", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const mock = studio.claudeMock!;
@@ -210,9 +290,15 @@ test("设置 → 模型: models in the person's order, their default model, effo
   await rows.nth(1).getByRole("button", { name: "设为默认" }).click();
   await expect(rows.nth(1).getByRole("button", { name: "默认" })).toHaveAttribute("aria-pressed", "true");
   await section.getByLabel("默认思考强度").selectOption("high");
-  await section.getByLabel("默认权限").selectOption("plan");
-  await expect.poll(async () => (await studio!.api<{ modelPrefs: Record<string, unknown> }>("GET", "/api/settings")).modelPrefs["claude-mock"]).toEqual({ order: ["mock-claude", "mock-claude-b"], model: "mock-claude-b", effort: "high", permission: "plan" });
+  await expect(section.getByLabel("默认权限")).toHaveCount(0);
+  await expect.poll(async () => (await studio!.api<{ modelPrefs: Record<string, unknown> }>("GET", "/api/settings")).modelPrefs["claude-mock"]).toEqual({ order: ["mock-claude", "mock-claude-b"], model: "mock-claude-b", effort: "high" });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "standard", projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" }] } });
+  await expect(section).not.toContainText(/执行权限|统一设置|全局默认|项目设置优先/);
+  await section.getByLabel("默认思考强度").scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "model-defaults-claude", page);
   await screenshot(app, "stage-12", "S12-J-model-defaults", page);
+  await selectSettingsPage(dialog, "执行权限");
+  await expect(dialog.getByTestId("execution-settings")).toBeVisible();
   await page.keyboard.press("Escape");
 
   // A new session with nothing chosen gets them, and says which model it runs by name.
@@ -222,7 +308,7 @@ test("设置 → 模型: models in the person's order, their default model, effo
   await expect(page.getByTestId("thread-model")).toHaveText("Mock Claude · mock-claude-b");
   const summary = page.getByTestId("session-options");
   await expect(summary).toContainText("mock-claude-b");
-  await expect(summary).toContainText("只做计划");
+  await expect(summary).toContainText("只读");
   const body = mock.requests.filter((r) => r.lastUserText === "defaults please" && r.tools.length).at(-1)!.body as Record<string, unknown>;
   expect(body).toMatchObject({ model: "mock-claude-b", output_config: { effort: "high" } });
 });

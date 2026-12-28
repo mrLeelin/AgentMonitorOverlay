@@ -27,12 +27,11 @@ export function SandboxHint({ link, workspaceId, active, onUseFull }: { link: Ho
     <div className="sandbox-hint" role="note" data-testid="sandbox-hint">
       <span className="state-dot warn" aria-hidden="true" />
       <span className="sandbox-hint-text">
-        「{folder.name}」还没为 DSH 沙箱设置过权限：
-        {folder.fullControl === false ? "沙箱设不起来，命令会一条条要你批准；" : "项目里的 exe 会降级运行；"}
-        要用「工作区可写」，先设置一次。
+        DSH 在「{folder.name}」内开发需要先设置 Windows 文件夹权限。
+        {folder.fullControl === false ? "目前无法启用沙箱，命令可能需要逐条批准。" : "目前项目里的程序会降级运行。"}
       </span>
       <button type="button" className="btn-ghost small" onClick={() => setOpen(true)} data-testid="sandbox-hint-setup">
-        设置权限…
+        设置文件夹权限…
       </button>
       {onUseFull && (
         <button type="button" className="btn-ghost small" onClick={onUseFull} data-testid="sandbox-hint-full">

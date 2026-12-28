@@ -187,3 +187,64 @@ test("execution permissions direct a subordinate lead to the root instead of pre
     await expect(tray.locator(".ptile")).toHaveCount(0);
   } finally { await studio.close(); }
 });
+
+test("execution permissions settings list overrides, skip redundant clicks, show following bots and stay clear in light and narrow views", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    const ws1 = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("AlphaGame") });
+    const ws2 = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("BetaTool") });
+    await studio.api("POST", "/api/bots", {
+      name: "前端助手",
+      purpose: "仅协调当前临时验证项目",
+      memory: "",
+      profileId: "codex-mock",
+      workspaceId: ws1.id,
+      enabled: true,
+      assignmentPolicy: { mode: "project", workspaceIds: [ws1.id] },
+    });
+    const expected = (await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy!;
+    await studio.api("PUT", "/api/execution-policy", {
+      expected,
+      value: { defaultMode: "standard", projects: [{ workspaceId: ws2.id, path: ws2.path, mode: "read-only" }] },
+    });
+
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    await selectSettingsPage(settings, "执行权限");
+
+    // Clicking already-active global mode must not open a redundant confirmation dialog.
+    await settings.getByTestId("execution-mode-standard").click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+    // Overridden projects appear in the global overview and jump straight into project scope.
+    const overrides = settings.getByRole("region", { name: "各项目单独设置" });
+    await expect(overrides.getByText("BetaTool", { exact: true })).toBeVisible();
+    await screenshot(studio.app, "studio", "execution-settings-refactored-dark", page);
+
+    // Confirming global full access lists affected following bots with avatar.
+    await settings.getByTestId("execution-mode-full").click();
+    const fullDialog = page.getByRole("alertdialog");
+    await expect(fullDialog).toContainText("前端助手");
+    await expect(fullDialog.locator(".bot-avatar")).toHaveCount(1);
+    await fullDialog.getByRole("button", { name: "取消", exact: true }).click();
+
+    // Jump to overridden read-only project via overview button and widen to standard (non-danger confirm).
+    await overrides.getByRole("button", { name: "编辑", exact: true }).click();
+    await expect(settings.getByLabel("执行权限范围")).toHaveValue(ws2.id);
+    await settings.getByTestId("execution-mode-read-only").click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await settings.getByTestId("execution-mode-standard").click();
+    const widenDialog = page.getByRole("alertdialog");
+    await expect(widenDialog.getByTestId("confirm-action")).not.toHaveClass(/btn-danger/);
+    await widenDialog.getByRole("button", { name: "取消", exact: true }).click();
+
+    // Light theme & narrow window visual checks.
+    await settings.getByLabel("执行权限范围").selectOption("");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await screenshot(studio.app, "studio", "execution-settings-refactored-light", page);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await page.setViewportSize({ width: 720, height: 680 });
+    await screenshot(studio.app, "studio", "execution-settings-refactored-narrow", page);
+  } finally { await studio.close(); }
+});
