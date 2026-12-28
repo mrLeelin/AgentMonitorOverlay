@@ -159,6 +159,49 @@ it("clears repeated intake errors when the card leaves the board", async () => {
   expect(auto.view().persistentError).toBeUndefined();
 });
 
+it("leaves a desktop intake to the person until the reservation expires, without backing off other cards", async () => {
+  const { host, projectId, robot, cards, calls, workspace, auto, save, migrate } = await setup();
+  const bot = save("主控", rules({}));
+  migrate();
+  const jobs = host.teamTasks.planeBots, first = cards[0]!.id, second = cards[1]!.id;
+  const args = { projectId, robotId: robot.id, botId: bot.id, workspaceId: workspace.id, checkoutMode: "sparse" as const };
+  await jobs.validateGorillaIntake(first, args);
+  expect(jobs.manualIntakePending(gorillaBoardSource(projectId), first, robot.id)).toBe(true);
+  expect(jobs.manualIntakePending(gorillaBoardSource(projectId), first, "rb_other")).toBe(false);
+  expect(jobs.manualIntakePending(gorillaBoardSource("pj_other"), first, robot.id)).toBe(false);
+  await auto.check();
+  expect(calls.filter(c => c.endsWith("/claim"))).toEqual([`POST tasks/${second}/claim`]);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+  try { await auto.check(); } finally { clock.mockRestore(); }
+  expect(calls.filter(c => c.endsWith("/claim"))).toContain(`POST tasks/${first}/claim`);
+  expect(auto.view().persistentError).toBeUndefined();
+}, 30_000);
+
+it("yields a poll already reading its final card to a validated desktop checkout choice", async () => {
+  const { host, projectId, robot, cards, workspace, auto, save, migrate, store, calls } = await setup();
+  save("自动主控", rules({ keywords: ["搜索"] }));
+  const manual = save("手动主控");
+  migrate();
+  const jobs = host.teamTasks.planeBots, id = cards[1]!.id, source = gorillaBoardSource(projectId);
+  const board = host.teamTasks.board, read = board.planeBotItem.bind(board);
+  const choice = { workspaceId: workspace.id, botId: manual.id, startBranch: "release/demo", checkoutMode: "sparse" as const };
+  vi.spyOn(board, "planeBotItem").mockImplementationOnce(async (...args) => {
+    const detail = await read(...args);
+    await jobs.validateGorillaIntake(id, { ...choice, projectId, robotId: robot.id });
+    return detail;
+  });
+  await auto.check();
+  expect(store.db.prepare("SELECT id FROM plane_bot_jobs").all()).toEqual([]);
+  expect(calls.some(call => call.endsWith("/claim"))).toBe(false);
+  expect(auto.view().lastCheck?.message ?? "").not.toContain("接单失败");
+  const order = await jobs.intake(id, { ...choice, source, viewerId: robot.id });
+  expect(order).toMatchObject(choice);
+  expect(jobs.manualIntakePending(source, id, robot.id)).toBe(false);
+  await auto.check();
+  expect(calls.filter(c => c.endsWith("/claim"))).toEqual([`POST tasks/${id}/claim`]);
+  expect((await jobs.forItem(id))?.checkoutMode).toBe("sparse");
+}, 30_000);
+
 it("takes matching Gorilla cards once, in Bot creation order, and rereads a skipped card only after the recheck window", async () => {
   const { host, cards, calls, workspace, intake, auto, poke, save, migrate } = await setup();
   // Without enabled rules the pass reads nothing from Gorilla.

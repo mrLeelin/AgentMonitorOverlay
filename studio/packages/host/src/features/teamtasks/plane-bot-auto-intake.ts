@@ -7,7 +7,7 @@ import { intakeCenter, migrateIntake, saveIntakeCenter } from "./intake-center.j
 import { recommendLead } from "./intake-recommend.js";
 import type { PlatformHost } from "../../platform-host.js";
 import { gorillaReviewer, type GorillaCardDetail, type GorillaTeamBoard } from "../gorilla/board.js";
-import type { PlaneBotJobs } from "./plane-bot-jobs.js";
+import { ManualIntakePending, type PlaneBotJobs } from "./plane-bot-jobs.js";
 import type { TeamBoardPoller } from "./team-board-poller.js";
 
 /** A card that did not match, or whose intake failed, is not read again for this long; nor is a project that could not be listed. */
@@ -107,7 +107,9 @@ export class PlaneBotAutoIntake {
     const valid = () => this.poller.running && this.pending.get(id) === entry && this.gorilla.cachedIdentity()?.id === robotId &&
       !this.taken(entry.projectId, entry.itemId) && intakeCenter(this.host).revision === revision;
     if (!valid()) throw new HostError("conflict", "工单已变化，请刷新。");
-    if (!await this.take(entry, botId, valid, "人工分配")) {
+    const taken = await this.take(entry, botId, valid, "人工分配");
+    if (taken === null) throw new ManualIntakePending();
+    if (!taken) {
       this.pending.delete(id);
       this.notifyAttention();
       this.skipped.delete(`${entry.projectId}:${entry.itemId}`);
@@ -246,6 +248,7 @@ export class PlaneBotAutoIntake {
         if (!active()) return;
         const key = `${projectId}:${id}`;
         if ((role && role !== "todo") || this.skipped.has(key) || this.taken(projectId, id)) continue;
+        if (this.jobs.manualIntakePending(gorillaBoardSource(projectId), id, robot.id)) continue;
         if (reads++ >= AUTO_INTAKE_READS_PER_ROUND) return;
         const detail = await this.gorilla.readCardForRobot(id, projectId, robot.id).then((result) => result.detail, (error: unknown) => {
           warn(`读取工单失败：${String(error)}`); this.host.log(`auto intake ${id}: ${String(error)}`); return null;
@@ -293,7 +296,9 @@ export class PlaneBotAutoIntake {
         };
         const route = selection.route;
         if (route.kind === "assigned") {
-          if (await this.take(ticket, route.botId, valid, route.method)) return;
+          const taken = await this.take(ticket, route.botId, valid, route.method);
+          if (taken === null) continue; // A short desktop reservation is not a five-minute failure.
+          if (taken) return;
         } else if (route.kind === "recommend") {
           if (this.recommendation) continue;
           // Keep the shared poller free for pending questions while one recommendation runs.
@@ -322,7 +327,7 @@ export class PlaneBotAutoIntake {
     }
   }
 
-  private async take(ticket: Admission, botId: string, valid: () => boolean, method: string): Promise<boolean> {
+  private async take(ticket: Admission, botId: string, valid: () => boolean, method: string): Promise<boolean | null> {
     const { projectId, itemId, key, robotId, workspaceId, startBranch } = ticket;
     if (!valid()) return false;
     const check = () => {
@@ -347,6 +352,10 @@ export class PlaneBotAutoIntake {
       this.host.log(`auto intake: ${key} → Bot ${job.botId}`);
       return true;
     } catch (error) {
+      if (error instanceof ManualIntakePending) {
+        this.skipped.delete(`${projectId}:${itemId}`);
+        return null;
+      }
       if (generation === this.generation && this.poller.running) {
         if (valid()) this.failed(`${projectId}:${itemId}`, `${key} 接单失败，请检查本地项目和分支`, projectId, itemId);
         this.report(`${key} 未接单${startBranch ? `（${startBranch}）` : ""}：${String(error)}`, [{ botId }]);

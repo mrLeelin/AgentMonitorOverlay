@@ -1,9 +1,9 @@
 import { TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice, type TaskResult } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
@@ -214,6 +214,110 @@ function prepare(writeback?: "lost-receipt", projectSubdir?: string, legacy = tr
 
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
+
+function intakePreflightFixture() {
+  const fixture = prepare(undefined, undefined, false);
+  const { host, git, repo, jobs, request } = fixture;
+  const board = host.teamTasks.board, read = board.planeBotItem.bind(board);
+  // Model a card that still needs the browser-side PATCH before the robot can claim it.
+  vi.spyOn(board, "planeBotItem").mockImplementation(async (...args) => ({ ...await read(...args), assigneeIds: [] }));
+  const validate = (startBranch?: string, checkoutMode?: "full" | "sparse", useWorktree = true) =>
+    jobs.validateGorillaIntake(itemId, { projectId: project, robotId: viewerId, botId: request.botId, workspaceId: request.workspaceId,
+      useWorktree, startBranch, checkoutMode });
+  const addUnity = (folder: string) => {
+    const game = join(repo, folder);
+    for (const part of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(game, part), { recursive: true });
+    writeFileSync(join(game, "Assets", "sample.txt"), "asset");
+    writeFileSync(join(game, "Packages", "manifest.json"), "{}");
+    writeFileSync(join(game, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+    git("add", "--", folder);
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Unity " + folder);
+  };
+  return { ...fixture, validate, addUnity };
+}
+
+it.skipIf(process.platform !== "win32")("preflights the selected Unity branch before assignment and automatic intake without blocking plain Git or in-place work", async () => {
+  const { host, jobs, git, store, request, boardCall, validate, addUnity } = intakePreflightFixture();
+  git("switch", "-qc", "client");
+  addUnity("Game");
+  git("switch", "-q", "main");
+  await host.internalPlugins.change("unity", { action: "disable" });
+  await expect(validate()).resolves.toMatchObject({ needsAssign: true });
+  await expect(validate("client", undefined, false)).resolves.toMatchObject({ needsAssign: true });
+  for (const mode of ["full", "sparse"] as const) await expect(validate("client", mode)).rejects.toThrow("完整的 Unity 验收");
+  await expect(jobs.intake(otherItemId, { ...request, startBranch: "client" }, { check: vi.fn(), checkCard: vi.fn() }))
+    .rejects.toThrow("完整的 Unity 验收");
+  expect(store.db.prepare("SELECT id FROM plane_bot_jobs").all()).toEqual([]);
+  expect(boardCall).not.toHaveBeenCalledWith("claim", expect.anything());
+  expect(git("branch", "--show-current")).toBe("main");
+}, 30_000);
+
+it.skipIf(process.platform !== "win32")("preflights the same origin commit as isolated intake even when local branches disagree about Unity", async () => {
+  const { host, git, boardCall, validate, addUnity } = intakePreflightFixture();
+  git("branch", "client");
+  seedOrigin(git);
+  addUnity("Game");
+  git("push", "--quiet", "origin", "HEAD:refs/heads/client");
+  const head = git("rev-parse", "HEAD");
+  await host.internalPlugins.change("unity", { action: "disable" });
+  // Local main is Unity and origin/main is plain. Local client is plain and origin/client is Unity.
+  await expect(validate()).resolves.toMatchObject({ needsAssign: true });
+  await expect(validate("client", "full")).rejects.toThrow("完整的 Unity 验收");
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(boardCall).not.toHaveBeenCalledWith("claim", expect.anything());
+}, 30_000);
+
+it.skipIf(process.platform !== "win32")("rejects ambiguous Unity roots before assignment and rechecks before claim with the plugin enabled", async () => {
+  const { jobs, request, boardCall, validate, addUnity } = intakePreflightFixture();
+  addUnity("GameA");
+  await expect(validate()).resolves.toMatchObject({ needsAssign: true });
+  addUnity("GameB");
+  await expect(validate()).rejects.toThrow("多个 Unity 工程");
+  const failed = await jobs.intake(itemId, request);
+  expect(failed).toMatchObject({ state: "failed", error: expect.stringContaining("多个 Unity 工程") });
+  expect(boardCall).not.toHaveBeenCalledWith("claim", itemId);
+  await expect(validate()).resolves.toMatchObject({ existing: true, needsAssign: false });
+}, 30_000);
+
+it("preflights mandatory sparse files against the selected origin tree before assignment, automatic intake and claim", async () => {
+  const { jobs, git, repo, store, request, validate, boardCall } = intakePreflightFixture();
+  git("branch", "release");
+  seedOrigin(git);
+  writeFileSync(join(repo, "extra.txt"), "extra");
+  git("add", "extra.txt");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "additional input");
+  git("push", "--quiet", "origin", "HEAD:refs/heads/release");
+  const sparsePolicy = { alwaysInclude: ["fixture.txt", "extra.txt"], maxFiles: 1 };
+  const settings = { checkoutMode: "sparse", projects: { [request.workspaceId]: { sparsePolicy } } };
+  writeWorktreeSettings(store, settings);
+  // Only origin/release and local main contain the second mandatory file.
+  await expect(validate()).resolves.toMatchObject({ needsAssign: true });
+  await expect(validate("release")).rejects.toThrow("文件数上限");
+  await expect(validate("release", "full")).resolves.toMatchObject({ needsAssign: true });
+  await expect(validate("main", undefined, false)).resolves.toMatchObject({ needsAssign: true });
+  await expect(jobs.intake(otherItemId, { ...request, startBranch: "release" }, { check: vi.fn(), checkCard: vi.fn() }))
+    .rejects.toThrow("文件数上限");
+  expect(store.db.prepare("SELECT id FROM plane_bot_jobs").all()).toEqual([]);
+  writeWorktreeSettings(store, { ...settings, projects: { [request.workspaceId]: { sparsePolicy, checkoutMode: "full" } } });
+  await expect(validate("release")).resolves.toMatchObject({ needsAssign: true });
+  await expect(validate("release", "sparse")).rejects.toThrow("文件数上限");
+  const failed = await jobs.intake(itemId, { ...request, startBranch: "release", checkoutMode: "sparse" });
+  expect(failed).toMatchObject({ state: "failed", error: expect.stringContaining("文件数上限") });
+  expect(boardCall).not.toHaveBeenCalledWith("claim", expect.anything());
+}, 45_000);
+
+it.skipIf(process.platform !== "win32")("honors the old mandatory sparse Unity mode when resuming an unclaimed legacy order", async () => {
+  const { jobs, request, store, git, repo, boardCall, addUnity, seedLegacy } = intakePreflightFixture();
+  addUnity("Game");
+  seedLegacy(itemId);
+  store.db.prepare("UPDATE plane_bot_jobs SET manual_intake = 1, base_commit = ?, planned_project_path = ? WHERE item_id = ?")
+    .run(git("rev-parse", "HEAD"), repo, itemId);
+  const sparsePolicy = { alwaysInclude: ["Game/Assets/sample.txt", "Game/Packages/manifest.json"], maxFiles: 1 };
+  writeWorktreeSettings(store, { checkoutMode: "full", projects: { [request.workspaceId]: { sparsePolicy } } });
+  const resumed = await jobs.intake(itemId, { ...request, checkoutMode: "full" });
+  expect(resumed).toMatchObject({ state: "failed", error: expect.stringContaining("文件数上限") });
+  expect(boardCall).not.toHaveBeenCalledWith("claim", itemId);
+}, 30_000);
 
 it("keeps orders active while an intake or a durable Bot request is pending", async () => {
   const { host, store, bot, seedLegacy } = prepare(undefined, undefined, false);
@@ -443,6 +547,37 @@ async function proposeAsLead(
   }
 }
 
+it.skipIf(process.platform !== "win32")("keeps a full Unity checkout shared across the order without relaxing its verification", async () => {
+  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+  for (const name of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, name));
+  writeFileSync(join(repo, "Assets/sample.txt"), "base");
+  writeFileSync(join(repo, "Packages/manifest.json"), "{}");
+  writeFileSync(join(repo, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+  git("add", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Unity");
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("已核对。") }));
+  writeWorktreeSettings(store, { checkoutMode: "sparse" });
+  await expect(jobs.intake(itemId, { ...request, useWorktree: false, checkoutMode: "full" })).rejects.toThrow(/检出方式/);
+  const order = await jobs.intake(itemId, { ...request, useWorktree: true, checkoutMode: "full" });
+  expect(order.checkoutMode).toBe("full");
+  const root = order.rootTaskId!;
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(root)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    expect(session?.cwd).toBeTruthy();
+    return session!;
+  }, { timeout: 25_000 });
+  expect(jobs.canVerifyUnity(lead.id)).toBe(true);
+  expect(host.taskPlans.worktrees.hasSparse(root)).toBe(false);
+  expect(readFileSync(join(lead.cwd!, "Assets/sample.txt"), "utf8")).toBe("base");
+  expect((await jobs.intake(itemId, { ...request, checkoutMode: "sparse" })).checkoutMode).toBe("full");
+  const plan = await proposeAsLead(host, store, lead.id, { summary: "核对", tasks: [{ title: "检查文件", firstMessage: "核对文件" }] });
+  const child = plan.created![0]!.taskId;
+  await vi.waitFor(() => expect(store.listSessions({ taskId: child })[0]?.cwd).toBe(lead.cwd), waitOptions);
+  expect(workerGuidance(store, { taskId: child })?.text).toContain("AMO_UNITY_RUN_ID");
+  expect(workerGuidance(store, { taskId: child })?.text).not.toContain("task_worktree_add_paths");
+}, 60_000);
+
 it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queues bot gameplay, and gates human acceptance on its report", async () => {
   const { host, jobs, request, repo, root, git, store, servers } = prepare(undefined, undefined, false);
   const board = host.teamTasks.board;
@@ -474,7 +609,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const playModeFile = "JellybeanUnity/Assets/MagicWarrior/Tests/Probe.cs";
   const probe = "namespace Fixture { public class Tests { [NUnit.Framework.Test] public void Play() {} [NUnit.Framework.Test] public void Extra() {} } }";
   const deliver = async (item: string, name: string, unityPlayModeTest?: string, conflict = false) => {
-    const intake = await jobs.intake(item, { ...request, useWorktree: true });
+    const intake = await jobs.intake(item, { ...request, useWorktree: true, checkoutMode: "sparse" });
+    expect(intake.checkoutMode).toBe("sparse");
     const rootTaskId = intake.rootTaskId!;
     const lead = await vi.waitFor(() => {
       const session = store.getSession(host.botLeads.currentTerm(rootTaskId)?.sessionId ?? "");
@@ -1299,6 +1435,7 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   store.db.exec("DROP TABLE tm_preferences;"); // Created by migration 62, extended in 63.
   store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(bot.id, job.jobId!);
   store.db.exec("ALTER TABLE sessions DROP COLUMN previous_attention_at; ALTER TABLE sessions DROP COLUMN reply_reported;");
+  store.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN checkout_mode;");
   store.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; DELETE FROM schema_migrations WHERE version >= 51;");
   await close();
   const migrated = start(root, true);
@@ -2259,6 +2396,26 @@ it("keeps a disabled Bot's queue on hold and skips a Plane job cancelled before 
   await host.botLeads.flush();
 }, 15_000);
 
+it("freezes the inherited checkout at intake before the job is queued", async () => {
+  const { host, jobs, request, store } = prepare(undefined, undefined, false);
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 1 } } }, request.botId);
+  // @ts-expect-error HTTP callers can send a value outside the checkout enum.
+  await expect(jobs.intake(itemId, { ...request, checkoutMode: "other" })).rejects.toThrow(/检出方式/);
+  expect(await jobs.intake(itemId, request)).toMatchObject({ state: "executing", checkoutMode: "full" });
+  writeWorktreeSettings(store, { checkoutMode: "sparse" });
+  expect(await jobs.intake(otherItemId, request)).toMatchObject({ state: "queued", checkoutMode: "sparse" });
+  writeWorktreeSettings(store, { checkoutMode: "full" });
+  expect(await jobs.intake(otherItemId, { ...request, checkoutMode: "full" })).toMatchObject({ state: "queued", checkoutMode: "sparse" });
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 2 } } }, request.botId);
+  const active = await vi.waitFor(async () => {
+    const job = await jobs.forItem(otherItemId);
+    expect(job).toMatchObject({ state: "executing", checkoutMode: "sparse", rootTaskId: expect.any(String) });
+    return job!;
+  }, waitOptions);
+  await host.botLeads.flush();
+  expect(host.taskPlans.worktrees.hasSparse(active.rootTaskId!)).toBe(true);
+}, 30_000);
+
 it("defers an original-directory branch switch until the job gets a slot", async () => {
   const { host, jobs, request, git } = prepare(undefined, undefined, false);
   git("branch", "feature/queued-original");
@@ -3145,6 +3302,40 @@ async function deliverForWorktreeReclamation(integrate = true, applySparse = fal
   return { ...fixture, archive, rootId, topicId, cwd, checkout, commit, base, sourceHead, result, worker, lead, plan };
 }
 
+it("restores full orders from a sparse source and refuses an existing mismatched checkout without changing it", async () => {
+  const { host, store, archive, git, cwd, checkout, topicId, sourceHead, rootId, plan } = await deliverForWorktreeReclamation();
+  host.config.updateSettings({ planeWorktreeRetentionDays: 1 });
+  const archived = await archive();
+  await host.retention.run(archived + 2 * RECLAIM_DAY);
+  expect(existsSync(checkout)).toBe(false);
+  const key = `taskplans.worktree:${rootId}:${plan.planHash}`;
+  const spec = () => JSON.parse(store.getKv(key)!.value);
+  expect(spec().mode).toBe("full");
+  const redirected = join(dirname(dirname(checkout)), "not-the-checkout");
+  mkdirSync(redirected);
+  symlinkSync(redirected, dirname(checkout), process.platform === "win32" ? "junction" : "dir");
+  try {
+    await expect(host.topics.unarchiveTopic(topicId)).rejects.toThrow(/父目录/);
+    expect(existsSync(join(redirected, "worktree"))).toBe(false);
+    expect(spec().reclamation.removed).toBe(true);
+  } finally { unlinkSync(dirname(checkout)); }
+  git("sparse-checkout", "set", "--no-cone", "/unrelated.txt");
+  // Keep the registered subdirectory accessible on the source tree.
+  mkdirSync(store.getWorkspace(spec().workspaceId)!.path, { recursive: true });
+  git("worktree", "add", "--detach", checkout, sourceHead);
+  gitAt(checkout, "sparse-checkout", "set", "--no-cone", "/unrelated.txt");
+  await expect(host.topics.unarchiveTopic(topicId)).rejects.toThrow(/完整检出/);
+  expect(spec().reclamation.removed).toBe(true);
+  expect(gitAt(checkout, "config", "--bool", "core.sparseCheckout")).toBe("true");
+  expect(existsSync(join(cwd, "fixture.txt"))).toBe(false);
+  git("worktree", "remove", "--", checkout);
+  await host.topics.unarchiveTopic(topicId);
+  expect(gitAt(cwd, "config", "--bool", "--default", "false", "--get", "core.sparseCheckout")).toBe("false");
+  expect(git("config", "--bool", "core.sparseCheckout")).toBe("true");
+  expect(readFileSync(join(cwd, "fixture.txt"), "utf8")).toBe("approved change");
+  expect(spec().reclamation).toBeUndefined();
+}, 75_000);
+
 it("reclaims after the selected archive deadline, preserves delivery history and restores an exact sparse checkout after restart", async () => {
   const fixture = await deliverForWorktreeReclamation(true, true);
   const { host, store, git, archive, cwd, commit, topicId, rootId, result, sourceHead, worker } = fixture;
@@ -3206,7 +3397,7 @@ it("reclaims after the selected archive deadline, preserves delivery history and
   expect(resumed.store.getSession(worker.id)).toMatchObject({ cwd, archivedAt: null });
   await resumed.host.retention.run(archived + 90 * RECLAIM_DAY);
   expect(existsSync(cwd)).toBe(true);
-}, 45_000);
+}, 90_000);
 
 it("keeps a worktree when the delivery was only marked as passed", async () => {
   const { host, archive, cwd, git, base } = await deliverForWorktreeReclamation(false);
@@ -3278,6 +3469,14 @@ it("preserves rewound targets, active sessions, Unity locks and uncommitted work
   await stillExists();
   expect(store.getSession(session.id)?.archivedAt).toBeTruthy();
   git("worktree", "unlock", checkout);
+  // Removal was interrupted after recording the intended head. A later clean commit is still a different version.
+  const recordedHead = gitAt(checkout, "rev-parse", "HEAD");
+  gitAt(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "different checkout");
+  const changedHead = gitAt(checkout, "rev-parse", "HEAD");
+  await expect(host.topics.unarchiveTopic(topicId)).rejects.toThrow(/提交与回收时不一致/);
+  expect(gitAt(checkout, "rev-parse", "HEAD")).toBe(changedHead);
+  expect(store.getTopic(topicId)?.archivedAt).toBeTruthy();
+  gitAt(checkout, "switch", "--detach", recordedHead);
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "target advanced");
   const advanced = git("rev-parse", "HEAD");
   store.updateTopic(topicId, { archivedAt: new Date(Date.now() - 2 * RECLAIM_DAY).toISOString() });
@@ -3286,7 +3485,7 @@ it("preserves rewound targets, active sessions, Unity locks and uncommitted work
   finally { await host.retention.stop(); }
   expect(existsSync(cwd)).toBe(false);
   expect(git("rev-parse", "HEAD")).toBe(advanced);
-}, 45_000);
+}, 90_000);
 
 it("shows the latest delivery without requesting a check, then checks in the original read-only Bot chat on demand", async () => {
   const fixture = prepare(undefined, "registered-project");

@@ -174,4 +174,7 @@ export const teamSchema = {
     PRIMARY KEY(project_id, item_id)
   );
   `,
+  67: `
+  ALTER TABLE plane_bot_jobs ADD COLUMN checkout_mode TEXT CHECK (checkout_mode IN ('full','sparse'));
+  `,
 } as const;

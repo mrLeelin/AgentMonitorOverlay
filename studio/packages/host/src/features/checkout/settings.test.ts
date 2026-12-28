@@ -41,6 +41,38 @@ afterEach(() => {
 });
 
 describe("worktree settings validation and resolution", () => {
+  it("preserves a saved checkout mode on legacy writes and rejects a stale editor before changing retention", () => {
+    const store = new Store(join(tempDir("amo-wt-settings-"), "studio.db"));
+    stores.push(store);
+    const host = new HostService(store, new CodexRuntime({ store, servers: new FakeServers([]), profiles: [] }), [], { deferWorkflows: true });
+    const workspace = store.addWorkspace({ path: tempDir("amo-wt-project-"), name: "示例" });
+    const before = readWorktreeSettings(store);
+    const current = writeWorktreeSettings(store, { checkoutMode: "sparse", branchPrefix: "feature",
+      projects: { [workspace.id]: { sparsePolicy: { maxFiles: 8 } } } });
+    const previousDays = host.config.settings().planeWorktreeRetentionDays;
+    expect(() => host.config.updateSettings({ worktrees: before, expectedWorktrees: before, planeWorktreeRetentionDays: 14 })).toThrow(/其他窗口/);
+    expect(host.config.settings().planeWorktreeRetentionDays).toBe(previousDays);
+    expect(readWorktreeSettings(store)).toEqual(current);
+    host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
+    host.config.updateSettings({ expectedPlaneWorktreeRetentionDays: 7, planeWorktreeRetentionDays: null });
+    expect(() => host.config.updateSettings({ expectedWorktrees: current, worktrees: before, expectedPlaneWorktreeRetentionDays: 7, planeWorktreeRetentionDays: 3 })).toThrow(/回收时间已/);
+    expect(host.config.settings().planeWorktreeRetentionDays).toBeNull();
+    expect(readWorktreeSettings(store)).toEqual(current);
+    const { checkoutMode: _missing, ...legacy } = current;
+    const result = host.config.updateSettings({ worktrees: { ...legacy, cleanup: { ...legacy.cleanup, inactiveDays: 21 } } });
+    expect(result.worktrees).toEqual({ ...current, cleanup: { ...current.cleanup, inactiveDays: 21 } });
+    host.config.updateSettings({ expectedWorktrees: result.worktrees, worktrees: { ...result.worktrees, checkoutMode: "full" } });
+    expect(readWorktreeSettings(store).checkoutMode).toBe("full");
+  });
+
+  it("defaults to full and inherits checkout mode without changing the project's sparse rules", () => {
+    expect(resolveWorktreeSettings(undefined, "app").checkoutMode).toBe("full");
+    const settings = checkWorktreeSettings({ checkoutMode: "sparse", projects: { app: { checkoutMode: "full", sparsePolicy: { maxFiles: 50 } } } });
+    expect(resolveWorktreeSettings(settings, "other").checkoutMode).toBe("sparse");
+    expect(resolveWorktreeSettings(settings, "app")).toMatchObject({ checkoutMode: "full", sparsePolicy: { maxFiles: 50 } });
+    expect(() => checkWorktreeSettings({ checkoutMode: "auto" })).toThrow(/检出方式/);
+  });
+
   it("keeps legacy defaults and resolves project-specific sparse paths, groups and budgets", () => {
     const checked = checkWorktreeSettings({ projects: {
       app: { checkoutMode: "sparse", sparsePolicy: {

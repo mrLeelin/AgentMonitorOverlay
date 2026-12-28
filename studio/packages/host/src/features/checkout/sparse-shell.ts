@@ -4,13 +4,12 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Store } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
-import { sparseCommandProblem, sparseUnityRoots, SPARSE_UNITY_REASON } from "./sparse-unity.js";
-import { recordedWorktreeAt } from "./registry.js";
+import { sharedUnityDevelopmentTree, SHARED_UNITY_REASON, sparseCommandProblem, sparseUnityRoots, SPARSE_UNITY_REASON } from "./sparse-unity.js";
+import { shellWorktree, type DirectWorktree } from "./registry.js";
 
 const scopeReason = "这棵工作树使用项目检出规则。请用 task_worktree_preview 预览，再用 task_worktree_add_paths 追加文件，或在工作树详情操作。";
 
-function usesPolicy(store: Store, cwd?: string) {
-  const record = cwd && recordedWorktreeAt(store, cwd)?.record;
+function usesPolicy(record: DirectWorktree | undefined) {
   return !!(record && record.sparse && (record.scopeGuard || record.sparseState?.policy));
 }
 
@@ -32,7 +31,8 @@ function changesSparseConfig(args: string[]) {
 
 export function checkoutCommandProblem(store: Store, cwd?: string, command?: string | null): string | undefined {
   if (!command || !/sparse-checkout|core\.sparsecheckout/i.test(command)) return sparseCommandProblem(store, cwd, command);
-  const scoped = usesPolicy(store, cwd);
+  const record = shellWorktree(store, cwd);
+  const scoped = usesPolicy(record);
   // A quoted search string or directory may itself contain a shell separator.
   for (const part of command.match(/(?:"[^"]*"|'[^']*'|[^"';|&\r\n])+/g) ?? []) {
     const words = (part.toLowerCase().match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map(word => word.replace(/^["']|["']$/g, ""));
@@ -51,7 +51,7 @@ export function checkoutCommandProblem(store: Store, cwd?: string, command?: str
       const redirect = words.findIndex(word => /^\d*>/.test(word));
       if (words[i] === "config" && changesSparseConfig(words.slice(i + 1, redirect < 0 ? undefined : redirect))) {
         if (scoped) return scopeReason;
-        if (sparseUnityRoots(store, cwd).length) return SPARSE_UNITY_REASON;
+        if (sparseUnityRoots(record).length) return SPARSE_UNITY_REASON;
       }
       if (words[i] !== "sparse-checkout") continue;
       if (scoped && sparseWrites.includes(words[i + 1] ?? "")) return scopeReason;
@@ -128,24 +128,32 @@ class SparseCommand {
 
 export function guardShellEnv(store: Store, cwd: string | undefined, env: NodeJS.ProcessEnv) {
   if (process.platform !== "win32" || !cwd || store.path === ":memory:") return;
-  const roots = sparseUnityRoots(store, cwd);
-  const scoped = usesPolicy(store, cwd);
-  if (!roots.length && !scoped) return;
-  const dir = resolve(dirname(store.path), "sparse-tools", createHash("sha256").update(shim + (roots.length ? "unity" : "git")).digest("hex").slice(0, 16));
+  const record = shellWorktree(store, cwd);
+  const roots = sparseUnityRoots(record);
+  const scoped = usesPolicy(record);
+  const shared = !roots.length && sharedUnityDevelopmentTree(store, record);
+  if (!roots.length && !scoped && !shared) return;
+  // Do not shadow Git for full shared Unity trees. Keep the launcher caches separate.
+  const gitGuard = !!roots.length || scoped;
+  const unityGuard = !!roots.length || shared;
+  const tools = gitGuard ? unityGuard ? "unity" : "git" : "unity-only";
+  const dir = resolve(dirname(store.path), "sparse-tools", createHash("sha256").update(shim + tools).digest("hex").slice(0, 16));
   const git = join(dir, "git.exe"), unity = join(dir, "unity.exe");
-  if (!existsSync(git) || (roots.length && !existsSync(unity))) {
+  if ((gitGuard && !existsSync(git)) || (unityGuard && !existsSync(unity))) {
     try {
       mkdirSync(dir, { recursive: true });
       const file = join(dir, "SparseCommand.cs");
       writeFileSync(file, shim);
       execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
-        ["/nologo", "/noconfig", "/r:System.Core.dll", "/r:System.dll", "/out:" + git, file], { windowsHide: true, timeout: 15000, cwd: dir });
-      if (roots.length) copyFileSync(git, unity);
-    } catch { throw new HostError("conflict", "无法准备稀疏树命令保护，请检查 Windows .NET Framework 和 AMO 数据目录权限。"); }
+        ["/nologo", "/noconfig", "/r:System.Core.dll", "/r:System.dll", "/out:" + (gitGuard ? git : unity), file], { windowsHide: true, timeout: 15000, cwd: dir });
+      if (gitGuard && unityGuard) copyFileSync(git, unity);
+    } catch { throw new HostError("conflict", "无法准备工作树命令保护，请检查 Windows .NET Framework 和 AMO 数据目录权限。"); }
   }
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   env[key] = dir + ";" + (env[key] ?? process.env.PATH ?? "");
-  env.AMO_SPARSE_ASSETS = roots.map((r) => (r ? r + "/assets" : "assets").toLowerCase()).join("|");
-  env.AMO_SPARSE_SCOPED = scoped ? "1" : "0";
-  env.AMO_SPARSE_REASON = [scoped && scopeReason, roots.length && SPARSE_UNITY_REASON].filter(Boolean).join(" ");
+  if (gitGuard) {
+    env.AMO_SPARSE_ASSETS = roots.map((r) => (r ? r + "/assets" : "assets").toLowerCase()).join("|");
+    env.AMO_SPARSE_SCOPED = scoped ? "1" : "0";
+  }
+  env.AMO_SPARSE_REASON = [scoped && scopeReason, roots.length && SPARSE_UNITY_REASON, shared && SHARED_UNITY_REASON].filter(Boolean).join(" ");
 }

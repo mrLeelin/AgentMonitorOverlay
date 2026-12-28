@@ -20,7 +20,9 @@ import { assertPlaneManagedBase, planeGitHead, planeManagedScope, planeProjectPa
 import { git, parseNameStatus } from "../repository/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
-import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { checkCheckoutMode, resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { previewSparsePaths } from "../checkout/sparse.js";
+import type { Workspace, WorktreeCheckoutMode } from "@amo-studio/protocol";
 import { sharedDispatchGuidance } from "../../guidance/work-order.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
 import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
@@ -44,6 +46,7 @@ import { planeTicketChatId, planeTicketChatJobId } from "@amo-studio/protocol";
 type JobRow = {
   manual_intake: number;
   use_worktree: number;
+  checkout_mode: WorktreeCheckoutMode | null;
   start_branch: string | null;
   id: string; request_id: string; source: string; viewer_id: string; item_id: string; bot_id: string;
   workspace_id: string; topic_id: string | null; prompt: string; item_data: string; task_id: string | null;
@@ -217,7 +220,17 @@ async function checkFiles(cwd: string | undefined, baseCommit: string | null): P
 }
 
 
+const manualIntakeKey = (source: string, itemId: string, viewerId: string) => JSON.stringify([source, itemId, viewerId]);
+const MANUAL_INTAKE_WINDOW = 30_000;
+
+export class ManualIntakePending extends HostError {
+  constructor() { super("conflict", "这张工单正在手动接单，请稍后重试。"); }
+}
+
 export class PlaneBotJobs {
+  // Bridge the gap between desktop validation, browser assignment and the final intake POST.
+  // No durable lock: a closed window or a failed assignment must not strand an unclaimed card.
+  private readonly manualIntakes = new Map<string, number>();
   reviewInquiry?: (leadId: string, taskId: string, text: string) => string;
   private readonly startingInquiries = new Set<string>();
   private readonly advancing = new Map<string, Promise<void>>();
@@ -325,10 +338,41 @@ export class PlaneBotJobs {
     return branch ? planeGitHead(path, branch) : null;
   }
 
-  private requireUnityForNewOrder(job: JobRow, path: string, base: string): boolean {
-    const required = process.platform === "win32" && !!job.use_worktree && !!resolveUnityLayout(path, base);
+  private requireUnityForNewOrder(path: string, base: string): boolean {
+    const required = process.platform === "win32" && !!resolveUnityLayout(path, base);
     if (required && !this.verification) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
     return required;
+  }
+
+  // The browser changes the assignee before intake. Check the same immutable tree here and
+  // again before claiming, including when origin and the person's local checkout differ.
+  private async isolatedIntakeBase(workspace: Workspace, startBranch: string | null, localBase: string | null,
+    choice: WorktreeCheckoutMode | null | undefined) {
+    const { path } = workspace;
+    const ref = startBranch ? null : this.originalReviews.developmentBranch(path, true);
+    const selected = startBranch ?? (ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null);
+    const remote = selected ? await reviewOrigin(path, selected) : null;
+    const local = startBranch ? localBase : ref;
+    const base = remote ?? (local && planeGitHead(path, local));
+    if (!base) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
+    const blocked = planeProjectPathBlocked(path, base);
+    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
+    const unity = this.requireUnityForNewOrder(path, base);
+    // A missing request field inherits settings. NULL in an existing Unity job predates the
+    // selector and retains its mandatory sparse tree, just like WorkOrder.checkoutMode.
+    const selectedMode = choice === null && unity ? "sparse" : choice;
+    const settings = resolveProjectWorktreeSettings(this.store, workspace.id);
+    const mode = selectedMode ?? settings.checkoutMode;
+    if (mode === "sparse") {
+      const preview = await previewSparsePaths(path, "", [], false, settings.sparsePolicy, base);
+      if (preview.blocked) throw new HostError("conflict", preview.blocked + " 请调整项目的必带文件或检出上限后重试。");
+      const current = resolveProjectWorktreeSettings(this.store, workspace.id);
+      if ((selectedMode ?? current.checkoutMode) !== mode || JSON.stringify(current.sparsePolicy) !== JSON.stringify(settings.sparsePolicy)) {
+        throw new HostError("conflict", "预览期间项目检出设置已变化，请核对后重试。");
+      }
+      if (unity && !this.verification) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
+    }
+    return { base, startBranch: remote ? selected : startBranch, mode };
   }
 
   stopRecoveryRetries(): void {
@@ -1126,6 +1170,17 @@ export class PlaneBotJobs {
     return this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE source = ? AND viewer_id = ? AND item_id = ?").get(source, viewerId, itemId) as JobRow | undefined;
   }
 
+  manualIntakePending(source: string, itemId: string, viewerId: string): boolean {
+    return (this.manualIntakes.get(manualIntakeKey(source, itemId, viewerId)) ?? 0) > Date.now();
+  }
+
+  private reserveManualIntake(source: string, itemId: string, viewerId: string): void {
+    const now = Date.now(), key = manualIntakeKey(source, itemId, viewerId);
+    for (const [id, expires] of this.manualIntakes) if (expires <= now) this.manualIntakes.delete(id);
+    if (this.manualIntakes.size >= 128 && !this.manualIntakes.has(key)) throw new HostError("conflict", "正在确认的工单过多，请稍后再试。");
+    this.manualIntakes.set(key, now + MANUAL_INTAKE_WINDOW);
+  }
+
   private findJob(id: string): JobRow | undefined {
     return this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = ? AND source GLOB ?").get(id, GORILLA_JOB_SOURCES) as JobRow | undefined;
   }
@@ -1261,6 +1316,7 @@ export class PlaneBotJobs {
     if (existing && !existing.declined_at) return { ok: true, needsAssign: false, existing: true };
     if (typeof input.botId !== "string" || typeof input.workspaceId !== "string") throw new HostError("bad_request", "请选择接单机器人和本地 Git 项目。");
     if (input.useWorktree !== undefined && typeof input.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
+    const selectedMode = checkCheckoutMode(input.checkoutMode, input.useWorktree !== false);
     if (input.startBranch !== undefined && (typeof input.startBranch !== "string" || !input.startBranch || input.startBranch.startsWith("amo/review/"))) {
       throw new HostError("bad_request", "请选择一个本地开发分支。");
     }
@@ -1270,11 +1326,16 @@ export class PlaneBotJobs {
     const resolveBranch = input.useWorktree === false ? resolveProjectBranch : resolveLocalBranch;
     const base = input.startBranch ? await resolveBranch(workspace.path, input.startBranch) : (await forkGitOptions(workspace.path))?.head;
     if (!base) throw new HostError("bad_request", "请选择已有提交的 Git 项目。");
-    const blocked = input.useWorktree !== false ? planeProjectPathBlocked(workspace.path, base) : null;
-    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
     const item = await this.board.planeBotItem(source, itemId, input.robotId);
     const assigned = item.assigneeIds.includes(input.robotId);
     if (!assigned && item.stateId !== "todo") throw new HostError("conflict", "请先在猩球原页把这张工单移到待办。");
+    if (input.useWorktree !== false) await this.isolatedIntakeBase(workspace, input.startBranch ?? null, base, selectedMode);
+    this.requireTarget({ source, viewerId: input.robotId });
+    const current = this.store.getWorkspace(input.workspaceId);
+    if (!current || current.archivedAt || current.path !== workspace.path) throw new HostError("conflict", "本地项目已变更，请重新选择。");
+    const concurrent = this.itemJob(source, input.robotId, itemId);
+    if (concurrent && !concurrent.declined_at) return { ok: true, needsAssign: false, existing: true };
+    this.reserveManualIntake(source, itemId, input.robotId);
     return { ok: true, needsAssign: !assigned, existing: false };
   }
 
@@ -1415,8 +1476,14 @@ export class PlaneBotJobs {
   async intake(itemId: string, input: PlaneBotIntake, automatic?: { check(): void; checkCard(detail: GorillaCardDetail): void }): Promise<PlaneBotJob> {
     await this.board.resolveBotTarget(input?.source);
     this.requireTarget(input);
-    automatic?.check();
+    const checkAutomatic = () => {
+      if (!automatic) return;
+      if (this.manualIntakePending(input.source, itemId, input.viewerId)) throw new ManualIntakePending();
+      automatic.check();
+    };
+    checkAutomatic();
     if (input.useWorktree !== undefined && typeof input.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
+    const selectedMode = checkCheckoutMode(input.checkoutMode, input.useWorktree !== false);
     if (typeof input.botId !== "string" || typeof input.workspaceId !== "string" || (input.topicId !== undefined && typeof input.topicId !== "string")) {
       throw new HostError("conflict", "请刷新团队看板并选择 Bot 和本地 Git 项目。");
     }
@@ -1440,10 +1507,13 @@ export class PlaneBotJobs {
     const resolveBranch = input.useWorktree === false ? resolveProjectBranch : resolveLocalBranch;
     const base = startBranch ? await resolveBranch(workspace.path, startBranch) : (await forkGitOptions(workspace.path))?.head;
     if (!base) throw new HostError("bad_request", "请选择已有提交的 Git 项目。");
+    // Automatic intake bypasses the desktop validation step and must not reserve an unusable job.
+    const automaticBase = automatic && !existing && input.useWorktree !== false
+      ? await this.isolatedIntakeBase(workspace, startBranch ?? null, base, selectedMode) : undefined;
     const item = await this.board.planeBotItem(input.source, itemId, input.viewerId, false, automatic?.checkCard);
     this.requireTarget(input);
     // No awaits between this guard and the transaction. An automatic pass must never reopen a job taken by hand.
-    automatic?.check();
+    checkAutomatic();
     const other = this.itemJob(input.source, input.viewerId, itemId);
     if (other && (other.archived_at || other.request_id !== existing?.request_id || (!other.declined_at && other.base_commit))) return this.reopenIntake(other);
     const currentWorkspace = this.store.getWorkspace(workspaceId);
@@ -1463,10 +1533,13 @@ export class PlaneBotJobs {
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND (manual_intake = 1 OR root_task_id IS NOT NULL)").get(input.source, itemId)) {
         throw new HostError("conflict", "这张 猩球原单已经接单，请使用接单时的账号。");
       }
-      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree, start_branch)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1, startBranch ?? null);
+      // Queueing and approval may both outlive the settings the user saw at intake.
+      const mode = input.useWorktree === false ? null : automaticBase?.mode ?? selectedMode ?? resolveProjectWorktreeSettings(this.store, workspaceId).checkoutMode;
+      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree, start_branch, checkout_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?, ?, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1, startBranch ?? null, mode ?? null);
       this.store.db.prepare("INSERT INTO plane_bot_run_queue (job_id) VALUES (?)").run(id);
     });
+    if (!automatic) this.manualIntakes.delete(manualIntakeKey(input.source, itemId, input.viewerId));
     if (!other) return this.reopenIntake(this.job(id));
     this.changed(itemId);
     this.schedule(id);
@@ -1688,14 +1761,10 @@ export class PlaneBotJobs {
     if (!workspace || workspace.archivedAt) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
     // The isolated checkout can follow origin without pulling into the person's active project.
     // Recheck after a queue wait, before the board changes state or the execution scope is frozen.
-    const currentRef = job.use_worktree ? this.originalReviews.developmentBranch(workspace.path, true) : undefined;
-    const selected = job.start_branch ?? (currentRef?.startsWith("refs/heads/") ? currentRef.slice("refs/heads/".length) : null);
-    const remote = job.use_worktree && selected ? await reviewOrigin(workspace.path, selected) : null;
-    const base = remote ?? (originalBranch ? await resolveProjectBranch(workspace.path, originalBranch) : this.managedBase(workspace.path, job));
+    const { base, startBranch } = job.use_worktree
+      ? await this.isolatedIntakeBase(workspace, job.start_branch, job.base_commit, job.checkout_mode)
+      : { base: originalBranch ? await resolveProjectBranch(workspace.path, originalBranch) : this.managedBase(workspace.path, job), startBranch: job.start_branch };
     if (!base) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
-    // Before the board moves the item to In Progress: an approval that cannot make the job's tree would leave it claimed.
-    const blocked = job.use_worktree ? planeProjectPathBlocked(workspace.path, base) : null;
-    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
     const stillCurrent = () => {
       const current = this.running ? this.findJob(job.id) : undefined;
       return current && !current.root_task_id && !current.archived_at && !current.declined_at &&
@@ -1707,7 +1776,6 @@ export class PlaneBotJobs {
     if (!stillCurrent()) return;
     this.host.requireTeamTasks();
     checkAccount();
-    if (!this.verification) this.requireUnityForNewOrder(job, workspace.path, base);
     // A saved manual plan is the durable receipt that the board has moved the item to In Progress.
     const item = job.plan_hash ? await this.board.planeBotItem(job.source, job.item_id, job.viewer_id, true)
       : await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id);
@@ -1717,7 +1785,7 @@ export class PlaneBotJobs {
     const scope = [item.title, item.description].filter(Boolean).join("\n\n");
     const planHash = hashPlan(job.request_id, base, scope);
     this.store.db.prepare(`UPDATE plane_bot_jobs SET item_data = ?, plan = ?, plan_hash = ?, base_commit = ?, planned_project_path = ?, start_branch = ?, error = NULL
-      WHERE id = ? AND root_task_id IS NULL`).run(JSON.stringify(itemScope(item)), scope, planHash, base, workspace.path, remote ? selected : job.start_branch, job.id);
+      WHERE id = ? AND root_task_id IS NULL`).run(JSON.stringify(itemScope(item)), scope, planHash, base, workspace.path, startBranch, job.id);
     await this.ensureTicketChat(this.job(job.id));
     if (!await canStart()) {
       this.changed(job.item_id);
@@ -1767,10 +1835,11 @@ export class PlaneBotJobs {
     if (item.scopeHash !== itemScope(liveItem).scopeHash) throw new HostError("conflict", "猩球原单范围已更新，请按原单重新分析并批准。");
     const oldScope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
     const sharedUnity = job.root_task_id ? !!oldScope && usesPlaneSharedUnity(this.store, oldScope)
-      : this.requireUnityForNewOrder(job, workspace.path, job.base_commit!);
+      : !!job.use_worktree && this.requireUnityForNewOrder(workspace.path, job.base_commit!);
     if (sharedUnity && !this.verification) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
     // 总主控的共享执行树 (2026-12-02): every new job with its own worktree; a root approved before keeps its mode (decision C).
     const leadTree = job.root_task_id ? !!oldScope && usesPlaneLeadTree(this.store, oldScope) : !!job.use_worktree;
+    const sparse = job.checkout_mode ? job.checkout_mode === "sparse" : sharedUnity || leadTree && resolveProjectWorktreeSettings(this.store, workspace.id).checkoutMode === "sparse";
     this.host.transaction(() => {
       this.host.requireTeamTasks();
       checkAccount();
@@ -1794,8 +1863,8 @@ export class PlaneBotJobs {
         "汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回猩球。",
         LEAD_ACCEPTANCE_INSTRUCTION,
         LEAD_SUMMARY_INSTRUCTION,
-        planeExecutionInstruction(job, leadTree, sharedUnity || leadTree && resolveProjectWorktreeSettings(this.store, workspace.id).checkoutMode === "sparse"),
-        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree) : SHARED_UNITY_INSTRUCTION)
+        planeExecutionInstruction(job, leadTree, sparse),
+        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree, sparse) : SHARED_UNITY_INSTRUCTION)
           : job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
         `【猩球原单资料】${liveItem.number} · ${textPreview(liveItem.title)}\n${liveItem.url}\n${claimedItem ? approvedPlanReference(job.plan_hash!) : "原单正文及评论见 team_task_get。"}`,
         originalItemIndex(dispatchFacts),
@@ -2354,15 +2423,16 @@ export class PlaneBotJobs {
     const scope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
     const leadTree = !!scope && usesPlaneLeadTree(this.store, scope);
     const sharedUnity = !!scope && usesPlaneSharedUnity(this.store, scope);
+    const sparse = !!scope && (readTaskCheckoutMode(this.store, scope.root_task_id) ?? job.checkout_mode) === "sparse";
     await this.host.sessions.inbox.put(session.id, [
       "【Studio 自动继续派工】上轮工作结束时还没有派出执行任务。",
       failure,
       LEAD_DISPATCH_INSTRUCTION,
       PLANE_REPAIR_INSTRUCTION,
       LEAD_ACCEPTANCE_INSTRUCTION,
-      planeExecutionInstruction(job, leadTree, !!scope && readTaskCheckoutMode(this.store, scope.root_task_id) === "sparse"),
+      planeExecutionInstruction(job, leadTree, sparse),
       sharedUnity && !this.verification ? "本单原定的共享验收当前不可用，保留未验证项，不要改用原工程。" :
-        scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(leadTree) : sharedUnity ? SHARED_UNITY_INSTRUCTION :
+        scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(leadTree, sparse) : sharedUnity ? SHARED_UNITY_INSTRUCTION :
         job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${approvedPlanReference(job.plan_hash!)}`,
     ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
@@ -2912,6 +2982,7 @@ export class PlaneBotJobs {
       ...(job.manual_intake ? { manualIntake: true, useWorktree: !!job.use_worktree } : {}),
       ...(state === "paused" && progress?.systemPauseReason ? { systemPauseReason: progress.systemPauseReason } : {}),
       ...(job.start_branch ? { startBranch: job.start_branch } : {}),
+      ...(job.use_worktree && job.checkout_mode ? { checkoutMode: job.checkout_mode } : {}),
       ...(rootQuestions?.requestTaskIds ? { requestTaskIds: rootQuestions.requestTaskIds } : {}),
       ...(requesterReceipt ? { requesterReview: requesterReceipt.requester_comment_id ? "confirmed" as const : "waiting" as const } : {}),
       ...(awaitingRequester ? { awaitingRequester: true } : {}),

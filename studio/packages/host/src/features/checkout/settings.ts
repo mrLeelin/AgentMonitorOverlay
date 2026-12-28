@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { isAbsolute, resolve } from "node:path";
 import {
   DEFAULT_WORKTREE_CLEANUP_SETTINGS,
@@ -187,7 +188,14 @@ export function checkWorktreeSettings(raw: unknown, knownWorkspaceIds?: Readonly
     }
   }
 
-  return { location, startFromRemote, submodules, branchNaming, branchPrefix, cleanup, projects };
+  const checkoutMode = o.checkoutMode === undefined ? DEFAULT_WORKTREE_SETTINGS.checkoutMode : checkEnum(o.checkoutMode, WORKTREE_CHECKOUT_MODES, "检出方式");
+  return { checkoutMode, location, startFromRemote, submodules, branchNaming, branchPrefix, cleanup, projects };
+}
+
+export function checkCheckoutMode(value: unknown, useTree: boolean) {
+  if (value === undefined) return undefined;
+  if (!useTree) throw new HostError("bad_request", "只有新建独立工作树时才能指定检出方式。");
+  return checkEnum(value, WORKTREE_CHECKOUT_MODES, "检出方式");
 }
 
 export function readWorktreeSettings(store: Store): WorktreeSettings {
@@ -200,9 +208,17 @@ export function readWorktreeSettings(store: Store): WorktreeSettings {
   }
 }
 
+export function assertWorktreeSettingsCurrent(store: Store, expected: unknown): void {
+  if (!isDeepStrictEqual(readWorktreeSettings(store), checkWorktreeSettings(expected))) {
+    throw new HostError("conflict", "工作树设置已在其他窗口更改，请核对最新设置后重试。");
+  }
+}
+
 export function writeWorktreeSettings(store: Store, raw: unknown): WorktreeSettings {
   const known = new Set(store.listWorkspaces().map((w) => w.id));
   const checked = checkWorktreeSettings(raw, known);
+  // Older clients post a complete settings object without this field, even for cleanup-only edits.
+  if ((raw as WorktreeSettings).checkoutMode === undefined) checked.checkoutMode = readWorktreeSettings(store).checkoutMode;
   store.setKv(WORKTREE_SETTINGS_KEY, JSON.stringify(checked));
   return checked;
 }

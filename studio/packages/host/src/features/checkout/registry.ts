@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { worktreeGuide } from "../../core/verification-guides.js";
-import { statSync } from "node:fs";
-import { dirname, isAbsolute, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { worktreePathKey } from "../../core/worktree-path.js";
 import { inTurn, type Id, type Session, type SparseCheckoutPolicy, type StudioWorktreeKind, type Workspace } from "@amo-studio/protocol";
 import { workOrder } from "../../store/work-order.js";
@@ -88,6 +88,36 @@ export function recordedWorktreeAt(store: Store, cwd: string) {
   }
 }
 
+// Shell restrictions follow the actual directory. A ReFS checkout is indexed by its physical
+// root while the assigned project can be a subdirectory reached through a junction. Keep tool
+// discovery above exact: running a command below the project must not confer checkout ownership.
+export function shellWorktree(store: Store, cwd?: string): DirectWorktree | undefined {
+  if (!cwd || !isAbsolute(cwd)) return;
+  const physical = (path: string) => {
+    // The caller may be checking a command before its working subdirectory has been created.
+    for (let dir = path; ; dir = dirname(dir)) {
+      try { return resolve(realpathSync.native(dir), relative(dir, path)); }
+      catch { if (dirname(dir) === dir) return resolve(path); }
+    }
+  };
+  const inside = (root: string, path: string) => {
+    const part = relative(root, path);
+    return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);
+  };
+  const actual = physical(cwd);
+  for (const start of new Set([actual, cwd])) {
+    for (let dir = start; ; dir = dirname(dir)) {
+      const record = recordedWorktreeById(store, worktreeId(dir))?.record;
+      if (record) {
+        const checkout = physical(record.checkout), project = physical(record.cwd);
+        if (!inside(checkout, project) || !inside(project, actual)) return;
+        return { ...record, checkout, cwd: project };
+      }
+      if (dirname(dir) === dir) break;
+    }
+  }
+}
+
 /** A task checkout follows its main sessions across holder changes. An in-place session switch also uses a "fork"
  * registration, so only follow one when a root session actually worked there. Never pick a child fork by task id. */
 export function directTaskCwd(store: Store, taskId: Id, workspace: Workspace, sessions: readonly Session[]): string | undefined {
@@ -158,7 +188,9 @@ export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd
   const shared = (project?: string) => project && engineProject?.(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
   if (!cwd) return shared(cwd);
   const managedUnity = taskId && engineProject && workOrder(store, taskId)?.sharedVerification;
-  if (managedUnity || (taskId && readTaskCheckoutMode(store, taskId) === "sparse")) {
+  const mode = taskId && readTaskCheckoutMode(store, taskId);
+  if (managedUnity && mode === "full") return SHARED_WORKTREE_INSTRUCTIONS + "\n" + MANAGED_VERIFICATION;
+  if (managedUnity || mode === "sparse") {
     if (managedPeer) return SPARSE_PEER_RULE + "\n" + SPARSE_TOOLS;
     return [managedUnity ? SPARSE_RULE : PLAIN_SPARSE_RULE, SPARSE_TOOLS, task?.lead ? SPARSE_DISPATCH : SPARSE_ADD, ...(managedUnity ? [MANAGED_VERIFICATION] : [])].join("\n");
   }

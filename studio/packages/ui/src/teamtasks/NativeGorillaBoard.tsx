@@ -295,13 +295,14 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
           projects={localProjects}
           profiles={profiles}
           projectId={scopeProjectId}
-          beforeStart={async ({ botId, workspaceId, useWorktree, startBranch }) => {
+          beforeStart={async ({ botId, workspaceId, useWorktree, startBranch, checkoutMode }) => {
             const checkResult = await call(link, "POST /api/team-board/gorilla/cards/:itemId/validate", { itemId: cardIntake.card.itemId }, {
               projectId: cardIntake.card.projectId,
               robotId: cardIntake.robot.id,
               botId,
               workspaceId,
               useWorktree,
+              ...(checkoutMode ? { checkoutMode } : {}),
               ...(startBranch ? { startBranch } : {}),
             });
             if (!mounted.current) throw new Error("团队任务入口已关闭。");

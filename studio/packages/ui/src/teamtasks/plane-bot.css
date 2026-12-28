@@ -97,6 +97,13 @@
 .plane-intake-worktree input:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .plane-intake-worktree:has(:disabled) { cursor: default; }
 .plane-intake-execution .side-note { margin: 3px 0 0; padding-inline-start: 26px; font-size: var(--fs-cap); }
+.plane-intake-mode { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 5px 26px; font-size: var(--fs-sm); color: var(--text-dim); }
+.plane-intake-mode > .checkout-modes { background: var(--chip); }
+.plane-intake-step-copy small:has(.bot-avatar) { display: flex; align-items: center; gap: 4px; }
+@media (max-width: 600px) {
+  .plane-intake-mode { margin-left: 0; }
+  .plane-intake-mode > span { margin-left: 26px; }
+}
 .plane-intake-main > .side-note:last-child { margin-top: 12px; }
 .plane-intake-footer { position: sticky; inset-block-end: 0; z-index: 1; padding: 14px 24px; border-top: 1px solid var(--border); flex-wrap: wrap; background: var(--panel); gap: 8px; }
 .plane-intake-summary { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-right: auto; min-width: 0; font-size: var(--fs-cap); }

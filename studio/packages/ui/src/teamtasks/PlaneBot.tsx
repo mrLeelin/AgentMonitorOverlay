@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type SessionForkOptions, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
+import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type SessionForkOptions, type StudioBot, type Task, type Workspace, type WorktreeCheckoutMode } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
+import { CheckoutModePicker, checkoutHint, checkoutLabel } from "../worktrees/CheckoutModePicker.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { openReview } from "../gitreview/open.js";
 import { call, type HostLink } from "../host/client.js";
@@ -9,6 +10,7 @@ import { Modal } from "../lib/Modal.js";
 import { Markdown } from "../lib/markdown.js";
 import { revealInExplorer } from "../lib/openin.js";
 import { useSettings } from "../settings/useSettings.js";
+import { WorktreeSettingsPending } from "../settings/worktreeSettings.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { AcceptanceChecks } from "../task/AcceptanceChecks.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
@@ -63,7 +65,7 @@ export function PlaneBotCanvasLink({ job, onOpen }: { job: PlaneBotJob; onOpen?(
 
 export function PlaneBotExecutionLocation({ job, layout = "inline" }: { job: PlaneBotJob; layout?: "inline" | "grid" }) {
   if (!job.manualIntake) return null;
-  const location = job.useWorktree === false ? "项目原目录" : "独立工作树";
+  const location = job.useWorktree === false ? "项目原目录" : job.checkoutMode ? "独立工作树 · " + checkoutLabel(job.checkoutMode) : "独立工作树";
   if (layout === "grid") {
     return <dl className="plane-bot-meta-grid" data-columns={job.startBranch ? "3" : "2"}>
       <div className="plane-bot-meta-cell">
@@ -310,7 +312,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
 export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, profiles, projectId, beforeStart, onOpen, onClose }: {
   link: HostLink; item: { id: string; number: string; title: string }; source: string; viewerId: string;
   projects: readonly Workspace[]; profiles?: readonly ModelProfile[]; projectId?: string | null; topicId?: string;
-  beforeStart?(choice: { botId: string; workspaceId: string; useWorktree: boolean; startBranch?: string }): Promise<void>;
+  beforeStart?(choice: { botId: string; workspaceId: string; useWorktree: boolean; startBranch?: string; checkoutMode?: WorktreeCheckoutMode }): Promise<void>;
   onOpen(id: string, sessionId?: string): void; onClose(): void;
 }) {
   const [selectedBotId, setSelectedBotId] = useState<string>();
@@ -318,6 +320,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const [botSearch, setBotSearch] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
   const [useWorktree, setUseWorktree] = useState(true);
+  const [modeChoice, setModeChoice] = useState<{ workspaceId: string; mode: WorktreeCheckoutMode }>();
   const [branchChoice, setBranchChoice] = useState<{ workspaceId: string; branch: string }>();
   const settings = useSettings(link);
   const executionHintId = useId();
@@ -355,6 +358,10 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const botId = available.find((bot) => bot.id === (selectedBotId ?? declined?.botId))?.id ?? "";
   const defaultWorkspaceId = declined ? declined.workspaceId : projectId ?? (projects.length === 1 ? projects[0]!.id : undefined);
   const workspaceId = projects.find((project) => project.id === (selectedWorkspaceId ?? defaultWorkspaceId))?.id ?? "";
+  const globalMode = settings?.worktrees?.checkoutMode;
+  const projectMode = settings?.worktrees?.projects[workspaceId]?.checkoutMode;
+  const mode = modeChoice?.workspaceId === workspaceId ? modeChoice.mode : undefined;
+  const checkoutPending = !job && !settings;
   const branchWorkspace = settings?.planeIntakeBranches && !job && step === "project" ? workspaceId : "";
   const [branchOptions, , reloadBranches] = useLiveResource<{ workspaceId: string; git?: SessionForkOptions["git"]; error?: string } | null>({
     load: branchWorkspace ? async () => {
@@ -374,7 +381,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const selection = branchChoice?.workspaceId === workspaceId ? branchChoice.branch : undefined;
   const branchUnavailable = !!selection && !!git && !branches.includes(selection);
   const startBranch = git ? selection ?? (branches.includes(currentBranch) ? currentBranch : "") : "";
-  const branchReady = !branchWorkspace || !branchState?.error && !branchUnavailable && (!!git?.head || !!startBranch);
+  const branchReady = !checkoutPending && (!branchWorkspace || !branchState?.error && !branchUnavailable && (!!git?.head || !!startBranch));
   const pending = job?.state === "awaiting-approval" ? job : null;
   const planHash = pending?.plan && pending.baseCommit ? pending.planHash : undefined;
   const update = async (action: () => Promise<PlaneBotJob>, openConversation = false) => {
@@ -390,10 +397,13 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     finally { setBusy(false); reloadJob(); }
   };
   const start = () => update(async () => {
-    if (!job && beforeStart) await beforeStart({ botId, workspaceId, useWorktree, ...(startBranch ? { startBranch } : {}) });
+    // Keep the validated selection through remote assignment, even if settings change while we wait.
+    const execution = { useWorktree, ...(startBranch ? { startBranch } : {}),
+      ...(useWorktree && globalMode ? { checkoutMode: mode ?? projectMode ?? globalMode } : {}) };
+    if (!job && beforeStart) await beforeStart({ botId, workspaceId, ...execution });
     if (!mounted.current) throw new Error("团队任务入口已关闭。");
     return call(link, "POST /api/team-board/gorilla/cards/:id/bot", { id: item.id }, {
-      source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
+      source, viewerId, botId, workspaceId, ...(!job ? execution : {}),
     });
   }, true);
   const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/gorilla/cards/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
@@ -423,7 +433,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
             </span>
             <span className="plane-intake-step-copy">
               <strong>选择机器人</strong>
-              <small>{selectedBot ? selectedBot.name : "待选择"}</small>
+              <small>{selectedBot && <BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} />}{selectedBot ? selectedBot.name : "待选择"}</small>
             </span>
           </button>
           <button type="button" role="tab" aria-selected={step === "project"} className="plane-intake-step" data-active={step === "project"} data-done={!!selectedProject && step !== "project"} disabled={busy || !botId} onClick={() => setStep("project")}>
@@ -473,7 +483,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
               </button>;
             })}
           </div>
-          {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{selectedBot?.name}</span>}
+          {selectedBot && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：<BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} /> {selectedBot.name}</span>}
         </div>
         {bots && !available.length && <p className="side-note">{declined
           ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 猩球工单」。"
@@ -498,7 +508,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
             {matchingProjects.map((project) => {
               const pressed = workspaceId === project.id;
               return <button key={project.id} type="button" className="plane-project-choice" aria-pressed={pressed} disabled={busy} title={project.path} onClick={() => {
-                if (!pressed) setBranchChoice(undefined);
+                if (!pressed) { setBranchChoice(undefined); setModeChoice(undefined); }
                 setSelectedWorkspaceId(project.id);
               }}>
                 <span className="plane-project-icon" aria-hidden="true">
@@ -518,6 +528,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           {workspaceId && !matchingProjects.some((project) => project.id === workspaceId) && <span className="side-note">保留已选项目：{selectedProject?.name}</span>}
         </div>
         {!declined && <div className="plane-intake-execution">
+          {checkoutPending && <WorktreeSettingsPending link={link} />}
           {!!branchWorkspace && <label className="plane-intake-branch">
             <span>起始分支</span>
             <select className="field" value={startBranch} disabled={busy || !branches.length && !branchUnavailable}
@@ -534,8 +545,13 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
             <input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
             <span>创建独立工作树（worktree）</span>
           </label>
+          {useWorktree && globalMode && <div className="plane-intake-mode">
+            <span>检出方式</span>
+            <CheckoutModePicker label="本单检出方式" inherit="跟随设置" value={mode} disabled={!workspaceId || busy}
+              onChange={value => setModeChoice(value ? { workspaceId, mode: value } : undefined)} />
+          </div>}
           <p id={executionHintId} className="side-note" aria-live="polite">
-            {useWorktree ? "从所选分支创建工单的共享工作树。" : startBranch && startBranch !== currentBranch
+            {useWorktree ? (globalMode && workspaceId ? checkoutHint(mode, projectMode, globalMode, true) + "，执行卡共用。" : "从所选分支创建工单的共享工作树。") : startBranch && startBranch !== currentBranch
               ? `开工时把项目原目录切换到「${startBranch}」。` : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
           </p>
         </div>}
@@ -557,7 +573,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     <div className={`settings-row end${choosing ? " plane-intake-footer" : ""}`}>
       {choosing && <div className="plane-intake-summary">
         <span className="plane-intake-summary-pill" data-filled={!!selectedBot}>
-          <span className="plane-intake-summary-dot" aria-hidden="true" />
+          {selectedBot ? <BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} /> : <span className="plane-intake-summary-dot" aria-hidden="true" />}
           <span>{selectedBot?.name ?? "未选择机器人"}</span>
         </span>
         <span className="plane-intake-summary-sep" aria-hidden="true">/</span>

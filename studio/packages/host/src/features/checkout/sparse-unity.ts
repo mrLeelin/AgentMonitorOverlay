@@ -2,12 +2,24 @@ import { execFileSync } from "node:child_process";
 import { relative, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
+import { workOrder } from "../../store/work-order.js";
 import { markerDirectories, markerGlob, projectVersionFile } from "../unityproject/unity-project.js";
 import { gitConfig } from "../repository/review-repository.js";
-import { recordedWorktreeAt } from "./registry.js";
+import { shellWorktree, worktreePathKey, type DirectWorktree } from "./registry.js";
 import { pathBatches, sparseGitEnv } from "./sparse-git.js";
 
 export const SPARSE_UNITY_REASON = "稀疏开发树禁止检出整个 Unity 工程、整个 Assets、关闭稀疏检出或启动 Unity。请只取需要的文件或子目录，编译和测试走共享 Unity 验收。";
+export const SHARED_UNITY_REASON = "共享 Unity 验收工单的开发树不能直接启动 Unity。请由工单主控安排共享验收。";
+
+// The approved order owns the Editor restriction, even while its plugin is disabled.
+// A full checkout, a Unity marker or a team task on its own does not imply shared verification.
+export function sharedUnityDevelopmentTree(store: Store, record: DirectWorktree | undefined): boolean {
+  if (!record || record.kind !== "plane" || !record.taskId || !record.projectPath) return false;
+  const order = workOrder(store, record.taskId);
+  return !!order?.sharedVerification && order.workspaceId === record.workspaceId &&
+    worktreePathKey(order.projectPath) === worktreePathKey(record.projectPath) &&
+    (order.rootTaskId === record.taskId || order.hasMember(record.taskId));
+}
 
 // --with-tree also sees markers in a freshly created --no-checkout worktree with an empty index.
 export function unityRoots(checkout: string, tree = "HEAD", requested?: string[]): string[] {
@@ -70,11 +82,39 @@ export function unitySparseCompanions(roots: string[], requested: string[]) {
   return { assets, metadata };
 }
 
+// Match the executable position, not e.g. a git grep for a Unity invocation.
+function launchesUnity(command: string): boolean {
+  for (const part of command.match(/(?:"[^"]*"|'[^']*'|[^"';|&\r\n])+/g) ?? []) {
+    const tokens = part.toLowerCase().match(/"[^"]*"|'[^']*'|[^\s"']+/g);
+    if (!tokens) continue;
+    const words = tokens.map(word => word.replace(/^["']|["']$/g, ""));
+    const tool = words[0]!.split(/[\\/]/).pop()!.replace(/\.exe$/, "");
+    if (["powershell", "pwsh", "bash", "sh", "cmd"].includes(tool)) {
+      const flag = words.findIndex(word => /^(?:-command|-c|-lc|\/c)$/.test(word));
+      if (flag >= 0 && launchesUnity(flag + 2 === tokens.length ? words[flag + 1]! : tokens.slice(flag + 1).join(" "))) return true;
+      continue;
+    }
+    let index = 0;
+    if (tool === "start-process" || tool === "start") {
+      const file = words.indexOf("-filepath");
+      index = file >= 1 ? file + 1 : words[1] === "" ? 2 : 1;
+    }
+    if (!/(?:^|[\\/])unity(?:\.exe)?$/.test(words[index] ?? "")) continue;
+    const args = words.slice(index + 1);
+    if (!args.includes("--help") && !args.includes("--version") && !["help", "version", "list", "status"].includes(args[0] ?? "")) return true;
+  }
+  return false;
+}
+
 // For runtimes that also report command input before execution, check explicit executable paths
 // and Start-Process as well. Avoid scanning unrelated file edits, tool descriptions and output.
 export function sparseCommandProblem(store: Store, cwd: string | undefined, command?: string | null): string | undefined {
-  if (!command || !/sparse-checkout|core\.sparsecheckout|unity(?:\.exe)?["']?\s+(?:open|batch|-)|-projectpath/i.test(command)) return;
-  const roots = sparseUnityRoots(store, cwd);
+  if (!command) return;
+  const launch = /\bunity\b/i.test(command) && launchesUnity(command);
+  if (!launch && !/sparse-checkout|core\.sparsecheckout|unity(?:\.exe)?["']?\s+(?:open|batch|-)|-projectpath/i.test(command)) return;
+  const record = shellWorktree(store, cwd);
+  if (launch && sharedUnityDevelopmentTree(store, record)) return SHARED_UNITY_REASON;
+  const roots = sparseUnityRoots(record);
   if (!roots.length) return;
   for (const part of command.toLowerCase().split(/[\r\n;|]/)) {
     if (/(?:^|[\s&\\/"'])(?:unity(?:\.exe)?["']?\s+(?:open\b|batch\b|-(?:batchmode|projectpath|executemethod)\b)|unity\.exe["']?.*?-(?:argumentlist|projectpath|batchmode)\b)/.test(part)) return SPARSE_UNITY_REASON;
@@ -94,12 +134,10 @@ export function sparseCommandProblem(store: Store, cwd: string | undefined, comm
   }
 }
 
-export function sparseUnityRoots(store: Store, cwd?: string): string[] {
-  if (!cwd) return [];
-  const record = recordedWorktreeAt(store, cwd)?.record;
+export function sparseUnityRoots(record: DirectWorktree | undefined): string[] {
   if (!record || (!record.sparse && record.kind !== "plane" && record.kind !== "lead")) return [];
   if (!record.sparse && execFileSync("git", ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"],
     { cwd: record.checkout, windowsHide: true, encoding: "utf8", timeout: 5000 }).trim() !== "true") return [];
-  const within = relative(record.checkout, cwd).split(sep).join("/");
+  const within = relative(record.checkout, record.cwd).split(sep).join("/");
   return unityRoots(record.checkout).filter((root) => !within || root === within || root.startsWith(within + "/"));
 }
