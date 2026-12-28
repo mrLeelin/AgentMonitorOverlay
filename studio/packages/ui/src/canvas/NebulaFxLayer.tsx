@@ -31,8 +31,6 @@ interface Spark {
 interface TrackEntry {
   path: SVGPathElement;
   length: number;
-  state: string;
-  direction?: string;
   color: string;
   dimmed: boolean;
 }
@@ -103,16 +101,14 @@ export function NebulaFxLayer({ viewportRef, worldRef, view, animate, revision }
       const groups = world.querySelectorAll<SVGGElement>(".canvas-task-flow");
       for (const g of groups) {
         if (result.length >= MAX_ACTIVE_TRACKS) break;
-        const st = g.dataset.state ?? "";
-        const dir = g.dataset.direction;
-        if (!dir && st !== "waiting") continue;
+        if (g.dataset.state !== "running" || g.dataset.direction !== "forward") continue;
         const path = g.querySelector<SVGPathElement>(".canvas-flow-track");
         if (!path) continue;
         const length = path.getTotalLength();
         if (length < 14) continue;
-        const color = resolvedStrokeColor(path, st === "returned" ? "#ff4d79" : st === "submitted" ? "#a78bfa" : st === "waiting" ? "#fbbf24" : "#2dd4bf");
+        const color = resolvedStrokeColor(path, "#2dd4bf");
         const dimmed = !!g.closest(".management-dimmed, .nebula-dimmed");
-        result.push({ path, length, state: st, direction: dir, color, dimmed });
+        result.push({ path, length, color, dimmed });
       }
       return result;
     };
@@ -188,69 +184,28 @@ export function NebulaFxLayer({ viewportRef, worldRef, view, animate, revision }
         }
       }
 
-      // 1. Render V5 plasma comet streams & waiting barriers along active paths.
+      // Only active execution paths emit particles.
       for (let i = 0; i < tracks.length; i++) {
-        const track = tracks[i]!;
-        const { path, length, state, direction, color, dimmed } = track;
+        const { path, length, color, dimmed } = tracks[i]!;
         const alphaScale = dimmed ? 0.14 : 1;
-
-        if (state === "waiting" && !direction) {
-          const gateDist = length * 0.80;
-          const gp = path.getPointAtLength(gateDist);
-          const gp2 = path.getPointAtLength(Math.min(length, gateDist + 2));
-          const ang = Math.atan2(gp2.y - gp.y, gp2.x - gp.x);
-
-          // Bouncing amber pulse approaching the waiting gate.
-          const phase = (simTime * 0.56 + i * 0.23) % 1;
-          const bounceT = phase < 0.72 ? (phase / 0.72) * 0.76 : 0.76 - ((phase - 0.72) / 0.28) * 0.14;
-          const bp = path.getPointAtLength(length * bounceT);
-
-          ctx.save();
-          ctx.globalAlpha = 0.88 * alphaScale;
-          ctx.translate(gp.x, gp.y);
-          ctx.rotate(ang);
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 2.8;
-          ctx.shadowColor = color;
-          ctx.shadowBlur = 12;
-          ctx.beginPath();
-          ctx.moveTo(0, -10);
-          ctx.lineTo(0, 10);
-          ctx.stroke();
-          ctx.restore();
-
-          ctx.save();
-          ctx.globalAlpha = 0.94 * alphaScale;
-          ctx.fillStyle = color;
-          ctx.shadowColor = color;
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(bp.x, bp.y, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-          continue;
-        }
-
-        if (!direction) continue;
-        const isRev = direction === "reverse";
         const packets = length > 180 ? 3 : 2;
         const speed = 0.46;
 
         for (let p = 0; p < packets; p++) {
           const u = (simTime * speed + p / packets + i * 0.17) % 1;
           const prevU = ((simTime - dt) * speed + p / packets + i * 0.17) % 1;
-          const dist = isRev ? length * (1 - u) : length * u;
+          const dist = length * u;
           const head = path.getPointAtLength(dist);
 
           if (u < prevU && !dimmed) {
-            const targetPt = isRev ? path.getPointAtLength(0) : path.getPointAtLength(length);
+            const targetPt = path.getPointAtLength(length);
             spawnBurst(targetPt.x, targetPt.y, color);
           }
 
           // Tapered glowing plasma comet tail (11 steps, matching V5 Kinetic Biolume)
           const trailSteps = 11;
           for (let s = trailSteps; s >= 1; s--) {
-            const td = isRev ? Math.min(length, dist + s * 5.2) : Math.max(0, dist - s * 5.2);
+            const td = Math.max(0, dist - s * 5.2);
             const tp = path.getPointAtLength(td);
             ctx.fillStyle = color;
             ctx.globalAlpha = (1 - s / (trailSteps + 1)) * 0.66 * alphaScale;

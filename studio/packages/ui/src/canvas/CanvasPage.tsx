@@ -40,7 +40,7 @@ import { continuingThread, reviewRelations } from "./review-relations.js";
 import { ReviewRelations } from "./ReviewRelations.js";
 import { useCanvasReturns } from "./useCanvasReturns.js";
 import { COLUMN_NAMES, taskStatus } from "../lib/status.js";
-import { dependencyFlow, managementFlow } from "./task-flow.js";
+import { canvasDelivery, dependencyFlow } from "./task-flow.js";
 import { usePrerequisites } from "../task/prerequisites.js";
 import { useTaskFlow, workflowRoots } from "./useTaskFlow.js";
 import { canvasContextHints } from "./useContextHints.js";
@@ -639,6 +639,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     rootId: selectedRoot, parentId: selectedTask.lead ? selectedTask.id : selectedTask.managerTaskId ?? selectedRoot,
   } : null;
   const taskFlow = useTaskFlow(link, tasks, branch);
+  const deliveries = new Map(tasks.map(task => [task.id, canvasDelivery(task, flowStatus.get(task.id) ?? null, taskFlow.rows.get(task.id),
+    !!taskFlow.homes.get(task.id)?.pendingUserReviewResultId, !!task.managerTaskId && decisions.some(q => q.taskId === task.id && q.routedToTaskId === task.managerTaskId))]));
   const attentionFromNavigation = focusTask?.id === selectedTask?.id ? focusTask?.attention : undefined;
   const selectedTree = useMemo(() => selectedTask?.lead ? taskManagement(allTasks, selectedTask.id) : null, [allTasks, selectedTask]);
   const selectedScope = selectedTree && new Set([selectedTask!.id, ...selectedTree.descendants.map((t) => t.id)]);
@@ -1137,9 +1139,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   }, [hoverFocusId, tasks, shown?.edges]);
   const fxRevision = useMemo(() => {
     const posSig = [...cardOf.entries()].map(([id, r]) => `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`).join("|");
-    const statusSig = tasks.map((t) => `${t.id}:${flowStatus.get(t.id) ?? ""}:${taskFlow.results.get(t.id)?.state ?? ""}:${(prerequisites?.[t.id] ?? []).length}`).join("|");
+    const statusSig = tasks.map((t) => `${t.id}:${flowStatus.get(t.id) ?? ""}:${deliveries.get(t.id)?.flow?.state ?? ""}:${(prerequisites?.[t.id] ?? []).length}`).join("|");
     return `${relations.management ? 1 : 0}:${relations.dependency ? 1 : 0}:${shown?.edges.length ?? 0}:${posSig}:${statusSig}`;
-  }, [cardOf, tasks, flowStatus, taskFlow.results, prerequisites, relations.management, relations.dependency, shown?.edges.length]);
+  }, [cardOf, tasks, flowStatus, deliveries, prerequisites, relations.management, relations.dependency, shown?.edges.length]);
 
   // Active card radar data (2026-12-16): running & review lists, off-screen beacons, and minimap cards.
   const groupTitleById = useMemo(() => new Map((shown?.groups ?? []).map((g) => [g.id, g.title])), [shown?.groups]);
@@ -1151,11 +1153,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       const task = cardTaskById.get(node.taskId);
       if (!task || task.archivedAt) continue;
       const status = flowStatus.get(task.id) ?? null;
-      const rootPage = taskFlow.homes.get(task.id);
-      const deliveryLabel = rootPage?.pendingUserReviewResultId ? "待你验收" : taskFlow.results.get(task.id)?.state === "submitted" ? "已提交 · 待验收" : taskFlow.rows.get(task.id)?.acceptedCurrent ? "已验收" : undefined;
+      const delivery = deliveries.get(task.id);
       const waitingOn = taskFlow.rows.get(task.id)?.waitingForWorktree?.length ? "等待接入前置改动" : (prerequisites?.[task.id]?.length ? "等待前置任务" : undefined);
-      const cardFlow = task.managerTaskId ? managementFlow(task, status, taskFlow.results.get(task.id), decisions.some((q) => q.taskId === task.id && q.routedToTaskId === task.managerTaskId)) : null;
-      const classified = classifyRadarCard({ task, status, flowState: cardFlow?.state, deliveryLabel, waitingOn });
+      const classified = classifyRadarCard({ task, status, flowState: delivery?.flow?.state, deliveryLabel: delivery?.deliveryLabel, waitingOn });
       if (!classified) continue;
       const rect = rectOf(node);
       list.push({
@@ -1170,7 +1170,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       });
     }
     return list;
-  }, [shown, visibleNode, cardTaskById, flowStatus, taskFlow.homes, taskFlow.results, taskFlow.rows, prerequisites, decisions, groupTitleById, rectOf, view, area]);
+  }, [shown, visibleNode, cardTaskById, flowStatus, deliveries, taskFlow.rows, prerequisites, groupTitleById, rectOf, view, area]);
   const radarRunning = useMemo(() => radarItems.filter((item) => item.kind === "running"), [radarItems]);
   const radarReview = useMemo(() => radarItems.filter((item) => item.kind === "review"), [radarItems]);
   const radarActiveTaskIds = useMemo(() => new Set(radarItems.map((item) => item.taskId)), [radarItems]);
@@ -1349,8 +1349,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       {!compact && <div className="canvas-flow-legend" role="group" aria-label="任务流转">
         {onBack && <button type="button" className="link-btn" onClick={onBack}>返回{backLabel === "Bots" ? " Bots" : backLabel}</button>}
         <strong>{topic.title}</strong>
-        <label title="高亮沿箭头流向执行任务；提交后沿管理线回流到主控"><input type="checkbox" checked={animateFlow} onChange={(e) => { setAnimateFlow(e.target.checked); writeKey("amo.canvasFlowAnimation", e.target.checked ? "1" : "0"); }} />流转动画</label>
-        <span data-state="running">顺流执行</span><span data-state="submitted">回流待验收</span><span data-state="waiting">等待时静止</span>
+        <label title="仅在任务执行时显示流动高亮"><input type="checkbox" checked={animateFlow} onChange={(e) => { setAnimateFlow(e.target.checked); writeKey("amo.canvasFlowAnimation", e.target.checked ? "1" : "0"); }} />流转动画</label>
+        <span data-state="running">执行中</span><span data-state="submitted">待验收</span><span data-state="blocked">验收受阻</span><span data-state="waiting">等待中</span>
         {taskFlow.unavailable && <span role="status">交付状态暂未加载</span>}
         {awaitingCard && <span role="status">已承接，正在定位正式卡…</span>}
         {!taskFlow.unavailable && taskFlow.loading && <span role="status">正在更新交付状态…</span>}
@@ -1484,7 +1484,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               const d = managementCurves.get(t.id);
               const to = cardOf.get(t.id);
               if (d === undefined || !to) return null;
-              const flow = managementFlow(t, flowStatus.get(t.id) ?? null, taskFlow.results.get(t.id), decisions.some((q) => q.taskId === t.id && q.routedToTaskId === t.managerTaskId));
+              const flow = deliveries.get(t.id)?.flow ?? null;
               const hoverDim = !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
               return <g key={`management-${t.id}`} className={`${selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-flow-task-id={t.id} data-radar-active={radarActiveTaskIds.has(t.id) || (t.managerTaskId && radarActiveTaskIds.has(t.managerTaskId)) ? "true" : undefined}>
                 <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd={flow ? undefined : "url(#amo-management-arrow)"} data-testid="canvas-management-line" />
@@ -1617,7 +1617,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               }).map((c) => c.id),
               ...(rootPage?.pendingUserReviewResultId ? [rootPage.pendingUserReviewResultId] : []),
             ]).size : 0;
-            const cardFlow = task.managerTaskId ? managementFlow(task, flowStatus.get(task.id) ?? null, taskFlow.results.get(task.id), decisions.some((q) => q.taskId === task.id && q.routedToTaskId === task.managerTaskId)) : null;
+            const delivery = deliveries.get(task.id);
+            const summary = taskFlow.rows.get(task.id)?.branchProgress;
             return (
               <TaskCard
                 key={node.id}
@@ -1633,7 +1634,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 hoverFocused={hoverFocusId === task.id}
                 radarActive={radarActiveTaskIds.has(task.id)}
                 pingKind={pingCard?.id === node.id ? pingCard.kind : undefined}
-                flowState={cardFlow?.state}
+                flowState={delivery?.flow?.state}
+                blocker={delivery?.blocker}
+                branchProgress={summary && tree ? { ...summary, running: tree.descendants.filter(child => flowStatus.get(child.id) === "running").length } : undefined}
                 onMouseEnter={() => setHoveredTaskId(task.id)}
                 onMouseLeave={() => setHoveredTaskId((cur) => (cur === task.id ? null : cur))}
                 onLocateManager={() => task.managerTaskId && locateTask(task.managerTaskId)}
@@ -1641,7 +1644,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 sessions={sessionsByTask.get(task.id) ?? []}
                 workspaces={workspaces}
                 runLabel={leadRunLabel(task, sessionsByTask.get(task.id) ?? [])}
-                deliveryLabel={rootPage?.pendingUserReviewResultId ? "待你验收" : taskFlow.results.get(task.id)?.state === "submitted" ? "已提交 · 待验收" : taskFlow.rows.get(task.id)?.acceptedCurrent ? "已验收" : undefined}
+                deliveryLabel={delivery?.deliveryLabel}
                 waitingOn={taskFlow.rows.get(task.id)?.waitingForWorktree?.length ? "等待接入前置改动" : (prerequisites?.[task.id]?.length ? `等待「${anyTaskById.get(prerequisites[task.id]![0]!)?.title || "前置任务"}」${prerequisites[task.id]!.length > 1 ? `等 ${prerequisites[task.id]!.length} 项` : ""}` : undefined)}
                 selected={selected}
                 flag={flags.get(task.id) ?? flags.get(node.id)}

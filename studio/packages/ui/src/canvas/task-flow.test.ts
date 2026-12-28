@@ -5,10 +5,12 @@ import { dependencyFlow, latestTaskResults, managementFlow } from "./task-flow.j
 const task: Task = { id: "worker", title: "执行", workspaceId: "ws", topicId: "topic", column: "doing", managerTaskId: "lead", createdAt: "", updatedAt: "", archivedAt: null };
 const result: TaskResult = { id: "result", taskId: task.id, managerTaskId: "lead", sessionId: "s", summary: "交付", verification: "验证", state: "submitted", createdAt: "2026-11-09T01:00:00Z", updatedAt: "2026-11-09T01:00:00Z" };
 
-it("runs towards the worker, submits back to the lead, and only records acceptance from delivery", () => {
+it("animates only execution, keeping pending and blocked submissions static", () => {
   expect(managementFlow(task, "running")).toMatchObject({ state: "running", direction: "forward" });
   expect(managementFlow(task, "completed")).toBeNull();
-  expect(managementFlow(task, "idle", result)).toMatchObject({ state: "submitted", direction: "reverse" });
+  expect(managementFlow(task, "idle", result)).toEqual({ state: "submitted", label: "待主控验收" });
+  expect(managementFlow(task, "idle", result, false, "实机验证")).toEqual({ state: "blocked", label: "验收受阻" });
+  expect(managementFlow({ ...task, managerTaskId: "new-lead" }, "idle", result, false, "旧交付")).toBeNull();
   expect(managementFlow({ ...task, column: "done" }, "idle", { ...result, state: "accepted" })).toEqual({ state: "accepted", label: "已验收" });
   expect(managementFlow({ ...task, managerTaskId: "new-lead" }, "idle", result)).toBeNull();
 });

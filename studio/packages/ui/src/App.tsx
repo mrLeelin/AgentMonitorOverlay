@@ -41,7 +41,7 @@ import { TopBar, useFocusToggle, type TaskBarMeta } from "./shell/TopBar.js";
 import { TopBarActivity } from "./shell/TopBarActivity.js";
 import { TaskBarSourceContext, type TaskBarSource } from "./shell/taskSource.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
-import { backTo, visibleViews, viewAvailable, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { backTo, taskBoardScope, taskCanvasOrigin, visibleViews, viewAvailable, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
 import { useGitBranch } from "./task/TaskHead.js";
 import { readPlace, savePlace } from "./shell/lastPlace.js";
@@ -323,6 +323,7 @@ export function App() {
   useEffect(() => {
     if (!ready) return;
     if (view.kind === "task" && !ready.tasks.some((t) => t.id === view.taskId)) setShownView({ kind: "board" });
+    if (view.kind === "canvas" && view.topicId && !ready.topics.some(t => t.id === view.topicId && !t.archivedAt)) setShownView({ kind: "board" });
     const gone =
       (scope.kind === "topic" && !ready.topics.some((t) => t.id === scope.id && !t.archivedAt)) ||
       (scope.kind === "workspace" && !ready.workspaces.some((w) => w.id === scope.id && !w.archivedAt));
@@ -367,30 +368,40 @@ export function App() {
   const planning = featureOn(disabled, "planning");
   const decisionsByTask = new Map<string, number>();
   for (const d of openDecisions) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
-  const scopeTopic = scope.kind === "topic" ? state.topics.find((t) => t.id === scope.id && !t.archivedAt) : undefined;
-  const scopeName = scopeTopic?.title ?? (scope.kind === "workspace" ? (state.workspaces.find((w) => w.id === scope.id)?.name ?? "") : "");
+  // A page of a feature that was just turned off falls back to the board.
+  const visibleView: View = currentAvailable ? view : fallback ?? { kind: "board" };
+  // Requests, search and other links can open a Bot's task without going through the Bots sidebar.
+  const chatOwner = botsEnabled && visibleView.kind === "task"
+    ? availableBots.find((bot) => bot.taskId === visibleView.taskId) : undefined;
+  const botWorkspaceId = visibleView.kind === "task" ? chatOwner?.id ?? visibleView.botWorkspace : visibleView.kind === "bots" && visibleView.chat ? visibleView.botId : undefined;
+  const workspaceBot = botsEnabled ? availableBots.find((bot) => bot.id === botWorkspaceId) : undefined;
+  // 显示范围跟随当前任务或明确打开的画布。保留原范围供历史后退和「返回原对话」使用。
+  const activeTask = visibleView.kind === "task" && !workspaceBot ? state.tasks.find(t => t.id === visibleView.taskId) : undefined;
+  const activeTaskWs = activeTask ? state.workspaces.find((w) => w.id === activeTask.workspaceId) : undefined;
+  const activeTaskTopic = activeTask?.topicId ? state.topics.find((t) => t.id === activeTask.topicId && !t.archivedAt) : undefined;
+  const projectId = activeTaskWs && !activeTaskWs.archivedAt && !isCommon(activeTaskWs) ? activeTaskWs.id : undefined;
+  const pageScope: Scope = activeTask ? taskBoardScope(scope, projectId, activeTaskTopic?.id)
+    : visibleView.kind === "canvas" && visibleView.topicId ? { kind: "topic", id: visibleView.topicId } : scope;
+  const scopeTopic = pageScope.kind === "topic" ? state.topics.find((t) => t.id === pageScope.id && !t.archivedAt) : undefined;
+  const scopeName = scopeTopic?.title ?? (pageScope.kind === "workspace" ? (state.workspaces.find((w) => w.id === pageScope.id)?.name ?? "") : "");
+  const openView = (next: View) => setView(next, next.kind === "board" || (next.kind === "canvas" && !next.topicId) ? pageScope : undefined);
   const ctx: ViewContext = {
     views,
     link,
     state,
-    scope,
+    scope: pageScope,
     data: { unreadMail, openDecisions, decisionsByTask, checklist, proposals, todos },
     disabled,
     experimental,
     teamTasksEnabled,
     botsEnabled,
     online: host.live,
-    setView,
+    setView: activeTask ? openView : setView,
   };
-  // A page of a feature that was just turned off falls back to the board.
-  const visibleView: View = currentAvailable ? view : fallback ?? { kind: "board" };
-  // Requests, search and other links can open a Bot's task without going through the Bots sidebar.
-  const chatOwner = botsEnabled && visibleView.kind === "task"
-    ? availableBots.find((bot) => bot.taskId === visibleView.taskId) : undefined;
   const shown: View = chatOwner && visibleView.kind === "task" ? {
     ...visibleView, botWorkspace: chatOwner.id,
     back: visibleView.back?.kind === "bots" ? visibleView.back : { kind: "bots", botId: chatOwner.id },
-  } : visibleView;
+  } : visibleView.kind === "task" && activeTask ? taskCanvasOrigin(visibleView, activeTaskTopic?.id, state.topics) : visibleView;
   // Keep the board in place when the target is already visible. Else visit its task or owning topic.
   const locateTask = (taskId: string, sessionId?: string) => {
     const card = !remote && !computers.inbox && shown.kind === "board" && document.querySelector<HTMLButtonElement>(`.board .card[data-task-id="${CSS.escape(taskId)}"]`);
@@ -447,8 +458,6 @@ export function App() {
     }
   });
   const def = views.find((d) => d.kind === shown.kind) as ViewDef<typeof shown.kind> | undefined;
-  const botWorkspaceId = shown.kind === "task" ? shown.botWorkspace : shown.kind === "bots" && shown.chat ? shown.botId : undefined;
-  const workspaceBot = botsEnabled ? availableBots.find((bot) => bot.id === botWorkspaceId) : undefined;
   const leadTopicsBot = botsEnabled ? availableBots.find((bot) => bot.id === leadTopicsBotId) : undefined;
   const content = def?.render(shown as never, ctx);
   // "+ 新任务" over a canvas works as the canvas's own: the task goes into that topic and "←" returns to the canvas.
@@ -464,9 +473,6 @@ export function App() {
     }
   };
 
-  const activeTask = shown.kind === "task" && !workspaceBot ? state.tasks.find((t) => t.id === shown.taskId) : undefined;
-  const activeTaskWs = activeTask ? state.workspaces.find((w) => w.id === activeTask.workspaceId) : undefined;
-  const activeTaskTopic = activeTask?.topicId ? state.topics.find((t) => t.id === activeTask.topicId && !t.archivedAt) : undefined;
   const taskBar: TaskBarMeta | undefined = activeTask && shown.kind === "task" ? (() => {
     const back = backTo(shown.back, views);
     return {
@@ -474,7 +480,7 @@ export function App() {
       title: activeTask.title,
       backLabel: back.label,
       backKind: back.view.kind,
-      onBack: () => setView(back.view),
+      onBack: () => openView(back.view),
       ...(activeTask.remote
         ? { remoteLabel: `远程 · ${activeTask.remote.name}` }
         : { projectName: activeTaskWs && !isCommon(activeTaskWs) ? activeTaskWs.name : "未指定项目" }),
@@ -513,8 +519,8 @@ export function App() {
         computer={<ComputerSwitch/>}
         mark={mascot?.src}
         bar={team ? undefined : {
-          views, view: shown, scope, onView: setView, taskBar,
-          onNew: () => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" }),
+          views, view: shown, scope: pageScope, onView: openView, taskBar,
+          onNew: () => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas", topicId: canvasTopic.id } } : { kind: "new" }),
           search: <div className="wb-search-tools">
             <SearchBox state={navState} onOpen={openHit} deep={live ? { link, bots: availableBots, jump: h => h.topicId ? setView({ kind: "canvas" }, { kind: "topic", id: h.topicId }) : locateTask(h.taskId!,h.sessionId) } : undefined} />
             {paired && <PendingButton mode="toolbar"/>}
@@ -580,7 +586,7 @@ export function App() {
           tasks={state.tasks}
           sessions={state.sessions}
           profiles={state.profiles}
-          scope={scope}
+          scope={pageScope}
           live={live}
           teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? fallback ?? { kind: "board" } : { kind: "team" }), badge: teamBadge ?? undefined } : undefined}
           bots={botsEnabled ? {

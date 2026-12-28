@@ -1,25 +1,36 @@
-import type { SessionStatus, Task, TaskResult } from "@amo-studio/protocol";
+import type { SessionStatus, Task, TaskResult, TaskWorkflowSummaryRow } from "@amo-studio/protocol";
 
 export interface TaskFlow {
-  state: "running" | "submitted" | "returned" | "waiting" | "error" | "accepted" | "ready";
+  state: "running" | "submitted" | "blocked" | "returned" | "waiting" | "error" | "accepted" | "ready";
   label: string;
-  direction?: "forward" | "reverse";
+  direction?: "forward";
 }
 
 /** Delivery records, rather than an idle/completed session, establish acceptance. */
-export function managementFlow(task: Task, status: SessionStatus | null, result?: Pick<TaskResult, "managerTaskId" | "state">, hasQuestion = false): TaskFlow | null {
+export function managementFlow(task: Task, status: SessionStatus | null, result?: Pick<TaskResult, "managerTaskId" | "state">, hasQuestion = false, blocker?: string): TaskFlow | null {
   if (task.archivedAt) return null;
   if (hasQuestion) return { state: "waiting", label: "待主控答复" };
   if (status === "awaiting-approval" || status === "awaiting-answer" || status === "awaiting-review") return { state: "waiting", label: status === "awaiting-approval" ? "待批准" : status === "awaiting-answer" ? "等待回答" : "待审阅" };
   if (status === "error" || status === "interrupted") return { state: "error", label: status === "error" ? "运行出错" : "已中断" };
   const current = result?.managerTaskId === task.managerTaskId ? result : undefined;
-  if (current?.state === "submitted") return { state: "submitted", label: "提交 · 待验收", direction: "reverse" };
+  if (current?.state === "submitted") return blocker ? { state: "blocked", label: "验收受阻" } : { state: "submitted", label: "待主控验收" };
   if (current?.state === "returned") return status === "running"
     ? { state: "running", label: "重新执行中", direction: "forward" }
     : { state: "returned", label: "退回修改" };
   if (status === "running") return { state: "running", label: "执行中", direction: "forward" };
   if (current?.state === "accepted" && task.column === "done") return { state: "accepted", label: "已验收" };
   return null;
+}
+
+/** Cards, lines and radar must agree even while the summary is catching up with a task event. */
+export function canvasDelivery(task: Task, status: SessionStatus | null, row: TaskWorkflowSummaryRow | undefined, pendingUserReview: boolean, hasQuestion: boolean) {
+  const result = row?.latestResult;
+  const current = result && !result.withdrawn && result.managerTaskId === (task.managerTaskId ?? null) && row.column === task.column ? result : undefined;
+  const submitted = task.managerTaskId && current?.state === "submitted" && task.column === "review";
+  const blocker = submitted ? row?.checkBlocker : undefined;
+  const deliveryLabel = pendingUserReview && task.column === "review" ? "待你验收" : blocker ? "验收受阻" : submitted ? "待主控验收" : current && row?.acceptedCurrent ? "已验收" : undefined;
+  const flow = task.managerTaskId ? managementFlow(task, status, current, hasQuestion, blocker?.message) : null;
+  return { flow, deliveryLabel, blocker };
 }
 
 /**

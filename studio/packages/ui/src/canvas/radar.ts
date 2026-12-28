@@ -69,7 +69,7 @@ export function classifyRadarCard(input: {
   const { task, status, flowState, deliveryLabel, waitingOn } = input;
   if (task.archivedAt) return null;
   if (status === "running") return { kind: "running", subLabel: SESSION_LOOK.running.label };
-  if (flowState === "submitted" || deliveryLabel?.includes("待验收") || deliveryLabel === "待你验收") {
+  if (flowState === "submitted" || flowState === "blocked" || deliveryLabel?.includes("待验收") || deliveryLabel === "待主控验收" || deliveryLabel === "验收受阻" || deliveryLabel === "待你验收") {
     return { kind: "review", subLabel: deliveryLabel || "已提交 · 待验收" };
   }
   if (status && needsPerson(status)) {

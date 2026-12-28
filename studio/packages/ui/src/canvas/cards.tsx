@@ -1,5 +1,5 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { CARD_H_DESC, LAYOUT, managementHeight, taskCardSize, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type SessionStatus, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
+import { CARD_H_DESC, LAYOUT, managementHeight, taskCardSize, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type SessionStatus, type Task, type TaskColumn, type TaskWorkflowSummaryRow, type Topic, type Workspace } from "@amo-studio/protocol";
 import { COLUMN_NAMES, needsPerson, relativeTime, SESSION_LOOK, taskSessionLook, taskSessions, taskStatus, type StatusLook } from "../lib/status.js";
 import type { ContextHint } from "./useContextHints.js";
 import { TaskRunner } from "../board/TaskRunner.js";
@@ -62,11 +62,16 @@ function cardColumnLook(column: TaskColumn | undefined, status: SessionStatus | 
   if (column && (!status || status === "idle" || status === "completed")) return COLUMN_LOOK[column];
 }
 
-export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, radarActive, pingKind, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, flowState }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number; toggle?: () => void; progress?: { done: number; total: number } }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; radarActive?: boolean; pingKind?: "running" | "review"; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; flowState?: string }) {
+export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, radarActive, pingKind, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, blocker, branchProgress, flowState }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number; toggle?: () => void; progress?: { done: number; total: number } }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; radarActive?: boolean; pingKind?: "running" | "review"; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; blocker?: TaskWorkflowSummaryRow["checkBlocker"]; branchProgress?: TaskWorkflowSummaryRow["branchProgress"] & { running: number }; flowState?: string }) {
   const own = taskSessions(task, sessions);
   const status = taskStatus(own);
   const sessionLook = taskSessionLook(own, status);
-  const workflowLabel = waitingOn || deliveryLabel;
+  const branchIssue = !task.archivedAt && !deliveryLabel && !waitingOn && (!status || status === "idle" || status === "completed") ? branchProgress?.firstBlocker : undefined;
+  const issue = blocker || branchIssue;
+  const workflowLabel = issue ? "验收受阻" : waitingOn || deliveryLabel;
+  const totals = branchProgress && `${branchProgress.accepted}/${branchProgress.total} 已验收 · ${branchProgress.running} 执行中`;
+  const gaps = branchProgress?.blocked ? `${branchProgress.blocked} 受阻${branchProgress.unverified ? ` · ${branchProgress.unverified} 项未验证` : ""}` : "";
+  const progressTitle = [runLabel, totals, gaps, branchProgress?.firstBlocker?.message, management?.pending && `${management.pending} 项待确认`].filter(Boolean).join("\n");
   const columnLook = workflowLabel ? undefined : cardColumnLook(task.column, status);
   const look = columnLook ?? sessionLook;
   const live = own.filter((s) => !s.archivedAt).length;
@@ -82,8 +87,9 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
   const cardStatus = archived ? "archived"
     : status === "running" ? "running"
     : status === "error" || status === "interrupted" ? "error"
+    : issue ? "blocked"
     : flowState === "submitted" || deliveryLabel?.includes("待验收") ? "submitted"
-    : waitingOn || needsPerson(status) ? "waiting"
+    : waitingOn || deliveryLabel === "待你验收" || needsPerson(status) ? "waiting"
     : returned ? "returned"
     : flowState === "accepted" || deliveryLabel === "已验收" || task.column === "done" ? "accepted"
     : columnLook && task.column === "review" ? "waiting" : "idle";
@@ -140,26 +146,32 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
         )}
         {task.title || "未命名任务"}
       </span>
-      <span className="canvas-card-meta" title={showHolder ? where : undefined}>
+      <span className="canvas-card-meta" title={issue?.message || (showHolder ? where : undefined)}>
         {archived ? (
           <span>{[where, task.archivedAt ? `${relativeTime(task.archivedAt)}归档` : ""].filter(Boolean).join(" · ")}</span>
         ) : (
           <>
-            <span className="dot" style={{ background: look?.dot ?? "var(--muted-dot)" }} />
-            <span style={{ color: look?.text ?? "var(--text-dim)" }} title={workflowLabel || (columnLook ? sessionLook?.label : undefined)}>{workflowLabel || look?.label || "未开始"}</span>
+            <span className="dot" style={{ background: issue ? "var(--nebula-blocked)" : look?.dot ?? "var(--muted-dot)" }} />
+            <span style={{ color: issue ? "var(--nebula-blocked)" : look?.text ?? "var(--text-dim)" }} title={issue?.message || workflowLabel || (columnLook ? sessionLook?.label : undefined)}>{workflowLabel || look?.label || "未开始"}</span>
             {status === "running" && <TaskRunner sessions={own} />}
             <RouteDeclineMark task={task} />
             {showHolder && <HolderBadge task={task} profiles={profiles} size={14} />}
-            <span className="canvas-card-where" title={where}><span>· {[where, !term && live ? `${live} 个会话` : ""].filter(Boolean).join(" · ")}</span></span>
+            <span className="canvas-card-where" title={issue?.message || where}><span>· {issue?.criterion || [where, !term && live ? `${live} 个会话` : ""].filter(Boolean).join(" · ")}</span></span>
             {contextHint && <span className="canvas-context-hint" data-testid="canvas-context-hint" title={contextHint.detail}>{contextHint.label}</span>}
           </>
         )}
       </span>
       <TaskModels sessions={own} profiles={profiles} choices={task.remote ? new Map() : choices} planned={task.plannedModel} />
       {task.managerTaskId && <button type="button" className="link-btn canvas-manager" title="定位直属主控" onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onLocateManager?.(); }}>直属：{manager?.title || "主控不可用"}</button>}
-      {task.lead && management && <span className="canvas-management-summary" data-testid="canvas-management-summary">
-        {term && <span className="canvas-lead-identity"><BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={14} /><span title={term.name}>{task.managerTaskId ? "中控" : "总主控"} · {term.name}</span></span>}
-        {management.progress ? <span className="canvas-fold-progress">
+      {task.lead && management && <span className="canvas-management-summary" data-testid="canvas-management-summary" title={progressTitle}>
+        {term && <span className="canvas-lead-identity"><BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={14} /><span title={term.name}>{task.managerTaskId ? "中控" : "总主控"} · {term.name}</span>{branchProgress && management.pending > 0 && <strong>{management.pending} 项待确认</strong>}</span>}
+        {branchProgress && !archived ? <>
+          <span className="canvas-branch-counts">{totals}{branchProgress.blocked > 0 && <span> · {branchProgress.blocked} 受阻</span>}</span>
+          {!term && <span className="canvas-branch-detail">
+            {management.progress && <progress aria-label="下辖任务验收进度" value={branchProgress.accepted} max={branchProgress.total} />}
+            <span className="canvas-branch-counts">{branchProgress.unverified > 0 ? <span>{branchProgress.unverified} 项未验证 · </span> : runLabel ? `${runLabel} · ` : ""}{management.pending} 项待确认</span>
+          </span>}
+        </> : management.progress ? <span className="canvas-fold-progress">
           <progress aria-label="执行卡完成进度" value={management.progress.done} max={management.progress.total || 1} />
           {management.progress.done}/{management.progress.total} 执行卡完成 · {management.pending} 项待确认
         </span> : runLabel ? `${runLabel} · ${management.pending} 项待确认` : <>直属主控 {management.directLeadCount} · 下辖执行 {management.workerCount}<br />待确认 {management.pending} 项</>}

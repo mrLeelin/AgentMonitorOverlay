@@ -20,7 +20,7 @@ export type View =
   | { kind: "bots"; botId?: string; groupId?: string; chat?: "empty-home" | "new"; initialText?: string; nav?: number }
   | ModuleViews[keyof ModuleViews]
   /** `callout`: a question on the canvas to open (from Focus, 画布审阅 2026-10-27); `nav` changes with each ask. */
-  | { kind: "canvas"; topicId?: string; taskId?: string; attention?: LeadAttentionTarget; callout?: string; nav?: number; back?: View }
+  | { kind: "canvas"; topicId?: string; taskId?: string; referenceTaskId?: string; attention?: LeadAttentionTarget; callout?: string; nav?: number; back?: View }
   /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */
   | { kind: "panorama" }
   /** `remote` (远程创建, 2026-10-29): opened in 「在别的设备上」 with that device picked. */
@@ -47,6 +47,22 @@ export function withOrigin(next: View, current: View): View {
   if ((next.kind !== "task" && next.kind !== "new") || next.back) return next;
   const origin = current.kind === "board" || current.kind === "bots" || current.kind === "team" || current.kind === "canvas" || current.kind === "panorama" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
   return origin ? { ...next, back: origin } : next;
+}
+
+/** 搜索、最近会话等入口会沿用上一个页面的范围。看板保留能看到本任务的筛选，画布只认自己的专题。 */
+export function taskBoardScope(scope: Scope, workspaceId?: string, topicId?: string): Scope {
+  if (scope.kind === "all" || (scope.kind === "workspace" ? scope.id === workspaceId : scope.id === topicId)) return scope;
+  if (scope.kind === "topic" && topicId) return { kind: "topic", id: topicId };
+  if (workspaceId) return { kind: "workspace", id: workspaceId };
+  return topicId ? { kind: "topic", id: topicId } : { kind: "all" };
+}
+
+export function taskCanvasOrigin(view: Extract<View, { kind: "task" }>, topicId: string | undefined, topics: StateSnapshot["topics"]): View {
+  const { back } = view;
+  if (back?.kind !== "canvas" || (topicId && back.topicId === topicId)) return view;
+  // 直接打开引用卡时，来源画布可以属于另一个专题。这个例外不传给随后跳转到的其他任务。
+  if (back.referenceTaskId === view.taskId && topics.some(t => t.id === back.topicId && !t.archivedAt)) return view;
+  return { ...view, back: topicId ? { kind: "canvas", topicId } : { kind: "board" } };
 }
 
 /** Live data several pages share, loaded once by the shell. */

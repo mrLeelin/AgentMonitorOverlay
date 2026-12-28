@@ -289,8 +289,9 @@ function ViewBar({ views, view, scope, onView, taskBar, disabled }: ViewBarProps
   const siblings = taskBar && views.flatMap(def => {
     const target = def.tab?.open(scope, view);
     if (!def.tab || !target || def.kind === taskBar.backKind) return [];
-    return [{ kind: def.kind, label: def.tab.label, open() {
-      if (def.kind === "canvas" && taskBar.onOpenTopicCanvas) taskBar.onOpenTopicCanvas();
+    const reason = def.kind === "canvas" && !taskBar.onOpenTopicCanvas ? (taskBar.topicId ? "任务所属专题不可用" : "任务未加入专题，暂无画布") : undefined;
+    return [{ kind: def.kind, label: def.tab.label, reason, open() {
+      if (def.kind === "canvas") taskBar.onOpenTopicCanvas?.();
       else onView(target);
     } }];
   });
@@ -301,13 +302,13 @@ function ViewBar({ views, view, scope, onView, taskBar, disabled }: ViewBarProps
           <BackButton label={taskBar.backLabel} onClick={taskBar.onBack} />
           {!!siblings?.length && <>
             <nav className="viewbar-siblings" aria-label="视图">
-              {siblings.map(item => <button key={item.kind} type="button" className="view-tab viewbar-sibling" disabled={disabled} onClick={item.open}>{item.label}</button>)}
+              {siblings.map(item => <button key={item.kind} type="button" className="view-tab viewbar-sibling" disabled={disabled || !!item.reason} title={item.reason} onClick={item.open}>{item.label}</button>)}
             </nav>
             <button type="button" className="tb-btn tb-views" title="切换视图" aria-label="切换视图" popoverTarget={menu}>
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" /></svg><IconChevronDown />
             </button>
             <nav id={menu} popover="auto" className="tb-tools tb-view-menu" aria-label="视图">
-              {siblings.map(item => <button key={item.kind} type="button" className="tb-btn" disabled={disabled} onClick={e => {
+              {siblings.map(item => <button key={item.kind} type="button" className="tb-btn" disabled={disabled || !!item.reason} title={item.reason} onClick={e => {
                 e.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                 item.open();
               }}>{item.label}</button>)}

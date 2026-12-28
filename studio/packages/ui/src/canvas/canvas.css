@@ -69,6 +69,12 @@
 .canvas-world[data-management] > .canvas-note, .canvas-world[data-management] > .canvas-ref, .canvas-world[data-management] > .canvas-group { opacity: 0.24; }
 .canvas-manager { font-size: 11px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
 .canvas-management-summary { font-size: 11px; line-height: 16px; color: var(--text-dim); flex-shrink: 0; }
+.canvas-branch-counts { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.canvas-branch-counts > span { color: var(--nebula-blocked); font-weight: 600; }
+.canvas-branch-detail { display: flex; gap: 6px; align-items: center; }
+.canvas-branch-detail progress { flex: 1; min-width: 24px; height: 6px; accent-color: var(--nebula-accepted); }
+.canvas-management-summary .canvas-lead-identity > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-management-summary .canvas-lead-identity > strong { margin-left: auto; flex: none; color: var(--nebula-waiting); }
 .canvas-fold { position: absolute; top: 7px; right: 9px; width: 24px; height: 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text-dim); cursor: pointer; }
 .canvas-fold:hover, .canvas-fold[aria-expanded="false"] { color: var(--primary); border-color: currentColor; }
 .canvas-fold + .canvas-card-title { margin-right: 26px; }
@@ -92,13 +98,10 @@
 .canvas-flow-legend [data-state]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--flow-color); }
 .canvas-flow-track { stroke: var(--flow-color); stroke-width: 2; opacity: 0.3; }
 .canvas-flow-pulse { stroke: var(--flow-color); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 10 38; animation: canvas-flow-forward 1.4s linear infinite; }
-.canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse { animation-name: canvas-flow-reverse; }
 .canvas-flow-label rect { fill: var(--panel); stroke: color-mix(in srgb, var(--flow-color) 50%, var(--border)); }
 .canvas-flow-label circle { fill: var(--flow-color); }
 .canvas-flow-label text { fill: var(--flow-color); font-size: 11px; }
 @keyframes canvas-flow-forward { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -48; } }
-@keyframes canvas-flow-reverse { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 48; } }
-@media (prefers-reduced-motion: reduce) { .canvas-task-flow .canvas-flow-pulse, .canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse { animation: none; } }
 .task-management { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .task-management-panel { flex-shrink: 0; max-height: 35vh; overflow: auto; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .task-management select { width: 100%; min-width: 0; }
@@ -522,6 +525,7 @@
   --canvas-done-text: light-dark(#047857, #34d399);
   --nebula-returned: light-dark(#e11d48, #ff4d79);
   --nebula-waiting: light-dark(#d97706, #fbbf24);
+  --nebula-blocked: light-dark(#ba4709, #ff944d);
   --nebula-submitted: light-dark(#7c3aed, #a78bfa);
   --nebula-error: light-dark(#e11d48, #fb7185);
   --nebula-badge-bg: light-dark(rgba(255, 255, 255, 0.96), rgba(14, 11, 28, 0.94));
@@ -572,6 +576,10 @@
   border-color: color-mix(in srgb, var(--nebula-submitted) 56%, transparent);
   box-shadow: 0 16px 36px -14px light-dark(rgba(124, 58, 237, 0.18), rgba(0, 0, 0, 0.86)), 0 0 30px -10px color-mix(in srgb, var(--nebula-submitted) 50%, transparent);
 }
+:where(.canvas-card[data-status="blocked"]:not([data-color]):not([data-callout])) {
+  border-color: color-mix(in srgb, var(--nebula-blocked) 66%, transparent);
+  box-shadow: var(--shadow-soft);
+}
 :where(.canvas-card[data-status="waiting"]:not([data-color]):not([data-callout]):not([data-returned="true"])) {
   border-color: color-mix(in srgb, var(--nebula-waiting) 46%, transparent);
 }
@@ -593,11 +601,12 @@
 .canvas-card[data-status="accepted"] .canvas-card-accent { background: var(--nebula-accepted); opacity: 0.52; }
 .canvas-card[data-status="submitted"] .canvas-card-accent { background: var(--nebula-submitted); box-shadow: 0 0 8px var(--nebula-submitted); opacity: 0.92; }
 .canvas-card[data-status="waiting"] .canvas-card-accent { background: var(--nebula-waiting); opacity: 0.85; }
+.canvas-card[data-status="blocked"] .canvas-card-accent { background: var(--nebula-blocked); box-shadow: none; opacity: 0.9; }
 .canvas-card[data-status="error"] .canvas-card-accent { background: var(--nebula-error); opacity: 0.95; }
 .canvas-card[data-returned="true"] .canvas-card-accent { background: var(--nebula-returned); box-shadow: 0 0 8px var(--nebula-returned); opacity: 1; }
 .canvas-card[data-status="idle"]:not([data-role="master"]) .canvas-card-accent { opacity: 0; }
 
-/* Rotating conic biolume perimeter beam on running/submitted cards */
+/* Rotating perimeter beam only while the task is executing. */
 .canvas-card-beam {
   position: absolute;
   inset: -1.5px;
@@ -621,11 +630,6 @@
 .canvas-viewport[data-animate-flow="true"] .canvas-card[data-returned="true"][data-status="running"]:not([data-color]) .canvas-card-beam {
   background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 190deg, var(--nebula-returned) 265deg, var(--nebula-running) 336deg, #ffffff 355deg, transparent 360deg);
   animation: canvas-nebula-beam 2.5s linear infinite;
-}
-.canvas-viewport[data-animate-flow="true"] .canvas-card[data-status="submitted"]:not([data-color]) .canvas-card-beam {
-  opacity: 1;
-  background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 220deg, var(--nebula-submitted) 326deg, #ffffff 354deg, transparent 360deg);
-  animation: canvas-nebula-beam 2.8s linear infinite reverse;
 }
 @keyframes canvas-nebula-beam {
   from { --canvas-beam-angle: 0deg; }
@@ -696,6 +700,7 @@
 .canvas-task-flow, .canvas-flow-legend [data-state] { --flow-color: var(--nebula-running); }
 .canvas-task-flow[data-state="accepted"], .canvas-task-flow[data-state="ready"] { --flow-color: var(--nebula-accepted); }
 .canvas-task-flow[data-state="submitted"], .canvas-flow-legend [data-state="submitted"] { --flow-color: var(--nebula-submitted); }
+.canvas-task-flow[data-state="blocked"], .canvas-flow-legend [data-state="blocked"] { --flow-color: var(--nebula-blocked); }
 .canvas-task-flow[data-state="returned"] { --flow-color: var(--nebula-returned); }
 .canvas-task-flow[data-state="waiting"], .canvas-flow-legend [data-state="waiting"] { --flow-color: var(--nebula-waiting); }
 .canvas-task-flow[data-state="error"] { --flow-color: var(--nebula-error); }
@@ -706,13 +711,12 @@
 .canvas-task-flow[data-state="waiting"] .canvas-flow-glow { opacity: light-dark(0.12, 0.22); }
 
 .canvas-flow-track { stroke: var(--flow-color); stroke-width: 2; stroke-linecap: round; opacity: light-dark(0.46, 0.4); }
-.canvas-task-flow[data-state="accepted"] .canvas-flow-track { stroke-width: 1.4; stroke-dasharray: 4 5; opacity: light-dark(0.42, 0.44); }
+.canvas-task-flow[data-state="accepted"] .canvas-flow-track { stroke-width: 1.2; stroke-dasharray: 4 5; opacity: 0.26; }
+.canvas-task-flow[data-state="submitted"] .canvas-flow-track { stroke-width: 1.5; stroke-dasharray: 5 5; opacity: 0.55; }
+.canvas-task-flow[data-state="blocked"] .canvas-flow-track { stroke-width: 1.8; stroke-dasharray: 6 5; opacity: 0.72; }
 .canvas-task-flow[data-state="waiting"] .canvas-flow-track { stroke-width: 1.8; stroke-dasharray: 4 7; opacity: light-dark(0.55, 0.5); }
 .canvas-flow-pulse { stroke: var(--flow-color); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 22 74; animation: canvas-flow-forward 1.35s linear infinite; }
-.canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse { animation-name: canvas-flow-reverse; }
-
 @keyframes canvas-flow-forward { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -96; } }
-@keyframes canvas-flow-reverse { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 96; } }
 
 .canvas-flow-label rect {
   fill: var(--nebula-badge-bg);
@@ -725,7 +729,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .canvas-task-flow .canvas-flow-pulse,
-  .canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse,
   .canvas-card-beam,
   .canvas-card-wave::after,
   .canvas-card .canvas-card-meta .dot::after,

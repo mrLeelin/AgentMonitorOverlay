@@ -193,7 +193,6 @@ export function useTaskFlow(link: HostLink, tasks: readonly Task[], branch: Work
   if (openBranch) addRows(selected ?? undefined);
   return {
     roots, homes, rows, selected,
-    results: new Map([...rows].flatMap(([id, row]) => row.latestResult ? [[id, row.latestResult] as const] : [])),
     loading: rootIds.some((id) => (cache.get(pageKey(id)) ?? EMPTY).loading),
     unavailable: rootIds.some((id) => !!cache.get(pageKey(id))?.error),
     refresh: (id: Id) => actions.current.refresh(id),

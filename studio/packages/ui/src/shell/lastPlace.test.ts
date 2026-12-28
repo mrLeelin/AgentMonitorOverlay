@@ -36,6 +36,15 @@ describe("last place", () => {
     expect(readPlace().view).toEqual({ kind: "board" });
   });
 
+  it("保留明确的画布专题和引用卡来源，不重放旧的聚焦动作", () => {
+    const scope = { kind: "workspace", id: "w1" } as const;
+    const canvas = { kind: "canvas", topicId: "p2", referenceTaskId: "t1" } as const;
+    savePlace({ ...canvas, taskId: "t2", nav: 9 }, scope);
+    expect(readPlace()).toEqual({ view: canvas, scope });
+    savePlace({ kind: "task", taskId: "t1", back: { ...canvas, callout: "old" } }, scope);
+    expect(readPlace()).toEqual({ view: { kind: "task", taskId: "t1", back: canvas }, scope });
+  });
+
   it("keeps the most recent hundred tasks' sessions", () => {
     for (let i = 0; i < 105; i++) rememberSession(`t${i}`, `s${i}`);
     rememberSession("t3", "again");

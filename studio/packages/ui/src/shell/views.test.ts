@@ -1,9 +1,30 @@
 import { describe, expect, it } from "vitest";
 import type { InternalPluginPermission, InternalPluginStatus } from "@amo-studio/protocol";
 import { workbenchEntries } from "./entries.js";
-import { backTo, withOrigin, visibleViews, viewAvailable, type AnyViewDef } from "./views.js";
+import { backTo, taskBoardScope, taskCanvasOrigin, withOrigin, visibleViews, viewAvailable, type AnyViewDef } from "./views.js";
 
 describe("where a task page returns", () => {
+  it("保留适用的筛选，跨范围时优先保留原有的筛选类型", () => {
+    const project = { kind: "workspace", id: "a" } as const;
+    const topic = { kind: "topic", id: "p" } as const;
+    expect(taskBoardScope({ kind: "all" }, "a", "p")).toEqual({ kind: "all" });
+    expect(taskBoardScope(project, "a", "p")).toBe(project);
+    expect(taskBoardScope(topic, "a", "p")).toBe(topic);
+    expect(taskBoardScope(project, "b", "q")).toEqual({ kind: "workspace", id: "b" });
+    expect(taskBoardScope(topic, "b", "q")).toEqual({ kind: "topic", id: "q" });
+    expect(taskBoardScope(topic, "a")).toEqual(project);
+    expect(taskBoardScope(project, undefined, "p")).toEqual(topic);
+    expect(taskBoardScope(topic)).toEqual({ kind: "all" });
+  });
+
+  it("只有直接打开的引用卡可以返回其他专题，来源归档或换任务后不再沿用", () => {
+    const source = { id: "p", title: "来源", workspaceIds: [], createdAt: "", updatedAt: "", archivedAt: null };
+    const view = { kind: "task", taskId: "t1", back: { kind: "canvas", topicId: "p", referenceTaskId: "t1" } } as const;
+    expect(taskCanvasOrigin(view, "q", [source])).toBe(view);
+    expect(taskCanvasOrigin({ ...view, taskId: "t2" }, "q", [source])).toMatchObject({ back: { kind: "canvas", topicId: "q" } });
+    expect(taskCanvasOrigin(view, undefined, [{ ...source, archivedAt: "gone" }])).toMatchObject({ back: { kind: "board" } });
+  });
+
   it("remembers the board or canvas it was opened from", () => {
     expect(withOrigin({ kind: "task", taskId: "t1" }, { kind: "canvas" })).toEqual({ kind: "task", taskId: "t1", back: { kind: "canvas" } });
     expect(withOrigin({ kind: "new" }, { kind: "board" })).toEqual({ kind: "new", back: { kind: "board" } });

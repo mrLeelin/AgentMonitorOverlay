@@ -20,6 +20,7 @@ describe("canvas status radar", () => {
     expect(classifyRadarCard({ task: task(), status: "awaiting-review" })).toEqual({ kind: "review", subLabel: "待审阅" });
     expect(classifyRadarCard({ task: task(), status: "awaiting-answer" })).toEqual({ kind: "review", subLabel: "等你回答" });
     expect(classifyRadarCard({ task: task(), status: "idle", deliveryLabel: "已提交 · 待验收" })).toEqual({ kind: "review", subLabel: "已提交 · 待验收" });
+    expect(classifyRadarCard({ task: task(), status: "idle", flowState: "blocked", deliveryLabel: "验收受阻" })).toEqual({ kind: "review", subLabel: "验收受阻" });
     expect(classifyRadarCard({ task: task({ column: "review" }), status: "completed" })).toEqual({ kind: "review", subLabel: "待审阅" });
     expect(classifyRadarCard({ task: task({ column: "done" }), status: "completed" })).toBeNull();
     expect(classifyRadarCard({ task: task({ archivedAt: "2026-12-16T01:00:00Z" }), status: "running" })).toBeNull();

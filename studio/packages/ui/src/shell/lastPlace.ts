@@ -9,14 +9,15 @@ const PLACE_KEY = "amo.lastPlace";
 const SESSIONS_KEY = "amo.lastSessions";
 const MAX_SESSIONS = 100;
 
-type Back = Extract<View, { kind: "bots" }> | { kind: "board" | "team" | "canvas" | "panorama" };
+type Back = Extract<View, { kind: "bots" | "canvas" }> | { kind: "board" | "team" | "panorama" };
 type SavedView = Back | { kind: "new" } | { kind: "task"; taskId: string; back?: Back; botWorkspace?: string };
 
 function backPlace(value: unknown): Back | undefined {
   if (!value || typeof value !== "object") return undefined;
   const v = value as Back;
   if (v.kind === "bots") return { kind: "bots", ...(typeof v.botId === "string" ? { botId: v.botId } : {}), ...(typeof v.groupId === "string" ? { groupId: v.groupId } : {}) };
-  if (v.kind === "board" || v.kind === "team" || v.kind === "canvas" || v.kind === "panorama") return { kind: v.kind };
+  if (v.kind === "canvas") return { kind: "canvas", ...(typeof v.topicId === "string" ? { topicId: v.topicId } : {}), ...(typeof v.referenceTaskId === "string" ? { referenceTaskId: v.referenceTaskId } : {}) };
+  if (v.kind === "board" || v.kind === "team" || v.kind === "panorama") return { kind: v.kind };
   return undefined;
 }
 
