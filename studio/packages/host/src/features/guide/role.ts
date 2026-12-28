@@ -1,16 +1,18 @@
 import { executionPlanTool, independentBotWork, isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
 import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
-import { gitGuidance, workerGuidance } from "../../guidance/work-order.js";
+import { gitGuidance, sharedDispatchGuidance, SPARSE_READ_GUIDANCE, workerGuidance } from "../../guidance/work-order.js";
 import { TEST_DATA_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { MANAGED_REPORTING, memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, reportingRole, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isOrderWorker } from "../../store/work-order-identity.js";
 import { workOrder } from "../../store/work-order.js";
+import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { executionGrant } from "../../store/execution-policy.js";
 import { verificationGuides } from "../../core/verification-guides.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
@@ -67,6 +69,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       `- 任务：${taskName(f.task)}（${f.task.id}）。发起会话：${f.session.startedBy}。`,
       ws ? `- 项目：${ws.name}（${ws.path}）。` : "",
       "- 只做发起者指定的调查或复核，给出结论、依据和未验证项，疑问写在回复里。系统自动回报发起者，由执行卡负责人整合、提问和交付。",
+      readTaskCheckoutMode(service.store, f.task.id) === "sparse" ? "- " + SPARSE_READ_GUIDANCE : "",
       "- 不修改文件，不操作共享工具，不暂存或提交，不向主控发起决定或提交交付，不再委派。",
       "- 只读复核以下要求，发现问题仅报告给发起者。" + TEST_DATA_GUIDANCE,
       "- " + NO_MODEL_PROCESS,
@@ -109,11 +112,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       const report = reportingRole(f);
       if (report) lines.push("- " + MANAGED_REPORTING[report]);
       if (usesLeadTree(service.store, root.id) || plane?.leadTree) {
-        // A Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
-        const dispatch = plane?.sharedCheckout
-          ? "派工时只在执行卡要用还没检出的路径时写 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] }（Host 在这棵树里追加检出），其余情况省略 execution"
-          : "派工时省略 execution";
-        lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控默认只读，执行任务在其中修改；${dispatch}，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（项目相对文件或目录）：跨卡共用底座先拆为 scaffold；多模块写测试可先用 test-only 配互不重叠的 ownedPaths 并行（不改共用生产代码），待复现真实缺陷后再以 prod-fix 按共用文件串行修复；Host 会自动校核并行写入路径冲突。`);
+        const dispatch = f.task.lead ? sharedDispatchGuidance(readTaskCheckoutMode(service.store, f.task.id) === "sparse") + "。" : "";
+        lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控默认只读，执行任务在其中修改。${dispatch}修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（项目相对文件或目录）：跨卡共用底座先拆为 scaffold；多模块写测试可先用 test-only 配互不重叠的 ownedPaths 并行（不改共用生产代码），待复现真实缺陷后再以 prod-fix 按共用文件串行修复；Host 会自动校核并行写入路径冲突。`);
       } else if (leadPolicyRoot(service.store, root.id)) {
         lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase 与 ownedPaths，互不重叠的可写路径可并行，重叠路径须用 dependsOn 排先后；Host 会自动校核并行写入冲突。");
       }
@@ -146,7 +146,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     }
     if (!f.task.lead) {
       const guidance = workerGuidance(service.store, f.session);
-      if (guidance) lines.push(`- 共享 Unity 执行约束：${guidance.text}`);
+      if (guidance) lines.push("- " + guidance.text);
       const currentPermission = f.sessionId && service.store.getSession(f.sessionId)?.options.permission;
       const permission = currentPermission === "read-only" ? "read-only" : taskExecutionPermission(service.store, f.task.id);
       if (f.task.managerTaskId && permission === "read-only") {
@@ -155,8 +155,13 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (f.task.managerTaskId && permission === "workspace-write") {
         lines.push("- " + gitGuidance(plane));
         const enabled = taskExecutionNetworkAccess(service.store, f.task.id);
-        if (currentPermission === "full-auto") lines.push("- 本卡经项目接单授权使用完全访问。提交、推送、发布仍按本人授权范围执行。");
-        else lines.push(`- Codex 执行会话联网：${enabled ? "已授权本项目的工作回合。" : "关闭。需要访问外部服务时由直属主控或用户授权。"} 当前状态见 task_get。`);
+        const grant = executionGrant(service.store, f.task.id);
+        if (currentPermission === "full-auto" || grant?.mode === "full") lines.push("- 本卡的工作回合已获完全访问，可运行本机程序。提交、推送、发布仍按本人授权范围执行。");
+        else if (f.session.runtime === "codex") {
+          lines.push(`- Codex 命令在工作目录沙箱中运行，沙箱联网${enabled ? "已开启" : "已关闭"}。当前状态见 task_get。`);
+          if (grant?.mode === "standard") lines.push("- 标准开发允许申请单次批准。启动 Chrome 等程序受阻时，针对明确的测试命令申请一次沙箱外运行，说明目录和影响。");
+          else if (currentPermission !== "auto-review") lines.push("- 仅限工作目录，不能申请沙箱外命令。联网不会解除本机程序限制，请在需要时说明受阻阶段和原卡所需权限。");
+        }
       }
       const ownership = taskOwnership(service.store, f.task.id);
       if (ownership?.testScope && !chatOnly) {

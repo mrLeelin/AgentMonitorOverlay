@@ -49,7 +49,7 @@ type Callbacks = {
   imageAvailable(id: Id): boolean;
   latest(id: Id): TaskResult | undefined;
   accepted(task: Task, result: TaskResult, tasks: Task[]): boolean;
-  create(bot: StudioBot, data: BotWorkStart, record: (task: Task) => void, beforeDispatch?: () => void): Promise<unknown>;
+  create(bot: StudioBot, data: BotWorkStart, record: (task: Task) => void, beforeDispatch?: () => void, personal?: boolean): Promise<unknown>;
   /** Resume a commission on its own card: send the kept first message to its idle session or start one (2026-12-20, task 01.1). */
   resume(bot: StudioBot, taskId: Id, data: BotWorkStart): Promise<{ sessionId: Id }>;
   log(message: string): void;
@@ -1078,7 +1078,7 @@ export class BotWork {
         taskId = task.id;
         this.save(id, saved);
         onCreated?.(task);
-      }, beforeDispatch).catch(error => {
+      }, beforeDispatch, !continuation).catch(error => {
         if (!taskId || !this.store.getTask(taskId)) throw error;
         startupFailed = true;
         this.markFailed(id, taskId, String(error instanceof Error ? error.message : error));

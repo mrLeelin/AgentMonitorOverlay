@@ -18,6 +18,8 @@ import { Store } from "../../store/store.js";
 import { GorillaTeamBoard } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
+import { workerGuidance } from "../../guidance/work-order.js";
+import { writeWorktreeSettings } from "../checkout/settings.js";
 import { leadPatchScope } from "../taskfiles/lead-patch-scope.js";
 import { originalItemFacts, originalItemIndex, workerItemIndex } from "./dispatch-facts.js";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
@@ -253,9 +255,13 @@ it("keeps both saved Unity order modes protected across plugin disable and enabl
   };
   const mode = `plane-bot.shared-unity:${root.id}`;
   store.setKv(mode, "2");
+  const worker = store.createTask({ title: "核对执行指引", workspaceId: workspace.id, managerTaskId: root.id });
+  const guide = () => workerGuidance(store, { taskId: worker.id })?.text ?? "";
+  expect(guide()).toContain("AMO_UNITY_RUN_ID");
   expect(jobs.canVerifyUnity(session.id)).toBe(true);
   const reviews = jobs.unityReviews;
   await host.internalPlugins.change("unity", { action: "disable" });
+  expect(guide()).not.toContain("AMO_UNITY_RUN_ID");
   if (process.platform === "win32") {
     const intake = await jobs.intake(otherItemId, { ...request, useWorktree: true });
     expect(intake).toMatchObject({ state: "failed", taskId: null, error: expect.stringContaining("完整的 Unity 验收") });
@@ -268,6 +274,7 @@ it("keeps both saved Unity order modes protected across plugin disable and enabl
   store.setKv(mode, "1");
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/装配 Unity/);
   await host.internalPlugins.change("unity", { action: "enable" });
+  expect(guide()).toContain("AMO_UNITY_RUN_ID");
   expect(jobs.unityReviews).toBe(reviews);
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/保存对应截图或 GIF/);
   store.setKv(mode, "2");
@@ -2713,8 +2720,9 @@ it("limits unattended receipt checks after a lasting submission failure", async 
   expect(comments.size).toBe(1);
 }, 25_000);
 
-it.each(["completed", "failed", "interrupted"] as const)("continues an approved Plane lead once after a %s turn without dispatching work", async (initialState) => {
+it.each([["completed", "full"], ["failed", "full"], ["interrupted", "full"], ["completed", "sparse"]] as const)("continues an approved Plane lead once after a %s turn without dispatching work (%s)", async (initialState, mode) => {
   const { jobs, host, store, servers, request, root, close, writes } = prepare();
+  if (mode === "sparse") writeWorktreeSettings(store, { projects: { [request.workspaceId]: { checkoutMode: mode } } });
   const leadTurns: Array<{ thread: string; text: string }> = [];
   const noDispatch = "本轮没有创建执行任务。";
   const continuation = "Studio 自动继续派工";
@@ -2723,6 +2731,7 @@ it.each(["completed", "failed", "interrupted"] as const)("continues an approved 
       return ctx.agentMessage("在指定基准读取 fixture.txt，验证内容，保持项目只读。");
     }
     leadTurns.push({ thread: ctx.thread.id, text: ctx.userText });
+    if (leadTurns.length === 1) writeWorktreeSettings(store, { projects: { [request.workspaceId]: { checkoutMode: mode === "sparse" ? "full" : "sparse" } } });
     if (initialState === "failed" && leadTurns.length === 1) throw new Error("isolated first model turn failure");
     if (initialState === "interrupted" && leadTurns.length === 1) {
       ctx.turn.interrupted = true;
@@ -2743,6 +2752,10 @@ it.each(["completed", "failed", "interrupted"] as const)("continues an approved 
   }, waitOptions);
 
   expect(leadTurns).toHaveLength(2);
+  for (const turn of leadTurns) {
+    expect(turn.text.includes("requiredPaths")).toBe(mode === "sparse");
+    expect(turn.text).not.toContain("team_unity_verification");
+  }
   expect(leadTurns[1]).toMatchObject({ thread: leadTurns[0]!.thread });
   expect(leadTurns[1]!.text).toContain(continuation);
   expect(leadTurns[1]!.text).toContain("task_plan_propose");
@@ -3078,6 +3091,7 @@ const RECLAIM_DAY = 86_400_000;
 async function deliverForWorktreeReclamation(integrate = true, applySparse = false) {
   const fixture = prepare(undefined, "registered-project", false);
   const { host, store, request, jobs, git, servers } = fixture;
+  if (applySparse) writeWorktreeSettings(store, { projects: { [fixture.workspace.id]: { checkoutMode: "sparse" } } });
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("在指定基准读取 fixture.txt，验证内容，保持项目只读。") }));
   vi.spyOn(host.teamTasks.board, "finishPlaneBotItem").mockResolvedValue("reclaim-test-comment");
   const job = await jobs.intake(itemId, request);
@@ -3088,24 +3102,30 @@ async function deliverForWorktreeReclamation(integrate = true, applySparse = fal
     expect(session?.status).toBe("idle");
     return session!;
   }, waitOptions);
-  const planWork = await proposeAsLead(host, store, lead.id, { summary: "准备验收交付", tasks: [{ title: "提交改动", firstMessage: "开始任务" }] });
+  if (applySparse) {
+    expect(roleCard(host, lead.id)).toContain("requiredPaths");
+    expect(roleCard(host, lead.id)).not.toContain("AMO_UNITY_RUN_ID");
+    expect(host.taskPlans.worktrees.sparseContext(rootId)?.paths).toEqual([]);
+    expect(existsSync(join(lead.cwd!, "fixture.txt"))).toBe(false);
+    // The job's frozen mode survives a settings change and a later Host restart.
+    writeWorktreeSettings(store, { projects: { [fixture.workspace.id]: { checkoutMode: "full" } } });
+  }
+  const planWork = await proposeAsLead(host, store, lead.id, { summary: "准备验收交付", tasks: [{ title: "提交改动", firstMessage: "开始任务", ...(applySparse ? { requiredPaths: ["fixture.txt"] } : {}) }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: planWork.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
     return session!;
   }, waitOptions);
   const cwd = worker.cwd!, checkout = gitAt(cwd, "rev-parse", "--show-toplevel");
+  if (applySparse) {
+    expect(cwd).toBe(lead.cwd);
+    expect(host.taskPlans.worktrees.sparseContext(rootId)?.appliedPaths).toEqual(["fixture.txt"]);
+    expect(readFileSync(join(cwd, "fixture.txt"), "utf8")).toBe("committed");
+  }
   writeFileSync(join(cwd, "fixture.txt"), "approved change");
   gitAt(cwd, "add", "fixture.txt");
   gitAt(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "source change");
   const sourceHead = gitAt(cwd, "rev-parse", "HEAD");
-  if (applySparse) {
-    // Use a real sparse checkout and its saved spec while keeping this non-Unity fixture on the ordinary review path.
-    gitAt(checkout, "sparse-checkout", "set", "--no-cone", "/registered-project/fixture.txt");
-    const key = `taskplans.worktree:${rootId}:${plan.planHash}`;
-    const spec = JSON.parse(store.getKv(key)!.value);
-    store.setKv(key, JSON.stringify({ ...spec, sparsePaths: ["fixture.txt"], target: { ...spec.target, sparsePaths: ["fixture.txt"] } }));
-  }
   const executed = host.orchestration.submit(worker.id, "已交付", "检查文件", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   host.orchestration.review(lead.id, executed.id, true, "执行交付通过");
   const result = await vi.waitFor(() => host.orchestration.submit(lead.id, "最终交付", "已核对源文件", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), waitOptions);

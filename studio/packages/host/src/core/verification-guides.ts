@@ -21,7 +21,8 @@ export function registerGuide(store: Store, provider: string, guide: Verificatio
   return () => { if (entries.get(provider) === guide) entries.delete(provider); };
 }
 
-export function worktreeGuide(store: Store) {
+export function worktreeGuide(store: Store, provider?: string) {
+  if (provider) return guides.get(store)?.get(provider)?.worktreeProject;
   return [...(guides.get(store) ?? [])].find(([, guide]) => guide.worktreeProject)?.[1].worktreeProject;
 }
 

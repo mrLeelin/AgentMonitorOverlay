@@ -10,10 +10,11 @@ import { assignmentContext, prepareCommunication } from "../../core/communicatio
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
 import { appointmentRequired, assertDistinctLeadChain, assertHolderOffChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
-import { assignedExecutor, enabledExecutorBot, saveTaskExecutor, type TaskExecutor } from "../botdata/data.js";
+import { assignedExecutor, assertProjectAssignment, enabledExecutorBot, saveTaskExecutor, type TaskExecutor } from "../botdata/data.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
-import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
+import { normalizeSparsePaths, requestedPaths, TaskPlanWorktrees } from "./worktrees.js";
+import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
@@ -21,6 +22,9 @@ import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutio
 import { saveAssignment, setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { leadTurnBusy } from "../../store/lead-turn.js";
+import { executionPermissionId } from "@amo-studio/protocol";
+import { dispatchExecutionRule, executionDigest, saveExecutionGrant } from "../../store/execution-policy.js";
+import { ExecutionAccess, executionWaitKey } from "./execution-access.js";
 import { grantedLeadSessions } from "../../store/bot-leads.js";
 import { workspaceBotRefusal } from "../../store/workspace-bots.js";
 import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
@@ -38,12 +42,29 @@ const STARTS_KEY = "taskplans.pending-starts";
 const EARLY_START_KEY = "taskplans.early-start:";
 type PendingStart = { taskId: Id; planId: Id; managerTaskId: Id | null; rootTaskId?: Id | null; dependsOn: Id[]; profileId: Id; text: string; options?: PlannedTask["options"]; localLead?: true; starting?: boolean; error?: string };
 const START_HELD = "派工启动期间管理权限或前置交付已变化，开始前需重新核对。";
+type ProposalInput = { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown };
+type ProposalOptions = { deferStart?: boolean; team?: TaskPlan["team"]; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void };
+
+/** Admission precedes async model selection. Actual path and ownership validation still happens in the plan. */
+function requestsCheckout(tasks: unknown): boolean {
+  return Array.isArray(tasks) && tasks.some(t => t?.requiredPaths !== undefined || t?.execution?.kind === "worktree");
+}
 
 /**
  * A lead organises its managed work directly; a topic session without a lead keeps the editable proposal workflow.
  * Tasks and dependencies are created before any session, and dependent work waits for accepted prerequisites.
  */
 export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" | "sessions" | "tasks" | "topics" | "orchestration" | "sharedContext"> {
+  readonly execution = new ExecutionAccess(this.host, {
+    profile: id => this.pendingProfileId(id),
+    starting: id => !!this.pending()[id]?.starting,
+    update: (id, permission) => {
+      const entry = this.pending()[id];
+      if (!entry) return;
+      if (entry.starting) throw new HostError("conflict", "正在启动执行卡，请稍后再调整。");
+      this.setPending({ ...entry, options: { ...entry.options, permission } });
+    },
+  });
   private readonly starts = new DispatchQueue();
   private startScheduled: NodeJS.Immediate | undefined;
   get keepsHostAlive(): boolean { return this.starts.busy || !!this.startScheduled; }
@@ -82,6 +103,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
 
   /** Only accepted plans enter this durable queue; installing it never starts old unaccepted proposals. */
   watch(): void {
+    this.execution.watch();
     this.host.observe((event) => {
       if (this.stopped) return;
       if (event.type === "task.upserted") {
@@ -204,7 +226,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   }
 
   /** A 主控's proposal (MCP task_plan_propose). */
-  async propose(sessionId: Id, input: { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown }, options: { deferStart?: boolean; team?: TaskPlan["team"]; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void } = {}): Promise<TaskPlan> {
+  async propose(sessionId: Id, input: ProposalInput, options: ProposalOptions = {}): Promise<TaskPlan> {
+    const submit = () => this.proposeTasks(sessionId, input, options);
+    if (!requestsCheckout(input.tasks)) return submit();
+    if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未接受新派工。");
+    return trackSparseOperation(this.store, submit);
+  }
+
+  private async proposeTasks(sessionId: Id, input: ProposalInput, options: ProposalOptions): Promise<TaskPlan> {
     const facts = roleFacts(this.host, sessionId);
     if (facts.role !== "lead" && facts.role !== "topic") {
       throw new HostError("bad_request", "只有现任主控或专题会话能提拆任务的提案。");
@@ -235,6 +264,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     const pinnedDefaults = new Map<string, { effort?: string; fast?: boolean }>();
     const permissionRequests = new Set<string>();
     const tasks: PlannedTask[] = [];
+    const recheckAccess: Array<() => void> = [];
     // One capability lookup for all steps inheriting this lead. Don't refetch the same catalog per child.
     let parentModel: Promise<import("@amo-studio/protocol").ModelOption | undefined> | undefined;
     for (const [i, t] of (input.tasks as Array<Record<string, unknown>>).entries()) {
@@ -258,6 +288,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (t.networkAccess !== undefined && typeof t.networkAccess !== "boolean") throw new HostError("bad_request", `task ${key}: networkAccess 必须是布尔值。`);
       if (t.networkAccess === true && executionPermission !== "workspace-write") throw new HostError("bad_request", `task ${key}: 只有主控派出的工作区可写执行卡可以授权联网。`);
       const execution = plannedExecution(t.execution);
+      const requiredPaths = plannedPaths(t.requiredPaths, execution);
       const phase = plannedPhase(t.phase, `task ${key}: phase`);
       const defaultScope = managedWorker && phase === "test-only" && executionPermission === "workspace-write" ? "isolated" : undefined;
       const testScope = t.testScope === undefined ? defaultScope : TASK_TEST_SCOPES.find(scope => scope === t.testScope);
@@ -329,14 +360,45 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         // Only explicit overrides belong to the receipt. Retrying after a change to the lead's settings must not redispatch.
         pinnedDefaults.set(key, { ...(explicitEffort ? { effort } : {}), ...(t.fast !== undefined ? { fast: t.fast } : {}) });
       }
-      const permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.config.resolveDispatchPermission(picked.profileId, executionPermission);
+      let permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.config.resolveDispatchPermission(picked.profileId, executionPermission);
+      const manager = !plane && facts.task && executionPermission === "workspace-write" ? facts.task : undefined;
+      const rule = manager ? dispatchExecutionRule(this.store, manager, workspaceId) : undefined;
+      if (manager) {
+        const stamp = executionDigest([rule, holder?.assignment]);
+        recheckAccess.push(() => {
+          const actual = dispatchExecutionRule(this.store, this.requireTask(manager.id), workspaceId);
+          const latest = holder && assignedExecutor(this.store, this.f.tasks.botExecutor(holder.bot.id), workspaceId, executionPermission);
+          if (executionDigest([actual, latest?.assignment]) !== stamp) throw new HostError("conflict", "执行权限或接单范围已改变，请重新核对派工。");
+        });
+      }
+      const runtime = this.requireProfile(picked.profileId).runtime;
+      let executionRule: PlannedTask["executionRule"];
+      if (executionPermission === "workspace-write" && t.networkAccess === false &&
+          (runtime !== "codex" || (holder && holder.assignment?.mode !== "project" && permission !== "workspace-write"))) {
+        throw new HostError("read_only", "此渠道或接单方式无法保证命令断网，请改用受限的 Codex 执行卡。");
+      }
+      if (holder?.assignment?.mode === "project" && !rule) throw new HostError("read_only", "这个来源不能沿用本机项目的执行授权，请另选持卡人。");
+      if (rule) {
+        if (rule.mode === "read-only") throw new HostError("read_only", "项目执行权限为只读，不能启动开发卡。请改派只读审核或由本人调整执行权限。");
+        if (runtime !== "codex") {
+          if (rule.mode !== "full" && !(rule.mode === "limited" && runtime === "dsh")) throw new HostError("bad_request", "该渠道无法保持项目要求的执行权限，请选择支持相同限制的渠道。");
+        } else if (!holder || holder.assignment?.mode === "project") {
+          // An explicit offline request cannot be satisfied by an unsandboxed mode.
+          const mode = t.networkAccess === false ? "limited" : rule.mode;
+          if (holder) assertProjectAssignment(holder, mode);
+          executionRule = { mode, source: rule.source };
+          permission = executionPermissionId(mode, "codex");
+        } else if (permission === "read-only" || (rule.mode !== "full" && permission !== "workspace-write" && !(permission === "auto-review" && rule.mode === "standard"))) {
+          throw new HostError("read_only", "机器人接单权限与项目限制不一致，请调整执行权限或更换执行人。");
+        }
+      }
       const options = picked.model || effort || typeof fast === "boolean" || permission
         ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}), ...(permission ? { permission } : {}) }
         : undefined;
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
+      tasks.push({ key, title, workspaceId, ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionRule ? { executionRule } : {}), ...(t.networkAccess === false ? { requireOffline: true } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
     }
     checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -349,7 +411,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     // Keep their replay fingerprint while storing the exact model on newly created cards.
     // routeKey (Bot 持卡 step 1, 2026-12-11) only records the route already reflected in profileId and options: kept out
     // so receipts filed before it still replay.
-    const requestTasks = tasks.map(({ executionPermission, routeKey: _routeKey, ...task }) => {
+    const requestTasks = tasks.map(({ executionPermission, executionRule: _rule, routeKey: _routeKey, ...task }) => {
       const { permission: _permission, ...selected } = task.options ?? {};
       const options = pinnedDefaults.get(task.key) ?? selected;
       const normalized = { ...task, options: Object.keys(options).length ? options : undefined };
@@ -375,7 +437,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     }
     const plan: TaskPlan = { id: newId("plan"), ...(options.team ? {team: options.team} : {}), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.planHash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
-    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart, options.verifyTeam, options.bindCreated) : this.save(plan);
+    const verify = () => { options.verifyTeam?.(); for (const check of recheckAccess) check(); };
+    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart, verify, options.bindCreated) : this.save(plan);
   }
 
   private previousOperation(operationId: string | undefined, requestKey: string | undefined, sessionId: Id, taskId: Id | null, topicId: Id | null): TaskPlan | undefined {
@@ -391,7 +454,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   async accept(id: Id, input: { tasks?: unknown; run?: unknown }): Promise<TaskPlan> {
     const plan = this.requirePlan(id);
     if (plan.state === "open" && plan.planePlanHash) throw new HostError("conflict", "这份 猩球工单的派工由机器人主控处理。");
-    return this.acceptPlan(plan, input, false, undefined, true);
+    const accept = () => this.acceptPlan(plan, input, false, undefined, true);
+    if (!requestsCheckout(input.tasks) && !requestsCheckout(plan.tasks)) return accept();
+    if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未接受新派工。");
+    return trackSparseOperation(this.store, accept);
   }
 
   private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef, deferStart = false, verifyTeam?: () => void, bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void): Promise<TaskPlan> {
@@ -420,6 +486,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (leadBotId && lead === false) throw new HostError("bad_request", "选择中控机器人时不能将 lead 设为 false。");
       if (!plan.fromTaskId && !original.lead && (lead || leadBotId)) throw new HostError("bad_request", "专题提案中的执行任务不能改为总主控。");
       const execution = t.execution === undefined ? original.execution : plannedExecution(t.execution);
+      const requiredPaths = plannedPaths(t.requiredPaths === undefined ? original.requiredPaths : t.requiredPaths, execution);
       const phase = t.phase === undefined ? original.phase : plannedPhase(t.phase, `task ${original.key}: phase`);
       const ownedPaths = t.ownedPaths === undefined ? original.ownedPaths : normalizeOwnedPaths(t.ownedPaths, `task ${original.key}: ownedPaths`);
       const contextBasis = plannedBasis(t.contextBasis === undefined ? original.contextBasis : t.contextBasis);
@@ -428,7 +495,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.executionRule ? { executionRule: original.executionRule } : {}), ...(original.requireOffline ? { requireOffline: true } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.topicPrerequisites(plan.topicId));
@@ -482,21 +549,32 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     for (const t of kept) if (t.holderBotId) {
       const executor = await this.holderExecutor(t.holderBotId, { workspaceId: t.workspaceId, managerTaskId: manager?.id ?? null, executionPermission: t.executionPermission, networkAccess: t.networkAccess }, t.holderSource ?? "lead");
       if (executor.profileId !== t.profileId) throw new HostError("conflict", `Bot「${executor.bot.name}」的模型渠道已变更，请重新派工。`);
+      if (!t.executionRule && executor.assignment?.mode === "project") {
+        throw new HostError("conflict", "机器人接单授权已变化，请重新派工。");
+      }
+      if (t.executionRule) {
+        assertProjectAssignment(executor, t.executionRule.mode);
+        executor.options = { ...executor.options, permission: executionPermissionId(t.executionRule.mode, "codex") };
+      }
       holders.set(t.key, { ...executor, ...(t.holderReason ? { reason: t.holderReason } : {}) });
     }
+    const checkDispatch = kept.some(t => requestedPaths(t).length)
+      ? await this.worktrees.preflightDispatch(kept, plane, leadRoot?.id, leadBases) : undefined;
+    if (checkDispatch && this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未登记新的派工路径。");
     if (manager) this.f.topics.leadTopicTitle(manager.id, plan.topicTitle);
     const made: Array<{ key: string; task: Task }> = [];
     let sparseAdded: string[] = [];
     // No runtime await inside: topic binding, cards, tasks and start receipts commit or roll back together.
     const accepted = this.host.transaction(() => {
       // Permission lookup yielded to other proposals. Replay the winner before writing cards or checking their paths.
-      if (holders.size) {
+      if (holders.size || checkDispatch) {
         const liveTopicId = manager ? this.requireTask(manager.id).topicId : topicId;
         const previous = this.previousOperation(plan.operationId, plan.requestKey, plan.fromSessionId, plan.fromTaskId, liveTopicId);
         if (previous?.state === "accepted") return previous;
         if (liveTopicId !== topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
       }
       verifyTeam?.();
+      checkDispatch?.();
       this.checkOwnership(manager ?? null, topicId, plane, kept);
       if (manager) {
         if (returnedToCaller) this.assertLead(plan.fromSessionId, manager.id, term ?? undefined);
@@ -514,6 +592,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       for (const t of kept) {
         const description = taskDescription(t);
+        if (t.executionRule) {
+          const now = manager && dispatchExecutionRule(this.store, this.requireTask(manager.id), t.workspaceId);
+          if (!now || now.source !== t.executionRule.source || now.mode === "read-only" ||
+              (t.requireOffline ? "limited" : now.mode) !== t.executionRule.mode) throw new HostError("conflict", "执行权限已变化，请重新核对派工。");
+        }
         const task = this.f.tasks.createTaskRecord({
           title: t.title,
           workspaceId: t.workspaceId,
@@ -562,13 +645,21 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const taskIdFor = (key: Id) => made.find((m) => m.key === key)?.task.id ?? key;
       const shared = manager && plane?.sharedTree;
       if (shared && kept.some((task) => !task.lead)) {
-        sparseAdded = this.worktrees.assignShared(manager.id, plane, kept.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
+        sparseAdded = this.worktrees.assignShared(manager.id, plane, kept.flatMap(requestedPaths));
       }
       for (const t of kept) if (!shared && t.execution?.kind === "worktree") {
         const task = made.find((m) => m.key === t.key)!.task;
         this.worktrees.assign(task, t.execution.baseCommit, (t.execution.integrateFrom ?? []).map(taskIdFor), t.execution.branch, t.execution.sparsePaths);
       }
       if (leadRoot) for (const [workspaceId, base] of leadBases) this.worktrees.assignLeadTree(leadRoot.id, workspaceId, base);
+      // A checkout can be reclaimed and recreated at exactly the same path. Bind to the
+      // allocation after it was recorded, so replacement invalidates the old grant.
+      for (const t of kept) if (t.executionRule) {
+        saveExecutionGrant(this.store, this.requireTask(taskIdFor(t.key)), { ...t.executionRule, profileId: t.profileId });
+      }
+      if (!shared) for (const t of kept) if (t.requiredPaths && !(t.execution?.kind === "worktree" && t.execution.sparsePaths)) {
+        this.worktrees.requirePaths(made.find(m => m.key === t.key)!.task, t.requiredPaths);
+      }
       if (manager && topicId) this.f.canvases.layoutNewManagedCards(made.map((m) => m.task.id));
       if (topicId) {
         for (const t of kept) {
@@ -632,6 +723,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (!created.length) return [];
 
     const warnings: string[] = [];
+    for (const { planned, task } of created) if (planned.requiredPaths) {
+      const missing = this.worktrees.missingInputs(task, planned.requiredPaths);
+      if (missing.length) warnings.push(`任务「${task.title}」在当前目录没有找到 ${missing.slice(0, 5).join("、")} 等 ${missing.length} 项输入。请核对路径或确认是否要新建，现有检出方式保持不变。`);
+    }
     const root = managementRoot(allTasks, manager.id);
     const rootContext = root ? this.f.sharedContext.get(root.id).context : null;
     if (rootContext?.currentVersion) {
@@ -818,7 +913,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (this.stopped || !initial || initial.planId !== planId) return;
     let entry = initial;
     let task = this.store.getTask(taskId);
-    if (task?.holderSwitch?.state === "waiting") return;
+    // DispatchQueue serialises each card. A persisted start flag here belongs to an
+    // interrupted attempt. Reconcile it even if a handover or a batch is waiting for it.
+    if (!entry.starting && (this.store.getKv(executionWaitKey(taskId)) || task?.holderSwitch?.state === "waiting")) return;
     const existing = this.store.listSessions({ taskId });
     // Historic anonymous leads can still use their saved instructions when someone appoints a Bot.
     if (task?.lead && !entry.localLead) return;
@@ -830,8 +927,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       });
       return;
     }
-    if (entry.starting && !entry.error) {
-      this.startFailed(entry, "上次启动尚无已确认的工作回执，需核对实际会话后恢复。");
+    if (entry.starting) {
+      if (!entry.error) this.startFailed(entry, "上次启动尚无已确认的工作回执，需核对实际会话后恢复。");
+      else this.setPending({ ...entry, starting: undefined });
+      this.publish({ type: "task.upserted", task: this.requireTask(taskId) });
       return;
     }
     if (entry.error || task.column !== "todo" || this.pausedStart(entry)) return;
@@ -845,7 +944,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const checkout = await this.worktrees.prepare(taskId);
       // Changing holder keeps the plan id. Use the channel and options committed while Git was preparing the checkout.
       const current = this.pending()[taskId];
-      if (this.stopped || !current || current.planId !== planId || current.starting || current.error) return;
+      if (this.stopped || !current || current.planId !== planId || current.starting || current.error || this.store.getKv(executionWaitKey(taskId))) return;
       entry = current;
       const checkoutReadyAt = new Date().toISOString(), checkoutMs = Math.round(performance.now() - treeStart);
       task = this.store.getTask(taskId);
@@ -872,7 +971,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const dependencies = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
       if (dependencies.some((dep) => !dep || !this.finished(dep, task!)) || (checkout && this.worktrees.view(taskId).waiting.length)) return;
       this.requireDispatchProfile(entry.profileId, entry.localLead);
-      if (this.waitingOnLead(taskId)) return;
+      if (this.waitingOnLead(taskId) || this.store.getKv(executionWaitKey(taskId))) return;
       if (checkout) this.worktrees.assertStartable(taskId, checkout.cwd);
       const results = dependencies.flatMap((dep) => this.acceptedPrerequisite(taskId, dep!.id) ?? []);
       this.host.transaction(() => {
@@ -891,6 +990,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       dispatchText = text;
       dispatchSessionId = prior?.id;
       const beforeDispatch = () => {
+        if (this.store.getKv(executionWaitKey(taskId))) throw new HostError("conflict", START_HELD);
         this.verifyDispatch(entry, results);
         if (this.releaseReady?.(taskId) === false) throw new HostError("conflict","发布协作的授权或前置结果已变化。");
         this.requireDispatchProfile(entry.profileId, entry.localLead);
@@ -918,7 +1018,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       // A runtime failure can happen after the session was saved. Never silently make another one.
       if (this.store.listSessions({ taskId }).some((s) => this.store.hasWorkInput(s.id))) this.dropPending(taskId);
-      else if (error instanceof Error && error.message === START_HELD) {
+      else if (error instanceof Error && (error.message === START_HELD || this.store.getKv(executionWaitKey(taskId)))) {
         const current = this.store.getTask(taskId);
         if (this.pending()[taskId]?.planId === planId && this.validStart(entry, current) && current.column === "doing") this.host.transaction(() => {
           this.setPending(entry);
@@ -941,6 +1041,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (!entry || entry.starting) return false;
     this.store.setKv(STARTS_KEY, JSON.stringify({ ...this.pending(), [taskId]: { ...entry, profileId, options } }));
     return true;
+  }
+
+  forgetPendingHolderPermission(taskId: Id): void {
+    const entry = this.pending()[taskId];
+    if (!entry) return;
+    if (entry.starting) throw new HostError("conflict", "执行卡正在启动，请等开工结束再换持卡人。");
+    const { permission: _old, ...options } = entry.options ?? {};
+    this.setPending({ ...entry, options });
   }
 
   isPending(taskId: Id): boolean { return !!this.pending()[taskId]; }
@@ -973,7 +1081,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     const plan = this.store.getTaskPlan(entry.planId);
     const task = this.store.getTask(entry.taskId);
     this.host.transaction(() => {
-      this.setPending({ ...entry, error: reason });
+      this.setPending({ ...entry, starting: undefined, error: reason });
       if (retry) {
         const failed = this.store.findItems(retry.sessionId, "user", { delivery: "unsent", messagePurpose: "work" }, { limit: 1, newest: true })[0];
         const source = plan && entry.managerTaskId && plan.fromTaskId === entry.managerTaskId ? { relayFromSessionId: plan.fromSessionId } : {};
@@ -1061,6 +1169,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   }
 
   assertDependencyExecution(taskId: Id, purpose: MessagePurpose, sessionId?: Id, confirmedEarly?: readonly Id[]): void {
+    if (this.store.getKv(executionWaitKey(taskId))) throw new HostError("conflict", "这张卡正在等待整批执行权限生效，请等待本轮结束或取消待生效修改。");
     if (keepsAcceptance(purpose)) return;
     if (this.waitingOnLead(taskId)) throw new HostError("conflict", "同一工作树的主控写入尚未结束，请等本轮及后台命令结束。");
     const waiting = this.waitingFor(taskId);
@@ -1108,7 +1217,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     const { sharedVerification, sharedCheckout, sharedTree, leadTree } = scope;
     const workers = tasks.filter((task) => !task.lead);
     if (sharedTree && workers.length) {
-      this.worktrees.checkSharedDispatch(managerId, scope, workers.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
+      this.worktrees.checkSharedDispatch(managerId, scope, workers.flatMap(requestedPaths));
     }
     scope.checkWorkerCount(workers.length);
     for (const task of tasks) {
@@ -1124,10 +1233,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.baseCommit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
       // Only the new shared tree refuses it; a legacy shared Unity job ("2") keeps accepting it (it needs no integration).
       if (leadTree && execution?.kind === "worktree" && execution.integrateFrom?.length) throw new HostError("bad_request", "本单的执行卡共用总主控的一棵工作树，不需要 integrateFrom，请用 dependsOn 排先后。");
-      if (sharedVerification && !sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) {
-        throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
+      if (sharedVerification && !sharedCheckout && !requestedPaths(task).length) {
+        throw new HostError("bad_request", "请在执行卡的 requiredPaths 或 execution.sparsePaths 中列出需要检出的文件或目录。");
       }
-      task.execution = execution ?? { kind: "worktree", baseCommit: scope.baseCommit };
+      const selected = execution ?? { kind: "worktree", baseCommit: scope.baseCommit } as const;
+      task.execution = sharedVerification && !sharedTree && task.requiredPaths ? { ...selected, sparsePaths: task.requiredPaths } : selected;
     }
     return scope;
   }
@@ -1242,6 +1352,15 @@ function plannedBasis(value: unknown): PlannedTask["contextBasis"] {
   return { contextId, version };
 }
 
+function plannedPaths(value: unknown, execution: PlannedTask["execution"]): string[] | undefined {
+  if (value === undefined) return;
+  const paths = normalizeSparsePaths(value);
+  if (execution?.kind === "worktree" && execution.sparsePaths && JSON.stringify(paths) !== JSON.stringify(execution.sparsePaths)) {
+    throw new HostError("bad_request", "requiredPaths 与 execution.sparsePaths 的检出路径不一致，请保留其中一项。");
+  }
+  return paths;
+}
+
 function plannedExecution(value: unknown): PlannedTask["execution"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value === "object" && !Array.isArray(value)) {
@@ -1265,6 +1384,7 @@ function taskDescription(task: PlannedTask): string {
 function checkKeys(tasks: readonly PlannedTask[], existing: ReadonlySet<Id> = new Set()): void {
   const keys = new Set<string>();
   for (const t of tasks) {
+    if (t.lead && t.requiredPaths) throw new HostError("bad_request", "requiredPaths 仅用于执行卡。");
     if (keys.has(t.key)) throw new HostError("bad_request", `two tasks share the key ${t.key}`);
     keys.add(t.key);
   }

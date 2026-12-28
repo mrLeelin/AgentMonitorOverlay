@@ -23,6 +23,7 @@ import { Store } from "../../store/store.js";
 import { isManagedPeer, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import { recordedWorktrees, sessionWorktreeInstructions } from "../checkout/registry.js";
+import { writeWorktreeSettings } from "../checkout/settings.js";
 import { peerPermission } from "../../runtime/permissions.js";
 
 // 开会话 (session_start, 2026-10-22): a session starts another main session in its own task, at once; with report, the
@@ -575,6 +576,13 @@ describe("session_start (开会话)", () => {
     });
 
     it.each(["sparse", "full"] as const)("continues the same thread in a %s checkout and sends queued input there", async (checkout) => {
+      let catalog: Promise<string[]> | undefined;
+      const hold = identities.holdForWorktreeSwitch.bind(identities);
+      vi.spyOn(identities, "holdForWorktreeSwitch").mockImplementation(id => {
+        const finish = hold(id);
+        catalog = identities.catalogReady(identities.boundToken(id))?.then(() => amoToolsFor(service, { sessionId: id }).map(tool => tool.name));
+        return finish;
+      });
       await service.sessions.sendMessage(caller.id, "[[busy: 1200]]");
       await until(() => store.getSession(caller.id)?.status === "running");
       const start = amoToolsFor(service, { sessionId: caller.id }).find((tool) => tool.name === "session_switch_worktree")!;
@@ -604,14 +612,30 @@ describe("session_start (开会话)", () => {
       expect(existsSync(join(cwd, "content", "unreferenced.txt"))).toBe(checkout === "full");
       expect(recordedWorktrees(store).map(({ record }) => record)).toMatchObject([{ cwd, taskId: task.id, workspaceId: alpha.id, kind: "fork" }]);
       const prompt = sessionWorktreeInstructions(store, task.id, cwd);
-      if (checkout === "sparse") expect(prompt).toContain("git sparse-checkout add");
-      else expect(prompt).not.toContain("git sparse-checkout add");
+      expect(catalog).toBeDefined();
+      expect((await catalog)!.includes("task_worktree_add_paths")).toBe(checkout === "sparse");
+      if (checkout === "sparse") expect(prompt).toContain("task_worktree_add_paths");
+      else expect(prompt).not.toContain("task_worktree_add_paths");
       // The session started without a stored prompt: the switched thread keeps its role card and holds the rule once.
       const resumed = fake.calls.filter((call) => call.method === "thread/resume" && (call.params as { cwd?: string }).cwd === cwd).at(-1)!.params as { developerInstructions: string };
       expect(resumed.developerInstructions).toContain("你在 AMO Studio 里的角色");
       expect(resumed.developerInstructions.split("工作树约束：")).toHaveLength(2);
       expect(resumed.developerInstructions).toContain(prompt);
     }, 15000);
+
+    it("gives a native turn fork the project policy and scoped tools during thread creation", async () => {
+      writeWorktreeSettings(store, { startFromRemote: false, projects: { [alpha.id]: { checkoutMode: "sparse", sparsePolicy: { alwaysInclude: ["content/branch-only.txt"] } } } });
+      await service.sessions.sendMessage(caller.id, "准备分支");
+      await until(() => store.findItems(caller.id, "turn").some(item => item.type === "turn" && item.state === "completed"));
+      const turn = store.findItems(caller.id, "turn").find(item => item.type === "turn" && item.state === "completed")!;
+      const fork = await service.sessions.fork(caller.id, undefined, { turnItemId: turn.id, branch: "release/feature", newWorktree: true });
+      expect(existsSync(join(fork.cwd!, "content", "branch-only.txt"))).toBe(true);
+      expect(existsSync(join(fork.cwd!, "content", "unreferenced.txt"))).toBe(false);
+      const start = servers.fakes.get(caller.profileId)!.calls.find(call => call.method === "thread/fork")!.params as { developerInstructions: string };
+      expect(start.developerInstructions).toContain("task_worktree_add_paths");
+      expect(amoToolsFor(service, { sessionId: fork.id }).some(t => t.name === "task_worktree_add_paths")).toBe(true);
+      expect(amoToolsFor(service, { sessionId: caller.id }).some(t => t.name === "task_worktree_add_paths")).toBe(false);
+    }, 20_000);
 
     it("requires an explicit checkout type and branch before creating anything", async () => {
       await expect(service.sessions.queueWorktreeSwitch(caller.id, { branch: "release/feature" })).rejects.toThrow(/问用户要稀疏树还是全量树/);

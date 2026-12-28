@@ -12,6 +12,7 @@ import { type CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { workerGuidance } from "../../guidance/work-order.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
+import { writeWorktreeSettings } from "../checkout/settings.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
@@ -533,6 +534,24 @@ describe("task plans (拆任务提案)", () => {
     expect(extra.options.permission).toBe("read-only");
   });
 
+  it.each([["workspace-write", true], ["auto-review", false], ["auto-review", true]] as const)("keeps the held card's reported and effective network access together (%s, %s)", async (permission, networkAccess) => {
+    const bot = service.bots.save({ name: "联网检查", purpose: "核验", memory: "", enabled: true, workspaceId: alpha.id, profileId: "p-fast",
+      model: "fake-model", effort: "low", permission, assignmentPolicy: { mode: "follow", workspaceIds: [alpha.id] } });
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "检查", tasks: [{ key: "audit", title: "检查", firstMessage: "执行检查", holderBotId: bot.id, holderReason: "检查联网", permission: "workspace-write", ...(networkAccess ? { networkAccess } : {}) }] });
+    const taskId = plan.created![0]!.taskId;
+    const session = store.listSessions({ taskId })[0]!;
+    const turns = () => servers.fakes.get("p-fast")!.calls.filter(x => x.method === "turn/start");
+    await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+    expect(service.tasks.networkAccess(taskId)).toEqual({ enabled: networkAccess, eligible: true });
+    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess } });
+    expect(service.tasks.setNetworkAccess(taskId, false)).toEqual({ enabled: false, eligible: true });
+    const n = turns().length;
+    await service.sessions.sendMessage(session.id, "继续检查", [], [], { fromPerson: true });
+    await vi.waitFor(() => expect(turns()).toHaveLength(n + 1));
+    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      approvalPolicy: permission === "auto-review" ? "on-request" : "never", approvalsReviewer: permission === "auto-review" ? "auto_review" : "user" });
+  });
+
   it.each([{}, { lead: true }])("rejects networking on a card without a Codex write grant (%j)", async (task) => {
     const before = store.listTasks();
     await expect(service.taskPlans.propose(leadSession.id, { summary: "联网", tasks: [{ ...task, title: "联网", networkAccess: true }] })).rejects.toThrow(/工作区可写执行卡可以授权联网/);
@@ -642,6 +661,7 @@ describe("task plans (拆任务提案)", () => {
       VALUES ('route-job', 'route-plan', 'approve-route', '{}', ?, ?, ?, '{}', ?)`)
       .run(base, alpha.id, alpha.path, approvedAt);
     registerPlaneSharedUnity(store, leadTask.id);
+    writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "full" } } });
     const nonCodex = service.profiles.find((p) => p.id === "p-plain")!;
     const runtime = nonCodex.runtime;
     const unavailable = nonCodex.unavailable;
@@ -674,6 +694,7 @@ describe("task plans (拆任务提案)", () => {
       expect(workerCard).toContain("AMO_UNITY_RUN_ID");
       expect(workerCard).toContain("不提供独立 Windows 用户");
       const workerId = plan.created![0]!.taskId;
+      expect(service.taskPlans.worktrees.hasSparse(workerId)).toBe(true);
       expect(workerGuidance(store, { taskId: workerId }, workerCard)).toEqual({ text: "" });
       expect(workerGuidance(store, { taskId: workerId }, "自定义角色")?.text).toContain("AMO_UNITY_RUN_ID");
       const peer = { taskId: workerId, startedBy: "owner" };

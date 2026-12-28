@@ -1,12 +1,20 @@
+import { relative } from "node:path";
 import { z } from "zod";
 import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
-import { HostError } from "../../core/shared.js";
+import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { supportsDispatchPermission } from "../../runtime/permissions.js";
+import { dispatchExecutionRule } from "../../store/execution-policy.js";
+import { taskWorktreeOwner } from "../../store/task-worktree.js";
+import { directSparseScope, directSparseTree, expandDirectTree } from "../checkout/direct-sparse.js";
+import { worktreePathKey } from "../checkout/registry.js";
+import { previewSelection, requestedSparsePaths } from "../checkout/sparse-selection.js";
+import { searchSparseCheckout } from "../checkout/sparse-search.js";
+import { trackSparseOperation } from "../checkout/sparse-operations.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
-export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
-  const taskId = caller ? service.store.getSession(caller.sessionId)?.taskId : undefined;
+export function taskPlansTools(context: ToolContext): AmoTool[] {
+  const { service, caller } = context;
   return [
     {
       name: "task_plan_models",
@@ -28,8 +36,12 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           }
           if (!selected) return json({ channels, models: [], note: session ? "当前会话的渠道不可用于派工。先核对任务执行限制和用户指定的渠道。" : "请从 channels 选择一个可用渠道，再带 profile 查询型号。" });
           const choices = await service.config.choices(selected.id);
-          const executionPermissions = TASK_PLAN_EXECUTION_PERMISSIONS.filter((scope) => supportsDispatchPermission(selected.runtime, choices.permissions, scope));
-          return json({ channels, profile: selected.id, executionPermissions, supportsNetworkAccess: selected.runtime === "codex" && executionPermissions.includes("workspace-write"), models: choices.models.map(({ id, label, efforts, defaultEffort, isDefault, fast }) =>
+          const task = session?.taskId && service.store.getTask(session.taskId);
+          const rule = task && task.lead ? dispatchExecutionRule(service.store, task, task.workspaceId) : undefined;
+          const canWrite = !rule || rule.mode === "full" || rule.mode !== "read-only" && (selected.runtime === "codex" || rule.mode === "limited" && selected.runtime === "dsh");
+          const executionPermissions = TASK_PLAN_EXECUTION_PERMISSIONS.filter((scope) => (scope === "read-only" || canWrite) && supportsDispatchPermission(selected.runtime, choices.permissions, scope));
+          return json({ channels, profile: selected.id, executionPermissions, ...(rule ? { executionRule: rule } : {}),
+            supportsNetworkAccess: selected.runtime === "codex" && rule?.mode !== "full" && executionPermissions.includes("workspace-write"), models: choices.models.map(({ id, label, efforts, defaultEffort, isDefault, fast }) =>
             ({ model: `${selected.id}/${id}`, label, efforts, defaultEffort, isDefault: !!isDefault, supportsFast: !!fast, defaultFast: !!fast && !!choices.defaultFast })) });
         } catch (error) {
           if (error instanceof HostError) return fail(error.message);
@@ -103,12 +115,13 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             model: z.string().describe("For a local middle lead or an execution card without a 主控派工组, use the channel-id/model-id reference from task_plan_models. A local middle lead inherits the caller's channel and model when omitted. For an execution card with a routing group, omit model; the selected route supplies it.").optional(),
             effort: z.string().describe("Choose a reasoning effort supported by the selected model. An execution card inheriting the lead's exact model also inherits compatible effort when omitted. Omit for a routing group, a Bot holder, or a model without effort settings.").optional(),
             fast: z.boolean().describe("Optional Fast request. Omit for a routing group or Bot. Without either, an execution card inheriting the lead's exact model inherits its Fast choice when supported. False explicitly requests standard speed. Only enable Fast at the person's request because it can cost extra.").optional(),
-            permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).describe("Lead grant for this execution card. Use read-only for investigation and review, or workspace-write for edits and write-producing tests (Host maps it to the channel's direct writable execution mode without asking the user). Omission defaults to read-only. Check task_plan_models for supported grants.").optional(),
-            networkAccess: z.boolean().describe("Allow outbound network access for this Codex workspace-write execution card. Set true only when the user has authorized external calls for this task. Omit to keep the command sandbox offline. Check task_plan_models for support.").optional(),
+            permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).describe("Use read-only for investigation and review, or workspace-write for edits and write-producing tests. The Host selects the execution environment from existing desktop, task and holder authorizations. Omission defaults to read-only. Check task_plan_models for supported grants.").optional(),
+            networkAccess: z.boolean().describe("Set true only for authorized calls from the Codex workspace sandbox. Omit to use the existing desktop rule (full access includes networking). Set false to explicitly require an offline command sandbox. This cannot enable desktop or browser tools.").optional(),
             phase: z.enum(TASK_PLAN_PHASES).describe("Optional execution stage: scaffold (shared fixtures/contracts), test-only (tests and docs without editing shared production files, safe to parallelize with disjoint ownedPaths), impl (feature code), prod-fix (targeted production bug fixes after reproduction, serialize via dependsOn when editing shared files), or review (read-only audit/verification, forbids ownedPaths and write permission).").optional(),
             ownedPaths: z.array(z.string()).max(100).describe("Literal project-relative file or directory paths this execution card is allowed to write. Host checks for overlaps among concurrent writable cards sharing one tree or project directory and refuses conflicting parallel dispatches without dependsOn.").optional(),
             dependsOn: z.array(z.string()).optional(),
-            execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), sparsePaths: z.array(z.string()).min(1).max(100).describe("Literal project-relative file or directory paths to check out on demand. Omit for a full worktree.").optional(), integrateFrom: z.array(z.string()).optional() })]).describe("Omit under a top lead's shared tree (总主控的共享执行树, named in your role card): every card works in that one checkout and kind project means the same. A topic lead's tree refuses kind worktree; a Plane job's tree takes it only at the approved baseCommit, to list the sparsePaths a sparse checkout needs.").optional(),
+            requiredPaths: z.array(z.string()).min(1).max(100).optional().describe("Literal project-relative files or directories needed at start. Adds them to an assigned sparse tree without creating another tree or granting write access. For shared trees omit execution."),
+            execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), sparsePaths: z.array(z.string()).min(1).max(100).describe("Select a sparse independent checkout with these project-relative inputs. Omit to inherit the project mode.").optional(), integrateFrom: z.array(z.string()).optional() })]).describe("Omit under a top lead's shared tree (总主控的共享执行树). Use requiredPaths for inputs on that tree. Legacy team jobs accept sparsePaths at the approved baseCommit.").optional(),
             contextBasis: z.object({ contextId: z.string(), version: z.number().int().positive() }).optional(),
           }),
         ),
@@ -137,16 +150,90 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           };
         }),
     },
-    ...(taskId && service.taskPlans.worktrees.hasSparse(taskId) ? [{
-      name: "task_worktree_add_paths",
-      title: "追加任务工作树路径",
-      description: "Expand your own assigned sparse worktree with literal project-relative files or directories. Existing changes and the approved Git baseline are kept.",
-      inputSchema: { paths: z.array(z.string()).min(1).max(100) }, readOnly: false, autoApprove: true,
-      run: (args) => writeAsync(caller, async (c) => {
-        const taskId = service.store.getSession(c.sessionId)?.taskId;
-        if (!taskId) throw new Error("当前会话没有执行任务。");
-        return service.taskPlans.worktrees.expand(taskId, args.paths);
+    ...sparseTools(context),
+  ];
+}
+
+const selection = {
+  paths: z.array(z.string()).min(1).max(100).optional().describe("Literal project-relative files or directories."),
+  groups: z.array(z.string()).min(1).max(32).optional().describe("Exact names from task_worktree_preview. Up to 100 distinct paths per request including groups."),
+};
+
+const changed = () => new HostError("conflict", "当前会话的稀疏工作树已变化或不可用，请刷新后重试。");
+
+/** The same tools serve assigned trees, ordinary tasks and forks. A cached handle must not follow a session switch. */
+function sparseTools({ service, caller }: ToolContext): AmoTool[] {
+  const store = service.store, trees = service.taskPlans.worktrees;
+  const session = caller && store.getSession(caller.sessionId);
+  if (!session?.cwd || session.archivedAt || isRemoteCopy(session)) return [];
+  const taskId = session.taskId, cwd = session.cwd;
+  const managed = !!taskId && trees.hasSparse(taskId);
+  const owner = managed && taskId ? taskWorktreeOwner(store, taskId) : undefined;
+  const direct = managed ? undefined : directSparseTree(store, session);
+  if (!managed && !direct) return [];
+  const assertCaller = () => {
+    const current = store.getSession(session.id);
+    const task = taskId && store.getTask(taskId);
+    if (!current || current.archivedAt || isRemoteCopy(current) || current.workspaceId !== session.workspaceId ||
+        current.taskId !== taskId || current.cwd !== cwd || (taskId && (!task || task.archivedAt || task.remote || task.workspaceId !== session.workspaceId)) ||
+        (current.topicId && store.getTopic(current.topicId)?.archivedAt)) throw changed();
+    service.worktrees.assertNotRemoving(cwd);
+    if (managed && taskId && taskWorktreeOwner(store, taskId) !== owner) throw changed();
+    if (direct && ((taskId && trees.hasSparse(taskId)) || directSparseTree(store, current)?.key !== direct.key)) throw changed();
+  };
+  const context = async () => {
+    assertCaller();
+    if (managed && taskId) {
+      const info = trees.sparseContext(taskId);
+      if (!info || info.owner !== owner || worktreePathKey(info.cwd) !== worktreePathKey(cwd)) throw changed();
+      return { ...info, within: relative(info.checkout, cwd), includeGitmodules: false, assigned: { id: info.id, owner: info.owner, cwd } };
+    }
+    const tree = directSparseTree(store, session);
+    if (!tree || tree.key !== direct?.key) throw changed();
+    const info = await directSparseScope(store, tree.record);
+    assertCaller();
+    return { ...info, assigned: undefined };
+  };
+  const run = (work: () => Promise<unknown>) => writeAsync(caller, () => {
+    if (service.stopping) throw new HostError("conflict", "工作台正在关闭，请稍后重试。");
+    return trackSparseOperation(store, work);
+  });
+  return [
+    {
+      name: "task_worktree_search", title: "搜索稀疏工作树的当前提交",
+      description: "Find tracked paths or literal text in this project's HEAD, including files not checked out. Returns file paths and local state. Search local edits and new files separately.",
+      inputSchema: { query: z.string().min(1).max(200), kind: z.enum(["path", "text"]).optional(), path: z.string().optional(), limit: z.number().int().min(1).max(50).optional() },
+      readOnly: true, autoApprove: true,
+      run: (args, signal) => run(async () => {
+        await context();
+        const result = await searchSparseCheckout(cwd, args as Parameters<typeof searchSparseCheckout>[1], signal);
+        assertCaller();
+        return result;
       }),
-    } satisfies AmoTool] : []),
+    },
+    {
+      name: "task_worktree_preview", title: "预览工作树检出范围",
+      description: "Preview additional files and Git blob sizes without changing the checkout. Omit both arguments to see this tree's current scope and available group names.",
+      inputSchema: selection, readOnly: true, autoApprove: true,
+      run: (args) => run(async () => {
+        const info = await context();
+        const plan = await previewSelection(info, requestedSparsePaths(args, info.policy));
+        assertCaller();
+        return plan;
+      }),
+    },
+    {
+      name: "task_worktree_add_paths", title: "追加任务工作树路径",
+      description: "Expand your current sparse checkout with project-relative paths or named groups. Keeps existing changes and the approved baseline. Does not grant permission to edit.",
+      inputSchema: selection, readOnly: false, autoApprove: true,
+      run: (args) => run(async () => {
+        const info = await context();
+        const paths = requestedSparsePaths(args, info.policy);
+        if (!paths.length) throw new HostError("bad_request", "请指定要追加的路径或文件组。");
+        if (taskId && info.assigned) return trees.expand(taskId, paths, assertCaller, info.assigned);
+        if (!direct) throw changed();
+        return expandDirectTree(store, direct.key, paths, assertCaller);
+      }),
+    },
   ];
 }

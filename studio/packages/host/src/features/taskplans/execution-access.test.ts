@@ -1,0 +1,352 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ExecutionMode, ModelProfile, Session, Task, Workspace } from "@amo-studio/protocol";
+import { removeTempDir } from "@amo-studio/testkit";
+import { HostService } from "../../service.js";
+import { Store } from "../../store/store.js";
+import { CodexRuntime } from "../../host-runtimes.js";
+import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { executionGrant, readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { bindLeadFixture } from "../botleads/lead.test-support.js";
+import { operate } from "../devices/actions.js";
+import { randomUUID } from "node:crypto";
+
+let root: string, store: Store, host: HostService, servers: FakeServers, ws: Workspace, lead: Task, main: Session;
+const profiles: ModelProfile[] = [{ id: "local", runtime: "codex", label: "本机", model: null, provider: null }];
+const access = () => host.taskPlans.execution;
+const snapshot = () => access().view(lead.id);
+const permission = (mode: ExecutionMode) => saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { projects: [{ workspaceId: ws.id, path: ws.path, mode }] } });
+const wait = (id: string) => vi.waitFor(() => expect(store.getSession(id)?.status).toBe("idle"));
+const turns = () => servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start");
+const apply = (ids: string[], mode: ExecutionMode, future = false) => access().change(lead.id, { action: "apply", revision: snapshot().revision, ids, mode, future });
+const command = (action: "cancel" | "undo" | "clearFuture") => access().change(lead.id, { action, revision: snapshot().revision });
+async function dispatch(title: string, extra: Record<string, unknown> = {}) {
+  const plan = await host.taskPlans.propose(main.id, { summary: title, operationKey: title, tasks: [{ title, permission: "workspace-write", firstMessage: title, ...extra }] });
+  const taskId = plan.created![0]!.taskId;
+  await host.taskPlans.startReady();
+  const s = store.listSessions({ taskId })[0]!;
+  await wait(s.id);
+  return { s, taskId };
+}
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "amo-execution-"));
+  store = new Store(join(root, "test.db"));
+  servers = new FakeServers(profiles);
+  host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
+  ws = store.addWorkspace({ path: root, name: "Alpha" });
+  const topic = host.topics.createTopic({ title: "开发" });
+  lead = store.createTask({ title: "主控", workspaceId: ws.id, topicId: topic.id, lead: true });
+  main = bindLeadFixture(host, store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "codex",
+    profileId: "local", workspaceId: ws.id, title: "", status: "idle", writer: "workbench", runtimeRef: "lead" }));
+  const now = new Date().toISOString();
+  store.appendItem({ id: "first", sessionId: main.id, createdAt: now, type: "turn", turnId: "first", state: "running", startedAt: now });
+});
+afterEach(async () => {
+  await host.stopWorkflows();
+  await servers.close();
+  store.close();
+  await removeTempDir(root);
+});
+
+it("waits for forks, survives an intervening question and never promotes the read-only helper", async () => {
+  const { taskId, s } = await dispatch("with-fork");
+  const branch = store.createSession({ ...s, id: undefined, parentId: s.id, kind: "fork", status: "running", runtimeRef: "branch" });
+  const helper = store.createSession({ ...s, id: undefined, parentId: null, startedBy: s.id, kind: "main", options: { permission: "read-only" }, runtimeRef: "helper" });
+  const status = (value: "awaiting-answer" | "idle") => host.publish({ type: "session.upserted", session: store.updateSession(branch.id, { status: value }) });
+  expect(apply([taskId], "full").pending).toBeDefined();
+  status("awaiting-answer");
+  await new Promise(resolve => setImmediate(resolve));
+  expect(snapshot().pending).toBeDefined();
+  expect(() => host.taskPlans.assertDependencyExecution(taskId, "work")).toThrow(/整批/);
+  status("idle");
+  await vi.waitFor(() => expect(snapshot().pending).toBeUndefined());
+  expect(store.getSession(branch.id)?.options.permission).toBe("full-auto");
+  expect(store.getSession(helper.id)?.options.permission).toBe("read-only");
+  expect(command("undo").cards[0]?.mode).toBe("limited");
+  expect(store.getSession(branch.id)?.options.permission).toBe("workspace-write");
+});
+
+it("rejects a stale project restore and preserves a previous receipt when cancelling another batch", async () => {
+  permission("limited");
+  const { taskId, s } = await dispatch("multi-window");
+  const old = apply([taskId], "standard", true);
+  permission("full");
+  expect(() => access().change(lead.id, { action: "clearFuture", revision: old.revision })).toThrow(/变化/);
+  expect(snapshot().future).toBe("standard");
+  permission("limited");
+  store.updateSession(s.id, { status: "running" });
+  const earlier = snapshot();
+  access().change(lead.id, { revision: earlier.revision, action: "apply", ids: [taskId], mode: "limited", replaceFixed: true });
+  store.updateSession(s.id, { status: "idle" });
+  expect(command("cancel").last?.canUndo).toBe(true);
+  expect(command("undo").cards[0]?.mode).toBe("limited");
+});
+
+it("caps a project bot at the card's offline limit and refuses a revoked personal scope", async () => {
+  permission("full");
+  const bot = host.bots.save({ name: "项目审核", purpose: "测试", memory: "", enabled: true, workspaceId: ws.id, profileId: "local",
+    model: "fake-model", permission: "read-only", assignmentPolicy: { mode: "project", workspaceIds: [ws.id] } });
+  const assigned = { holderBotId: bot.id, holderReason: "验证交接" };
+  const { s, taskId: offlineId } = await dispatch("offline-bot", { ...assigned, networkAccess: false });
+  expect(host.tasks.networkAccess(offlineId)).toEqual({ enabled: false, eligible: true });
+  expect(s.options.permission).toBe("workspace-write");
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false }, approvalPolicy: "never" });
+  const { s: full } = await dispatch("new-trusted", assigned);
+  expect(full.options.permission).toBe("full-auto");
+  expect(apply([full.taskId!], "standard").cards.find(c => c.id === full.taskId)?.mode).toBe("standard");
+  await host.sessions.sendMessage(full.id, "核对接单限制", [], [], { fromPerson: true });
+  await wait(full.id);
+  expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  command("undo");
+  await expect(host.tasks.createTask({ workspaceId: ws.id, title: "外部", executorBotId: bot.id, firstSession: { profileId: "local", text: "未授权" } })).rejects.toThrow(/电脑端交办/);
+  store.db.prepare("UPDATE studio_bots SET data=json_set(data,'$.preferences.workProjectIds',json('[]')) WHERE id=?").run(bot.id);
+  await expect(host.sessions.sendMessage(full.id, "不能继续", [], [], { fromPerson: true })).rejects.toThrow(/范围|接单权限/);
+  await expect(dispatch("out-of-scope", assigned)).rejects.toThrow(/范围/);
+});
+
+it("only a desktop work message may trigger local lead full access", async () => {
+  const policy = host.config.settings().leadFilePolicy!;
+  host.config.updateSettings({ leadFilePolicy: { expected: policy, value: { ...policy, defaultMode: "autowrite" } } });
+  saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { projects: [{ workspaceId: ws.id, path: ws.path, mode: "full", leadFollows: true }] } });
+  const { session } = await host.tasks.createTask({ workspaceId: ws.id, title: "直接创建", lead: true, topicId: lead.topicId!, leadMode: "local", leadWorktree: false,
+    firstSession: { profileId: "local", text: "本人指派" } }, undefined, undefined, true);
+  await wait(session!.id);
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "dangerFullAccess" } });
+  await host.sessions.sendMessage(session!.id, "非电脑来源", [], [], { fromPerson: true });
+  await wait(session!.id);
+  expect(turns().at(-1)?.params).not.toMatchObject({ sandboxPolicy: { type: "dangerFullAccess" } });
+  await host.sessions.sendMessage(session!.id, "只读", [], [], { fromPerson: true, desktopInput: true, purpose: "inquiry" });
+  await wait(session!.id);
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" } });
+});
+
+it("confirms the exact pending request without granting future commands or changing the thread", async () => {
+  const { s, taskId } = await dispatch("ask");
+  apply([taskId], "standard");
+  await host.sessions.sendMessage(s.id, "[[shell: echo reviewed]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("awaiting-approval"));
+  const item = store.listItems(s.id).find(i => i.type === "approval");
+  expect(item?.detail).toContain("仅批准本次命令");
+  await host.sessions.respondApproval(s.id, item!.approvalId, "accept");
+  await wait(s.id);
+  expect(store.getItem(item!.id)).toMatchObject({ state: "accepted" });
+  expect(store.getSession(s.id)?.runtimeRef).toBe(s.runtimeRef);
+});
+
+it("changes the original thread at idle, not a separate conversation, with review and revoke protection", async () => {
+  const { taskId, s } = await dispatch("first");
+  expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
+  const revision = snapshot().revision;
+  const changed = apply([taskId], "full", true);
+  expect(changed.cards[0]).toMatchObject({ id: taskId, fixed: true, mode: "full", network: true });
+  expect(changed.future).toBe("full");
+  expect(() => access().change(lead.id, { action: "undo", revision })).toThrow(/变化/);
+  await host.sessions.sendMessage(s.id, "复测", [], [], { fromPerson: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+  const review = await dispatch("review", { permission: "read-only" });
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess: false } });
+  expect(() => apply([review.taskId], "full")).toThrow(/只读/);
+  expect(() => apply([taskId], "standard")).toThrow(/固定/);
+  command("undo");
+  expect(snapshot().future).toBeUndefined();
+  await host.sessions.sendMessage(s.id, "继续", [], [], { fromPerson: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: { type: "workspaceWrite", networkAccess: false }, approvalPolicy: "never" });
+});
+
+it("preserves a project grant for new personal dispatches and leaves old cards and explicit offline work restricted", async () => {
+  const old = await dispatch("old");
+  permission("standard");
+  const next = await dispatch("next");
+  expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "on-request", approvalsReviewer: "user", sandboxPolicy: { type: "workspaceWrite", networkAccess: false } });
+  expect(executionGrant(store, old.taskId)).toBeUndefined();
+  expect(executionGrant(store, next.taskId)).toMatchObject({ mode: "standard", source: "project" });
+  permission("full");
+  const full = await dispatch("full");
+  expect(full.s.options.permission).toBe("full-auto");
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "dangerFullAccess" } });
+  await dispatch("offline", { networkAccess: false });
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false }, approvalPolicy: "never" });
+  permission("read-only");
+  await expect(dispatch("bad")).rejects.toThrow(/只读/);
+  expect(() => saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "full", projects: [] } })).toThrow(/其他窗口/);
+});
+
+it("holds a busy batch, can cancel it, and commits only after the whole set is quiet", async () => {
+  const a = await dispatch("one");
+  const b = await dispatch("two");
+  const status = (value: "running" | "idle") => host.publish({ type: "session.upserted", session: store.updateSession(a.s.id, { status: value }) });
+  status("running");
+  expect(apply([a.taskId, b.taskId], "standard", true).pending?.ids).toHaveLength(2);
+  expect(executionGrant(store, b.taskId)).toBeUndefined();
+  expect(() => host.taskPlans.assertDependencyExecution(b.taskId, "work")).toThrow(/整批/);
+  command("cancel");
+  expect(snapshot().pending).toBeUndefined();
+  expect(snapshot().future).toBeUndefined();
+  apply([a.taskId, b.taskId], "standard", true);
+  status("idle");
+  await vi.waitFor(() => expect(snapshot().pending).toBeUndefined());
+  expect(snapshot().cards.every(c => c.mode === "standard")).toBe(true);
+  expect(snapshot().future).toBe("standard");
+  await host.sessions.sendMessage(a.s.id, "再次测试", [], [], { fromPerson: true });
+  await wait(a.s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ threadId: a.s.runtimeRef, approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+});
+
+it("distinguishes a blocked batch from one that will apply after the current turn", async () => {
+  const { taskId, s } = await dispatch("stale");
+  store.updateSession(s.id, { status: "running" });
+  const pending = apply([taskId], "full").pending!;
+  expect(pending.reason).toBeUndefined();
+  expect(pending.summary).not.toContain("已调整");
+  host.publish({ type: "session.upserted", session: store.updateSession(s.id, { status: "idle", runtimeRef: "new-thread" }) });
+  await vi.waitFor(() => expect(snapshot().pending?.reason).toContain("请取消本批后重新选择"));
+  expect(snapshot().pending?.summary).toEqual(pending.summary);
+  expect(command("cancel").cards[0]?.mode).toBe("limited");
+  expect(executionGrant(store, taskId)).toBeUndefined();
+});
+
+it("never revives a grant after moving a card away and back", async () => {
+  const { taskId } = await dispatch("move");
+  apply([taskId], "full");
+  store.updateTask(taskId, { managerTaskId: null });
+  store.updateTask(taskId, { managerTaskId: lead.id });
+  expect(executionGrant(store, taskId)).toBeUndefined();
+  expect(snapshot().last?.canUndo).toBe(false);
+  setTaskExecutionPermission(store, taskId, "read-only");
+  expect(() => apply([taskId], "full")).toThrow(/只读/);
+});
+
+it("applies ordinary desktop defaults only to new personal work", async () => {
+  permission("standard");
+  const create = (person: boolean) => host.tasks.createTask({ workspaceId: ws.id, title: "本机工作", firstSession: { profileId: "local", text: "执行" } }, undefined, undefined, person);
+  const { session } = await create(true);
+  expect(session?.options).toMatchObject({ executionMode: "standard", permission: "workspace-write" });
+  expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  expect((await create(false)).session?.options.executionMode).toBeUndefined();
+});
+
+it("rejects a device's new session and existing sends and keeps duty off the desktop's grant", async () => {
+  const { s, taskId } = await dispatch("device");
+  apply([taskId], "full");
+  const device = (raw: object) => operate(host, { workspaceId: ws.id, profileId: "local", mode: "personal", rights: ["send", "create", "dispatch", "upload"] },
+    "isolated-device", { requestId: randomUUID(), text: "hello", ...raw }, () => {});
+  await expect(device({ op: "start", taskId, profileId: "local" })).rejects.toThrow(/电脑端/);
+  await expect(device({ op: "send", sessionId: s.id })).rejects.toThrow(/电脑端/);
+  expect(store.listSessions({ taskId })).toHaveLength(1);
+  const id = host.duty.create({ title: "自动续工", enabled: false, schedule: { every: 60 },
+    action: { kind: "session", profileId: "local", prompt: "重新执行", taskId } }).items[0]!.id;
+  host.duty.runNow(id);
+  await vi.waitFor(() => expect(host.duty.runs().find(r => r.itemId === id)?.summary).toContain("值守不能沿用"));
+  expect(store.listSessions({ taskId })).toHaveLength(1);
+});
+
+it("rechecks every write card if project settings change during model selection", async () => {
+  const original = host.config.resolveDispatchPermission.bind(host.config);
+  const lookup = vi.spyOn(host.config, "resolveDispatchPermission").mockImplementation(async (...args) => {
+    if (args[1] === "read-only") permission("read-only");
+    return original(...args);
+  });
+  try {
+    await expect(host.taskPlans.propose(main.id, { summary: "核对计划", tasks: [
+      { title: "先选的卡", permission: "workspace-write" }, { title: "后选的卡", permission: "read-only" },
+    ] })).rejects.toThrow(/执行权限/);
+    expect(snapshot().cards).toEqual([]);
+  } finally { lookup.mockRestore(); }
+});
+
+it("refuses to use a Bot's stale project authorization at the second lookup and at a pending command", async () => {
+  permission("standard");
+  const bot = host.bots.save({ name: "项目开发", purpose: "开发", memory: "", enabled: true, workspaceId: ws.id, profileId: "local",
+    model: "fake-model", permission: "read-only", assignmentPolicy: { mode: "project", workspaceIds: [ws.id] } });
+  const assign = { holderBotId: bot.id, holderReason: "测试" };
+  const allow = (on: boolean) => host.bots.save({ changes: { assignmentPolicy: { mode: "project", workspaceIds: on ? [ws.id] : [] } } }, bot.id);
+  const original = host.taskPlans.holderExecutor.bind(host.taskPlans);
+  let calls = 0;
+  const holder = vi.spyOn(host.taskPlans, "holderExecutor").mockImplementation(async (...args) => {
+    if (++calls === 2) allow(false);
+    return original(...args);
+  });
+  try {
+    await expect(dispatch("stale", assign)).rejects.toThrow(/授权/);
+    expect(snapshot().cards).toEqual([]);
+  } finally { holder.mockRestore(); }
+  allow(true);
+  const { s } = await dispatch("pending", assign);
+  await host.sessions.sendMessage(s.id, "[[shell: echo requested]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("awaiting-approval"));
+  const item = store.listItems(s.id).find(row => row.type === "approval");
+  allow(false);
+  await expect(host.sessions.respondApproval(s.id, item!.approvalId, "accept")).rejects.toThrow(/授权|接单权限/);
+  await host.sessions.respondApproval(s.id, item!.approvalId, "decline");
+  await wait(s.id);
+  expect(store.getItem(item!.id)).toMatchObject({ state: "declined" });
+});
+
+it.each([undefined, "旧的未确认回执"])("reconciles an interrupted start without redispatching before an explicit retry (%s)", async error => {
+  const card = store.createTask({ title: "冷恢复", workspaceId: ws.id, topicId: lead.topicId, managerTaskId: lead.id, column: "todo" });
+  setTaskExecutionPermission(store, card.id, "workspace-write");
+  const key = "taskplans.pending-starts";
+  const row = { taskId: card.id, managerTaskId: lead.id, rootTaskId: lead.id, planId: "old", profileId: "local", text: "人工核对", dependsOn: [],
+    options: { permission: "workspace-write" }, starting: true, error };
+  store.setKv(key, JSON.stringify({ [card.id]: row }));
+  expect(apply([card.id], "standard").pending?.ids).toEqual([card.id]);
+  await host.taskPlans.startReady();
+  await vi.waitFor(() => expect(snapshot().pending).toBeUndefined());
+  expect(host.taskPlans.pendingStartError(card.id)).toContain("回执");
+  expect(snapshot().cards[0]?.mode).toBe("standard");
+  host.taskPlans.forgetPendingHolderPermission(card.id);
+  await host.taskPlans.startReady();
+  const queue = JSON.parse(store.getKv(key)!.value)[card.id];
+  expect(queue.starting).toBeUndefined();
+  expect(queue.options.permission).toBeUndefined();
+  expect(queue.error).toContain("回执");
+  expect(store.listSessions({ taskId: card.id })).toHaveLength(0);
+});
+
+it("waits for a native stop receipt before reporting the network change", async () => {
+  const { taskId, s } = await dispatch("stopping", { networkAccess: true });
+  const stopping = "execution.stopping:" + s.id;
+  store.setKv(stopping, "unconfirmed");
+  expect(() => host.tasks.setNetworkAccess(taskId, false)).toThrow(/运行/);
+  expect(host.tasks.networkAccess(taskId).enabled).toBe(true);
+  expect(snapshot().cards[0]?.busy).toBe(true);
+  store.deleteKv(stopping);
+  expect(host.tasks.setNetworkAccess(taskId, false).enabled).toBe(false);
+});
+
+it("does not let a single-card action undo a different card and keeps a network grant while a background job is live", async () => {
+  const a = await dispatch("A", { networkAccess: true });
+  const b = await dispatch("B");
+  apply([a.taskId], "standard");
+  const other = access().view(b.taskId);
+  expect(other.cards.map(c => c.id)).toEqual([b.taskId]);
+  expect(other.last).toBeUndefined();
+  expect(() => access().change(b.taskId, { action: "undo", revision: other.revision })).toThrow(/只调整本卡/);
+  const at = new Date().toISOString();
+  store.appendItem({ id: "job", sessionId: a.s.id, createdAt: at, type: "background", taskId: "job", command: "mock", state: "running", startedAt: at });
+  expect(() => host.tasks.setNetworkAccess(a.taskId, false)).toThrow(/运行/);
+  expect(host.tasks.networkAccess(a.taskId).enabled).toBe(true);
+});
+
+it("prevents a batch from raising a holder beyond its approved project scope", async () => {
+  permission("standard");
+  const bot = host.bots.save({ name: "受限开发", purpose: "复核", memory: "", enabled: true, workspaceId: ws.id, profileId: "local",
+    model: "fake-model", permission: "full-auto", assignmentPolicy: { mode: "project", workspaceIds: [ws.id] } });
+  const a = await dispatch("held", { holderBotId: bot.id, holderReason: "test" });
+  const chatOnly = host.bots.save({ changes: { permission: "read-only" } }, bot.id);
+  expect(chatOnly.assignmentPolicy).toEqual(bot.assignmentPolicy);
+  const b = await dispatch("other");
+  expect(() => apply([b.taskId, a.taskId], "full")).toThrow(/执行授权/);
+  expect(snapshot().cards.every(c => c.mode === "standard")).toBe(true);
+  expect(store.getSession(a.s.id)?.options.permission).toBe("workspace-write");
+  apply([a.taskId], "limited");
+  store.updateTask(a.taskId, { managerTaskId: null });
+  store.updateTask(a.taskId, { managerTaskId: lead.id });
+  await expect(host.tasks.addSession(a.taskId, { profileId: "local", text: "不应恢复" })).rejects.toThrow(/授权已失效/);
+  expect(store.listSessions({ taskId: a.taskId })).toHaveLength(1);
+});

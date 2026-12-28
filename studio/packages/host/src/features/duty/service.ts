@@ -1,4 +1,5 @@
 import { spawn, execFile } from "node:child_process";
+import { usesDesktopExecution } from "../../store/execution-policy.js";
 import { DUTY_CHECKS_MAX, DUTY_DONE_MARK, DUTY_MIN_EVERY, type DutyAction, type DutyCheck, type DutyCheckOne, type DutyItem, type DutyItemInput, type DutyRun, type DutySchedule, type DutyState, type Id, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -617,6 +618,11 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
     if (a.taskId) {
       const task = this.store.getTask(a.taskId);
       if (!task || task.archivedAt) return { ok: false, summary: "要开会话的任务已经归档或删掉了" };
+      const checkAccess = () => {
+        const current = this.store.getTask(task.id);
+        if (!current || usesDesktopExecution(this.store, current)) throw new Error("值守不能沿用本人在桌面授予的执行权限，请选择单独的值守任务。");
+      };
+      checkAccess();
       // In another project's folder (2026-10-31, plans/release.md: the day's 维护 task, its 值守 working in the 值守
       // directory), like session_start's workspace: still a session of the task.
       const other = a.workspaceId && a.workspaceId !== task.workspaceId && !task.remote ? this.store.getWorkspace(a.workspaceId) : null;
@@ -631,8 +637,8 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
         return started({ ok: true, summary: `在「${task.title}」的会话「${older.title || "未命名会话"}」里接着做`, sessionId: older.id, taskId: task.id, repliesBefore });
       }
       const session = other
-        ? await this.f.tasks.startSession({ taskId: task.id, topicId: null }, other, { ...first, text: `（你在项目「${other.name}」的文件夹 ${other.path} 里工作，和任务本身的项目不同。）\n${first.text}` })
-        : await this.f.tasks.addSession(task.id, first);
+        ? await this.f.tasks.startSession({ taskId: task.id, topicId: null }, other, { ...first, text: `（你在项目「${other.name}」的文件夹 ${other.path} 里工作，和任务本身的项目不同。）\n${first.text}` }, undefined, checkAccess)
+        : await this.f.tasks.addSession(task.id, first, checkAccess);
       // Shown under the session that set the item up, like one it started with session_start (the user, 2026-10-31:
       // "要使用子session的那种方式，挂在值守父任务上"), and named after what it is for.
       const parent = item.setBy ? this.store.getSession(item.setBy) : undefined;

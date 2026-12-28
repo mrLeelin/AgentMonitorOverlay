@@ -9,7 +9,9 @@ import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, 
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
-import { assignedExecutor, assignmentPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
+import { assignedExecutor, cardPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
+import { executionPermissionId } from "@amo-studio/protocol";
+import { executionGrant, pendingExecutionCommand, projectExecutionRule } from "../../store/execution-policy.js";
 import { readBotFiles } from "../botdata/files.js";
 import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
@@ -21,8 +23,9 @@ import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutio
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, directTaskCwd, rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
+import { directTaskCwd, rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { assignmentContext, prepareCommunication, type CommunicationSpec } from "../../core/communication.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -35,14 +38,15 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
 type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => Promise<void>;
-type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention; collaboration?: CommunicationSpec };
+type SessionOwner = { taskId: Id | null; topicId: Id | null; peerMode?: SessionOptions["executionMode"]; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention; collaboration?: CommunicationSpec };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
+type CreateTaskInput = NewTaskInput & { [assignmentContext]?: CommunicationSpec };
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
 type FirstMessage = {
   collaboration?: CommunicationSpec;
   sessionId: Id; text: string; images: readonly Id[]; purpose: NonNullable<ReturnType<typeof publicMessagePurpose>>;
-  beforeDispatch: () => void; confirmedEarly?: readonly Id[]; fromPerson?: true;
+  beforeDispatch: () => void; confirmedEarly?: readonly Id[]; fromPerson?: true; desktopInput?: true;
 };
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
@@ -350,8 +354,16 @@ export class TasksFeature extends Feature<TaskDependencies> {
    * A task in a project (the common space when none is given), optionally in a topic. With `firstSession` its first
    * session starts at once; without, the task is only filed (待办 unless another column is given).
    */
-  async createTask(input: NewTaskInput & { [assignmentContext]?: CommunicationSpec }, link?: (task: Task) => void, beforeDispatch?: () => void, fromPerson = false): Promise<{ task: Task; session: Session | null }> {
-    const executor = this.prepareExecutor(input);
+  async createTask(input: CreateTaskInput, link?: (task: Task) => void, beforeDispatch?: () => void, fromPerson = false): Promise<{ task: Task; session: Session | null }> {
+    // Client disconnects do not cancel Git. Keep the Store alive through registration or rollback.
+    const create = () => this.createTaskAndSession(input, link, beforeDispatch, fromPerson);
+    if (input.worktree === undefined && !(input.lead && !input.managerTaskId && input.leadWorktree !== false)) return create();
+    if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未创建新任务。");
+    return trackSparseOperation(this.store, create);
+  }
+
+  private async createTaskAndSession(input: CreateTaskInput, link: ((task: Task) => void) | undefined, beforeDispatch: (() => void) | undefined, fromPerson: boolean) {
+    const executor = this.prepareExecutor(input, fromPerson);
     if (input.capabilityBotIds !== undefined && (executor || input.firstSession?.resumeFrom)) {
       throw new HostError("bad_request", "引用机器人能力需要使用任务自己的新会话。");
     }
@@ -379,7 +391,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
       throw new HostError("bad_request", "首会话附件请放在 firstSession.attachments 中。");
     }
     if (input.firstSession) {
-      this.requireProfile(input.firstSession.profileId);
+      const profile = this.requireProfile(input.firstSession.profileId);
+      if (fromPerson && !executor && !localLead && !input.managerTaskId && !input.firstSession.resumeFrom && !input.firstSession.options?.permission) {
+        const rule = projectExecutionRule(this.store, workspace.id);
+        if (rule && !executionPermissionId(rule.mode, profile.runtime)) throw new HostError("bad_request", "此渠道不能按项目的执行权限工作，请选择兼容渠道或明确选择会话权限。");
+      }
       if (localLead) this.checkLocalLeadInput(input.firstSession);
       if (input.firstSession.workspaceId && input.firstSession.workspaceId !== workspace.id) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
       this.firstImages(input.firstSession);
@@ -397,9 +413,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
       if (isCommon(workspace) || !input.firstSession || input.firstSession.resumeFrom) {
         throw new HostError("bad_request", "新建工作树需要选择 Git 项目，并直接开始新的会话。");
       }
+      const settings = resolveProjectWorktreeSettings(this.store, workspace.id);
+      const sparse = input.worktree.sparse ?? settings.checkoutMode !== "full";
       worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit, {
-        settings: resolveProjectWorktreeSettings(this.store, workspace.id),
-        checkout: input.worktree.sparse === false ? { kind: "full" } : {
+        settings,
+        checkout: !sparse ? { kind: "full" } : {
           kind: "sparse", referencedPaths: splitFileRefItems(input.firstSession.text?.trim() || input.description || "").refs.map((ref) => ref.path),
         },
         promptHint: input.firstSession.text?.trim() || input.title?.trim(),
@@ -407,6 +425,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     }
     let task: Task | undefined;
     try {
+      if ((worktree || startTree) && this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未创建新任务。");
       const bind = executor ? (created: Task) => {
         enabledExecutorBot(this.store, executor.bot.id);
         assertHolderOffChain(this.store, created.managerTaskId, executor.bot.id);
@@ -447,10 +466,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       return { task: this.store.getTask(task!.id)!, session };
     } catch (err) {
       if (worktree && (!task || !this.store.listSessions({ taskId: task.id }).some((s) => s.cwd === worktree?.cwd))) {
-        try {
-          await worktree.remove();
-          this.store.deleteKv(DIRECT_WORKTREE_PREFIX + worktreeId(worktree.checkout));
-        } catch (cleanupError) { this.host.log(`could not remove failed task worktree ${worktree.cwd}: ${String(cleanupError)}`); }
+        throw await rollbackDirectCheckout(this.store, worktree, err);
       }
       throw err;
     }
@@ -503,7 +519,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     return updated;
   }
 
-  private prepareExecutor(input: NewTaskInput): TaskExecutor | undefined {
+  private prepareExecutor(input: NewTaskInput, fromPerson: boolean): TaskExecutor | undefined {
     const id = input.executorBotId;
     if (id === undefined) return;
     if (typeof id !== "string" || !id.trim() || id.length > 200) throw new HostError("bad_request", "请选择有效的机器人。");
@@ -512,6 +528,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       throw new HostError("bad_request", "机器人执行需要填写第一句话并直接开始新的任务会话。");
     }
     const executor = assignedExecutor(this.store, this.botExecutor(id), input.workspaceId ?? this.commonWorkspace().id);
+    if (executor.assignment?.mode === "project" && !fromPerson) throw new HostError("read_only", "跟随项目执行权限的机器人需要由本人在电脑端交办，不能转用于自动或外部派工。");
     if (first.profileId !== executor.profileId) throw new HostError("conflict", "机器人的模型渠道已变更，请刷新后重新选择。");
     return executor;
   }
@@ -812,7 +829,10 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const sessions = this.store.listSessions({ taskId: id }).filter((session) => !session.archivedAt && session.kind !== "sub");
     const pendingProfile = this.pendingProfileId?.(id);
     const assigned = taskExecutor(this.store, id)?.assignment?.permission;
-    if (assigned && assigned !== "workspace-write") return { enabled: assigned !== "read-only" && assigned !== "auto-review", eligible: false };
+    const execution = executionGrant(this.store, id);
+    if (execution?.mode === "full") return { enabled: true, eligible: false };
+    // Automatic review changes who approves an exception, not the command sandbox's network grant.
+    if (!execution && assigned && assigned !== "workspace-write" && assigned !== "auto-review") return { enabled: assigned !== "read-only", eligible: false };
     const eligible = !!manager?.lead && !manager.archivedAt && !task.archivedAt && !task.lead && !task.remote && !isolatedOrderTask(this.store, id)
       && taskExecutionPermission(this.store, id) === "workspace-write"
       && (!pendingProfile || this.profiles.some((profile) => profile.id === pendingProfile && profile.runtime === "codex"))
@@ -830,7 +850,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       }
     }
     const state = this.networkAccess(id);
-    if (state.enabled && !state.eligible && !enabled) throw new HostError("read_only", "完全访问包含联网，请在机器人接单权限中调整。");
+    if (state.enabled && !state.eligible && !enabled) throw new HostError("read_only", "完全访问包含联网，请先收紧执行权限。");
     if (task.remote || task.archivedAt || (enabled && !state.eligible)) throw new HostError("read_only", "只有工作区可写、在本项目使用 Codex 的受管执行卡可以联网。");
     if (state.enabled === enabled) return state;
     this.assertNetworkChangeIdle(id);
@@ -847,7 +867,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (live.some((session) => session.writer === "terminal-shared" || session.writer === "terminal-handoff")) {
       throw new HostError("conflict", "请先关闭终端并收回会话，再修改联网授权或转交任务。");
     }
-    if (this.hasStartingSession(id) || live.some((session) => sessionMoving(session) || this.runtime.hasPendingDispatch?.(session.id))) {
+    if (this.store.getKv("execution.wait:" + id) || this.hasStartingSession(id) || live.some((session) =>
+        sessionMoving(session) || pendingExecutionCommand(this.store, session.id) || this.runtime.hasPendingDispatch?.(session.id))) {
       throw new HostError("conflict", "请先结束此任务正在运行的回合并暂停 Goal，再修改联网授权或转交任务。");
     }
   }
@@ -1203,11 +1224,27 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const grant = owner.managedPeer ? "read-only" : taskExecutionPermission(this.store, owner.taskId);
     if (grant && input.resumeFrom) throw new HostError("bad_request", "主控已指定执行卡权限，请在当前卡新建会话。");
     const requested = executor ? { ...executor.options } : sessionOptions(input.options);
+    if (owner.peerMode && !executor) requested.executionMode = owner.peerMode;
     if (grant && !original?.lead) {
-      const permission = (!owner.managedPeer && assignmentPermission(this.store, owner.taskId)) || await this.f.config.resolveDispatchPermission(input.profileId, grant);
+      const permission = (!owner.managedPeer && cardPermission(this.store, owner.taskId, this.requireProfile(input.profileId).runtime)) || await this.f.config.resolveDispatchPermission(input.profileId, grant);
       // A helper keeps the holder's model, never the holder's write grant.
-      if (!owner.managedPeer && requested.permission && requested.permission !== permission) throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
+      if (!owner.managedPeer && !executor && requested.permission && requested.permission !== permission) throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
       requested.permission = permission;
+      const record = !owner.managedPeer && executionGrant(this.store, owner.taskId);
+      if (record) requested.executionMode = record.mode;
+      else delete requested.executionMode;
+    }
+    // Project defaults are a desktop choice. Duty, device, work order, helper and bot chats have their own authority.
+    if (fromPerson && original && !original.lead && !original.managerTaskId && !executor && !original.botId && !grant && !owner.delegatedBy &&
+        !input.resumeFrom && !requested.permission && !isWorkOrderTask(this.store, original.id)) {
+      const policy = projectExecutionRule(this.store, workspace.id);
+      if (policy) {
+        const runtime = this.requireProfile(input.profileId).runtime;
+        const native = executionPermissionId(policy.mode, runtime);
+        if (!native) throw new HostError("bad_request", "此渠道不能按项目的执行权限工作，请选择兼容渠道或明确选择会话权限。");
+        requested.permission = native;
+        if (runtime === "codex") requested.executionMode = policy.mode;
+      }
     }
     const options = await this.withDefaults(input.profileId, requested);
     if (original?.leadMode === "local") options.permission = readOnlyBotPermission(this.requireProfile(input.profileId).runtime);
@@ -1267,7 +1304,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     // The first turn can request plan review or finish before session_start returns.
     if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy.id, owner.delegatedBy.report);
     if (todoMention) await todoMention(session.id, images, check);
-    else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), ...(collaboration ? { collaboration } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
+    else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true, desktopInput: true } : {}), ...(collaboration ? { collaboration } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });

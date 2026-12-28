@@ -1,11 +1,13 @@
-import { assignmentPermission } from "../botdata/data.js";
+import { cardPermission } from "../botdata/data.js";
+import { executionGrant } from "../../store/execution-policy.js";
+import { executionPermissionId } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { inTurn, isCommon, isLocalRuntime, readExecutionPlan, type ModelOption, type PendingHandoff, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
-import { HostError, isRemoteCopy, optionValue, boundedText, textPreview, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
+import { HostError, isRemoteCopy, optionValue, boundedText, textPreview, sessionMoving, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { reportTurn, type ReportFallback } from "./reports.js";
 import { referencedAnnotations } from "../../core/annotation-refs.js";
@@ -20,8 +22,10 @@ import { resolveRouteAssignment, sessionRoutes, sessionRoutingGroup } from "../c
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "../checkout/fork-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, rollbackDirectCheckout, worktreeId } from "../checkout/registry.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, homeModel, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../botdata/data.js";
@@ -149,8 +153,12 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       else delete next[key];
     }
     const granted = isManagedPeer(this.store, s) ? "read-only" : s.taskId && !this.store.getTask(s.taskId)?.lead ? taskExecutionPermission(this.store, s.taskId) : undefined;
-    if (granted && next.permission !== ((!isManagedPeer(this.store, s) && assignmentPermission(this.store, s.taskId)) || dispatchPermissionId(s.runtime, granted))) {
+    if (granted && next.permission !== ((!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, s.runtime)) || dispatchPermissionId(s.runtime, granted))) {
       throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
+    }
+    if (!granted && s.options.permission !== next.permission) {
+      if (s.options.executionMode && (sessionMoving(s) || this.runtime.hasPendingDispatch?.(s.id))) throw new HostError("conflict", "请先处理本轮请求并等会话空闲，再修改执行权限。");
+      delete next.executionMode;
     }
     if ("fast" in p) {
       if (typeof p.fast === "boolean") next.fast = p.fast;
@@ -313,7 +321,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       purpose: options.purpose ?? "work",
       images: images.map((image) => ({ id: image.id, path: image.path })),
       ...(options.deferredItemId ? {} : {
-        fromPerson: options.fromPerson, roleIncluded: true, afterTurn: options.afterTurn, queuedFromDevice: options.queuedFromDevice, prepared: options.communication,
+        fromPerson: options.fromPerson, desktopInput: options.desktopInput, roleIncluded: true, afterTurn: options.afterTurn, queuedFromDevice: options.queuedFromDevice, prepared: options.communication,
         queuedSkillText: options.skillText?.includes("$") || options.skillText?.startsWith("/") ? options.skillText : undefined,
       }),
     });
@@ -423,7 +431,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
   private forkLocks(s: Session) {
     // A new main conversation must not step into a Bot's or a lead's role.
     const siblingLocked = this.isLeadSession(s) || isBotTask(this.store, s.taskId) || !!taskExecutor(this.store, s.taskId) || !!s.botLeadTerm || !!s.holderRetired;
-    const permissionLocked = siblingLocked || !!taskExecutionPermission(this.store, s.taskId) || !!workOrder(this.store, s.taskId);
+    const permissionLocked = siblingLocked || !!s.options.executionMode || !!taskExecutionPermission(this.store, s.taskId) || !!workOrder(this.store, s.taskId);
     return { ...(permissionLocked ? { permissionLocked: true } : {}), ...(siblingLocked ? { siblingLocked: true } : {}) };
   }
 
@@ -484,6 +492,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
   }
 
   async fork(sessionId: Id, profileId?: Id, target?: Omit<SessionForkRequest, "profileId"> & { turnItemId: Id }): Promise<Session> {
+    if (target?.newWorktree && this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未创建分支会话。");
     this.host.assertPlatformAvailable(null, sessionId);
     const s = this.requireSession(sessionId);
     if (isManagedPeer(this.store, s)) throw new HostError("read_only", "受管协作子会话不能创建分支，请由本卡负责会话另开只读协作。");
@@ -502,7 +511,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (turn?.sessionId !== sessionId || turn.type !== "turn" || turn.state !== "completed") {
       throw new HostError("conflict", "找不到这轮已完成的回复，请刷新后重试。");
     }
-    return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {
+    const fork = () => this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {
       const project = this.store.getWorkspace(s.workspaceId), projectDir = project?.path;
       const settings = await this.forkSettings(s, target);
       if (!target.newWorktree) return this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, ...settings });
@@ -513,15 +522,16 @@ export class SessionsFeature extends Feature<SessionDependencies> {
         promptHint: s.title || (s.taskId ? this.store.getTask(s.taskId)?.title : undefined),
       });
       try {
+        if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未创建分支会话。");
         settings.recheck();
-        const fork = await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd, ...settings });
+        // The native fork builds its instructions and starts tool discovery before it returns.
         rememberDirectWorktree(this.store, worktree, project, s.taskId ?? undefined, "fork");
-        return fork;
+        return await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd, ...settings });
       } catch (err) {
-        await worktree.remove().catch((cleanupError: unknown) => this.host.log(`could not remove failed fork worktree ${worktree.cwd}: ${String(cleanupError)}`));
-        throw err;
+        throw await rollbackDirectCheckout(this.store, worktree, err);
       }
     }));
+    return target.newWorktree ? trackSparseOperation(this.store, fork) : fork();
   }
 
   async prepareHandoff(session: Session, outboundText: string): Promise<string> {
@@ -660,19 +670,23 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const filled = homeOptions ? { ...baseOptions, ...homeOptions } : targetChoices ? fillDefaults(baseOptions, targetChoices, prefs) : baseOptions;
     const granted = s.taskId && !this.store.getTask(s.taskId)?.lead ? taskExecutionPermission(this.store, s.taskId) : undefined;
     const scope = isManagedPeer(this.store, s) ? "read-only" : granted;
+    const pinned = !scope && s.options.executionMode ? executionPermissionId(s.options.executionMode, target.runtime) : undefined;
+    if (!scope && s.options.executionMode && !pinned) throw new HostError("conflict", "目标渠道无法保持此会话的执行权限，已保留原渠道。");
     // Pin the effective permission on the session so the target runtime receives the exact mode the UI displays
     // (2026-12-07: leaving permission undefined made the UI show defaultPermission like 完全访问 while the runtime fell back to ask/default).
     const resolvedPermission = scope
-      ? await this.f.config.resolveDispatchPermission(target.id, scope)
-      : filled.permission ?? (targetChoices?.defaultPermission || undefined);
+      ? (!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, target.runtime)) || await this.f.config.resolveDispatchPermission(target.id, scope)
+      : pinned ?? filled.permission ?? (targetChoices?.defaultPermission || undefined);
     const current = this.requireSession(sessionId);
     if (current.archivedAt || busy(current) || current.profileId !== s.profileId || current.runtimeRef !== s.runtimeRef || current.pendingHandoff?.fromRuntimeRef !== s.pendingHandoff?.fromRuntimeRef
         || this.runtime.hasPendingDispatch?.(sessionId) || taskExecutionPermission(this.store, s.taskId) !== granted || this.isLeadSession(current)
-        || (target.runtime !== "codex" && taskExecutionNetworkAccess(this.store, s.taskId))) {
+        || current.options.permission !== s.options.permission || current.options.executionMode !== s.options.executionMode
+        || (target.runtime !== "codex" && (taskExecutionNetworkAccess(this.store, s.taskId) || executionGrant(this.store, s.taskId)))) {
       throw new HostError("conflict", "会话或派工权限已变化，请刷新后再切换渠道。");
     }
     const nextOptions: SessionOptions = {
       ...filled,
+      ...(s.options.executionMode ? { executionMode: s.options.executionMode } : {}),
       ...(resolvedPermission ? { permission: resolvedPermission } : {}),
     };
 
@@ -947,6 +961,12 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (managedPeer && workspace.id !== task.workspaceId) throw new HostError("read_only", "受管协作子会话须使用本卡项目。");
     const permission = await this.peerPermission(from, profileId, managedPeer ? "read-only" : level);
     if (permission) options.permission = permission;
+    if (!managedPeer && from.options.executionMode) {
+      const mode = level === "read-only" ? "read-only" : from.options.executionMode;
+      if (workspace.id !== from.workspaceId || this.requireProfile(profileId).runtime !== "codex" || permission !== executionPermissionId(mode, "codex")) {
+        throw new HostError("read_only", "协作会话需要沿用原项目和执行权限，或使用同项目的只读会话。");
+      }
+    }
     const effort = routed ? routed.effort : typeof input.effort === "string" ? input.effort.trim() : undefined;
     if (effort) options.effort = await this.effortFor(profileId, picked.model, effort);
     const fast = routed ? routed.fast : typeof input.fast === "boolean" ? input.fast : undefined;
@@ -975,8 +995,10 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     // Link a managed helper at creation. Its first turn may call tools or report before startSession resolves.
     const delegatedBy = !managedPeer && !forPerson ? { id: from.id, report } : undefined;
     const collaboration = { kind: "assignment" as const, sender: from.id, agentText: text };
-    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy, ...(forPerson ? {} : { collaboration }) }, workspace, { profileId, text: message, options }, undefined, () => {
+    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy, ...(forPerson ? {} : { collaboration }),
+      ...(!managedPeer && from.options.executionMode ? { peerMode: level === "read-only" ? "read-only" as const : from.options.executionMode } : {}) }, workspace, { profileId, text: message, options }, undefined, () => {
       const current = this.requireTask(task.id);
+      if (this.requireSession(from.id).options.executionMode !== from.options.executionMode) throw new HostError("conflict", "原会话执行权限已变化。");
       if (current.managerTaskId !== task.managerTaskId) throw new HostError("conflict", "会话启动前任务管理关系已变更，请重试。");
       checkOwner();
       if (current.holderGeneration !== task.holderGeneration || current.holderBot?.id !== task.holderBot?.id) throw new HostError("conflict", "会话启动前持卡人已更换，请重新核对。");
@@ -1001,6 +1023,11 @@ export class SessionsFeature extends Feature<SessionDependencies> {
   }
 
   async queueWorktreeSwitch(sessionId: Id, input: { branch?: unknown; checkout?: unknown; paths?: unknown }) {
+    if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未安排工作树切换。");
+    return trackSparseOperation(this.store, () => this.saveWorktreeSwitch(sessionId, input));
+  }
+
+  private async saveWorktreeSwitch(sessionId: Id, input: { branch?: unknown; checkout?: unknown; paths?: unknown }) {
     if (input.checkout !== "sparse" && input.checkout !== "full") {
       throw new HostError("bad_request", "请先在聊天中问用户要稀疏树还是全量树，等用户明确选择后再新建工作树。");
     }
@@ -1017,6 +1044,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const workspace = this.assertWorktreeSwitch(sessionId, request);
     const key = SESSION_WORKTREE_SWITCH_PREFIX + sessionId;
     if (!this.store.getKv(key)) await this.wrap(() => resolveLocalBranch(workspace.path, branch));
+    if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未安排工作树切换。");
     this.assertWorktreeSwitch(sessionId, request);
     const saved = this.store.getKv(key)?.value;
     if (saved) {
@@ -1060,12 +1088,13 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   private maybeSwitchWorktree(session: Session): void {
     const { id } = session;
-    if ((busy(session) && !this.runtime.betweenTurns?.(id)) || this.runtime.hasPendingDispatch?.(id) || this.switchingWorktrees.has(id)) return;
+    if (this.host.stopping || (busy(session) && !this.runtime.betweenTurns?.(id)) || this.runtime.hasPendingDispatch?.(id) || this.switchingWorktrees.has(id)) return;
     const key = SESSION_WORKTREE_SWITCH_PREFIX + id;
     const saved = this.store.getKv(key)?.value;
     if (!saved || this.host.platformUnavailable(session.taskId, id)) return;
     this.switchingWorktrees.add(id);
-    void this.applyWorktreeSwitch(id, saved, key).finally(() => this.switchingWorktrees.delete(id)).catch((err) => this.log(String(err)));
+    // The queued switch may begin well after the requesting turn has returned.
+    void trackSparseOperation(this.store, () => this.applyWorktreeSwitch(id, saved, key)).finally(() => this.switchingWorktrees.delete(id)).catch((err) => this.log(String(err)));
   }
 
   private async applyWorktreeSwitch(sessionId: Id, saved: string, key: string): Promise<void> {
@@ -1090,6 +1119,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
             checkout: request.checkout === "sparse" ? { kind: "sparse", referencedPaths: request.paths } : { kind: "full" },
             promptHint: this.requireSession(sessionId).title,
           });
+          if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未切换工作树。");
           this.assertWorktreeSwitch(sessionId, request);
           this.store.transaction(() => {
             rememberDirectWorktree(this.store, created, workspace, request.taskId, "fork");
@@ -1116,10 +1146,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       message = `当前会话已切换到从「${request.branch}」创建的${request.checkout === "sparse" ? "稀疏树" : "全量树"}。工作目录为 ${cwd}。`;
     } catch (err) {
       if (checkout && this.store.getSession(sessionId)?.cwd !== checkout.cwd) {
-        try {
-          await checkout.remove();
-          this.store.deleteKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout));
-        } catch (cleanupError) { this.log(`could not remove failed session worktree ${checkout.cwd}: ${String(cleanupError)}`); }
+        err = await rollbackDirectCheckout(this.store, checkout, err);
       }
       this.inbox.pause(sessionId, "工作树切换失败，排队消息已暂停");
       this.store.deleteKv(key);

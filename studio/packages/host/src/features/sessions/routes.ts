@@ -2,6 +2,7 @@ import type { HostService } from "../../service.js";
 import { EncodedJsonReply, route, type Route, str, obj } from "../../http/route.js";
 import { boundedText, HostError, sessionOptions } from "../../core/shared.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
+import { leadFixedKey } from "../../store/execution-policy.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function sessionsRoutes(service: HostService): Route[] {
@@ -11,6 +12,18 @@ export function sessionsRoutes(service: HostService): Route[] {
     route("POST /api/tasks/:id/archive-children", ({ params, body }) => service.sessions.archiveChildren(params.id!, obj(body))),
     route("POST /api/tasks/:id/restore-children", ({ params, body }) => service.sessions.restoreChildren(params.id!, obj(body))),
     route("GET /api/sessions/:id/lead-file-status", ({ params }) => service.taskFiles.status(params.id!)),
+    route("PATCH /api/sessions/:id/lead-file-status", ({ params, body }) => {
+      const session = service.requireSession(params.id!);
+      const { fixed } = obj(body);
+      if (typeof fixed !== "boolean" || session.archivedAt || session.runtime !== "codex" || !session.taskId || !service.requireTask(session.taskId).lead ||
+          session.writer !== "workbench" || session.options.permission !== "read-only" || session.status !== "idle" || session.goal?.status === "active" ||
+          service.runtime.hasPendingDispatch?.(session.id)) throw new HostError("conflict", "请先结束本轮工作并切回主控基础权限。");
+      service.botLeads.assertSessionOptions(session.id, session.options);
+      if (fixed) service.store.setKv(leadFixedKey(session.id), "1");
+      else service.store.deleteKv(leadFixedKey(session.id));
+      service.publish({ type: "session.upserted", session: service.store.updateSession(session.id, {}) });
+      return service.taskFiles.status(session.id);
+    }),
     route("GET /api/sessions/:id/goal", ({ params }) => service.sessions.getGoal(params.id!)),
     route("PUT /api/sessions/:id/goal", ({ params, body }) => service.sessions.setGoal(params.id!, body)),
     route("DELETE /api/sessions/:id/goal", ({ params }) => service.sessions.clearGoal(params.id!)),
@@ -44,7 +57,7 @@ export function sessionsRoutes(service: HostService): Route[] {
       if (b.now !== undefined && typeof b.now !== "boolean") throw new HostError("bad_request", "now must be true or false");
       if (b.afterTurn !== undefined && typeof b.afterTurn !== "boolean" || b.afterTurn === true && b.now === true) throw new HostError("bad_request", "请选择排队或立即发送。");
       const purpose = publicMessagePurpose(b.purpose);
-      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { fromPerson: true, now: b.now === true, afterTurn: b.afterTurn === true, ...(purpose ? { purpose } : {}), ...(b.restartClaudeRef !== undefined ? { restartClaudeRef: str(b.restartClaudeRef, "restartClaudeRef") } : {}) });
+      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { fromPerson: true, desktopInput: true, now: b.now === true, afterTurn: b.afterTurn === true, ...(purpose ? { purpose } : {}), ...(b.restartClaudeRef !== undefined ? { restartClaudeRef: str(b.restartClaudeRef, "restartClaudeRef") } : {}) });
     }, { remoteCopy: "forward" }),
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.
     route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params }) => (await service.sessions.sendNow(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),

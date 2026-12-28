@@ -5,6 +5,8 @@ import { obj, route, type Route } from "../../http/route.js";
 export function taskPlansRoutes(service: HostService): Route[] {
   return [
     route("GET /api/task-plans", () => service.taskPlans.list()),
+    route("GET /api/tasks/:id/execution", ({ params }) => service.taskPlans.execution.view(params.id!)),
+    route("PATCH /api/tasks/:id/execution", ({ params, body }) => service.taskPlans.execution.change(params.id!, obj(body) as never)),
     route("POST /api/task-plans/:id/accept", ({ params, body }) => service.taskPlans.accept(params.id!, obj(body) as never)),
     route("POST /api/task-plans/:id/dismiss", ({ params, body }) => service.taskPlans.dismiss(params.id!, obj(body) as never)),
     route("GET /api/tasks/:id/worktree-integrations", ({ params }) => service.taskPlans.worktreeIntegrations(params.id!)),

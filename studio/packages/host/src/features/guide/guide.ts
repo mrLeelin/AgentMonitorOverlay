@@ -6,7 +6,7 @@ import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolat
 export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab", "lead", "files"] as const;
 export type GuideSection = (typeof GUIDE_SECTIONS)[number];
 
-export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（Host 会自动映射到各渠道对应的直接可写执行权限，无需单独向用户请示）。用户已授权该任务访问外部服务时，可为 Codex 工作区可写执行卡指定 networkAccess: true，默认关闭。闲置的直属执行卡可用 task_network_access 授予或撤销联网，task_get 可查看状态。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
+export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（这是工作职责，实际权限由 Host 按本人设置与渠道能力决定，不能自行授予完全访问）。用户已授权该任务访问外部服务时，可为 Codex 工作区可写执行卡指定 networkAccess: true。沙箱命令默认断网，完全访问包含联网，联网不能解除浏览器启动限制。闲置的直属执行卡可用 task_network_access 授予或撤销联网，task_get 可查看状态。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
 
 export const MILESTONE_GUIDANCE = "界面与完整玩法先检查正式入口首屏或最小闭环。标准明确且能客观验证时，执行卡自检通过留证后直接继续，无需逐步请示。方向有歧义、涉及高风险或明确要求先审时，仍由主控先验收该阶段。未实测要注明，不能当作通过。";
@@ -97,6 +97,8 @@ ${TEST_DATA_GUIDANCE}
 
 ${MANAGED_REPORTING.root}
 
+共用按需检出的工作树时，派卡在任务条目填写 requiredPaths（所需项目相对路径），省略 execution，由 Host 在同一棵树上追加文件。另用 ownedPaths 表明写入范围。主控可以搜索和预览，不能代替执行卡改变检出范围。
+
 1. ${LEAD_DISPATCH_GUIDANCE} 需要了解专题规则或既有布局时，按需用 topic_get、canvas_read、topic_docs。任务 ID、上下级和专题持续沿用。
 2. task_plan_propose 回执确认任务已创建，满足启动条件的任务在后台启动。每项写清范围和第一句话。若角色卡启用了主控派工组，自动派工执行卡时只填对应的 route（或 "fallback"），不要填 model；未启用派工组时，${DISPATCH_MODEL_GUIDANCE}派二级主控填 lead: true，默认以当前模型渠道和型号启动本地只读会话，也可指定 model。需要任命特定机器人时才填 leadBotId，可用 task_lead_bots 查询。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
 3. 新任务在首个会话启动前自动归属提案来源主控；主控、子任务和同专题管理祖先缺失的画布卡自动补齐，已有坐标/分组不变，管理虚线由归属自动显示，不要用 dependsOn 伪造管理线。已经是主控但没有专题时，直接 task_plan_propose 带 summary/topicTitle/tasks 一次建专题和派工；未传 topicTitle 兼容有业务意义的任务名，泛称会提示补具体标题，不能静默创建无画布子任务。已有专题不改名。同一真实回合内重试相同参数返回已有结果；新回合可以再次派相同工作。跨回合重试同一次操作可传 operationKey，重试保留键和参数；新工作用新键，相同键改参数会拒绝。没有可识别回合又不传键的旧调用保持每次新提案。用 task_management 查看直属和下辖，task_manager_set 在范围内转交或解除归属。给受管任务写分工说明（task_describe），用 task_update 管理标题、状态和专题。只整理范围内的画布内容。
@@ -111,6 +113,7 @@ ${WORKFLOW_READING_GUIDE}
   files: `# 文件和项目
 
 - project_context：项目的说明、路径、git 分支等。
+- 按需检出时，用 task_worktree_search 按路径或文本查当前提交，另查本地改动。task_worktree_preview 不填参数可看当前范围和文件组，填 paths（项目相对文件或目录）或 groups（文件组名）可预览增量。有 task_worktree_add_paths 权限的执行会话可用相同参数追加。超出预算时缩小范围，不手动更改检出规则。检出文件不会增加写权限。
 - git_history：只读查看当前会话工作树的 Git 历史。受管执行卡先用 operation=status 获取当前 commit、实测指纹 version 和上版以来的差异，同目录直属主控可加 compareTaskId。提交本地测试范围内的证据可填 testVersion，若又有变化，核对影响后再交付。不要把指纹当成提交号。稀疏目录缺文件或路径已变时，用 operation=find、ref 和 fileName（完整名）或 nameContains（文件名片段）定位，path 可限定子目录；跨文件查关键字用 operation=grep、ref 和 findText（字面匹配，无匹配返回空数组）。operation=log 列提交，show 看提交补丁、目录清单或 path 指定的文件；长文件用 findText 或 startLine 定位，matched=false 表示本版该范围内无字面匹配，limit 默认 20 行、show 最多 400 行，用 commit 和 nextLine 续读。diff 要指定单文件 path 和 ref，另填 toRef 比较两份提交，省略 toRef 时才与磁盘比较。有 nextOffset 时，保持引用和路径，携带 diffId 并把 nextOffset 填到 offset 续读。复核冻结候选请填两份提交号。
 - list_file_marks：人加到书签里的重要文件（带说明和行号范围）；专门的文档在项目里时，人会把它加到书签。
 - view_open：给人看东西（查看包）：一次调用里放进要看的所有条目，左边列表、右边预览。kind: file 看文件现状，用 highlights 标出重点行并写明为什么；kind: git 看改动（source: working 未提交 / base / commit / range），files 是要人重点看的文件（列在最上面，其余改动列在下面照样能看），highlights 标出改动文件里的重点行（每条带 path，行号按新版本）；kind: proposal 给出你建议但还没做的改动（path + 改后的完整内容），显示成对比，磁盘上不改。不要一个文件调一次；几秒内再调会加进同一个窗口。人写的批注由人复制后贴回来（通常贴给你），不会自动回到对话。

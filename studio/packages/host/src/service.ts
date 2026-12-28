@@ -53,6 +53,7 @@ import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { WorktreesFeature } from "./features/worktrees/service.js";
+import { startSparseOperations } from "./features/checkout/sparse-operations.js";
 import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
@@ -295,7 +296,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     };
     router.setSessionPromptContext(async (input) => {
       const skills = await this.bots.chatSkillContext(input);
-      const worktree = sessionWorktreeInstructions(store, input.taskId, input.cwd);
+      const worktree = sessionWorktreeInstructions(store, input.taskId, input.cwd, !!input.managedPeer);
       return { prompt: [worktree, skills?.prompt].filter(Boolean).join("\n\n"), unavailable: skills?.unavailable ?? [] };
     });
     router.setBotContextResolver((sessionId) => this.bots.botTurnContext(sessionId));
@@ -342,6 +343,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
     this.tasks.ensureStructure();
+    startSparseOperations(this.store);
+    this.lifecycle.onStop(() => {
+      this.taskPlans.worktrees.stopAccepting();
+      return this.worktrees.shutdown();
+    });
     this.lifecycle.onStop(() => this.pendingWorkflows.drain());
     this.lifecycle.onStop(() => this.sessions.inbox.stop());
     this.lifecycle.onStop(() => this.sessions.peerWaits.stop());
@@ -390,7 +396,6 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.lifecycle.onStop(() => this.botLeads.stop());
     this.lifecycle.onStop(() => this.orchestration.recovery.stop());
     this.lifecycle.onStop(() => this.orchestration.workerWatch.stop());
-    this.lifecycle.onStop(() => this.worktrees.shutdown());
     for (const module of this.hooks) module.prepare?.(this.lifecycle);
     this.botLeads.repairLegacyTrees();
     this.relays.prepareInbox();
@@ -516,7 +521,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.startLeadTree = (rootId, useTree, baseCommit) => this.taskPlans.worktrees.startLeadTree(rootId, useTree, baseCommit);
     this.tasks.moveLeadHome = (rootId) => this.taskPlans.worktrees.moveLeadHome(rootId);
     router.checkTaskWorktree = (taskId, cwd, work) => {
-      this.worktrees.assertAvailable(cwd);
+      this.worktrees.assertNotRemoving(cwd);
       this.taskPlans.worktrees.assertStartable(taskId, cwd ?? "", work);
     };
     this.taskPlans.releaseReady = id => this.releasePlans.canStart(id);

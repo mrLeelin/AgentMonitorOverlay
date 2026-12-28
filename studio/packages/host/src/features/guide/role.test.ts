@@ -12,8 +12,11 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { enableLeadTree, keepInPlace } from "../../store/lead-tree.js";
+import { writeWorktreeSettings } from "../checkout/settings.js";
+import { workerGuidance } from "../../guidance/work-order.js";
 import { botSessionPrompt, botSessionPromptKey } from "../botdata/data.js";
-import { SHARED_WORKTREE_INSTRUCTIONS } from "../checkout/registry.js";
+import { sessionWorktreeInstructions, SHARED_WORKTREE_INSTRUCTIONS, SPARSE_PEER_RULE } from "../checkout/registry.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
@@ -252,6 +255,57 @@ describe("role card (2026-10-17)", () => {
     expect(roleCardFor(service, draft)).not.toMatch(/task_git|unity_editor_slot/);
   });
 
+  it.each(["sparse", "full"] as const)("uses the frozen %s checkout for lead, worker and peer guidance after project settings change", async mode => {
+    await service.internalPlugins.change("unity", { action: "disable" });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: alpha.path, windowsHide: true, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "baseline");
+    const lead = store.createTask({ title: "主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+    enableLeadTree(store, lead.id);
+    writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: mode } } });
+    service.taskPlans.worktrees.assignLeadTree(lead.id, alpha.id, git("rev-parse", "HEAD"));
+    writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: mode === "sparse" ? "full" : "sparse" } } });
+    const child = store.createTask({ title: "实现", workspaceId: alpha.id, topicId: topic.id, managerTaskId: lead.id });
+    setTaskExecutionPermission(store, child.id, "workspace-write");
+    const draft = { taskId: child.id, workspaceId: alpha.id, topicId: null, kind: "main", runtime: "codex" } as const;
+    const dispatch = roleCardFor(service, { ...draft, taskId: lead.id });
+    const owner = roleCardFor(service, draft);
+    const peer = roleCardFor(service, { ...draft, startedBy: "owner" });
+    for (const card of [dispatch, owner, peer]) {
+      expect(card.includes("task_worktree_search")).toBe(mode === "sparse");
+      expect(card.includes("task_worktree_preview")).toBe(mode === "sparse");
+      expect(card).not.toMatch(/AMO_UNITY_RUN_ID|team_unity_verification|PlayMode/);
+    }
+    expect(dispatch.includes("requiredPaths")).toBe(mode === "sparse");
+    expect(dispatch + peer).not.toContain("task_worktree_add_paths");
+    expect(owner.includes("task_worktree_add_paths")).toBe(mode === "sparse");
+    expect(workerGuidance(store, draft, owner)?.text ?? "").toBe("");
+    if (mode === "sparse") {
+      const checkout = (await service.taskPlans.worktrees.prepare(child.id))!;
+      const input = { taskId: child.id, topicId: null, workspace: alpha, cwd: checkout.cwd, profileId: "p-ds" };
+      const source = await service.runtime.startSession(input);
+      const helper = await service.runtime.startSession({ ...input, managedPeer: { startedBy: source.id, reportTo: source.id }, options: { permission: "read-only" } });
+      const calls = servers.fakes.get("p-ds")!.calls.filter(c => c.method === "thread/start");
+      const prompt = (calls.at(-1)!.params as { developerInstructions: string }).developerInstructions;
+      expect(prompt).toContain(SPARSE_PEER_RULE);
+      expect(prompt).not.toContain("task_worktree_add_paths");
+      // A stored worktree section from a version that didn't distinguish helpers must be replaced on resume.
+      const key = botSessionPromptKey(helper.id);
+      const previous = sessionWorktreeInstructions(store, child.id, checkout.cwd);
+      expect(previous).toContain("task_worktree_add_paths");
+      store.setKv(key, "保留角色\n\n" + previous);
+      const restored = botSessionPrompt(store, helper.id)!;
+      expect(restored).toContain("保留角色");
+      expect(restored).toContain(SPARSE_PEER_RULE);
+      expect(restored).toContain("task_worktree_preview");
+      expect(restored).not.toContain("task_worktree_add_paths");
+      store.setKv(key, restored);
+      expect(botSessionPrompt(store, helper.id)).toBe(restored);
+    }
+    keepInPlace(store, child.id);
+    expect(roleCardFor(service, draft)).not.toContain("task_worktree_add_paths");
+  }, 15_000);
+
   it("sends sparse checkout instructions with the native thread even when Goal supplies the first input", async () => {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: alpha.path, windowsHide: true, stdio: "ignore" });
     git("init");
@@ -262,13 +316,15 @@ describe("role card (2026-10-17)", () => {
       const call = servers.fakes.get("p-ds")!.calls.filter((c) => c.method === "thread/start").at(-1)!;
       const instructions = (call.params as { developerInstructions: string }).developerInstructions;
       expect(instructions).toContain("你在 AMO Studio 里的角色");
-      expect(instructions.includes("git sparse-checkout add")).toBe(sparse);
+      expect(instructions.includes("task_worktree_add_paths")).toBe(sparse);
+      expect(instructions).not.toContain("git sparse-checkout add");
       if (sparse) {
         const key = botSessionPromptKey(session!.id);
         const legacy = "保留角色\n\n" + SHARED_WORKTREE_INSTRUCTIONS + "\n\n独立稀疏工作树的任务目录为 E:/old\n用 git rev-parse 查根\n在该根目录用 git sparse-checkout add 追加\n\n保留技能";
         store.setKv(key, legacy);
         const restored = botSessionPrompt(store, session!.id)!;
-        expect(restored).toContain("git sparse-checkout add");
+        expect(restored).toContain("task_worktree_add_paths");
+        expect(restored).not.toContain("git sparse-checkout add");
         expect(restored).not.toMatch(/team_unity_verification|Unity|PlayMode/);
         expect(restored).not.toContain("E:/old");
         expect(restored).not.toContain("项目读写、构建和验证只使用");

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -15,6 +15,7 @@ import { roleCard } from "../guide/role.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { writeWorktreeSettings } from "../checkout/settings.js";
 
 // 总主控的共享执行树 (2026-12-02, plans/lead-shared-worktree.md): only the top lead owns checkouts, one per project.
 
@@ -221,6 +222,246 @@ it("recovers queued sparse path expansion when an earlier expansion rejects", as
   expect(existsSync(join((ok as PromiseFulfilledResult<{ cwd: string }>).value.cwd, "docs", "guide.md"))).toBe(true);
 }, 20_000);
 
+it("lets a non-Unity lead request disjoint inputs on one project tree without changing checkout ownership or its frozen limits", async () => {
+  repo(alpha.path);
+  for (const name of ["BUILDING.md", "src/page.ts", "src/page.ts.meta", "test/fixture", "extra/one", "extra/two", "data/large"]) {
+    mkdirSync(join(alpha.path, name, ".."), { recursive: true });
+    writeFileSync(join(alpha.path, name), name);
+  }
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "ordinary web project");
+  const policy = { alwaysInclude: ["BUILDING.md"], preventWholeDirectory: ["data"], maxFiles: 5 };
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse", sparsePolicy: policy } } });
+  const trees = service.taskPlans.worktrees;
+  expect(trees.startLeadTree(leadTask.id)).toBe(true);
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "full" } } });
+  const initial = (await trees.prepareLead(leadTask.id))!;
+  expect(initial.sparsePaths).toEqual([]);
+  expect(readFileSync(join(initial.cwd, "BUILDING.md"), "utf8")).toBe("BUILDING.md");
+  expect(existsSync(join(initial.cwd, "src/page.ts"))).toBe(false);
+  const send = (paths: string[]) => service.taskPlans.propose(leadSession.id, { summary: "受限路径", tasks: [{ title: "补检出", requiredPaths: paths }] });
+  await expect(send(["data"])).rejects.toThrow();
+  await expect(send(["src", "extra", "test"])).rejects.toThrow();
+  expect(trees.sparseContext(leadTask.id)).toMatchObject({ policy, paths: [], appliedPaths: [] });
+  const plan = await service.taskPlans.propose(leadSession.id, { summary: "源码和测试", tasks: [
+    { key: "source", title: "查看源码", requiredPaths: ["src/page.ts"] },
+    { key: "test", title: "查看测试", execution: { kind: "project" }, requiredPaths: ["test/fixture"], dependsOn: ["source"] },
+  ] });
+  const ids = plan.created!.map(item => item.taskId);
+  expect(plan.tasks.map(t => t.requiredPaths)).toEqual([["src/page.ts"], ["test/fixture"]]);
+  for (const taskId of ids) expect(trees.sparseContext(taskId)).toMatchObject({ cwd: initial.cwd, appliedPaths: ["src/page.ts", "test/fixture"] });
+  expect(existsSync(join(initial.cwd, "src/page.ts.meta"))).toBe(false);
+  expect(existsSync(join(initial.cwd, "test/fixture"))).toBe(true);
+  const before = await trees.prepareDelivery(leadTask, leadSession);
+  await Promise.all([trees.expand(ids[0]!, ["extra/one"]), trees.expand(ids[1]!, ["extra/two"])]);
+  expect(() => before!(leadTask, leadSession, undefined)).toThrow(/差异期间/);
+  await expect(trees.expand(ids[0]!, ["data/large"])).rejects.toThrow();
+  expect(trees.sparseContext(leadTask.id)).toMatchObject({ paths: ["extra/one", "extra/two", "src/page.ts", "test/fixture"] });
+  expect(checkouts(alpha.path)).toBe(2);
+  const frozen = trees.verifyDelivery(leadTask, leadSession, undefined)!;
+  expect(frozen[0]?.changedPaths).toEqual([]);
+  expect(() => trees.assertLeadTreeEvidence(leadTask, frozen)).not.toThrow();
+}, 45_000);
+
+it("keeps per-request limits on new trees and rechecks ownership before mutating the tree", async () => {
+  repo(alpha.path);
+  const paths = Array.from({ length: 101 }, (_, index) => "file" + index);
+  for (const path of paths) writeFileSync(join(alpha.path, path), "tracked");
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "many files");
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse" } } });
+  const card = store.createTask({ title: "稀疏卡", workspaceId: alpha.id, topicId: topic.id });
+  const trees = service.taskPlans.worktrees, baseCommit = git(alpha.path, "rev-parse", "HEAD");
+  trees.assign(card, baseCommit, []);
+  const target = (await trees.prepare(card.id))!;
+  await expect(trees.expand(card.id, paths)).rejects.toThrow(/100/);
+  let checked = 0;
+  await expect(trees.expand(card.id, ["file0"], () => { if (++checked > 1) throw new Error("会话已切走"); })).rejects.toThrow("会话已切走");
+  expect(existsSync(join(target.cwd, "file0"))).toBe(false);
+  await trees.expand(card.id, paths.slice(0, 100));
+  await trees.expand(card.id, paths.slice(100));
+  expect(trees.sparseContext(card.id)?.appliedPaths).toHaveLength(101);
+  expect(readFileSync(join(target.cwd, "file100"), "utf8")).toBe("tracked");
+  await expect(service.taskPlans.propose(leadSession.id, { summary: "错误派工", tasks: [
+    { title: "路径不一致", execution: { kind: "worktree", baseCommit, sparsePaths: ["file0"] }, requiredPaths: ["file1"] },
+  ] })).rejects.toThrow(/不一致/);
+}, 30_000);
+
+it("rechecks the actual sparse rules before admission, freezing and acceptance, without losing edits or rejecting a literal addition", async () => {
+  repo(alpha.path);
+  for (const path of ["required", "optional", "BUILDING.md", "new/child", "AGENTS.md"]) {
+    mkdirSync(dirname(join(alpha.path, path)), { recursive: true });
+    writeFileSync(join(alpha.path, path), path);
+  }
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "inputs");
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse", sparsePolicy: { alwaysInclude: ["BUILDING.md"] } } } });
+  const trees = service.taskPlans.worktrees;
+  trees.startLeadTree(leadTask.id);
+  const card = store.createTask({ title: "使用已登记输入", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  trees.requirePaths(card, ["required"]);
+  const { cwd } = (await trees.prepare(card.id))!;
+  const frozen = trees.verifyDelivery(leadTask, leadSession, undefined)!;
+  git(cwd, "sparse-checkout", "add", "--", "/optional");
+  expect(() => trees.assertStartable(card.id, cwd)).not.toThrow();
+  for (const omitted of ["required", "BUILDING.md", "AGENTS.md"]) {
+    git(cwd, "sparse-checkout", "set", "--no-cone", "--", ...["required", "optional", "BUILDING.md", "AGENTS.md"].filter(path => path !== omitted).map(p => "/" + p));
+    expect(existsSync(join(cwd, omitted))).toBe(false);
+    await expect(trees.prepare(card.id)).rejects.toThrow(/稀疏检出范围/);
+    expect(() => trees.assertStartable(card.id, cwd)).toThrow(/稀疏检出范围/);
+    expect(() => trees.verifyDelivery(leadTask, leadSession, undefined)).toThrow(/稀疏检出范围/);
+    expect(() => trees.assertLeadTreeEvidence(leadTask, frozen)).toThrow(/稀疏检出范围/);
+    expect(trees.sparseContext(card.id)?.needsCheck).toBe(true);
+    await trees.expand(card.id, ["required"]);
+    expect(existsSync(join(cwd, omitted))).toBe(true);
+    expect(existsSync(join(cwd, "optional"))).toBe(true);
+    expect(trees.sparseContext(card.id)?.needsCheck).toBe(false);
+  }
+  writeFileSync(join(cwd, "required"), "staged");
+  git(cwd, "add", "required");
+  rmSync(join(cwd, "required"));
+  expect(() => trees.assertStartable(card.id, cwd)).not.toThrow();
+  await trees.prepare(card.id);
+  expect(git(cwd, "show", ":required")).toBe("staged");
+  expect(existsSync(join(cwd, "required"))).toBe(false);
+  expect(trees.verifyDelivery(leadTask, leadSession, undefined)?.[0]?.changedPaths).toContain("required");
+}, 45_000);
+
+it("checks mandatory companions against the current HEAD instead of reusing a prior commit's coverage", async () => {
+  repo(alpha.path);
+  for (const name of ["Game/ProjectSettings/ProjectVersion.txt", "Game/Assets/UI/item.prefab", "Game/Assets/UI.meta"]) {
+    mkdirSync(dirname(join(alpha.path, name)), { recursive: true });
+    writeFileSync(join(alpha.path, name), name);
+  }
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "unity");
+  const trees = service.taskPlans.worktrees, asset = "Game/Assets/UI/item.prefab", marker = "Game/Assets/UI.meta";
+  const card = store.createTask({ title: "资源输入", workspaceId: alpha.id, topicId: topic.id });
+  trees.assign(card, git(alpha.path, "rev-parse", "HEAD"), [], undefined, [asset]);
+  const { cwd } = (await trees.prepare(card.id))!;
+  expect(() => trees.assertStartable(card.id, cwd)).not.toThrow();
+  git(cwd, "sparse-checkout", "set", "--no-cone", "--", "/" + asset);
+  expect(() => trees.assertStartable(card.id, cwd)).toThrow(/UI\.meta/);
+  await trees.expand(card.id, [asset]);
+  expect(existsSync(join(cwd, marker))).toBe(true);
+  writeFileSync(join(alpha.path, asset + ".meta"), "new sidecar");
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "add sidecar");
+  git(cwd, "merge", "--ff-only", git(alpha.path, "rev-parse", "HEAD"));
+  expect(() => trees.assertStartable(card.id, cwd)).toThrow(/item\.prefab\.meta/);
+  await trees.expand(card.id, [asset]);
+  expect(readFileSync(join(cwd, asset + ".meta"), "utf8")).toBe("new sidecar");
+  expect(() => trees.assertStartable(card.id, cwd)).not.toThrow();
+}, 30_000);
+
+it("does not trust a restored rules file while the index still skips registered inputs", async () => {
+  repo(alpha.path);
+  const required = ["a", "src/nested/item", "AGENTS.md", "BUILDING.md"];
+  for (const path of [...required, "other"]) {
+    mkdirSync(dirname(join(alpha.path, path)), { recursive: true });
+    writeFileSync(join(alpha.path, path), path);
+  }
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "inputs");
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse", sparsePolicy: { alwaysInclude: ["BUILDING.md"] } } } });
+  const trees = service.taskPlans.worktrees;
+  trees.startLeadTree(leadTask.id);
+  const card = store.createTask({ title: "登记输入", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  trees.requirePaths(card, ["a", "src"]);
+  const { cwd } = (await trees.prepare(card.id))!;
+  const rules = join(git(cwd, "rev-parse", "--absolute-git-dir"), "info", "sparse-checkout");
+  const originalRules = readFileSync(rules);
+  const frozen = trees.verifyDelivery(leadTask, leadSession, undefined)!;
+  for (const omitted of required) {
+    trees.assertStartable(card.id, cwd);
+    // Simulate an interrupted external update: same commit, same rules, different index.
+    git(cwd, "sparse-checkout", "set", "--no-cone", "--", ...[...required, "other"].filter(p => p !== omitted).map(p => "/" + p));
+    writeFileSync(rules, originalRules);
+    expect(git(cwd, "ls-files", "-t", "--", omitted)).toBe("S " + omitted);
+    expect(existsSync(join(cwd, omitted))).toBe(false);
+    await expect(trees.prepare(card.id)).rejects.toThrow(/索引/);
+    expect(() => trees.assertStartable(card.id, cwd)).toThrow(/索引/);
+    expect(() => trees.verifyDelivery(leadTask, leadSession, undefined)).toThrow(/索引/);
+    expect(() => trees.assertLeadTreeEvidence(leadTask, frozen)).toThrow(/索引/);
+    expect(trees.sparseContext(card.id)?.needsCheck).toBe(true);
+    git(cwd, "sparse-checkout", "reapply");
+    await trees.prepare(card.id);
+    expect(readFileSync(join(cwd, omitted), "utf8")).toBe(omitted);
+    expect(trees.sparseContext(card.id)?.needsCheck).toBe(false);
+  }
+  await trees.expand(card.id, ["other"]);
+  expect(readFileSync(join(cwd, "other"), "utf8")).toBe("other");
+  git(cwd, "update-index", "--assume-unchanged", "src/nested/item");
+  writeFileSync(join(cwd, "src/nested/item"), "hidden local edit");
+  git(cwd, "rm", "-q", "--", "a");
+  expect(() => trees.assertStartable(card.id, cwd)).not.toThrow();
+  expect(trees.verifyDelivery(leadTask, leadSession, undefined)?.[0]?.changedPaths).toEqual(expect.arrayContaining(["src/nested/item", "a"]));
+}, 50_000);
+
+it("binds expansion to the preview's owner, checkout and revision through queueing and the final write", async () => {
+  repo(alpha.path);
+  for (const path of ["first", "second", "third"]) writeFileSync(join(alpha.path, path), path);
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "inputs");
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse" } } });
+  const trees = service.taskPlans.worktrees;
+  const other = store.createTask({ title: "另一位主控", workspaceId: alpha.id, topicId: topic.id, lead: true });
+  trees.startLeadTree(leadTask.id);
+  trees.startLeadTree(other.id);
+  const card = store.createTask({ title: "可移交的卡", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  const a = (await trees.prepare(card.id))!, b = (await trees.prepare(other.id))!;
+  const before = trees.sparseContext(card.id)!;
+  store.updateTask(card.id, { managerTaskId: other.id });
+  await expect(trees.expand(card.id, ["first"], undefined, before)).rejects.toThrow(/重新预览/);
+  expect(existsSync(join(a.cwd, "first"))).toBe(false);
+  expect(existsSync(join(b.cwd, "first"))).toBe(false);
+  store.updateTask(card.id, { managerTaskId: leadTask.id });
+  const results = await Promise.allSettled([
+    trees.expand(card.id, ["first"], undefined, before),
+    trees.expand(card.id, ["second"], undefined, before),
+  ]);
+  expect(results[0]?.status).toBe("fulfilled");
+  expect(results[1]?.status).toBe("rejected");
+  expect(existsSync(join(a.cwd, "second"))).toBe(false);
+  let checks = 0;
+  await expect(trees.expand(card.id, ["third"], () => {
+    if (++checks === 2) store.updateTask(card.id, { managerTaskId: other.id });
+  }, trees.sparseContext(card.id)!)).rejects.toThrow(/离开|归属/);
+  for (const target of [a, b]) expect(existsSync(join(target.cwd, "third"))).toBe(false);
+}, 35_000);
+
+it("retains an admission made during Git preparation and recovers a post-write interruption before delivery or cleanup", async () => {
+  repo(alpha.path);
+  for (const path of ["first", "next", "last"]) writeFileSync(join(alpha.path, path), path);
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-qm", "inputs");
+  writeWorktreeSettings(store, { projects: { [alpha.id]: { checkoutMode: "sparse" } } });
+  const trees = service.taskPlans.worktrees;
+  trees.startLeadTree(leadTask.id);
+  const one = store.createTask({ title: "执行一", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  const two = store.createTask({ title: "执行二", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  let duringPreparation = false;
+  const prepared = (await trees.prepare(one.id, () => {
+    if (!duringPreparation) {
+      duringPreparation = true;
+      trees.requirePaths(two, ["first"]);
+    }
+  }))!;
+  expect(readFileSync(join(prepared.cwd, "first"), "utf8")).toBe("first");
+  let checks = 0;
+  await expect(trees.expand(one.id, ["next"], () => {
+    if (++checks === 2) trees.requirePaths(two, ["last"]);
+    if (checks === 3) throw new Error("检出后会话结束");
+  })).rejects.toThrow("检出后会话结束");
+  expect(trees.sparseContext(two.id)).toMatchObject({ needsCheck: true, paths: ["first", "last", "next"], appliedPaths: ["first"] });
+  expect(trees.managedCheckouts().find(entry => entry.id === prepared.id)).toMatchObject({ ready: false, sparse: { pending: true, shared: true } });
+  expect(() => trees.verifyDelivery(leadTask, leadSession, undefined)).toThrow(/检出核对/);
+  expect((await trees.prepare(two.id))!.sparsePaths).toEqual(["first", "last", "next"]);
+  expect(trees.sparseContext(one.id)?.needsCheck).toBe(false);
+  for (const name of ["first", "last", "next"]) expect(readFileSync(join(prepared.cwd, name), "utf8")).toBe(name);
+  expect(git(prepared.cwd, "status", "--porcelain")).toBe("");
+}, 30_000);
+
 it("keeps a card's own earlier checkout and leaves trees of unregistered leads per card", async () => {
   const base = repo(alpha.path);
   const earlier = store.createTask({ title: "旧卡", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
@@ -263,7 +504,9 @@ it("gives a new local top lead its tree when it is created, its session starts t
   await expect(service.taskPlans.propose(inPlace.id, { summary: "不能另建", tasks: [{ title: "实现", execution: { kind: "worktree", baseCommit: base } }] })).rejects.toThrow(/选择了不用工作树/);
   expect(() => service.taskPlans.worktrees.assign(store.createTask({ title: "直接分配", workspaceId: alpha.id, topicId: topic.id, managerTaskId: plain.id }), base, [])).toThrow(/选择了不用工作树/);
   // Nor does a branch of a card working in the project folder.
-  const inPlacePlan = await service.taskPlans.propose(inPlace.id, { summary: "原目录派一张", tasks: [{ title: "原目录卡" }] });
+  const inPlacePlan = await service.taskPlans.propose(inPlace.id, { summary: "原目录派一张", tasks: [{ title: "原目录卡", requiredPaths: ["missing.txt"] }] });
+  expect(service.taskPlans.dispatchWarnings(inPlacePlan).join(" ")).toContain("missing.txt");
+  expect(git(alpha.path, "config", "--bool", "--default", "false", "--get", "core.sparseCheckout")).toBe("false");
   const inPlaceCard = store.listSessions({ taskId: inPlacePlan.created![0]!.taskId })[0]!;
   await vi.waitFor(() => expect(store.getSession(inPlaceCard.id)?.status).toBe("idle"));
   expect(await service.sessions.forkOptions(inPlaceCard.id)).toEqual({ git: null, permissionLocked: true });
@@ -758,8 +1001,12 @@ it("applies sparse paths saved for a ready checkout at its next start", async ()
   expect(existsSync(join(first.cwd, "src", "b.txt"))).toBe(false);
   // A dispatch saved another path, and the Host stopped (or git failed) before the checkout had it.
   const key = `taskplans.worktree:${card.id}`;
-  const spec = JSON.parse(store.getKv(key)!.value) as { sparsePaths: string[] };
+  const spec = JSON.parse(store.getKv(key)!.value) as { sparsePaths: string[]; mode?: string };
+  delete spec.mode;
   store.setKv(key, JSON.stringify({ ...spec, sparsePaths: ["docs", "src"] }));
+  expect(service.taskPlans.worktrees.managedCheckouts().find(row => row.id === first.id)?.ready).toBe(false);
+  expect(() => service.taskPlans.worktrees.assertStartable(card.id, first.cwd)).toThrow(/检出核对/);
+  expect(service.taskPlans.worktrees.sparseContext(card.id)).toMatchObject({ paths: ["docs", "src"], appliedPaths: ["docs"], cumulativeLimit: 100 });
   const next = (await service.taskPlans.worktrees.prepare(card.id))!;
   expect(next.sparsePaths).toEqual(["docs", "src"]);
   expect(readFileSync(join(next.cwd, "src", "b.txt"), "utf8")).toBe("src/b.txt");

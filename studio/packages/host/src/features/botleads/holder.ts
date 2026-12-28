@@ -11,6 +11,7 @@ import { dispatchPermissionId } from "../../runtime/permissions.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { dispatchExecutionRule, executionGrant, saveExecutionGrant } from "../../store/execution-policy.js";
 import { enabledExecutorBot, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
 import { directTaskCwd, recordedWorktrees, worktreePathKey } from "../checkout/registry.js";
 
@@ -340,17 +341,23 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const brief = restart && handoff.length > (pending.summary ?? DEFAULT_SUMMARY).length
       ? this.deps.records(latest, before, pending.summary ?? DEFAULT_SUMMARY, "换持卡人交接") : undefined;
     const archived = this.host.transaction(() => {
+      const oldGrant = executionGrant(this.store, current.id);
       // Previously archived sessions also belonged to the outgoing holder. archiveSubtree returns only changed rows.
       const retiring = this.store.listSessions({ taskId: current.id }).filter((s) => !s.holderRetired);
       const old = before.filter((s) => !s.parentId).flatMap((s) => this.store.archiveSubtree(s.id));
       if (next) {
         saveTaskExecutor(this.store, current.id, next);
         this.f.taskPlans.retargetPending(current.id, next.profileId, next.options);
-      } else this.store.deleteKv(TASK_EXECUTOR_PREFIX + current.id);
+      } else {
+        this.store.deleteKv(TASK_EXECUTOR_PREFIX + current.id);
+        this.f.taskPlans.forgetPendingHolderPermission(current.id);
+      }
       saveHolderSwitch(this.store, {
         taskId: current.id, generation, retired: [...record.retired, ...retiring.map((s) => s.id)],
         pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, handoffBrief: brief, cwd: cwd ?? null } : undefined, done: pending.operationId,
       });
+      if (oldGrant) saveExecutionGrant(this.store, this.requireTask(current.id), next?.assignment?.mode === "project"
+        ? { source: oldGrant.source, mode: oldGrant.mode, profileId: next.profileId } : undefined);
       // Published after the record lists them as retired, so the pushed rows carry holderRetired (step 3b, 2026-12-11).
       for (const s of retiring) this.publish({ type: "session.upserted", session: this.store.getSession(s.id)! });
       this.changed(current.id);
@@ -438,6 +445,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
   }
 
   private assertSwitchable(task: Task): void {
+    if (this.store.getKv("execution.wait:" + task.id)) throw new HostError("conflict", "请先完成或取消执行权限调整，再换持卡人。");
     if (task.botId) throw new HostError("bad_request", "Bot 的聊天不能作为执行卡指派或换持卡人。");
     if (task.archivedAt) throw new HostError("read_only", "已归档的卡不能换持卡人。");
     if (task.remote) throw new HostError("bad_request", "远程任务的副本不能换持卡人。");
@@ -447,9 +455,20 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
   }
 
   /** The shared 持卡人硬检查 (taskPlans.holderExecutor): the same rules as a lead's dispatch with holderBotId. */
-  private target(task: Task, botId: Id, by: "person" | "lead", generation = 1): Promise<TaskExecutor> {
+  private async target(task: Task, botId: Id, by: "person" | "lead", generation = 1): Promise<TaskExecutor> {
     const executionPermission = task.managerTaskId ? taskExecutionPermission(this.store, task.id) : undefined;
-    return this.f.taskPlans.holderExecutor(botId, { workspaceId: task.workspaceId, managerTaskId: task.managerTaskId ?? null, executionPermission, networkAccess: taskExecutionNetworkAccess(this.store, task.id) }, by, generation);
+    const next = await this.f.taskPlans.holderExecutor(botId, { workspaceId: task.workspaceId, managerTaskId: task.managerTaskId ?? null, executionPermission, networkAccess: taskExecutionNetworkAccess(this.store, task.id) }, by, generation);
+    const grant = executionGrant(this.store, task.id);
+    if (next.assignment?.mode === "project") {
+      const manager = task.managerTaskId && this.store.getTask(task.managerTaskId);
+      const policy = manager && dispatchExecutionRule(this.store, manager, task.workspaceId);
+      if (!policy || !grant || next.options.executionMode !== grant.mode || grant.mode !== policy.mode) {
+        throw new HostError("conflict", "换持卡人不能放宽原卡的权限，请先核对本卡和机器人的执行权限。");
+      }
+    } else if (grant && next.options.permission !== "workspace-write" && next.options.permission !== "read-only") {
+      throw new HostError("conflict", "换持卡人会改变此卡的执行授权，请选择权限兼容的机器人。");
+    }
+    return next;
   }
 
   /** A lead switches only its direct cards (step 3 decision 4): a lead higher up goes through that card's own lead. */

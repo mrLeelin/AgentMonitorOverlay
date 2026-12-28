@@ -2,7 +2,7 @@ import { PendingWork } from "../../core/lifecycle.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { reopenedCompletion, type ModelPrefs } from "@amo-studio/protocol";
+import { reopenedCompletion, type ModelPrefs, type TaskWorktreeTarget } from "@amo-studio/protocol";
 import { botWorkLoads, independentBotReview, inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type BotTopicProposal, type Id, type Session, type SessionOptions, type Task, type TaskHolderView, TASK_PLAN_EXECUTION_PERMISSIONS } from "@amo-studio/protocol";
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
@@ -15,6 +15,7 @@ import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprin
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
 import { isOrderWorker } from "../../store/work-order-identity.js";
 import { activeRootOrder, transferRootOrder, workOrder } from "../../store/work-order.js";
+import { sharedDispatchGuidance } from "../../guidance/work-order.js";
 import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
@@ -956,7 +957,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         if (this.stopped) return;
         const session = await this.runtime.startSession({ taskId: task.id, topicId: null, workspace: this.project(task.workspaceId), ...(checkout ? { cwd: checkout.cwd } : {}),
           profileId: snapshot.profileId, options: snapshot.options, title: task.title, leadSessionId: id,
-          developerInstructions: this.instructions(task, term, !!checkout), beforeStart: () => {
+          developerInstructions: this.instructions(task, term, checkout), beforeStart: () => {
             if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
             const current = this.currentTerm(task.id);
             if (!current || !matchesLeadTerm(current, term) || current.state !== "active" || current.runState !== "pending" || this.unavailable(current) ||
@@ -1447,12 +1448,9 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     if (issue) throw new HostError("conflict", issue);
   }
 
-  /** inTree: the session starts in its top lead's shared tree (a project that is not a Git repository has none). */
-  private instructions(task: Task, term: BotLeadTerm, inTree: boolean): string {
-    // A Plane Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
-    const order = inTree ? workOrder(this.store, task.id) : undefined;
-    const dispatch = order?.sharedCheckout ? "派工时只在执行卡要用还没检出的路径时按工单说明写 execution.sparsePaths，其余情况省略 execution" : "派工时省略 execution";
-    const tree = inTree ? `本管理树使用总主控的共享执行树：你的会话默认在其中只读运行，下级任务都在同一棵树里执行。${dispatch}；修改同一批文件的任务用 dependsOn 排成先后，不要同时派。同目录拆多张可写卡时用 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths 明确写入边界：共用夹具/底座先单独拆 scaffold，互不重叠目录的 test-only 卡可直接并行，待复现缺陷后再按共用文件串行派 prod-fix；Host 会自动拦截并行写入路径冲突。` : "";
+  /** Only the checkout prepared for this session can say which paths are available. */
+  private instructions(task: Task, term: BotLeadTerm, checkout: TaskWorktreeTarget | null): string {
+    const tree = checkout ? `本管理树使用总主控的共享执行树：你的会话默认在其中只读运行，下级任务都在同一棵树里执行。${sharedDispatchGuidance(!!checkout.sparsePaths)}。修改同一批文件的任务用 dependsOn 排成先后，不要同时派。同目录拆多张可写卡时用 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths 明确写入边界：共用夹具/底座先单独拆 scaffold，互不重叠目录的 test-only 卡可直接并行，待复现缺陷后再按共用文件串行派 prod-fix；Host 会自动拦截并行写入路径冲突。` : "";
     return [`你是本任务的现任机器人主控 ${term.name}。默认本地文件只读，只有用户可调整当前主控的文件权限。工作回合可用 task_git 按文件暂存或按用户要求本地提交，猩球工单只暂存。禁止开写入会话、操作用户级任命、代替用户做最终验收。`,
       "开工时直接采用启动指令和角色卡中的资料。需要刷新角色、任期或收到角色变更提示时，再调用 amo_whoami。工具未直接列出时，搜索要调用的工具名，例如 task_plan_propose 或 task_workflow。发现无结果或调用失败时，报告工具名和实际返回。",
       tree,

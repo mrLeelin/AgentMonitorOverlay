@@ -13,12 +13,15 @@ import { unityCriteria, unityVisualFile } from "../../core/unity-test-plan.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import type { OrderDispatchInput } from "../../plugins/orders.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
+import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { ORDER_CHAT_INSTRUCTION, inOrderWorktree, orderWorkerSession, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { planeWorktreeRetentionDays } from "../../store/retention.js";
 import { assertPlaneManagedBase, planeGitHead, planeManagedScope, planeProjectPathBlocked, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../repository/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
+import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { sharedDispatchGuidance } from "../../guidance/work-order.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
 import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
 import { TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
@@ -129,18 +132,15 @@ function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awa
 }
 
 
-// 总主控的共享执行树 (2026-12-02): the lead reads in the job's one tree and every card works in it. A Unity job's tree checks
-// out only the docs at first, so its cards still name the paths they need (BOT_UNITY_LEAD_TREE).
-const planeLeadTree = (unity: boolean) => "开工时已在批准基准上为本单建好一棵独立工作树。你的主控会话就在这棵树里只读运行，可以查看文件和 Git 状态；修改、测试和构建都派给执行卡。所有执行卡共用这棵树：不要另建工作树，也不用 integrateFrom；"
-  + (unity ? "派工时只在执行卡要用还没检出的路径时按下面的说明写 execution.sparsePaths，其余情况省略 execution。" : "派工时省略 execution。")
-  + "修改同一批文件的卡用 dependsOn 排成先后，不要同时派。汇总以这棵树的实际改动为准。";
+const planeLeadTree = (sparse: boolean) => "开工时已在批准基准上为本单建好一棵独立工作树。你的主控会话就在这棵树里只读运行，可以查看文件和 Git 状态。修改、测试和构建都派给执行卡。所有执行卡共用这棵树，不要另建工作树，也不用 integrateFrom。"
+  + sharedDispatchGuidance(sparse) + "。修改同一批文件的卡用 dependsOn 排成先后，不要同时派。汇总以这棵树的实际改动为准。";
 
 // The job's tree is a checkout of its base: a project folder the base records as a file cannot be in it (2026-12-02).
 const projectPathBlockedMessage = (path: string) => `Git 基准里的「${path}」不是文件夹，独立工作树里放不下这个项目。请先提交把它改成文件夹的改动，再重新交给 Bot 或重新分析后批准。`;
 
-function planeExecutionInstruction(job: JobRow, leadTree = false, unity = false): string {
+function planeExecutionInstruction(job: JobRow, leadTree: boolean, sparse: boolean): string {
   return job.use_worktree
-    ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、GIF 或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
+    ? (leadTree ? planeLeadTree(sparse) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、GIF 或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
     : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。此工单不暂存、不提交，不要求执行卡操作 Git 索引。涉及同一文件的任务应串行执行。需独占工具时由可写执行卡负责人按该工具的指引排队。";
 }
 
@@ -1794,7 +1794,7 @@ export class PlaneBotJobs {
         "汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回猩球。",
         LEAD_ACCEPTANCE_INSTRUCTION,
         LEAD_SUMMARY_INSTRUCTION,
-        planeExecutionInstruction(job, leadTree, sharedUnity),
+        planeExecutionInstruction(job, leadTree, sharedUnity || leadTree && resolveProjectWorktreeSettings(this.store, workspace.id).checkoutMode === "sparse"),
         sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree) : SHARED_UNITY_INSTRUCTION)
           : job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
         `【猩球原单资料】${liveItem.number} · ${textPreview(liveItem.title)}\n${liveItem.url}\n${claimedItem ? approvedPlanReference(job.plan_hash!) : "原单正文及评论见 team_task_get。"}`,
@@ -2352,14 +2352,17 @@ export class PlaneBotJobs {
   private async continueLead(job: JobRow, { session, messageId, failure }: NonNullable<ReturnType<PlaneBotJobs["leadDispatch"]>>): Promise<void> {
     // A stable inbox ID limits automatic recovery to one work turn per approved plan, including after restart.
     const scope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
+    const leadTree = !!scope && usesPlaneLeadTree(this.store, scope);
+    const sharedUnity = !!scope && usesPlaneSharedUnity(this.store, scope);
     await this.host.sessions.inbox.put(session.id, [
       "【Studio 自动继续派工】上轮工作结束时还没有派出执行任务。",
       failure,
       LEAD_DISPATCH_INSTRUCTION,
       PLANE_REPAIR_INSTRUCTION,
       LEAD_ACCEPTANCE_INSTRUCTION,
-      planeExecutionInstruction(job, !!scope && usesPlaneLeadTree(this.store, scope), !!scope && usesPlaneSharedCheckout(this.store, scope)),
-      scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(usesPlaneLeadTree(this.store, scope)) : scope && usesPlaneSharedUnity(this.store, scope) ? SHARED_UNITY_INSTRUCTION :
+      planeExecutionInstruction(job, leadTree, !!scope && readTaskCheckoutMode(this.store, scope.root_task_id) === "sparse"),
+      sharedUnity && !this.verification ? "本单原定的共享验收当前不可用，保留未验证项，不要改用原工程。" :
+        scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(leadTree) : sharedUnity ? SHARED_UNITY_INSTRUCTION :
         job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${approvedPlanReference(job.plan_hash!)}`,
     ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",

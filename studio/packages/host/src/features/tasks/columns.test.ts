@@ -384,7 +384,7 @@ describe("放进待办 (2026-11-05)", () => {
       const confirmed = ["earlier-task"];
       const session = await service.tasks.addSession(task.id, input, checked, confirmed, true);
       expect(sent).toHaveBeenCalledExactlyOnceWith(session.id, input.text, [b, a], [], {
-        purpose: "work", fromPerson: true, beforeDispatch: expect.any(Function), confirmedEarly: confirmed,
+        purpose: "work", fromPerson: true, desktopInput: true, beforeDispatch: expect.any(Function), confirmedEarly: confirmed,
       });
       const check = sent.mock.calls[0]![4]!.beforeDispatch!;
       checked.mockClear();

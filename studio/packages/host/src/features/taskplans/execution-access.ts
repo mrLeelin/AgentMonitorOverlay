@@ -1,0 +1,264 @@
+import { EXECUTION_LABELS, executionPermissionId, managementRoot, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
+import type { FeatureHost } from "../../core/feature.js";
+import { HostError, sessionMoving } from "../../core/shared.js";
+import { executionDigest, executionGrant, executionScope, isExecutionMode, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
+import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { assertProjectAssignment, assignmentPermission, taskExecutor } from "../botdata/data.js";
+
+type Host = FeatureHost<"tasks">;
+type Snapshot = { id: Id; grant?: ExecutionGrant; permission: string };
+type Change = { rows: Snapshot[]; tree?: { grant?: ExecutionGrant }; expected: string; summary: string; undo?: true; reason?: string };
+type Receipt = { at: string; summary: string; revert?: Change };
+type Batch = { pending?: Change; last?: Receipt; notice?: string; history?: ExecutionBatch["history"] };
+type Target = { card: ExecutionCard; task: Task; sessions: Session[]; profileId?: string; scope?: string; grant?: ExecutionGrant };
+type View = { root: Task; targets: Target[]; store: Batch; tree?: ExecutionGrant; revision: string };
+const batchKey = (id: Id) => `execution.batch:${id}`;
+export const executionWaitKey = (id: Id) => "execution.wait:" + id;
+const conflict = (message: string) => new HostError("conflict", message);
+const invalid = (message: string) => new HostError("bad_request", message);
+const sourceText = { project: "项目设置", default: "全局默认", tree: "本次任务", person: "单独设置", batch: "批量调整" };
+const scopeChanged = "任务归属、会话或授权已变化，未调整权限。请重新核对。";
+
+/** A change concerns the whole selected set, never a partially applied list. The desktop
+ * receives a revision, not a reusable grant. No agent tool can submit these changes. */
+export class ExecutionAccess {
+  private readonly waiting = new Set<Id>();
+  private scheduled?: NodeJS.Immediate;
+  constructor(private readonly host: Host, private readonly queue: {
+    profile(id: Id): Id | undefined;
+    starting(id: Id): boolean;
+    update(id: Id, permission: string): void;
+  }) {}
+
+  private target(task: Task): Target {
+    const { store, tasks, runtime } = this.host;
+    // A fork can keep running independently of its parent. Never elevate a read-only
+    // helper or a fork inheriting the helper's read-only options.
+    const live = store.listSessions({ taskId: task.id }).filter(s => !s.archivedAt && !s.holderRetired);
+    const sessions = live.filter(s => s.kind !== "sub" && !isManagedPeer(store, s) && s.options.permission !== "read-only" && s.options.permission !== "plan");
+    const grant = executionGrant(store, task.id);
+    const holder = taskExecutor(store, task.id);
+    const scope = executionScope(store, task);
+    const profileId = this.queue.profile(task.id) ?? sessions[0]?.profileId ?? holder?.profileId;
+    const assigned = holder?.assignment?.permission;
+    let holderProblem: string | undefined;
+    if (holder) {
+      if (!grant || holder.assignment?.mode !== "project") holderProblem = "按机器人接单授权执行，请在机器人设置中核对";
+      else try { assignmentPermission(store, task.id); }
+      catch { holderProblem = "机器人授权已变化，请重新核对持卡人"; }
+    }
+    const readOnly = taskExecutionPermission(store, task.id) === "read-only" || assigned === "read-only";
+    const mode = readOnly ? "read-only" : grant?.mode ?? (assigned === "full-auto" ? "full" : "limited");
+    const busy = tasks.hasStartingSession(task.id) || this.queue.starting(task.id) || live.some(s =>
+      sessionMoving(s) || pendingExecutionCommand(store, s.id) || !!runtime.hasPendingDispatch?.(s.id));
+    const blocked = readOnly ? "只读审核不能改为开发卡" :
+      !scope || task.lead || taskExecutionPermission(store, task.id) !== "workspace-write" ? "仅支持本人本地派出的可写卡" :
+      task.holderSwitch ? "请先完成交接" :
+      holderProblem ? holderProblem :
+      !store.getKv(executionWaitKey(task.id)) && live.some(s => s.status === "awaiting-approval" || s.status === "awaiting-answer") ? "请先处理本轮审批或提问" :
+      !profileId || !this.host.profiles.some(p => p.id === profileId && p.runtime === "codex" && !p.unavailable) ||
+        sessions.some(s => s.runtime !== "codex" || s.profileId !== profileId || s.workspaceId !== task.workspaceId || s.pendingHandoff) ? "需要使用同一 Codex 渠道" :
+      sessions.some(s => s.writer !== "workbench" || s.goal?.status === "active" || s.wake?.loop || s.wake?.limit) ? "请先收回终端并暂停自动续跑" : undefined;
+    const card: ExecutionCard = { id: task.id, title: task.title, mode, source: grant ? sourceText[grant.source] : holder ? "机器人接单" : "原派工",
+      ...(holder ? { holder: holder.bot, ceiling: holder.options.executionMode } : {}),
+      network: mode === "full" || (!readOnly && taskExecutionNetworkAccess(store, task.id)), sandboxNetwork: taskExecutionNetworkAccess(store, task.id),
+      fixed: grant?.source === "person", busy, ...(blocked ? { blocked } : {}) };
+    return { card, task, profileId, sessions, scope, grant };
+  }
+
+  private read(id: Id): View {
+    const { store } = this.host;
+    const tasks = store.listTasks(), task = this.host.requireTask(id);
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    const lookup = (taskId: Id) => byId.get(taskId);
+    const root = managementRoot(lookup, id);
+    if (!root?.lead || !executionScope(store, root) || task.archivedAt || task.remote || root.workspaceId !== task.workspaceId) {
+      throw new HostError("read_only", "这个任务不属于可调整执行权限的本地任务。");
+    }
+    const targets = tasks.filter(t => !t.lead && !t.archivedAt && !t.remote && t.column !== "done" && t.workspaceId === root.workspaceId &&
+      t.managerTaskId && managementRoot(lookup, t.id)?.id === root.id).map(t => this.target(t));
+    const batch: Batch = JSON.parse(store.getKv(batchKey(root.id))?.value ?? "{}");
+    const tree = executionGrant(store, root.id, true);
+    const view = { root, targets, tree, store: batch, revision: "" };
+    view.revision = executionDigest([this.fingerprint(view, targets.map(t => t.card.id)), projectExecutionRule(store, root.workspaceId), batch]);
+    return view;
+  }
+
+  private fingerprint(view: View, ids: Id[], undo = false, restoresProject = false) {
+    return executionDigest([executionScope(this.host.store, view.root), view.tree, restoresProject && projectExecutionRule(this.host.store, view.root.workspaceId), ids.map(id => {
+      const t = view.targets.find(c => c.card.id === id);
+      return t && [id, t.scope, t.grant, t.profileId, t.card.mode, t.card.network, t.card.sandboxNetwork, t.card.ceiling, t.task.holderGeneration,
+        !undo && t.sessions.map(s => [s.id, s.runtimeRef, s.cwd, s.options.permission])];
+    })]);
+  }
+
+  view(id: Id): ExecutionBatch {
+    const v = this.read(id), { pending, last } = v.store;
+    const root = v.root.id === id;
+    const cards = v.targets.filter(({ task }) => root || task.id === id).map(({ card }) => {
+      const row = pending?.rows.find(t => t.id === card.id);
+      return row ? { ...card, pending: row.grant?.mode ?? "limited" as const } : card;
+    });
+    return { scopeId: v.root.id, revision: v.revision, cards, future: v.tree?.mode, project: projectExecutionRule(this.host.store, v.root.workspaceId)?.mode,
+      notice: root ? v.store.notice : undefined, history: root ? v.store.history : undefined,
+      ...(pending ? { pending: { ids: pending.rows.map(r => r.id), summary: pending.summary, reason: pending.reason,
+        rootOnly: !root && !this.onlyCard(pending, id) } } : {}),
+      ...(last && (root || this.onlyCard(last.revert, id)) ? { last: { at: last.at, summary: last.summary,
+        canUndo: !pending && !!last.revert && last.revert.expected === this.fingerprint(v, last.revert.rows.map(r => r.id), true, !!last.revert.tree && !last.revert.tree.grant),
+        restore: last.revert?.rows.map(r => ({ id: r.id, mode: r.grant?.mode ?? "limited" })) ?? [],
+        ...(last.revert?.tree ? { future: last.revert.tree.grant?.mode ?? null } : {}) } } : {}) };
+  }
+
+  private onlyCard(change: Change | undefined, id: Id) {
+    return !!change && !change.tree && change.rows.length === 1 && change.rows[0]!.id === id;
+  }
+
+  change(id: Id, input: ExecutionChange): ExecutionBatch {
+    const v = this.read(id);
+    if (!input || input.revision !== v.revision) throw conflict(scopeChanged);
+    if (id !== v.root.id) {
+      const single = input.action === "apply" ? !input.future && input.ids?.length === 1 && input.ids[0] === id :
+        input.action === "cancel" ? this.onlyCard(v.store.pending, id) : input.action === "undo" && this.onlyCard(v.store.last?.revert, id);
+      if (!single) throw invalid("此处只调整本卡。批量调整请从总主控打开。");
+    }
+    if (input.action === "cancel" && v.store.pending) {
+      this.cancel(v.root.id, v.store.pending, "已取消整批待生效修改，原卡和后续派工规则均未变更。");
+    } else {
+      if (v.store.pending) throw conflict("有一批权限调整尚未生效，请先等待或取消。");
+      let change: Change;
+      if (input.action === "undo" && v.store.last?.revert) change = v.store.last.revert;
+      else if (input.action === "clearFuture" && v.tree) change = {
+        expected: this.fingerprint(v, [], false, true), rows: [], tree: {}, summary: "后续派工恢复项目设置",
+      };
+      else if (input.action === "apply") {
+        if (!isExecutionMode(input.mode) || input.mode === "read-only" || !Array.isArray(input.ids) || input.ids.length > 200 ||
+            new Set(input.ids).size !== input.ids.length || (!input.ids.length && input.future !== true)) throw invalid("请检查要调整的执行卡和权限。");
+        const mode: WriteMode = input.mode;
+        const rows: Snapshot[] = [];
+        for (const taskId of input.ids) {
+          const t = v.targets.find(target => target.task.id === taskId);
+          if (!t || t.card.blocked) throw invalid(t?.card.blocked ?? "请选择本任务的可写执行卡。");
+          if (t.card.fixed && (input.ids.length !== 1 || input.replaceFixed !== true || input.future)) throw invalid("固定卡只能单独修改。");
+          if (t.card.mode === mode && input.ids.length > 1) continue;
+          rows.push({ id: taskId, grant: { mode, source: input.ids.length === 1 ? "person" : "batch", scope: t.scope!, profileId: t.profileId }, permission: executionPermissionId(mode, "codex")! });
+        }
+        if (!rows.length && !input.future) throw invalid("所选卡片已是这个权限。");
+        change = { rows, expected: this.fingerprint(v, rows.map(r => r.id)), ...(input.future === true ? { tree: { grant: { mode, source: "tree", scope: executionScope(this.host.store, v.root)! } } } : {}),
+          summary: [rows.length ? rows.length + " 张执行卡" : "", input.future === true ? "本任务后续开发卡" : ""].filter(Boolean).join("与") + "调整为" + EXECUTION_LABELS[mode] };
+      } else throw invalid("没有对应的权限变更可处理。");
+      this.apply(v, change);
+    }
+    return this.view(id);
+  }
+
+  private remember(root: Task, batch: Batch) {
+    this.host.store.setKv(batchKey(root.id), JSON.stringify(batch));
+    this.host.publish({ type: "task.upserted", task: this.host.store.updateTask(root.id, {}) });
+  }
+
+  private apply(v: View, change: Change) {
+    const { store } = this.host;
+    if (change.expected !== this.fingerprint(v, change.rows.map(r => r.id), change.undo, !!change.tree && !change.tree.grant)) throw conflict(scopeChanged);
+    const targets = change.rows.map(row => {
+      const t = v.targets.find(c => c.task.id === row.id);
+      if (!t || t.card.blocked || (row.grant && row.grant.scope !== t.scope)) throw conflict(t?.card.blocked ?? scopeChanged);
+      const holder = taskExecutor(store, t.task.id);
+      if (holder && row.grant) assertProjectAssignment(holder, row.grant.mode);
+      return t;
+    });
+    if (targets.some(t => t.card.busy)) {
+      if (v.store.pending) return;
+      this.host.transaction(() => {
+        for (const row of change.rows) store.setKv(executionWaitKey(row.id), v.root.id);
+        this.remember(v.root, { ...v.store, pending: change });
+      });
+      this.waiting.add(v.root.id);
+      this.schedule();
+      return;
+    }
+    this.host.transaction(() => {
+      const prior = targets.map(({ card, grant }) => ({ id: card.id, grant, permission: executionPermissionId(card.mode, "codex")! }));
+      if (change.tree) saveExecutionGrant(store, v.root, change.tree.grant);
+      for (const [index, target] of targets.entries()) {
+        const { id, permission, grant } = change.rows[index]!;
+        store.deleteKv(executionWaitKey(id));
+        saveExecutionGrant(store, target.task, grant);
+        this.queue.update(id, permission);
+        for (const s of target.sessions) {
+          const options = { ...s.options, permission };
+          if (grant) options.executionMode = grant.mode;
+          else delete options.executionMode;
+          this.host.publish({ type: "session.upserted", session: store.updateSession(s.id, { options }) });
+        }
+        this.host.publish({ type: "task.upserted", task: store.updateTask(id, {}) });
+      }
+      const applied = this.read(v.root.id);
+      const lines = targets.map((t, index) => {
+        const now = applied.targets.find(row => row.card.id === change.rows[index]!.id)!.card;
+        const describe = (card: ExecutionCard) => EXECUTION_LABELS[card.mode] + (card.network ? "（联网）" : "（断网）");
+        return t.card.title + " · " + describe(t.card) + " → " + describe(now) + (now.fixed ? " · 已固定" : "");
+      });
+      if (change.tree) lines.push("后续开发卡 · " + (applied.tree ? EXECUTION_LABELS[applied.tree.mode] : "跟随项目"));
+      const at = new Date().toISOString();
+      const history = [{ at, summary: change.summary, lines }, ...v.store.history ?? []].slice(0, 12);
+      this.remember(v.root, { history, last: { at, summary: change.summary, revert: change.undo ? undefined : {
+        expected: this.fingerprint(applied, prior.map(r => r.id), true, !!change.tree && !v.tree), rows: prior, ...(change.tree ? { tree: { grant: v.tree } } : {}),
+        undo: true, summary: "恢复上次调整前的权限",
+      } } });
+    });
+    this.waiting.delete(v.root.id);
+  }
+
+  private cancel(id: Id, change: Change, summary: string) {
+    const { store } = this.host;
+    this.host.transaction(() => {
+      for (const row of change.rows) if (store.getKv(executionWaitKey(row.id))?.value === id) store.deleteKv(executionWaitKey(row.id));
+      const task = store.getTask(id);
+      const previous: Batch = JSON.parse(store.getKv(batchKey(id))?.value ?? "{}");
+      if (task) this.remember(task, { last: previous.last, notice: summary, history: previous.history });
+      else store.deleteKv(batchKey(id));
+    });
+    this.waiting.delete(id);
+  }
+
+  watch() {
+    for (const row of this.host.store.listKv("execution.wait:")) this.waiting.add(row.value);
+    this.host.observe(e => {
+      if (e.type === "task.upserted" || e.type === "session.upserted" || (e.type === "item.updated" && e.item.type === "background")) this.schedule();
+    });
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.scheduled || !this.waiting.size || this.host.stopping) return;
+    this.scheduled = setImmediate(() => {
+      this.scheduled = undefined;
+      const store = this.host.store;
+      if (!store.db.isOpen || this.host.stopping) return;
+      for (const id of this.waiting) {
+        const pending = (JSON.parse(store.getKv(batchKey(id))?.value ?? "{}") as Batch).pending;
+        if (!pending) {
+          for (const row of store.listKv("execution.wait:")) if (row.value === id) store.deleteKv(row.key);
+          this.waiting.delete(id);
+          continue;
+        }
+        const owner = store.getTask(id);
+        if (!owner?.lead || owner.archivedAt || !executionScope(store, owner) ||
+            pending.rows.some(row => managementRoot(t => store.getTask(t), row.id)?.id !== id)) {
+          this.cancel(id, pending, scopeChanged);
+          continue;
+        }
+        if (pending.reason) continue;
+        try { this.apply(this.read(id), pending); }
+        catch (error) {
+          const root = store.getTask(id);
+          if (!root || !root.lead || root.archivedAt || !executionScope(store, root)) this.cancel(id, pending, scopeChanged);
+          else {
+            const previous: Batch = JSON.parse(store.getKv(batchKey(id))!.value);
+            this.remember(root, { ...previous, pending: { ...pending, reason: (error instanceof HostError ? error.message : scopeChanged) + "请取消本批后重新选择。" } });
+          }
+        }
+      }
+    }).unref();
+  }
+}

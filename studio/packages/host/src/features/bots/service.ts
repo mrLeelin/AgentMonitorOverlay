@@ -13,7 +13,7 @@ import { assignmentContext, businessPreview, communicationEpoch, type Communicat
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../checkout/fork-worktree.js";
-import { rememberDirectWorktree } from "../checkout/registry.js";
+import { rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { isOrderWorker, orderWorkerSession } from "../../store/work-order-identity.js";
 import { hasOpenBotOrders } from "../../store/work-order.js";
@@ -145,10 +145,10 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     },
     latest: id => this.f.tasks.latestDelivery(id),
     accepted: (task, result, tasks) => this.currentWorkAccepted(task, result, tasks),
-    create: (bot, input, record, beforeDispatch) => this.f.tasks.createTask({
+    create: (bot, input, record, beforeDispatch, personal) => this.f.tasks.createTask({
       workspaceId: input.workspaceId, topicId: input.topicId, title: input.title, description: input.text.slice(0, TASK_DESCRIPTION_MAX), executorBotId: bot.id,
       firstSession: { profileId: bot.profileId, text: input.text, attachments: input.attachments, options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: bot.permission ?? undefined } },
-    }, record, beforeDispatch),
+    }, record, beforeDispatch, personal),
     resume: (bot, taskId, input) => this.resumeCommissionedWork(bot, taskId, input),
     log: message => this.log(message),
   });
@@ -740,11 +740,12 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     }
     const purpose = partial && previous && !Object.hasOwn(fields, "purpose") ? previous.purpose : boundedText(raw.purpose, "职责", 8000);
     const memory = partial && previous && !Object.hasOwn(fields, "memory") ? previous.memory : raw.memory.trim();
+    // A chat-only edit must not drop a project's allowlist or a separately chosen assignment limit.
     const assignmentPolicy = fields.assignmentPolicy === undefined
-      ? sameProfile && previous?.permission === permission ? previous?.assignmentPolicy : undefined
+      ? sameProfile && (previous?.permission === permission || previous?.assignmentPolicy?.mode !== "follow") ? previous?.assignmentPolicy : undefined
       : fields.assignmentPolicy as BotInput["assignmentPolicy"];
     if (assignmentPolicy != null && fields.assignmentPolicy !== undefined) {
-      if (profile.runtime !== "codex" || !["follow", "workspace-write", "read-only"].includes(assignmentPolicy.mode) ||
+      if (profile.runtime !== "codex" || !["follow", "project", "workspace-write", "read-only"].includes(assignmentPolicy.mode) ||
         !Array.isArray(assignmentPolicy.workspaceIds) || assignmentPolicy.workspaceIds.some(id => typeof id !== "string" || isCommon(this.requireLiveWorkspace(id))))
         throw new HostError("bad_request", "请核对接单权限和授权项目。");
     }
@@ -1653,11 +1654,15 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           promptHint: title,
         });
         try {
-          const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null, collaboration }, workspace, firstSession, worktree.cwd);
+          // serial() already keeps the Store open until this retry has committed or rolled back.
+          if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭，未启动重试会话。");
           rememberDirectWorktree(this.store, worktree, workspace, previousTask.id, "task");
+          const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null, collaboration }, workspace, firstSession, worktree.cwd);
           return { task: this.requireTask(previousTask.id), session };
         } catch (error) {
-          if (!this.store.listSessions({ taskId: previousTask.id }).some((session) => session.cwd === worktree.cwd)) await worktree.remove().catch(() => {});
+          if (!this.store.listSessions({ taskId: previousTask.id }).some((session) => session.cwd === worktree.cwd)) {
+            throw await rollbackDirectCheckout(this.store, worktree, error);
+          }
           throw error;
         }
       }
