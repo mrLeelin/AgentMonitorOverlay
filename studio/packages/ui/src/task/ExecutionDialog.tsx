@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Lock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { EXECUTION_HINTS, EXECUTION_LABELS, type ExecutionBatch, type ExecutionChange, type ExecutionMode } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -59,28 +60,53 @@ export function ExecutionDialog({ link, taskId, onClose }: { link: HostLink; tas
     } catch (e) { setProblem(e instanceof Error ? e.message : String(e)); reload(); }
     finally { setSaving(false); setPreview(undefined); }
   }
+  const modeCards = [
+    { key: "limited" as const, icon: Lock, hint: "仅工作目录 · 沙箱受限" },
+    { key: "standard" as const, icon: ShieldCheck, hint: "可写目录 · 越界按次批" },
+    { key: "full" as const, icon: ShieldAlert, hint: "可联网 · 直接执行命令", risky: true },
+  ];
   return <Modal portal label="执行权限" className="execution-modal" testId="execution-dialog" onClose={onClose} busy={saving}>
-    <div className="execution-head"><strong className="modal-title">执行权限</strong><button type="button" className="btn-ghost small" onClick={onClose}>关闭</button></div>
+    <div className="execution-modal-header">
+      <div className="execution-modal-lead">
+        <span className="execution-head-badge" aria-hidden="true"><ShieldCheck size={17} /></span>
+        <div className="execution-modal-titles">
+          <strong className="modal-title">执行权限</strong>
+          <small>只调整选中的开发卡，主控自身与只读审核不变</small>
+        </div>
+      </div>
+      <button type="button" className="bot-icon-button" aria-label="关闭" onClick={onClose}><X size={17} /></button>
+    </div>
+    <div className="execution-modal-body">
     {problem && <p className="error" role="alert">{problem}</p>}
     {!data && !problem && <p>正在读取执行卡…</p>}
     {data && <>
-      <p className="settings-hint">只调整选中的开发卡。主控自己和只读审核不变。</p>
       {data.pending ? <div className="execution-receipt" role="status">
         {data.pending.reason ? "未生效 · " + data.pending.reason : "待生效 · " + data.pending.summary + "。等本轮和后台命令结束后整批应用。"}
-        {data.pending.rootOnly ? <span>请从总主控查看整批范围。</span> : <button className="link-btn" onClick={() => plan("cancel")}>取消整批</button>}</div> :
-        <div className="execution-head">
-          <label>调整为<select className="field" aria-label="调整为" value={mode} onChange={e => setMode(e.target.value as ExecutionMode)}>
-            {(["limited", "standard", "full"] as const).map(m => <option key={m} value={m}>{EXECUTION_LABELS[m]}</option>)}
-          </select></label>
-          {data.scopeId === taskId && <>
-            <button className="link-btn" onClick={() => setSelected(cards.filter(c => !c.blocked && !c.fixed && !exceeds(c)).map(c => c.id))}>选中未固定卡</button>
-            <button className="link-btn" onClick={() => { setSelected([]); setFuture(false); }}>清空</button>
-          </>}
+        {data.pending.rootOnly ? <span>请从总主控查看整批范围。</span> : <button className="link-btn" onClick={() => plan("cancel")}>取消整批</button>}</div> : <>
+        <div className="execution-mode-cards" role="group" aria-label="目标权限档位">
+          {modeCards.map(({ key: m, icon: Icon, hint, risky }) => (
+            <button key={m} type="button" className={`execution-mode-card${risky ? " is-risky" : ""}`} aria-pressed={mode === m} onClick={() => setMode(m)}>
+              <span className="execution-mode-card-icon" aria-hidden="true"><Icon size={15} /></span>
+              <strong>{EXECUTION_LABELS[m]}</strong>
+              <small>{hint}</small>
+            </button>
+          ))}
+        </div>
+        <select className="execution-sr-only" aria-label="调整为" value={mode} onChange={e => setMode(e.target.value as ExecutionMode)}>
+          {(["limited", "standard", "full"] as const).map(m => <option key={m} value={m}>{EXECUTION_LABELS[m]}</option>)}
+        </select>
+        {data.scopeId === taskId && <div className="execution-head execution-cards-bar">
+          <span className="execution-cards-title">选择要调整的执行卡</span>
+          <div className="execution-quick-actions">
+            <button type="button" className="btn-ghost small" onClick={() => setSelected(cards.filter(c => !c.blocked && !c.fixed && !exceeds(c)).map(c => c.id))}>选中未固定卡</button>
+            <button type="button" className="btn-ghost small" onClick={() => { setSelected([]); setFuture(false); }}>清空</button>
+          </div>
         </div>}
-      {!data.pending && <p className="settings-hint">{EXECUTION_HINTS[mode]}</p>}
+      </>}
+      {!data.pending && (mode === "full" ? <div className="execution-risk-banner" role="note"><ShieldAlert size={15} aria-hidden="true" /><span>{EXECUTION_HINTS[mode]}</span></div> : <p className="settings-hint">{EXECUTION_HINTS[mode]}</p>)}
       <div className="execution-cards">
         {!cards.length && <p className="settings-hint">还没有未完成的执行卡。</p>}
-        {cards.map(c => <label key={c.id} className="execution-check">
+        {cards.map(c => <label key={c.id} className={`execution-check${c.blocked ? " is-blocked" : ""}`}>
           <input type="checkbox" checked={data.pending ? data.pending.ids.includes(c.id) : !!checked.find(row => row.id === c.id)}
             disabled={!!c.blocked || !!data.pending || !selected.includes(c.id) && (exceeds(c) || checked.length > 0 && (pinned || c.fixed))}
             onChange={e => { setSelected(e.target.checked ? [...selected, c.id] : selected.filter(id => id !== c.id)); if (c.fixed) setFuture(false); }} />
@@ -88,14 +114,13 @@ export function ExecutionDialog({ link, taskId, onClose }: { link: HostLink; tas
             {c.blocked ?? (label(c.mode, c.network) + " · " + c.source + (c.fixed ? "（已固定）" : "") + (c.busy ? " · 运行中" : ""))}
             {!c.blocked && !data.pending && exceeds(c) && " · 超过机器人接单范围"}
             {c.pending && " → " + modeName(c.pending)}</small></span>
+          {c.blocked && <span className="execution-blocked-tag">不可改</span>}
         </label>)}
       </div>
       {!data.pending && <>
-        {data.scopeId === taskId && <label className="execution-check"><input type="checkbox" disabled={pinned} checked={future} onChange={e => setFuture(e.target.checked)} />本任务以后新派的同项目开发卡也用此权限</label>}
+        {data.scopeId === taskId && <label className="execution-check execution-future-check"><input type="checkbox" disabled={pinned} checked={future} onChange={e => setFuture(e.target.checked)} />本任务以后新派的同项目开发卡也用此权限</label>}
         {data.future && data.scopeId === taskId && <div className="execution-head">后续派工 · {modeName(data.future)}
           <button type="button" className="link-btn" onClick={() => plan("clearFuture")}>恢复项目规则</button></div>}
-        <div className="execution-head"><small>已选 {checked.length} 张{checked.length === 1 ? " · 单独调整后将固定" : checked.length > 1 ? " · " + affected.length + " 张会改变" : ""}</small>
-          <button className="btn-primary small" type="button" disabled={checked.some(exceeds) || !affected.length && !future} onClick={() => plan("apply")}>预览变更</button></div>
       </>}
       {data.notice && <p className="settings-hint" role="status">{data.notice}</p>}
       {data.last && !data.pending && <div className="execution-receipt" role="status">上次生效 · {data.last.summary}
@@ -103,6 +128,9 @@ export function ExecutionDialog({ link, taskId, onClose }: { link: HostLink; tas
       {!!data.history?.length && <details><summary>最近调整</summary>{data.history.map((h, i) =>
         <div key={i} className="execution-log"><strong>{new Date(h.at).toLocaleString()} · {h.summary}</strong>{h.lines.map((line, k) => <small key={k}>{line}</small>)}</div>)}</details>}
     </>}
+    </div>
+    {data && !data.pending && <div className="execution-head execution-footer"><small>已选 {checked.length} 张{checked.length === 1 ? " · 单独调整后将固定" : checked.length > 1 ? " · " + affected.length + " 张会改变" : ""}</small>
+      <button className="btn-primary" type="button" disabled={checked.some(exceeds) || !affected.length && !future} onClick={() => plan("apply")}>预览变更</button></div>}
     {preview && <ConfirmDialog title={preview.request.action === "cancel" ? "取消待生效修改" : "确认执行权限"} action="确认" danger={preview.full} busy={saving}
       onCancel={() => setPreview(undefined)} onConfirm={() => void submit(preview)}>
       {preview.full && <p>{EXECUTION_HINTS.full}</p>}

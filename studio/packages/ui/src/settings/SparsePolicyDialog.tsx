@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { FolderGit2, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type { SparseCheckoutPolicy } from "@amo-studio/protocol";
 import { Modal } from "../lib/Modal.js";
 
@@ -52,9 +52,16 @@ export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onS
 
   return <Modal label="按需检出规则" className="sparse-policy-dialog" backdropClassName="confirm-backdrop sparse-policy-layer"
     busy={disabled} portal closeOnBackdrop={false} onClose={onClose} onSubmit={e => { e.preventDefault(); e.stopPropagation(); void submit(); }}>
-    <div className="sparse-policy-title">
-      <span className="modal-title">按需检出规则</span>
-      <span className="sparse-policy-project" title={projectName}>{projectName}</span>
+    <div className="sparse-policy-header">
+      <div className="sparse-policy-header-lead">
+        <span className="sparse-head-badge" aria-hidden="true"><SlidersHorizontal size={16} /></span>
+        <div className="sparse-header-titles">
+          <span className="modal-title">按需检出规则</span>
+          <small>配置始终检出路径、受保护目录、常用文件组与容量上限</small>
+        </div>
+        {projectName && <span className="sparse-policy-project" title={projectName}><FolderGit2 size={12} aria-hidden="true" />{projectName}</span>}
+      </div>
+      <button type="button" className="bot-icon-button" aria-label="关闭" disabled={disabled} onClick={onClose}><X size={16} /></button>
     </div>
     <div className="sparse-policy-body" onChange={() => setError("")}>
       <div className="sparse-policy-help">从项目根目录填写相对路径。每行一条，每栏最多 100 条，不能用通配符。</div>
@@ -74,12 +81,17 @@ export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onS
         </div>
         <div className="sparse-policy-help">把常用路径放在一起，执行任务时可按组追加。每个项目最多 32 组。</div>
         {groups.map(({ name, files }, i) => (
-          <div className="sparse-policy-group" key={i}>
-            <input type="text" className="field" aria-label={"文件组名称 " + (i + 1)} placeholder="例如，支付服务单测" maxLength={64} required
-              disabled={disabled} autoFocus={i === groups.length - 1 && !name} value={name} onChange={e => editGroup(i, { name: e.target.value })} />
-            <textarea className="field" aria-label={"文件组路径 " + (i + 1)} rows={3} placeholder={"services/pay/src\nservices/pay/tests\nlibs/money"}
-              spellCheck={false} required disabled={disabled} value={files} onChange={e => editGroup(i, { files: e.target.value })} />
-            <button type="button" className="btn-ghost small" disabled={disabled} aria-label={"移除文件组 " + (i + 1)} title="移除文件组" onClick={() => setGroups(groups.filter((_, index) => index !== i))}><Trash2 size={15} /></button>
+          <div className="sparse-policy-group-card" key={i}>
+            <div className="sparse-policy-group-head">
+              <span>文件组 {i + 1}</span>
+              <button type="button" className="btn-ghost small" disabled={disabled} aria-label={"移除文件组 " + (i + 1)} title="移除文件组" onClick={() => setGroups(groups.filter((_, index) => index !== i))}><Trash2 size={14} /></button>
+            </div>
+            <div className="sparse-policy-group">
+              <input type="text" className="field" aria-label={"文件组名称 " + (i + 1)} placeholder="例如，支付服务单测" maxLength={64} required
+                disabled={disabled} autoFocus={i === groups.length - 1 && !name} value={name} onChange={e => editGroup(i, { name: e.target.value })} />
+              <textarea className="field" aria-label={"文件组路径 " + (i + 1)} rows={3} placeholder={"services/pay/src\nservices/pay/tests\nlibs/money"}
+                spellCheck={false} required disabled={disabled} value={files} onChange={e => editGroup(i, { files: e.target.value })} />
+            </div>
           </div>
         ))}
       </div>

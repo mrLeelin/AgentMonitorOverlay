@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, X } from "lucide-react";
+import { BookOpen, FileCode2, FolderGit2, X } from "lucide-react";
 import { botCanSeeProject, DEFAULT_BOT_PREFERENCES, type ExperienceBoard, type ExperienceDraft, type ExperienceSource,
   type ExperienceText, type OutcomeLibrarySelection, type ProjectExperience, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -100,9 +100,14 @@ function ExperienceDialog(props: Scope & {from?:Source;close():void}) {
       await window.amo?.openOutcome?.({...p.source,orderedIds:[p.source.entryId]});
     } catch(e) { fail(errorText(e)); }
   }
-  return <Modal portal busy={busy} className="gw-dialog ex-dialog" backdropClassName="ex-layer" closeOnBackdrop={false} label={edit?"留作经验":"项目经验"} onClose={close}>
-    <header><BookOpen size={18}/><strong>{edit ? edit.original ? "编辑项目经验" : "留作经验" : "项目经验"}</strong>
-      <small>{project?.name}</small><button type="button" aria-label="关闭经验" disabled={busy} className="bot-icon-button" onClick={close}><X size={16}/></button>
+  return <Modal portal busy={busy} className={`gw-dialog ex-dialog${edit ? " gw-work-studio" : ""}`} backdropClassName="ex-layer" closeOnBackdrop={false} label={edit?"留作经验":"项目经验"} onClose={close}>
+    <header className="gw-studio-head">
+      <span className="gw-head-badge" aria-hidden="true"><BookOpen size={17}/></span>
+      <div className="gw-head-text">
+        <strong>{edit ? edit.original ? "编辑项目经验" : "留作经验" : "项目经验"}</strong>
+        <small>{project?.name ? `项目 · ${project.name}` : "沉淀可复用的项目做法与验证标准"}</small>
+      </div>
+      <button type="button" aria-label="关闭经验" disabled={busy} className="bot-icon-button" onClick={close}><X size={16}/></button>
     </header>
     {(error || loadError) && <p role="alert" className="form-error">{error||loadError}</p>}
     {directory && edit ? <ExperienceEditor key={(edit.original?.id ?? "new")+"/"+edit.original?.version} {...{link,edit,busy,block,directory,people}}
@@ -112,12 +117,17 @@ function ExperienceDialog(props: Scope & {from?:Source;close():void}) {
         <input type="search" className="field" aria-label="搜索经验" value={filter} placeholder="搜索做法、适用关键词或来源" onChange={e=>search(e.target.value)}/>
         {!records.length && <small>暂无匹配的做法。打开成果或保存的结论，点「留作经验」。</small>}
         {records.map(p=><article className="ex-entry" key={p.id}>
-          <header><strong>{p.title}</strong><small>v{p.version} · {p.sourceUnavailable?"来源失效，已停供":p.enabled?"使用中":"已停用"}</small></header>
-          <small>{p.label}</small><p>{p.method}</p><small>适用 · {p.topics.join("、")}</small>
-          <section>{p.authorIds.map(k=><small key={k}><Person bot={bots.find(b=>b.id===k)} id={k}/> 参与作品</small>)}
-            {p.learners.filter(k=>!p.authorIds.includes(k)).map(k=><small key={k}><Person bot={bots.find(b=>b.id===k)} id={k}/> 已学习</small>)}</section>
-          <section><button type="button" className="link-btn" onClick={()=>begin(editing(p))}>查看与编辑</button>
-            {window.amo?.openOutcome && !p.sourceUnavailable && <button type="button" className="link-btn" onClick={()=>void openSource(p)}>查看来源版本</button>}
+          <header><strong>{p.title}</strong>
+            <span className="ex-status-pill" data-state={p.sourceUnavailable?"unavailable":p.enabled?"active":"disabled"}>v{p.version} · {p.sourceUnavailable?"来源失效，已停供":p.enabled?"使用中":"已停用"}</span>
+          </header>
+          <small className="ex-source-label">{p.label}</small><p>{p.method}</p>
+          <div className="ex-tags"><small>适用</small>{p.topics.map(t=><span key={t} className="ex-tag">{t}</span>)}</div>
+          {(p.authorIds.length > 0 || p.learners.some(k=>!p.authorIds.includes(k))) && <section className="ex-people">
+            {p.authorIds.map(k=><small key={k} className="ex-person-chip"><Person bot={bots.find(b=>b.id===k)} id={k}/><span>参与作品</span></small>)}
+            {p.learners.filter(k=>!p.authorIds.includes(k)).map(k=><small key={k} className="ex-person-chip"><Person bot={bots.find(b=>b.id===k)} id={k}/><span>已学习</span></small>)}
+          </section>}
+          <section className="ex-entry-actions"><button type="button" className="btn-ghost small" onClick={()=>begin(editing(p))}>查看与编辑</button>
+            {window.amo?.openOutcome && !p.sourceUnavailable && <button type="button" className="btn-ghost small" onClick={()=>void openSource(p)}>查看来源版本</button>}
           </section>
         </article>)}
       </>}</div>}
@@ -160,41 +170,46 @@ function ExperienceEditor({link,edit,busy,block,directory,people,back,saved}:{li
   const label=original?.label ?? candidate?.label;
   const ordered=[...people].sort((a,b)=>Number(related.some(r=>r.id===b.id))-Number(related.some(r=>r.id===a.id)));
   return <>
-    <div className="gw-body">
-      <div className="gw-summary"><strong>{label}</strong><small>{original?.evidence ?? candidate?.evidence}</small></div>
-      <label className="gw-label">经验标题<input className="field" value={data.title} maxLength={100} onChange={e=>patch({title:e.target.value})}/></label>
-      <label className="gw-label">适用关键词<input className="field" value={tags} placeholder="例如 近防炮、机枪散布" onChange={e=>editTags(e.target.value)}/>
-        <small>新任务命中任一关键词时提供。使用具体词语，以免影响同项目的其他工作。</small></label>
-      <label className="gw-label">要沿用的做法<textarea className="field" value={data.method} rows={4} maxLength={1400}
-        placeholder="只保留你认可的部分" onChange={e=>patch({method:e.target.value})}/></label>
-      <label className="gw-label">限制与未验证项<textarea className="field" value={data.boundary} rows={2} maxLength={600}
-        placeholder="哪些地方不能照搬？" onChange={e=>patch({boundary:e.target.value})}/></label>
-      <label className="gw-label">下次怎样检查<textarea className="field" value={data.check} rows={2} maxLength={600}
-        placeholder="写明可观察的结果和证据" onChange={e=>patch({check:e.target.value})}/></label>
-      {original && <label className="gw-tree"><input type="checkbox" checked={data.enabled} onChange={e=>patch({enabled:e.target.checked})}/>启用此经验</label>}
-      {!!authors.length && <details><summary>关联原版参与作品（可选）</summary><small>仅勾选实际对这一部分有贡献的成员。</small>
-        {authors.map(id=><label key={id} className="gw-tree"><input type="checkbox" checked={data.authorIds.includes(id)}
-          onChange={()=>patch({authorIds:toggle(data.authorIds,id)})}/><Person id={id} bot={bots.find(b=>b.id===id)}/></label>)}
-      </details>}
-      <section className="ex-learn"><strong>教给已有机器人 · {data.learners.length} 人</strong><small>不选也可保存到项目。学习者不会获得原作成绩，修订或停用后旧引用失效。</small>
-        <div className="gw-scroll">
-        {ordered.map(b=><label key={b.id} className="gw-tree"><input type="checkbox" checked={data.learners.includes(b.id)}
-          onChange={()=>patch({learners:toggle(data.learners,b.id)})}/><Person id={b.id} bot={b}/><small>{related.find(r=>r.id===b.id)?.reason}</small></label>)}
-        {data.learners.filter(k=>!people.some(b=>b.id===k)).map(k=><button key={k} type="button" className="link-btn" onClick={()=>patch({learners:toggle(data.learners,k)})}>移除不可用成员 · {k.slice(-6)}</button>)}
-        </div>
-      </section>
-      {original && <>
-        <details><summary>修订记录 · {original.history.length}</summary>
-          {original.history.map(p=><article className="ex-entry" key={p.version}><strong>v{p.version} · {p.title}</strong><p>{p.method}</p>
-            <small>{p.check}</small><button type="button" className="link-btn" onClick={()=>{patch({title:p.title,method:p.method,check:p.check,boundary:p.boundary});editTags(p.topics.join("、"));}}>恢复内容到草稿</button></article>)}
-        </details>
-        <div className="ex-tools">
-          <button className="btn-ghost small" disabled={fixedRoster || original.sourceUnavailable || !original.enabled || changed || busy} type="button" onClick={()=>creating(true)}>培养新机器人</button>
-          {fixedRoster && <small>项目指定了接单名单，请教给已有的授权成员。</small>}
-          <button className="btn-ghost small" disabled={original.sourceUnavailable || !original.enabled || changed || busy} type="button" onClick={()=>writing(true)}>起草项目技能</button>
-          {changed && <small>先保存新版再导出</small>}
-        </div>
-      </>}
+    <div className="gw-studio-split">
+      <div className="gw-studio-main">
+        <div className="gw-summary ex-origin-banner"><strong>{label}</strong><small>{original?.evidence ?? candidate?.evidence}</small></div>
+        <label className="gw-label gw-title-field"><span>经验标题</span><input className="field" value={data.title} maxLength={100} onChange={e=>patch({title:e.target.value})}/></label>
+        <label className="gw-label"><span>要沿用的做法</span><textarea className="field" value={data.method} rows={4} maxLength={1400}
+          placeholder="只保留你认可的部分" onChange={e=>patch({method:e.target.value})}/></label>
+        <label className="gw-label"><span>限制与未验证项</span><textarea className="field" value={data.boundary} rows={2} maxLength={600}
+          placeholder="哪些地方不能照搬？" onChange={e=>patch({boundary:e.target.value})}/></label>
+        <label className="gw-label"><span>下次怎样检查</span><textarea className="field" value={data.check} rows={2} maxLength={600}
+          placeholder="写明可观察的结果和证据" onChange={e=>patch({check:e.target.value})}/></label>
+      </div>
+      <aside className="gw-studio-rail" aria-label="触发与学习对象">
+        <label className="gw-label"><span>适用关键词</span><input className="field" value={tags} placeholder="例如 近防炮、机枪散布" onChange={e=>editTags(e.target.value)}/>
+          <small>新任务命中任一关键词时提供。使用具体词语，以免影响同项目的其他工作。</small></label>
+        {original && <label className="gw-tree-card"><input type="checkbox" checked={data.enabled} onChange={e=>patch({enabled:e.target.checked})}/>
+          <span className="gw-tree-copy"><strong>启用此经验</strong><small>停用后不再主动提供给新任务</small></span></label>}
+        {!!authors.length && <details><summary>关联原版参与作品（可选）</summary><small>仅勾选实际对这一部分有贡献的成员。</small>
+          {authors.map(id=><label key={id} className="gw-tree"><input type="checkbox" checked={data.authorIds.includes(id)}
+            onChange={()=>patch({authorIds:toggle(data.authorIds,id)})}/><Person id={id} bot={bots.find(b=>b.id===id)}/></label>)}
+        </details>}
+        <section className="ex-learn"><strong>教给已有机器人 · {data.learners.length} 人</strong><small>不选也可保存到项目。学习者不会获得原作成绩，修订或停用后旧引用失效。</small>
+          <div className="gw-scroll">
+          {ordered.map(b=><label key={b.id} className="gw-tree"><input type="checkbox" checked={data.learners.includes(b.id)}
+            onChange={()=>patch({learners:toggle(data.learners,b.id)})}/><Person id={b.id} bot={b}/><small>{related.find(r=>r.id===b.id)?.reason}</small></label>)}
+          {data.learners.filter(k=>!people.some(b=>b.id===k)).map(k=><button key={k} type="button" className="link-btn" onClick={()=>patch({learners:toggle(data.learners,k)})}>移除不可用成员 · {k.slice(-6)}</button>)}
+          </div>
+        </section>
+        {original && <>
+          <details><summary>修订记录 · {original.history.length}</summary>
+            {original.history.map(p=><article className="ex-entry" key={p.version}><strong>v{p.version} · {p.title}</strong><p>{p.method}</p>
+              <small>{p.check}</small><button type="button" className="link-btn" onClick={()=>{patch({title:p.title,method:p.method,check:p.check,boundary:p.boundary});editTags(p.topics.join("、"));}}>恢复内容到草稿</button></article>)}
+          </details>
+          <div className="ex-tools">
+            <button className="btn-ghost small" disabled={fixedRoster || original.sourceUnavailable || !original.enabled || changed || busy} type="button" onClick={()=>creating(true)}>培养新机器人</button>
+            {fixedRoster && <small>项目指定了接单名单，请教给已有的授权成员。</small>}
+            <button className="btn-ghost small" disabled={original.sourceUnavailable || !original.enabled || changed || busy} type="button" onClick={()=>writing(true)}>起草项目技能</button>
+            {changed && <small>先保存新版再导出</small>}
+          </div>
+        </>}
+      </aside>
     </div>
     {error && <p role="alert" className="form-error">{error}</p>}
     <footer><button className="btn-ghost small" type="button" disabled={busy} onClick={back}>返回</button>
@@ -227,17 +242,29 @@ function SkillExport({link,entry,people,close}:{link:HostLink;entry:ProjectExper
     } catch(e){fail(errorText(e));preview(undefined);}
     finally {lock(false);}
   }
-  return <Modal portal label="起草项目技能" backdropClassName="ex-extra" className="gw-dialog" onClose={close} busy={busy}>
-    <header><strong>起草项目技能</strong></header>
-    <section className="gw-body">
-      <small>写入项目 .agents/skills，其他使用该项目的人和工具也可能读取。挂载后需要工作目录包含此文件，且渠道支持该技能。停用经验不会删除已导出的技能。</small>
-      <label className="gw-label">技能名称<input className="field" value={slug} disabled={!!plan} onChange={e=>name(e.target.value)}/></label>
-      <section className="ex-learn"><strong>同时挂载给一位机器人（可选）</strong><div className="gw-scroll">{people.map(b=><label key={b.id} className="gw-tree"><input type="checkbox"
-        checked={b.id===botId} disabled={!!plan} onChange={()=>pick(b.id===botId?undefined:b.id)}/><Person bot={b} id={b.id}/></label>)}</div></section>
-      {plan && <><strong>{plan.path}</strong><pre>{plan.markdown}</pre></>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-    </section>
-    <footer><button className="btn-ghost" disabled={busy} type="button" onClick={()=>plan?preview(undefined):close()}>{plan?"返回修改":"取消"}</button>
+  return <Modal portal label="起草项目技能" backdropClassName="ex-extra" className={`gw-dialog ex-skill-dialog${plan ? " gw-work-studio" : ""}`} onClose={close} busy={busy}>
+    <header className="gw-studio-head">
+      <span className="gw-head-badge" aria-hidden="true"><FileCode2 size={17}/></span>
+      <div className="gw-head-text">
+        <strong>起草项目技能</strong>
+        <small>{plan ? "确认目标路径与 SKILL.md 内容后正式写入仓库" : "将项目经验封装为团队可复用的 .agents/skills 技能"}</small>
+      </div>
+      <button type="button" aria-label="关闭" disabled={busy} className="bot-icon-button" onClick={close}><X size={16}/></button>
+    </header>
+    <div className={plan ? "gw-studio-split" : "gw-body"}>
+      <div className={plan ? "gw-studio-rail ex-skill-config" : "ex-skill-stack"}>
+        <div className="gw-summary gw-notice">写入项目 <code>.agents/skills</code>，其他使用该项目的人和工具也可能读取。挂载后需要工作目录包含此文件，且渠道支持该技能。停用经验不会删除已导出的技能。</div>
+        <label className="gw-label"><span>技能名称</span><input className="field" value={slug} disabled={!!plan} onChange={e=>name(e.target.value)}/></label>
+        <section className="ex-learn"><strong>同时挂载给一位机器人（可选）</strong><div className="gw-scroll">{people.map(b=><label key={b.id} className="gw-tree"><input type="checkbox"
+          checked={b.id===botId} disabled={!!plan} onChange={()=>pick(b.id===botId?undefined:b.id)}/><Person bot={b} id={b.id}/></label>)}</div></section>
+      </div>
+      {plan && <div className="gw-studio-main ex-skill-result">
+        <div className="ex-skill-path" title={plan.path}><FolderGit2 size={14} aria-hidden="true"/><code>{plan.path}</code></div>
+        <div className="gw-preview-box gw-review-message ex-skill-preview"><span className="gw-preview-label">SKILL.md 预览</span><pre>{plan.markdown}</pre></div>
+      </div>}
+    </div>
+    {error && <p role="alert" className="form-error">{error}</p>}
+    <footer className="gw-studio-foot"><button className="btn-ghost" disabled={busy} type="button" onClick={()=>plan?preview(undefined):close()}>{plan?"返回修改":"取消"}</button>
       <button className="btn-primary" disabled={busy||!slug} type="button" onClick={()=>void execute()}>{plan?"确认写入":"预览技能"}</button></footer>
   </Modal>;
 }

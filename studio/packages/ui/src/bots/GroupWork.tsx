@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { supportsLeadRuntime } from "@amo-studio/protocol";
-import { BriefcaseBusiness, Check, ChevronRight, GitBranch, Plus, X } from "lucide-react";
+import { BriefcaseBusiness, Check, ChevronRight, Cpu, FolderGit2, GitBranch, Lock, Plus, Sparkles, UserCheck, Users, X } from "lucide-react";
 import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, GroupWorkPreview, GroupWorkReceipt, GroupWorkSource,
   ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -68,14 +68,27 @@ export function GroupCard({ card, bots, onOpen, onAppend, onReview, composing }:
   const detail = work.decision?.question || work.evidence?.summary || work.plan?.current || work.latestNote?.text;
   const needsReview = work.activity === "review" && work.evidence?.state === "submitted";
   return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={work.activity}>
-    <header><BriefcaseBusiness size={16}/><strong>{work.title}</strong><span>{work.status}</span></header>
-    <div className="gw-meta">{work.project}<span>·</span><Person bots={bots} id={card.ownerId} name={card.owner}/><WorkProgress card={work}/></div>
-    {detail && <p>{detail}</p>}
-    <footer><small>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>
-      {onAppend && !card.blocked && <button type="button" className="btn-ghost small" disabled={composing} onClick={() => onAppend(card)}><Plus size={13}/>追加要求</button>}
-      {needsReview && <button type="button" className="btn-primary small" onClick={() => onReview(card.taskId)}>去验收</button>}
-      <button type="button" title={card.blocked} className="link-btn" onClick={() => onOpen(card.taskId, card.sessionId)}>
-        查看任务<ChevronRight size={14}/></button>
+    <header>
+      <span className="gw-card-icon" aria-hidden="true"><BriefcaseBusiness size={14}/></span>
+      <strong>{work.title}</strong>
+      <span className="gw-card-status">{work.status}</span>
+    </header>
+    <div className="gw-card-body">
+      <div className="gw-meta">
+        <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{work.project}</span>
+        <Person bots={bots} id={card.ownerId} name={card.owner}/>
+        <WorkProgress card={work}/>
+      </div>
+      {detail && <p>{detail}</p>}
+    </div>
+    <footer>
+      <small className="gw-receipt-line" data-state={receipt.state}>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>
+      <div className="gw-card-actions">
+        {onAppend && !card.blocked && <button type="button" className="btn-ghost small" disabled={composing} onClick={() => onAppend(card)}><Plus size={13}/>追加要求</button>}
+        {needsReview && <button type="button" className="btn-primary small" onClick={() => onReview(card.taskId)}>去验收</button>}
+        <button type="button" title={card.blocked} className="btn-ghost small gw-open-task" onClick={() => onOpen(card.taskId, card.sessionId)}>
+          查看任务<ChevronRight size={14}/></button>
+      </div>
     </footer>
   </section>;
 }
@@ -119,11 +132,18 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
     finally { sending.current = false; block(false); }
   }
   return <form className="gw-follow" aria-label="给主控追加要求" onSubmit={e => { e.preventDefault(); void send(); }}>
-    <header><span>追加到</span><strong>{current?.title ?? "暂不可用"}</strong>{current && <Person bots={bots} id={current.ownerId} name={current.owner}/>}
-      <button type="button" disabled={busy} className="bot-icon-button" aria-label="取消追加" onClick={()=>{remember("");ctx.onClose();}}><X size={15}/></button></header>
-    <textarea autoFocus rows={2} className="field" aria-label="追加要求" maxLength={6000} value={text} disabled={busy}
-      placeholder="写下本次要补充的要求…" onChange={e => { remember(e.target.value); set(e.target.value); fail(""); }}/>
-    <footer>{issue || error ? <span role="alert" className="form-error">{issue || error}</span> : <small>只发给原任务主控，群里不广播</small>}
+    <header>
+      <span className="gw-follow-badge"><Sparkles size={11} aria-hidden="true"/>定向追加</span>
+      <span className="gw-follow-arrow">追加到</span>
+      <strong>{current?.title ?? "暂不可用"}</strong>
+      {current && <Person bots={bots} id={current.ownerId} name={current.owner}/>}
+      <button type="button" disabled={busy} className="bot-icon-button" aria-label="取消追加" onClick={()=>{remember("");ctx.onClose();}}><X size={15}/></button>
+    </header>
+    <div className="gw-follow-input-wrap">
+      <textarea autoFocus rows={2} className="field" aria-label="追加要求" maxLength={6000} value={text} disabled={busy}
+        placeholder="写下本次要补充的要求，将直接送达原任务主控…" onChange={e => { remember(e.target.value); set(e.target.value); fail(""); }}/>
+    </div>
+    <footer>{issue || error ? <span role="alert" className="form-error">{issue || error}</span> : <small className="gw-follow-privacy"><Lock size={12} aria-hidden="true"/>只发给原任务主控，群里不广播</small>}
       {changed && current && !current.blocked ? <button type="button" disabled={busy} className="btn-ghost small"
         onClick={() => { remember(text,current.recipientKey); retarget(current); fail(""); }}>确认当前接收方</button> :
         <button className="btn-primary small" disabled={busy || !text.trim() || !!issue}>{busy ? "正在发送…" : "发送追加要求"}</button>}</footer>
@@ -211,54 +231,110 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; posts: 
     finally { locked.current = false; block(false); }
   }
   const previewTitle = review ? "核对交办内容" : "按这个方案开工";
-  return <Modal portal className="gw-dialog" label={previewTitle} busy={busy} onClose={ctx.onClose} closeOnBackdrop={false}>
-    <header><BriefcaseBusiness size={18}/><strong>{previewTitle}</strong>
-      <button type="button" className="bot-icon-button" aria-label="关闭" disabled={busy} onClick={ctx.onClose}><X size={17}/></button></header>
-    <div className="gw-body">
-      {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="link-btn" onClick={reload}>重试</button></p>}
-      {!board && !loadError && <p>正在核对项目和主控…</p>}
-      {board && !board.projects.length && <p className="form-error">本群没有可用项目，请检查成员的工作范围和项目授权。</p>}
-      {review ? <>
-        <div className="gw-summary"><small>{review.plan.project} · {!creating ? "追加到原任务" : kind === "execute" ? "独立执行 · 原项目目录" : tree ? "新建主控任务 · 独立工作树" : "新建主控任务 · 原项目目录"}</small>
-          <strong>{review.plan.title}</strong>{creating && kind === "local" && local ? <LocalProfile profile={local}/> :
-            <Person bots={bots} id={review.plan.botId} name={review.plan.recipient} profiles={creating ? profiles : undefined}/>}</div>
-        <div className="gw-label">发送内容</div><pre>{review.plan.message}</pre>
-        {!canStart && <p className="form-error">目标已变化，请返回重新选择。</p>}
-      </> : <>
+  const modeOptions = [
+    { key: "lead" as const, label: "成员带队", hint: "拆解派工", icon: Users },
+    { key: "execute" as const, label: "成员独立做", hint: "单人直出", icon: UserCheck },
+    { key: "local" as const, label: "本地主控", hint: "本机编排", icon: Cpu },
+  ];
+  return <Modal portal className={`gw-dialog gw-work-studio${review ? " is-review" : ""}`} label={previewTitle} busy={busy} onClose={ctx.onClose} closeOnBackdrop={false}>
+    <header className="gw-studio-head">
+      <span className="gw-head-badge" aria-hidden="true"><BriefcaseBusiness size={17}/></span>
+      <div className="gw-head-text">
+        <strong>{previewTitle}</strong>
+        <small>{review ? "确认接收方、工作目录与最终指令后正式建卡" : "整理群聊讨论结论，交办为可执行任务"}</small>
+      </div>
+      <button type="button" className="bot-icon-button" aria-label="关闭" disabled={busy} onClick={ctx.onClose}><X size={17}/></button>
+    </header>
+    {review ? <div className="gw-body gw-review-body">
+      <div className="gw-review-banner">
+        <div className="gw-review-pills">
+          <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{review.plan.project}</span>
+          <span className="gw-meta-chip">{!creating ? "追加到原任务" : kind === "execute" ? "成员独立做" : kind === "local" ? "本地主控" : "成员带队"}</span>
+          {creating && <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{kind === "execute" || !tree ? "原项目目录" : "独立工作树"}</span>}
+        </div>
+        <strong className="gw-review-title">{review.plan.title}</strong>
+        <div className="gw-review-assignee">
+          <span className="gw-review-assignee-label">接收方</span>
+          {creating && kind === "local" && local ? <LocalProfile profile={local}/> :
+            <Person bots={bots} id={review.plan.botId} name={review.plan.recipient} profiles={creating ? profiles : undefined}/>}
+        </div>
+      </div>
+      <div className="gw-preview-box gw-review-message">
+        <span className="gw-preview-label">将发送的完整指令</span>
+        <pre>{review.plan.message}</pre>
+      </div>
+      {!canStart && <p className="form-error">目标已变化，请返回重新选择。</p>}
+    </div> : <div className="gw-studio-split">
+      <div className="gw-studio-main">
+        {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="link-btn" onClick={reload}>重试</button></p>}
+        {!board && !loadError && <p className="gw-loading">正在核对项目和主控…</p>}
+        {board && !board.projects.length && <p className="form-error">本群没有可用项目，请检查成员的工作范围和项目授权。</p>}
+        {creating && <label className="gw-label gw-title-field">
+          <span>任务名称</span>
+          <input className="field" value={title} maxLength={100} placeholder={short(text, 40) || "输入任务标题，留空则取要求前 40 字"} onChange={e => rename(e.target.value)}/>
+        </label>}
+        <label className="gw-label gw-req-field">
+          <span>本次要求</span>
+          <textarea className="field" rows={5} maxLength={6000} value={text} autoFocus
+            placeholder="写清要做出什么、验收标准以及需要保留的部分…" onChange={e => write(e.target.value)}/>
+        </label>
         <Materials sources={sources} posts={posts} bots={bots} onChange={select}/>
-        <label className="gw-label">本次要求<textarea className="field" rows={3} maxLength={6000} value={text} autoFocus
-          placeholder="要做出什么，需要保留什么？" onChange={e => write(e.target.value)}/></label>
-        <label className="gw-label">执行项目<select className="field" value={project?.id ?? ""} onChange={e => changeProject(e.target.value)}>
-          <option value="" disabled>选择项目</option>{board?.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      </div>
+      <aside className="gw-studio-rail" aria-label="交办设置">
+        <label className="gw-label">
+          <span>执行项目</span>
+          <select className="field" value={project?.id ?? ""} onChange={e => changeProject(e.target.value)}>
+            <option value="" disabled>选择项目</option>{board?.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
         {project && <>
-          {roots.length > 0 && <div className="gw-switch">
-            <button type="button" aria-pressed={!creating} onClick={() => choose("existing")}>追加到原任务</button>
-            <button type="button" aria-pressed={creating} onClick={() => choose("new")}>新建任务</button>
+          {roots.length > 0 && <div className="gw-rail-section">
+            <span className="gw-rail-heading">交办去向</span>
+            <div className="gw-switch">
+              <button type="button" aria-pressed={!creating} onClick={() => choose("existing")}>追加到原任务</button>
+              <button type="button" aria-pressed={creating} onClick={() => choose("new")}>新建任务</button>
+            </div>
           </div>}
           {creating ? <>
-            <label className="gw-label">任务名称<input className="field" value={title} maxLength={100} placeholder={short(text, 40) || "默认使用本次要求的前 40 字"} onChange={e => rename(e.target.value)}/></label>
-            <div className="gw-switch">{(["lead","execute","local"] as const).map(k => <button key={k} type="button" aria-pressed={k === kind}
-              onClick={() => assign(k)}>{{ lead:"成员带队", execute:"成员独立做", local:"本地主控" }[k]}</button>)}</div>
-            {kind === "local" ? <div className="gw-scroll">{channels.map(p => <Pick key={p.id} active={profileId === p.id} onPick={() => pick(p.id)}>
-              <LocalProfile profile={p}/></Pick>)}{!channels.length && <small>没有可用的主控渠道。</small>}</div> :
-            <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} active={b.id === botId} onPick={() => nominate(b.id)}>
-              <Person id={b.id} bots={bots} profiles={profiles}/></Pick>)}</div>
-            }
-            {kind !== "local" && !people?.length && <small>没有可用成员，请检查项目授权和模型渠道。</small>}
-            {kind !== "execute" && <label className="gw-tree"><input type="checkbox" checked={tree} onChange={e => checkout(e.target.checked)}/><GitBranch size={14}/>使用独立工作树</label>}
-          </> : <>
+            <div className="gw-rail-section">
+              <span className="gw-rail-heading">执行方式</span>
+              <div className="gw-mode-grid">
+                {modeOptions.map(({ key: k, label, hint, icon: Icon }) => (
+                  <button key={k} type="button" className="gw-mode-card" aria-label={label} aria-pressed={k === kind} onClick={() => assign(k)}>
+                    <span className="gw-mode-icon" aria-hidden="true"><Icon size={15}/></span>
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="gw-rail-section gw-rail-grow">
+              <span className="gw-rail-heading">{kind === "local" ? "选择本地主控渠道" : kind === "lead" ? "指定带队成员" : "指定执行成员"}</span>
+              {kind === "local" ? <div className="gw-scroll">{channels.map(p => <Pick key={p.id} active={profileId === p.id} onPick={() => pick(p.id)}>
+                <LocalProfile profile={p}/></Pick>)}{!channels.length && <small>没有可用的主控渠道。</small>}</div> :
+              <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} active={b.id === botId} onPick={() => nominate(b.id)}>
+                <Person id={b.id} bots={bots} profiles={profiles}/></Pick>)}</div>}
+              {kind !== "local" && !people?.length && <small>没有可用成员，请检查项目授权和模型渠道。</small>}
+            </div>
+            {kind !== "execute" && <label className="gw-tree-card">
+              <input type="checkbox" checked={tree} onChange={e => checkout(e.target.checked)}/>
+              <GitBranch size={15} aria-hidden="true"/>
+              <span className="gw-tree-copy"><strong>使用独立工作树</strong><small>隔离改动，不污染当前工作目录</small></span>
+            </label>}
+          </> : <div className="gw-rail-section gw-rail-grow">
+            <span className="gw-rail-heading">选择要追加的主控任务</span>
             <input className="field" aria-label="搜索原主控" placeholder="搜索任务名称或编号" type="search" value={query}
               onChange={e => { filter(e.target.value); choose("existing"); }}/>
             <div className="gw-scroll">{matches.map(t => <Pick key={t.taskId} active={t.taskId === mode} disabled={!!t.blocked} onPick={() => choose(t.taskId)}>
               <strong>{t.title}</strong><small><Person bots={bots} id={t.ownerId} name={t.owner}/> · {t.taskId.slice(-6)} {t.blocked}</small></Pick>)}
               {!matches.length && <small>没有匹配的主控任务。</small>}</div>
-          </>}
+          </div>}
         </>}
-      </>}
-    </div>
+      </aside>
+    </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <footer><small>仅发送本次要求和选中内容</small>
-      <button type="button" className="btn-ghost small" disabled={busy} onClick={() => { if (review) confirm(undefined); else ctx.onClose(); }}>{review ? "返回修改" : "取消"}</button>
+    <footer className="gw-studio-foot"><small>仅发送本次要求和选中内容，不含群内其他闲聊</small>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={() => { if (review) confirm(undefined); else ctx.onClose(); }}>{review ? "返回修改" : "取消"}</button>
       <button type="button" className="btn-primary" disabled={busy || !canStart} onClick={() => void submit()}>{busy ? "正在处理…" : button}</button>
     </footer>
   </Modal>;

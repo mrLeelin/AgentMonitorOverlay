@@ -754,7 +754,16 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     {selected && dialog?.mode === "details" && <Modal portal backdropClassName={showSparse ? "confirm-backdrop wt-sparse-layer" : "confirm-backdrop"}
       className={showSparse ? "confirm-modal wt-sparse-dialog" : "confirm-modal"} busy={working}
       label="工作树详情" onClose={() => setDialog(undefined)}>
-      <span className="modal-title">{selected.name}</span>
+      {showSparse ? <div className="wt-sparse-modal-head">
+        <div className="wt-sparse-modal-lead">
+          <span className="sparse-head-badge" aria-hidden="true"><GitBranch size={16} /></span>
+          <div className="sparse-header-titles">
+            <span className="modal-title">{selected.name}</span>
+            <small>{selected.workspace} · {selected.branch ?? "分离 HEAD"} · {selected.head.slice(0, 7)}</small>
+          </div>
+        </div>
+        <button type="button" className="bot-icon-button" aria-label="关闭窗口" disabled={working} onClick={() => setDialog(undefined)}><X size={16} /></button>
+      </div> : <span className="modal-title">{selected.name}</span>}
       {showSparse ? <div className="wt-sparse-columns">
         <div className="wt-sparse-facts"><WorktreeDetails entry={selected} /></div>
         <SparseCheckoutDetails key={selected.id + selected.head} entry={selected} link={link} working={working} onWorking={setWorking} refresh={refresh} />

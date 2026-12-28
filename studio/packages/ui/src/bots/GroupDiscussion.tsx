@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MessagesSquare } from "lucide-react";
+import { MessagesSquare, X } from "lucide-react";
 import { acceptsBotMessages, type BotGroupPost, type BotRequest, type DiscussionInput, type DiscussionPreview, type DiscussionSource } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -49,28 +49,41 @@ function DiscussionDialog({link,origin,original,image,close}:{link:HostLink;orig
     } catch (e) { fail(e instanceof Error ? e.message : String(e)); confirm(undefined); }
     finally { block(false); }
   }
-  return <Modal portal label="发到群里讨论" backdropClassName="gw-over-outcome" className="gw-dialog" busy={busy} closeOnBackdrop={false} onClose={close}>
-    <header><MessagesSquare size={18}/><strong>发到群里讨论</strong></header>
-    <div className="gw-body">
-      <label className="gw-label">讨论群<select className="field" value={group?.id ?? ""} disabled={busy || !!ready} onChange={e=>{pick(e.target.value); choose([]);}}>
-        <option value="" disabled>选择群组</option>
-        {groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
-      </select></label>
-      {!groups.length && <small>请先在机器人侧栏创建群组。</small>}
-      {group && <><div className="gw-label">邀请谁回复</div>
-        <div className="gw-scroll">{members.map(b=><label key={b.id} className="gw-tree">
-          <input type="checkbox" disabled={busy || !!ready} checked={ids.includes(b.id)} onChange={e=>choose(e.target.checked?[...ids,b.id]:ids.filter(id=>id!==b.id))}/>
-          <BotAvatar botId={null} name={b.name} avatar={b.avatar} size={22}/>{b.name}
-        </label>)}</div></>}
-      <div className="gw-summary">群成员都能看到公开内容，以后加入的成员也可能读到。仅勾选的成员收到本次提问。请删去私密信息。</div>
-      {ready ? <pre>{ready.plan.text}</pre> : <label className="gw-label">公开内容<textarea value={text} autoFocus disabled={busy} rows={6} maxLength={6000} className="field"
-        placeholder="写清要讨论的问题，只保留必要的摘录" onChange={e=>edit(e.target.value)}/></label>}
-      {image && !ready && <label className="gw-tree"><input type="checkbox" checked={includeImage} disabled={busy} onChange={e=>attach(e.target.checked)}/>附上此版图片快照</label>}
-      {(ready?.plan.image || includeImage && image) && <img className="gw-image" src={attachmentUrl(link,ready?.plan.image ?? image!)} alt="本次讨论的快照"/>}
-      {!image && source.kind==="outcome" && <small>只发文字和版本标记，不附当前文件。要附图，请先保存图片快照。</small>}
+  return <Modal portal label="发到群里讨论" backdropClassName="gw-over-outcome" className="gw-dialog gw-work-studio" busy={busy} closeOnBackdrop={false} onClose={close}>
+    <header className="gw-studio-head">
+      <span className="gw-head-badge" aria-hidden="true"><MessagesSquare size={17}/></span>
+      <div className="gw-head-text">
+        <strong>发到群里讨论</strong>
+        <small>{ready ? "核对即将公开到群里的讨论摘要" : "摘录问题发到群聊，选定成员回复后可带回原处"}</small>
+      </div>
+      <button type="button" className="bot-icon-button" aria-label="关闭" disabled={busy} onClick={close}><X size={17}/></button>
+    </header>
+    <div className="gw-studio-split">
+      <div className="gw-studio-main">
+        {ready ? <div className="gw-preview-box gw-review-message"><span className="gw-preview-label">将发送的内容</span><pre>{ready.plan.text}</pre></div> :
+          <label className="gw-label gw-req-field"><span>公开内容</span><textarea value={text} autoFocus disabled={busy} rows={7} maxLength={6000} className="field"
+            placeholder="写清要讨论的问题，只保留必要的摘录" onChange={e=>edit(e.target.value)}/></label>}
+        {image && !ready && <label className="gw-tree-card"><input type="checkbox" checked={includeImage} disabled={busy} onChange={e=>attach(e.target.checked)}/>
+          <span className="gw-tree-copy"><strong>附上此版图片快照</strong><small>随讨论消息一并展示给群成员</small></span></label>}
+        {(ready?.plan.image || includeImage && image) && <img className="gw-image" src={attachmentUrl(link,ready?.plan.image ?? image!)} alt="本次讨论的快照"/>}
+        {!image && source.kind==="outcome" && <small>只发文字和版本标记，不附当前文件。要附图，请先保存图片快照。</small>}
+      </div>
+      <aside className="gw-studio-rail" aria-label="讨论对象">
+        <label className="gw-label"><span>讨论群</span><select className="field" value={group?.id ?? ""} disabled={busy || !!ready} onChange={e=>{pick(e.target.value); choose([]);}}>
+          <option value="" disabled>选择群组</option>
+          {groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+        </select></label>
+        {!groups.length && <small>请先在机器人侧栏创建群组。</small>}
+        {group && <div className="gw-rail-section gw-rail-grow"><span className="gw-rail-heading">邀请谁回复</span>
+          <div className="gw-scroll gw-check-list">{members.map(b=><label key={b.id} className="gw-tree">
+            <input type="checkbox" disabled={busy || !!ready} checked={ids.includes(b.id)} onChange={e=>choose(e.target.checked?[...ids,b.id]:ids.filter(id=>id!==b.id))}/>
+            <BotAvatar botId={null} name={b.name} avatar={b.avatar} size={22}/><span>{b.name}</span>
+          </label>)}</div></div>}
+        <div className="gw-summary gw-notice">群成员都能看到公开内容，以后加入的成员也可能读到。仅勾选的成员收到本次提问。请删去私密信息。</div>
+      </aside>
     </div>
     {error && <p role="alert" className="form-error">{error}</p>}
-    <footer><small>{ready?.plan.version || "只讨论，不开工"}</small>
+    <footer className="gw-studio-foot"><small>{ready?.plan.version || "只讨论，不开工"}</small>
       <button className="btn-ghost" type="button" disabled={busy} onClick={()=>{if (ready) confirm(undefined); else close();}}>{ready?"返回修改":"取消"}</button>
       <button className="btn-primary" type="button" disabled={busy || !text.trim() || !group || !ids.length || ids.some(id=>!members.some(m=>m.id===id))}
         onClick={()=>void submit()}>{ready?"确认发到群里":"预览讨论"}</button>
