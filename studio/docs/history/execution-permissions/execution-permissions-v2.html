@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>历史原型 · 执行权限 · 机器人与任务完整设计</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101116;--surface:#090a0e;--card:#111217;--control:#191a21;--text:#f1f2f7;--muted:#a8abb9;--line:#2a2c36;--stroke:#393c48;--accent:#9bacff;--soft:#202747;--cta:#5066df;--ok:#68d7b3;--warn:#ffca80;--tint:#302419;--shadow:#0005}
+:root[data-theme="light"]{color-scheme:light;--bg:#e9ebf2;--surface:#fafbfe;--card:#fff;--control:#f2f3f8;--text:#1b1d2a;--muted:#5f6373;--line:#dfe2eb;--stroke:#c9cedd;--accent:#374fbc;--soft:#e9eeff;--cta:#3c56c9;--ok:#067853;--warn:#885319;--tint:#fff5e3;--shadow:#1f2f5112}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,"Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;accent-color:var(--cta)}
+button,select{border:1px solid var(--stroke);border-radius:8px;min-height:35px;padding:6px 12px;background:var(--control);cursor:pointer;font-weight:500;font-size:13px}
+button:hover:not(:disabled),select:hover:not(:disabled){border-color:var(--accent)}
+button:disabled,select:disabled{cursor:default;opacity:.48}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{background:var(--cta);color:white;border-color:var(--cta);font-weight:600}
+button.link{color:var(--accent);background:transparent;border:0;padding:4px 0;min-height:26px}
+button.link:hover{text-decoration:underline}
+button.quiet{background:transparent;border:0;padding:4px 8px;min-height:28px;color:var(--muted)}
+button.quiet:hover{color:var(--text);background:var(--control)}
+select{max-width:100%;text-overflow:ellipsis}
+input[type=checkbox]{margin:0;width:16px;height:16px;flex:none}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}
+h1{font-size:23px;font-weight:650;letter-spacing:.02em}
+h2{font-size:17px;font-weight:600}
+h3,strong{font-size:14px;font-weight:600}
+small,.sub{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.row,.split{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.split{justify-content:space-between}
+.brand{color:var(--text);display:flex;align-items:center;gap:9px;font-weight:600}
+.bar,main{width:min(1152px,calc(100% - 44px));margin:auto}
+.bar{padding:21px 2px 15px;color:var(--muted);font-size:13px}
+.bar svg{color:var(--accent)}
+main{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 70px var(--shadow);margin-bottom:25px}
+header{padding:18px 25px;border-bottom:1px solid var(--line)}
+.crumb{color:var(--muted);font-size:12px;letter-spacing:.04em}
+.marker{display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:7px;background:var(--soft);color:var(--accent);padding:4px 9px}
+
+:root{--blue-soft:#172039;--faint:#0e0f14}
+:root[data-theme=light]{--blue-soft:#eaf0ff;--faint:#f3f5fb}
+body{font-size:14px;line-height:1.6}
+button,select{min-width:0;white-space:normal}
+.label,.kicker{font-size:12px;color:var(--muted);font-weight:500}
+header h1{font-size:21px;line-height:1.35}
+main{overflow:hidden}
+.layout{display:grid;grid-template-columns:184px minmax(0,1fr);min-height:620px}
+aside{background:var(--faint);border-right:1px solid var(--line);padding:18px 11px;display:flex;flex-direction:column;gap:6px}
+aside button{width:100%;background:transparent;border:0;text-align:left;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:9px;line-height:1.35;font-size:14px}
+aside button svg,.brand svg,.icon{width:18px;height:18px;flex:none;vertical-align:middle}
+aside button[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--soft);color:var(--accent);font-weight:600}
+aside button:hover,.seg button:hover{background:var(--control)}
+aside .label{margin:6px 12px 3px}
+aside hr{border:0;border-top:1px solid var(--line);margin:12px 9px}
+aside .end{margin-top:auto;padding:32px 12px 6px}
+#stage{min-width:0;padding:24px 28px 28px}
+.panel,.entry{background:var(--card);border-radius:12px;border:1px solid var(--line);min-width:0}
+.panel{overflow:hidden}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.top h2{font-size:21px;letter-spacing:.01em}
+.sub,.faint,small{font-size:13px;line-height:1.6;color:var(--muted)}
+.accent{color:var(--accent)}
+.warn{color:var(--warn)}
+.good{color:var(--ok)}
+.seg{display:inline-flex;flex-wrap:wrap;padding:3px;background:var(--faint);border:1px solid var(--line);border-radius:10px;gap:3px}
+.seg button{background:none;border:0;padding:6px 11px;display:inline-flex;gap:8px;align-items:center;min-height:31px}
+.bot-avatar{display:inline-grid;place-items:center;vertical-align:middle;flex:none;border-radius:50%;background:hsl(var(--avatar-hue) 39% 87%);color:hsl(var(--avatar-hue) 51% 22%);line-height:1}
+.bot-avatar-face{width:78%;height:78%}
+.person{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;font-weight:600}
+.mark{display:inline-flex;align-items:center;font-size:12px;line-height:1.5;padding:3px 8px;border-radius:6px;color:var(--muted);background:var(--control)}
+.mark.good{background:color-mix(in srgb,var(--ok) 11%,transparent);color:var(--ok)}
+.mark.warn{color:var(--warn);background:var(--tint)}
+.mark.accent{background:var(--soft);color:var(--accent)}
+.callout{padding:15px 17px;border-radius:11px;background:var(--blue-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));margin:14px 0}
+.callout p{font-size:13px;margin-top:4px}
+.tone{background:var(--tint);color:var(--warn);border-color:transparent}
+div[role=status]{font-size:13px;color:var(--ok);margin:0 0 16px}
+.group{margin:20px 0 9px}
+.group h3{font-size:14px}
+.field{display:grid;grid-template-columns:minmax(0,1fr) minmax(175px,30%);align-items:center;gap:12px;padding:13px 16px}
+.field+.field,.result+.result,.log+.log{border-top:1px solid var(--line)}
+.field select{width:100%;height:38px}
+.result{display:grid;grid-template-columns:130px minmax(135px,0.8fr) minmax(0,1.8fr);align-items:center;gap:15px;padding:12px 16px}
+.result .mark{justify-self:start}
+.result strong{font-size:13px}
+.result .sub,.field small{font-size:12.5px}
+.result.heading{background:var(--control);font-size:12px;color:var(--muted);padding-block:8px}
+.cfg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cfg>.panel,.entry{padding:15px 17px}
+.summary{display:grid;gap:12px;grid-template-columns:repeat(3,1fr);margin:14px 0}
+.summary .entry{border-top:3px solid var(--accent)}
+.summary .entry:nth-child(2){border-top-color:var(--ok)}
+.summary .entry:nth-child(3){border-top-color:var(--warn)}
+.summary h3{font-size:17px;margin:5px 0 8px}
+.summary p{font-size:13px;color:var(--muted)}
+.summary .link{margin-top:8px}
+.check{display:flex;align-items:flex-start;gap:9px;padding:7px 0;font-size:13px;overflow-wrap:anywhere}
+.check input{margin-top:3px}
+.pick{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--line);font-size:13px}
+.pick:first-child{border-top:0}
+.pick.sel{background:color-mix(in srgb,var(--accent) 5%,var(--card))}
+.pick .check{font-weight:550}
+.pick small{font-size:12px;font-weight:400}
+.pick .link{font-size:12px}
+.strip{padding:12px 16px}
+.footer{margin-top:16px}
+.spaced{margin-top:13px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips button{min-height:31px;padding:4px 10px}
+.log{padding:16px 18px}
+.log p{font-size:13px;color:var(--muted)}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--accent);font-size:13px;padding:6px 0}
+details>p{font-size:13px;margin:8px 0;color:var(--muted)}
+dialog{color:var(--text);background:var(--surface);border:1px solid var(--stroke);border-radius:16px;box-shadow:0 15px 80px var(--shadow);padding:21px;width:min(600px,calc(100% - 24px));max-height:88dvh;overflow-y:auto}
+dialog[open]{display:flex;flex-direction:column}#content{min-height:0;overflow:auto;padding-right:6px}dialog::backdrop{background:#0009;backdrop-filter:blur(4px)}
+dialog h2{font-size:18px}
+dialog .actions{margin-top:18px;justify-content:end}
+.detail{padding:11px 0;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.detail .sub{margin-top:3px}
+#manual{min-width:0;padding:22px 27px 32px}
+#manual details{padding:12px 16px;background:var(--card);border-radius:11px;border:1px solid var(--line)}
+#manual summary{font-size:16px;color:var(--text);font-weight:600;padding:4px 0}
+#manual details[open] summary{color:var(--accent)}
+#manual li{margin:7px 0}
+#manual p,#manual li{font-size:14px;color:var(--text);line-height:1.8}
+#manual table{border-collapse:collapse;width:100%;margin:12px 0 17px;font-size:13px;word-break:normal;overflow-wrap:anywhere;line-height:1.7}
+#manual th,#manual td{padding:10px 9px;text-align:left;vertical-align:top;border:1px solid var(--line)}
+#manual th{background:var(--control)}
+#manual h3{margin:16px 0 9px;font-size:15px}
+#manual ol,#manual ul{padding-left:22px}
+#manual code{color:var(--accent)}
+#manual hr{border:0;border-top:1px solid var(--line)}
+#manual strong{font-size:inherit}
+[hidden]{display:none!important}
+@media(max-width:880px){
+ .bar,main{width:calc(100% - 24px)}
+ .layout{display:block}aside{border:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;gap:5px;padding:9px 12px}aside button{width:auto;gap:6px;padding:8px 10px;font-size:13px}
+ aside hr,aside .label,aside .end{display:none}#stage,#manual{padding:18px}
+}
+@media(max-width:610px){
+ .summary,.cfg,.field{grid-template-columns:1fr}
+ .result{grid-template-columns:1fr 1.25fr;gap:4px 8px;padding:11px 13px}
+ .result .sub{grid-column:1/-1}.result.heading{display:none}
+ .pick{grid-template-columns:1fr 1fr;gap:7px}
+ .pick>label{grid-column:1/-1}.pick.heading{display:none}
+ .pick>div:before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}
+ #stage,#manual{padding:13px}
+ #manual details{padding:10px}
+ #manual tr{display:block;border-top:1px solid var(--line);padding:7px 0}#manual td{border:0;display:block;padding:3px}#manual td:first-child{font-weight:600;color:var(--accent)}#manual thead{display:none}
+ #manual th{display:none}
+ .bar{padding:10px 1px}.brand{font-size:12px}.bar .sub{display:none}
+ .top{align-items:start}.top h2{font-size:18px}
+ .field,.cfg>.panel{padding:12px}
+ .seg button{padding:5px 8px}
+ .panel select{width:100%}.marker{font-size:11px}
+ header{padding:14px}header h1{font-size:18px}
+ .actions button{flex:1}
+}
+@media(pointer:coarse){button,.chips button,.seg button,select,.check{min-height:42px}}
+</style>
+</head>
+<body>
+<div class="bar split">
+  <div class="brand">AMO Studio <span class="sub">／　执行权限完整设计</span></div>
+  <div class="row"><button class="quiet" id="theme">切换浅色</button><button class="quiet" id="reset">重置演示</button></div>
+</div>
+<main>
+<header class="split"><div><p class="crumb">设置　/　项目与权限</p><h1>执行权限</h1></div><span class="marker">历史原型 02 · 不写入 Studio</span></header>
+<div class="layout">
+<aside aria-label="方案导航" id="nav"></aside>
+<section id="stage" aria-label="交互原型"></section>
+<section id="manual" aria-label="全部规则" hidden><div class="top"><div><h2>完整说明</h2><p class="sub">六章覆盖全部角色、页面、权限、渠道、迁移和验收。点击章节展开。</p></div><button id="expand">全部展开</button></div><details open><summary>一、先确定机器人属于什么</summary>
+<p><strong>机器人是一个可以被反复委托的工作身份。</strong> 它有名字、头像、工作范围、模型、职责、技能和记忆。同一个机器人能在不同项目里做不同工作，也能在同一个项目里先带队、再去另一棵任务树独立开发。一次具体执行看它当时的角色和委托来源。</p>
+<table><thead><tr><th>要回答的问题</th><th>谁来决定</th><th>举例</th></tr></thead><tbody><tr><td>谁提出工作</td><td>Host 核实入口及真实操作者</td><td>本人本机、配对设备、上级派工、定时任务、外部工单</td></tr><tr><td>在哪里工作</td><td>项目与任务的实际目录</td><td>SuperCards 的项目原目录或指定工作树</td></tr><tr><td>谁负责</td><td>任务选择的负责人</td><td>直接用模型，或指派一名机器人。参与协作的机器人不自动成为负责人</td></tr><tr><td>负责什么</td><td>当前会话的角色</td><td>普通执行、总主控、下级主控、持卡执行、审核、协作助手</td></tr><tr><td>可以怎么做</td><td>本人授权和适用的限制</td><td>只读、限工作目录写入、越界时询问、完全访问</td></tr><tr><td>通过什么运行</td><td>渠道与工具能力</td><td>Host 核对文件、命令、审批、网络和工具能否兑现，不支持就说明原因</td></tr></tbody></table>
+<p><strong>角色决定查哪一行，机器人限制决定最多能用什么，来源决定这份授权能否使用。</strong> 例如同一个机器人在主聊天里只读，在本人交办的开发卡上允许完全访问，做主控时只协调，审核另一张卡时仍只读。四个状态可同时成立。</p>
+<h3>机器人所有入口如何归类</h3>
+<table><thead><tr><th>用户操作</th><th>实际身份或职责</th><th>用哪条执行规则</th><th>有哪些限制</th></tr></thead><tbody><tr><td>打开机器人主聊天，咨询或问进度</td><td>对话</td><td>机器人自己的聊天设置，新建建议只读</td><td>限授权资料。未选项目只处理对话和已给资料。旧聊天已有写权限需展示为旧授权，可一键收紧</td></tr><tr><td>在主聊天说“帮我把大厅做完”</td><td>独立负责人</td><td>普通开发与测试</td><td>本人首次授权该机器人在该项目独立开工。新建独立任务，在任务里执行，聊天仍可继续</td></tr><tr><td>直接新建普通任务，指定机器人</td><td>独立负责人</td><td>普通开发与测试</td><td>选择负责人时显示这张卡的实际权限。没有上级的执行任务按普通任务处理</td></tr><tr><td>在主聊天说“你带队拆分这件事”</td><td>总主控</td><td>主控亲自修改</td><td>带队资格与独立开工资格分别授权。带队可派工、跟进和验收，亲自修改另算</td></tr><tr><td>总主控再派一位主控协调子模块</td><td>下级主控</td><td>默认只读协调</td><td>只能在本人允许的管理范围内再派工，不能借多派一级扩大权限</td></tr><tr><td>主控派卡给机器人，或从派工组自动选人</td><td>执行卡负责人</td><td>下级开发与测试</td><td>核对项目允许名单、接单范围、持卡人限制和任务本身的授权。换人重算</td></tr><tr><td>让机器人只审查代码、同卡另开助手</td><td>审核或只读助手</td><td>固定只读</td><td>只给结论，不改文件、不代交付。需要跑会写文件的测试时安排明确的测试执行卡</td></tr><tr><td>添加机器人协作、引用经验或技能</td><td>为当前会话提供资料</td><td>沿用当前会话</td><td>不启动新进程，不借用被引用者的模型、文件、账号或外部工具权限</td></tr><tr><td>群聊提及、机器人互相提问、转述</td><td>沟通</td><td>受限问答与资料访问</td><td>由接收消息、协作开关及双方可见范围决定。群聊中的“同意”不能授权外部命令</td></tr><tr><td>设置提醒、跟进状态</td><td>观察</td><td>无项目命令</td><td>只订阅可见事项。验收后自动开工必须另有绑定对象、条件、范围和次数的授权</td></tr><tr><td>巡视、定时、自主工作、收到外部工单</td><td>自动化来源，再区分实际角色</td><td>对应入口的独立授权</td><td>不继承本人本机的完全访问。无人值守需要审批时挂起并通知。自动接单带队只读协调</td></tr><tr><td>给已有任务追加、退回、重开</td><td>回到原卡及现任负责人</td><td>复核原卡权限</td><td>不从发送消息的聊天复制权限。换任、改项目、交付已锁定时先核对当前关系</td></tr></tbody></table>
+<h3>主控只有只读，能否派出完全访问的执行卡</h3>
+<p>可以，前提是本人已授权这个项目、任务范围和相应执行人。主控仅使用已存在的派工授权。它不能用自己的身份给自己、下级或另一个机器人新授完全访问。</p>
+<ul>
+<li><strong>允许给谁派工</strong>由项目可用名单、授权的委托范围和当前任期决定。</li>
+<li><strong>主控自己能否改文件</strong>由主控设置、消息来源、回合用途和工作树占用决定。</li>
+<li><strong>执行人实际能否运行命令</strong>由执行卡规则及该执行人自己的限制决定。一个限制为只读的执行人不能接需要写入的工作，可改派合格的执行人。</li>
+<li>同一管理链不能自己验收自己的交付。只有明确的交接能变更负责人，协作和提醒不会取得交付权。</li>
+</ul></details><details ><summary>二、设置页面和所有入口</summary>
+<p>保留一个菜单「设置 → 项目与权限 → 执行权限」。原“主控读写权限”搜索词和旧链接定位到主控行。全局与按项目采用同一页面，切换范围即可。新设计只保留四个主视图。</p>
+<table><thead><tr><th>视图</th><th>平时看到什么</th><th>详细设置</th></tr></thead><tbody><tr><td>执行规则</td><td>全局或选定项目的三行角色设置</td><td>命令联网、项目硬限制、已有主控例外、受影响对象</td></tr><tr><td>机器人</td><td>头像、名称、可用项目、开工与带队资格、实际权限</td><td>机器人 × 项目，按角色收紧，查看授权来源和影响中的任务</td></tr><tr><td>任务与会话</td><td>任务树、主控、负责人、本轮权限、待生效值和原因</td><td>本卡或选择多卡、今后新卡、复测、冲突交接、取消待生效</td></tr><tr><td>授权记录</td><td>何人何时改了什么、是否已生效</td><td>对照原值和生效值，收回正在使用的权限，按版本撤销整批</td></tr></tbody></table>
+<p>其他位置只提供上下文入口。机器人档案、项目设置、主控面板和输入框下面的「执行权限」读写同一份规则。机器人档案的权限入口直接选中这个机器人和项目。主聊天顶栏写「聊天只读」，工作清单逐卡显示实际状态，避免一个总标签误导。所有具体机器人均复用 BotAvatar。具体型号同时显示模型图标、型号与真实思考等级、默认或不支持状态。</p>
+<h3>视图一 · 执行规则</h3>
+<table><thead><tr><th>设置</th><th>推荐初值</th><th>可以选择</th></tr></thead><tbody><tr><td>普通开发与测试</td><td>越界时询问</td><td>跟随全局、只读、限工作目录写入、越界时询问、完全访问</td></tr><tr><td>主控亲自修改</td><td>对本人发起的本地任务，推荐沿用自动读写。旧只读用户保持只读</td><td>只读协调，或本人交办且无冲突时可以写。允许写时默认限目录、命令断网，可明确选择跟随开发权限</td></tr><tr><td>下级开发与测试</td><td>跟随普通开发与测试</td><td>跟随、单独指定可用方式、暂停可写派工。审核卡和同卡助手不受放宽影响</td></tr></tbody></table>
+<p>明确区分“跟随设置”和“固定只读”。主控的写入资格与写入方式用不同的字段。只读协调时，统一权限操作不得把它切成可写。先由本人明确开启写入资格，再选择运行方式。首版主控不提供越界审批，不兼容时明确禁用，不能自动转成完全访问。</p>
+<h3>视图二 · 机器人</h3>
+<p>选定机器人后，显示“在哪个项目”“从哪种入口接活”“这次做什么”。普通用户只需管理三件事，默认无需给每个机器人重复设置所有权限。</p>
+<ol>
+<li><strong>工作范围。</strong> 取项目可接卡名单与机器人个人范围的交集。可以继承项目名单、只选部分项目或全部关闭。能查看、能接任务和能读磁盘分开显示。停用后不再接新工作，正在运行的工作进入收回流程。</li>
+<li><strong>工作资格。</strong> 独立开工、带队、接受派工分别管理。首次交办可在同一张确认卡里完成资格和执行范围确认，显示“仅这次”或“以后本项目同类工作”。只接受派工并不取得主动建卡资格。自动接单、自主跟进、定时工作另选来源和条件。已获等价授权时不重复询问。</li>
+<li><strong>个人限制。</strong> 新项目默认跟随任务，可分别收紧为仅审核、仅限目录、最高允许申请单次命令，或禁止命令联网。选择「跟随」不会突破原先批准的能力范围。审批后的临时放行也不得突破硬限制。已限制为只读的主控可以协调已授权的其他执行人。若还要限制它派出的卡，另设“这次委托允许派出哪些工作”，预览列出下级授权上限。</li>
+</ol>
+<p><strong>不把一个“机器人完全访问”开关放在所有项目和角色之上。</strong> 本人在可信项目统一授权时可一次纳入选定名单，清楚显示谁会获得什么。后来加入的机器人、切换后的负责人、从别处转入的卡不能自动获得此前没有明确覆盖的高权限。对一位机器人单独授权只影响选定项目、角色和来源。另一个项目重新判定。</p>
+<table><thead><tr><th>档案中已有项目</th><th>新设计中的归属</th></tr></thead><tbody><tr><td>运行配置中的模型、思考等级、Fast、技能</td><td>仍在档案。模型能力只决定是否能兑现已经获准的方式</td></tr><tr><td>主聊天权限</td><td>只管聊天，个人已设范围保留。纯聊天默认不在项目内直接启动开发命令。需要直接执行时转到有明确身份的任务</td></tr><tr><td>工作范围、自主工作、主聊天首次开工和首次带队</td><td>“工作范围与资格”，可以分别停止跟进、撤销独立开工或撤销带队。收回未来资格与收回现有卡在预览中分开</td></tr><tr><td>机器人接单权限、主控读写里的机器人例外</td><td>“作为执行人”“作为主控”两行。显示来源、旧的项目名单和预期结果，避免把旧接单许可变成跨项目授权</td></tr><tr><td>消息、群聊、主动协作、工单、巡视、定时、技能、资料和记忆</td><td>保留原有业务设置。执行权限只列出影响和跳转。授权收到消息不会同意在本机运行外部内容</td></tr></tbody></table>
+<h3>视图三 · 任务与会话</h3>
+<ul>
+<li><strong>输入框下显示本轮实际状态。</strong> 空闲时写“下轮预计”，运行中显示已核实的实际条件及仍未核实的部分。点击展开工作目录、写入范围、命令沙箱、联网、审批、工具、来源、为什么受限和如何处理。</li>
+<li><strong>默认只预选当前卡。</strong> 从浏览器错误旁进入可选“仅本卡”“选择关联卡”“本次任务及下级”。选卡与授权后续新卡分开。未来范围默认关闭，缩小选择或撤销后清空。项目长期规则只能在明确的项目范围里改变。</li>
+<li><strong>预览按对象逐项比较。</strong> 本次任务树和项目默认分开，列出主控、每张现有卡、未来新卡、固定例外及不支持项。显示原值、目标值、命令联网变化、审批变化、持卡人、何时生效。可取消单张卡。已单独设定的限制默认排除，必须单独解除。即使档位不变，联网扩大也算扩大授权。</li>
+<li><strong>两种互不混淆的动作。</strong> 「采用当前值」只取一次并保持，未来默认改变不跟随。「跟随上级」持续引用同项目规则，但只能用到本人确认的上限。上限变化超过授权时先停下明确提示。只读审核不会借默认升成开发卡。</li>
+<li><strong>原卡复测。</strong> 开发卡报 Chrome 错误时显示失败阶段，如驱动未启动或浏览器通信失败。展示本卡已经联网、命令仍受沙箱限制、浏览器控制工具是否开放。可选“申请单次复测”，显示真实测试命令、目录、脚本版本、子进程和可能影响。没有原生请求时明确标“尚未发起”，保留调整本卡或改派受支持渠道入口。</li>
+</ul>
+<h3>视图四 · 授权记录与收回</h3>
+<p>一次操作一个批次，记录具体范围、原值、授权人、来源、版本、授权期限、涉及的卡和最终结果。回执将项目新卡、当前任务树新卡、主控、既有卡、排除项分别列出。输入框、设置预览、Host、模型说明和记录共用同一份结果。不得保存令牌和敏感命令明文。</p>
+<table><thead><tr><th>状态或操作</th><th>明确语义</th></tr></thead><tbody><tr><td>已保存</td><td>本人完成授权，尚未证明运行时已使用</td></tr><tr><td>待生效</td><td>等待首次启动或下一工作回合。执行中、终端接管、后台命令、Goal 和占用原因分开列出</td></tr><tr><td>线程已核对、回合已下发</td><td>分别记录实际线程设置和本回合请求。没有回显的能力标未核实，强制限制无法确认时不启动</td></tr><tr><td>已验证</td><td>对应的具体行为已实测，例如 Chrome 启动、入口渲染、点击断言分别有结果</td></tr><tr><td>取消待生效</td><td>只撤销明确列出的未执行变更。提示哪些已保存的长期规则仍然有效</td></tr><tr><td>撤销整批</td><td>按批次版本恢复之前的项目、机器人、主控、任务树和卡片选择。遇到其他窗口后续修改，逐项跳过并列出。不覆盖别人后改的值</td></tr><tr><td>收回中</td><td>立即阻止新启动、追加消息、续轮、重试、过期审批和旧终端调用。核实旧回合和后台退出才能释放工作目录。停止超时、连接中断不得冒充已收回</td></tr><tr><td>已收回</td><td>受影响对象逐项核验。已经完成的文件改动、外部请求不会自动撤回。恢复原值若导致权限扩大须另行确认</td></tr></tbody></table></details><details ><summary>三、权限怎样算</summary>
+<h3>运行方式与命令联网分开</h3>
+<table><thead><tr><th>方式</th><th>文件和进程</th><th>命令联网</th><th>审批</th></tr></thead><tbody><tr><td>只读</td><td>只提供可核验的读取操作，能否运行只读命令看渠道</td><td>严格受限任务默认关闭，做不到要标明不支持</td><td>不允许临时变成可写</td></tr><tr><td>限工作目录写入</td><td>沙箱内改任务目录，列出额外可写位置。目录外能否读取单独说明</td><td>按显式设置</td><td>越界直接拒绝</td></tr><tr><td>越界时询问</td><td>常规命令仍在工作区沙箱</td><td>常规命令按设置，单条沙箱外命令可能联网，必须在请求里明示</td><td>本人按真实请求批准，命令和子进程一起说明</td></tr><tr><td>完全访问</td><td>使用本机账号可以访问的文件和程序，可能修改项目以外的文件</td><td>命令不受工作区沙箱断网约束</td><td>不逐项询问。不会因此获得管理员身份或代替本人批准业务操作</td></tr></tbody></table>
+<p>「沙箱内命令断网」和「所有命令必须断网」分开。前者仅描述沙箱内常规命令。后者是项目或个人硬限制，不能与无法保证断网的完全访问、沙箱外审批同时成立。代理、模型服务、原生搜索、外部 MCP、浏览器控制插件和 Host 发消息各有独立能力，不用一个联网开关概括。</p>
+<h3>固定顺序</h3>
+<ol>
+<li>核验真实来源、合法操作者、角色、当前持卡人或主控任期、项目、目录与回合用途。设备直发带附件、群聊、队列和重试都保留原始来源，不用 <code>fromPerson</code> 单独代表本机本人。</li>
+<li>先查有没有资格。未授权接卡、项目不可见或角色失效时阻止接单，不给一份缩水的任务冒充已经执行。只读询问、审核、同卡助手等固定只读。</li>
+<li>从对应角色取偏好。本人固定本卡优先，其次是本次任务树、项目、全局。主控的个人带队例外只作用于主控自己。普通聊天偏好不覆盖任务。独立工作树只改变目录，不改变授权。</li>
+<li>与授权范围、来源、项目和委托上限、机器人限制、角色保护逐项取交集。允许更窄且能完成的任务时明确显示收紧原因。工作必需的能力缺失就暂停并提供改派或本人调整入口。一次命令审批只处理当前请求，不改变整卡。不能把所有维度按一个高低数字比较。</li>
+<li>渠道核对能否满足，工作树核对能否同时写。渠道不支持时不可悄悄放大。主控与同目录执行卡争用时，主控继续协调并展示占用卡。持续手动写授权要经本人选择交还给执行卡。绝不能通过完全访问跳过并发检查。</li>
+<li>预览、保存、入队、启动、恢复和每一次追加都核对版本。换项目、转交、祖先换任、重建同路径工作树、换人、换渠道都令原授权重新判定。权限不相同的消息不得合并进正在运行的更高权限回合。</li>
+</ol></details><details ><summary>四、用 SuperCards 看三种实际选择</summary>
+<p>以下是方案示例。原案例中的七张卡为排查时的历史快照，当时没有持卡机器人。机器人身份对照使用模拟档案，不会改变原卡归属。</p>
+<table><thead><tr><th>目的</th><th>选择</th><th>仍然保持的限制</th></tr></thead><tbody><tr><td>只放行一次大厅复测</td><td>在原卡错误旁申请具体的 Playwright 测试命令，由本人审核</td><td>只处理能核实为单条命令的请求。不能把整个回合或会话授权包装成一次点击</td></tr><tr><td>只解决本次任务</td><td>选大厅开发、战斗原型、独立复测三张，改为越界时询问。确实需要持续运行且信任代码时，可明确改为完全访问</td><td>其他四张、主控、后续新卡和其他项目不动。新回合才使用新策略</td></tr><tr><td>本项目长期开发</td><td>普通开发选完全访问。下级开发跟随。主控保持自动读写。统一时选入明确的原卡和已授权执行人</td><td>固定卡、限制为只读的机器人和严格断网要求不能被覆盖。天狐模型原先命令断网，须列出变化，可在预览里排除</td></tr></tbody></table>
+<h3>同一位机器人换角色</h3>
+<p>假设本人批准它在 SuperCards 独立开工、带队和接卡。普通开发为完全访问，主控自动读写，下级开发跟随普通开发。以下场景不代表任何真实机器人已被授权。</p>
+<table><thead><tr><th>情景</th><th>预期结果</th></tr></thead><tbody><tr><td>私聊“查一下进度”</td><td>查可见卡和资料。聊天仍保持自己的只读设置</td></tr><tr><td>本人说“独立修好大厅”</td><td>已批准此项目及执行范围时，在普通任务中完全访问。没有此次授权时显示待本人授权</td></tr><tr><td>本人说“带队完成战斗模块”</td><td>主控空闲且满足本人工作条件时只在工作目录写。同一工作树有未完成可写卡时只读协调</td></tr><tr><td>上级让它负责另一棵树的开发卡</td><td>已核实项目、来源、角色及执行者范围后，可使用该卡授权。若机器人执行限制为限目录，则不授予完全访问，明确标出差异</td></tr><tr><td>只借用它的技能</td><td>没有独立会话和执行权，不消耗机器人的开工许可</td></tr><tr><td>自动工单要求做同样的事情</td><td>不能复用本机亲自委托的完全访问。按该入口独立授权，否则等待</td></tr><tr><td>它在另一个未获准项目工作</td><td>不可查看或接卡。修改默认项目、换渠道、换任后重新核对，没有授权则等待</td></tr></tbody></table></details><details ><summary>五、其他能力与六个渠道</summary>
+<h3>能力由谁管理</h3>
+<table><thead><tr><th>能力</th><th>与执行权限的关系</th></tr></thead><tbody><tr><td>本地文件和命令</td><td>由本页控制。工作目录、额外读写路径、临时目录和负责路径分开显示。负责路径用于协调，不能当作系统级文件隔离</td></tr><tr><td>浏览器、电脑控制、外部 MCP、原生生图</td><td>独立列出是否有工具、是否已加载、是否可用。能用命令启动临时 Chrome 不代表能控制已有个人浏览器</td></tr><tr><td>Git 和交付</td><td>主控的受限暂存、按本人要求本地提交、一次文档差异审批继续分开。推送、发布、对外发消息和本人验收需另有相应授权。任意本机命令能力下，产品规则不等同于系统级拦截</td></tr><tr><td>Unity 验收、工作树</td><td>继续核对项目、实际目录、实例、占用和交付基线。稀疏或独立检出不自动提权。完全访问也不取得接管用户现场的业务许可</td></tr><tr><td>手机、猩球、定时任务、内部与外部插件</td><td>保留原有按设备、项目、插件、账号、动作和文件范围的授权。这里只显示来源、有效范围和入口，不能由项目完全访问一并授予</td></tr><tr><td>协作、技能、知识和记忆</td><td>按资料可见性和当前角色读取。引用资料不能成为授权，机器人之间的消息也不能当作本人确认</td></tr></tbody></table>
+<h3>渠道兼容性</h3>
+<table><thead><tr><th>渠道</th><th>首版应如何显示与运行</th></tr></thead><tbody><tr><td>Codex</td><td>受管开发卡支持四种方式。普通会话保留旧原生选项的准确说明。主控写入资格与回合方式单独检查。只读询问不继承工作授权</td></tr><tr><td>Claude Code</td><td>主控及符合条件的受管只读卡使用 SDK <code>default</code> 加读取工具清单和实时拦截，普通 <code>plan</code> 另算。这是对旧核对表的更正。自动接受编辑和全部允许都不得称为限目录沙箱</td></tr><tr><td>DeepSeek DSH</td><td>普通会话的沙箱越界可询问，旧受管路径直接拒绝。原生会话无法可靠收紧时停止旧工作并交接到新会话，不能把改配置写为已生效</td></tr><tr><td>DeepSeek API 直连</td><td>按读取工具和开放命令工具两类展示。仅以项目为默认路径不能证明目录隔离</td></tr><tr><td>Antigravity</td><td>普通询问、终端沙箱、跳过审批和专用主控分别展示。文件边界无法确认时不能承诺严格限目录</td></tr><tr><td>Pi</td><td>普通执行只支持完全访问。专用主控可以受限运行。遇到严格只读执行、限目录或按次审批要求时换兼容渠道或停下</td></tr></tbody></table></details><details ><summary>六、迁移、评审整改与首发验收</summary>
+<p><strong>先处理现有缺陷。</strong> 对机器人在受信项目跟随“帮我审批”、可写执行卡已获准联网的组合，现有 Host 撤销后下一工作回合仍下发允许联网。该问题已在隔离环境复现，尚未修复。首发前需要查询、界面、角色说明、缓存、撤销及下发使用同一份结果。原卡恢复、换人、冷启动都要断网回归。</p>
+<table><thead><tr><th>现有设置或风险</th><th>迁移和首发要求</th></tr></thead><tbody><tr><td>主控原四项设置</td><td>主控全局默认、项目覆盖、亲自委托机器人默认、机器人特例原样迁入相应角色。现有自动写保持限目录与命令断网。已有手动授权仍限原线程。保留自动保存和多窗口冲突校验</td></tr><tr><td>机器人原有接单规则</td><td>已明确勾选的项目和角色保留原边界。未入选的项目不能随升级扩大。未配置跟随时不从聊天权限推导新授权。对旧的较宽例外明确显示并允许收紧</td></tr><tr><td>渠道、预设和旧派工</td><td>仅作为兼容默认。不把旧 <code>workspace-write</code> 当作完全访问授权。区分未指定、明确关闭、固定允许和跟随。无法区分的旧记录保留原限制。旧版的联网和审批不能静默扩大</td></tr><tr><td>高权限追加与撤销</td><td>原生回合、追加消息、审批与终端都绑定同一授权版本。失联或停止超时不以本地空闲代替收回。不同来源不得混进旧回合继承它的权限</td></tr><tr><td>审批与线程恢复</td><td>命令审批和整轮、整会话权限请求分别处理。保存新默认不得顺带批准旧请求。旧会话恢复须核对真实策略及目录。新会话接手时，原对话留作历史，执行和交付权同步移交</td></tr><tr><td>排队与回退</td><td>已排队卡的授权快照失效后重新计算，防止新旧设置混用。初次升级就校验数据和执行服务兼容性。旧服务不识别限制时禁止接管。用户在空闲时手动重启</td></tr></tbody></table>
+<h3>交付顺序</h3>
+<ol>
+<li><strong>权限判定与纠错。</strong> 修复已复现的联网撤销，统一工作身份、来源、硬限制、角色偏好、实际能力、占用和回执。预览只读，不取得写入占用。</li>
+<li><strong>首版界面与原卡生效。</strong> 执行规则、机器人、任务与会话、授权记录一起交付。覆盖迁移、撤销、排队、持卡人、原会话恢复和跨渠道保护。未适配的操作只展示真实能力和阻塞原因。</li>
+<li><strong>后续增强。</strong> 仅在能可靠隔离的前提下增加固定浏览器验收程序。它只能使用认可的构建和固定动作，不能把任意脚本当作“只允许浏览器”。</li>
+</ol>
+<h3>必过场景</h3>
+<ul>
+<li>同一机器人分别用主聊天、独立任务、主控、执行卡、只读复核、自动接单、不同项目测试。未授予工作资格时不能开工，授权给 A 的能力不能流向 B。</li>
+<li>主控为只读时仍可派已授权的任务。主控先设只读再统一项目不能顺带切回可写。主控亲自改完后，等后台结束才把同一工作树交给执行卡。</li>
+<li>单卡收紧后批量统一保持固定。恢复跟随时即使命令模式相同，也能看见联网变化。撤销待生效后只选三张，不能再携带未来新卡范围。</li>
+<li>项目、任务树和个人例外同时存在时，预览、确认、实际启动与记录一致。两窗口并发、主动收回、换人、重试、停止超时和版本回退均不能恢复旧权限。</li>
+<li>浏览器测试以获授权的原卡为准，分开记录驱动启动、浏览器通信、正式入口渲染、点击与交互结果。对照未选卡、只读助手、其他机器人和其他项目均未扩大权限。</li>
+</ul>
+<p><strong>交互原型的边界。</strong> 使用虚构机器人档案、排查时的七张卡和模拟规则，不读写真实设置。可试算不同角色、来源和工作范围，操作选择、预览、固定例外、模拟下一轮、收回与记录。真实协议、环境、设备、授权落库和浏览器复测属于后续实施。</p></details></section>
+</div>
+</main>
+<dialog id="dialog" aria-labelledby="question"><h2 id="question"></h2><div id="content"></div><div class="row actions"><button id="no">取消</button><button class="primary" id="yes">确认</button></div></dialog>
+<script>
+'use strict';
+
+const $=id=>document.getElementById(id);
+const pages={map:'设计总览',policy:'执行规则',bots:'机器人',tasks:'任务与会话',history:'授权记录',guide:'完整说明'};
+const icons={map:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',policy:'M3 7h9m4 0h5M3 17h3m4 0h11M12 4h4v6h-4zM6 14h4v6H6z',bots:'M12 2v4M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M8 11v2m8-2v2m-6 3h4',tasks:'M8 4h12v16h-16V4h4M9 2h6v4H9zM8 12l3 3 5-5',history:'M3 12a9 9 0 1 0 3-6L3 9m0-5v5h5M12 7v5l3 2',guide:'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15'};
+const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
+const names=['项目助手','审查助手'];
+const faces=["<span class=\"bot-avatar\" aria-hidden=\"true\" style=\"width:30px;height:30px;font-size:14px;--avatar-hue:271\"><span class=\"bot-avatar-face\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M12 3v3M3 12v3m18-3v3\"/><rect x=\"5\" y=\"7\" width=\"14\" height=\"13\" rx=\"4\"/><path d=\"M9 12v1m6-1v1m-5 3q2 1.5 4 0\"/></svg></span></span>","<span class=\"bot-avatar\" aria-hidden=\"true\" style=\"width:30px;height:30px;font-size:14px;--avatar-hue:286\"><span class=\"bot-avatar-face\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M12 3v3M3 12v3m18-3v3\"/><rect x=\"5\" y=\"7\" width=\"14\" height=\"13\" rx=\"4\"/><path d=\"M9 12v1m6-1v1m-5 3q2 1.5 4 0\"/></svg></span></span>"];
+const actor=i=>`<span class="person">${faces[i]}${names[i]}</span>`;
+const words={inherit:'跟随全局',follow:'跟随开发权限',read:'只读',dir:'限工作目录写入',ask:'越界时询问',full:'完全访问',on:'允许',off:'关闭',keep:'保留各卡原设置',cap:'跟随已授权任务',never:'只读协调',auto:'本人交办且无冲突时允许',fixed:'本人固定',old:'原派工',project:'采用项目当前执行方式',unchanged:'不改现有卡',deny:'禁止命令联网',normal:'按任务网络规则'};
+const roleNames={dev:'普通开发与测试',lead:'主控亲自修改',style:'主控获准时的方式',worker:'下级开发与测试',net:'下级卡的沙箱命令联网'};
+const channels={'本机':'本人本机交办','手机':'设备发起','自动':'外部工单自动接单','群聊':'群聊或同事转述'};
+const initial=()=>({
+ global:{dev:'ask',lead:'auto',style:'dir',worker:'follow',net:'off'},
+ project:{dev:'full',lead:'inherit',style:'inherit',worker:'dir',net:'inherit'},
+ bots:[
+  {visible:true,solo:true,manage:true,receive:true,limit:'cap',net:'normal',lead:'auto'},
+  {visible:true,solo:false,manage:false,receive:true,limit:'read',net:'deny',lead:'never'}
+ ],
+ tree:null,
+ cards:['大厅开发','战斗原型','大厅独立复测','大厅与卡册 UI','角色原画','卡面编辑器','天狐模型'].map((name,i)=>({name,mode:'dir',net:i!==6,fixed:false,phase:['运行中','运行中','未启动','未启动','运行中','运行中','空闲'][i]}))
+});
+const modes=['read','dir','ask','full'],writeModes=['dir','ask','full'];
+const clone=x=>JSON.parse(JSON.stringify(x));
+const newDraft=()=>({batch:false,ids:[0],mode:'ask',net:'keep',future:false,withLead:false,allowFixed:false});
+let data=initial(), page='map', scope='project', bot=0, source='本机', busy=true, draft=newDraft();
+let sampleCard=0;
+let history=[],pending=null,back=null,releasing=false,notice='',version=0;
+const locked=()=>!!pending||releasing;
+const mark=(s,t='')=>`<span class="mark ${t}">${s}</span>`;
+const btn=(text,action,style='',disabled=false)=>`<button type="button" data-act="${action}" class="${style}" ${disabled?'disabled':''}>${text}</button>`;
+const segment=(entries,key,action)=>`<div class="seg">${entries.map(([id,label])=>`<button data-act="${action}:${id}" aria-pressed="${String(id)===String(key)}">${label}</button>`).join('')}</div>`;
+const sel=(id,label,list,val,disabled=false)=>`<select id="${id}" aria-label="${label}" ${disabled?'disabled':''}>${list.map(v=>`<option value="${v}" ${v===val?'selected':''}>${words[v]||channels[v]||v}</option>`).join('')}</select>`;
+const check=(id,text,val,disabled=false)=>`<label class="check"><input id="${id}" type="checkbox" ${val?'checked':''} ${disabled?'disabled':''}>${text}</label>`;
+const field=(name,hint,ctrl)=>`<div class="field"><div><strong>${name}</strong><small>${hint}</small></div>${ctrl}</div>`;
+const row=(label,value,why,tone='')=>`<div class="result"><strong>${label}</strong>${mark(value,tone)}<span class="sub">${why}</span></div>`;
+const heading=(name,desc,more='')=>`<div class="top"><div><h2>${name}</h2><p class="sub">${desc}</p></div>${more}</div>`;
+const group=(name,item='')=>`<div class="group split"><h3>${name}</h3>${item}</div>`;
+const tip=(text,w=false)=>`<div class="callout ${w?'tone':''}">${text}</div>`;
+const personPicker=()=>segment(names.map((n,i)=>[i,actor(i)]),bot,'bot');
+const link=(label,p)=>btn(label,'go:'+p,'link');
+function rules(d,where='project'){
+ const raw=k=>where==='global'||d.project[k]==='inherit'?d.global[k]:d.project[k];
+ const direct=raw('dev'),worker=raw('worker')==='follow'?direct:raw('worker');
+ const eligible=raw('lead')==='auto';
+ const leadMode=raw('style')==='follow'?direct:raw('style');
+ return {dev:direct,worker,net:raw('net')==='on',lead:eligible?leadMode:'read',eligible,style:leadMode};
+}
+const cardNet=c=>c.mode==='full'?'网络不受沙箱限制':c.mode==='read'?'无写入任务':c.net?'命令可联网':'命令断网';
+const cardText=c=>`${words[c.mode]} · ${cardNet(c)}`;
+const tree=d=>d.tree||{mode:rules(d).worker,net:rules(d).net};
+const memberState=b=>[b.visible?'项目可见':'项目不可见',b.solo?'可独立开工':'未授独立开工',b.manage?'可带队':'未授带队',b.receive?'可接卡':'不可接卡',words[b.limit],words[b.net],b.lead==='never'?'带队只读':'带队跟随主控'].join(' · ');
+function outcome(d,i,kind,origin='本机',occupied=true,card=null){
+ const b=d.bots[i],r=rules(d);
+ const result=(mode,why,tone)=>[words[mode]||mode,why,tone||(mode==='full'?'warn':mode==='read'?'':'accent')];
+ if(!b.visible)return result('项目不可用','未通过项目名单与个人工作范围核对。','warn');
+ if(origin!=='本机'&&['chat','review','skill'].includes(kind))return result('须核对入口授权','外部来源需核对可见范围和相应操作，不能沿用本机授权。','warn');
+ if(kind==='chat')return result('read','咨询与查询沿用聊天设置，不从项目复制完全访问。');
+ if(kind==='skill')return result('不独立开工','只向原会话提供允许引用的经验或技能。','');
+ if(kind==='review'&&!b.receive)return result('未获接卡资格','工作范围允许查看资料，不代表允许持有审核卡。','warn');
+ if(kind==='review')return result('read','只读审核、同卡助手只能核查。需要写报告时另派测试卡。');
+ if(origin!=='本机')return result('不自动开工',origin==='群聊'?'转述不能代表本人的操作。':'示例没有这个入口的独立授权，本机授权不能直接沿用。','warn');
+ if(!b[kind])return result('未获授权','尚未取得当前项目的这一项工作资格。','warn');
+ if(kind==='manage'){
+   if(!r.eligible||b.lead==='never')return result('read','仅协调、派工与验收。不能自行扩大下级权限。');
+   if(occupied)return result('read','同一工作树已有可写卡，可以继续协调和验收。');
+ }
+ const target=kind==='manage'?r.lead:kind==='solo'?r.dev:(card||tree(d)).mode;
+ const info=kind==='manage'?'主控获准时的执行方式':kind==='solo'?'普通开发与测试':card?'原卡申请的执行方式':d.tree?'任务树指定':'下级开发与测试';
+ if(target==='read'||b.limit==='read')return result(kind==='manage'?'read':'不能接写入任务',kind==='manage'?'个人限制或项目只读，仅协调。':'需要改文件，当前规则只允许只读。请调整或换人。','warn');
+ let m=target;
+ if(b.limit==='dir'||b.net==='deny')m='dir';
+ else if(b.limit==='ask'&&m==='full')m='ask';
+ if(kind==='manage'&&m==='ask')return result('仅协调','主控不提供按次越界审批，需另选可用方式。','warn');
+ const offline=b.net==='deny'||(kind==='manage'&&m!=='full');
+ const net=offline?'命令断网':m==='full'?'网络不受沙箱限制':kind==='receive'&&(card||tree(d)).net?'常规命令可联网':'常规命令断网';
+ return result(m,`${info}${m!==target?'原为'+words[target]+'，受机器人限制收紧':''} · ${net}。${m!==target?'超出范围的工作须改派或等待。':''}`);
+}
+function robotResults(){
+ const roles=[['主聊天','chat'],['独立负责人','solo'],['总主控','manage'],['下级执行人','receive'],['只读审核','review'],['协作与技能','skill']];
+ return `<div class="panel"><div class="result heading"><span>这次做什么</span><span>预计执行权限</span><span>依据与限制</span></div>${roles.map(([label,k])=>row(label,...outcome(data,bot,k,source,busy))).join('')}</div>`;
+}
+
+
+function situation(){
+ return `<div class="split spaced"><div class="row"><span class="label">工作来源</span>${sel('source','工作来源',Object.keys(channels),source)}</div>${check('busy','同一工作树已有可写卡',busy)}</div>`;
+}
+function overview(){
+ return heading('同一个机器人，按这次的角色确定权限','同一位机器人可以聊天、独立做事、带队或承接下级任务。',mark('SuperCards · 示例','accent'))+
+ `<div class="summary">
+  <div class="entry"><div class="kicker">01　谁能接活</div><h3>机器人与工作范围</h3><p>核对项目名单、独立开工、带队和接卡资格。</p>${link('看机器人设置 →','bots')}</div>
+  <div class="entry"><div class="kicker">02　用哪条规则</div><h3>项目与任务角色</h3><p>普通开发、主控自己和下级执行卡各有一行。</p>${link('看执行规则 →','policy')}</div>
+  <div class="entry"><div class="kicker">03　这次能做什么</div><h3>本轮实际权限</h3><p>核对来源、个人限制、工作树占用及渠道能力。</p>${link('看卡牌对战 →','tasks')}</div>
+ </div>`+group('同一个项目，换个身份看结果',personPicker())+
+ situation()+`<div class="spaced">${robotResults()}</div>`+
+ `<div class="split footer"><span class="sub">用虚构档案试算，未读取真实机器人。主控可在已获授权的范围内派工。</span>${link('阅读六章完整说明 →','guide')}</div>`;
+}
+function policyPage(){
+ const g=scope==='global',r=rules(data,scope),chosen=data[scope];
+ const opts=(key,list,hint,disabled=false)=>field(roleNames[key],`${chosen[key]==='inherit'?'来自全局 · ':''}${hint}`,sel('setting-'+key,roleNames[key],g?list:['inherit',...list],chosen[key],disabled||locked()));
+ const workerFull=r.worker==='full';
+ return heading(g?'全局默认':'SuperCards','本人本机发起的开发任务。授权给执行人时同时核对其工作范围。',segment([['global','全局'],['project','SuperCards']],scope,'scope'))+
+ `<div class="panel">`+
+ opts('dev',modes,`${words[r.dev]} · 独立委托机器人也使用这一行。`)+
+ opts('lead',['never','auto'],r.eligible?'只有本人交办且工作树无冲突时才能写。':'只读协调，仍可派工和验收。')+
+ (r.eligible?opts('style',['dir','follow'],`${words[r.lead]} · 原自动读写保持限目录，命令断网。`):'')+
+ opts('worker',['follow',...writeModes],`${r.worker==='read'?'可写任务暂停':words[r.worker]} · 主控派出的可写任务使用这一行。`)+
+ opts('net',['off','on'],workerFull?'完全访问时无法用此开关强制断网。':r.worker==='read'?'尚未允许写入。':(r.net?'命令可联网。':'命令断网。')+'不影响浏览器控制工具。',workerFull||r.worker==='read')+
+ `</div>`+
+ (g?tip('项目可固定不同的值。全局变更会重新计算跟随的项目，原有卡不会被批量改写。'):
+ `<div class="callout"><div class="split"><strong>卡牌对战 · 7 张原卡</strong>${mark(data.tree?'任务树有例外':'后续派工跟随项目')}</div><p>项目新派卡为${words[r.worker]}，这棵任务树新派卡为${cardText(tree(data))}。统一时可以排除固定卡以及不愿开放网络的卡。</p><div class="row spaced">${btn('只调整原卡','go:tasks')}${btn('统一开发权限','unify','primary',locked()||r.dev==='read')}</div></div>`)+
+ group('另外核对')+`<div class="panel strip"><div class="split"><span>约束与例外</span>${link('查看机器人限制 →','bots')}</div><small>严格断网时拒绝无法保证断网的操作。审批、账号、推送和对外发送仍需各自的授权。旧渠道偏好仅用于迁移兼容。</small></div>`;
+}
+function handover(){
+ const c=data.cards[sampleCard];
+ const [level,why,tone]=outcome(data,bot,'receive',source,busy,c);
+ const compatible=writeModes.some(m=>words[m]===level);
+ const chrome=!compatible?'当前不能交给它开工。':level===words.full?'重新授权后可在本机直接测试，仍需验证 Chrome 能否启动。':level===words.ask?'可申请单次放行真实浏览器测试命令。':'沙箱仍会限制浏览器启动，换负责人不能解除限制。';
+ return group('试算接手已有开发卡',sel('sample','选择试算任务',data.cards.map(c=>c.name),c.name))+
+ '<div class="panel">'+row('当前负责人',words[c.mode],'直接使用模型 · '+cardNet(c)+(c.fixed?' · 本人固定':' · 原派工'))+
+ '<div class="result">'+actor(bot)+mark(level,tone)+'<span class="sub">'+why+'</span></div>'+
+ '<div class="strip sub">'+chrome+' 换人需重新核对授权。本页只做试算，不改变负责人。</div></div>';
+}
+function botPage(){
+ const b=data.bots[bot],block=locked()||!b.visible;
+ return heading('机器人','示例项目 SuperCards · 同一个机器人在不同项目分别授权。',personPicker())+
+ `<div class="cfg">
+ <div class="panel"><strong>工作范围与资格</strong>
+ ${check('bot-visible','允许在本项目工作',b.visible,locked())}
+ ${check('bot-solo','本人委托时可独立开工',b.solo,block)}
+ ${check('bot-manage','本人委托时可担任总主控',b.manage,block)}
+ ${check('bot-receive','允许承接主控派出的卡',b.receive,block)}
+ </div>
+ <div class="panel"><strong>个人限制</strong>
+ <div class="split spaced"><label for="bot-limit">执行上限</label>${sel('bot-limit','执行上限',['cap','read','dir','ask'],b.limit,block)}</div>
+ <div class="split spaced"><label for="bot-net">命令网络</label>${sel('bot-net','命令网络',['normal','deny'],b.net,block)}</div>
+ ${check('bot-lead','担任主控时固定只读',b.lead==='never',block||!b.manage)}
+ <small>只会收紧已获批准的范围。主聊天与自动接单另算。</small>
+ </div></div>`+
+ group('在本项目会得到什么权限',mark('按当前选择试算','accent'))+situation()+`<div class="spaced">${robotResults()}</div>`+
+ handover()+`<details><summary>为什么聊天、带队、接卡和自动接单各有规则？</summary><p>独立开工和带队是两种委托。聊天可以只读，开发任务可以在已授权范围内运行程序。参与协作只提供技能，不借用机器人的其他权限。自动化和设备另行核对来源，当前示例没有给它们独立授权。</p></details>`;
+}
+const browser=[0,1,2],all=[0,1,2,3,4,5,6];
+function nextBatch(){
+ const after=clone(data),r=rules(data),b=draft.batch;
+ if(b){after.project.worker='follow';if(draft.withLead&&r.eligible&&r.dev!=='ask')after.project.style='follow';}
+ const desired=b?r.dev:draft.mode==='project'?r.worker:draft.mode;
+ if(!b&&draft.future)after.tree={mode:desired,net:desired!=='full'&&(draft.net==='keep'?r.net:draft.net==='on')};
+ draft.ids.forEach(i=>{
+  const c=after.cards[i];
+  if(c.fixed&&(b||!draft.allowFixed||draft.ids.length!==1))return;
+  c.mode=desired;
+  if(desired!=='full'&&draft.net!=='keep'&&!b)c.net=draft.net==='on';
+  c.fixed=!b;
+ });
+ return after;
+}
+function tasksPage(){
+ const b=draft.batch,r=rules(data),next=pending?data:nextBatch();
+ const mode=b?r.dev:draft.mode==='project'?r.worker:draft.mode;
+ const selected=i=>draft.ids.includes(i);
+ const changed=i=>JSON.stringify(data.cards[i])!==JSON.stringify((pending?pending.next:next).cards[i]);
+ const editable=!locked();
+ const targets=all.filter(changed);
+ const opening=targets.filter(i=>!data.cards[i].net&&data.cards[i].mode!=='full'&&(next.cards[i].mode==='full'||next.cards[i].net));
+ const fixed=all.filter(i=>data.cards[i].fixed);
+ const oneFixed=!b&&draft.ids.length===1&&data.cards[draft.ids[0]].fixed;
+ const h=heading('卡牌对战','SuperCards · 原有 7 张开发卡均由模型直接执行，未指定持卡机器人。',btn('查看大厅权限来源','inspect','link'));
+ const hint=`<div class="panel strip"><div class="split"><strong>主控本轮只读</strong>${mark(r.eligible?'同一工作树有未完成的可写卡':'已设只读协调')}</div>
+ <small>项目新派卡 · ${words[r.worker]}　这棵任务树新派卡 · ${cardText(tree(data))}</small>
+ ${data.tree?btn('恢复项目规则','clearTree','link',!editable):''}</div>`;
+ const choose=editable?
+ `<div class="panel spaced"><div class="strip split"><strong>${b?'统一开发权限 · '+words[r.dev]:'这批卡怎么执行'}</strong>${b?btn('改为只调整原卡','single','link'):sel('mode','执行方式',['project',...writeModes],draft.mode)}</div>
+ ${!b&&writeModes.slice(0,2).includes(mode)?field('命令网络','仅作用于受限命令。',sel('net','命令网络',['keep','on','off'],draft.net)):''}
+ <div class="strip"><div class="chips">${btn('仅大厅开发','one')}${btn('仅浏览器相关 3 张','browser')}${btn('选择未固定卡','all')}${btn('不选原卡','none')}</div>
+ ${b?check('withLead',r.eligible?'主控获准亲自修改时也跟随开发权限':'主控已固定只读，须先单独改变写入资格',draft.withLead,!r.eligible||r.dev==='ask'||r.style===r.dev&&((data.project.style==='inherit'?data.global.style:data.project.style)==='follow'))+
+ '<small>项目下级开发卡将跟随普通开发权限。已有的任务树例外继续优先。未选原卡不变。</small>':check('future','仅本次任务以后新派的同项目可写卡也采用此值',draft.future)+
+ '<small>手动调整的原卡会单独固定。采用项目当前值只取一次。不会自动放宽其他卡。</small>'}
+ ${oneFixed?check('allowFixed','仅重新指定这一张固定卡的权限',draft.allowFixed):''}
+ ${fixed.length?'<small>已固定 '+fixed.length+' 张，批量操作默认排除。可点选单张修改。</small>':''}
+ </div></div>`:'';
+ const list=all.map(i=>{
+  const c=data.cards[i],to=pending?pending.next.cards[i]:next.cards[i];
+  const different=JSON.stringify(c)!==JSON.stringify(to);
+  const disabled=!editable||c.fixed&&!oneFixed;
+  return `<div class="pick ${different?'sel':''}"><label class="check"><input type="checkbox" id="card-${i}" ${editable?selected(i)?'checked':'':different?'checked':''} ${disabled?'disabled':''}><span>${c.name}<small>${c.phase} · ${c.fixed?'本人固定':'原卡'}</small>${c.fixed&&editable?btn('单独修改','fix:'+i,'link'):''}</span></label>
+  <div data-label="当前或启动计划">${words[c.mode]}<small>${cardNet(c)}</small></div>
+  <div data-label="调整后">${different?`<span class="accent">${words[to.mode]}</span><small>${cardNet(to)} · ${to.fixed?'固定':'本次值'}</small>`:'保持原样'}</div></div>`;
+ }).join('');
+ const changes=diff(data,next);
+ return h+hint+choose+group('本批范围',editable?mark(targets.length+' 张原卡有变化','accent'):mark('目前不可编辑'))+
+ `<div class="panel"><div class="pick heading"><b>执行卡</b><b>当前或启动计划</b><b>调整后</b></div>${list}</div>`+
+ (editable? (opening.length?tip(opening.map(i=>data.cards[i].name).join('、')+'将失去原有的命令断网限制。可取消勾选。',true):'')+
+ `<div class="footer split"><div class="sub">${mode==='read'?'项目已暂停可写工作。':b?'修改项目的下级开发权限。':draft.future?'含这棵任务树的后续新卡。':'后续派工规则不变。'}</div>${btn('预览变更','preview','primary',!changes.length||mode==='read')}</div>`:'');
+}
+
+
+function diff(old,d){
+ const list=[];
+ const add=(who,from,to)=>{if(from!==to)list.push({who,from,to});};
+ for(const s of ['global','project']){
+  const a=rules(old,s),b=rules(d,s);
+  for(const key of Object.keys(roleNames)){
+   const val=(x,p)=>words[x[s][key]]+(['style','dev','worker'].includes(key)&&x[s][key]!==p[key]?' · '+words[p[key]]:'');
+   add((s==='global'?'全局':'项目')+' · '+roleNames[key],val(old,a),val(d,b));
+  }
+ }
+ const worker=d=>cardText({mode:rules(d).worker,net:rules(d).net});
+ const treeText=d=>(d.tree?'单独设置 · ':'跟随项目 · ')+cardText(tree(d));
+ add('项目后续开发卡',worker(old),worker(d));
+ add('卡牌对战后续开发卡',treeText(old),treeText(d));
+ const lead=d=>rules(d).eligible?'获准时'+words[rules(d).lead]+(rules(d).lead==='full'?' · 网络不受沙箱限制':' · 命令断网'):'只读协调';
+ add('本人发起的主控',lead(old),lead(d));
+ names.forEach((name,i)=>{
+  add(actor(i),memberState(old.bots[i]),memberState(d.bots[i]));
+  for(const [role,label] of [['solo','独立'],['manage','带队无冲突时'],['receive','接本任务新卡']]){
+    const summary=x=>outcome(x,i,role,'本机',false).slice(0,2).join(' · ');
+    add(actor(i)+'　'+label,summary(old),summary(d));
+  }
+ });
+ old.cards.forEach((c,i)=>{
+  const val=c=>cardText(c)+(c.fixed?' · 本人固定':'');
+  add(c.name+' · '+(c.phase==='未启动'?'首次开工':'下轮工作'),val(c),val(d.cards[i]));
+ });
+ return list;
+}
+const describe=list=>list.map(x=>`<div class="detail"><strong>${x.who}</strong><div class="sub">${x.from}</div><div class="accent">→ ${x.to}</div></div>`).join('');
+function dialog(title,body,label,fn){
+ $('question').textContent=title;
+ $('content').innerHTML=body;
+ $('yes').textContent=label;
+ $('no').hidden=!fn;
+ $('yes').onclick=()=>{$('dialog').close();if(fn)fn();};
+ $('dialog').showModal();
+ $('dialog').scrollTop=0;$('content').scrollTop=0;
+}
+function preview(next,heading,queue=false){
+ if(locked())return;
+ const list=diff(data,next);
+ if(!list.length){render();return;}
+ if(['global','project'].some(s=>{const r=rules(next,s);return r.eligible&&r.style==='ask';})){
+   render();dialog('当前组合暂不支持','<p class="spaced">主控首期只支持只读、获准时限目录写入或获准时完全访问。请先给主控选定限目录方式或只读协调。</p>','知道了');return;
+ }
+ const scope=next.cards.filter((c,i)=>JSON.stringify(c)!==JSON.stringify(data.cards[i]));
+ const unchanged=data.cards.filter((c,i)=>JSON.stringify(c)===JSON.stringify(next.cards[i]));
+ const more=scope.length?`<p class="sub spaced">未变更的原卡 ${unchanged.length} 张${unchanged.length?' · '+unchanged.map(c=>c.name).join('、'):''}</p>`:'';
+ const hasFull=list.some(r=>r.to.includes('完全访问')||r.to.includes('不受沙箱'));
+ const network=list.some(r=>r.from.includes('断网')&&(!r.to.includes('断网')||r.to.includes('不受沙箱')));
+ const msg=(network?'包含取消断网限制的变更。':'')+(hasFull?'完全访问允许本机命令直接读写项目外文件和访问网络。':'受限命令的联网和审批范围按每项结果生效。');
+ const rule=queue?'本批涉及 '+scope.length+' 张原卡。模拟下一轮时一起应用，生效前可整批取消。':'只应用预览列出的规则，不改原卡的执行权限。';
+ render();
+ const snapshot=version;
+ dialog(heading,'<p class="sub spaced">'+rule+'</p>'+tip(msg,network||hasFull)+more+describe(list)+
+  `<p class="sub spaced">只读审核和助手维持只读。项目后续开发卡为${workerMode(next)}。本任务后续开发卡为${cardText(tree(next))}。未授权来源不可沿用。</p>`,queue?'确认本批范围':'确认调整',()=>{
+    if(snapshot!==version||locked())return tell('规则已变化，请重新预览。');
+    if(queue){
+      pending={before:clone(data),next:clone(next),name:heading,list};
+      history.unshift({name:'已保存 · 整批待生效',list});
+      draft=newDraft();
+      tell('原卡和长期设置仍使用原值，待新回合核对。');
+    }else apply({before:clone(data),next,name:heading,list});
+  });
+}
+function workerMode(d){return cardText({mode:rules(d).worker,net:rules(d).net});}
+function apply(batch){
+ data=clone(batch.next);
+ version++;
+ back={before:batch.before,at:version,name:batch.name};
+ history.unshift({name:batch.name+' · 已模拟生效',list:batch.list});
+ pending=null;
+ draft=newDraft();
+ tell('已模拟应用。项目后续卡为'+workerMode(data)+'，本任务后续卡为'+cardText(tree(data))+'。');
+}
+function undo(){
+ if(!back||back.at!==version||locked())return;
+ const list=diff(data,back.before);
+ dialog('撤销最近一次调整',tip('将恢复以下对象的原值。收回中暂停追加、重试和新派工，直到旧回合和后台退出。已经完成的文件修改不会回滚。',true)+describe(list),'开始收回',()=>{
+  releasing=true;
+  history.unshift({name:'收回中 · 等待退出',list});
+  tell('已冻结新输入，原工作尚未确认退出。');
+ });
+}
+function historyPage(){
+ return heading('授权记录','仅显示本页模拟操作。可展开查看每项原值、目标值和影响范围。')+
+ `<div class="panel">${history.map((x,i)=>`<div class="log"><strong>${history.length-i}　${x.name}</strong><details ${i===0?'open':''}><summary>${x.list.length} 项规则与结果</summary>${describe(x.list)}</details></div>`).join('')}<div class="log"><strong>初始示例</strong><p>本人普通开发为完全访问，主控无冲突时限目录写入，下级开发卡限目录写入。排查时 7 张卡中有 6 张允许命令联网。</p></div></div>`+
+ tip('原型仅允许撤销最近一次生效的批次。正式版还需复查其他窗口的修改、换人和工作目录。');
+}
+function stateBar(){
+ if(releasing)return tip('<strong>收回中 · 暂停新工作</strong><p>本地显示空闲也要等待运行时及后台确认。</p><div class="spaced">'+btn('模拟原生回合和后台已退出','finish','primary')+'</div>',true);
+ if(pending)return tip(`<strong>整批待生效 · ${pending.name}</strong><p>本批内容均未生效，取消将清空本批和未来范围。</p><details><summary>查看待生效内容</summary>${describe(pending.list)}</details><div class="row spaced">${btn('取消整批','cancel')}${btn('模拟下一轮核对通过','apply','primary')}</div>`);
+ if(back)return `<div class="split group"><span class="sub">最近生效 · ${back.name}</span>${btn('撤销最近一批','undo','link')}</div>`;
+ return '';
+}
+function inspect(){
+ const c=data.cards[0];
+ dialog('大厅开发 · 执行权限',describe([{who:'普通开发与本卡',from:'项目普通开发为'+words[rules(data).dev],to:cardText(c)+(c.fixed?' · 本人固定':' · 当前卡授权')}])+
+ '<p class="sub spaced">E:&#92;Project&#92;Ai&#92;SuperCards</p>'+
+ tip(c.mode==='dir'?'历史错误发生在 Playwright 启动驱动时。开通命令网络不能解除本机进程通信限制。本卡禁止申请沙箱外运行。':'当前允许的执行方式已改变，仍需授权范围内的实际测试。',c.mode==='dir')+
+ '<p>浏览器控制插件仍受限。单条命令的放行需另有真实审批请求，批准范围包含其子进程。此处只展示流程。</p>',
+ locked()?'关闭':'仅选本卡调整权限',locked()?null:()=>{draft=newDraft();draft.allowFixed=c.fixed;page='tasks';render();});
+}
+function render(){
+ const navButton=k=>`<button data-act="go:${k}" aria-pressed="${page===k}">${icon(k)}${pages[k]}</button>`;
+ $('nav').innerHTML=navButton('map')+'<hr><span class="label">设置与任务</span>'+['policy','bots','tasks','history'].map(navButton).join('')+'<hr>'+navButton('guide')+'<div class="end"><div class="label">离线演示</div><small>两个模拟档案<br>不连接真实服务</small></div>';
+ $('manual').hidden=page!=='guide';$('stage').hidden=page==='guide';
+ if(page==='guide')return;
+ $('stage').innerHTML=(notice?`<div role="status">${notice}</div>`:'')+stateBar()+({map:overview,policy:policyPage,bots:botPage,tasks:tasksPage,history:historyPage})[page]();
+}
+function tell(text){notice=text;render();window.scrollTo(0,0);}
+function dispatch(key){
+ const [act,id]=key.split(':');
+ notice='';
+ if(act==='go'){page=id;draft=newDraft();window.scrollTo(0,0);}
+ else if(act==='bot')bot=Number(id);
+ else if(act==='scope')scope=id;
+ else if(act==='unify'){
+  page='tasks';
+  draft={...newDraft(),batch:true,ids:[]};
+  notice='默认仅统一项目后续开发卡。选择要一并纳入的旧卡，或保持未选。';
+  window.scrollTo(0,0);
+ }
+ else if(act==='single')draft=newDraft();
+ else if(['one','browser','all','none','fix'].includes(act)){
+  const eligible=ids=>ids.filter(i=>!data.cards[i].fixed);
+  draft.ids=act==='one'?eligible([0]):act==='browser'?eligible(browser):act==='all'?eligible(all):act==='fix'?[Number(id)]:[];
+  if(act==='fix'){draft.batch=false;draft.mode=data.cards[Number(id)].mode;draft.net='keep';}
+  draft.future=false;draft.allowFixed=false;
+ }
+ else if(act==='preview')return preview(nextBatch(),draft.batch?'统一项目开发权限':'调整选定范围',true);
+ else if(act==='clearTree'){const d=clone(data);d.tree=null;return preview(d,'恢复本任务后续派工规则',true);}
+ else if(act==='inspect')return inspect();
+ else if(act==='apply'&&pending)return apply(pending);
+ else if(act==='cancel'&&pending){
+   history.unshift({name:'已取消整批 · 下列修改均未生效',list:pending.list});
+   pending=null;draft=newDraft();draft.ids=[];
+   return tell('已取消本批，项目、主控、任务树和原卡均保持本批之前的规则。');
+ }
+ else if(act==='undo')return undo();
+ else if(act==='finish'&&releasing&&back?.at===version){
+   history.unshift({name:'已模拟退出并撤销整批',list:diff(data,back.before)});
+   data=clone(back.before);version++;back=null;releasing=false;draft=newDraft();
+   return tell('已模拟收回并核对原值。');
+ }
+ render();
+}
+$('theme').onclick=()=>{const light=document.documentElement.dataset.theme!=='light';document.documentElement.dataset.theme=light?'light':'dark';$('theme').textContent=light?'切换深色':'切换浅色';};
+$('reset').onclick=()=>{data=initial();page='map';scope='project';bot=0;sampleCard=0;source='本机';busy=true;history=[];pending=back=null;version=0;releasing=false;draft=newDraft();tell('已重置演示。');};
+$('no').onclick=()=>$('dialog').close();
+document.querySelector('main').addEventListener('click',e=>{
+ const trigger=e.target.closest('[data-act]');
+ if(!trigger)return;
+ e.preventDefault();
+ dispatch(trigger.dataset.act);
+});
+$('stage').addEventListener('change',e=>{
+ const t=e.target,id=t.id,v=t.value,on=t.checked;
+ notice='';
+ if(id==='sample')sampleCard=data.cards.findIndex(c=>c.name===v);
+ else if(id==='source')source=v;
+ else if(id==='busy')busy=on;
+ else if(locked())return;
+ else if(id.startsWith('setting-')){
+  const d=clone(data),k=id.slice(8);d[scope][k]=v;
+  return preview(d,(scope==='global'?'全局':'项目')+' · '+roleNames[k]);
+ }
+ else if(id.startsWith('bot-')){
+  const d=clone(data),k=id.slice(4);
+  d.bots[bot][k]=k==='lead'?(on?'never':'auto'):t.type==='checkbox'?on:v;
+  return preview(d,'机器人在 SuperCards 的工作权限');
+ }
+ else if(id.startsWith('card-')){
+  const i=Number(id.slice(5));
+  draft.ids=on?[...draft.ids,i]:draft.ids.filter(n=>n!==i);
+  draft.allowFixed=false;
+  if(draft.ids.length!==1)draft.ids=draft.ids.filter(n=>!data.cards[n].fixed);
+ }
+ else if(id==='mode'||id==='net')draft[id]=v;
+ else if(['future','withLead','allowFixed'].includes(id))draft[id]=on;
+ render();$(id)?.focus({preventScroll:true});
+});
+render();
+
+$('expand').onclick=()=>{const expand=$('expand').textContent==='全部展开';document.querySelectorAll('#manual details').forEach(d=>d.open=expand);$('expand').textContent=expand?'全部收起':'全部展开';};
+</script>
+</body>
+</html>

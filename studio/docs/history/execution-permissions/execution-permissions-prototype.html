@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>历史原型 · 执行权限 · AMO Studio 交互提案</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101116;--surface:#090a0e;--card:#111217;--control:#191a21;--text:#f1f2f7;--muted:#a8abb9;--line:#2a2c36;--stroke:#393c48;--accent:#9bacff;--soft:#202747;--cta:#5066df;--ok:#68d7b3;--warn:#ffca80;--tint:#302419;--shadow:#0005}
+:root[data-theme="light"]{color-scheme:light;--bg:#e9ebf2;--surface:#fafbfe;--card:#fff;--control:#f2f3f8;--text:#1b1d2a;--muted:#5f6373;--line:#dfe2eb;--stroke:#c9cedd;--accent:#374fbc;--soft:#e9eeff;--cta:#3c56c9;--ok:#067853;--warn:#885319;--tint:#fff5e3;--shadow:#1f2f5112}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,"Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;accent-color:var(--cta)}
+button,select{border:1px solid var(--stroke);border-radius:8px;min-height:35px;padding:6px 12px;background:var(--control);cursor:pointer;font-weight:500;font-size:13px}
+button:hover:not(:disabled),select:hover:not(:disabled){border-color:var(--accent)}
+button:disabled,select:disabled{cursor:default;opacity:.48}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{background:var(--cta);color:white;border-color:var(--cta);font-weight:600}
+button.link{color:var(--accent);background:transparent;border:0;padding:4px 0;min-height:26px}
+button.link:hover{text-decoration:underline}
+button.quiet{background:transparent;border:0;padding:4px 8px;min-height:28px;color:var(--muted)}
+button.quiet:hover{color:var(--text);background:var(--control)}
+select{max-width:100%;text-overflow:ellipsis}
+input[type=checkbox]{margin:0;width:16px;height:16px;flex:none}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}
+h1{font-size:23px;font-weight:650;letter-spacing:.02em}
+h2{font-size:17px;font-weight:600}
+h3,strong{font-size:14px;font-weight:600}
+small,.sub{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.row,.split{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.split{justify-content:space-between}
+.brand{color:var(--text);display:flex;align-items:center;gap:9px;font-weight:600}
+.bar,main{width:min(948px,calc(100% - 44px));margin:auto}
+.bar{padding:21px 2px 15px;color:var(--muted);font-size:13px}
+.bar svg{color:var(--accent)}
+main{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 70px var(--shadow);margin-bottom:25px}
+header{padding:20px 26px 0;border-bottom:1px solid var(--line)}
+.crumb{color:var(--muted);font-size:12px;letter-spacing:.04em}
+.marker{display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:7px;background:var(--soft);color:var(--accent);padding:4px 9px}
+.tabs{display:flex;gap:20px;margin-top:14px;flex-wrap:wrap}
+.tabs button{position:relative;padding:7px 3px 11px;background:none;color:var(--muted);border:0;min-height:34px;border-radius:0}
+.tabs button[aria-pressed=true],.tabs button:hover{color:var(--accent)}
+.tabs button[aria-pressed=true]:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--accent)}
+#stage{padding:20px 26px 24px}
+.panel{border:1px solid var(--line);border-radius:11px;background:var(--card);overflow:hidden}
+.block{margin-top:16px}
+.group-title{font-size:12.5px;font-weight:500;color:var(--muted);margin:17px 2px 8px}
+.setting{display:grid;grid-template-columns:1fr minmax(202px,29%);align-items:center;gap:16px;padding:15px 17px}
+.setting+.setting,.item+.item,.log+.log{border-top:1px solid var(--line)}
+.setting select{width:100%}
+.setting small{margin-top:4px}
+.helper{font-size:12.5px;color:var(--muted);padding:12px 16px;border-top:1px solid var(--line)}
+.accent{color:var(--accent)}
+.warn{color:var(--warn)}
+.success{color:var(--ok)}
+.tiny{font-size:12px}
+.tag{display:inline-block;background:var(--control);border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:12px;padding:2px 7px;line-height:1.45}
+.callout{padding:14px 16px;background:color-mix(in srgb,var(--accent) 6%,var(--card));border-color:color-mix(in srgb,var(--accent) 27%,var(--line))}
+.callout>div{flex:1 1 345px}
+.explain{margin-top:4px;color:var(--muted);font-size:13px;line-height:1.65}
+summary{cursor:pointer;color:var(--muted);font-weight:500;font-size:13px}
+details{margin-top:15px;padding:0 2px}
+details p{margin:7px 0;font-size:13px;color:var(--muted)}
+.modes{padding:14px 16px}
+.scope{display:flex;gap:6px;flex-wrap:wrap;margin:13px 0 9px}
+.scope button{font-size:12.5px;background:transparent;color:var(--muted);min-height:31px;padding:4px 10px}
+.scope button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);color:var(--accent)}
+.item{display:grid;grid-template-columns:1.2fr 1fr 1fr 87px;align-items:center;gap:12px;padding:10px 15px;font-size:13px}
+.item.head{background:var(--control);font-size:12px;color:var(--muted);padding-block:8px}
+.item.picked{background:color-mix(in srgb,var(--accent) 4%,var(--card))}
+.pick{display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;min-height:29px}
+.pick b{font-weight:550}
+.option{display:flex;align-items:flex-start;gap:11px;padding:12px 14px;cursor:pointer}
+.option+.option{border-top:1px solid var(--line)}
+.option input{margin-top:3px}
+.option small{margin-top:3px}
+.option:has(:checked){background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+.option strong{font-size:13px}
+.callout>div.row{flex:0 1 auto}
+.item .sub{font-size:12px}
+.desc{min-width:0}
+.foot{padding:13px 0 0;margin-top:10px;border-top:1px solid var(--line)}
+.foot .desc{flex:1 1 300px}
+.note{margin:12px 0 0;padding:10px 13px;color:var(--warn);background:var(--tint);border-radius:8px;font-size:13px}
+.result{margin:0 0 16px;padding:10px 13px;color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 32%,var(--line));border-radius:9px;font-size:13px;overflow-wrap:anywhere}
+.log{padding:14px 16px}
+.log p{color:var(--muted);margin-top:5px;font-size:13px}
+.reset{color:var(--muted);font-size:12px;text-align:center;padding:4px 20px 22px}
+dialog{background:var(--surface);color:var(--text);border:1px solid var(--stroke);padding:22px;border-radius:14px;width:min(520px,calc(100% - 28px));box-shadow:0 16px 60px var(--shadow)}
+dialog::backdrop{background:rgb(0 0 0/.57);backdrop-filter:blur(3px)}
+dialog .panel{margin:14px 0}
+dialog .actions{margin-top:20px;justify-content:flex-end}
+dl{display:grid;grid-template-columns:105px 1fr;gap:8px 14px;font-size:13px;margin:12px 0}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:690px){
+ .bar,main{width:calc(100% - 20px)}.bar{padding:10px 0}.bar .sub{display:none}
+ header{padding:15px 15px 0}#stage{padding:15px}.tabs{gap:14px;margin-top:9px}.tabs button{font-size:12.5px}
+ .setting{grid-template-columns:1fr;gap:8px;padding:13px}.callout,.modes{padding:12px}
+ .item{grid-template-columns:1fr 1fr;gap:5px 12px;padding:10px 12px}.item.head{display:none}
+ .item .pick{grid-column:1/-1}.item .timing{grid-column:1/-1}
+ .before:before,.after:before{content:attr(data-label);display:block;color:var(--muted);font-size:11px}
+ dl{grid-template-columns:80px 1fr}.actions button{flex:1}.foot .row{width:100%}
+ .foot .primary{flex:1}.marker{font-size:11px}dialog{padding:16px}
+}
+@media(pointer:coarse){button,select,.scope button,.pick{min-height:42px}}
+</style>
+</head>
+<body>
+<div class="bar split">
+  <div class="row"><span class="brand"><svg width="20" height="22" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true"><path d="M10 2 18 5v5c0 4-3 7.5-8 10-5-2.5-8-6-8-10V5Z"/><path d="m6.6 10.6 2.1 2.2 4.8-4.9"/></svg>AMO Studio</span><span class="sub">交互提案</span></div>
+  <div class="row"><button class="quiet" id="theme">切换浅色</button><button class="quiet" id="reset">重置演示</button></div>
+</div>
+<main>
+  <header>
+    <div class="split"><div><p class="crumb">设置　/　项目与权限</p><h1>执行权限</h1></div><span class="marker">历史原型 · 不写入 Studio</span></div>
+    <nav class="tabs" aria-label="执行权限范围">
+      <button data-page="global">全局默认</button>
+      <button data-page="project">按项目</button>
+      <button data-page="tasks">现有任务</button>
+      <button data-page="log">变更记录</button>
+    </nav>
+  </header>
+  <section id="stage" aria-label="权限设置"></section>
+</main>
+<div class="reset">以「卡牌对战」排查时的 7 张执行卡为例。所有调整仅保留在本页，刷新即可恢复。</div>
+<dialog id="confirm" aria-labelledby="modal-title">
+  <h2 id="modal-title"></h2><div id="modal-body"></div>
+  <div class="actions row"><button id="cancel">取消</button><button class="primary" id="accept">确认</button></div>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const title = {read:'只读',limited:'限工作目录写入',ask:'越界时询问',full:'完全访问',auto:'无冲突时限目录写入',match:'无冲突时跟随开发权限',same:'跟随开发权限',inherit:'跟随全局',deny:'关闭',allow:'允许',keep:'保留各卡原设置'};
+const fieldName = {main:'普通开发与测试',lead:'主控亲自修改',worker:'下级开发与测试',net:'新执行卡的命令联网'};
+const safety = {read:0,limited:1,ask:2,full:3};
+const modes = ['read','limited','ask','full'];
+const choices = { main:modes, lead:['read','auto','match'], worker:['same','limited','ask','full'], net:['deny','allow'] };
+const cardNames = ['大厅开发','战斗原型','大厅独立复测','大厅与卡册 UI','角色原画','卡面编辑器','天狐模型'];
+const timings = ['运行中','运行中','未启动','未启动','运行中','运行中','空闲'];
+const browser = [0,1,2];
+const all = cardNames.map((_,i)=>i);
+const newCards = () => cardNames.map((name,i) => ({name,timing:timings[i],mode:'limited',net:i!==6,next:null}));
+const fresh = () => ({
+  global:{main:'full',lead:'auto',worker:'limited',net:'deny'},
+  project:{main:'inherit',lead:'inherit',worker:'inherit',net:'inherit'},
+  page:'project', cards:newCards(), selected:[...browser], target:'ask', network:'keep', tree:null, future:false, logs:[], notice:''
+});
+let state = fresh();
+const pref = (s,scope,key) => s[scope][key]==='inherit'?s.global[key]:s[scope][key];
+function resolve(s,scope){
+  const main = pref(s,scope,'main'), l = pref(s,scope,'lead'), w = pref(s,scope,'worker');
+  return {main,lead:l==='auto'?'limited':l==='match'?main:'read',worker:w==='same'?main:w,net:pref(s,scope,'net')};
+}
+function showMode(key,value){
+  if(key==='worker' && value==='read')return '可写任务暂停';
+  if(key==='lead' && value==='ask')return '主控暂不支持此审批方式';
+  return title[value];
+}
+const buttons = document.querySelectorAll('[data-page]');
+const activePage = () => state.page==='project'?'SuperCards':'全局默认';
+function options(list,value,label=title){
+  return list.map(key=>'<option value="'+key+'"'+(key===value?' selected':'')+'>'+label[key]+'</option>').join('');
+}
+function say(message){
+  state.notice=message;
+  render();
+}
+function log(kind,detail){
+  state.logs.unshift({kind,detail});
+}
+function go(page){
+  state.page=page;
+  say('');
+}
+function openDialog(heading,body,action,onAccept){
+  $('modal-title').textContent=heading;
+  $('modal-body').innerHTML=body;
+  $('accept').textContent=action;
+  $('accept').disabled=false;
+  $('cancel').textContent=onAccept?'取消':'关闭';
+  $('cancel').hidden=!onAccept;
+  $('accept').onclick=()=>{ $('confirm').close(); if(onAccept)onAccept(); };
+  $('confirm').showModal();
+}
+function facts(pairs){
+  return '<dl>'+pairs.map(([name,value])=>'<dt>'+name+'</dt><dd>'+value+'</dd>').join('')+'</dl>';
+}
+function explainMode(mode){
+  return {read:'只读，不直接修改文件。',limited:'沙箱外的命令直接拒绝。',ask:'需要时可申请单次放行，批准的命令可在沙箱外运行。',full:'不受工作目录和命令网络限制，可能修改项目外的文件。'}[mode];
+}
+function settingsPage(){
+  const scope=state.page, project=scope==='project', actual=resolve(state,scope);
+  const rows=Object.keys(fieldName).map(key=>{
+    const chosen=state[scope][key], role=pref(state,scope,key);
+    const source=chosen==='inherit'?'来自全局':project?'项目单独设置':'全局设置';
+    const off=key==='net'&&['full','read'].includes(actual.worker);
+    const list=project?['inherit',...choices[key]]:choices[key];
+    let detail='';
+    if(key==='main') detail=explainMode(actual.main);
+    if(key==='worker') detail=actual.worker==='read'?'需先授权写入才能启动开发卡。':explainMode(actual.worker);
+    if(key==='lead')detail=role==='read'?'保留派工、管理与验收。':role==='auto'?'仅本人交办且工作树无冲突时可写，命令断网。':actual.lead==='ask'?'请指定受支持的方式再让主控亲自修改。':'只在符合条件的工作回合采用开发权限。';
+    if(key==='net')detail=off?(actual.worker==='full'?'完全访问时无法用此开关限制网络。':'未授权执行写入工作。'):'仅控制下级任务在沙箱内运行的命令。';
+    const effective=off?'不适用':showMode(key,actual[key]);
+    return '<div class="setting"><div><strong>'+fieldName[key]+'</strong><small><span class="accent">'+effective+'</span> · '+source+'　'+detail+'</small></div>'+
+      '<select aria-label="'+fieldName[key]+'" data-setting="'+key+'" '+(off?'disabled':'')+'>'+options(list,chosen)+'</select></div>';
+  }).join('');
+  const next=state.cards.filter(c=>c.next).length;
+  const limited=state.cards.filter(c=>c.mode==='limited').length;
+  const warn=project&&actual.main==='full'&&actual.worker!=='full';
+  return '<div class="split"><div><h2>'+activePage()+'</h2><p class="sub">'+(project?'E:&#92;Project&#92;Ai&#92;SuperCards':'我在本机发起的任务 · 各项目可以单独设置')+'</p></div>'+
+    '<span class="tag">'+(project?Object.values(state.project).filter(v=>v!=='inherit').length+' 项单独配置':'新建任务使用')+'</span></div>'+
+    '<div class="group-title">新任务的执行方式</div><div class="panel">'+rows+
+    '<div class="helper">只读审核和同卡助手始终只读。改变文件权限不会自动开放外部工具或授予发布权限。</div></div>'+
+    (project?'<div class="split callout panel block"><div><strong>现有任务 · 卡牌对战</strong><p class="explain">'+(next?next+' 张卡等待应用。':limited?limited+' 张卡仍限工作目录写入。':'本批任务已按各卡的授权方式运行。')+
+    (warn?' 新派开发卡仍受单独的权限规则约束。':' 现有卡需明确选入才会变更。')+'</p></div><div class="row"><button data-act="tasks">调整现有卡</button>'+
+    (actual.main!=='read'?'<button class="primary" data-act="unify">统一开发权限</button>':'')+'</div></div>':
+    '<div class="split panel callout block"><div><strong>项目例外</strong><p class="explain">修改全局默认时，已固定的项目选项保持不变。</p></div><button data-act="project">查看 SuperCards</button></div>')+
+    '<details><summary>机器人带队、自动接单与主控写入</summary><p>示例中，亲自委托的机器人跟随项目。单独的带队规则优先于项目偏好，接单执行规则另算。项目禁止写入时不能通过机器人例外放宽。</p><p>同一工作树有未完成的可写卡时，主控保持只读。自动接单、下级主控、只读询问不从这里取得写权限。</p></details>';
+}
+function updateSetting(key,value){
+  const scope=state.page;
+  if(value===state[scope][key])return;
+  const candidate={...state,[scope]:{...state[scope],[key]:value}};
+  const scopes=scope==='global'?['global','project']:['project'];
+  const changes=[];
+  let expands=false,unsupported=false;
+  for(const s of scopes){
+    const was=resolve(state,s), will=resolve(candidate,s);
+    for(const k of Object.keys(fieldName)){
+      if(was[k]===will[k])continue;
+      const prefix=s==='global'?'全局':'SuperCards';
+      changes.push([prefix+' · '+fieldName[k],showMode(k,was[k])+' → '+showMode(k,will[k])]);
+      if(k==='lead'&&will[k]==='ask')unsupported=true;
+      if(k==='net'?will[k]==='allow':safety[will[k]]>safety[was[k]]) expands=true;
+    }
+  }
+  const description=activePage()+' · '+fieldName[key]+'改为「'+title[value]+'」';
+  function save(){
+    state[scope][key]=value;
+    log(description,changes.map(([k,v])=>k+'　'+v).join('。')||'仅更改跟随关系，当前权限不变。');
+    say('已模拟保存。'+description+'。现有执行卡保持原设置。');
+  }
+  if(unsupported){
+    render();
+    openDialog('主控无法使用这项组合','<p class="explain">当前方案首期仅为执行卡开放越界申请。请将主控设为只读或无冲突时限目录写入。</p>','知道了');
+  }else if(expands){
+    render();
+    openDialog('确认扩大执行权限','<p class="explain">'+description+'</p>'+facts(changes)+
+      '<p class="note">仅对相应范围生效。沙箱外的命令可能访问其他目录和网络。现有执行卡需要单独纳入。</p>','确认并保存',save);
+  }else save();
+}
+function unify(){
+  const project=resolve(state,'project');
+  const mode=project.main;
+  const oldLead=pref(state,'project','lead');
+  const pending=state.cards.some(c=>c.next)||!!state.queuedTree;
+  const affected=state.cards.filter(c=>hasChange(c,{mode,net:c.net}));
+  const offline=affected.filter(c=>!c.net&&c.mode!=='full');
+  const known=oldLead==='match';
+  const leadAllowed=mode!=='ask';
+  const content='<p class="explain">SuperCards · 沿用当前普通开发权限</p>'+
+    facts([['新派开发卡',title[project.worker]+' → 跟随开发权限（'+title[mode]+'）'],['只读审核与助手','保持只读']])+
+    '<div class="panel"><label class="option"><input type="checkbox" id="include-old" '+(pending||!affected.length?'disabled':'')+'><span><strong>也调整「卡牌对战」现有可写卡</strong><small>'+
+      (pending?'已有待生效调整，请先处理。':!affected.length?'现有卡已采用相同方式。':affected.length+' 张将在首次或下次工作时生效。只改部分卡可用「调整现有卡」。')+'</small></span></label>'+
+    '<label class="option"><input type="checkbox" id="include-lead" '+(known?'checked disabled':leadAllowed?'':'disabled')+'><span><strong>主控亲自修改时也跟随开发权限</strong><small>'+
+      (!leadAllowed?'首期主控不支持越界审批。':known?'主控已跟随项目。': '仅本人交办且工作树无冲突时使用。当前主控仍只读。')+'</small></span></label></div>'+
+    (state.tree?'<p class="explain">「卡牌对战」已有单独的后续派工规则，仍然优先。可在现有任务页恢复跟随项目。</p>':'')+
+    '<p id="unify-detail" class="explain" aria-live="polite"></p><div class="note" id="unify-risk"></div>';
+  openDialog('统一开发权限',content,'确认本次范围',()=>{
+    const include=$('include-old').checked, withLead=$('include-lead').checked&&!known;
+    state.project.worker='same';
+    if(withLead)state.project.lead='match';
+    if(include){
+      affected.forEach(c=>{c.next={mode,net:c.net};});
+      state.page='tasks';
+      state.selected=all.filter(i=>!!state.cards[i].next);
+      state.target=mode;
+      state.network='keep';
+      state.future=false;
+    }
+    const detail='后续下级开发卡跟随项目（'+title[mode]+'）。'+(withLead?'主控无冲突时也跟随。':'主控规则不变。')+
+      (include?'已纳入 '+affected.length+' 张原卡。':'现有卡不变。');
+    log('已统一 SuperCards 开发权限',detail);
+    say(detail);
+  });
+  function refresh(){
+    const include=$('include-old').checked;
+    const addLead=$('include-lead').checked&&!known;
+    $('unify-detail').textContent=(include?'纳入 '+affected.length+' 张现有卡':'不改现有卡')+' · '+(addLead?'主控也跟随':'主控规则不变')+' · 不影响其他项目';
+    $('unify-risk').textContent=(include&&mode==='full'&&offline.length?offline.map(c=>c.name).join('、')+'将失去命令断网限制。':'')+
+      explainMode(mode)+(include&&mode!=='full'?' 现有卡保留上次的沙箱联网设置。':'');
+    $('accept').disabled=state.project.worker==='same'&&!include&&!addLead;
+  }
+  $('include-old').onchange=refresh;
+  $('include-lead').onchange=refresh;
+  refresh();
+}
+function requested(c){
+  const mode=state.target==='project'?resolve(state,'project').worker:state.target;
+  const net=state.network==='keep'?c.net:state.network==='allow';
+  return {mode,net:mode==='full'?c.net:net};
+}
+const hasChange=(c,x)=>x.mode!==c.mode||(x.mode!=='full'&&x.net!==c.net);
+const netLabel=c=>c.mode==='full'?'网络不受沙箱限制':c.net?'命令可联网':'命令断网';
+const when=c=>c.timing==='未启动'?'首次开工':c.timing==='运行中'?'本轮结束后':'下轮工作';
+const cardLabel=(c,emphasis)=>'<span class="'+(emphasis?'accent':'')+'">'+(c.mode==='read'?'可写任务暂停':title[c.mode])+'</span><span class="sub">'+netLabel(c)+'</span>';
+const picked=i=>state.selected.includes(i);
+const sameSelection=list=>state.selected.length===list.length&&list.every(picked);
+function proposal(){
+  const rows=state.cards.flatMap((c,i)=>{
+    const to=requested(c);
+    return picked(i)&&hasChange(c,to)?[{c,i,to}]:[];
+  });
+  const exposes=rows.filter(({c,to})=>c.mode!=='full'&&!c.net&&(to.net||to.mode==='full'));
+  const count=rows.length;
+  const futureMode=requested(state.cards[0]).mode;
+  const future=state.future?{mode:futureMode,net:futureMode==='full'?'无沙箱限制':state.network==='keep'?'按项目网络规则':title[state.network]}:null;
+  const treeChanges=!!future&&(state.tree?.mode!==future.mode||state.tree?.net!==future.net);
+  return {rows,exposes,count,future,treeChanges,futureMode};
+}
+function tasksPage(){
+  const {rows,exposes,count,futureMode,treeChanges}=proposal();
+  const n=state.cards.filter(c=>c.next).length;
+  const staged=n || state.queuedTree;
+  const worker=resolve(state,'project').worker;
+  const rowsHtml=state.cards.map((c,i)=>{
+    const requestedChange=rows.find(r=>r.i===i);
+    const change=staged?c.next:requestedChange?.to;
+    const mark=staged?!!c.next:picked(i);
+    return '<div class="item '+(mark?'picked':'')+'">'+
+      '<label class="pick"><input type="checkbox" data-card="'+i+'" '+(mark?'checked ':'')+(staged?'disabled':'')+'><span><b>'+c.name+'</b><small>'+c.timing+'</small></span></label>'+
+      '<div class="before" data-label="当前">'+cardLabel(c,false)+'</div>'+
+      '<div class="after" data-label="调整后">'+(change?cardLabel(change,true):'<span class="sub">保持原样</span>')+'</div>'+
+      '<div class="timing sub">'+(change?when(c):'—')+'</div></div>';
+  }).join('');
+  const targetLabel={project:'采用项目当前值 · '+showMode('worker',worker),limited:title.limited,ask:title.ask,full:title.full};
+  const controls='<div class="panel modes block"><div class="split"><label for="target"><strong>选中卡的执行方式</strong></label>'+
+    '<select id="target">'+options(['project','limited','ask','full'],state.target,targetLabel)+'</select></div>'+
+    (futureMode==='full'||futureMode==='read'?'':'<div class="split block"><label for="network">沙箱内的命令联网</label><select id="network">'+options(['keep','allow','deny'],state.network)+'</select></div>')+
+    '<div class="scope"><button data-act="browser" aria-pressed="'+sameSelection(browser)+'">仅浏览器相关的 3 张</button><button data-act="all" aria-pressed="'+sameSelection(all)+'">全部 7 张</button><button data-act="none">清空选择</button></div>'+
+    '<label class="pick"><input type="checkbox" id="future" '+(state.future?'checked':'')+'>本次任务以后新派的同项目可写卡也沿用</label>'+
+    '<p class="sub">'+(state.future?'只作用于「卡牌对战」下级新卡，项目默认不变。':'未选中的卡不变。需要同时改项目默认时，请在「按项目」设置。')+'</p></div>';
+  const blocked=futureMode==='read';
+  const hint=blocked?'项目当前不允许执行写入工作，请先选择可用的执行方式。':
+    exposes.length?exposes.map(r=>r.c.name).join('、')+'目前命令断网，调整后将允许联网。':
+    futureMode==='full'?'完全访问允许沙箱外命令直接执行，可能影响项目外的文件。':
+    futureMode==='ask'?'需由执行卡发起单次申请。修改默认权限不会批准已有的待处理命令。':'越界的命令将直接被拒绝，联网也不会解除浏览器进程限制。';
+  return '<div class="split"><div><h2>卡牌对战</h2><p class="sub">SuperCards · 7 张可写卡 · 只读审核和协作助手不变</p></div><button class="link" data-act="why">查看大厅权限来源 →</button></div>'+
+    '<div class="panel callout split block"><div><strong>主控本轮只读</strong><div class="explain">同一工作树有未完成的可写任务。主控可以继续派工和验收。</div></div><span class="tag">主控自身权限不变</span></div>'+
+    (state.tree?'<div class="split block"><span class="sub">后续可写卡 · '+title[state.tree.mode]+' · '+state.tree.net+'</span><button class="link" data-act="clearTree" '+(staged?'disabled':'')+'>恢复项目规则</button></div>':'')+
+    (staged?'<div class="result block" style="margin-top:14px" role="status">授权已保存，'+n+' 张卡等待生效。保持了现有对话，没有自动开始新回合。'+(state.queuedTree?' 新派卡规则等待应用。':'')+'</div>':controls)+
+    '<div class="panel block"><div class="item head"><span>执行卡</span><span>当前或启动计划</span><span>调整后</span><span>生效时间</span></div>'+rowsHtml+'</div>'+
+    (staged?'':'<p class="'+(exposes.length||blocked?'note':'explain')+'" aria-live="polite">'+hint+'</p>')+
+    '<div class="split foot"><div class="desc"><strong>'+(staged?'等待新回合确认':'已选 '+state.selected.length+' 张 · '+count+' 张有变更')+'</strong><small>'+(staged?'可模拟权限核对成功，或撤销尚未生效的修改。':treeChanges?'将更新后续派工规则。':'同一任务新派卡规则不变。')+'</small></div>'+
+    (staged?'<div class="row"><button data-act="undo">撤销待生效修改</button><button class="primary" data-act="advance">模拟下一轮</button></div>':
+     '<button class="primary" data-act="preview" '+(blocked||(!count&&!treeChanges)?'disabled':'')+'>预览变更</button>')+'</div>';
+}
+function preview(){
+  const {rows,exposes,count,future,treeChanges,futureMode}=proposal();
+  if(futureMode==='read'||(!count&&!treeChanges))return;
+  const groups=['本轮结束后','首次开工','下轮工作'].map(key=>[key,rows.filter(r=>when(r.c)===key).map(r=>r.c.name).join('、')]).filter(item=>item[1]);
+  const body='<p class="explain">SuperCards / 卡牌对战 · '+count+' 张执行卡将变更</p>'+
+    facts([['执行方式',title[futureMode]],...groups,['现有卡保持不变',(all.length-count)+' 张'],['后续派工',treeChanges?title[future.mode]+' · '+future.net:'不改变原规则'],['主控和只读审核','保持不变']])+
+    '<div class="note">'+(exposes.length?exposes.map(r=>r.c.name).join('、')+'将失去命令断网限制。':'')+explainMode(futureMode)+'</div>'+
+    '<p class="explain">不重启正在运行的会话，不批准旧请求，不开放个人浏览器、推送或发布权限。</p>';
+  openDialog('确认执行权限',body,'确认本次调整',()=>{
+    rows.forEach(({c,to})=>{c.next=to;});
+    state.queuedTree=treeChanges?future:null;
+    log('已保存，等待应用',title[futureMode]+' · '+(rows.map(r=>r.c.name).join('、')||'原卡无变化')+(treeChanges?'。含本任务后续派工。':'。'));
+    say('');
+  });
+}
+function inspect(){
+  const c=state.cards[0];
+  const why=c.changed?'本人对现有执行卡的授权':'主控派工指定工作目录沙箱';
+  const message=c.mode==='limited'?'原记录中 Playwright 启动驱动时被拒绝。命令可以联网也无法放开进程通信。':'需在新的工作回合复测 Chrome 才能判断启动结果。';
+  openDialog('大厅开发 · 权限来源',facts([['工作目录','E:&#92;Project&#92;Ai&#92;SuperCards'],['项目开发默认',title[resolve(state,'project').main]],['当前权限',title[c.mode]],['来源',why],['命令网络',netLabel(c)],['浏览器控制工具','受管会话未开放'],['下一回合',c.next?title[c.next.mode]+' · 待核对':'保持当前权限']])+
+    '<p class="note">'+message+'</p><p class="explain">'+explainMode(c.mode)+'</p>','关闭');
+}
+function historyPage(){
+  return '<div class="split"><h2>变更记录</h2><span class="tag">本次演示 · 最新在前</span></div>'+
+    '<div class="panel block">'+state.logs.map((entry,index)=>'<div class="log"><strong>'+(state.logs.length-index)+'　'+entry.kind+'</strong><p>'+entry.detail+'</p></div>').join('')+
+    '<div class="log"><strong>初始示例</strong><p>普通开发使用完全访问。主控沿用原自动读写。7 张执行卡限工作目录写入，6 张允许命令联网。</p></div></div>'+
+    '<button class="link block" data-act="tasks">查看现有任务 →</button>';
+}
+const actions={
+  unify,
+  tasks:()=>go('tasks'),project:()=>go('project'),why:inspect,preview,
+  browser:()=>{state.selected=[...browser];say('');},
+  all:()=>{state.selected=[...all];say('');},
+  none:()=>{state.selected=[];say('');},
+  undo:()=>{
+    state.cards.forEach(c=>{c.next=null;});
+    state.queuedTree=null;
+    log('已撤销待生效修改','本批执行卡和后续派工规则恢复原状。');
+    say('待生效修改已撤销。');
+  },
+  advance:()=>{
+    const changed=state.cards.filter(c=>c.next);
+    changed.forEach(c=>{Object.assign(c,c.next,{changed:true,next:null,timing:'已核对'});});
+    const updated=state.queuedTree;
+    if(updated)state.tree=updated;
+    state.queuedTree=null;
+    state.future=false;
+    const detail=(changed.length?changed.length+' 张卡已按本次选择模拟生效。':'')+(updated?'本任务后续可写卡规则已更新。':'')+'未执行真实命令。';
+    log('已模拟新回合确认',detail);
+    say(detail);
+  },
+  clearTree:()=>openDialog('恢复项目规则',facts([['本任务后续派工',title[state.tree.mode]],['恢复后',showMode('worker',resolve(state,'project').worker)]])+
+    '<p class="note">仅影响以后新派的可写卡，原有卡保持当前权限。恢复后网络限制也随项目设置变化。</p>','恢复项目规则',()=>{
+    state.tree=null;
+    state.future=false;
+    log('已恢复项目规则','仅影响以后新派的可写卡。');
+    say('本任务的后续可写卡将使用项目规则。');
+  })
+};
+function render(){
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===state.page)));
+  const content=state.page==='tasks'?tasksPage():state.page==='log'?historyPage():settingsPage();
+  $('stage').innerHTML=(state.notice?'<div class="result" role="status">'+state.notice+'</div>':'')+content;
+}
+buttons.forEach(b=>b.onclick=()=>go(b.dataset.page));
+$('cancel').onclick=()=>$('confirm').close();
+$('theme').onclick=()=>{
+  const light=document.documentElement.dataset.theme!=='light';
+  document.documentElement.dataset.theme=light?'light':'dark';
+  $('theme').textContent=light?'切换深色':'切换浅色';
+};
+$('reset').onclick=()=>{state=fresh();render();};
+$('stage').addEventListener('click',event=>{
+  const b=event.target.closest('button[data-act]');
+  if(!b)return;
+  const y=window.scrollY;
+  actions[b.dataset.act]();
+  if(['browser','all','none'].includes(b.dataset.act)){
+    $('stage').querySelector('[data-act='+b.dataset.act+']')?.focus({preventScroll:true});
+    window.scrollTo(0,y);
+  }
+});
+$('stage').addEventListener('change',event=>{
+  const t=event.target;
+  if(t.dataset.setting){updateSetting(t.dataset.setting,t.value);}
+  else {
+    if(t.dataset.card!==undefined){
+      const i=Number(t.dataset.card);
+      state.selected=t.checked?[...state.selected,i]:state.selected.filter(n=>n!==i);
+    }else if(t.id==='target')state.target=t.value;
+    else if(t.id==='network')state.network=t.value;
+    else if(t.id==='future')state.future=t.checked;
+    say('');
+  }
+  if(!$('confirm').open){
+    const key=t.id?'#'+t.id:t.dataset.setting?'[data-setting="'+t.dataset.setting+'"]':'[data-card="'+t.dataset.card+'"]';
+    $('stage').querySelector(key)?.focus({preventScroll:true});
+  }
+});
+render();
+</script>
+</body>
+</html>
