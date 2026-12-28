@@ -9,10 +9,9 @@ import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-
 export class UnityBuildFailure extends Error {}
 
 // The shared Library survives runs. Only consult a fresh Bee log after this Editor reports a broken build.
-export function watchUnityBuild(dir: string, project: string, started: number) {
-  let offset = 0, pending = "", broken = false, blocked = false;
+export function watchUnityBuild(dir: string, project: string, started: number, path = join(dir, "editor.log"), offset = 0) {
+  let pending = "", broken = false, blocked = false;
   return async (): Promise<UnityBuildFailure | undefined> => {
-    const path = join(dir, "editor.log");
     const size = (await stat(path)).size;
     if (size <= offset) return;
     const stream = createReadStream(path, { start: offset, end: size - 1, encoding: "utf8" });
@@ -20,6 +19,9 @@ export function watchUnityBuild(dir: string, project: string, started: number) {
       const lines = (pending + chunk).split(/\r?\n/);
       pending = lines.pop()!.slice(-512);
       for (const line of lines) {
+        // Bee has already refused this invocation. Never try to kill the PID printed in the log.
+        if (/^bee_backend: error: More than one copy of bee_backend running in .+ -- PID \d+ waiting\s*$/.test(line))
+          return new UnityBuildFailure("Unity 编译工具 Bee 报告同一工程有多个实例，编译未启动。已停止本轮，请等上轮编译退出后重试。");
         if (line.startsWith("Internal build system error.") && line.includes("BuildFinishedMessage")) broken = true;
         if (broken && line === "All compiler errors have to be fixed before you can enter playmode!") blocked = true;
       }

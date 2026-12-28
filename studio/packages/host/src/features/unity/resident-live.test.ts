@@ -12,6 +12,7 @@ import { queryUnityCapacity } from "./process-metrics.js";
 import { builtHost, controlScript, exerciseStopAndResume } from "./resident-lifecycle.test-support.js";
 import { runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
 import { UnityVerification } from "./task-review.js";
+import { editModeLayout } from "./external-editmode.js";
 
 // Opt in explicitly on a Windows machine with the current CLI, Editor and ffmpeg installed. No env variable
 // selects a project. All sources, the Git repository and the Studio database belong solely to this test.
@@ -198,10 +199,15 @@ function removeSampleAlias(root: string, project: string) {
   if (lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink() && !relative(physical, realpathSync(alias))) unlinkSync(alias);
 }
 
-async function exerciseResident(scenario: "lifecycle" | "package") {
+async function exerciseResident(scenario: "lifecycle" | "package" | "projection") {
   const editor = process.env.AMO_STUDIO_UNITY_EDITOR;
   if (!editor || !isAbsolute(editor) || basename(editor).toLowerCase() !== "unity.exe" || !lstatSync(editor).isFile() ||
       !editor.split(/[\\/]/).includes(version)) throw new Error("请指定 AMO_STUDIO_UNITY_EDITOR 为已安装的 Unity 6000.3.6f1 编辑器路径。");
+  // Check availability before creating any fixture. Seed re-acquires the real lease before launch.
+  const probe = new EditorLease();
+  try {
+    if (!await probe.acquire()) throw new Error(probe.reason ?? "已有后台 Unity 占用验收槽，未创建测试夹具或启动 Editor。");
+  } finally { probe.release(); }
   const sandbox = join(tmpdir(), "amo-studio-sandbox");
   mkdirSync(sandbox, { recursive: true });
   const root = mkdtempSync(join(realpathSync(sandbox), "resident-host-"));
@@ -230,11 +236,13 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
     reviews.resume();
 
     const refs = () => git("for-each-ref", "--format=%(objectname)", "refs/amo-verify/");
+    const testFile = "UnityTests/EditMode/Projected.cs";
     const run = async (mode: "editmode" | "visual", method: string, snapshotPaths?: string[], expected?: "clock" | "color" | "oversize", revision?: Revision) => {
       const commit = git("rev-parse", "HEAD");
       if (snapshotPaths) await reviews.control({ action: "pause" });
       const requested = await verification.verifyUnityForTask(session, { action: "start", mode, method, commit, buildTarget: "win64", rerun: true,
         ...(snapshotPaths && { snapshotPaths }),
+        ...(scenario === "projection" && { businessSource: "head" as const, testSource: { file: testFile, assemblyReferences: [] } }),
         ...(revision && { playModeFile: packageScript }),
         ...(mode === "editmode" ? { noGraphics: true as const } : { criteria: revision === "B"
           ? [{ criterion: "中心色符合本轮输入" }, { criterion: "运行版本 B" }] : [{ criterion: "中心色符合本轮输入" }] }) });
@@ -248,7 +256,8 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
         expect(git("show", requested.commit + ":" + scriptPath)).toBe(edit.replace("1901", "1802"));
         expect(reviews.consoleState().queue.find(row => row.id === requested.runId)).toMatchObject({ ephemeral: true, source: "personal" });
         await reviews.control({ action: "resume" });
-      } else expect(requested.commit).toBe(commit);
+      } else if (scenario === "projection") expect(requested.commit).not.toBe(commit);
+      else expect(requested.commit).toBe(commit);
       const deadline = Date.now() + 180_000;
       while (Date.now() < deadline) {
         const state = reviews.consoleState();
@@ -260,7 +269,7 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
           if (row.state !== (expected ? "failed" : "ready") || !row.evidenceDirectory || !state.resident || !state.pid)
             throw new Error([row.state, row.message, state.residentReason, row.evidenceDirectory].filter(Boolean).join(" / "));
           expect(row.commit).toBe(requested.commit);
-          expect(!!row.ephemeral).toBe(!!snapshotPaths);
+          expect(!!row.ephemeral).toBe(!!snapshotPaths || scenario === "projection");
           expect(row.project).not.toBe(repo);
           expect(row.reusedFrom).toBeUndefined();
           const xml = readFileSync(join(row.evidenceDirectory, "tests.xml"), "utf8");
@@ -281,7 +290,7 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
               expect(row.report?.visualIssue).toContain("15 fps");
             }
           }
-          if (!snapshotPaths) expect(git("status", "--porcelain")).toBe("");
+          if (!snapshotPaths && scenario !== "projection") expect(git("status", "--porcelain")).toBe("");
           if (!revision) console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs, row.state, row.report?.execution, row.timings?.warmupMs);
           return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory, report: row.report, xml,
             runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs, timings: row.timings };
@@ -292,6 +301,27 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
       throw new Error("隔离验收未在三分钟内返回。");
     };
 
+    if (scenario === "projection") {
+      mkdirSync(join(repo, "UnityTests/EditMode"), { recursive: true });
+      const rounds: Awaited<ReturnType<typeof run>>[] = [];
+      const layout = editModeLayout("", testFile);
+      for (const value of [17, 29]) {
+        writeFileSync(join(repo, testFile), "using NUnit.Framework; public class Projected { [Test] public void Current() { " +
+          'UnityEngine.Debug.Log("AMO_PROJECTION_' + value + '"); Assert.AreEqual(' + value + ", " + (value - 1) + " + 1); } }");
+        const result = await run("editmode", "UnityTests.EditMode.Projected.Current");
+        expect(result.report).toMatchObject({ execution: rounds.length ? "reused" : "resident", released: false, nunitCount: 1 });
+        expect(result.log).toContain("AMO_PROJECTION_" + value);
+        expect(existsSync(join(result.project, layout.folder))).toBe(false);
+        expect(existsSync(join(result.project, layout.folder + ".meta"))).toBe(false);
+        expect(host.reviewGit(result.project, ["rev-parse", "HEAD"]).trim()).toBe(git("rev-parse", "HEAD"));
+        rounds.push(result);
+      }
+      expect(rounds[1]!.pid).toEqual(rounds[0]!.pid);
+      expect(rounds[1]!.started).toEqual(rounds[0]!.started);
+      expect(rounds[1]!.runId).not.toEqual(rounds[0]!.runId);
+      expect(rounds[1]!.xml).not.toEqual(rounds[0]!.xml);
+      return;
+    }
     if (scenario === "package") {
       // Only this declared source changes. The selector stays fixed so stale assemblies cannot pass by dispatching a different method.
       const rounds: Awaited<ReturnType<typeof run>>[] = [];
@@ -553,3 +583,4 @@ async function exerciseResident(scenario: "lifecycle" | "package") {
 
 it.runIf(live)("runs isolated Host A-B-A reloads, scoped snapshots, in-flight stop, resume and distinct PlayMode frames", () => exerciseResident("lifecycle"), 1_200_000);
 it.runIf(live)("reuses a resident embedded PlayMode package across A-B-A and a rejected oversized check", () => exerciseResident("package"), 1_200_000);
+it.runIf(live)("reuses one Editor across two independent projected EditMode sources", () => exerciseResident("projection"), 600_000);

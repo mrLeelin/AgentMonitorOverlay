@@ -12,7 +12,8 @@ import type { UnityLaunch } from "./shared-process.js";
 import { batchTestName, ensureUnityShortPath, sequenceEditorArgs, sequenceEditorEnv } from "./shared-sequence.js";
 import { finishScript, readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
 import { eligibleChanges, transitionAssets } from "./resident-transition.js";
-import { UnityBuildFailure } from "./diagnostics.js";
+import type { ProjectionChange } from "./external-editmode.js";
+import { UnityBuildFailure, watchUnityBuild } from "./diagnostics.js";
 import { unityEditorEnv as isolatedEnv } from "./editor-env.js";
 
 const exec = promisify(execFile);
@@ -127,12 +128,15 @@ function closing(s: Instance) {
   })();
 }
 
-async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string, timeout = 15 * 60_000) {
+async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string, timeout = 15 * 60_000, logStart = 0) {
   // The official Pipeline listener needs a few ticks after startup/reload, and may rebind its port.
   const deadline = Date.now() + (afterReload ? 120_000 : timeout);
+  const inspect = watchUnityBuild(dirname(s.logPath), s.cwd, s.started, s.logPath, logStart);
   let retries = 0;
   while (Date.now() < deadline && alive(s)) {
     signal.throwIfAborted();
+    const failure = await inspect().catch(() => undefined); // Unity creates the log after spawn.
+    if (failure) throw failure;
     if (connected(s)) {
       const result = await command(s, readyScript(s.ctx, process.pid, afterReload), signal).catch(error => {
         if (++retries > 3) throw error;
@@ -283,7 +287,7 @@ export class ResidentUnity {
 
   /** The checkout owner validates the Git inputs and supplies a narrow sync operation. A project or build
    * target change always needs an exit. A failed handshake never authorizes continuing with old assemblies. */
-  async transition(target: Target & { id?: string }, oldCommit: string, relativeAssetPaths: readonly string[], sync: () => Promise<void>): Promise<boolean> {
+  async transition(target: Target & { id?: string }, oldCommit: string, relativeAssetPaths: readonly string[], sync: () => Promise<void>, projection?: ProjectionChange): Promise<boolean> {
     const s = this.current;
     const paths = [...relativeAssetPaths];
     if (!s || oldCommit === target.commit || !eligibleChanges(paths) || !this.canReuse({ ...target, commit: oldCommit })) return false;
@@ -292,7 +296,7 @@ export class ResidentUnity {
     try {
       const logStart = (await verifyFile(s.logPath)).size;
       await transitionAssets(s.cwd, s.ctx, paths, nonce, script => command(s, script, attempt.signal), sync,
-        () => checkReady(s, attempt.signal, nonce));
+        () => checkReady(s, attempt.signal, nonce, undefined, logStart), projection);
       attempt.signal.throwIfAborted();
       if (s !== this.current || !connected(s)) throw new UnityBuildFailure("切换版本时后台进程已变化。");
       s.commit = target.commit;
@@ -397,8 +401,8 @@ export class ResidentUnity {
         // and the cleared AppDomain marker, checked together after reconnect, are the actual receipt.
         const reload = await command(s, reloadScript(s.ctx, nonce), cancel).catch(() => undefined);
         if (reload !== undefined && reload !== "requested") throw new UnityBuildFailure("后台 Unity 状态有残留，已停止复用。");
-        await checkReady(s, cancel, nonce);
-      } else await checkReady(s, cancel, transition?.nonce);
+        await checkReady(s, cancel, nonce, undefined, from);
+      } else await checkReady(s, cancel, transition?.nonce, undefined, from);
       s.reloaded = undefined;
       const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])], testAssembly: spec.testAssembly } as const;
       const reply = await command(s, testScript(s.ctx, request), cancel);

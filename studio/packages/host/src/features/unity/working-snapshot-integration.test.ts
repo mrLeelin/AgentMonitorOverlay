@@ -257,6 +257,83 @@ function standalone() {
     commit: head, businessSource: "head" as const, testSource: { file: externalFile, assemblyReferences: ["Game.Runtime"] } };
 }
 
+it.runIf(process.platform === "win32")("retires only an invalidated waiting snapshot when the next baseline passes screening", async () => {
+  const old = await start();
+  await vi.waitFor(() => expect(runs()[0]?.screenedCommit).toBe(old.commit), { timeout: 15_000 });
+  git("commit", "--allow-empty", "-qm", "advance baseline");
+  head = git("rev-parse", "HEAD");
+  await verification.verifyUnityForTask(localSession(), standalone());
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 15_000 });
+  expect(runs()[0]?.message).toContain("移出队列");
+  expect(runs()[1]).toMatchObject({ state: "queued", snapshot: { head } });
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 45_000);
+
+it.runIf(process.platform === "win32")("screens a second frozen input while an installed standalone assembly still owns the checkout", async () => {
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  const launch = vi.mocked(BackgroundUnity.prototype.start).mockImplementation(() => {});
+  const first = await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1), { timeout: 20_000 });
+  const row = runs()[0]!;
+  expect(row.cleanup).toBeDefined();
+  expect(first).toMatchObject({ runId: row.id });
+  const second = await start(localSession());
+  await vi.waitFor(() => expect(runs()[1]).toMatchObject({ id: second.runId, state: "queued", screenedCommit: second.commit }), { timeout: 15_000 });
+  expect(runs()[0]?.cleanup).toEqual(row.cleanup);
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(readFileSync(join(row.project!, row.unityTestSource!), "utf8").trim()).toBe(externalBody);
+}, 45_000);
+
+it.runIf(process.platform === "win32")("cycles two frozen tests through one resident, falling back to a closed checkout on an unconfirmed unload", async () => {
+  const resident = verification.reviews["background"].resident;
+  let current: typeof resident.status = { state: "closed" }, loaded = "";
+  vi.spyOn(BackgroundUnity.prototype, "idle").mockImplementation(() => {});
+  vi.spyOn(resident, "status", "get").mockImplementation(() => current);
+  vi.spyOn(resident, "supports").mockImplementation(() => !!current.pid);
+  vi.spyOn(resident, "canReuse").mockImplementation(target => !!current.pid && loaded === target.commit);
+  vi.spyOn(resident, "reuseProblem").mockImplementation(target => target.commit === loaded ? undefined : "wrong version");
+  const release = vi.spyOn(resident, "release").mockImplementation(async () => { current = { state: "closed" }; });
+  const moves: string[] = [];
+  vi.spyOn(resident, "transition").mockImplementation(async (target, prior, paths, sync, change) => {
+    if (loaded !== prior || !change || paths.at(-1) !== change.projectedFile) throw new Error("unverified source");
+    await sync();
+    moves.push(change.remove ? "remove" : "install");
+    loaded = target.commit;
+    return moves.length !== 3;
+  });
+  const observed: string[] = [];
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, run, spec) => {
+    const path = runs().find(r => r.id === run.id)!.unityTestSource!;
+    observed.push(readFileSync(join(spec.cwd, path), "utf8").trim());
+    loaded = spec.commit;
+    current = { state: "idle", runId: run.id, pid: 12345, started: 1000, cwd: spec.cwd, editor: spec.editor };
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", verifiedAssembly: spec.testAssembly,
+      report: { pid: current.pid, execution: observed.length === 1 ? "resident" : "reused", environment: "passed", nunit: "passed" },
+      evidence: { nunitPassed: true, logVerified: true, completion: false, assertions: null } }));
+  });
+  const input = standalone();
+  await verification.reviews.control({ action: "resume" });
+  for (const i of [0, 1]) {
+    writeFileSync(join(repo, externalFile), externalBody + " // " + i);
+    await verification.verifyUnityForTask(session, input);
+    await vi.waitFor(() => expect(["ready", "failed"]).toContain(runs()[i]?.state), { timeout: 35_000 });
+    const row = runs()[i]!;
+    expect(row.state, row.message).toBe("ready");
+    expect(row.cleanup).toBeUndefined();
+    expect(row.report?.released).toBe(!!i);
+    expect(row.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
+    expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
+    expect(reviewGit(row.project!, ["rev-parse", "HEAD"]).trim()).toBe(head);
+    if (!i) expect(release).not.toHaveBeenCalled();
+    else expect(row.timings?.transitionMs).toBeGreaterThan(0);
+  }
+  expect(observed).toEqual([externalBody + " // 0", externalBody + " // 1"]);
+  expect(moves).toEqual(["remove", "install", "remove"]);
+  expect(release).toHaveBeenCalledOnce();
+}, 90_000);
+
 it.runIf(process.platform === "win32").each(["ready", "failed"])("runs the frozen standalone source, restores the detached checkout and releases its lease on %s", async state => {
   const input = standalone();
   vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);

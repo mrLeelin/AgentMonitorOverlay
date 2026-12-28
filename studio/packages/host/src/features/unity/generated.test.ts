@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
-import { restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./generated.js";
+import { clearedDynamicFont, restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./generated.js";
 
 const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset";
 const asset = (names: string[], indent = "    ") => [
@@ -33,6 +33,34 @@ async function withCheckout(base: string, changed: string, test: (fixture: {
     await test({ cwd, commit, file, archive, backup, git });
   } finally { removeTempDir(dir); }
 }
+
+it("backs up only the exact dynamic TMP atlas clear on standby and preserves unrelated edits", async () => {
+  const font = (empty: boolean) => [
+    "%YAML 1.1", "--- !u!114 &11400000", "MonoBehaviour:", "  m_Script: {fileID: 11500000, guid: 71c1514a6bd24e1e882cebbe1904ce04, type: 3}",
+    "  m_AtlasPopulationMode: 1", empty ? "  m_GlyphTable: []" : "  m_GlyphTable:\n  - m_Index: 12\n    m_Metrics:\n      m_Width: 1",
+    empty ? "  m_CharacterTable: []" : "  m_CharacterTable:\n  - m_ElementType: 1\n    m_Unicode: 65",
+    "  m_AtlasTextures:", "  - {fileID: 345}", "  m_AtlasTextureIndex: 0", "  m_ClearDynamicDataOnBuild: 1", "  m_AtlasWidth: 2", "  m_AtlasHeight: 2",
+    empty ? "  m_UsedGlyphRects: []" : "  m_UsedGlyphRects:\n  - m_X: 0", "  m_FreeGlyphRects:", empty ? "  - m_X: 0" : "  - m_X: 1",
+    "    m_Y: 0", "    m_Width: 1", "    m_Height: 1", "  m_FontFeatureTable:", "--- !u!28 &345", "Texture2D:",
+    empty ? "  m_Width: 1\n  m_Height: 1\n  m_CompleteImageSize: 1" : "  m_Width: 2\n  m_Height: 2\n  m_CompleteImageSize: 4",
+    "  m_TextureFormat: 1", empty ? "  image data: 1\n  _typelessdata: 00" : "  image data: 4\n  _typelessdata: ff000000", "",
+  ].join("\n");
+  const base = font(false), cleared = font(true);
+  expect(clearedDynamicFont(base, cleared.replace("m_AtlasHeight: 2", "m_AtlasHeight: 1"))).toBe(false);
+  expect(clearedDynamicFont(base, cleared.replace("_typelessdata: 00", "_typelessdata: ff"))).toBe(false);
+  expect(clearedDynamicFont(base.replace("fileID: 345", "fileID: 999"), cleared.replace("fileID: 345", "fileID: 999"))).toBe(false);
+  await withCheckout(base, cleared, async ({ cwd, commit, file, archive, backup }) => {
+    const verify = () => {};
+    await expect(restoreTrackedEditorModifications(cwd, commit, archive, { verify: () => { throw new Error("busy"); } })).rejects.toThrow("busy");
+    expect(readFileSync(file, "utf8")).toBe(cleared);
+    expect(await restoreTrackedEditorModifications(cwd, commit, archive, { verify })).toEqual([es3]);
+    expect(readFileSync(backup, "utf8")).toBe(cleared);
+    expect(readFileSync(file, "utf8")).toBe(base);
+    writeFileSync(file, cleared + "  m_Unexpected: 42\n");
+    expect(await restoreTrackedEditorModifications(cwd, commit, archive, { verify })).toEqual([]);
+    expect(readFileSync(file, "utf8")).toContain("m_Unexpected");
+  });
+}, 30_000);
 
 it.each([
   ["adds assemblies", original, asset(["Core.Runtime", "Feature.New", "Feature.Old", "Zebra.Runtime"])],

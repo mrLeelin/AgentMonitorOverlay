@@ -42,6 +42,23 @@ it("requires an aborted build and refused PlayMode entry before diagnosing this 
     expect(await watchUnityBuild(dir, dir, 0)()).toBeUndefined();
   } finally { removeTempDir(dir); }
 });
+it("detects a split Bee collision in the current resident log segment without acting on an older run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-bee-conflict-"));
+  try {
+    const log = join(dir, "resident.log");
+    const collision = "bee_backend: error: More than one copy of bee_backend running in E:\\Unity Project -- PID 26004 waiting\r\n";
+    const prior = collision + "user message: " + collision;
+    writeFileSync(log, prior);
+    const inspect = watchUnityBuild(dir, dir, Date.now(), log, Buffer.byteLength(collision));
+    expect(await inspect()).toBeUndefined();
+    writeFileSync(log, prior + collision.slice(0, 21));
+    expect(await inspect()).toBeUndefined();
+    writeFileSync(log, prior + collision + "DisplayProgressbar: Compiling Scripts\n");
+    expect((await inspect())?.message).toContain("Bee");
+    writeFileSync(join(dir, "editor.log"), collision);
+    expect((await watchUnityBuild(dir, dir, Date.now())())?.message).toContain("Bee");
+  } finally { removeTempDir(dir); }
+});
 const header = "index\tunityFrame\tseconds\tamount\ttext";
 const rows = [header, "0\t14\t0.000000\t999900\t999.9K", "1\t18\t0.066667\t1999800\t2M"];
 

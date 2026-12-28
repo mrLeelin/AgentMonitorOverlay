@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eligibleChanges, transitionAssets } from "./resident-transition.js";
+import { editModeLayout, editModeProjection } from "./external-editmode.js";
 
 let cwd: string;
 const guid = "abcdef0123456789".repeat(2);
@@ -25,6 +26,45 @@ beforeEach(() => {
   }
 });
 afterEach(() => removeTempDir(cwd));
+
+it.each(["clean", "already-loaded", "wrong-assembly", "still-loaded"])("verifies projected NUnit assembly presence across both reloads: %s", async fault => {
+  const file = "UnityTests/EditMode/Entry.cs";
+  const layout = editModeLayout("", file);
+  const generated = editModeProjection("", { file, assemblyReferences: [] }, Buffer.from("class Entry {}"));
+  const ctx = { pid: 1234, project: cwd, generation: "gen", version: "6000.3.6f1" };
+  let installed = false;
+  const send = vi.fn(async (script: string) => {
+    if (script.includes("StartAssetEditing")) return "frozen";
+    if (script.includes("StopAssetEditing")) {
+      expect(script).toContain("AssetDatabase.Refresh");
+      expect(script).not.toContain("new [] {  }");
+      return "importing";
+    }
+    if (script.includes('return "absent"')) {
+      expect(script).toContain("GetAssemblies()");
+      return fault === (installed ? "still-loaded" : "already-loaded") ? "loaded" : "absent";
+    }
+    const path = layout.projectedFile;
+    return [{ path, hash: generated.frozen.sha256, guid: /guid: (\w+)/.exec(generated.files.get(path + ".meta")!.toString())![1],
+      dependency: "d".repeat(32), loaded: "11111111-3429-4439-a8de-4144d33b0258", assembly: fault === "wrong-assembly" ? "Other" : layout.assembly }];
+  });
+  const sync = vi.fn(async () => {
+    if (installed) return;
+    mkdirSync(join(cwd, layout.folder));
+    for (const [name, data] of generated.files) writeFileSync(join(cwd, name), data);
+    installed = true;
+  });
+  const move = (remove: boolean) => transitionAssets(cwd, ctx, [layout.projectedFile], nonce, send, sync, async () => {}, { ...layout, remove });
+  if (fault === "already-loaded" || fault === "wrong-assembly") {
+    await expect(move(false)).rejects.toThrow(/独立测试/);
+    expect(sync).toHaveBeenCalledTimes(fault === "already-loaded" ? 0 : 1);
+    return;
+  }
+  await move(false);
+  if (fault === "still-loaded") await expect(move(true)).rejects.toThrow(/移除/);
+  else await move(true);
+  expect(sync).toHaveBeenCalledTimes(2);
+});
 
 function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "mvid" | "attachment" | "assembly" | "dependency" | "metadata" | "no-op" | "sync" | "reload" | "foreignPackage" | "definition") {
   const phases: string[] = [];

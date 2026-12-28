@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
 import { eligibleChanges, embeddedTestAssembly } from "./resident-transition.js";
+import type { ProjectionChange } from "./external-editmode.js";
 
 const invoke = (checkout: string, ...args: string[]) => git(checkout, [...gitConfig, ...args], 4 * 1024 * 1024, 30_000);
 const safeCommit = (id: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id);
@@ -135,16 +136,37 @@ export async function repinLiveTree(checkout: string, cwd: string, from: string,
   await checkLiveTree(checkout, cwd, to);
 }
 
-/** Package changes are limited to a single, explicitly registered test script. */
-export async function liveChanges(checkout: string, cwd: string, from: string, to: string, testSource?: string) {
+function projectionFiles(p: ProjectionChange) {
+  return [p.folder + ".meta", p.projectedFile, p.projectedFile + ".meta", p.definition, p.definition + ".meta"];
+}
+
+/** The only permitted additions/deletions are all five Host-generated files in one frozen test projection. */
+export async function liveChanges(checkout: string, cwd: string, from: string, to: string, testSource?: string, projection?: ProjectionChange) {
   if (!safeCommit(from) || !safeCommit(to) || from === to || !withinReviewPath(checkout, cwd)) return;
   const prefix = cwd === checkout ? "" : pathKey(relative(checkout, cwd)) + "/";
   const rows = paths(await invoke(checkout, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to));
-  if (!rows.length || rows.length > 16 || rows.length % 2) return;
+  if (!rows.length || rows.length > (projection ? 24 : 16) || rows.length % 2) return;
+  const projected = new Set(projection && projectionFiles(projection));
+  if (projection) {
+    const folder = join(cwd, projection.folder);
+    if (!projection.remove) {
+      for (const file of [folder, folder + ".meta"]) {
+        if (await lstat(file).catch(error => { if (error.code !== "ENOENT") throw error; })) return;
+      }
+    } else if (relative(folder, await realpath(folder)) || (await readdir(folder)).length !== 4) return;
+    const attrs = paths(await invoke(checkout, "--literal-pathspecs", "check-attr", "-z", "filter", "working-tree-encoding", "--",
+      ...[...projected].map(name => prefix + name)));
+    if (attrs.length !== 30 || attrs.some((value, i) => i % 3 === 2 && value !== "unspecified" && value !== "unset")) return;
+  }
   const names: string[] = [];
   for (let i = 0; i < rows.length; i += 2) {
     const entry = /^:100644 100644 ([0-9a-f]+) ([0-9a-f]+) M$/.exec(rows[i]!);
     const file = rows[i + 1]!;
+    if (projection && file.startsWith(prefix) && projected.delete(file.slice(prefix.length))) {
+      if (projection.remove ? !/^:100644 000000 [0-9a-f]+ 0+ D$/.test(rows[i]!) || !await ordinary(checkout, file)
+          : !/^:000000 100644 0+ [0-9a-f]+ A$/.test(rows[i]!)) return;
+      continue;
+    }
     if (!entry || !file.startsWith(prefix) || !eligibleChanges([file.slice(prefix.length)]) || !await ordinary(checkout, file) ||
         !await ordinary(checkout, file + ".meta")) return;
     const path = file.slice(prefix.length);
@@ -156,16 +178,19 @@ export async function liveChanges(checkout: string, cwd: string, from: string, t
     if (filter.length !== 6 || filter[2] !== "unspecified" || filter[5] !== "unspecified") return;
     names.push(path);
   }
+  if (projected.size) return;
+  if (projection) names.push(projection.projectedFile);
   return eligibleChanges(names) ? names : undefined;
 }
 
 /** Caller has suspended asset imports, verified ownership and pinned HEAD. A partial write requires closing the Editor. */
-export async function syncLiveTree(checkout: string, cwd: string, from: string, to: string, assets: readonly string[], testSource?: string) {
+export async function syncLiveTree(checkout: string, cwd: string, from: string, to: string, assets: readonly string[], testSource?: string, projection?: ProjectionChange) {
   await checkLiveTree(checkout, cwd, from);
-  const confirmed = await liveChanges(checkout, cwd, from, to, testSource);
+  const confirmed = await liveChanges(checkout, cwd, from, to, testSource, projection);
   if (!confirmed || confirmed.length !== assets.length || confirmed.some((name, i) => name !== assets[i]))
     throw new Error("常驻验收树的变更清单已失效。");
-  const files = confirmed.map(name => pathKey(relative(checkout, join(cwd, name))));
+  const names = projection ? [...confirmed.slice(0, -1), ...projectionFiles(projection)] : confirmed;
+  const files = names.map(name => pathKey(relative(checkout, join(cwd, name))));
   await invoke(checkout, "--literal-pathspecs", "restore", "--source=" + to, "--staged", "--worktree", "--", ...files);
   if ((await invoke(checkout, "write-tree")).trim() !== (await invoke(checkout, "rev-parse", to + "^{tree}")).trim() ||
       (await invoke(checkout, "rev-parse", "--abbrev-ref", "HEAD")).trim() !== "HEAD") throw new Error("同步后的索引与冻结版本不一致。");

@@ -7,6 +7,17 @@ import type { ExternalTestSource } from "../verification/editmode-source.js";
 export type FrozenEditModeSource = ExternalTestSource & { sha256: string; assembly: string; projectedFile: string };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
+export function editModeLayout(directory: string, file: string) {
+  const id = hash(file).slice(0, 16);
+  const folder = posix.join(directory, "Assets", "AmoEditMode_" + id);
+  const assembly = "Amo.EditMode.Tests." + id;
+  const projectedFile = folder + "/Tests.cs";
+  const definition = folder + "/" + assembly + ".asmdef";
+  return { folder, assembly, projectedFile, definition };
+}
+
+export type ProjectionChange = ReturnType<typeof editModeLayout> & { remove: boolean };
+
 // The host owns the destination, importer metadata and assembly settings. They exist only
 // in the ephemeral Git tree. Stable paths/GUIDs avoid re-importing an unrelated assembly.
 export function editModeProjection(directory: string, source: ExternalTestSource, bytes: Buffer) {
@@ -15,11 +26,7 @@ export function editModeProjection(directory: string, source: ExternalTestSource
     throw new HostError("conflict", "独立测试源码已变化，请重新预检并核对 sha256。");
   if (!bytes.length || !isUtf8(bytes) || bytes.includes(0))
     throw new HostError("bad_request", "独立测试源码须是非空的 UTF-8 C# 文件。");
-  const id = hash(source.file).slice(0, 16);
-  const folder = posix.join(directory, "Assets", "AmoEditMode_" + id);
-  const assembly = "Amo.EditMode.Tests." + id;
-  const projectedFile = folder + "/Tests.cs";
-  const definition = folder + "/" + assembly + ".asmdef";
+  const { folder, assembly, projectedFile, definition } = editModeLayout(directory, source.file);
   const references = [...(source.assemblyReferences ?? [])].sort();
   const frozen: FrozenEditModeSource = { file: source.file, assemblyReferences: references, sha256, assembly, projectedFile };
   const meta = (name: string, importer: string) => Buffer.from("fileFormatVersion: 2\nguid: " +

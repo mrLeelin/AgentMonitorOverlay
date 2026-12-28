@@ -89,6 +89,25 @@ describe("background Unity standby arbitration", () => {
   afterEach(() => { vi.useRealTimers(); });
   const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
+  it("avoids a throwaway prewarm between compiles without delaying the next request", async () => {
+    const s = fixture();
+    s.input.projects = [{ ...row(a), mode: "compile", finishedAt: Date.now() }];
+    s.tick(); await advance(45_000);
+    expect(s.warm).not.toHaveBeenCalled();
+    s.input.work = true;
+    s.input.next = { ...row(a), buildTarget: "ios" };
+    expect(s.manager.reconcile(s.input)).toBe(false);
+    await advance(20_000);
+    expect(s.warm).not.toHaveBeenCalled();
+    s.input.work = false;
+    s.input.next = undefined;
+    s.input.projects = [{ ...row(a), state: "failed", finishedAt: Date.now() }];
+    s.tick(); await advance(59_999);
+    expect(s.warm).not.toHaveBeenCalled();
+    await advance(1);
+    expect(s.warm).toHaveBeenCalledOnce();
+  });
+
   it("respects pause and foreground, keeps one pinned instance across idle checks and waits for current work before switching off", async () => {
     const s = fixture();
     s.input.paused = true; s.tick();

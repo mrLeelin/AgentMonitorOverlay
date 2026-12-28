@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { ready, text, type ResidentContext } from "./resident-context.js";
+import type { ProjectionChange } from "./external-editmode.js";
 
 type Asset = { path: string; hash: string; guid: string; meta: string; dependency: string; assembly: string; loaded: string };
 
@@ -128,10 +129,31 @@ async function readAssets(cwd: string, ctx: ResidentContext, paths: readonly str
   });
 }
 
+async function checkProjection(cwd: string, ctx: ResidentContext, p: ProjectionChange, installed: boolean, send: Send) {
+  if (installed) {
+    const [script] = await readAssets(cwd, ctx, [p.projectedFile], send);
+    if (script?.assembly !== p.assembly) throw new Error("加载的独立测试程序集与冻结版本不同。");
+    return;
+  }
+  const absent = await send([
+    ready(ctx),
+    'if (AppDomain.CurrentDomain.GetAssemblies().Any(a => !a.IsDynamic && a.GetName().Name == ' + text(p.assembly) + ')) return "loaded";',
+    'var folder = ' + text(p.folder) + ';',
+    'if (Directory.Exists(folder) || File.Exists(folder + ".meta") || AssetDatabase.IsValidFolder(folder)) return "folder";',
+    'foreach (var path in ' + pathsArray([p.projectedFile, p.definition]) + ')',
+    '    if (AssetDatabase.LoadMainAssetAtPath(path) != null) return "asset";',
+    'return "absent";',
+  ].join("\n"));
+  if (absent !== "absent") throw new Error("未能确认独立测试文件和程序集均已移除。");
+}
+
 export async function transitionAssets(cwd: string, ctx: ResidentContext, paths: readonly string[], nonce: string, send: Send,
-  sync: () => Promise<void>, waitForReload: () => Promise<void>) {
+  sync: () => Promise<void>, waitForReload: () => Promise<void>, projection?: ProjectionChange) {
   if (!eligibleChanges(paths)) throw new Error("不支持常驻换版的资源清单。");
-  const before = await readAssets(cwd, ctx, paths, send);
+  if (projection && paths.at(-1) !== projection.projectedFile) throw new Error("独立测试换版清单不一致。");
+  const business = projection ? paths.slice(0, -1) : paths;
+  if (projection) await checkProjection(cwd, ctx, projection, projection.remove, send);
+  const before = business.length ? await readAssets(cwd, ctx, business, send) : [];
   const pause = [
     ready(ctx),
     'EditorApplication.LockReloadAssemblies();',
@@ -152,7 +174,8 @@ export async function transitionAssets(cwd: string, ctx: ResidentContext, paths:
     'SessionState.SetString(generation + "/reload", expected);',
     'try {',
     '    AssetDatabase.StopAssetEditing();',
-    '    foreach (var path in ' + pathsArray(paths) + ') AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);',
+    ...(projection ? ['    AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);'] : []),
+    ...(business.length ? ['    foreach (var path in ' + pathsArray(business) + ') AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);'] : []),
     '} finally {',
     '    AssetDatabase.AllowAutoRefresh();',
     '    EditorApplication.UnlockReloadAssemblies();',
@@ -163,7 +186,8 @@ export async function transitionAssets(cwd: string, ctx: ResidentContext, paths:
   const result = await send(resume).catch(() => undefined); // The domain can unload before the response.
   if (result !== undefined && result !== "importing") throw new Error("后台 Unity 无法重新导入。");
   await waitForReload();
-  const after = await readAssets(cwd, ctx, paths, send);
+  if (projection) await checkProjection(cwd, ctx, projection, !projection.remove, send);
+  const after = business.length ? await readAssets(cwd, ctx, business, send) : [];
   if (after.some((asset, i) => {
     const old = before[i]!;
     return asset.guid !== old.guid || asset.meta !== old.meta || asset.hash === old.hash || asset.dependency === old.dependency ||

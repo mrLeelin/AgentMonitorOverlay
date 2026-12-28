@@ -25,6 +25,7 @@ import { configureStandby, configureUnity, pauseUnity, standbyPreference, unityP
 import { BackgroundUnity } from "./background.js";
 import { standbyProjects, UnityStandby } from "./standby.js";
 import { checkLiveTree, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { editModeLayout, type ProjectionChange } from "./external-editmode.js";
 import { intactScreenshots, savedScreenshot, verifiedScreenshots } from "./screenshots.js";
 import { inspectRun, runDetailFile } from "./run-detail.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
@@ -61,7 +62,7 @@ type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?
   interrupted?: true; restoredTree?: string;
   // Written before projecting any standalone files. Kept independently of the
   // queue state until recovery has confirmed the original or restored checkout.
-  cleanup?: { from: string | null; retryAt?: number };
+  cleanup?: { from: string | null; retryAt?: number; liveSync?: true };
   recipe?: Pick<UnityRecipe, "kind" | "waitForCompletion"> };
 export type UnityReviewRun = Run;
 function processReport(run: Run, status: UnityProcessState) {
@@ -83,6 +84,15 @@ function checkoutPosition(current: Run, runs: Run[]) {
 const pending = (run: Run) => live(run) || run.state === "queued";
 const restoring = (run: Run) => !!run.cleanup && !pending(run);
 const holdsCheckout = (run: Run) => pending(run) || !!run.cleanup;
+
+function projectedTest(run: Run, remove: boolean): ProjectionChange | undefined {
+  const source = run.snapshot?.testSource;
+  if (!source || run.mode !== "editmode" || run.snapshot?.commit !== run.commit || run.screenedCommit !== run.commit ||
+      run.unityTestSource !== source.projectedFile || run.snapshot.directory !== (run.unityDirectory ?? "")) return;
+  const layout = editModeLayout(run.snapshot.directory, source.file);
+  if (layout.projectedFile !== source.projectedFile || layout.assembly !== source.assembly) return;
+  return { ...editModeLayout("", source.file), remove };
+}
 
 // A rejected timeline never supplies a screenshot or a passing verdict. Only this precise
 // runner outcome can use the same checkout/ownership checks as a clean assertion failure.
@@ -934,6 +944,15 @@ export class SharedUnityReviews {
         message: error instanceof Error ? error.message.slice(0, 900) : "冻结入口预检失败。" });
     } else {
       this.save({ ...next, queuedAt: now, screenedCommit: run.commit, message: undefined });
+      // A newer verified baseline in this same checkout can invalidate waiting snapshots.
+      // Never evict by age, commit difference alone or while another worktree is executing.
+      if (run.snapshot) for (const older of this.runs()) {
+        if (!older.snapshot || older.key !== run.key || older.snapshot.worktree !== run.snapshot.worktree ||
+            older.snapshot.head === run.snapshot.head || older.state !== "queued" || older.screeningAt !== undefined ||
+            older.cleanup || older.canceled || needsBackground(older) || !this.attached(older) || !this.canAdvance(older)) continue;
+        if (!this.current(older)) this.save({ ...older, state: "failed", failureStage: "environment",
+          message: "排队期间任务候选或会话已变化，已移出队列，未启动 Unity。" });
+      }
     }
   }
 
@@ -941,6 +960,20 @@ export class SharedUnityReviews {
     if (!this.available() || this.restartFence || this.selfCheck.busy) return;
     const data = snapshot ?? this.schedule();
     if (!data) { this.standby.reset(); return; }
+    // Screening reads frozen Git objects and the published compiler mirror, never the
+    // checkout. It must not wait behind a projected assembly, its cleanup or standby.
+    for (const row of data.rows) {
+      if (this.screenings.size >= 2) break;
+      if (row.state !== "queued" || row.screeningAt === undefined || row.canceled || row.cleanup || needsBackground(row) ||
+          this.screenings.has(row.key) || !this.attached(row) || !this.canAdvance(row)) continue;
+      const work = Promise.resolve().then(() => {
+        if (this.canAdvance(row)) return this.withRunWork(row, () => this.screen(row));
+      }).catch(error => { if (this.canAdvance(row)) console.warn("Unity preflight:", error); }).finally(() => {
+        this.screenings.delete(row.key);
+        if (this.available() && this.schedule()?.rows.some(r => r.id === row.id && r.screeningAt !== undefined) === false) this.dispatch();
+      });
+      this.screenings.set(row.key, work);
+    }
     // A canceled/failed attempt can still own an installed test. Do not let
     // another candidate replace its checkout before cleanup, even after restart.
     const protectedKeys = new Set(data.rows.filter(row => row.cleanup).map(row => row.key));
@@ -971,18 +1004,7 @@ export class SharedUnityReviews {
         continue;
       }
       if (needsBackground(row)) continue;
-      if (row.screeningAt !== undefined) {
-        if (this.screenings.size < 2 && !this.screenings.has(row.key) && this.attached(row) && this.canAdvance(row)) {
-          const work = Promise.resolve().then(() => {
-            if (this.canAdvance(row)) return this.withRunWork(row, () => this.screen(row));
-          }).catch(error => { if (this.canAdvance(row)) console.warn("Unity preflight:", error); }).finally(() => {
-            this.screenings.delete(row.key);
-            if (this.available() && this.schedule()?.rows.some(r => r.id === row.id && r.screeningAt !== undefined) === false) this.dispatch();
-          });
-          this.screenings.set(row.key, work);
-        }
-        continue;
-      }
+      if (row.screeningAt !== undefined) continue;
       if (this.running.has(row.key) || !live(row) && (paused || occupied || this.running.size || Date.now() < this.blockedUntil)) continue;
       // Pre-singleton Hosts may have saved one owner per project. Drain running processes
       // before advancing a single persisted preparation. A second one cannot reserve a slot yet.
@@ -1121,14 +1143,14 @@ export class SharedUnityReviews {
 
   // Persist before the first worktree mutation. A later queue transition is not
   // evidence of a clean checkout, and a restarted Host has no preparation promise.
-  private armCleanup(run: Run, cwd: string, from: string | null) {
+  private armCleanup(run: Run, cwd: string, from: string | null, liveSync = false) {
     const row = this.runs().find(r => r.id === run.id);
     if (!row || row.state !== "preparing" || row.canceled || row.commit !== run.commit || !this.current(run))
       throw conflict("准备独立测试前申请或快照已变化。");
     if (row.cleanup && from !== row.cleanup.from && from !== run.commit && from !== run.snapshot?.head)
       throw conflict("重试之前隔离树已换版，保留现场。");
     run.project = cwd;
-    run.cleanup = row.cleanup ?? { from };
+    run.cleanup = { ...(row.cleanup ?? { from }), ...(liveSync && { liveSync: true as const }) };
     this.save({ ...row, project: cwd, cleanup: run.cleanup });
   }
 
@@ -1152,15 +1174,47 @@ export class SharedUnityReviews {
     // Interrupted before worktree add, or after the reset but before saving the receipt.
     if (cleanup.from === null && !lstatSync(checkout, { throwIfNoEntry: false }) && !run.started) return;
     verifyOwner();
+    let attempted = false;
     if (this.background.owns(cwd)) {
-      if (this.background.busy || this.background.status.runId !== run.id) throw conflict("无法确认后台 Editor 已结束本轮用例。");
+      const status = this.background.status;
+      if (this.background.busy || (status.runId !== run.id && (run.started || !run.preparedPid || status.pid !== run.preparedPid)))
+        throw conflict("无法确认后台 Editor 已结束本轮用例。");
+      const projection = projectedTest(run, true);
+      const resident = this.background.resident;
+      const next = this.runs().filter(r => r.state === "queued" && r.queuedAt && !r.canceled && !needsBackground(r) && this.admitted(r))
+        .sort((a, b) => admission(a) - admission(b))[0];
+      // Skip a domain reload when the next dispatch must retire this Editor anyway.
+      const compatible = !next || next.key === run.key && next.mode !== "compile" && next.buildTarget === run.buildTarget &&
+        next.noGraphics === run.noGraphics && (!next.snapshot?.testSource || next.snapshot.head === snapshot.head);
+      if (compatible && projection && status.state === "idle" && status.runId === run.id && status.pid === run.report?.pid &&
+          run.report?.environment === "passed" && run.report.released === false && status.started === run.instanceSince && !run.canceled) {
+        const target = { cwd, commit: snapshot.head, editor: run.editor, buildTarget: run.buildTarget, noGraphics: run.noGraphics };
+        try {
+          const files = await liveChanges(checkout, cwd, run.commit, snapshot.head, undefined, projection);
+          if (files && await resident.transition(target, run.commit, files, async () => {
+            verifyOwner();
+            attempted = true;
+            await syncLiveTree(checkout, cwd, run.commit, snapshot.head, files, undefined, projection);
+          }, projection)) {
+            verifyOwner();
+            await checkLiveTree(checkout, cwd, snapshot.head);
+            const tree = commitTree(checkout, snapshot.head);
+            if (tree && resident.canReuse(target)) {
+              run.restoredTree = tree;
+              return;
+            }
+          }
+        } catch { /* A failed unload or checkout proof requires the closed-Editor recovery below. */ }
+      }
       await this.background.resident.release();
       if (run.report) run.report.released = true;
       verifyOwner();
     }
     lockEditor(cwd);
     const actual = reviewRef(checkout);
-    if (actual === snapshot.commit) {
+    // Live restore updates the index and files before advancing detached HEAD. After an
+    // interruption the baseline ref alone does not prove those changes were undone.
+    if (actual === snapshot.commit || (attempted || cleanup.liveSync && cleanup.from === snapshot.head) && actual === snapshot.head) {
       await this.cleanCheckout({ ...run, commit: snapshot.head }, checkout, cwd, join(directory, "environment-recovery", run.id));
     } else if (actual && (actual === snapshot.head || !run.started && actual === cleanup.from)) {
       // Never reset a different checkout. Only recognize an already clean, known tree.
@@ -1523,7 +1577,20 @@ export class SharedUnityReviews {
     if (!version || !isAbsolute(run.editor) || !unityEditorCandidates(version).some(path => !relative(path, run.editor)) ||
         commitTree(checkout, run.commit) !== run.tree) throw conflict("无法核对隔离版本或本机安装的 Unity，请检查工程与 Editor 安装位置。");
     lockEditor(cwd);
-    await checkLiveTree(checkout, cwd, run.commit);
+    try { await checkLiveTree(checkout, cwd, run.commit); }
+    catch (error) {
+      const verify = () => {
+        authorized();
+        this.assertSharedCheckout(source, checkout);
+        lockEditor(cwd);
+        if (reviewBranch(checkout) || reviewRef(checkout) !== run.commit) throw conflict("预热前隔离版本已变化。");
+      };
+      verify();
+      const restored = await restoreTrackedEditorModifications(cwd, run.commit,
+        join(directory, "environment-recovery", "standby-" + randomUUID(), "editor-modified"), { verify });
+      if (!restored.length) throw error;
+      await checkLiveTree(checkout, cwd, run.commit);
+    }
     authorized();
     lockEditor(cwd);
     const target = { cwd, editor: run.editor, commit: run.commit, buildTarget: run.buildTarget, noGraphics: run.noGraphics };
@@ -1601,7 +1668,9 @@ export class SharedUnityReviews {
       const prior = this.background.owns(cwd) && reviewRef(checkout);
       const resident = this.background.resident;
       let reason = prior ? resident.reuseProblem({ ...target, commit: prior }) : "其他隔离工程或无法核实原版本。";
-      if (run.snapshot?.testSource) reason = "独立测试程序集须在关闭 Editor 后投放和恢复。";
+      const projection = projectedTest(run, false);
+      if (run.snapshot?.testSource && (!projection || prior !== run.snapshot.head))
+        reason = "独立测试基线或冻结入口与常驻版本不一致。";
       if (prior && !reason && !resident.supports(target)) reason = resident.status.reason ?? "本轮需要单次批处理。";
       if (prior && !reason) {
         let transitionStart: number | undefined;
@@ -1620,7 +1689,7 @@ export class SharedUnityReviews {
           })) return prepared("两次快照的文件内容相同，已更新常驻工程的版本记录。");
           const testSource = run.screenedCommit === run.commit && run.method?.startsWith("UnityTests.PlayMode.") ? run.unityTestSource : undefined;
           reason = "变更超出可换版范围，或无法核实脚本和资源。";
-          const files = await liveChanges(checkout, cwd, prior, run.commit, testSource);
+          const files = await liveChanges(checkout, cwd, prior, run.commit, testSource, projection);
           if (files) {
             transitionStart = Date.now();
             reason = "未能确认常驻 Editor 已加载新版本。";
@@ -1629,10 +1698,13 @@ export class SharedUnityReviews {
             this.requireRun(run);
             this.assertSharedCheckout(source, checkout);
             if (!this.current(run) || this.runs().find(row => row.id === run.id)?.canceled) throw conflict("换版申请已失效。");
-            await syncLiveTree(checkout, cwd, prior, run.commit, files, testSource);
-          })) {
+            if (projection) this.armCleanup(run, cwd, prior, true);
+            await syncLiveTree(checkout, cwd, prior, run.commit, files, testSource, projection);
+            if (projection && run.base) verifyScriptGuids(checkout, unityDirectory, run.base, run.commit);
+          }, projection)) {
             reason = "换版后未通过工作树核验。";
             await checkLiveTree(checkout, cwd, run.commit);
+            if (projection) return prepared("已在常驻 Editor 中加载并核对独立 EditMode 测试程序集。");
             return prepared(files[0]!.startsWith("Packages/") ? "已在常驻 Editor 中更新并核对登记的嵌入包测试脚本。" :
               `已在常驻 Editor 中更新并核对 ${files.length} 个脚本或资源。`);
           }

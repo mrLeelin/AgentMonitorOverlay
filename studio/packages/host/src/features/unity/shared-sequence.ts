@@ -122,7 +122,7 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   const inspect = () => checking ??= checkBuild().then((problem) => {
     if (!problem) return;
     failure = problem;
-    // Only stop the batch child we launched, after Unity explicitly refused to enter PlayMode.
+    // Stop only our own batch child after an explicit build failure.
     if (editor.exitCode === null && editor.signalCode === null) editor.kill();
   }).catch(() => {}).finally(() => { checking = undefined; });
   const monitor = setInterval(inspect, 5000);

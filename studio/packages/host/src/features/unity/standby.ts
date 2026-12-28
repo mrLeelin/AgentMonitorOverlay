@@ -152,7 +152,8 @@ export class UnityStandby {
     if (this.active) {
       const opening = this.active.row;
       if (paused || foreground || !setting.enabled || next && opening && (opening.key !== next.key || next.mode === "compile" ||
-          next.tree !== opening.tree || next.noGraphics !== opening.noGraphics || next.buildTarget !== opening.buildTarget)) this.active.abort.abort();
+          (next.tree !== opening.tree && !(next.snapshot?.testSource && next.snapshot.head === opening.commit)) ||
+          next.noGraphics !== opening.noGraphics || next.buildTarget !== opening.buildTarget)) this.active.abort.abort();
       return true;
     }
     if (work) {
@@ -183,6 +184,16 @@ export class UnityStandby {
       return false;
     }
     const now = Date.now(), { pid, started } = this.background.status;
+    // A burst of compiles or failed retries otherwise starts a fresh Editor between
+    // requests, only to abort it mid-Bee. This timer never gates a real request.
+    if (!pid && row.finishedAt && (row.mode === "compile" || row.state === "failed")) {
+      const remaining = row.finishedAt + 60_000 - now;
+      if (remaining > 0 && remaining <= 60_000) {
+        this.phase = { phase: "waiting", message: "等待连续编译或重试结束，空闲一分钟后预热。" };
+        this.checkIn(remaining);
+        return false;
+      }
+    }
     if (this.seen && (!pid || pid !== this.seen.pid || started !== this.seen.started)) {
       const reason = this.background.reason || "后台 Unity 意外退出。";
       this.departed(reason);

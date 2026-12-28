@@ -173,7 +173,7 @@ export async function restoreRegeneratedUnityFiles(cwd: string, commit: string, 
  * asset catalog re-serialization, plugin settings) is backed up into `archive` for evidence and restored
  * to the frozen `commit` so subsequent runs are not blocked. Untracked files and staged edits stay untouched.
  */
-export async function restoreTrackedEditorModifications(cwd: string, commit: string, archive: string): Promise<string[]> {
+export async function restoreTrackedEditorModifications(cwd: string, commit: string, archive: string, standby?: { verify: () => void }): Promise<string[]> {
   const git = async (...args: string[]) => (await exec("git", ["--no-optional-locks", "--literal-pathspecs", "-C", cwd, ...args],
     { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })).stdout;
   const root = resolve((await git("rev-parse", "--show-toplevel")).trim());
@@ -188,12 +188,19 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     const source = resolve(root, repoPath);
     if (!inside(cwd, source)) continue;
     const projectPath = relative(cwd, source);
+    if (standby && (!projectPath.startsWith("Assets" + sep) || !projectPath.endsWith(".asset"))) continue;
     if (["Library", "Logs", "Temp", "UserSettings", "obj"].includes(projectPath.split(sep)[0]!)) continue;
     const stat = await lstat(source).catch(() => null);
     if (!stat?.isFile() || relative(source, await realpath(source))) continue;
+    if (standby && (stat.nlink !== 1 || stat.size > 8 * 1024 * 1024)) continue;
     const rawDiff = await git("diff", "--raw", "--no-ext-diff", "--no-textconv", "--", source);
     if (!/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/.test(rawDiff)) continue;
     const bytes = await readFile(source);
+    if (standby) {
+      const original = await git("show", commit + ":" + repoPath);
+      if (!clearedDynamicFont(original, bytes.toString("utf8"))) continue;
+      standby.verify();
+    }
     const backup = join(archive, projectPath);
     await mkdir(dirname(backup), { recursive: true });
     await writeFile(backup, bytes, { flag: "wx" }).catch(async (error: NodeJS.ErrnoException) => {
@@ -202,6 +209,7 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     if (await currentHead() !== commit || !(await readFile(source)).equals(bytes) || await git("diff", "--cached", "--raw", "-z", commit)) {
       throw new Error("备份已跟踪文件时共享验收树已变化，已停止恢复。");
     }
+    standby?.verify();
     await git("restore", "--source=" + commit, "--staged", "--worktree", "--", source);
     if (await git("diff", "--cached", "--raw", "-z", commit)) throw new Error("恢复已跟踪文件后，暂存区与候选不一致。");
     restored.push(projectPath.split(sep).join("/"));
@@ -212,6 +220,41 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     await writeFile(manifest, JSON.stringify({ commit, project: cwd, paths: restored }, null, 2) + "\n", "utf8");
   }
   return restored;
+}
+
+// TMP clears a dynamic font's glyph cache on Editor exit. Reconstruct that exact
+// serialization from HEAD. Never exempt a changed font, material or unrelated texture.
+export function clearedDynamicFont(original: string, saved: string): boolean {
+  const before = original.replace(/\r\n/g, "\n"), after = saved.replace(/\r\n/g, "\n");
+  if (!before.startsWith("%YAML 1.1\n") || !before.includes("guid: 71c1514a6bd24e1e882cebbe1904ce04, type: 3}") ||
+      !before.includes("\n  m_AtlasPopulationMode: 1\n") || !before.includes("\n  m_ClearDynamicDataOnBuild: 1\n")) return false;
+  const id = /^  m_AtlasTextures:\n  - \{fileID: (-?\d+)\}\n  m_AtlasTextureIndex: 0$/m.exec(before)?.[1];
+  const size = /^  m_AtlasWidth: (\d+)\n  m_AtlasHeight: (\d+)$/m.exec(before);
+  if (!id || !size) return false;
+  const w = Number(size[1]), h = Number(size[2]);
+  if (w < 2 || h < 2 || w > 16384 || h > 16384) return false;
+  const parts = before.split("\n--- ");
+  const index = parts.findIndex(part => part.startsWith("!u!28 &" + id + "\nTexture2D:\n"));
+  if (index < 1) return false;
+  const texture = parts[index]!;
+  const pixels = /^  _typelessdata: ([0-9a-f]+)$/m.exec(texture)?.[1];
+  if (!pixels || pixels.length !== w * h * 2 || !texture.includes("\n  m_TextureFormat: 1\n")) return false;
+  const dimensions = "  m_Width: " + w + "\n  m_Height: " + h + "\n  m_CompleteImageSize: " + w * h + "\n";
+  const data = "  image data: " + w * h + "\n  _typelessdata: " + pixels;
+  if (!texture.includes(dimensions) || !texture.includes(data)) return false;
+  parts[index] = texture.replace(dimensions, "  m_Width: 1\n  m_Height: 1\n  m_CompleteImageSize: 1\n")
+    .replace(data, "  image data: 1\n  _typelessdata: 00");
+  let expected = parts.join("\n--- ");
+  for (const key of ["m_GlyphTable", "m_CharacterTable", "m_UsedGlyphRects", "m_FreeGlyphRects"]) {
+    const start = expected.indexOf("\n  " + key + ":\n");
+    if (start < 0) return false;
+    const rows = expected.slice(start + key.length + 5);
+    const end = rows.search(/^  \w+:/m);
+    if (end <= 0 || !rows.slice(0, end).trimEnd().split("\n").every(row => /^  (?:- |  +)m_\w+:[ .\deE+-]*$/.test(row))) return false;
+    const replacement = key === "m_FreeGlyphRects" ? "\n  - m_X: 0\n    m_Y: 0\n    m_Width: " + (w - 1) + "\n    m_Height: " + (h - 1) : " []";
+    expected = expected.slice(0, start) + "\n  " + key + ":" + replacement + "\n" + rows.slice(end);
+  }
+  return expected === after;
 }
 
 export async function emptyDirectoryTree(path: string): Promise<boolean> {
