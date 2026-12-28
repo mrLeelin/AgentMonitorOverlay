@@ -73,9 +73,11 @@ describe("queued message withdrawal", () => {
     const expected = [c.id, a.id, d.id];
     expect(f.inbox.held(sid).map(row => row.id)).toEqual(expected);
     for (let i = 0; i < expected.length; i++) {
+      const reply = f.store.appendItem({ id: `reply-${i}`, sessionId: sid, createdAt: a.createdAt, type: "agent", markdown: `答复 ${i}`, streaming: false });
       f.status("idle");
       await f.inbox.flush(sid);
       expect(f.native.resend.mock.calls.map(call => call[1])).toEqual(expected.slice(0, i + 1));
+      expect(f.store.getItem(expected[i]!)).toMatchObject({ seq: [c, a, d][i]!.seq, dispatchAfterSeq: reply.seq });
     }
     expect(f.store.getItem(a.id)).toMatchObject({ text: "甲改" });
   });

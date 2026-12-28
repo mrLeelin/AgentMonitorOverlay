@@ -58,6 +58,29 @@ export function createTranscriptBuilder() {
   return (items: readonly SessionItem[], sessionRunning: boolean) => buildTranscript(items, sessionRunning, cache);
 }
 
+// The inbox updates the original row in place. Merge only dispatched follow-ups into the transcript,
+// leaving pagination, inline steering and synthetic notices (which can have seq 0) in their original order.
+function placeFollowups(items: readonly SessionItem[], turns: ReadonlyMap<string, TurnItem>): readonly SessionItem[] {
+  const moved = new Map<SessionItem, number>();
+  for (const item of items) {
+    if (item.type !== "user" || !item.fromPerson || !item.afterTurn || item.queueCancelled || (item.delivery && item.delivery !== "waiting")) continue;
+    // Older Codex histories have only the turn that actually consumed the message.
+    const turn = item.raw?.turnId ? turns.get(item.raw.turnId) : undefined;
+    const after = item.dispatchAfterSeq ?? turn?.seq;
+    if (after !== undefined && after > item.seq) moved.set(item, after);
+  }
+  if (!moved.size) return items;
+  const pending = [...moved].sort((a, b) => a[1] - b[1]);
+  const ordered: SessionItem[] = [];
+  let next = 0;
+  for (const item of items) {
+    while (next < pending.length && pending[next]![1] < item.seq) ordered.push(pending[next++]![0]);
+    if (!moved.has(item)) ordered.push(item);
+  }
+  while (next < pending.length) ordered.push(pending[next++]![0]);
+  return ordered;
+}
+
 export function buildTranscript(items: readonly SessionItem[], sessionRunning: boolean, cache?: SegmentCache): Segment[] {
   const turns = new Map<string, TurnItem>();
   for (const i of items) if (i.type === "turn") turns.set(i.turnId, i);
@@ -71,7 +94,7 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
   type Part = { turnId: string | undefined; items: SessionItem[]; orphan?: boolean };
   const parts: Part[] = [];
   let cur: Part | null = null;
-  for (const item of items) {
+  for (const item of placeFollowups(items, turns)) {
     if (isRowless(item)) continue;
     const tid = turnIdOf(item);
     const prev = cur as Part | null;

@@ -129,7 +129,40 @@ test("排队消息显示在输入框上方", async () => {
     const replies = await page.getByTestId("msg-agent").allTextContents();
     expect(replies.at(-2)).toContain("这条应该最先送达");
     await expect(page.getByTestId("msg-user").filter({ hasText: "这条排队消息要删除" })).toHaveCount(0);
+    await screenshot(studio.app, "studio", "queued-delivered", page);
+    const messages = page.getByTestId("msg-user").or(page.getByTestId("msg-agent"));
+    const expected = ["[[shell: cmd /c echo queue-test]]", "MOCK-DONE", "这条应该最先送达", "MOCK: 这条应该最先送达", "编辑后的排队消息", "MOCK: 编辑后的排队消息"];
+    await expect(messages).toHaveText(expected);
+    await page.reload();
+    await expect(messages).toHaveText(expected);
+    await screenshot(studio.app, "studio", "queued-reloaded", page);
   } finally {
     await studio.close();
   }
+});
+
+test("没有回传输入轮次编号时，排队消息仍跟在上轮答复之后", async () => {
+  const studio = await launchStudio({ dsh: true });
+  try {
+    const { page } = studio;
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+    const first = "[[ask: Get-Location]]";
+    const next = "接着检查工作目录";
+    await studio.api("POST", "/api/tasks", { title: "排队顺序验证", workspaceId: ws.id, firstSession: { profileId: "dsh-mock", text: first } });
+    await page.getByTestId("task-card").first().click();
+    const approval = page.getByTestId("approval").first();
+    await expect(approval).toHaveAttribute("data-state", "pending", { timeout: 30_000 });
+    await page.getByLabel("输入消息").fill(next);
+    await page.getByRole("button", { name: "排队", exact: true }).click();
+    await expect(page.getByTestId("queued-message")).toHaveText(next);
+    await screenshot(studio.app, "studio", "queued-dsh-waiting", page);
+    await approval.getByRole("button", { name: "批准" }).click();
+    const messages = page.getByTestId("msg-user").or(page.getByTestId("msg-agent"));
+    const expected = [first, "DONE Get-Location", next, `MOCK-DSH: ${next}`];
+    await expect(messages).toHaveText(expected, { timeout: 30_000 });
+    await expect(page.getByTestId("queued-message")).toHaveCount(0);
+    await page.reload();
+    await expect(messages).toHaveText(expected);
+    await screenshot(studio.app, "studio", "queued-dsh-delivered", page);
+  } finally { await studio.close(); }
 });

@@ -20,6 +20,43 @@ const user = (text: string, t?: string): SessionItem => ({ ...base(t), type: "us
 const agent = (markdown: string, t?: string, streaming = false): SessionItem => ({ ...base(t), type: "agent", markdown, streaming });
 const think = (text: string, t?: string, streaming = false): SessionItem => ({ ...base(t), type: "reasoning", text, streaming });
 
+it("pairs reordered queued messages with their replies before and after turn IDs arrive", () => {
+  const start = turn("t1");
+  const first = user("开始", "t1");
+  const work = think("检查", "t1");
+  const a = { ...base(), type: "user" as const, fromPerson: true, afterTurn: true, text: "甲" };
+  const b = { ...a, ...base(), text: "乙" };
+  const answer = agent("原回复", "t1");
+  const second = turn("t2");
+  const reply = agent("答乙", "t2");
+  const third = turn("t3");
+  const last = agent("答甲", "t3");
+  const history = (x: SessionItem, y: SessionItem) => [start, first, work, x, y, answer, second, reply, third, last];
+  for (const items of [
+    history({ ...a, dispatchAfterSeq: reply.seq }, { ...b, dispatchAfterSeq: answer.seq }),
+    history({ ...a, raw: third.raw! }, { ...b, raw: second.raw! }),
+  ]) {
+    const segments = buildTranscript(items, false);
+    expect(segments.map(s => [s.inputs.map(i => i.id), s.answer?.markdown])).toEqual([[[first.id], "原回复"], [[b.id], "答乙"], [[a.id], "答甲"]]);
+    expect(foldable(segments[0]!)).toBe(true);
+    expect(items[3]!.id).toBe(a.id);
+  }
+});
+
+it("shows a dispatched follow-up below the final reply even before its new turn starts, without moving an interruption", () => {
+  const start = turn("t1");
+  const first = user("开始", "t1");
+  const work = think("检查", "t1");
+  const queued = { ...base(), type: "user" as const, fromPerson: true, afterTurn: true, text: "下一条" };
+  const steer = user("补充", "t1");
+  const answer = agent("上轮结论", "t1");
+  const sent = { ...queued, dispatchAfterSeq: answer.seq };
+  const segments = buildTranscript([start, first, work, sent, steer, answer], true);
+  expect(segments).toHaveLength(2);
+  expect(segments[0]).toMatchObject({ interleaved: true, answer, inputs: [first] });
+  expect(segments[1]).toMatchObject({ inputs: [sent], running: true });
+});
+
 it("carries only the latest unfinished plan in this session until completed, replaced or explicitly cleared", () => {
   const first = agent("```amo-plan\n✓ 完成检查\n○ 回归测试\n```", "t1");
   const history = [turn("t1"), first, turn("t2"), user("继续", "t2"), agent("收到", "t2"), turn("t3", "running"), user("进展", "t3")];

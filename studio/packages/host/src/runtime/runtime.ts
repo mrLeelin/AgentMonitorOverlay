@@ -659,7 +659,9 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
     }
     if (item?.type === "user" && item.sessionId === sessionId && (item.delivery === "held" || item.delivery === "unsent")) {
       const text = /^\[AMO_SHARED_CONTEXT:[^\]]+\]\r?$/m.test(item.text) ? item.text : this.withContext(item.text, this.context?.session(sessionId) ?? "");
-      if (text !== item.text) this.emit("event", this.store.appendEvent({ type: "item.updated", item: this.store.replaceItem({ ...item, text }) }));
+      // Capture the boundary before the adapter can open a turn. Some adapters never echo a turn ID for the input.
+      const dispatchAfterSeq = item.fromPerson && item.afterTurn ? this.store.lastItemSeq(sessionId) : undefined;
+      if (text !== item.text || dispatchAfterSeq !== undefined) this.emit("event", this.store.appendEvent({ type: "item.updated", item: this.store.replaceItem({ ...item, text, dispatchAfterSeq }) }));
     }
     let dispatchStarted = false;
     const send = () => r.resend!(sessionId, itemId, images, { ...options, skillText: item?.type === "user" ? item.queuedSkillText : undefined, purpose, beforeDispatch: () => {
