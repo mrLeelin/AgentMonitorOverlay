@@ -27,6 +27,8 @@
 
 ## 还开着的事
 
+- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)五批已接入，完成隔离模拟与独立对抗复测。待无活动会话时由人重启，试用真实项目的选人、讨论回传与经验复用。
+
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算，未加载的空闲历史按需接回。源码版已重启，仍待复测大型工程多会话延迟及普通编程的同题耗时。
 
 - [Unity 验收插件](plans/unity-isolated-verification.md)支持前后台分流、个人快照、首次导入与独立截图组。可在「活动实例」选择一直常驻，固定隔离工程或跟随最近一次后台验收，操作见[验收手册](docs/unity-acceptance.md)。已用真实 Editor 验证空队列预热、进程复用、意外退出恢复与服务重开。原物品格夹具的连续帧索引仍不合规，静态步骤须在新一轮直接声明截图清单。用户主工程同时试玩和全天资源占用仍待验证，跨卡跳过编译暂缓。
@@ -45,7 +47,7 @@
 
 - 左栏「团队任务」内嵌猩球原页，右键卡片接入标准 Bot 工单向导。「设置 → 平台接入 → 猩球办公」集中管理团队任务开关、看板钥匙和聊天机器人。已用运行中的源码版验证真实猩球工单自动接入和双端验收。右键向导、聊天机器人配对与消息往返待单独验收。见 `plans/gorilla-board-team-tasks.md` 和 `plans/gorilla-chat-connector.md`。
 
-- 普通任务、专题和团队工单可在「设置 → 工作树管理 → 工作树设置」按项目选择检出方式、文件组和范围上限。普通独立树仍默认按需检出。详情可查当前提交、预览和追加文件。强制删除由 Host 后台处理，列表显示占用、释放、状态和重试入口。工单执行树回收设置也在此页。恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。见 `plans/done/sparse-worktrees.md`、`plans/done/worktree-settings.md`、`plans/plane-original-project-review.md`。
+- [工作树检出方式](plans/done/worktree-and-acceptance.md)支持全局默认、项目覆盖和新建任务、专题主控、团队接单时单次选择。未配置时新树默认完整检出。文件组、范围上限、工作树回收和恢复见 [按需检出](plans/done/sparse-worktrees.md)、[工作树设置](plans/done/worktree-settings.md)和[工单验收](plans/plane-original-project-review.md)。源码版待会话空闲后由人重启加载。
 
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和猩球接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实猩球工单待验收。
 
@@ -54,7 +56,7 @@
 - 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。已有本地执行任务由根主会话调用 `task_set_lead` 升级。Codex 等原线程安定后复验只读权限和工具，保留同一对话。其他支持的渠道启动只读主控接手。机器人带队可从团队工单接单或从 Bot 单聊开本地工单发起，旧树从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。方案见 `plans/done/task-self-lead.md`、`plans/bot-topic-leads.md`。
 - 2026-12-10 真实猩球专用卡 #6、#7 由同一 Bot 自动接入，各自建立专题、工单聊天和主控会话。#6 两次交付回写，原单打回后经同一 Studio 工单反馈入口续工，原专题和主控会话复用。两卡均已在猩球通过，Studio 收到最终确认。原单打回自动转入 Studio 待补。卡片、会话和回写证据见 `plans/gorilla-board-team-tasks.md` 的「2026-12-10 专用工单实测」。
 - 新的总主控（Plane 工单和专题）与下级共用执行树，每个项目一棵，主控在树里只读，旧主控不迁移。源码已改，等重启 Host 后生效，真实工单和跨项目派工待业务验收。公司Codex 审核的第 4 条（第一次完整检出中断后的恢复）用户定不修，记在方案的已知限制里。见 `plans/lead-shared-worktree.md`。
-- 新 Unity 工单使用共享稀疏执行树与全量验收树。TALUO-35 已完成真实单场景 PlayMode、序列帧回放和运行后工作树核对，待人工最终验收。全量验收树启动前直接恢复冻结提交并清理残留，只复用 `Library` 导入缓存。自动清理待新版 Host 加载。见 `plans/plane-original-project-review.md` 和仓库 `amo-unity-acceptance` Skill。
+- 新 Unity 工单可选共享完整或按需开发树，独立全量验收树仍核对冻结提交。TALUO-35 已完成真实单场景 PlayMode、序列帧回放和运行后工作树核对，待人工最终验收。全量验收树启动前直接恢复冻结提交并清理残留，只复用 `Library` 导入缓存。自动清理待新版 Host 加载。见 `plans/plane-original-project-review.md` 和仓库 `amo-unity-acceptance` Skill。
 - Studio 接入 Unity 方案待确认：首版在会话点击 `@Prefab`，打开对应工程并选中资源。方案见 `plans/studio-unity-connection.md`。
 
 - 输入框快捷项方案待确认：在 `/` 菜单按项目和公用分组，可配置提示词与子会话快捷项。方案见 `plans/composer-shortcuts.md`。

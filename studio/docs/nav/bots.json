@@ -29,6 +29,49 @@
       "next": ["studio/plans/done/bot-release-delegation-review.md", "studio/e2e/studio/release-delegation.spec.ts"]
     },
     {
+      "id": "studio.groupWork",
+      "label": "机器人群聊交办、按方案开工和原卡追加",
+      "aliases": ["群里开工", "群组交办", "群聊带队", "按这个方案开工", "群内任务", "群工作卡", "从这条消息交办", "GroupWork"],
+      "category": "host",
+      "purpose": "本人在群里选文字回复，预览后由一位成员带队、独立做或用本地主控，也可以追加到已有总主控。任务卡只向本人展示状态和交付。从私聊或成果发起的讨论可将单条意见带回原会话草稿。",
+      "steps": [
+        "检查群、项目和来源归属。预览、提交和排队送达分别复核，默认回复人不自动带队。",
+        "机器人主控沿用任期操作，本地主控在同一事务保存关联和收件箱消息。测试双窗口重试、权限变化、换任、同群多卡、退回重提和删群保留任务。",
+        "修改界面后跑 bot-group-work.spec.ts，核对普通群聊草稿、私有工作卡、窄窗口和原验收弹窗。"
+      ],
+      "anchors": [
+        { "label": "本机接口", "path": "studio/packages/protocol/src/bot-group-work.ts", "anchor": "export interface GroupWorkRoutes" },
+        { "label": "群聊选择来源与工作卡", "path": "studio/packages/ui/src/bots/BotGroupChat.tsx", "anchor": "function BotGroupChat" },
+        { "label": "交办与预览", "path": "studio/packages/ui/src/bots/GroupWork.tsx", "anchor": "export function GroupWorkDialog" },
+        { "label": "交办和回执", "path": "studio/packages/host/src/features/botleads/group-work.ts", "anchor": "export class GroupWork" },
+        { "label": "讨论来源、附件和回传目标", "path": "studio/packages/host/src/features/bots/discussion.ts", "anchor": "export function returnDiscussion" },
+        { "label": "把意见带回原处", "path": "studio/packages/ui/src/bots/GroupDiscussion.tsx", "anchor": "export function BringBack" },
+        { "label": "本地主控持久消息", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "stageGroupWork(" }
+      ],
+      "related": ["studio.bots", "studio.managedWorkflow", "studio.experience"],
+      "next": ["studio/plans/done/bot-discussion-to-task.md", "studio/e2e/studio/bot-group-work.spec.ts", "studio/e2e/studio/bot-discussion-return.spec.ts"]
+    },
+    {
+      "id": "studio.experience",
+      "label": "主控选人、借用能力、项目经验与培养",
+      "aliases": ["优先从群里找人","推荐群组","仅由我指派","留作经验","教给机器人","起草项目技能","培养新机器人","经验复用","参与作品","学习记录","practiceRefs","practiceUses","capabilityBotIds","task_bots"],
+      "category": "host",
+      "purpose": "本地任务可以借用机器人能力。主控按本项目的关键词与已确认经验推荐人选。学习者不补记原交付成绩，自动推荐不产生会话。按版本与会话核对提供、采用、验证。",
+      "steps": [
+        "修改派工前同时核对候选简表、查询、派工组、实际派工、换任和排队启动的资格判断，区分自动和本人指派。",
+        "修改经验前核对来源可见性、停用和撤权、历史交付贡献、同项目匹配、会话实际投递、验证依据和跨项目隔离。导出项目技能必须先看全文和路径，不覆盖同名内容。"
+      ],
+      "anchors": [
+        { "label": "推荐群组和自动派工资格", "path": "studio/packages/host/src/features/botdata/team-choice.ts", "anchor": "export function assignmentIssue" },
+        { "label": "查候选人和依据", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "async holderChoices" },
+        { "label": "匹配与版本绑定", "path": "studio/packages/host/src/features/botdata/experience.ts", "anchor": "export function bindPractices" },
+        { "label": "经验存档、培养和生成技能", "path": "studio/packages/host/src/features/bots/experiences.ts", "anchor": "export class Experiences" },
+        { "label": "成果提炼和经验档案", "path": "studio/packages/ui/src/bots/Experiences.tsx", "anchor": "export function KeepExperience" }
+      ],
+      "related": ["studio.groupWork", "studio.bots", "studio.managedWorkflow", "studio.skills"],
+      "next": ["studio/plans/done/bot-discussion-to-task.md", "studio/e2e/studio/bot-experience.spec.ts", "studio/e2e/studio/bot-pick-group.spec.ts"]
+    },
+    {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守）",
       "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "固定小组", "固定机器人小组", "小组模板", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
@@ -148,7 +191,7 @@
         { "label": "用户回答事项并送回聊天", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async answerItem" },
         { "label": "Bot 首页的事项区", "path": "studio/packages/ui/src/bots/BotItems.tsx", "anchor": "export function BotItemList" }
       ],
-      "related": ["studio.sessions", "studio.duty", "studio.archivedCopies", "studio.skills"],
+      "related": ["studio.groupWork", "studio.sessions", "studio.duty", "studio.archivedCopies", "studio.skills"],
       "next": ["studio/plans/done/task-delivery.md", "studio/plans/studio-bots.md", "studio/plans/bot-employee.md", "studio/e2e/studio/bots.spec.ts"]
     }
   ]

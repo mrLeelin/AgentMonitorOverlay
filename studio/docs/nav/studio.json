@@ -61,10 +61,10 @@
     },
     {
       "id": "host.internalPlugins",
-      "label": "内部插件管理、数据统计、机器人自动化、智能记忆、远程控制、桌面助手、Unity 与团队平台",
+      "label": "内部插件管理、数据统计、机器人自动化、智能记忆、远程控制、桌面助手、3D 机器人办公室、Unity 与团队平台",
       "aliases": ["内部插件", "内部插件 SDK", "安装插件", "卸载插件", "插件授权", "插件进程", "用量统计", "数据统计", "交付分析", "机器人自动化", "智能记忆", "远程控制", "桌面助手", "会话用量工具", "session_token_usage", "plugin.refresh", "InternalPluginManager", "internalPlugins"],
       "category": "host",
-      "purpose": "设置 → 插件管理 → 内部插件。完整发行版随附数据统计、机器人自动化、智能记忆、远程控制、桌面助手、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天。宿主管理依赖、业务授权、资源占用、受控请求和关停，插件在各自的进程处理业务数据。",
+      "purpose": "设置 → 插件管理 → 内部插件。完整发行版随附数据统计、机器人自动化、智能记忆、远程控制、桌面助手、3D 机器人办公室、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天。宿主管理依赖、业务授权、资源占用、受控请求和关停，插件在各自的进程处理业务数据。",
       "steps": [
         "新增内部插件时在 plugins/ 下提供宿主适配器，扩展 PluginOperations，说明每项能力的输入、返回校验、权限和触发条件。向 catalog.ts 登记清单。",
         "plugins/packages/<id>.ts 只导入类型，处理同步或异步的 JSON 请求。用 requires 声明插件依赖，通过 internalPluginModules 声明可选包归属。宿主检查权限、调用范围、进程代次和返回值。",
@@ -105,6 +105,27 @@
       ],
       "related": ["host.structure", "studio.config", "studio.settingsMisc"],
       "next": ["studio/plans/done/internal-plugins.md", "studio/e2e/studio/internal-plugins.spec.ts", "studio/e2e/studio/plugin-system.spec.ts"]
+    },
+    {
+      "id": "studio.robotOffice",
+      "label": "3D 机器人办公室、群组房间与主工位",
+      "aliases": ["办公室", "robot-office", "群组工位", "跟拍", "漫游", "office.layout"],
+      "category": "ui",
+      "purpose": "设置 → 插件管理 → 内部插件，安装并启用 3D 机器人办公室。从机器人团队总览进入，群成员可重叠，每人仅分配一个主工位。",
+      "steps": [
+        "布局只用临时编号，工作摘要和成员权限沿用团队总览。修改状态时核对跨群、退回、停用和断线。",
+        "运行 npm run verify:modules 及 e2e/studio/robot-office.spec.ts，检查退出回收与群聊继续运行。"
+      ],
+      "anchors": [
+        {"label":"工位分配与返回校验","path":"studio/packages/host/src/plugins/robot-office.ts","anchor":"function robotOfficeLayout"},
+        {"label":"团队入口","path":"studio/packages/ui/src/bots/view.tsx","anchor":"const RobotOffice = lazy"},
+        {"label":"群组与工作","path":"studio/packages/ui/src/bots/office/RobotOffice.tsx","anchor":"function RobotOffice"},
+        {"label":"分区和行走路线","path":"studio/packages/ui/src/bots/office/layout.ts","anchor":"function planTrips"},
+        {"label":"渲染与释放","path":"studio/packages/ui/src/bots/office/scene.ts","anchor":"function mountScene"},
+        {"label":"交付依据","path":"studio/packages/ui/src/bots/office/evidence.ts","anchor":"function useOfficeEvidence"}
+      ],
+      "related":["host.internalPlugins","studio.bots"],
+      "next":["studio/plans/done/robot-office.md","studio/e2e/studio/robot-office.spec.ts"]
     },
     {
       "id": "host.structure",
@@ -356,6 +377,9 @@
         { "label": "画布页", "path": "studio/packages/ui/src/canvas/CanvasPage.tsx" },
         { "label": "项目进入画布的专题选择与新任务归属", "path": "studio/packages/ui/src/canvas/topic.ts", "anchor": "export function canvasTopicFor" },
         { "label": "任务流转状态与方向", "path": "studio/packages/ui/src/canvas/task-flow.ts", "anchor": "export function managementFlow" },
+        { "label": "画布验收受阻、分支进度与分页摘要", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "workflowSummaryPage(rootTaskId:" },
+        { "label": "主控卡统计与受阻检查项", "path": "studio/packages/ui/src/canvas/cards.tsx", "anchor": "export function TaskCard" },
+        { "label": "仅执行中显示的粒子动画", "path": "studio/packages/ui/src/canvas/NebulaFxLayer.tsx", "anchor": "export function NebulaFxLayer" },
         { "label": "箭头流动高亮与状态标签", "path": "studio/packages/ui/src/canvas/FlowOverlay.tsx", "anchor": "export function FlowOverlay" },
           { "label": "画布状态", "path": "studio/packages/ui/src/canvas/useCanvas.ts" },
           { "label": "审阅卡变化标记", "path": "studio/packages/ui/src/canvas/useReviewChanges.ts", "anchor": "export function useReviewChanges" },
@@ -483,7 +507,8 @@
         { "label": "第三方 Codex 型号的思考强度和 Fast", "path": "studio/packages/ui/src/settings/CodexOverrides.tsx", "anchor": "export function CodexOverrides" },
         { "label": "Codex 型号目录与 Dxx 兼容处理", "path": "studio/packages/host/src/runtime/codex/dxx-catalog.ts", "anchor": "export function dxxCatalog" },
         { "label": "渠道详情与图标设置", "path": "studio/packages/ui/src/settings/ChannelsSection.tsx", "anchor": "export function ChannelPage" },
-        { "label": "型号顺序和会话默认设置", "path": "studio/packages/ui/src/settings/ModelDefaultsSection.tsx", "anchor": "export function ModelDefaultsSection" },
+        { "label": "型号顺序、默认思考强度和 Fast", "path": "studio/packages/ui/src/settings/ModelDefaultsSection.tsx", "anchor": "export function ModelDefaultsSection" },
+        { "label": "渠道偏好过滤旧权限，保留型号与推理设置", "path": "studio/packages/host/src/core/model-prefs.ts", "anchor": "export function readModelPrefs" },
         { "label": "Codex 跨渠道故障转移的备用顺序和错误分类", "path": "studio/packages/host/src/runtime/codex/failover.ts", "anchor": "export function fallbackQueue" },
         { "label": "ChannelsFeature（余额）", "path": "studio/packages/host/src/features/channels/service.ts", "anchor": "cachedBalance" },
         { "label": "问余额", "path": "studio/packages/host/src/runtime/balance.ts", "anchor": "export async function askBalance" },

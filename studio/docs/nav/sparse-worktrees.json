@@ -5,13 +5,23 @@
     "label": "工作树管理、稀疏工作树与按需检出",
     "aliases": ["稀疏树", "工作树", "稀疏检出", "按需检出", "工作树设置", "文件组", "检出预算", "检出上限", "requiredPaths", "sparsePaths", "sparse-checkout", "task_worktree_add_paths", "task_worktree_search", "task_worktree_preview"],
     "category": "host",
-    "purpose": "普通会话、专题主控和团队工单按项目选择 Git 检出范围。验收插件独立决定如何验证。",
+    "purpose": "工作树设置支持全局默认和项目覆盖。新建任务、专题主控和团队接单可单次选择完整或按需检出。验收插件独立决定如何验证。",
     "steps": [
-      "改默认值时同时检查项目覆盖、普通任务显式选择、主控和工单规格，保留旧树和 Unity 验收工单的约束。",
+      "新树按本次、项目、全局的顺序取值，未设置时完整检出。工单接单时写入 checkout_mode，旧树读已冻结的规格。共享 Unity 验收不能覆盖开发树类型。",
+      "设置尚未读取时禁用保存，新客户端带上原始工作树设置和联写的回收天数。旧请求未带全局检出方式时保留现值。主控和工单先校验基准、显式隔离及必带文件预算。",
       "派卡用 requiredPaths 申请输入，不能改变工作树归属或 ownedPaths。控制台和会话共用查找、预览、追加及路径校验。",
       "区分当前提交、实际本地修改、待检出与已核对的范围。检出中断不得误交付或自动清理。"
     ],
     "anchors": [
+      { "label": "全局和项目的默认值", "path": "studio/packages/protocol/src/worktrees.ts", "anchor": "export function resolveWorktreeSettings" },
+      { "label": "检出方式单选组", "path": "studio/packages/ui/src/worktrees/CheckoutModePicker.tsx", "anchor": "export function CheckoutModePicker" },
+      { "label": "普通任务和专题主控弹窗", "path": "studio/packages/ui/src/newtask/WorktreeDialog.tsx", "anchor": "function CheckoutRow" },
+      { "label": "团队接单入口", "path": "studio/packages/ui/src/teamtasks/PlaneBot.tsx", "anchor": "export function PlaneBotIntakeDialog" },
+      { "label": "工单指派前核对实际基准", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async isolatedIntakeBase" },
+      { "label": "设置并发写入核对", "path": "studio/packages/ui/src/settings/worktreeSettings.tsx", "anchor": "export async function saveWorktreeSettings" },
+      { "label": "主控首次建树预检", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async planLocalLead" },
+      { "label": "工单回收恢复", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "private async restorePlaneTrees" },
+      { "label": "共享 Unity 验收工单开发树识别", "path": "studio/packages/host/src/features/checkout/sparse-unity.ts", "anchor": "export function sharedUnityDevelopmentTree" },
       { "label": "项目覆盖设置", "path": "studio/packages/protocol/src/worktrees.ts", "anchor": "export interface SparseCheckoutPolicy" },
       { "label": "普通任务和会话建树", "path": "studio/packages/host/src/features/checkout/fork-worktree.ts", "anchor": "export async function createForkWorktree" },
       { "label": "共享树归属", "path": "studio/packages/host/src/store/task-worktree.ts", "anchor": "export function taskWorktreeOwner" },
@@ -31,6 +41,6 @@
       { "label": "详情搜索与追加", "path": "studio/packages/ui/src/settings/SparseCheckoutDetails.tsx", "anchor": "export function SparseCheckoutDetails" }
     ],
     "related": ["studio.managedExecution", "studio.sessions"],
-    "next": ["studio/plans/done/sparse-worktrees.md", "studio/plans/lead-shared-worktree.md", "studio/packages/host/src/features/taskplans/sparse-tools.test.ts"]
+    "next": ["studio/plans/done/worktree-and-acceptance.md", "studio/plans/done/sparse-worktrees.md", "studio/plans/lead-shared-worktree.md", "studio/packages/host/src/features/taskplans/sparse-tools.test.ts"]
   }]
 }

@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.managedExecution",
     "label": "主控提速、同卡只读助手与共享资源排队",
-    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "引擎解耦", "通用资源队列", "Unity 排队", "Unity 自检", "运行自检", "插件自检", "Unity 一直常驻", "后台常驻", "常驻工程", "常驻预热", "工程识别", "混合仓库", "projectPaths", "排队提示", "队列详情", "EditMode", "测试目录", "Test 注入", "plannedSamples", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
+    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "引擎解耦", "通用资源队列", "Unity 排队", "Unity 自检", "运行自检", "插件自检", "Unity 一直常驻", "后台常驻", "常驻工程", "常驻预热", "工程识别", "混合仓库", "projectPaths", "排队提示", "队列详情", "EditMode", "testSource", "businessSource", "独立测试源码", "测试目录", "Test 注入", "plannedSamples", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
     "category": "host",
     "purpose": "在执行卡内并行核查，按负责人汇总证据，Host 统一协调独占资源，工具按需加载。按同一计时范围对比任务组。",
     "steps": [
@@ -46,6 +46,10 @@
       { "label": "原工程播放避让及空闲探测", "path": "studio/packages/host/src/features/unity/editmode/editor-idle.ts", "anchor": "export async function probeEditor(" },
       { "label": "个人与工单验收分流", "path": "studio/packages/host/src/features/verification/unity-input.ts", "anchor": "export function previewVerification(" },
       { "label": "前后台验收选择", "path": "studio/packages/host/src/features/unity/acceptance-settings.ts", "anchor": "export function unityRoute(" },
+      { "label": "个人后台独立 EditMode 测试源码 testSource 和 businessSource", "path": "studio/packages/host/src/features/verification/editmode-source.ts", "anchor": "export const personalInputs" },
+      { "label": "只在验收快照生成 Editor 测试程序集", "path": "studio/packages/host/src/features/unity/external-editmode.ts", "anchor": "export function editModeProjection(" },
+      { "label": "按程序集核验每条独立测试结果", "path": "studio/packages/host/src/features/unity/shared-sequence.ts", "anchor": "export async function verifySequenceResults(" },
+      { "label": "独立测试取消、重启后恢复隔离树", "path": "studio/packages/host/src/features/unity/shared-review.ts", "anchor": "private async restoreStandalone(" },
       { "label": "插件二级页", "path": "studio/packages/ui/src/settings/unity/UnityPage.tsx", "anchor": "export default function UnityPage(" },
       { "label": "进程控制和存储接口", "path": "studio/packages/host/src/features/unity/routes.ts", "anchor": "export function unityRoutes(" },
       { "label": "单实例与后台进程退出", "path": "studio/packages/host/src/features/unity/background.ts", "anchor": "export class BackgroundUnity" },

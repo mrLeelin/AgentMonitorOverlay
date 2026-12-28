@@ -6,7 +6,7 @@
 
 ## 先看这三件事
 
-1. **要验证哪一版？** 团队使用正式冻结候选。个人使用干净提交，或用 `snapshotPaths` 声明磁盘上的改动，生成仅本任务、本会话使用的临时版本。未保存的场景不在快照里。
+1. **要验证哪一版？** 团队使用正式冻结候选。个人使用干净提交，或明确选 `businessSource: "head"` 排除所有未提交改动，或用 `snapshotPaths` 只引入申报的磁盘文件。后两种生成仅本任务、本会话可用的临时版本。未保存的场景不在快照里。
 2. **要证明什么？** 计算、绑定、实际玩法和人眼看到的画面需要不同证据。先写可观察的预期，再选择足以覆盖它们的测试。已批准的验收项不能因排队而删除。
 3. **会打断我玩吗？** 后台模式在专用树上使用无窗批处理，无需关掉主工程。它仍会使用内存、CPU、磁盘和 GPU。前台模式借用已打开的原工程，遇到播放、编译或未保存状态时让行。
 
@@ -124,6 +124,30 @@
 - 个人任务在 `plan`、`precheck`、`start` 传 `snapshotPaths`，只列本轮需要的变更文件，路径相对 Git 根，限 Unity 工程内的 `Assets`、`Packages`、`ProjectSettings`。导表时列入实际加载的 `.bytes` 或 `.cs`，源表和导出步骤单独验证。规划只传递清单，不会生成快照。预检和启动各自冻结一次，申报的文件取磁盘版本，其他文件沿用 HEAD，未申报的新文件不会带入。新资源、新目录与删除资源会按需补齐配套 .meta。已跟踪的 .meta 若单独修改须明确申报。迁移资源要同时列出新旧路径。
 - 同一物理工作树可供不同任务选择互不相交的文件。另一任务当前回合有同文件写入记录，或文件已被另一任务冻结、排队、验收时，先处理归属冲突。不要为通过检查而把无关文件加进清单。Host 无法自动拆分同一文件内部的多人改动。
 - 预检用例时传 `method` 和匹配的 `editModeFile` 或 `playModeFile`。新建的测试源码也要在 `snapshotPaths` 内申报。文件被 Git 忽略、缺失或方法不匹配时不能认为已验证。核对返回的 `head`、`commit`、`snapshotPaths` 和 `ephemeral`。带启动返回的 `runId` 查 `status` 时，`matchesWorkingTree` 只比较原工作树、HEAD 和冻结的文件。未申报文件变化不影响本轮。快照结果不能用于正式交付或跨任务复用。
+
+#### 新增独立 EditMode 用例
+
+个人后台验收缺少用例时，将可信、已审核的单个 UTF-8 测试文件放在 Git 根目录的 `UnityTests/EditMode/` 下，最多 1 MB。用例只使用合成数据和隔离对象。后台工程提供文件隔离，测试代码仍有本机进程权限。不要运行不可信源码或读写实际用户数据。
+
+```json
+{
+  "action": "plan",
+  "checks": ["source", "editmode"],
+  "businessSource": "head",
+  "method": "UnityTests.EditMode.BoardTests.VerifyMerge",
+  "testSource": {
+    "file": "UnityTests/EditMode/BoardTests.cs",
+    "assemblyReferences": ["Game.Hotfix"]
+  }
+}
+```
+
+1. `method` 使用 C# 中声明的完整名称。示例的命名空间就是 `UnityTests.EditMode`。无需额外的平台前缀。独立用例的 `additionalTests` 必须来自同一份测试源码。列出实际依赖的程序集名称，不填 DLL 路径。此方式与 `editModeFile`、`playModeFile` 互斥。
+2. 先看 `blocked`。需验证未提交业务时将 `businessSource` 换成 `snapshotPaths`，只列业务改动。独立用例不进这个清单。只声明 `testSource` 时业务默认取 HEAD。
+3. 用 `shared.startFields` 和完整的 HEAD 提交号发起 `precheck`。复核 `sourcePreflight`、依赖和诊断。启动时将预检回执的 `testSource.sha256` 加进原 `testSource`，文件换版会拒绝启动。用 `start` 申请执行，沿用原 HEAD 提交号，不传临时提交号。
+4. Host 在隔离快照内生成仅限 Editor 的测试程序集、脚本和配套元数据。原工程、分支和暂存区不变。独立用例不自动提交，临时引用释放后本地 Git 对象仍可能保留。用 `runId` 查询 `status` 与 NUnit 记录，核对实际执行的方法和用例数。预检成功不能替代运行，业务结果与环境恢复分开核对。
+5. 批处理和常驻 Editor 都将筛选限定在 `testSource.assembly`。每条 NUnit 结果必须能核实所属程序集。同名旧测试、缺少程序集信息或附加用例来自其他程序集都不能通过。
+6. Host 在检出前记录恢复责任。准备失败、重排后取消或中断重启时继续核实隔离树。清理需要取得独占许可，无需满足启动 Editor 的内存要求。暂时不能确认归属时保留快照和现场，阻止同一隔离树接收新任务并重试。暂停接单时也可以恢复文件，不启动 Editor。清理恢复不会将已失败的测试改为通过。
 
 ### 2. 需要原工程时
 
