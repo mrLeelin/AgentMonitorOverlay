@@ -134,10 +134,25 @@ export function sparseCommandProblem(store: Store, cwd: string | undefined, comm
   }
 }
 
+const MAX_UNITY_ROOTS_CACHE = 128;
+const sparseUnityRootsCache = new Map<string, string[]>();
+
 export function sparseUnityRoots(record: DirectWorktree | undefined): string[] {
   if (!record || (!record.sparse && record.kind !== "plane" && record.kind !== "lead")) return [];
-  if (!record.sparse && execFileSync("git", ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"],
-    { cwd: record.checkout, windowsHide: true, encoding: "utf8", timeout: 5000 }).trim() !== "true") return [];
-  const within = relative(record.checkout, record.cwd).split(sep).join("/");
-  return unityRoots(record.checkout).filter((root) => !within || root === within || root.startsWith(within + "/"));
+  try {
+    if (!record.sparse && execFileSync("git", ["--no-replace-objects", ...gitConfig, "config", "--bool", "--default", "false", "--get", "core.sparseCheckout"],
+      { cwd: record.checkout, windowsHide: true, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"], env: sparseGitEnv() }).trim() !== "true") return [];
+    const head = execFileSync("git", ["--no-replace-objects", ...gitConfig, "rev-parse", "--verify", "HEAD^{commit}"],
+      { cwd: record.checkout, windowsHide: true, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"], env: sparseGitEnv() }).trim();
+    const within = relative(record.checkout, record.cwd).split(sep).join("/");
+    const key = `${worktreePathKey(record.checkout)}\0${head}\0${within}`;
+    const cached = sparseUnityRootsCache.get(key);
+    if (cached) return cached;
+    const roots = unityRoots(record.checkout, head).filter((root) => !within || root === within || root.startsWith(within + "/"));
+    if (sparseUnityRootsCache.size >= MAX_UNITY_ROOTS_CACHE) sparseUnityRootsCache.delete(sparseUnityRootsCache.keys().next().value!);
+    sparseUnityRootsCache.set(key, roots);
+    return roots;
+  } catch {
+    return [];
+  }
 }

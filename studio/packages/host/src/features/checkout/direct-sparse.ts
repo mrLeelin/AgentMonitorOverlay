@@ -59,8 +59,13 @@ async function checkDirectTree(store: Store, record: DirectWorktree) {
 export async function directSparseScope(store: Store, record: DirectWorktree) {
   const within = await checkDirectTree(store, record);
   const state = record.sparseState;
+  let needsCheck = !!state?.pendingPaths;
+  if (!needsCheck) {
+    try { assertSparseCoverage(record.checkout, record.cwd, state?.paths, state?.policy, { includeGitmodules: state?.includeGitmodules }); }
+    catch { needsCheck = true; } // Keep preview and explicit repair available even when admission would fail.
+  }
   return { checkout: record.checkout, within, paths: state?.pendingPaths ?? state?.paths ?? [], appliedPaths: state?.paths ?? [],
-    policy: state?.policy, includeGitmodules: !!state?.includeGitmodules, needsCheck: !!state?.pendingPaths };
+    policy: state?.policy, includeGitmodules: !!state?.includeGitmodules, needsCheck };
 }
 
 const expanding = new WeakMap<Store, Map<string, Promise<unknown>>>();

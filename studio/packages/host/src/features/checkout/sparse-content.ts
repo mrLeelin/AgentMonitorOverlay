@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { HostError } from "../../core/shared.js";
-import { pathBatches, sparseGit, type SparseEntry } from "./sparse-git.js";
+import { gitConfig } from "../repository/review-repository.js";
+import { pathBatches, sparseGit, sparseGitEnv, type SparseEntry } from "./sparse-git.js";
 
 export interface SparseFile { path: string; entry: SparseEntry; disk: Stats }
 
@@ -41,6 +43,51 @@ async function matches(root: string, file: SparseFile, format: "blob" | "crlf" |
   } finally { await fd.close(); }
 }
 
+// Fallback for mixed-EOL blobs expanded to CRLF or CRLF blobs normalized to LF.
+// Streams the immutable Git blob without running any repository clean/smudge filter.
+async function matchesConvertedBlob(root: string, file: SparseFile, mode: "crlf" | "lf"): Promise<boolean> {
+  const expected = await new Promise<{ digest: string; bytes: number } | null>((resolve, reject) => {
+    const child = spawn("git", ["--no-replace-objects", ...gitConfig, "-c", "core.longpaths=true", "cat-file", "blob", file.entry.oid],
+      { cwd: root, windowsHide: true, env: sparseGitEnv() });
+    const hash = createHash("sha256");
+    let bytes = 0, binary = false, prevCR = false, carry = "";
+    child.stdin.on("error", () => {});
+    child.stdin.end();
+    child.stderr.resume();
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (binary) return;
+      if (chunk.includes(0)) { binary = true; child.kill(); return; }
+      if (mode === "crlf") {
+        let out = "";
+        const text = chunk.toString("latin1");
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i]!;
+          if (ch === "\n" && !prevCR) out += "\r\n";
+          else out += ch;
+          prevCR = ch === "\r";
+        }
+        bytes += out.length;
+        hash.update(out, "latin1");
+      } else {
+        const text = carry + chunk.toString("latin1");
+        carry = text.endsWith("\r") ? "\r" : "";
+        const out = text.slice(0, text.length - carry.length).replaceAll("\r\n", "\n");
+        bytes += out.length;
+        hash.update(out, "latin1");
+      }
+    });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (binary) return resolve(null);
+      if (code !== 0) return reject(mismatch(file.path));
+      if (mode === "lf" && carry) { bytes += carry.length; hash.update(carry, "latin1"); }
+      resolve({ digest: hash.digest("hex"), bytes });
+    });
+  });
+  if (!expected || expected.bytes !== file.disk.size) return false;
+  return matches(root, file, "lfs", expected.digest);
+}
+
 // Keep the number of open files bounded. Drain every read before allowing failed creation to be rolled back.
 async function checkBatch<T>(files: T[], limit: number, check: (file: T, index: number) => Promise<void>) {
   for (let i = 0; i < files.length; i += limit) {
@@ -70,7 +117,10 @@ async function convertedFiles(root: string, head: string, files: Map<string, Spa
       }
       const attr = text === "unspecified" ? legacy : text;
       const expand = lineEnd === "crlf" || (lineEnd !== "lf" && attr !== "input" && (automatic || crlfByDefault && (attr === "set" || attr === "auto")));
-      if (expand && attr !== "unset" && disk.size > entry.bytes && disk.size <= entry.bytes * 2 && await matches(root, file, "crlf")) return;
+      if (expand && attr !== "unset" && disk.size > entry.bytes && disk.size <= entry.bytes * 2 &&
+          (await matches(root, file, "crlf") || await matchesConvertedBlob(root, file, "crlf"))) return;
+      const shrink = lineEnd === "lf" || (lineEnd !== "crlf" && (attr === "input" || (!automatic && !crlfByDefault && (attr === "set" || attr === "auto"))));
+      if (shrink && attr !== "unset" && disk.size < entry.bytes && await matchesConvertedBlob(root, file, "lf")) return;
       throw mismatch(path);
     });
   }

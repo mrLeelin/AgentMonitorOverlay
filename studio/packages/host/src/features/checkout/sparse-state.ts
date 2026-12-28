@@ -63,7 +63,7 @@ export async function sparseState(checkout: string, treeRef?: string, apply = fa
   const active = !fresh && raw !== null;
   if (apply && !fresh && !active) throw unsafeRules();
   if (active) {
-    const config = await sparseGit(root, ["config", "--type=bool", "--get-regexp", "^core\\.sparsecheckout(cone)?$"]);
+    const config = await sparseGit(root, ["config", "--type=bool", "--get-regexp", "^core\\.sparsecheckout(cone)?$"]).catch(() => { throw unsafeRules(); });
     const values = Object.fromEntries(config.trim().split(/\r?\n/).map(item => item.split(" ")));
     if (values["core.sparsecheckout"] !== "true" || values["core.sparsecheckoutcone"] === "true") throw unsafeRules();
   }
@@ -172,10 +172,11 @@ export async function checkSparseFiles(state: SparseState, rules: Set<string>, e
       if (item && disk) item.disk = disk.size + ":" + disk.mtimeMs;
       if (!before) {
         if (!existing && (disk || (!state.fresh && !item?.skipped))) throw conflict("待检出文件已有本地内容、改动或删除，请先核对：" + path);
-        if (existing && (item?.skipped || (!included(verified, path) && (!disk || !item)))) throw conflict("上次检出未完成，文件仍然缺失：" + path);
+        // Allow retry when a prior run wrote the rule file but crashed before clearing skip-worktree or writing disk.
+        if (existing && (item?.skipped ? (included(verified, path) || !!disk) : (!included(verified, path) && (!disk || !item)))) throw conflict("上次检出未完成，文件仍然缺失：" + path);
       } else {
         if (!included(verified, path) && (!disk || !item || item.skipped)) throw conflict("检出后文件仍然缺失，请勿交付：" + path);
-        if (existing && item?.disk !== before.get(path)?.disk) throw modified();
+        if (included(verified, path) && item?.disk !== before.get(path)?.disk) throw modified();
         if (item?.identity !== (state.fresh ? entry.mode + " " + entry.oid + " 0" : before.get(path)?.identity)) throw modified();
       }
     }));

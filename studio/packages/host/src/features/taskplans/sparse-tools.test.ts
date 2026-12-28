@@ -82,6 +82,24 @@ it("blocks work and delivery after an interrupted direct expansion while keeping
   expect(recordedWorktrees(store)[0]?.record.sparseState?.pendingPaths).toBeUndefined();
 }, 30_000);
 
+it("exposes repair pending paths in details preview when a direct tree has a stale journal without pendingPaths", async () => {
+  const session = await start();
+  const { record } = recordedWorktrees(store)[0]!;
+  const [entry] = await service.worktrees.list(project.id);
+  const first = await service.worktrees.previewSparse(entry!.id, { head: entry!.head, paths: ["src/app.ts"] });
+  await service.worktrees.expandSparse(entry!.id, { head: entry!.head, paths: ["src/app.ts"], revision: first.revision });
+  const state = await sparseState.sparseState(record.checkout, undefined, true);
+  // Simulate a leftover journal without pendingPaths in KV.
+  writeFileSync(state.pending, JSON.stringify({ head: state.head, original: state.raw }));
+  expect(() => service.worktrees.assertAvailable(record.cwd)).toThrow(/核对|不符/);
+  const scope = await service.worktrees.previewSparse(entry!.id, { head: entry!.head });
+  expect(scope.pending).toEqual(["src/app.ts"]);
+  const repair = await service.worktrees.previewSparse(entry!.id, { head: entry!.head, paths: scope.pending });
+  await service.worktrees.expandSparse(entry!.id, { head: entry!.head, paths: scope.pending, revision: repair.revision });
+  expect(existsSync(state.pending)).toBe(false);
+  expect(() => service.worktrees.assertAvailable(record.cwd)).not.toThrow();
+}, 30_000);
+
 it("binds the details action to the original tree even when its only project member moves during preview", async () => {
   const home = join(root, "home");
   mkdirSync(home);

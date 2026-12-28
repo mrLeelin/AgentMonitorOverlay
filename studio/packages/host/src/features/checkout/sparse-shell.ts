@@ -29,10 +29,20 @@ function changesSparseConfig(args: string[]) {
   return key + 1 < args.length || args[key]!.includes("=") || options.some(a => configWrites.includes(a));
 }
 
+function overridesSparseConfig(option: string, next?: string): boolean {
+  let target: string | undefined;
+  if (option === "-c" || option === "--config-env") target = next;
+  else if (option.startsWith("-c") && option.length > 2) target = option.slice(2);
+  else if (option.startsWith("--config-env=")) target = option.slice("--config-env=".length);
+  return !!target && configKeys.includes(target.split("=")[0]!);
+}
+
 export function checkoutCommandProblem(store: Store, cwd?: string, command?: string | null): string | undefined {
   if (!command || !/sparse-checkout|core\.sparsecheckout/i.test(command)) return sparseCommandProblem(store, cwd, command);
   const record = shellWorktree(store, cwd);
   const scoped = usesPolicy(record);
+  let unityRootsCache: string[] | undefined;
+  const hasUnity = () => (unityRootsCache ??= sparseUnityRoots(record)).length > 0;
   // A quoted search string or directory may itself contain a shell separator.
   for (const part of command.match(/(?:"[^"]*"|'[^']*'|[^"';|&\r\n])+/g) ?? []) {
     const words = (part.toLowerCase().match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map(word => word.replace(/^["']|["']$/g, ""));
@@ -47,11 +57,18 @@ export function checkoutCommandProblem(store: Store, cwd?: string, command?: str
     }
     let i = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word));
     if (i >= 0) {
-      for (i++; words[i]?.startsWith("-"); i++) if (optionValues.includes(words[i]!)) i++;
+      for (i++; words[i]?.startsWith("-"); i++) {
+        const opt = words[i]!;
+        const next = optionValues.includes(opt) ? words[++i] : undefined;
+        if (overridesSparseConfig(opt, next)) {
+          if (scoped) return scopeReason;
+          if (hasUnity()) return SPARSE_UNITY_REASON;
+        }
+      }
       const redirect = words.findIndex(word => /^\d*>/.test(word));
       if (words[i] === "config" && changesSparseConfig(words.slice(i + 1, redirect < 0 ? undefined : redirect))) {
         if (scoped) return scopeReason;
-        if (sparseUnityRoots(record).length) return SPARSE_UNITY_REASON;
+        if (hasUnity()) return SPARSE_UNITY_REASON;
       }
       if (words[i] !== "sparse-checkout") continue;
       if (scoped && sparseWrites.includes(words[i + 1] ?? "")) return scopeReason;
@@ -82,12 +99,25 @@ class SparseCommand {
         }
         return false;
     }
+    static bool OverridesSparseConfig(string opt, string next) {
+        var keys = ${csStrings(configKeys)};
+        string target = null;
+        if (opt == "-c" || opt == "--config-env") target = next;
+        else if (opt.StartsWith("-c") && opt.Length > 2) target = opt.Substring(2);
+        else if (opt.StartsWith("--config-env=")) target = opt.Substring("--config-env=".Length);
+        return target != null && keys.Contains(target.Split('=')[0]);
+    }
     static bool Deny(string tool, string[] args) {
         if (tool == "unity") return !args.Contains("--help") && !args.Contains("--version") &&
             !new[]{"help","version","list","status"}.Contains(args.FirstOrDefault());
         int index = 0;
-        for (; index < args.Length && args[index].StartsWith("-"); index++)
-            if (${csStrings(optionValues)}.Contains(args[index])) index++;
+        for (; index < args.Length && args[index].StartsWith("-"); index++) {
+            var opt = args[index];
+            string next = null;
+            if (${csStrings(optionValues)}.Contains(opt))
+                next = index + 1 < args.Length ? args[++index] : null;
+            if (OverridesSparseConfig(opt, next)) return true;
+        }
         if (index >= args.Length) return false;
         if (args[index] == "config") {
             var keys = ${csStrings(configKeys)};

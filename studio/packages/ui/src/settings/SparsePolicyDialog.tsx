@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FolderGit2, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type { SparseCheckoutPolicy } from "@amo-studio/protocol";
 import { Modal } from "../lib/Modal.js";
@@ -13,7 +13,7 @@ export function sparseSummary(policy: SparseCheckoutPolicy) {
   ].filter(Boolean).join(" · ");
 }
 
-const lines = (text: string) => text.split(/\r?\n/).filter(path => path.trim());
+const lines = (text: string) => text.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
 
 export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onSave }: {
   policy?: SparseCheckoutPolicy;
@@ -22,9 +22,10 @@ export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onS
   onClose(): void;
   onSave(policy?: SparseCheckoutPolicy): Promise<string | undefined>;
 }) {
+  const nextGroupId = useRef(0);
   const [always, setAlways] = useState(policy?.alwaysInclude?.join("\n") ?? "");
   const [protectedDirs, setProtectedDirs] = useState(policy?.preventWholeDirectory?.join("\n") ?? "");
-  const [groups, setGroups] = useState(() => Object.entries(policy?.groups ?? {}).map(([name, paths]) => ({ name, files: paths.join("\n") })));
+  const [groups, setGroups] = useState(() => Object.entries(policy?.groups ?? {}).map(([name, paths]) => ({ id: ++nextGroupId.current, name, files: paths.join("\n") })));
   const [maxFiles, setMaxFiles] = useState(policy?.maxFiles?.toString() ?? "");
   const [maxMiB, setMaxMiB] = useState(policy?.maxMiB?.toString() ?? "");
   const [error, setError] = useState("");
@@ -77,11 +78,11 @@ export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onS
         <div className="sparse-policy-title">
           <strong>文件组</strong>
           <button type="button" className="btn-ghost small worktree-action-btn" disabled={disabled || groups.length >= 32}
-            onClick={() => setGroups([...groups, { name: "", files: "" }])}><Plus size={14} aria-hidden="true" />添加文件组</button>
+            onClick={() => setGroups([...groups, { id: ++nextGroupId.current, name: "", files: "" }])}><Plus size={14} aria-hidden="true" />添加文件组</button>
         </div>
         <div className="sparse-policy-help">把常用路径放在一起，执行任务时可按组追加。每个项目最多 32 组。</div>
-        {groups.map(({ name, files }, i) => (
-          <div className="sparse-policy-group-card" key={i}>
+        {groups.map(({ id, name, files }, i) => (
+          <div className="sparse-policy-group-card" key={id}>
             <div className="sparse-policy-group-head">
               <span>文件组 {i + 1}</span>
               <button type="button" className="btn-ghost small" disabled={disabled} aria-label={"移除文件组 " + (i + 1)} title="移除文件组" onClick={() => setGroups(groups.filter((_, index) => index !== i))}><Trash2 size={14} /></button>

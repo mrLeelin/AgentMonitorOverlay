@@ -1525,9 +1525,10 @@ export class PlaneBotJobs {
     this.store.transaction(() => {
       if (freshIntake) this.assertNewIntakeAllowed(botId);
       if (other) {
+        const sameProject = other.workspace_id === workspaceId;
         this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, bot_id = ?, workspace_id = ?, topic_id = ?, prompt = ?, item_data = ?,
-          base_commit = ?, planned_project_path = ?, plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL WHERE id = ?`)
-          .run(request, botId, workspaceId, topicId ?? null, itemPrompt(item), itemData, base, workspace.path, id);
+          base_commit = ?, planned_project_path = ?, start_branch = ?, checkout_mode = ?, plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL WHERE id = ?`)
+          .run(request, botId, workspaceId, topicId ?? null, itemPrompt(item), itemData, base, workspace.path, sameProject ? other.start_branch : null, sameProject ? other.checkout_mode : null, id);
         return;
       }
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND (manual_intake = 1 OR root_task_id IS NOT NULL)").get(input.source, itemId)) {

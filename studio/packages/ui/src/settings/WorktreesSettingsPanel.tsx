@@ -15,11 +15,12 @@ import {
   type WorktreeSubmoduleMode,
   type Workspace,
 } from "@amo-studio/protocol";
-import { call, type HostLink } from "../host/client.js";
+import { call, HostApiError, type HostLink } from "../host/client.js";
 import { pickDirectory } from "../folders/FolderPicker.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { SparsePolicyDialog, sparseSummary } from "./SparsePolicyDialog.js";
 import { CheckoutModePicker, checkoutLabel } from "../worktrees/CheckoutModePicker.js";
+import { useSettings } from "./useSettings.js";
 import { saveWorktreeSettings } from "./worktreeSettings.js";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -131,6 +132,10 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
       await saveWorktreeSettings(link, expected, next);
       if (okText) setStatus({ text: okText });
     } catch (error) {
+      if (error instanceof HostApiError && error.code === "conflict") {
+        const latest = useSettings.peek(link)?.worktrees;
+        if (latest) setEditingPolicy(cur => cur ? latest : cur);
+      }
       setStatus({ text: errorText(error), error: true });
       return errorText(error);
     } finally {

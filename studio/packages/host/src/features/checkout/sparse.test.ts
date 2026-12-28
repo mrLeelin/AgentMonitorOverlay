@@ -121,6 +121,20 @@ it("never treats an interrupted materialization as an intentional deletion and a
   expect(git(tree, "status", "--porcelain=v1")).toBe("");
 }, 30_000);
 
+it("recovers automatically when a crash wrote the sparse rules before clearing skip-worktree or materializing disk files", async () => {
+  const { tree } = fixture(["a", "b"]);
+  await setSparsePaths(tree, "", ["a"], false, {}, true);
+  const state = await sparseState(tree, undefined, true);
+  // Simulate Git writing info/sparse-checkout and exiting before updating the index or disk for "b".
+  writeFileSync(state.pending, JSON.stringify({ head: state.head, original: state.raw }));
+  writeFileSync(state.rules, `${state.raw}/b\n`);
+  expect(has(tree, "b")).toBe(false);
+  await setSparsePaths(tree, "", ["b"]);
+  expect(existsSync(state.pending)).toBe(false);
+  expect(read(tree, "b")).toBe("b");
+  expect(git(tree, "status", "--porcelain=v1")).toBe("");
+}, 30_000);
+
 it("retains the recovery marker for a truncated file, same-length corruption or a changed index without discarding older edits", async () => {
   const { tree } = fixture(["old", "removed", "new"]);
   await setSparsePaths(tree, "", ["old", "removed"], false, {}, true);
@@ -201,6 +215,31 @@ it("checks CRLF conversion across buffer boundaries but does not normalize chang
     put(tree, name, "line\n");
   }
   await setSparsePaths(tree, "", ["plain.bin", "source.lf"]);
+  expect(existsSync(state.pending)).toBe(false);
+}, 30_000);
+
+it("verifies mixed-EOL blobs expanded to CRLF and CRLF blobs normalized to LF while still rejecting edits", async () => {
+  const mixed = "first\r\nsecond\nthird\n";
+  const crlf = "alpha\r\nbeta\r\n";
+  const { tree } = fixture(["old"], repo => {
+    git(repo, "config", "core.autocrlf", "false");
+    put(repo, ".gitattributes", "*.txt text eol=crlf\n*.sh text eol=lf\n");
+    put(repo, "mixed.txt", mixed);
+    put(repo, "script.sh", crlf);
+  });
+  await setSparsePaths(tree, "", ["old", "mixed.txt", "script.sh"], false, {}, true);
+  expect(read(tree, "mixed.txt")).toBe("first\r\nsecond\r\nthird\r\n");
+  expect(read(tree, "script.sh")).toBe("alpha\nbeta\n");
+  // Tampering with either converted file must still fail verification.
+  const state = await sparseState(tree, undefined, true);
+  writeFileSync(state.pending, JSON.stringify({ head: state.head, original: "/old\n" }));
+  put(tree, "mixed.txt", "first\r\nsecond\r\ntampr\r\n");
+  await expect(setSparsePaths(tree, "", ["mixed.txt"])).rejects.toThrow(/核对.*mixed.txt/);
+  put(tree, "mixed.txt", "first\r\nsecond\r\nthird\r\n");
+  put(tree, "script.sh", "alpha\ntampr\n");
+  await expect(setSparsePaths(tree, "", ["script.sh"])).rejects.toThrow(/核对.*script.sh/);
+  put(tree, "script.sh", "alpha\nbeta\n");
+  await setSparsePaths(tree, "", ["mixed.txt", "script.sh"]);
   expect(existsSync(state.pending)).toBe(false);
 }, 30_000);
 

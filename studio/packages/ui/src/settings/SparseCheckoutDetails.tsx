@@ -89,7 +89,7 @@ export function SparseCheckoutDetails({ link, entry, working, onWorking, refresh
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const request = useRef(0);
-  const paths = [...new Set(text.split(/\r?\n/).filter(path => path.trim()))];
+  const paths = [...new Set(text.split(/\r?\n/).map(path => path.trim()).filter(Boolean))];
   const selection: SparseWorktreeSelection = { head, ...(paths.length && { paths }), ...(groups.length && { groups }) };
   const selected = paths.length > 0 || groups.length > 0;
   const busy = working || loading;
@@ -108,7 +108,10 @@ export function SparseCheckoutDetails({ link, entry, working, onWorking, refresh
       if (initial) setScope(next);
       else setPreview(next);
     } catch (e) {
-      if (token === request.current) setError(errorText(e));
+      if (token === request.current) {
+        setSuccess(false);
+        setError(errorText(e));
+      }
     } finally {
       if (token === request.current) setLoading(false);
     }
@@ -155,7 +158,7 @@ export function SparseCheckoutDetails({ link, entry, working, onWorking, refresh
     </div>
     {current && <div className="wt-sparse-scope">
       {!current.blocked && !current.pending.length && <span className="wt-sparse-note">
-        当前范围 {(current.totalFiles - current.files).toLocaleString()} 个文件 · {current.unknown && "至少 "}{formatBytes(current.totalBytes - current.bytes)}
+        当前范围 {(current.totalFiles - current.files).toLocaleString()} 个文件 · {scope?.unknown && "至少 "}{formatBytes(current.totalBytes - current.bytes)}
       </span>}
       <PathList label="已登记路径" paths={current.appliedPaths} />
       <PathList label="待核对路径" paths={current.pending} />

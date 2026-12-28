@@ -117,9 +117,12 @@ export async function previewSparsePaths(checkout: string, within: string, paths
   // LFS pointers have a small, known Git size. Their download cost is a separate, unknown value.
   if (!preview.unknown) {
     const small = [...entries].filter(([, entry]) => entry.bytes !== null && entry.bytes <= 1024).map(([path]) => path);
-    if (small.length) {
-      const attrs = await sparseGit(state.root, ["check-attr", "--source=" + state.head, "-z", "--stdin", "filter"], small.join("\0") + "\0");
-      preview.unknown = attrs.split("\0").some((value, i) => i % 3 === 2 && value === "lfs");
+    for (const batch of pathBatches(small)) {
+      const attrs = await sparseGit(state.root, ["check-attr", "--source=" + state.head, "-z", "--stdin", "filter"], batch.join("\0") + "\0");
+      if (attrs.split("\0").some((value, i) => i % 3 === 2 && value === "lfs")) {
+        preview.unknown = true;
+        break;
+      }
     }
   }
   return preview;
