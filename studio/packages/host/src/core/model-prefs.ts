@@ -3,14 +3,22 @@ import type { Store } from "../store/store.js";
 import { HostError } from "./shared.js";
 
 // 设置 → 模型 → 型号顺序和默认 (stage 12, S12-J): per profile, the order of its models in every picker and the model,
-// reasoning effort, permissions and Codex Fast a new session gets when none is chosen. Kept in the Host's kv table.
+// reasoning effort and Codex Fast a new session gets when none is chosen. Kept in the Host's kv table.
 
 const KEY = "settings:model-prefs";
 
 export function readModelPrefs(store: Store): Record<string, ModelPrefs> {
   try {
     const raw = JSON.parse(store.getKv(KEY)?.value ?? "{}") as unknown;
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, ModelPrefs>) : {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    // A saved choice from an older Studio must never become a new session grant.
+    const prefs = raw as Record<string, ModelPrefs & { permission?: unknown }>;
+    for (const [id, value] of Object.entries(prefs)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) { delete prefs[id]; continue; }
+      delete value.permission;
+      if (!Object.keys(value).length) delete prefs[id];
+    }
+    return prefs;
   } catch {
     return {};
   }
@@ -35,6 +43,9 @@ export function writeModelPrefs(store: Store, profiles: readonly Pick<ModelProfi
     }
     if (typeof raw !== "object" || Array.isArray(raw)) throw new HostError("bad_request", `modelPrefs.${profileId} must be an object`);
     const o = raw as Record<string, unknown>;
+    // Some old clients save only the changed permission. This is not a reset of
+    // the model, effort, visibility or failover order.
+    if (Object.keys(o).length === 1 && Object.hasOwn(o, "permission")) continue;
     if (o.order !== undefined && (!Array.isArray(o.order) || o.order.length > 200 || o.order.some((x) => typeof x !== "string"))) throw new HostError("bad_request", "order must list model ids");
     if (o.hidden !== undefined && (!Array.isArray(o.hidden) || o.hidden.length > 1000 || o.hidden.some((id) => typeof id !== "string" || !id))) throw new HostError("bad_request", "hidden must list model ids");
     if (o.fast !== undefined && typeof o.fast !== "boolean") throw new HostError("bad_request", "fast must be true or false");
@@ -51,7 +62,6 @@ export function writeModelPrefs(store: Store, profiles: readonly Pick<ModelProfi
       ...(Array.isArray(o.hidden) && o.hidden.length ? { hidden: [...new Set(o.hidden as string[])] } : {}),
       ...(text(o.model, "model") ? { model: text(o.model, "model")! } : {}),
       ...(text(o.effort, "effort") ? { effort: text(o.effort, "effort")! } : {}),
-      ...(text(o.permission, "permission") ? { permission: text(o.permission, "permission")! } : {}),
       ...(o.fast === true ? { fast: true } : {}),
       ...(o.continuousMode === true ? { continuousMode: true } : {}),
     };
@@ -64,7 +74,7 @@ export function writeModelPrefs(store: Store, profiles: readonly Pick<ModelProfi
 
 /**
  * The CLI's choices with the person's prefs on top: models in their order (new ones after, as the CLI lists them),
- * their visible and hidden models, default model, effort (on the models that take it) and permissions. Prefs naming something the CLI no longer
+ * their visible and hidden models, default model and effort (on the models that take it). Prefs naming something the CLI no longer
  * offers are skipped.
  */
 export function applyModelPrefs(choices: ProfileChoices, prefs: ModelPrefs | undefined): ProfileChoices {
@@ -92,14 +102,13 @@ export function applyModelPrefs(choices: ProfileChoices, prefs: ModelPrefs | und
       return { ...withEffort(rest), ...(m.id === defaultId ? { isDefault: true } : {}) };
     }),
     ...(hiddenModels.length ? { hiddenModels: hiddenModels.map(withEffort) } : {}),
-    defaultPermission: prefs.permission && choices.permissions.some((p) => p.id === prefs.permission && !p.unavailable) ? prefs.permission : choices.defaultPermission,
     ...(prefs.fast === true ? { defaultFast: true } : {}),
   };
 }
 
 /**
  * A new session's options with the defaults filled in where nothing was chosen: the default model, its default effort,
- * the default permissions and Codex Fast, all as the choices (prefs applied) say. With hidden models we pin the visible default
+ * and Codex Fast, all as the choices (prefs applied) say. With hidden models we pin the visible default
  * so the CLI cannot independently choose a hidden one.
  */
 export function fillDefaults(options: SessionOptions, choices: ProfileChoices, prefs: ModelPrefs | undefined): SessionOptions {
@@ -110,7 +119,6 @@ export function fillDefaults(options: SessionOptions, choices: ProfileChoices, p
   const selected = model ? choices.models.find((m) => m.id === model) ?? choices.hiddenModels?.find((m) => m.id === model) : fallback;
   const runs = selected ?? fallback;
   const effort = options.effort ?? (prefs.effort && runs?.efforts.includes(prefs.effort) ? prefs.effort : undefined);
-  const permission = options.permission ?? (prefs.permission && choices.permissions.some((p) => p.id === prefs.permission && !p.unavailable) ? prefs.permission : undefined);
   const fast = options.fast ?? (prefs.fast === true && selected?.fast ? true : undefined);
-  return { ...options, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(permission ? { permission } : {}), ...(fast !== undefined ? { fast } : {}) };
+  return { ...options, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(fast !== undefined ? { fast } : {}) };
 }

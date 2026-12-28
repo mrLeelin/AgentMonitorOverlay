@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { EXECUTION_MODES, executionRule, type ExecutionMode, type ExecutionPolicy, type Id, type Task } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, EXECUTION_MODES, executionRule, modelExecution, type ExecutionMode, type ExecutionPolicy, type Id, type Session, type SessionRuntime, type Task } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 import { isWorkOrderTask } from "./work-order.js";
@@ -44,6 +44,22 @@ export function readExecutionPolicy(store: Store): ExecutionPolicy {
   return { defaultMode: "read-only", projects: [] };
 }
 
+/** Older installations may have only a channel restriction. Do this once before model
+ * preferences are edited, so removing that field cannot turn a read-only project into
+ * an unrestricted CLI session. Never infer a global full-access grant from a channel. */
+export function preserveLegacyModelLimits(store: Store): void {
+  if (store.getKv(key)) return; // Includes an explicit "restore defaults".
+  const raw = store.getKv("settings:model-prefs")?.value;
+  if (!raw) return;
+  let legacy: unknown;
+  try { legacy = JSON.parse(raw); } catch { return; }
+  if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) return;
+  const ids = Object.values(legacy).map(row => row?.permission);
+  const mode = ids.some(id => id === "read-only" || id === "plan") ? "read-only"
+    : ids.some(id => id === "workspace-write" || id === "auto-review" || id === "sandbox") ? "standard" : undefined;
+  if (mode) store.setKv(key, JSON.stringify({ defaultMode: mode, projects: [] }));
+}
+
 export function saveExecutionPolicy(store: Store, input: unknown): ExecutionPolicy {
   const p = input as { expected: unknown; value: unknown };
   if (!p || !valid(p.expected) || !valid(p.value)) throw new HostError("bad_request", "请检查执行权限设置。");
@@ -61,10 +77,28 @@ export function saveExecutionPolicy(store: Store, input: unknown): ExecutionPoli
 export function projectExecutionRule(store: Store, workspaceId: Id) {
   const policy = readExecutionPolicy(store);
   const ws = store.getWorkspace(workspaceId);
-  if (!ws || ws.archivedAt || ws.builtin) return;
+  if (!ws || ws.archivedAt) return;
   const setting = executionRule(policy, ws);
   if (!setting && policy.projects.some(r => r.workspaceId === workspaceId)) throw new HostError("conflict", "项目目录已变更，请重新确认执行权限。");
   return setting;
+}
+
+/** Model defaults are for personal desktop sessions. A Bot, delegated work or an
+ * external order has its own authority and may not inherit a desktop full-access grant. */
+export function personalExecutionLimit(store: Store, session: Pick<Session, "taskId" | "workspaceId" | "startedBy" | "botLeadTerm" | "runtime">) {
+  if (!session.taskId || session.startedBy || session.botLeadTerm || session.runtime === "remote") return;
+  const task = store.getTask(session.taskId);
+  if (!task || task.lead || task.remote || task.botId || task.holderBot ||
+      taskExecutionPermission(store, task.id) || isWorkOrderTask(store, task.id)) return;
+  return projectExecutionRule(store, session.workspaceId)?.mode;
+}
+
+export function requireModelExecution(limit: ExecutionMode, runtime: SessionRuntime, requested?: string) {
+  const resolved = modelExecution(limit, runtime, requested);
+  if (!resolved) throw new HostError("read_only", requested && modelExecution(limit, runtime)
+    ? "本次选择超出了「" + EXECUTION_LABELS[limit] + "」的范围。请跟随执行权限，或前往「执行权限」统一调整。"
+    : "该渠道不支持「" + EXECUTION_LABELS[limit] + "」的限制。请换用兼容渠道，或前往「执行权限」统一调整。");
+  return resolved;
 }
 
 export function executionDigest(value: unknown) {

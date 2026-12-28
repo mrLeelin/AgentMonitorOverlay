@@ -690,8 +690,13 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
 
   /** Switches model, effort or permissions; a running Claude Code process takes them at once. */
   async setOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
-    options = this.sessionPolicy.updatedChatOptions(this.store, this.requireSession(sessionId), options);
+    const current = this.requireSession(sessionId);
+    options = this.sessionPolicy.updatedChatOptions(this.store, current, options);
+    const reload = (current.options.executionMode === "read-only") !== (options.executionMode === "read-only");
     const session = this.updateSession(sessionId, { options });
+    // The tool list and MCP configuration are fixed when Claude starts. Change them
+    // through a fresh process for the same conversation, never just a plan-mode toggle.
+    if (reload) { await this.close(sessionId); return session; }
     const live = this.live.get(sessionId);
     if (live) {
       try {
@@ -1001,13 +1006,13 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const ref = restart ? randomUUID() : original;
     const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
     const executor = !session.botLeadTerm && this.sessionPolicy.taskExecutor(this.store, session.taskId);
-    const isolated = bot || !!executor || !!taskExecutionPermission(this.store, session.taskId) || isManagedPeer(this.store, session);
+    const isolated = session.options.executionMode === "read-only" || bot || !!executor || !!taskExecutionPermission(this.store, session.taskId) || isManagedPeer(this.store, session);
     const role = session.taskId ? this.store.getTask(session.taskId) : undefined;
     const readOnly = this.readOnlyTask(session.id);
     // SDK plan mode instructs Claude to write a plan and call ExitPlanMode. Both are forbidden
     // for a lead. Give AMO-managed work only the native read tools and the existing role-scoped
     // MCP catalog, retaining live checks on every call. A person's ordinary plan remains a plan.
-    const workflow = readOnly && !!(role?.lead || role?.managerTaskId && taskExecutionPermission(this.store, role.id) === "read-only");
+    const workflow = readOnly && !!(session.options.executionMode === "read-only" || role?.lead || role?.managerTaskId && taskExecutionPermission(this.store, role.id) === "read-only");
     const mode = workflow ? "default" : readOnly ? "plan" : claudePermissionMode(session.options.permission);
     const project = bot ? null : executor ? botProjectInstructions(cwd) : agentsMdInstructions(cwd);
     const withRole = !bot && !!this.options.roleInstructions;
@@ -1356,7 +1361,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */
   private mcpPlan(sessionId: Id, home: ClaudeHome): McpLaunch {
     const session = this.requireSession(sessionId);
-    if (claudeAmoOnly(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
+    if (session.options.executionMode === "read-only" || claudeAmoOnly(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
     const native = home.login === "local" && sameDir(home.dir, this.local.dir);
     return this.options.mcp?.launch(sessionId, native) ?? { explicit: {}, deny: [], enableJson: [], strict: home.login === "local" };
   }

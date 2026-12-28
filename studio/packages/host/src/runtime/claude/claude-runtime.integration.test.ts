@@ -118,6 +118,16 @@ describe("ClaudeRuntime", () => {
     runtime.off("message-delivered", received);
   }, 120_000);
 
+  it("offers only read tools to an ordinary Claude session following a read-only execution limit", async () => {
+    const text = "Inspect the workspace with the project permission";
+    const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text,
+      options: { permission: "plan", executionMode: "read-only" } });
+    await until(() => status(s.id) === "idle", "read-only Claude session");
+    const tools = mock.requests.find(row => row.lastUserText === text && row.tools.length)?.tools ?? [];
+    expect(tools).toContain("Read");
+    for (const name of ["Bash", "Write", "Edit", "ExitPlanMode", "Agent"]) expect(tools).not.toContain(name);
+  }, 120_000);
+
   it("starts with the chosen model and effort, and switches them in a running session", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "opts one", options: { model: "mock-claude-b", effort: "high" } });
     await until(() => agentTexts(s.id).includes("MOCK: opts one") && status(s.id) === "idle", "first reply");

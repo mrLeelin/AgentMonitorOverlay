@@ -22,8 +22,13 @@ import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js
 import { inTurn, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
 import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/permissions.js";
 import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays, UNITY_FRAME_RETENTION_KEY, unityFrameRetentionDays } from "../../store/retention.js";
-import { readWorktreeSettings, writeWorktreeSettings } from "../checkout/settings.js";
+import { assertWorktreeSettingsCurrent, readWorktreeSettings, writeWorktreeSettings } from "../checkout/settings.js";
 import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../botdata/data.js";
+
+function presetOptions(input: unknown) {
+  const { model, effort, fast } = sessionOptions(input);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(fast !== undefined ? { fast } : {}) };
+}
 
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
 export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "channels"> {
@@ -273,7 +278,8 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
     if (!raw) return [];
     try {
       const list = JSON.parse(raw) as unknown;
-      return Array.isArray(list) ? (list as SessionPreset[]).filter((p) => this.profiles.some((x) => x.id === p?.profileId)) : [];
+      return Array.isArray(list) ? (list as SessionPreset[]).filter((p) => this.profiles.some((x) => x.id === p?.profileId))
+        .map(p => ({ ...p, options: presetOptions(p.options) })) : [];
     } catch {
       return [];
     }
@@ -283,7 +289,12 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; teamBoardBadge?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; teamBoardBadge?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; expectedWorktrees?: unknown; expectedPlaneWorktreeRetentionDays?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+    // Reclaim settings may include retention days. Reject a stale snapshot before any of those writes.
+    if (input.expectedWorktrees !== undefined) assertWorktreeSettingsCurrent(this.store, input.expectedWorktrees);
+    if (input.expectedPlaneWorktreeRetentionDays !== undefined && input.expectedPlaneWorktreeRetentionDays !== planeWorktreeRetentionDays(this.store)) {
+      throw new HostError("conflict", "工单回收时间已在其他窗口更改，请核对最新设置后重试。");
+    }
     // A stale settings window must not rewrite preferences belonging to an absent integration.
     if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.teamBoardBadge !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
       throw new HostError("read_only", "当前工作台未装配团队工单。");
@@ -416,7 +427,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
           id: typeof o.id === "string" && o.id ? o.id.slice(0, 64) : newId("pre"),
           name: boundedText(o.name, "name", 40),
           profileId,
-          options: sessionOptions(o.options),
+          options: presetOptions(o.options),
         };
       });
       this.store.setKv(PRESETS_KEY, JSON.stringify(presets));

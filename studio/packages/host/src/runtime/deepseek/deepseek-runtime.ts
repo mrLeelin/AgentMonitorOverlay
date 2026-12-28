@@ -238,7 +238,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       const inquiry = pending.options.purpose === "inquiry";
       const readOnly = session.options.permission !== "full-access" || inquiry || lead;
       const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)!.path;
-      const tools = [...fileTools(cwd, readOnly, this.store), ...this.verifiedAmoTools(session, pending.options.purpose).map(amoDirectTool)];
+      const tools = [...fileTools(cwd, readOnly, this.store, this.sessionPolicy), ...this.verifiedAmoTools(session, pending.options.purpose).map(amoDirectTool)];
       const pro = session.options.model === "deepseek-v4-pro";
       tools.push({ name: "view_image", description: visionToolDescription, schema: z.toJSONSchema(visionToolSchema), run: async (args, signal) => {
         const { images, question } = visionToolSchema.parse(args);

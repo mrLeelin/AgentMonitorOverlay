@@ -16,7 +16,7 @@ export async function choicesFor(host:DirectHost,access:Access,profileId:string,
     id:m.id,label:m.label,efforts:m.efforts,defaultEffort:m.defaultEffort&&m.efforts.includes(m.defaultEffort)?m.defaultEffort:undefined,
     isDefault:m.isDefault,fast:!!m.fast,
   }));
-  return {models,defaultFast:choices.defaultFast,defaultPermission:choices.defaultPermission};
+  return {models,defaultFast:choices.defaultFast};
 }
 
 /** Reject stale picker values on the host, independent of any UI checks. No permission, environment or MCP overrides. */

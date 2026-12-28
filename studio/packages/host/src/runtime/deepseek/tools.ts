@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import type { AmoTool } from "../../mcp/tool-contract.js";
 import { withoutHostEnv } from "../agent-env.js";
-import { guardModelEnv, modelCommandProblem } from "../agent-shell.js";
+import type { RuntimePolicy } from "../policy.js";
 import type { Store } from "../../store/store.js";
 
 export interface DirectTool {
@@ -24,7 +24,7 @@ export function amoDirectTool(tool: AmoTool): DirectTool {
 }
 
 /** Read-only has no shell or filesystem writes. Full access uses exactly the tools displayed in session permissions. */
-export function fileTools(cwd: string, readOnly: boolean, store: Pick<Store, "path">): DirectTool[] {
+export function fileTools(cwd: string, readOnly: boolean, store: Store, policy: Pick<RuntimePolicy, "agentCommandProblem" | "guardAgentShell">): DirectTool[] {
   const tool = (name: string, description: string, shape: z.ZodRawShape, run: DirectTool["run"]): DirectTool => {
     const schema = z.object(shape);
     return { name, description, schema: z.toJSONSchema(schema), run: (args, signal) => run(schema.parse(args), signal) };
@@ -47,10 +47,10 @@ export function fileTools(cwd: string, readOnly: boolean, store: Pick<Store, "pa
     }),
     tool("shell", "在工作目录执行命令。Windows 使用 PowerShell，其他系统使用 /bin/sh。默认 60 秒，可设 timeoutMs（最多 120 秒）。", { command: z.string(), timeoutMs: z.number().int().min(100).max(120_000).optional() }, async (args, signal) => new Promise<string>((accept, reject) => {
       signal.throwIfAborted();
-      const problem = modelCommandProblem(String(args.command));
+      const problem = policy.agentCommandProblem(store, cwd, String(args.command));
       if (problem) throw new Error(problem);
       const env = withoutHostEnv(process.env);
-      guardModelEnv(store, env);
+      policy.guardAgentShell(store, cwd, env);
       const windows = process.platform === "win32";
       const child = execFile(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoLogo", "-NonInteractive", "-Command", String(args.command)] : ["-c", String(args.command)], { cwd, env, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
         clearTimeout(timer);

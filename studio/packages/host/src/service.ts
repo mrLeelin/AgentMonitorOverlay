@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { isCommon, type StudioModules } from "@amo-studio/protocol";
 import type { HostEventInput, Store } from "./store/store.js";
+import { preserveLegacyModelLimits } from "./store/execution-policy.js";
 import type { SessionRuntimeApi } from "./runtime/runtime.js";
 import type { HostOptions } from "./core/options.js";
 import { DshFeature } from "./features/dsh/service.js";
@@ -219,6 +220,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     readonly options: HostOptions = {},
   ) {
     super();
+    preserveLegacyModelLimits(store);
     // Feature watchers are permanent observers of this one Host (now more than EventEmitter's default ten).
     this.setMaxListeners(20);
     // Old session records remain readable but cannot start work on another machine.
@@ -518,7 +520,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.pendingProfileId = (taskId) => this.taskPlans.pendingProfileId(taskId);
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
-    this.tasks.startLeadTree = (rootId, useTree, baseCommit) => this.taskPlans.worktrees.startLeadTree(rootId, useTree, baseCommit);
+    this.tasks.planLocalLead = (...args) => this.taskPlans.worktrees.planLocalLead(...args);
     this.tasks.moveLeadHome = (rootId) => this.taskPlans.worktrees.moveLeadHome(rootId);
     router.checkTaskWorktree = (taskId, cwd, work) => {
       this.worktrees.assertNotRemoving(cwd);

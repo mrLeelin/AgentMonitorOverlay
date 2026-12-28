@@ -169,7 +169,7 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     if (!now || now.profileId!==s.profileId || now.updatedAt!==s.updatedAt || sessionMoving(now)||!canSee(now,owner)||now.writer!=="workbench"||owner?.archivedAt) throw new DeviceError("会话状态已变化，请刷新后重试");
     remember(action.requestId);
     try {
-      if(switching)await host.sessions.switchProfile(s.id,{profileId:action.profileId,model:next.model},{...next,permission:next.permission||catalog.defaultPermission||undefined});
+      if(switching)await host.sessions.switchProfile(s.id,{profileId:action.profileId,model:next.model},next);
       else await host.sessions.updateSessionOptions(s.id,{model:next.model??null,effort:next.effort??null,fast:next.fast??null});
     }catch{throw new DeviceError("当前会话无法更改设置，请检查渠道和执行状态");}
     return base;

@@ -6,6 +6,8 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
 import { guardModelEnv, modelCommandProblem } from "./agent-shell.js";
 import { fileTools } from "./deepseek/tools.js";
+import { agentCommandProblem, guardAgentShell } from "../host-runtimes.js";
+import { Store } from "../store/store.js";
 
 it("recognizes model invocations without blocking ordinary source inspection", () => {
   for (const command of [
@@ -21,8 +23,18 @@ it("recognizes model invocations without blocking ordinary source inspection", (
 });
 
 it("blocks direct API shell launches before evaluating any shell input", async () => {
-  const shell = fileTools(".", false, { path: ":memory:" }).find(t => t.name === "shell")!;
-  await expect(shell.run({ command: "Start-Process codex -ArgumentList exec" }, new AbortController().signal)).rejects.toThrow("session_start");
+  const store = new Store(":memory:");
+  try {
+    const shell = fileTools(".", false, store, { agentCommandProblem, guardAgentShell }).find(t => t.name === "shell")!;
+    await expect(shell.run({ command: "Start-Process codex -ArgumentList exec" }, new AbortController().signal)).rejects.toThrow("session_start");
+    const guarded = fileTools(".", false, store, { agentCommandProblem, guardAgentShell: (owner, cwd, env) => {
+      expect(owner).toBe(store);
+      expect(cwd).toBe(".");
+      expect(env).not.toBe(process.env);
+      throw new Error("test guard");
+    } }).find(t => t.name === "shell")!;
+    await expect(guarded.run({ command: "echo ok" }, new AbortController().signal)).rejects.toThrow("test guard");
+  } finally { store.close(); }
 });
 
 it("blocks the original pipeline in a shell with no approval callback, leaving Host PATH untouched", async () => {

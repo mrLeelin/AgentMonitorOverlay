@@ -264,6 +264,30 @@ describe("DSH runtime", () => {
     expect(replies(await items(host, s.id)).some((text) => text.includes("拒绝独立询问"))).toBe(false);
   });
 
+  it("starts the first read-only DSH thread after a channel change, and keeps it read-only on resume", async () => {
+    const host = await boot();
+    const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
+    await call(host, "PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "read-only", projects: [] } });
+    const { session: s } = await call<{ session: Session }>(host, "POST", "/api/tasks", { title: "切换渠道", workspaceId: ws.id, firstSession: { profileId: "p-ds", text: "原会话" } });
+    await idle(host, s.id);
+    const target = await host.service.sessions.switchProfile(s.id, { profileId: "dsh-deepseek" });
+    expect(target.runtimeRef).toBeNull();
+    expect(target.options).toMatchObject({ permission: "read-only", executionMode: "read-only" });
+    await host.service.sessions.sendMessage(s.id, "[[env]]", [], [], { fromPerson: true, desktopInput: true, purpose: "inquiry" });
+    await idle(host, s.id);
+    const started = host.service.store.getSession(s.id)!;
+    expect(started.runtimeRef).toBeTruthy();
+    expect(host.service.store.getKv("dsh-lead-readonly:" + s.id)?.value).toBe(started.runtimeRef);
+    expect(host.service.store.getKv("dsh-session-readonly:" + s.id)?.value).toBe(started.runtimeRef);
+    expect(replies(await items(host, s.id)).at(-1)).toMatch(/^ENV permission=read-only /);
+    await host.shutdown();
+    running.splice(running.indexOf(host), 1);
+    const again = await boot();
+    await call(again, "POST", "/api/sessions/" + s.id + "/messages", { text: "[[ask: example]]" });
+    await idle(again, s.id);
+    expect(replies(await items(again, s.id)).at(-1)).toBe("REJECTED example");
+  }, 30_000);
+
   it("keeps a lead read-only, denies escalation and cannot unlock it through session options", async () => {
     const host = await boot();
     const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });

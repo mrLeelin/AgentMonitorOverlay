@@ -423,7 +423,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     const readOnly = this.sessionPolicy.isReadOnlyTask(this.store, input.taskId, "dsh", options);
     const permission = dshPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || this.sessionPolicy.taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
+    const extra = bot || readOnly || options.executionMode === "standard" || taskExecutionPermission(this.store, input.taskId) || this.sessionPolicy.taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
     const token = this.options.identities?.issue(bot, this.channelIds.has(conn) ? "vision" : undefined);
@@ -459,8 +459,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     }
     if (token) this.options.identities!.bind(token, session.id);
     // DSH persists its original sandbox in its own session. Options alone cannot prove an old session is read-only.
-    if (readOnly) this.store.setKv(`dsh-lead-readonly:${session.id}`, session.runtimeRef!);
-    if (permission === "read-only") this.store.setKv(`dsh-session-readonly:${session.id}`, session.runtimeRef!);
+    this.recordReadOnlyStart(session, permission, readOnly);
     const live = this.adopt(session, conn, {}, permission, image, options.model, amoMcp);
     live.initialModel = initialModel;
     live.mcpKey = extra.key;
@@ -543,6 +542,9 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
 
   /** DSH resumes the sandbox saved with its session; a message flag cannot safely narrow an older writable one. */
   private assertInquiryReadOnly(session: Session): void {
+    // A channel handoff clears pendingHandoff before sendMessage. A new native thread
+    // is checked again in prompt(), after its read-only launch has been recorded.
+    if (!session.runtimeRef && this.readOnlyTask(session) && dshPermissionMode(session.options.permission) === "read-only") return;
     if (currentMessagePurpose(this.store, session.id) === "inquiry" && this.store.getKv(`dsh-session-readonly:${session.id}`)?.value !== session.runtimeRef && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
       throw Object.assign(new Error("这个 DSH 会话保存的是可写权限，无法保证本轮只读询问；消息未发送。请在只读 DSH 会话中询问，或由主控明确以 work/reopen 继续工作。"), { code: "read_only" });
     }
@@ -924,12 +926,18 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     return { protocolVersion: init.protocolVersion, image: init.agentCapabilities?.promptCapabilities?.image === true };
   }
 
+  private recordReadOnlyStart(session: Session, permission: string, restricted: boolean) {
+    if (!session.runtimeRef || permission !== "read-only") return;
+    if (restricted) this.store.setKv(`dsh-lead-readonly:${session.id}`, session.runtimeRef);
+    this.store.setKv(`dsh-session-readonly:${session.id}`, session.runtimeRef);
+  }
+
   /** The session's process, started and resumed when there is none. */
   private ensureLive(session: Session, purpose?: SendOptions["purpose"], confirmedEarly?: readonly Id[]): Promise<Live> {
     if (!this.readOnlyTask(session) && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value) {
       this.store.setKv(`dsh-lead-readonly:${session.id}`, "");
     }
-    if (this.readOnlyTask(session) && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
+    if (session.runtimeRef && this.readOnlyTask(session) && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
       throw Object.assign(new Error("这个 DSH 会话创建时没有主控只读保护，无法安全收紧权限；请在主控任务里新开一个会话，旧对话仍可读取。"), { code: "read_only" });
     }
     const existing = this.live.get(session.id);
@@ -957,6 +965,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
           this.remember(conn, created.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(created.configOptions);
           active = this.updateSession(session.id, { runtimeRef: created.sessionId });
+          this.recordReadOnlyStart(active, permission, this.readOnlyTask(session));
         } else {
           const resumed = await this.connectWithExtras(extra, servers => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
           this.remember(conn, resumed.configOptions, this.profile(session.profileId));
@@ -1628,7 +1637,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): DshExtras {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (this.sessionPolicy.isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || this.sessionPolicy.taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
+      if (session && (session.options.executionMode === "standard" || this.sessionPolicy.isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || this.sessionPolicy.taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
     }
     let plan: McpLaunch | undefined;
     try {

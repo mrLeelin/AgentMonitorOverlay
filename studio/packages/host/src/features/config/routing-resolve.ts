@@ -222,7 +222,7 @@ export function sessionRoutes(service: RoutingHostLike, sessionId: Id, sharedUni
 }
 
 /** Format concise, mutually-exclusive route instructions for a lead's role card. */
-export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingGroup, sharedUnity = false, workspaceId?: Id): string[] {
+export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingGroup, sharedUnity = false, workspaceId?: Id, eligible?: ReadonlySet<Id>): string[] {
   const config = loadRoutingConfig(service.store);
   // Bot 持卡 step 5 (2026-12-11): the lead's own project may leave a route's Bot off its 可接卡 list.
   const workspace = workspaceId ? service.store.getWorkspace(workspaceId) : undefined;
@@ -238,7 +238,7 @@ export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingG
   for (const route of group.botRoutes ?? []) {
     const b = config.behaviors.find((x) => x.id === route.behaviorId);
     const offList = workspace?.allowedBotIds && !workspace.allowedBotIds.includes(route.botId) ? `项目「${workspace.name}」的可接卡 Bot 名单里没有它` : undefined;
-    const issue = routeBotIssue(service, route.botId) ?? offList;
+    const issue = routeBotIssue(service, route.botId) ?? offList ?? (eligible && !eligible.has(route.botId) ? "管理链冲突或不允许自动指派" : undefined);
     if (b) entries.push({ behavior: b, bot: routeBotLabel(service, route.botId), ...(issue ? { issue: `Bot 不可用：${issue}` } : {}) });
   }
   lines.push(`- 主控派工组「${group.name}」已启用：调用 task_plan_propose 自动派工执行卡时，按以下顺序从上往下判断行为并填写 route 参数（系统自动按组配置填充对应模型、思考强度与 Fast，不要填写 model）：`);

@@ -8,6 +8,7 @@ import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../../features/guide/role.js";
+import { rememberDirectWorktree } from "../../features/checkout/registry.js";
 import { json } from "../../mcp/tool-kit.js";
 import { HostService } from "../../service.js";
 import { DeepSeekRuntime } from "../../host-runtimes.js";
@@ -209,6 +210,19 @@ it("offers delegated plan review on read-only work but not during an inquiry", a
     expect(mock.requests[1]?.tools).not.toContain("mcp__amo__plan_review");
     for (const request of mock.requests) expect(request.tools).not.toContain("shell");
   } finally { deliveryHost.taskPlans.stop(); }
+});
+
+it("applies the Host checkout policy before a writable API shell executes in a child directory", async () => {
+  const checkout = join(root, "worktree"), cwd = join(checkout, "src");
+  mkdirSync(cwd, { recursive: true });
+  rememberDirectWorktree(store, { directory: root, checkout, cwd: checkout, sparse: true, scopeGuard: true }, workspace, task.id, "task");
+  script = req => req.afterToolOutput ? { kind: "text", text: req.lastTool!.result }
+    : { kind: "tool_use", name: "shell", input: { command: "git -C nonexistent sparse-checkout disable" } };
+  const s = await runtime.startSession({ taskId: task.id, topicId: null, workspace, cwd, profileId: profiles[0]!.id, text: "检查", options: { permission: "full-access" } });
+  await ended(s);
+  expect(mock.requests[0]?.tools).toContain("shell");
+  expect(replies(s).at(-1)).toContain("task_worktree_add_paths");
+  expect(store.listItems(s.id).find(item => item.type === "tool")).toMatchObject({ name: "shell", status: "failed" });
 });
 
 it("executes a file tool and returns its result to the model before continuing", async () => {
