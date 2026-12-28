@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { botCanSeeProject, projectWorkspaces, type PracticeLibrary, type PracticeScope, type Practice, type ReturnCheck, type StudioBot, type Workspace } from "@amo-studio/protocol";
+import { ExperienceLibrary } from "./Experiences.js";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import "./practices.css";
@@ -90,6 +91,7 @@ function Dialog({ link, bot, workspaces, close }: Props & { close(): void }) {
       <label>执行项目<select className="field" value={scope.workspaceId} onChange={e => { fail(""); setScope({ ...scope, workspaceId: e.target.value }); }}>
         <option value="">请选择项目</option>{projects.map(w => <option value={w.id} key={w.id}>{w.name}</option>)}
       </select></label>
+      {scope.workspaceId && <ExperienceLibrary key={scope.workspaceId} link={link} workspaceId={scope.workspaceId} botId={scope.botId}/>}
       {data ? <Practices key={scope.workspaceId} link={link} scope={scope} data={data} run={run} update={setData} projects={projects}/> :
         !error && <small>{scope.workspaceId ? "正在读取…" : "选择项目查看经验。"}</small>}
     </fieldset></div>

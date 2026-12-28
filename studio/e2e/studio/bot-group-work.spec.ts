@@ -1,0 +1,233 @@
+import { test, expect } from "@playwright/test";
+import { defaultScript } from "@amo-studio/testkit";
+import type { BotGroup, BotGroupPost, GroupWorkBoard, Session, Task, Topic } from "@amo-studio/protocol";
+import { createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { launchStudio, screenshot } from "../support/studio.js";
+import { selectSettingsPage } from "../support/settings.js";
+
+test("group discussion carries the selected reply into one managed task and follows up on the right lead", async () => {
+  test.setTimeout(145_000);
+  const idea = "先用一场护送战验证手感。近防炮跟着光标转动，连续开火时散布增大，松开后逐渐收束。";
+  const studio = await launchStudio({ taskSidebar: false, mockScript: req => req.lastUserText.includes("[[mcp:") ? defaultScript(req) : ({
+    kind: "text", text: req.lastUserText.includes("你是 阿青。") ? idea : "已记录本轮要求，继续处理战斗原型。",
+  }) });
+  const { app, page } = studio;
+  try {
+    const w = await project(studio, "余烬行城");
+    const artist = await createBot(studio, w, "阿青");
+    const leader = await createBot(studio, w, "小游");
+    const group = await studio.api<BotGroup>("POST", "/api/bot-groups", { name: "游戏创作群", memberIds: [artist.id, leader.id] });
+    const url = "/api/bot-groups/" + group.id;
+    const board = () => studio.api<GroupWorkBoard>("GET", url + "/work");
+    await page.getByTestId("bots-nav").getByRole("button", { name: group.name, exact: true }).click();
+    const room = page.getByRole("region", { name: "Bot 群组" });
+    const input = room.getByRole("textbox", { name: "群组消息" });
+    await input.fill("@阿青 先聊聊近防炮的手感，先别开工。");
+    await input.press("Enter");
+    await expect(room.getByText(idea, { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(0);
+    await room.getByRole("button", { name: "按这个方案开工" }).click();
+    const editor = page.getByRole("dialog", { name: "按这个方案开工" });
+    const title = "履带城堡 · 近防炮试玩";
+    await editor.getByLabel("本次要求").fill("先做 PC 版，保留连射散布。");
+    await editor.getByLabel("任务名称").fill(title);
+    await editor.getByRole("button", { name: /小游/ }).click();
+    await screenshot(app, "studio", "bot-group-work-pick", page);
+    await editor.getByRole("button", { name: "预览交办" }).click();
+    const preview = page.getByRole("dialog", { name: "核对交办内容" });
+    await expect(preview).toContainText(idea);
+    await expect(preview).not.toContainText("先别开工");
+    await screenshot(app, "studio", "bot-group-work-review", page);
+    await preview.getByRole("button", { name: "确认建卡并带队" }).click();
+    const timeline = page.locator(".bot-group-timeline");
+    const card = timeline.getByRole("region", { name: "群内任务 · " + title });
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(card).toContainText(leader.name);
+    const root = (await board()).cards[0]!;
+    const original = await firstSession(studio,root.taskId);
+    await expect(card.getByRole("button", { name: "追加要求" })).toBeVisible({ timeout: 30_000 });
+    await input.fill("尚未发送的群聊");
+    await card.getByRole("button", { name: "追加要求" }).click();
+    const append = room.getByRole("form", { name: "给主控追加要求" });
+    const requirement = "机枪增加过热，保留上一版散布。";
+    await append.getByRole("textbox").fill(requirement);
+    await screenshot(app, "studio", "bot-group-work-follow", page);
+    await append.getByRole("button", { name: "发送追加要求" }).click();
+    await expect(input).toHaveText("尚未发送的群聊");
+    const count = async (id: string, value: string) => (await items(studio,id)).filter(i => i.type === "user" && i.text.includes(value) && !i.delivery).length;
+    await expect.poll(() => count(original.id,requirement), { timeout: 30000 }).toBe(1);
+    expect((await studio.api<BotGroupPost[]>("GET",url + "/posts"))).toHaveLength(1);
+    await expect(card).toContainText("追加要求 · 已送达");
+    await screenshot(app, "studio", "bot-group-work-card", page);
+
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "设置" });
+    await selectSettingsPage(settings,"功能开关");
+    const toggle = settings.getByTestId("feature-botGroupWork");
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await expect(card.getByRole("button",{name:"追加要求"})).toHaveCount(0);
+    await expect(card.getByRole("button",{name:"查看任务"})).toHaveCount(1);
+    await expect(studio.api("POST", url + "/work/preview", {})).rejects.toThrow("群聊交办已关闭");
+    await screenshot(app, "studio", "bot-group-work-setting", page);
+    await toggle.check();
+    await expect(card.getByRole("button",{name:"追加要求"})).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+
+    const topic = await studio.api<Topic>("POST", "/api/topics", { title: "战斗试验" });
+    const old = await studio.api<{task:Task;session:Session}>("POST", "/api/tasks", {
+      title: "原有战斗主控", topicId:topic.id, lead:true, leadMode:"local", workspaceId:w.id, leadWorktree:false,
+      firstSession:{profileId:"codex-mock",text:"先检查现有战斗原型"},
+    });
+    await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === old.session.id)?.status).toBe("idle");
+    await input.fill("@阿青 再讨论一次机枪反馈。");
+    await input.press("Enter");
+    await timeline.getByRole("button", { name: "按这个方案开工" }).last().click({ timeout: 20000 });
+    await editor.getByRole("button", { name: /原有战斗主控/ }).click();
+    const localText = "只把这条发给本地主控";
+    await editor.getByLabel("本次要求").fill(localText);
+    await editor.getByRole("button", { name: "预览交办" }).click();
+    await preview.getByRole("button", { name: "确认追加" }).click();
+    await expect.poll(() => count(old.session.id, localText), { timeout: 30000 }).toBe(1);
+    expect(await count(original.id, localText)).toBe(0);
+    expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(2);
+    await expect(timeline.locator(".gw-card")).toHaveCount(2);
+
+    // Lose the HTTP acknowledgement after the older task accepted a follow-up. A retry must not start another turn.
+    const earlier = "只给较早的机枪原型补一张说明图";
+    const endpoint = "**" + url + "/work/dispatch";
+    let lost = false;
+    await page.route(endpoint, async route => {
+      const response = await route.fetch();
+      lost = response.ok();
+      await route.abort("failed");
+    }, { times: 1 });
+    await card.getByRole("button", { name: "追加要求" }).click();
+    await append.getByRole("textbox").fill(earlier);
+    await append.getByRole("button", { name: "发送追加要求" }).click();
+    await expect(append.getByRole("alert")).toBeVisible();
+    expect(lost).toBe(true);
+    await expect(append.getByRole("textbox")).toHaveValue(earlier);
+    await page.getByTestId("scope-all").click();
+    await expect(room).toHaveCount(0);
+    await page.getByTestId("bots-nav").getByRole("button", { name: group.name, exact: true }).click();
+    await card.getByRole("button", { name:"追加要求" }).click();
+    await expect(append.getByRole("textbox")).toHaveValue(earlier);
+    await append.getByRole("button", { name: "发送追加要求" }).click();
+    await expect(append).toHaveCount(0);
+    await expect.poll(() => count(original.id, earlier), { timeout: 30000 }).toBe(1);
+    expect(await count(old.session.id, earlier)).toBe(0);
+    expect((await studio.api<BotGroupPost[]>("GET",url + "/posts"))).toHaveLength(2);
+    expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(2);
+    const submit = async (summary: string) => {
+      await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === original.id)?.status).toBe("idle");
+      const proof = { summary, verification: "隔离样例已核对", acceptanceChecks: [{ criterion: "战斗方案", status: "verified", detail: "已核对要求" }] };
+      await submitMessage(studio, original.id, `[[mcp: task_submit_result ${JSON.stringify(proof)}]]`);
+      await expect(card.getByRole("button", { name: "去验收" })).toBeVisible({ timeout: 25_000 });
+      await card.getByRole("button", { name: "去验收" }).click();
+      const dialog = page.getByTestId("root-delivery-review-dialog");
+      await expect(dialog).toContainText(summary);
+      return dialog;
+    };
+    const review = await submit("近防炮调整完成");
+    expect(await count(original.id, earlier)).toBe(1);
+    await review.getByRole("button", { name: "继续修改" }).click();
+    await review.getByTestId("root-delivery-modal-reason").fill("补充过热说明");
+    await review.getByTestId("root-delivery-modal-return").click();
+    await resultIn(studio, root.taskId, "returned", 10_000);
+    const revised = await submit("已补充过热说明");
+    await revised.getByTestId("root-delivery-modal-accept").click();
+    await resultIn(studio, root.taskId, "accepted", 10_000);
+    await expect(card).toContainText("验收通过");
+    await (await app.browserWindow(page)).evaluate(main => {
+      main.setMinimumSize(540,480);
+      main.setContentSize(780,720);
+    });
+    await expect(room.locator(".bot-group-overview")).toHaveCount(0);
+    await expect(page.getByText("验收通过，任务已完成。", {exact: true})).toHaveCount(0, {timeout: 8000});
+    await screenshot(app, "studio", "bot-group-work-narrow", page);
+    await timeline.getByRole("region", {name: "群内任务 · 原有战斗主控"}).getByRole("button",{name:"查看任务"}).click();
+    await expect(room).toHaveCount(0);
+    await expect(page.getByText(localText,{exact:false}).first()).toBeVisible({timeout:15_000});
+  } finally { await studio.close(); }
+});
+
+test("two distinct selected replies can start independent work and a model-led task in the same group", async () => {
+  const studio = await launchStudio({mockScript:()=>({kind:"text",text:"已有方案，可以单独执行。"})});
+  const { page, app } = studio;
+  try {
+    const w=await project(studio,"演练分工");
+    const first=await createBot(studio,w,"角色设计");
+    const second=await createBot(studio,w,"环境设计");
+    const group=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"设计小组",memberIds:[first.id,second.id]});
+    await page.getByTestId("bots-nav").getByRole("button",{name:group.name,exact:true}).click();
+    const room=page.getByRole("region",{name:"Bot 群组"});
+    const input=room.getByRole("textbox",{name:"群组消息"});
+    await input.fill("@everyone 分别提个建议");
+    await input.press("Enter");
+    const options=room.getByRole("button",{name:"按这个方案开工"});
+    await expect(options).toHaveCount(2,{timeout:30_000});
+    const dialog=page.getByRole("dialog",{name:"按这个方案开工"});
+    const confirm=page.getByRole("dialog",{name:"核对交办内容"});
+    for (const [kind,title] of [["成员独立做","整理角色检查项"],["本地主控","组织场景设计"]] as const) {
+      await options.first().click();
+      await dialog.getByLabel("本次要求").fill(title);
+      await dialog.getByRole("button",{name:kind,exact:true}).click();
+      await dialog.getByRole("button",{name:kind==="本地主控"?/Mock 模型/:/角色设计/}).first().click();
+      await dialog.getByRole("button",{name:"预览交办"}).click();
+      await confirm.getByRole("button",{name:kind==="本地主控"?"确认新建主控":"确认独立执行"}).click();
+      const card=room.locator(".bot-group-timeline").getByRole("region",{name:"群内任务 · "+title});
+      await expect(card).toContainText("已送达",{timeout:30_000});
+    }
+    const tasks=(await snapshot(studio)).tasks;
+    expect(tasks.find(t=>t.title==="整理角色检查项")).toMatchObject({holderBot:{id:first.id}});
+    expect(tasks.find(t=>t.title==="组织场景设计")).toMatchObject({lead:true,leadMode:"local"});
+    await expect(page.locator(".toast-close")).toHaveCount(0,{timeout:12000});
+    await screenshot(app,"studio","bot-group-work-dual",page);
+  } finally {await studio.close();}
+});
+
+test("a named lead is preselected only on an explicit request and the preview retains chosen materials", async () => {
+  const studio = await launchStudio({ mockScript: req => ({kind:"text", text:req.lastUserText.includes("你是 阿青。") ?
+    "候选方案 A，主要考察移动手感。" : "候选方案 B，主要考察武器手感。" }) });
+  try {
+    const { page } = studio;
+    const w = await project(studio,"群里点名");
+    const first = await createBot(studio,w,"阿青");
+    const second = await createBot(studio,w,"小游");
+    const group = await studio.api<BotGroup>("POST","/api/bot-groups",{name:"原型讨论", memberIds:[first.id, second.id]});
+    await page.getByTestId("bots-nav").getByRole("button",{ name:group.name, exact:true }).click();
+    const room = page.getByRole("region",{ name:"Bot 群组" });
+    const input = room.getByRole("textbox",{name:"群组消息"});
+    await input.fill("@everyone 先讨论方案，先别开工。");
+    await input.press("Enter");
+    const adopt = room.getByRole("button",{ name:"按这个方案开工" });
+    await expect(adopt).toHaveCount(2,{timeout:30000});
+    await expect(room.getByText("从这条消息交办")).toHaveCount(0);
+    await adopt.first().click();
+    const edit = page.getByRole("dialog",{name:"按这个方案开工"});
+    await expect(edit.getByRole("button",{name:/小游/})).toHaveAttribute("aria-pressed","false");
+    await edit.getByRole("button",{name:"取消"}).click();
+    const ask = "@小游 你来带队，采用第二个方案，先做一场试玩。";
+    await input.fill(ask);
+    await input.press("Enter");
+    await room.getByRole("button",{name:"从这条消息交办"}).click();
+    await expect(edit.getByRole("button",{name:/小游/})).toHaveAttribute("aria-pressed","true");
+    await expect(edit.getByLabel("本次要求")).toHaveValue(ask);
+    await edit.getByRole("button",{name:"选取回复"}).click();
+    await edit.getByRole("button",{name:/候选方案 B/}).last().click();
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme","light"));
+    await edit.getByRole("button",{name:"预览交办"}).click();
+    const check = page.getByRole("dialog",{ name:"核对交办内容" });
+    await expect(check.locator("pre")).toContainText(ask);
+    expect((await check.locator("pre").innerText()).split(ask)).toHaveLength(2);
+    await expect(check.locator("pre")).toContainText("候选方案 B");
+    await expect(check.locator("pre")).not.toContainText("候选方案 A");
+    await screenshot(studio.app,"studio","bot-group-work-named-light",page);
+    await check.getByRole("button",{name:"返回修改"}).click();
+    await expect(edit.getByLabel("本次要求")).toHaveValue(ask);
+    await edit.getByRole("button",{name:"取消"}).click();
+    expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(0);
+  } finally { await studio.close(); }
+});

@@ -1,35 +1,46 @@
 import { acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BotGroup, BotGroupPost, BotRequest, StudioBot } from "@amo-studio/protocol";
+import type { BotGroup, BotGroupPost, BotRequest, GroupWorkCard, GroupWorkReceipt, ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
 import { mentionSpans } from "../attach/mentions.js";
 import { IconOpenWindow, IconPeople, IconReply, IconStop, IconX } from "../chat/icons.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
-import { showError } from "../lib/toast.js";
+import { GroupCard, GroupFollowUp, GroupReview, GroupWorkDialog, useGroupWork, type GroupSelection } from "./GroupWork.js";
+import { showError, showToast } from "../lib/toast.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupComposer, type BotGroupComposerHandle } from "./BotGroupComposer.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
+import { BringBack } from "./GroupDiscussion.js";
+import { attachmentUrl } from "../lib/attachments.js";
 import { BOT_REQUEST_STATUS } from "./BotRequests.js";
 import { groupMentionNames } from "./groupRouting.js";
 import { groupMembers, useBotGroup, useBots } from "./roster.js";
 
-type OpenChat = (taskId: string, sessionId: string) => void;
+type OpenChat = (taskId: string, sessionId?: string, botId?:string) => void;
 const stillWorking = (reply: BotRequest) => reply.status === "queued" || reply.status === "running" || reply.status === "waiting";
 const hours = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 
-export function BotGroupPage({ link, id, onBack, onOpen }: { link: HostLink; id: string; onBack(): void; onOpen: OpenChat }) {
+type GroupContext = { link: HostLink; workEnabled: boolean; profiles: readonly ModelProfile[]; tasks: readonly Task[]; onOpen: OpenChat };
+export function BotGroupPage({ id, onBack, ...ctx }: GroupContext & { id: string; onBack(): void }) {
+  const { link } = ctx;
   const group = useBotGroup(link, id);
   const bots = useBots(link);
   return group
-    ? <BotGroupChat key={id} link={link} group={group} bots={bots} onOpen={onOpen} />
+    ? <BotGroupChat key={id} {...ctx} group={group} bots={bots} />
     : <section className="bot-group-unavailable" aria-label="Bot 群组">{group === undefined ? <p>正在读取群组…</p> : <>
       <p>群组已删除或暂不可用。</p><button type="button" className="btn-ghost" onClick={onBack}>返回 Bots</button>
     </>}</section>;
 }
 
-function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: BotGroup; bots: readonly StudioBot[]; onOpen: OpenChat }) {
+function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen }: GroupContext & { group: BotGroup; bots: readonly StudioBot[] }) {
   const [overview, setOverview] = useState(() => !window.matchMedia("(max-width: 860px)").matches);
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 860px)");
+    const collapse = () => { if (narrow.matches) setOverview(false); };
+    narrow.addEventListener("change", collapse);
+    return () => narrow.removeEventListener("change", collapse);
+  }, []);
   const [editing, setEditing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const composer = useRef<BotGroupComposerHandle>(null);
@@ -37,6 +48,28 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
   const stickToBottom = useRef(true);
   const replySessions = useRef(new Set<string>());
   const members = groupMembers(group, bots);
+  const [selection, select] = useState<GroupSelection>();
+  const [follow, setFollow] = useState<GroupWorkCard>();
+  useEffect(() => { if (!workEnabled) { select(undefined); setFollow(undefined); } }, [workEnabled]);
+  const work = useGroupWork(link, group.id, false);
+  const cards = work.board?.cards ?? [];
+  const [reviewId, review] = useState<string>();
+  const reviewCard = cards.find(c => c.taskId === reviewId);
+  const reviewTask = reviewCard && tasks.find(t => t.id === reviewId);
+  const closeWork = () => { select(undefined); setFollow(undefined); };
+  const onSent = (receipt: GroupWorkReceipt) => {
+    closeWork();
+    work.reload();
+    const message = receipt.state === "failed" || receipt.state === "unknown" ? "请回原卡核对送达情况" :
+      receipt.state === "delivered" ? (receipt.action === "execute" ? "已送达负责成员" : "已送达主控") :
+      receipt.action === "append" ? "追加要求已排队" : receipt.action === "execute" ? "已建独立任务，正在安排启动" : "已建主控任务，正在安排启动";
+    showToast({ text: message });
+  };
+  const common = { link, groupId: group.id, bots: members, onSent, onClose: closeWork };
+  const cardView = (card: GroupWorkCard) => <GroupCard key={card.taskId} card={card} bots={members} composing={!!follow} onOpen={onOpen} onReview={review} onAppend={!workEnabled ? undefined : task => {
+    if (window.matchMedia("(max-width: 860px)").matches) setOverview(false);
+    setFollow(task);
+  }}/>;
   const [posts, setPosts, reload] = useLiveResource<BotGroupPost[] | null>({
     initial: null,
     load: async () => {
@@ -61,7 +94,7 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
   useLayoutEffect(() => {
     const area = scroller.current;
     if (area && stickToBottom.current) area.scrollTop = area.scrollHeight;
-  }, [posts, overview]);
+  }, [posts, overview, work.board]);
 
   async function send(payload: { id: string; text: string; targetIds: string[] }) {
     const post = await call(link, "POST /api/bot-groups/:id/posts", { id: group.id }, payload);
@@ -84,6 +117,7 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
           stickToBottom.current = area.scrollHeight - area.clientHeight - area.scrollTop < 64;
         }}>
           {loadError && <div className="bot-group-load form-error" role="alert">{loadError} <button className="btn-ghost small" type="button" onClick={reload}>重新读取</button></div>}
+          {work.error && <div className="bot-group-load form-error" role="alert">任务状态不可用。<button type="button" className="link-btn" onClick={work.reload}>重试</button></div>}
           {!posts && !loadError && <p className="bot-group-load">正在读取群组消息…</p>}
           {posts?.length === 0 && <div className="bot-group-empty">
             <BotGroupAvatar members={members} size={42} />
@@ -95,6 +129,9 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
               const mentions = groupMentionNames(post.text, members);
               const byBot = new Map(post.replies.map((reply) => [reply.botId, reply]));
               const author = post.author;
+              const linked = cards.filter(card => card.sources.some(s => s.postId === post.id));
+              const nominated = !author && /带队|牵头|统筹/.test(post.text) && post.targetIds.length === 1 && mentions.length === 1 &&
+                mentions[0] !== "everyone" ? post.targetIds[0] : undefined;
               const targetName = post.targetIds.map((id) => byBot.get(id)?.botName ?? bots.find((bot) => bot.id === id)?.name)
                 .filter(Boolean).join("、");
               const alreadyShown = post.kind === "mention" && posts.some((entry) => entry.id === post.mentionFromPostId);
@@ -105,25 +142,36 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
                       : targetName ? `${author.botName} 向 ${targetName} ${post.kind === "handoff" ? "交接" : "提问"}`
                       : `${author.botName} 发出${post.kind === "handoff" ? "交接" : "提问"}`}</span>}
                   {!alreadyShown && <div className="bot-group-bubble">{mentionSpans(post.text, mentions).map((span, i) => span.mention ? <mark key={i}>{span.text}</mark> : span.text)}</div>}
+                  {post.discussion?.image && <img className="gw-image" src={attachmentUrl(link,post.discussion.image)} alt="已分享的讨论快照"/>}
                   <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>{hours.format(new Date(post.createdAt))}</time>
+                  {workEnabled && !post.discussion && !follow && !author && !linked.some(c => c.sources.some(s => s.postId === post.id && !s.replyId)) &&
+                    /带队|开工|开.{0,2}主控|就做|交办/.test(post.text) && !/暂不|不开工|先别|先不|只讨论|不要/.test(post.text) &&
+                    <button type="button" className="link-btn gw-adopt" onClick={() => select({ postId: post.id, text: post.text, nominated })}>从这条消息交办</button>}
                 </div>
                 {post.targetIds.map((id) => {
                   const reply = byBot.get(id);
                   const bot = bots.find((entry) => entry.id === id);
                   if (!reply) return <div className="bot-group-reply-hold" key={id}><BotAvatar botId={id} name={bot?.name ?? "Bot"} avatar={bot?.avatar} size={24} />
                     <strong>{bot?.name ?? "Bot"}</strong><span>{post.dispatchComplete === false ? "正在分派" : "未分派"}</span></div>;
-                  return <GroupReply key={id} reply={reply} bot={bot} onOpen={onOpen}
-                    onReply={bot && acceptsBotMessages(bot) && group.memberIds.includes(id) ? () => composer.current?.replyTo(bot) : undefined}
+                  return <div key={id}><GroupReply reply={reply} bot={bot} onOpen={onOpen}
+                    onWork={workEnabled && !post.discussion && !follow && reply.status === "completed" && reply.result?.trim() && members.some(b => b.id === id) && !linked.some(c => c.sources.some(s => s.replyId === reply.id))
+                      ? () => select({ postId: post.id, replyId: reply.id, botId: id, botName: reply.botName, text: reply.result!, nominated }) : undefined}
+                    onReply={!follow && bot && acceptsBotMessages(bot) && group.memberIds.includes(id) ? () => composer.current?.replyTo(bot) : undefined}
                     onStop={async () => {
                       await call(link, "POST /api/bot-groups/:id/posts/:postId/replies/:botId/stop", { id: group.id, postId: post.id, botId: id });
                       reload();
-                    }} />;
+                    }} />
+                    {workEnabled && post.discussion && reply.status === "completed" && reply.result &&
+                      <BringBack link={link} groupId={group.id} post={post} reply={reply} open={onOpen}/>}
+                  </div>;
                 })}
+                {linked.filter(c => c.sources.find(s => posts.some(p => p.id === s.postId))?.postId === post.id).map(cardView)}
               </article>;
             })}
           </div>}
         </div>
-        <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} onSend={send} />
+        {follow ? <GroupFollowUp key={follow.taskId} {...common} card={follow} current={cards.find(c => c.taskId === follow.taskId)}/> :
+          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} onSend={send} />}
       </div>
       {overview && <aside className="bot-group-overview" aria-label="群组信息">
         <header><h3>群组成员</h3><button className="bot-icon-button" type="button" aria-label="关闭群组信息" onClick={() => setOverview(false)}><IconX /></button></header>
@@ -133,13 +181,18 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
         </li>)}</ul>
         {!members.length && <p>群组还没有成员。</p>}
         <button type="button" className="btn-ghost small" onClick={() => setEditing(true)}>管理成员</button>
+        {cards.length > 0 && <section className="gw-related" aria-label="关联任务"><h3>关联任务 · {cards.length}</h3>
+          {cards.map(cardView)}</section>}
       </aside>}
     </div>
+    {selection && <GroupWorkDialog {...common} source={selection} posts={posts ?? []} profiles={profiles}/>}
+    {reviewTask && reviewCard && <GroupReview key={reviewTask.id} link={link} task={reviewTask} tasks={tasks} profiles={profiles}
+      project={reviewCard.work.project} onOpen={onOpen} onClose={() => { review(undefined); work.reload(); }}/>}
     {editing && <BotGroupDialog link={link} bots={bots} group={group} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
   </section>;
 }
 
-function GroupReply({ reply, bot, onOpen, onReply, onStop }: { reply: BotRequest; bot?: StudioBot; onOpen: OpenChat; onReply?: () => void; onStop(): Promise<void> }) {
+function GroupReply({ reply, bot, onOpen, onReply, onWork, onStop }: { reply: BotRequest; bot?: StudioBot; onOpen: OpenChat; onReply?: () => void; onWork?: () => void; onStop(): Promise<void> }) {
   const [stopping, setStopping] = useState(false);
   const name = reply.botName;
   const pending = stillWorking(reply);
@@ -161,5 +214,6 @@ function GroupReply({ reply, bot, onOpen, onReply, onStop }: { reply: BotRequest
       </div>
     </header>
     {reply.result && <div className="bot-group-reply-body"><Markdown source={reply.result} /></div>}
+    {onWork && <button type="button" className="link-btn gw-adopt" onClick={onWork}>按这个方案开工</button>}
   </section>;
 }

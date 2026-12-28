@@ -8,6 +8,7 @@ import { Modal } from "../lib/Modal.js";
 import { frameDoc } from "../viewer/passages.js";
 import { noLocalOutcomeDraft } from "../task/sessionDraft.js";
 import "./outcomes.css";
+import { KeepExperience } from "./Experiences.js";
 
 type Viewer = { path: string; project: string; tasks: Task[]; taskId?: string; sessionId?: string; text?: string };
 type Props = { link: HostLink; workspaceId?: string; taskId?: string; botId?: string; resultId?: string; viewer?: Viewer };
@@ -267,6 +268,7 @@ export function Outcomes({ link, viewer, taskId, resultId, workspaceId, botId }:
             {!viewer && <button type="button" className="btn-ghost small" onClick={() => void run(async () => { await list(); })}>返回列表</button>}
             {version.id && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void run(() => change("clean"))}>清理快照</button>}
             {version.selected ? <>
+              <KeepExperience link={link} source={{workspaceId:entry.group.workspaceId,taskId:entry.group.taskId,entryId:"snapshot/"+version.id}}/>
               <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void run(() => change("unselect"))}>取消选用</button>
               <button type="button" className="btn-primary" disabled={busy} onClick={() => setContinuing(true)}>继续修改</button>
             </> : <>

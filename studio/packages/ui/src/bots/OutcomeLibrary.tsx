@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, Inbox, Layers, LibraryBig, Plus, Search, Star, X } from "lucide-react";
 import { OUTCOME_LIBRARY_KINDS, type HostEvent, type OutcomeLibraryCounts, type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeLibraryQuery, type OutcomeWindowTarget, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { OutcomeDetail, KindIcon, useOutcomeTarget } from "./OutcomeDetail.js";
+import { ExperienceLibrary, ExperienceUses } from "./Experiences.js";
 import { useDraftAnchor } from "../gitreview/drafts.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -81,6 +82,7 @@ function ProjectDialog({ link, workspaceId, workspaces, onOpenTask, close }: Pro
       <select aria-label="项目" className="field" value={current} disabled={busy} onChange={e => choose(e.target.value)}>
         {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
+      <ExperienceLibrary key={current} link={link} workspaceId={current}/>
       <button type="button" className="outcome-close" aria-label="关闭" title="关闭" disabled={busy} onClick={close}><X size={18}/></button>
     </header>
     <Library key={current} link={link} workspaceId={current} busy={busy} setBusy={setBusy}
@@ -120,6 +122,7 @@ export function TaskOutcomes({ task, ...props }: Props & { task: Task }) {
   const current = normalizeFilters(filters);
   return <section aria-label="任务产出" className="task-outcomes">
     <header><strong>任务产出</strong><ProjectOutcomes {...props}/></header>
+    <ExperienceUses key={task.id} link={props.link} workspaceId={task.workspaceId} taskId={task.id}/>
     {save && <SaveConclusion link={props.link} taskId={task.id} workspaceId={props.workspaceId} close={() => setSave(false)}/>}
     <Library key={task.id} link={props.link} workspaceId={task.workspaceId} taskId={task.id} onOpenTask={props.onOpenTask}
       taskFilters={current} remember={value => remember(value.text || value.scope || value.hideCode ? value : null)}

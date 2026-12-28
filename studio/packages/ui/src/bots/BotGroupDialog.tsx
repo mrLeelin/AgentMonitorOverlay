@@ -6,6 +6,8 @@ import { BotAvatar } from "./BotAvatar.js";
 import { BotDialogHeader } from "./BotDialogHeader.js";
 
 export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: HostLink; bots: readonly StudioBot[]; group?: BotGroup; onSaved(group: BotGroup): void; onClose(): void }) {
+  // Compare against the values at open so a change in another window isn't written back by an unrelated edit.
+  const [initial] = useState(group);
   const [name, setName] = useState(group?.name ?? "");
   const [members, setMembers] = useState(group?.memberIds ?? []);
   const [busy, setBusy] = useState(false);
@@ -13,7 +15,9 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
   const visible = bots.filter((bot) => bot.enabled || group?.memberIds.includes(bot.id));
   const minimum = group && group.memberIds.length < 2 ? 1 : 2;
   const title = group ? "管理群组成员" : "新建群组";
-  const canSave = !busy && name.trim() && members.length >= minimum;
+  const renamed = name.trim() !== initial?.name;
+  const changedMembers = !initial || initial.memberIds.length !== members.length || initial.memberIds.some((id, index) => members[index] !== id);
+  const canSave = !busy && name.trim() && (renamed || changedMembers) && (!changedMembers || members.length >= minimum);
 
   async function save() {
     if (!canSave) return;
@@ -21,7 +25,9 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
     setError("");
     try {
       const saved = group
-        ? await call(link, "PATCH /api/bot-groups/:id", { id: group.id }, { memberIds: members })
+        ? await call(link, "PATCH /api/bot-groups/:id", { id: group.id }, {
+          ...(renamed ? { name: name.trim() } : {}), ...(changedMembers ? { memberIds: members } : {}),
+        })
         : await call(link, "POST /api/bot-groups", {}, { name, memberIds: members });
       onSaved(saved);
     } catch (err) {
@@ -31,7 +37,7 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
 
   return <Modal portal label={title} className="bot-dialog" backdropClassName="bot-backdrop" busy={busy} onClose={onClose} onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <BotDialogHeader title={title} busy={busy} onClose={onClose} />
-    {group ? <p className="settings-hint">{group.name}</p> : <label className="bot-form-field">群组名称<input className="field" autoFocus required maxLength={40} placeholder="为群组命名" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} /></label>}
+    <label className="bot-form-field">群组名称<input className="field" autoFocus required maxLength={40} placeholder="为群组命名" value={name} disabled={busy} onChange={(event) => { setError(""); setName(event.target.value); }} /></label>
     <fieldset className="bot-member-list">
       <legend>成员</legend>
       {visible.map((bot) => {

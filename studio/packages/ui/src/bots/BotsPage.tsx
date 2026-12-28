@@ -380,6 +380,8 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
         {(!detail || detail === "ask") && <section className="bot-settings-card"><h4>访问权限</h4>
           <BotPreference label="允许同群 Bot 提问" hint="接收你指示群成员转发的问题。主动联系同伴由「允许机器人主动联系同伴」单独控制。" checked={preferences.allowGroupAsk} disabled={busy}
             onChange={(allowGroupAsk) => change("preferences", { ...preferences, allowGroupAsk })} />
+          <BotPreference label="仅由我指派" hint="主控不会自动把任务或协作交给它，仍可由你亲自选择。" checked={!!preferences.manualAssignmentOnly} disabled={busy}
+            onChange={(manualAssignmentOnly) => change("preferences", { ...preferences, manualAssignmentOnly })} />
           <BotPreference label="允许机器人主动联系同伴" hint="默认开启，可与同样允许协作的本机 Bot 互相提问和回答。关闭后，这个 Bot 不会主动联系同伴。要别的 Bot 交付工作，由主控派卡给它。" checked={preferences.allowPeerCollaboration !== false} disabled={busy}
             onChange={(allowPeerCollaboration) => change("preferences", { ...preferences, allowPeerCollaboration })} />
         </section>}

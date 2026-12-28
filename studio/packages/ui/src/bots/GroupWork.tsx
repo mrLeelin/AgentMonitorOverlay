@@ -1,0 +1,270 @@
+import { useRef, useState, type ReactNode } from "react";
+import { supportsLeadRuntime } from "@amo-studio/protocol";
+import { BriefcaseBusiness, Check, ChevronRight, GitBranch, Plus, X } from "lucide-react";
+import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, GroupWorkPreview, GroupWorkReceipt, GroupWorkSource,
+  ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
+import { call, type HostLink } from "../host/client.js";
+import { useLiveResource } from "../host/live.js";
+import { Mark } from "../chat/pickers.js";
+import { effortLabel } from "../lib/choices.js";
+import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
+import { useSettings } from "../settings/useSettings.js";
+import { Modal } from "../lib/Modal.js";
+import { BotAvatar } from "./BotAvatar.js";
+import { RootDeliveryReviewDialog, useRootDelivery } from "../task/RootDeliveryReview.js";
+import { WorkProgress } from "./WorkThread.js";
+import "./groupWork.css";
+
+export type GroupSelection = GroupWorkSource & { text: string; botId?: string; botName?: string; nominated?: string };
+const failText = (e: unknown) => e instanceof Error ? e.message : String(e);
+const short = (text: string, n: number) => text.replace(/\s+/gu, " ").trim().slice(0, n);
+const sourceId = (s: GroupWorkSource) => s.replyId ?? s.postId;
+const delivery = { carded: "已建卡", queued: "已排队", delivered: "已送达", failed: "未送达，请回原卡核对", unknown: "送达情况待核对" };
+
+export function useGroupWork(link: HostLink, id: string, picker: boolean) {
+  const [resource, , reload] = useLiveResource<{ board?: GroupWorkBoard; error?: string }>({
+    initial: {}, reset: true, reloadDelay: 220,
+    load: async () => {
+      try { return { board: await call(link, "GET /api/bot-groups/:id/work", { id }, undefined, picker ? { picker: "1" } : {}) }; }
+      catch (e) { return { error: failText(e) }; }
+    },
+    reloadOn: (e): boolean => {
+      if (e.type === "bot-group-posts.changed") return e.groupId === id;
+      if (e.type === "bot-groups.changed" || e.type === "bots.changed" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged") return true;
+      const cards = resource.board?.cards;
+      if (!picker && !cards?.length) return false;
+      if (e.type === "item.updated" || e.type === "item.appended") return e.item.type === "user" && !!cards?.some(c => c.sessionId === e.item.sessionId);
+      if (e.type === "session.upserted") return !!e.session.taskId && !!(cards?.some(c => c.taskId === e.session.taskId) ||
+        resource.board?.targets.some(t => t.taskId === e.session.taskId));
+      return e.type === "task.upserted" || e.type === "bot-lead.changed" ||
+        e.type === "topic.upserted" || e.type === "decision.upserted" || e.type === "task.note.added" || e.type === "checklist.upserted";
+    },
+  }, [link.url, link.token, id, picker]);
+  return { ...resource, reload };
+}
+
+type Context = { link: HostLink; groupId: string; bots: readonly StudioBot[]; onSent(receipt: GroupWorkReceipt): void; onClose(): void };
+function Person({ id, name, bots, profiles }: { id?: string; name?: string; bots: readonly StudioBot[]; profiles?: readonly ModelProfile[] }) {
+  if (!id) return <span className="gw-person">本地主控</span>;
+  const bot = bots.find(b => b.id === id);
+  const profile = bot && profiles?.find(p => p.id === bot.profileId);
+  const label = name || bot?.name || "原成员";
+  return <span className="gw-person"><BotAvatar botId={null} name={label} avatar={bot?.avatar} size={20}/><span>{label}</span>
+    {profile && bot && <small><Mark profile={profile} small/>{bot.model || profile.model || "默认模型"} · {bot.effort ? effortLabel(bot.effort) : "默认强度"}</small>}
+  </span>;
+}
+
+export function GroupReview({ link, task, tasks, profiles, project, onOpen, onClose }: {
+  link: HostLink; task: Task; tasks: readonly Task[]; profiles: readonly ModelProfile[]; project: string; onOpen(id: string): void; onClose(): void;
+}) {
+  const delivery = useRootDelivery(link, task, tasks, true, true);
+  return <RootDeliveryReviewDialog link={link} task={task} tasks={tasks} delivery={delivery} workspaceName={project}
+    profiles={profiles} onOpenTask={onOpen} onClose={onClose}/>;
+}
+
+export function GroupCard({ card, bots, onOpen, onAppend, onReview, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean;
+  onOpen(id: string, session?: string): void; onReview(taskId: string): void; onAppend?(card: GroupWorkCard): void }) {
+  const { work, receipt } = card;
+  const detail = work.decision?.question || work.evidence?.summary || work.plan?.current || work.latestNote?.text;
+  const needsReview = work.activity === "review" && work.evidence?.state === "submitted";
+  return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={work.activity}>
+    <header><BriefcaseBusiness size={16}/><strong>{work.title}</strong><span>{work.status}</span></header>
+    <div className="gw-meta">{work.project}<span>·</span><Person bots={bots} id={card.ownerId} name={card.owner}/><WorkProgress card={work}/></div>
+    {detail && <p>{detail}</p>}
+    <footer><small>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>
+      {onAppend && !card.blocked && <button type="button" className="btn-ghost small" disabled={composing} onClick={() => onAppend(card)}><Plus size={13}/>追加要求</button>}
+      {needsReview && <button type="button" className="btn-primary small" onClick={() => onReview(card.taskId)}>去验收</button>}
+      <button type="button" title={card.blocked} className="link-btn" onClick={() => onOpen(card.taskId, card.sessionId)}>
+        查看任务<ChevronRight size={14}/></button>
+    </footer>
+  </section>;
+}
+
+const preview = (ctx: Context, d: GroupWorkDraft) => call(ctx.link, "POST /api/bot-groups/:id/work/preview", { id: ctx.groupId }, d);
+const dispatch = (ctx: Context, d: GroupWorkDraft, revision: string) =>
+  call(ctx.link, "POST /api/bot-groups/:id/work/dispatch", { id: ctx.groupId }, { ...d, revision });
+
+// Keep the ordinary group composer and its unsent draft separate. A follow-up never goes to the group's reply targets.
+export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: GroupWorkCard }) {
+  const { current, bots } = ctx;
+  const key = "amo.groupWork.follow." + ctx.groupId + "." + ctx.card.taskId;
+  const [saved] = useState(() => {
+    const value = readStoredJson(key) as {text:string; operationId:string; recipientKey:string} | undefined;
+    return typeof value?.text==="string" && typeof value.operationId==="string" && typeof value.recipientKey==="string" ? value : undefined;
+  });
+  const [card, retarget] = useState({...ctx.card,recipientKey:saved?.recipientKey ?? ctx.card.recipientKey});
+  const [text, set] = useState(saved?.text ?? "");
+  const [busy, block] = useState(false);
+  const [error, fail] = useState("");
+  const sending = useRef(false);
+  const [operationId] = useState(() => saved?.operationId ?? crypto.randomUUID());
+  function remember(value:string,recipientKey=card.recipientKey) {
+    if (value) writeStoredJson(key,{text:value,recipientKey,operationId});
+    else if ((readStoredJson(key) as {operationId?:string}|undefined)?.operationId===operationId) writeStored(key,null);
+  }
+  const changed = !!current && (current.recipientKey !== card.recipientKey || current.title !== card.title);
+  const issue = !current ? "当前无法核对原任务，已保留输入。" : current.blocked || (changed ? "主控或任务已变化，尚未发送。" : undefined);
+  async function send() {
+    if (!text.trim() || issue || sending.current) return;
+    sending.current = true;
+    block(true); fail("");
+    try {
+      const d: GroupWorkDraft = { workspaceId: card.workspaceId, text, sources: [], target: { action: "append", taskId: card.taskId }, operationId };
+      const p = await preview(ctx, d);
+      if (!p.receipt && (p.recipientKey !== card.recipientKey || p.title !== card.title)) throw new Error("目标已变化，请重新核对。");
+      const receipt = p.receipt ?? await dispatch(ctx,d,p.revision);
+      remember("");
+      ctx.onSent(receipt);
+    } catch (e) { fail(failText(e)); }
+    finally { sending.current = false; block(false); }
+  }
+  return <form className="gw-follow" aria-label="给主控追加要求" onSubmit={e => { e.preventDefault(); void send(); }}>
+    <header><span>追加到</span><strong>{current?.title ?? "暂不可用"}</strong>{current && <Person bots={bots} id={current.ownerId} name={current.owner}/>}
+      <button type="button" disabled={busy} className="bot-icon-button" aria-label="取消追加" onClick={()=>{remember("");ctx.onClose();}}><X size={15}/></button></header>
+    <textarea autoFocus rows={2} className="field" aria-label="追加要求" maxLength={6000} value={text} disabled={busy}
+      placeholder="写下本次要补充的要求…" onChange={e => { remember(e.target.value); set(e.target.value); fail(""); }}/>
+    <footer>{issue || error ? <span role="alert" className="form-error">{issue || error}</span> : <small>只发给原任务主控，群里不广播</small>}
+      {changed && current && !current.blocked ? <button type="button" disabled={busy} className="btn-ghost small"
+        onClick={() => { remember(text,current.recipientKey); retarget(current); fail(""); }}>确认当前接收方</button> :
+        <button className="btn-primary small" disabled={busy || !text.trim() || !!issue}>{busy ? "正在发送…" : "发送追加要求"}</button>}</footer>
+  </form>;
+}
+
+function Materials({ sources, posts, bots, onChange }: { sources: GroupSelection[]; posts: BotGroupPost[]; bots: readonly StudioBot[];
+  onChange(next: GroupSelection[]): void }) {
+  const [more, show] = useState(false);
+  const choices = posts.filter(p=>!p.discussion).flatMap(p => p.replies.flatMap(r => r.status === "completed" && r.result?.trim() && bots.some(b => b.id === r.botId) ?
+    [{ postId: p.id, replyId: r.id, botId: r.botId, botName: r.botName, text: r.result }] : []));
+  const others = choices.filter(r => !sources.some(s => sourceId(s) === r.replyId));
+  const picked = sources.filter(s => s.replyId);
+  if (!picked.length && !others.length) return null;
+  return <section className="gw-materials" aria-label="选中的方案">
+    <header>{picked.length ? "引用内容 · " + picked.length : "需要带上讨论过的方案吗？"}
+      {others.length > 0 && <button type="button" className="link-btn" aria-expanded={more} onClick={() => show(!more)}>{more ? "收起" : picked.length ? "再选回复" : "选取回复"}</button>}
+    </header>
+    {picked.map(s => <div key={sourceId(s)} className="gw-ref"><Person bots={bots} id={s.botId} name={s.botName}/>
+      <span>{short(s.text,150)}</span>{s !== sources[0] && <button type="button" className="bot-icon-button" aria-label="移除引用" onClick={() => onChange(sources.filter(x => x !== s))}><X size={14}/></button>}
+    </div>)}
+    {more && <div className="gw-scroll">{others.map(r => <button key={r.replyId} type="button" className="gw-ref" disabled={sources.length >= 6}
+      onClick={() => { onChange([...sources,r]); show(false); }}><Person bots={bots} id={r.botId} name={r.botName}/><span>{short(r.text,90)}</span><Plus size={14}/></button>)}</div>}
+  </section>;
+}
+
+function Pick({ active, disabled, onPick, children }: { active: boolean; disabled?: boolean; onPick(): void; children: ReactNode }) {
+  return <button type="button" className="gw-choice" disabled={disabled} aria-pressed={active} onClick={onPick}>
+    <span>{children}</span>{active && <Check size={15} aria-hidden="true"/>}
+  </button>;
+}
+
+export function GroupWorkDialog(ctx: Context & { source: GroupSelection; posts: BotGroupPost[]; profiles: readonly ModelProfile[] }) {
+  const { source, posts, groupId, link, bots, profiles } = ctx;
+  const settings=useSettings(link);
+  const { board, error: loadError, reload } = useGroupWork(link,groupId,true);
+  const [projectId, chooseProject] = useState<string>();
+  const [chosen, choose] = useState<string>();
+  const [botId, nominate] = useState(source.nominated);
+  const [kind, assign] = useState<"lead" | "execute" | "local">("lead");
+  const [profileId, pick] = useState<string>();
+  const channels = profiles.filter(p => !p.hidden && !p.unavailable && supportsLeadRuntime(p.runtime)).map(p=>{
+    const pref=settings?.modelPrefs?.[p.id];
+    return {...p,model:pref?.model || p.model,reasoningEffort:pref?.effort || p.reasoningEffort};
+  });
+  const local = channels.find(p => p.id === profileId);
+  const [sources, select] = useState([source]);
+  const [query, filter] = useState("");
+  const [title, rename] = useState("");
+  const [text, write] = useState(source.replyId ? "" : source.text.slice(0, 6000));
+  const [tree, checkout] = useState(true);
+  const [review, confirm] = useState<{ draft: GroupWorkDraft; plan: GroupWorkPreview }>();
+  const [busy, block] = useState(false), locked = useRef(false);
+  const [error, fail] = useState("");
+  const [operationId] = useState(() => crypto.randomUUID());
+  const project = board?.projects.find(p => p.id === projectId) ?? (projectId === undefined && board?.projects.length === 1 ? board.projects[0] : undefined);
+  const roots = board?.targets.filter(t => t.workspaceId === project?.id) ?? [];
+  const available = roots.filter(t => !t.blocked);
+  const mode = chosen ?? (available.length ? "existing" : "new");
+  const original = available.find(t => t.taskId === mode);
+  const creating = mode === "new";
+  const taskTitle = title.trim() || short(text, 40);
+  const people = kind === "lead" ? project?.eligible : project?.workers;
+  const canStart = project && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
+  const matches = roots.filter(t => t.title.toLowerCase().includes(query.toLowerCase()) || t.taskId.includes(query));
+  const button = !review ? "预览交办" : ({ lead:"确认建卡并带队", append:"确认追加", execute:"确认独立执行", local:"确认新建主控" })[review.draft.target.action];
+  function changeProject(id: string) { chooseProject(id); choose(undefined); filter(""); fail(""); confirm(undefined); }
+  async function submit() {
+    if (locked.current || !project || !canStart) return;
+    locked.current = true; block(true); fail("");
+    try {
+      if (review) {
+        ctx.onSent(await dispatch(ctx, review.draft, review.plan.revision));
+      } else {
+        const target: GroupWorkDraft["target"] = !creating ? { action:"append", taskId:original!.taskId } :
+          kind === "local" ? { action:"local", title:taskTitle, profileId:profileId!, useWorktree:tree } :
+          kind === "execute" ? { action:"execute", title:taskTitle, botId:botId! } :
+          { action:"lead", title:taskTitle, botId:botId!, useWorktree:tree };
+        const draft = { operationId, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})) };
+        const plan = await preview(ctx, draft);
+        if (plan.receipt) ctx.onSent(plan.receipt);
+        else confirm({ draft, plan });
+      }
+    } catch (e) { fail(failText(e)); confirm(undefined); reload(); }
+    finally { locked.current = false; block(false); }
+  }
+  const previewTitle = review ? "核对交办内容" : "按这个方案开工";
+  return <Modal portal className="gw-dialog" label={previewTitle} busy={busy} onClose={ctx.onClose} closeOnBackdrop={false}>
+    <header><BriefcaseBusiness size={18}/><strong>{previewTitle}</strong>
+      <button type="button" className="bot-icon-button" aria-label="关闭" disabled={busy} onClick={ctx.onClose}><X size={17}/></button></header>
+    <div className="gw-body">
+      {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="link-btn" onClick={reload}>重试</button></p>}
+      {!board && !loadError && <p>正在核对项目和主控…</p>}
+      {board && !board.projects.length && <p className="form-error">本群没有可用项目，请检查成员的工作范围和项目授权。</p>}
+      {review ? <>
+        <div className="gw-summary"><small>{review.plan.project} · {!creating ? "追加到原任务" : kind === "execute" ? "独立执行 · 原项目目录" : tree ? "新建主控任务 · 独立工作树" : "新建主控任务 · 原项目目录"}</small>
+          <strong>{review.plan.title}</strong>{creating && kind === "local" && local ? <LocalProfile profile={local}/> :
+            <Person bots={bots} id={review.plan.botId} name={review.plan.recipient} profiles={creating ? profiles : undefined}/>}</div>
+        <div className="gw-label">发送内容</div><pre>{review.plan.message}</pre>
+        {!canStart && <p className="form-error">目标已变化，请返回重新选择。</p>}
+      </> : <>
+        <Materials sources={sources} posts={posts} bots={bots} onChange={select}/>
+        <label className="gw-label">本次要求<textarea className="field" rows={3} maxLength={6000} value={text} autoFocus
+          placeholder="要做出什么，需要保留什么？" onChange={e => write(e.target.value)}/></label>
+        <label className="gw-label">执行项目<select className="field" value={project?.id ?? ""} onChange={e => changeProject(e.target.value)}>
+          <option value="" disabled>选择项目</option>{board?.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        {project && <>
+          {roots.length > 0 && <div className="gw-switch">
+            <button type="button" aria-pressed={!creating} onClick={() => choose("existing")}>追加到原任务</button>
+            <button type="button" aria-pressed={creating} onClick={() => choose("new")}>新建任务</button>
+          </div>}
+          {creating ? <>
+            <label className="gw-label">任务名称<input className="field" value={title} maxLength={100} placeholder={short(text, 40) || "默认使用本次要求的前 40 字"} onChange={e => rename(e.target.value)}/></label>
+            <div className="gw-switch">{(["lead","execute","local"] as const).map(k => <button key={k} type="button" aria-pressed={k === kind}
+              onClick={() => assign(k)}>{{ lead:"成员带队", execute:"成员独立做", local:"本地主控" }[k]}</button>)}</div>
+            {kind === "local" ? <div className="gw-scroll">{channels.map(p => <Pick key={p.id} active={profileId === p.id} onPick={() => pick(p.id)}>
+              <LocalProfile profile={p}/></Pick>)}{!channels.length && <small>没有可用的主控渠道。</small>}</div> :
+            <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} active={b.id === botId} onPick={() => nominate(b.id)}>
+              <Person id={b.id} bots={bots} profiles={profiles}/></Pick>)}</div>
+            }
+            {kind !== "local" && !people?.length && <small>没有可用成员，请检查项目授权和模型渠道。</small>}
+            {kind !== "execute" && <label className="gw-tree"><input type="checkbox" checked={tree} onChange={e => checkout(e.target.checked)}/><GitBranch size={14}/>使用独立工作树</label>}
+          </> : <>
+            <input className="field" aria-label="搜索原主控" placeholder="搜索任务名称或编号" type="search" value={query}
+              onChange={e => { filter(e.target.value); choose("existing"); }}/>
+            <div className="gw-scroll">{matches.map(t => <Pick key={t.taskId} active={t.taskId === mode} disabled={!!t.blocked} onPick={() => choose(t.taskId)}>
+              <strong>{t.title}</strong><small><Person bots={bots} id={t.ownerId} name={t.owner}/> · {t.taskId.slice(-6)} {t.blocked}</small></Pick>)}
+              {!matches.length && <small>没有匹配的主控任务。</small>}</div>
+          </>}
+        </>}
+      </>}
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <footer><small>仅发送本次要求和选中内容</small>
+      <button type="button" className="btn-ghost small" disabled={busy} onClick={() => { if (review) confirm(undefined); else ctx.onClose(); }}>{review ? "返回修改" : "取消"}</button>
+      <button type="button" className="btn-primary" disabled={busy || !canStart} onClick={() => void submit()}>{busy ? "正在处理…" : button}</button>
+    </footer>
+  </Modal>;
+}
+
+function LocalProfile({ profile }: { profile: ModelProfile }) {
+  return <span className="gw-person"><Mark profile={profile} small/>{profile.label}
+    <small>{profile.model || "默认模型"} · {profile.reasoningEffort ? effortLabel(profile.reasoningEffort) : "默认强度"}</small></span>;
+}

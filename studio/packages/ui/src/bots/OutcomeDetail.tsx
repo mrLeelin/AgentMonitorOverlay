@@ -8,6 +8,8 @@ import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { useHostState } from "../host/useHostState.js";
 import { attachmentUrl } from "../lib/attachments.js";
+import { Discuss } from "./GroupDiscussion.js";
+import { KeepExperience } from "./Experiences.js";
 import { Markdown, MarkdownFileLinks } from "../lib/markdown.js";
 import { showToast } from "../lib/toast.js";
 import { TitleBar, WindowPlaceholder } from "../shell/WindowControls.js";
@@ -203,6 +205,9 @@ export function OutcomeDetail({ link, selection, allowReference, onOpenTask, det
             <div className={markdown ? "outcome-raw" : "outcome-reading"}>{preview.text || "文件内容为空"}</div>}
         </div>}
       <footer>
+        {allowReference && <KeepExperience link={link} source={{...selection,revision:preview.revision}}/>}
+        {allowReference && <Discuss link={link} source={{kind:"outcome",...selection,revision:preview.revision}}
+          image={preview.image} text={entry.kind === "结论" ? preview.text ?? "" : ""}/>}
         {onOpenTask && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onOpenTask(entry.taskId, entry.sessionId)}>回到来源任务<ArrowUpRight size={15} aria-hidden="true"/></button>}
         {draft ? <><span role="status"><Check size={15} aria-hidden="true"/>已放入草稿</span>
           <button type="button" className="link-btn primary" onClick={() => { setDraft(undefined); setSelected(""); }}>继续引用</button>

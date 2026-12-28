@@ -100,6 +100,14 @@ export function App() {
   const views = visibleViews(VIEWS, settings);
   const teamTasksEnabled = viewAvailable(views, "team");
   const botsEnabled = viewAvailable(views, "bots");
+  useEffect(() => {
+    const open = (e:Event) => {
+      const groupId = (e as CustomEvent<string>).detail;
+      if (botsEnabled && typeof groupId === "string") setView({kind:"bots",groupId});
+    };
+    window.addEventListener("amo:open-discussion-group",open);
+    return () => window.removeEventListener("amo:open-discussion-group",open);
+  });
   const availableBots = useBots(host.kind === "ready" ? host.link : NO_LINK, botsEnabled);
   const [leadTopicsBotId, setLeadTopicsBotId] = useState<string>();
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);

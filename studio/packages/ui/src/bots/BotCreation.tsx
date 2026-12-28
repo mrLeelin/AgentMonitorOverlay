@@ -13,12 +13,14 @@ import { maxLinkLength, parseShareLink, readBotSharePackage, SHARE_PREFIX, type 
 
 export type BotCreationEntry = "blank" | "group" | "templates" | "import";
 
-export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, onGroup, onClose }: {
+export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, onGroup, onClose, seed, training, train }: {
+  train?(input:BotInput):Promise<StudioBot>;
+  seed?: Pick<BotInput,"purpose"|"workspaceId"|"preferences">; training?:string;
   entry: BotCreationEntry; link: HostLink; bots: readonly StudioBot[]; profiles: readonly ModelProfile[]; workspaces: readonly Workspace[];
   onBot(bot: StudioBot): void; onGroup?(group: BotGroup): void; onClose(): void;
 }) {
   const [page, setPage] = useState(entry);
-  const [draft, setDraft] = useState<BotInput>(() => ({ ...newBotDraft(profiles), avatar: randomBotMascot() }));
+  const [draft, setDraft] = useState<BotInput>(() => ({ ...newBotDraft(profiles), avatar: randomBotMascot(), ...seed }));
   const [source, setSource] = useState("");
   const [share, setShare] = useState("");
   const [files, setFiles] = useState<{ file: File; field: BotMarkdownField }[]>([]);
@@ -60,7 +62,7 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
   const canCreate = !!matched && !busy && !!draft.name.trim() && !!draft.purpose.trim() && !!draft.profileId;
   const create = () => {
     if (canCreate) void run(async () => {
-      const bot = await call(link, "POST /api/bots", {}, pkg ? { ...draft, skills: matched.skills.matched } : draft);
+      const bot = train ? await train(draft) : await call(link, "POST /api/bots", {}, pkg ? { ...draft, skills: matched.skills.matched } : draft);
       rememberCreatedBot(link, bot);
       if (pkg && patrol) await importPatrols(link, bot, pkg.patrols);
       onBot(bot);
@@ -133,7 +135,7 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
     </Modal>;
   }
 
-  return <Modal portal label="新建机器人" className="bot-dialog bot-create-dialog" backdropClassName="bot-backdrop" busy={busy} onClose={onClose}
+  return <Modal portal label="新建机器人" className="bot-dialog bot-create-dialog" backdropClassName={training ? "bot-backdrop ex-extra" : "bot-backdrop"} busy={busy} onClose={onClose}
     onSubmit={(event) => { event.preventDefault(); create(); }}
     onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -143,6 +145,7 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
     }}
   >
     <BotDialogHeader title="新建机器人" busy={busy} onClose={onClose} />
+    {training && <p className="bot-source">创建后学习本项目经验「{training}」。不会复制原会话、权限或交付成绩。</p>}
     <div className="bot-create-identity">
       <BotAvatarPicker draft={draft} busy={busy} change={change} run={run} />
       <label className="bot-form-field">名称<input className="field" autoFocus required maxLength={40} placeholder="给机器人起个名字" value={draft.name} disabled={busy} onChange={(event) => change("name", event.target.value)} /></label>
@@ -152,13 +155,13 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
     {source && (pkg || draft.memory || source === "Orca 分享" || source === "本机文件") && <label className="bot-form-field">记忆
       <textarea className="field" rows={3} maxLength={32_000} value={draft.memory} disabled={busy} onChange={(event) => change("memory", event.target.value)} />
     </label>}
-    <BotLocalFields only="project" workspaces={workspaces} draft={draft} change={change} disabled={busy} />
+    <BotLocalFields only="project" workspaces={workspaces} draft={draft} change={change} disabled={busy || !!training} />
     <BotModelField link={link} profiles={profiles} draft={draft} change={change} disabled={busy} />
     <p className="settings-hint">默认项目决定主聊天的工作目录。聊天和接单各用自己的权限，带队时按主控设置执行。</p>
     {pkg && <SharePreview data={pkg} result={matched} patrol={patrol} onPatrol={setPatrol} disabled={busy} />}
     {problem}
     <footer className="bot-dialog-actions">
-      {!pkg && <button type="button" className="btn-ghost left" disabled={busy} onClick={() => open("templates")}>模板</button>}
+      {!pkg && !training && <button type="button" className="btn-ghost left" disabled={busy} onClick={() => open("templates")}>模板</button>}
       {closeButton}
       <button type="submit" className="btn-primary" disabled={!canCreate}>{busy ? "创建中…" : "创建"}</button>
     </footer>

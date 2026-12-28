@@ -4,6 +4,7 @@ import { RequestRows, TimingBreakdown, speedDescription } from "./TurnTiming.js"
 import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-studio/protocol";
 import { Markdown, renderPlainFilePaths } from "../lib/markdown.js";
 import { TaskRunner } from "../board/TaskRunner.js";
+import { Discuss } from "../bots/GroupDiscussion.js";
 import { copyText } from "../host/client.js";
 import type { EarlierItems } from "../host/useSessionItems.js";
 import { IconBranch, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
@@ -364,6 +365,8 @@ const TurnView = memo(function TurnView({
         />
       )}
       {turnAction?.(seg.turn?.id, latest)}
+      {work?.enabled && seg.answer && !seg.answer.streaming && finished && work.sessionId === seg.answer.sessionId &&
+        <Discuss link={work.link} source={{kind:"chat",sessionId:work.sessionId,itemId:seg.answer.id}} text={seg.answer.markdown}/>}
       {work && <TurnWork inputs={seg.interleaved ? [...seg.inputs, ...segmentMembers(seg)] : seg.inputs} />}
       {seg.tail.filter((item) => item.type === "handoff").map((item) => (
         <RowBoundary key={item.id}>
