@@ -947,7 +947,7 @@
         "调整新建任务的 @Bot 时，核对输入框能选择执行机器人，任务首会话采用保存的机器人配置，并使用任务选定的项目或工作树。"
       ],
       "anchors": [
-        { "label": "新建任务与外部会话导入", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "async createTask(input: NewTaskInput" },
+        { "label": "新建任务与外部会话导入", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "async createTask(input: CreateTaskInput" },
         { "label": "新建任务页", "path": "studio/packages/ui/src/newtask/NewTaskPage.tsx", "anchor": "export function NewTaskPage" },
         { "label": "待办首条消息的预览和发送", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "const startFromTask =" },
         { "label": "新建任务与对话共用的发送和换行按键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export function useTaskEnter" },

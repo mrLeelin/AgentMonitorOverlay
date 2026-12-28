@@ -3,27 +3,36 @@
   "topics": [
     {
       "id": "studio.leadPermissions",
-      "label": "主控文件只读与任务画布管理权限",
-      "aliases": ["权限", "只读", "主控权限", "单次修改", "task_patch_propose", "执行卡权限", "派工权限", "read-only", "lead permissions", "提权"],
+      "label": "执行权限、主控文件读写与任务画布管理权限",
+      "aliases": ["权限", "执行权限", "标准开发", "完全访问", "只读", "主控权限", "主控读写权限", "自动读写", "单次修改", "task_patch_propose", "执行卡权限", "派工权限", "工作区可写", "Chrome", "read-only", "lead permissions", "提权"],
       "category": "host",
       "purpose": "2026-12-17 用户决定，主控默认只读，允许用户手动调整权限。2026-12-22 增加项目、机器人两级默认及单独配置，Codex 主控按工作回合检查写入。只读主控也能用 task_git 操作当前项目的 Git，历史会话、只读询问仍不能写入。",
       "steps": [
-        "设置 → 模型与会话 → 主控读写权限，PUT /api/settings 通过 leadFilePolicy.expected 核对原配置。项目单独配置优先于项目默认，亲自委托时机器人单独配置优先于机器人默认，可以覆盖项目只读。自动接单、下级主控、未授权的来源和非 Codex 主控不授予自动写权限。",
+        "设置 → 项目与权限 → 执行权限，原页面 ID 保留。全局或项目单独选择只读、标准开发、完全访问。PUT /api/execution-policy 校验 expected 与目录。未设置保留旧规则，工作树不再触发权限放宽。",
+        "主控自己的自动写用 leadFilePolicy，机器人接单选择 project 时另核对项目名单、工作范围及实际权限。主控不能通过同卡协作或终端接管绕过只读。只有本人在电脑端直接交办且项目明确授权的本地总主控，才能在获准自动写入时跟随完全访问。",
+        "已有卡用 GET、PATCH /api/tasks/:id/execution。总主控选择卡片或后续派工范围，单卡只能处理自己。校验版本、任务关系、原生线程和后台占用，整批等待、取消或撤销，旧命令审批独立。调整授权后核对原生线程重载和撤销后的实际参数。",
         "Codex 在 turn/start 前按真实消息来源和工作树状态决定是否自动写入。保留原生只读线程与手动授权，自动写入独占同一目录，直到相同轮次结束且没有后台命令。执行卡排队及最终启动都检查占用。",
         "SessionOptionsBar 将单次修改与三种 Codex 会话权限分开。主控通过 task_patch_propose 提议改一行说明，Host 保存差异，只有人能从对话卡确认一次。提案和应用时都复查线程、工作树、在途写入、交付基线和文件摘要。task_get 的 latestLeadPatch 返回本会话最近一次处理结果。",
-        "手动切换权限走 assertSessionOptions 和 Codex 工作回合授权。授予写权限和后续写回合检查共享树，派工时检查同树已授权主控。只读时也能使用受限的 task_git。不能通过派工、交接或预设提权。",
-        "修改主控能力时同步检查 MCP 白名单、管理工具审批和三个 runtime，不能只改角色提示词。主控管理工具自动批准，执行任务保留原审批规则。",
-        "运行中或仍有后台命令的任务不能直接升为主控。已有 Codex、DSH 会话需先归档，再设主控并新开只读会话；缺少只读隔离记录的旧会话拒绝继续，解除主控会清除旧记录。",
-        "分配实现工作用 task_plan_propose 建独立执行任务，主控不能用同任务的子会话或终端接管绕过只读。",
-        "主控用 permission 为每张执行卡授予只读（read-only）或工作区可写（workspace-write），不填按只读。Host 统一将 workspace-write 映射到各渠道的直接可写执行权限（如 Codex/DSH 为 workspace-write、Claude 为 bypassPermissions、DeepSeek API/Antigravity/Pi 为 full-access），task_plan_models 列出渠道支持的权限，Host 在建卡前校验并把授权保留到后续会话。",
+        "主控手动写授权绑定当前 Codex 线程，与单次文档修改分开。授予和后续写回合检查同树未完成的可写卡，持有手动写授权的主控也会阻止同树可写派工。切回基础只读权限后重新跟随设置。只读主控仍可使用受限的 task_git。",
+        "修改主控能力时同步检查 MCP 白名单、管理工具审批和各渠道运行时，不能只改角色提示词。主控管理工具自动批准，执行任务保留原审批规则。",
+        "本地任务经 task_set_lead 升级为主控时，等原回合和后台命令结束。Codex 经 switchCodexLead 复核原线程只读隔离并保留会话，其他支持的渠道另开只读会话。原执行权限不能直接带入新角色。",
+        "主控用 permission 为执行卡指定只读（read-only）或写入职责（workspace-write），不填按只读。task_plan_models 列出渠道能力和本机生效规则。按任务树和项目配置选择实际执行权限，渠道不支持时拒绝。原规则与已有授权的处理见方案。",
         "用户授权任务访问外部服务后，主控可用 networkAccess: true 派出允许联网的 Codex 工作区可写执行卡。已有闲置卡可在直属主控面板或用 task_network_access 授予和撤销，用 task_get 查状态。授权绑定执行卡、直属主控及项目，转交或换项目清除，只读问询断网。换渠道复用派工的权限兼容性检查。",
         "主控和受管 Codex 执行卡的原生生图遵循 Codex 的 image_generation 配置。旧线程空闲后重新载入原对话，并核对实际沙箱与审批策略。终端接管复用同一恢复入口。",
         "同目录并行派发多张可写执行卡时，用 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（字面项目相对路径）声明写入边界；Host 校验阶段与权限一致性及跨批次写入路径冲突，并把写入边界注入角色卡。"
       ],
       "anchors": [
+        { "label": "简版执行权限入口", "path": "studio/packages/ui/src/settings/ExecutionPermissionsPage.tsx", "anchor": "export function ExecutionPermissionsPage(" },
+        { "label": "执行卡调整与预览", "path": "studio/packages/ui/src/task/ExecutionDialog.tsx", "anchor": "export function ExecutionDialog(" },
+        { "label": "本机项目和任务树授权", "path": "studio/packages/host/src/store/execution-policy.ts", "anchor": "export function dispatchExecutionRule(" },
+        { "label": "整批调整与撤销", "path": "studio/packages/host/src/features/taskplans/execution-access.ts", "anchor": "export class ExecutionAccess" },
+        { "label": "持卡人的执行范围", "path": "studio/packages/host/src/features/botdata/data.ts", "anchor": "export function assertProjectAssignment(" },
         { "label": "Claude 只读工作回合的工具与权限模式", "path": "studio/packages/host/src/runtime/claude/claude-runtime.ts", "anchor": "live.readOnlyWorkflow = workflow" },
         { "label": "Claude 本地提问、派工和验收的授权范围", "path": "studio/packages/host/src/runtime/claude/lead-policy.ts", "anchor": "export function managedWorkflowTool" },
         { "label": "主控权限设置", "path": "studio/packages/ui/src/settings/LeadPermissionsPage.tsx", "anchor": "export function LeadPermissionsPage(" },
+        { "label": "会话中的跟随设置与本轮状态", "path": "studio/packages/ui/src/chat/SessionOptionsBar.tsx", "anchor": "const followsPolicy = leadAccess.automatic" },
+        { "label": "手动授权与线程绑定", "path": "studio/packages/host/src/store/bot-leads.ts", "anchor": "export function manualLeadPermission(" },
+        { "label": "Codex 执行会话原地升级为主控", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "private async switchCodexLead(" },
         { "label": "项目与机器人继承顺序", "path": "studio/packages/protocol/src/lead-policy.ts", "anchor": "export function leadFileRule(" },
         { "label": "自动写入前复核", "path": "studio/packages/host/src/features/taskfiles/lead-patch-scope.ts", "anchor": "export function reserveAutomaticLeadWrite(" },
         { "label": "工作树占用", "path": "studio/packages/host/src/store/lead-turn.ts", "anchor": "export function leadTurnBusy(" },
@@ -46,7 +55,7 @@
         { "label": "DSH 会话隔离记录", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "dsh-lead-readonly:" }
       ],
       "related": ["studio.leadManagement", "studio.topics", "host.agentMcp", "runtime.common"],
-      "next": ["studio/plans/done/lead-single-edit.md", "studio/packages/host/src/features/taskfiles/lead-patch.test.ts", "studio/packages/host/src/mcp/lead-permissions.test.ts", "studio/packages/host/src/runtime/claude/lead-policy.test.ts"]
+      "next": ["studio/plans/done/execution-permissions.md", "studio/packages/host/src/features/taskplans/execution-access.test.ts", "studio/e2e/studio/execution-permissions.spec.ts", "studio/plans/done/lead-single-edit.md", "studio/packages/host/src/features/taskfiles/lead-patch.test.ts", "studio/packages/host/src/mcp/lead-permissions.test.ts", "studio/packages/host/src/runtime/claude/lead-policy.test.ts"]
     }
   ]
 }

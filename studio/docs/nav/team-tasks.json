@@ -94,7 +94,7 @@
       { "label": "任务顶栏、活动面板和原单窗口共用的关联", "path": "studio/packages/ui/src/teamtasks/useTaskSource.tsx", "anchor": "export function useTaskSource(" },
       { "label": "处理 Focus 跳转和读取猩球原单请求", "path": "studio/packages/ui/src/platforms/gorilla/useGorillaWorkbench.ts", "anchor": "export function useGorillaWorkbench(" },
       { "label": "提交前本地 Unity Roslyn 预编译与 GUID 校验", "path": "studio/scripts/unity-precompile-check.mjs", "anchor": "async function main()" },
-      { "label": "执行卡追加稀疏检出路径", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async expand(" },
+      { "label": "执行卡追加稀疏检出路径", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "expand(taskId: Id, value: unknown" },
       { "label": "隔离验收提交的 Bot 自测", "path": "studio/packages/host/src/features/teamtasks/plane-original-self-test.ts", "anchor": "export class PlaneOriginalSelfTest" },
       { "label": "Bot 对话中的计划、提问和验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotConversation.tsx", "anchor": "export function PlaneBotConversation" },
       { "label": "机器人工位的猩球工单", "path": "studio/packages/ui/src/teamtasks/PlaneBotJobs.tsx", "anchor": "export function PlaneBotJobs" },

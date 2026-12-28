@@ -35,7 +35,7 @@
 
 - [原项目 EditMode 自动验证](plans/unity-editmode-automation.md)待在授权的真实 Unity 工程核对首次安装、导入、打包排除和中断恢复，并对仅换数据、改资源、改 C# 三类场景分别计时。模拟 Pipeline 耗时不能当作实际提速。
 
-- [主控与执行卡协作](plans/done/managed-execution.md)的通用资源排队与按需加载工具、任务树与机器人分项验收、混合仓库和验收专用目录隔离、原项目 EditMode 回执复用和中断核查、占用提醒及耗时统计、同卡只读助手、交付回报检查、[协作消息与交付证据按需读取](plans/done/message-context.md)、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及主控读写权限设置待空闲时由人重启后试用。EditMode 脚本仅做模拟验证，未启动游戏，尚未完成同条件提速对照。
+- [主控与执行卡协作](plans/done/managed-execution.md)的通用资源排队与按需加载工具、任务树与机器人分项验收、混合仓库和验收专用目录隔离、原项目 EditMode 回执复用和中断核查、占用提醒及耗时统计、同卡只读助手、交付回报检查、[协作消息与交付证据按需读取](plans/done/message-context.md)、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及[执行权限](plans/done/execution-permissions.md)待空闲时由人重启后试用。EditMode 脚本仅做模拟验证，未启动游戏，尚未完成同条件提速对照。
 
 - [机器人作为长期 AI 员工](plans/bot-employee.md)的[机器人入口](plans/bot-module-review.md)已合并为聊天、工作和档案。任务只显示负责和协作，工作清单只列负责，Focus 合并提醒。可独立交办、授权验收后开工和给主控追加要求。[机器人主聊天](plans/done/task-delivery.md)按消息内容识别咨询、原卡追加、独立工作和带队需求，取消模式选择，首次开工和首次带队分别授权。普通委托直接完成，项目成果库可引用到草稿，总主控交付复用团队窗口。[桌面增强八期](plans/done/amo-bot-design.md)已实现。真实模型改稿、人工验收和长期协作仍待试用，跨主控排期留待后续。
 
@@ -45,7 +45,7 @@
 
 - 左栏「团队任务」内嵌猩球原页，右键卡片接入标准 Bot 工单向导。「设置 → 平台接入 → 猩球办公」集中管理团队任务开关、看板钥匙和聊天机器人。已用运行中的源码版验证真实猩球工单自动接入和双端验收。右键向导、聊天机器人配对与消息往返待单独验收。见 `plans/gorilla-board-team-tasks.md` 和 `plans/gorilla-chat-connector.md`。
 
-- 普通任务开启独立工作树时默认稀疏检出，可在「分支与工作树」选择完整检出。「设置 → 数据与维护 → 工作树管理」显示 AMO 工作树、占用与释放时间。强制删除由 Host 后台处理，列表显示状态和重试入口。工单执行树回收设置也在此页。已接入工单保留历史，恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。方案见 `plans/done/worktree-settings.md`、`plans/plane-original-project-review.md`。
+- 普通任务、专题和团队工单可在「设置 → 工作树管理 → 工作树设置」按项目选择检出方式、文件组和范围上限。普通独立树仍默认按需检出。详情可查当前提交、预览和追加文件。强制删除由 Host 后台处理，列表显示占用、释放、状态和重试入口。工单执行树回收设置也在此页。恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。见 `plans/done/sparse-worktrees.md`、`plans/done/worktree-settings.md`、`plans/plane-original-project-review.md`。
 
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和猩球接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实猩球工单待验收。
 
