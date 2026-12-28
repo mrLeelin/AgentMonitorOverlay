@@ -45,7 +45,10 @@ describe("session shared-worktree instructions", () => {
   it("keeps sparse checkout instructions local to the assigned task and uses the same rule for Unity", () => {
     const record = recordSparseTask();
     const plain = sessionWorktreeInstructions(store!, "task", record.cwd);
-    expect(plain).toContain("git sparse-checkout add");
+    expect(plain).toContain("task_worktree_add_paths");
+    expect(plain).toContain("task_worktree_search");
+    expect(plain).toContain("task_worktree_preview");
+    expect(plain).not.toContain("git sparse-checkout add");
     expect(plain).not.toMatch(/Unity|unity_editor_slot|team_unity_verification|PlayMode/);
     registerGuide(store!, "unity-editor", { version: 1, text: "", applies: () => false, preview: () => false, worktreeProject: path => path === record.projectPath });
     const prompt = sessionWorktreeInstructions(store!, "task", record.cwd);
@@ -59,7 +62,7 @@ describe("session shared-worktree instructions", () => {
     expect(prompt).toContain("action=precheck");
     expect(prompt).toContain("本机用户决定");
     expect(replaceWorktreeInstructions(prompt, prompt)).toBe(prompt);
-    expect(prompt).toContain("git sparse-checkout add");
+    expect(prompt).toContain("task_worktree_add_paths");
     expect(prompt).not.toContain("将本次改动带入已有 Library 缓存");
     expect(sessionWorktreeInstructions(store!, "other-task", record.cwd)).not.toContain(record.projectPath);
   });

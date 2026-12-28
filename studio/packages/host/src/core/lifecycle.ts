@@ -59,6 +59,9 @@ export class PendingWork {
   private readonly pending = new Set<Promise<unknown>>();
   private closing = false;
 
+  get busy(): boolean { return this.pending.size !== 0; }
+  get drained(): boolean { return this.closing && !this.busy; }
+
   track<T>(work: () => Promise<T>): Promise<T> {
     if (this.closing) return Promise.reject(new Error("工作台正在关闭。"));
     // Remember the operation before invoking user code, including synchronous event callbacks.

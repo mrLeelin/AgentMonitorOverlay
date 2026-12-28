@@ -103,6 +103,14 @@ function missingStorage(): HostError {
   return new HostError("conflict", "找不到任务原先分配的 ReFS 工作树位置，请检查该卷是否仍在原位置挂载。");
 }
 
+/** Rollback must verify a re-mounted volume without creating missing directories or restoring stale links. */
+export async function verifyWorktreeStorage(logical: string, storage: RefsWorktree): Promise<void> {
+  await assertVolume(dirname(storage.directory), storage);
+  const entry = await lstat(logical);
+  if (relative(logical, storage.directory) ? !entry.isSymbolicLink() : !entry.isDirectory()) throw missingStorage();
+  if (relative(await realpath(logical), storage.directory)) throw missingStorage();
+}
+
 /** Removes empty folders and a verified junction only. Git handles the checkout itself. */
 export async function removeWorktreeDirectory(logicalDirectory: string, storage?: RefsWorktree): Promise<void> {
   if (storage && relative(logicalDirectory, storage.directory)) {

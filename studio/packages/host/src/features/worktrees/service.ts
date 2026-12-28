@@ -10,8 +10,14 @@ import { HostError } from "../../core/shared.js";
 import { git } from "../repository/git.js";
 import { checkoutFree, unityEditorPresent } from "../checkout/occupancy.js";
 import { removeWorktreeDirectory } from "../checkout/refs-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, sessionUsesWorktree, worktreeId, worktreePathKey, type DirectWorktree, type ManagedCheckout } from "../checkout/registry.js";
+import { DIRECT_WORKTREE_PREFIX, recordedWorktreeById, recordedWorktrees, sessionUsesWorktree, worktreeId, worktreePathKey, type DirectWorktree, type ManagedCheckout } from "../checkout/registry.js";
 import { readWorktreeSettings } from "../checkout/settings.js";
+import { assertDirectSparseReady, directExpansionBusy, directSparseScope, expandDirectTree } from "../checkout/direct-sparse.js";
+import { drainSparseOperations, sparseOperationsBusy } from "../checkout/sparse-operations.js";
+import { taskWorktreeOwner } from "../../store/task-worktree.js";
+import { previewSelection, requestedSparsePaths, type SparseScope } from "../checkout/sparse-selection.js";
+import { searchSparseCheckout } from "../checkout/sparse-search.js";
+import { localGit, missingPath } from "../checkout/snapshot.js";
 
 type Checkout = { path: string; head: string; branch: string | null; locked: boolean };
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
@@ -106,11 +112,12 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
   orderReclamation?: (id: Id) => { order: WorkOrder; result: TaskResult; eligible: () => boolean; reclaimAt: string | null } | undefined;
   reviewCheckouts?: () => UnityCheckout[];
   private readonly removing = new Map<Id, string[]>();
+  private readonly expanding = new Set<Id>();
   private draining?: Promise<void>;
   private cleaning?: Promise<WorktreeCleanupResult>;
   private stopped = false;
   private readonly manual = new PendingWork();
-  get keepsHostAlive(): boolean { return !!this.draining || !!this.cleaning || this.removing.size > 0; }
+  get keepsHostAlive(): boolean { return !!this.draining || !!this.cleaning || this.removing.size > 0 || this.manual.busy || sparseOperationsBusy(this.store); }
   private cleanupDelay: ReturnType<typeof setTimeout> | null = null;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -137,7 +144,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
   async shutdown(): Promise<void> {
     this.stopped = true;
     this.stopAutoCleanup();
-    const results = await Promise.allSettled([this.draining, this.cleaning, this.manual.drain()]);
+    const results = await Promise.allSettled([this.draining, this.cleaning, this.manual.drain(), drainSparseOperations(this.store)]);
     for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 
@@ -164,7 +171,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       if (this.stopped || !this.store.db.isOpen) break;
       const { entry, registration, checkout, repo } = item;
       // Plane and Unity managed worktrees keep their dedicated retention/evidence lifecycle.
-      if (item.remainder || (entry.kind !== "task" && entry.kind !== "fork")) continue;
+      if (item.remainder || registration.direct?.rollbackBlocked || (entry.kind !== "task" && entry.kind !== "fork")) continue;
       if (this.removing.has(entry.id) || entry.state === "using" || entry.state === "blocked") continue;
 
       const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
@@ -185,6 +192,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       const reason = await this.autoCleanupReason(item, rules, getDefaultRef, trigger, nowMs);
       if (!reason) { summary.skipped++; continue; }
 
+      if (this.removing.has(entry.id) || !this.canAutoRemove(item)) { summary.skipped++; continue; }
       this.reserve(item);
       try {
         const canonical = await this.validateCheckout(repo, checkout.path, false);
@@ -193,10 +201,14 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         const occupied = await this.occupancy(registration, canonical);
         if (occupied.occupants.length) { summary.skipped++; continue; }
         const stillDirty = await hasLocalChanges(canonical, rules.keepDirty);
-        if (this.stopped || stillDirty !== false) { summary.skipped++; continue; }
+        if (this.stopped || stillDirty !== false || !this.canAutoRemove(item)) { summary.skipped++; continue; }
         // When keepDirty is "uncommitted" or "tracked", ignored/untracked files may remain; --force removes only those unguarded files while preserving Git branches.
-        await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
-        await this.finishRemoval(registration, entry.id);
+        const remove = async () => {
+          await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
+          await this.finishRemoval(registration, entry.id);
+        };
+        if (registration.managed) await this.f.taskPlans.worktrees.removeManagedCheckout(registration.managed, currentHead, remove);
+        else await remove();
         summary.removed.push({ id: entry.id, name: entry.name, path: entry.path, reason });
       } catch (error) {
         summary.errors.push({ id: entry.id, name: entry.name, error: removalError(error).message });
@@ -205,6 +217,26 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       }
     }
     return summary;
+  }
+
+  private isExpanding(id: Id) {
+    return this.expanding.has(id) || directExpansionBusy(this.store, id);
+  }
+
+  /** The list is a snapshot. A failed expansion can leave a clean Git status and a pending receipt
+   * while cleanup is checking the branch, so re-read both records immediately before removal. */
+  private canAutoRemove({ entry, registration }: RegisteredCheckout): boolean {
+    if (this.isExpanding(entry.id)) return false;
+    const direct = recordedWorktreeById(this.store, entry.id)?.record;
+    if (registration.direct && (!direct || direct.cwd !== registration.cwd || direct.taskId !== registration.taskId)) return false;
+    if (direct?.rollbackBlocked || direct?.sparseState?.pendingPaths) return false;
+    if (registration.managed) {
+      const current = this.f.taskPlans.worktrees.managedCheckouts().find(row => row.key === registration.managed!.key);
+      if (!current?.ready || current.busy || current.id !== registration.managed.id || current.cwd !== registration.cwd) return false;
+    }
+    if (!entry.sparse && !direct?.sparse) return true;
+    const admin = localGit(entry.path, "rev-parse", "--absolute-git-dir");
+    return !!admin && missingPath(join(admin, "amo-sparse-pending.json"));
   }
 
   private async autoCleanupReason(
@@ -311,9 +343,92 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
   }
 
   assertAvailable(path: string | undefined): void {
+    this.assertNotRemoving(path);
+    assertDirectSparseReady(this.store, path);
+  }
+
+  assertNotRemoving(path: string | undefined): void {
     if (path && [...this.removing.values()].some((paths) => paths.some((checkout) => contains(checkout, path)))) {
       throw new HostError("conflict", "工作树正在删除，请稍后再打开会话。");
     }
+  }
+
+  /** Resolve the same registration used by the inventory. Never let the UI name a filesystem path or choose a task. */
+  private async sparseTarget(id: string, head: unknown) {
+    if (!/^[0-9a-f]{64}$/.test(id) || !isObjectId(head)) throw new HostError("bad_request", "请指定工作树及列表中的版本。");
+    const invalid = () => new HostError("conflict", "工作树已变化、被锁定或不再可用，请刷新列表。");
+    // A search must not wake every other project. Older recovered trees can lack the direct registration.
+    const workspaceId = recordedWorktreeById(this.store, id)?.record.workspaceId;
+    const [row] = await this.inspect({ id, workspaceId, force: true });
+    if (!row || row.remainder || !row.entry.sparse || row.entry.head !== head || row.checkout.locked || row.registration.unity) throw invalid();
+    const { managed, direct, cwd } = row.registration;
+    const assertCurrent = () => {
+      // Shutdown closes admission through manual.drain(). Already written files still need the
+      // final ownership check and acknowledgement before the database can be closed.
+      if (this.removing.has(id) || this.store.getKv(JOB_PREFIX + id)) throw invalid();
+      this.assertNotRemoving(cwd);
+    };
+    assertCurrent();
+    const trees = this.f.taskPlans.worktrees;
+    if (managed) {
+      // In a cross-project topic the lead's task id refers to its home project, not necessarily this checkout.
+      const task = trees.checkoutMembers(managed.key).find(t => t.workspaceId === managed.workspaceId && !t.archivedAt && !t.remote);
+      if (!task) throw new HostError("conflict", "这棵工作树没有可用的所属任务。");
+      const info = trees.sparseContext(task.id);
+      if (!info || info.id !== managed.id || info.owner !== managed.key || info.cwd !== cwd || worktreeId(info.checkout) !== id) throw invalid();
+      const expected = { id: managed.id, owner: managed.key, cwd, revision: info.revision };
+      const recheck = () => {
+        assertCurrent();
+        if (taskWorktreeOwner(this.store, task.id) !== expected.owner) throw invalid();
+      };
+      const scope: SparseScope = { ...info, within: relative(info.checkout, cwd), includeGitmodules: false,
+        binding: { tree: id, workspace: managed.workspaceId, task: task.id } };
+      return { scope, cwd, head, assertCurrent: recheck, expand: (paths: string[], check: () => void) => trees.expand(task.id, paths, check, expected) };
+    }
+    if (!direct?.sparse || (direct.kind !== "fork" && direct.kind !== "task") || worktreeId(direct.checkout) !== id) throw invalid();
+    const scope: SparseScope = { ...await directSparseScope(this.store, direct), binding: { tree: id, workspace: direct.workspaceId, task: direct.taskId } };
+    return { scope, cwd, head, assertCurrent, expand: (paths: string[], check: () => void) => expandDirectTree(this.store, DIRECT_WORKTREE_PREFIX + id, paths, check, direct) };
+  }
+
+  searchSparse(id: string, args: Record<string, unknown>) {
+    return this.manual.track(async () => {
+      const { cwd, assertCurrent } = await this.sparseTarget(id, args.head);
+      const result = await searchSparseCheckout(cwd, args as Parameters<typeof searchSparseCheckout>[1]);
+      assertCurrent();
+      if (result.head !== args.head) throw new HostError("conflict", "工作树版本已变化，请刷新列表。");
+      return result;
+    });
+  }
+
+  private async sparsePlan(id: string, args: Record<string, unknown>) {
+    const target = await this.sparseTarget(id, args.head);
+    const paths = requestedSparsePaths(args, target.scope.policy);
+    const assertVersion = () => {
+      target.assertCurrent();
+      if (localGit(target.scope.checkout, "rev-parse", "HEAD") !== args.head) throw new HostError("conflict", "工作树版本已变化，请重新预览。");
+    };
+    const plan = await previewSelection(target.scope, paths, target.head);
+    assertVersion();
+    return { target, paths, plan, assertVersion };
+  }
+
+  previewSparse(id: string, args: Record<string, unknown>) {
+    return this.manual.track(async () => (await this.sparsePlan(id, args)).plan);
+  }
+
+  expandSparse(id: string, args: Record<string, unknown>) {
+    return this.manual.track(async () => {
+      if (this.stopped || this.expanding.has(id)) throw new HostError("conflict", "工作树暂不可用，请稍后重试。");
+      this.expanding.add(id);
+      try {
+        const { target, paths, plan, assertVersion } = await this.sparsePlan(id, args);
+        if (!paths.length) throw new HostError("bad_request", "请指定要追加的文件、目录或文件组。");
+        if (plan.revision !== args.revision) throw new HostError("conflict", "路径或检出范围已变化，请重新预览。");
+        if (plan.blocked) throw new HostError("bad_request", plan.blocked);
+        await target.expand(paths, assertVersion);
+        return { ok: true as const };
+      } finally { this.expanding.delete(id); }
+    });
   }
 
   noteArchivedSession(session: Session, backgroundEndedAt?: string): void {
@@ -331,6 +446,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     if (force && !isObjectId(force.head)) throw new HostError("bad_request", "请确认要强制删除的工作树提交。");
     if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
     const [initial] = await this.inspect({ id, force: !!force });
+    if (this.isExpanding(id)) throw new HostError("conflict", "正在追加检出，请稍后再删除工作树。");
     if (initial?.registration.kind === "unity") throw new HostError("conflict", UNITY_RETAINED);
     if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
     if (initial && force && force.head !== initial.entry.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
@@ -354,7 +470,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         throw new HostError("not_found", "工作树已不存在，请刷新列表。");
       }
       if (target.inspection.entry.head !== force.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
-      if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+      if (this.removing.has(id) || this.isExpanding(id)) throw new HostError("conflict", "工作树正在删除或检出，请稍后刷新。");
       if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
       this.store.setKv(JOB_PREFIX + id, JSON.stringify({ target } satisfies RemovalJob));
       this.resumeRemovals();
@@ -371,7 +487,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     const initial = await this.removalCandidate(id, force);
     if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     if (!initial) throw new HostError("not_found", "工作树已不存在，请刷新列表。");
-    if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+    if (this.removing.has(id) || this.isExpanding(id)) throw new HostError("conflict", "工作树正在删除或检出，请稍后刷新。");
     if (!force && initial.entry.state !== "ready") throw new HostError("conflict", initial.entry.reason);
     this.reserve(initial);
     try {
@@ -385,6 +501,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
   private async removeSelected(initial: RegisteredCheckout, force: boolean, target?: RemovalIntent): Promise<void> {
     if (initial.registration.kind === "unity") throw new HostError("conflict", UNITY_RETAINED);
     const id = initial.entry.id;
+    if (this.isExpanding(id)) throw new HostError("conflict", "正在追加检出，请稍后再删除工作树。");
     const [current] = await this.inspect({ id, ignoreOwnRemoval: true, force });
     if (!current && target && await this.completeAbsentRemoval(target)) return;
     if (!current || current.entry.head !== initial.entry.head || current.repo !== initial.repo) {
@@ -583,8 +700,10 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       if (!registration) return;
       const actual = { ...checkout, path };
       const occupancy = await this.occupancy(registration, path, users);
-      const locked = (this.removing.has(id) && !ignoreOwnRemoval) || registration.managed?.busy || registration.unity?.busy;
+      const locked = (this.removing.has(id) && !ignoreOwnRemoval) || this.isExpanding(id) || registration.managed?.busy || registration.unity?.busy;
       if (locked) occupancy.occupants.push({ name: "工作树", status: "正在准备、验收或回收" });
+      if (registration.direct?.sparseState?.pendingPaths) occupancy.occupants.push({ name: "按需检出", status: "文件范围尚未核对，暂不自动清理" });
+      if (registration.direct?.rollbackBlocked) occupancy.occupants.push({ name: "保留目录", status: "启动失败时未能安全回收，请手动核对" });
       const plane = registration.managed?.kind === "plane" ? this.orderReclamation?.(registration.managed.taskId) : undefined;
       const canReclaim = !!(plane && registration.managed && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.order, plane.result, registration.managed.key, checkout.head));
       const guard = await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
@@ -610,6 +729,8 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         .filter((value): value is string => !!value)
         .sort()[0] ?? null;
       result.push({ registration, checkout, repo: repo.primary, sessions: users, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
+        ...(registration.managed?.sparse ? { sparse: registration.managed.sparse } :
+          registration.direct?.sparse && (registration.kind === "task" || registration.kind === "fork") ? { sparse: { pending: !!registration.direct.sparseState?.pendingPaths, shared: false } } : {}),
         workspace: registration.workspace.name, repoPath: repo.primary, remoteUrl: repo.remoteUrl, defaultBranch: repo.defaultBranch,
         owner: task?.title ?? legacy?.title ?? registration.workspace.name,
         ...(task ? { taskId: task.id } : {}), ...(reviewSession ? { sessionId: reviewSession.id } : {}),

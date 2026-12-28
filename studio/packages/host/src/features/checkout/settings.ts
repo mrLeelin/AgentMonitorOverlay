@@ -4,12 +4,14 @@ import {
   DEFAULT_WORKTREE_CLEANUP_SETTINGS,
   DEFAULT_WORKTREE_SETTINGS,
   WORKTREE_BRANCH_NAMINGS,
+  WORKTREE_CHECKOUT_MODES,
   WORKTREE_DIRTY_POLICIES,
   WORKTREE_PROJECT_CLEANUP_MODES,
   WORKTREE_SUBMODULE_MODES,
   resolveWorktreeSettings,
   type Id,
   type ResolvedWorktreeSettings,
+  type SparseCheckoutPolicy,
   type WorktreeBranchNaming,
   type WorktreeCleanupSettings,
   type WorktreeDirtyPolicy,
@@ -20,6 +22,7 @@ import {
 } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
+import { guardSparseDirectories, normalizeSparsePaths } from "./sparse-input.js";
 
 export const WORKTREE_SETTINGS_KEY = "settings:worktrees";
 
@@ -99,10 +102,55 @@ function checkCleanup(raw: unknown): WorktreeCleanupSettings {
   };
 }
 
+function checkSparsePolicy(raw: unknown): SparseCheckoutPolicy | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HostError("bad_request", "按需检出规则格式无效。");
+  const o = raw as Record<string, unknown>;
+  const policy: SparseCheckoutPolicy = {};
+  for (const key of ["alwaysInclude", "preventWholeDirectory"] as const) {
+    const paths = o[key];
+    if (paths !== undefined && !(Array.isArray(paths) && !paths.length)) policy[key] = normalizeSparsePaths(paths);
+  }
+  if (o.groups !== undefined) {
+    if (!o.groups || typeof o.groups !== "object" || Array.isArray(o.groups)) throw new HostError("bad_request", "工作树文件组格式无效。");
+    const entries = Object.entries(o.groups);
+    if (entries.length > 32) throw new HostError("bad_request", "每个项目最多设置 32 个文件组。");
+    const names = new Set<string>();
+    const groups: Record<string, string[]> = {};
+    for (const [rawName, paths] of entries) {
+      const name = rawName.trim();
+      if (!name || name.length > 64 || /[\u0000-\u001f]/.test(rawName) || Object.hasOwn(Object.prototype, name) || name === "prototype") {
+        throw new HostError("bad_request", "请使用 1 至 64 个字符的文件组名称，不能使用保留名称或换行。");
+      }
+      const key = name.normalize("NFC").toLowerCase();
+      if (names.has(key)) throw new HostError("bad_request", "文件组名称不能重复。");
+      names.add(key);
+      groups[name] = normalizeSparsePaths(paths);
+    }
+    if (entries.length) policy.groups = groups;
+  }
+  if (policy.preventWholeDirectory) {
+    guardSparseDirectories([...(policy.alwaysInclude ?? []), ...Object.values(policy.groups ?? {}).flat()], policy.preventWholeDirectory);
+  }
+  for (const [key, label, max] of [["maxFiles", "文件数上限", 10_000_000], ["maxMiB", "体积上限（MiB）", 10_485_760]] as const) {
+    const value = o[key];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) {
+      throw new HostError("bad_request", label + "必须是 1 至 " + max + " 之间的整数。");
+    }
+    policy[key] = value;
+  }
+  return Object.keys(policy).length ? policy : undefined;
+}
+
 function checkProjectOverride(raw: unknown): WorktreeProjectOverride | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HostError("bad_request", "项目工作树覆盖设置格式无效。");
   const o = raw as Record<string, unknown>;
   const out: WorktreeProjectOverride = {};
+  if (o.checkoutMode !== undefined) out.checkoutMode = checkEnum(o.checkoutMode, WORKTREE_CHECKOUT_MODES, "检出方式");
+  if (o.sparsePolicy !== undefined) {
+    const policy = checkSparsePolicy(o.sparsePolicy);
+    if (policy) out.sparsePolicy = policy;
+  }
   if (o.startFromRemote !== undefined) out.startFromRemote = checkBoolean(o.startFromRemote, "startFromRemote");
   if (o.submodules !== undefined) out.submodules = checkEnum<WorktreeSubmoduleMode>(o.submodules, WORKTREE_SUBMODULE_MODES, "submodules");
   if (o.branchNaming !== undefined) out.branchNaming = checkEnum<WorktreeBranchNaming>(o.branchNaming, WORKTREE_BRANCH_NAMINGS, "branchNaming");

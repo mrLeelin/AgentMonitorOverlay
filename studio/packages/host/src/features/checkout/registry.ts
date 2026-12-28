@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { worktreeGuide } from "../../core/verification-guides.js";
 import { statSync } from "node:fs";
-import { isAbsolute, sep } from "node:path";
+import { dirname, isAbsolute, sep } from "node:path";
 import { worktreePathKey } from "../../core/worktree-path.js";
-import { inTurn, type Id, type Session, type StudioWorktreeKind, type Workspace } from "@amo-studio/protocol";
+import { inTurn, type Id, type Session, type SparseCheckoutPolicy, type StudioWorktreeKind, type Workspace } from "@amo-studio/protocol";
 import { workOrder } from "../../store/work-order.js";
+import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import type { RefsWorktree } from "./refs-worktree.js";
 
-export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean };
+export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean; sparse?: { pending: boolean; shared: boolean } };
 
 export const DIRECT_WORKTREE_PREFIX = "worktrees.created:";
 
@@ -27,8 +28,10 @@ export const SHARED_WORKTREE_INSTRUCTIONS = [
   ENGINE_WORKTREE_INSTRUCTIONS.split("\n").at(-1),
 ].join("\n");
 
-export type DirectCheckout = { checkout: string; directory: string; cwd: string; storage?: RefsWorktree; sparse?: boolean };
-export type DirectWorktree = DirectCheckout & { workspaceId: Id; projectPath: string; projectName: string; taskId?: Id; releasedAt?: string; kind: "task" | "fork" | "lead" | "plane" };
+/** Managed trees keep their scope in the task plan. Only direct trees own it here. */
+export type DirectSparseState = { paths: string[]; policy?: SparseCheckoutPolicy; includeGitmodules?: boolean; pendingPaths?: string[] };
+export type DirectCheckout = { checkout: string; directory: string; cwd: string; storage?: RefsWorktree; sparse?: boolean; sparseState?: DirectSparseState; scopeGuard?: boolean };
+export type DirectWorktree = DirectCheckout & { workspaceId: Id; projectPath: string; projectName: string; taskId?: Id; releasedAt?: string; rollbackBlocked?: true; kind: "task" | "fork" | "lead" | "plane" };
 
 export { worktreePathKey };
 
@@ -36,13 +39,53 @@ export function worktreeId(path: string): Id {
   return createHash("sha256").update(worktreePathKey(path)).digest("hex");
 }
 
+function parseRegistration(value: string) {
+  try {
+    const record = JSON.parse(value) as DirectWorktree;
+    if (record && [record.checkout, record.directory, record.cwd].every(path => typeof path === "string" && isAbsolute(path))) return record;
+  } catch { /* A corrupt registration cannot grant access to a checkout. */ }
+}
+
 export function recordedWorktrees(store: Store): { key: string; record: DirectWorktree }[] {
   return store.listKv(DIRECT_WORKTREE_PREFIX).flatMap(({ key, value }) => {
-    try {
-      const record = JSON.parse(value) as DirectWorktree;
-      return record && [record.checkout, record.directory, record.cwd].every((path) => typeof path === "string" && isAbsolute(path)) ? [{ key, record }] : [];
-    } catch { return []; }
+    const record = parseRegistration(value);
+    return record ? [{ key, record }] : [];
   });
+}
+
+export function recordedWorktreeById(store: Store, id: Id) {
+  const key = DIRECT_WORKTREE_PREFIX + id;
+  const value = store.getKv(key)?.value;
+  const record = value && parseRegistration(value);
+  if (record && worktreeId(record.checkout) === id) return { key, record };
+}
+
+/** A rejected launch can still leave a useful checkout. Keep its registration and surface the path
+ * to the caller if another writer, a submodule or a changed branch prevents a safe rollback. */
+export async function rollbackDirectCheckout(store: Store, tree: DirectCheckout & { remove(): Promise<void> }, cause: unknown) {
+  const id = worktreeId(tree.checkout);
+  try {
+    await tree.remove();
+  } catch (cleanup) {
+    const prior = recordedWorktreeById(store, id);
+    if (prior) store.setKv(prior.key, JSON.stringify({ ...prior.record, rollbackBlocked: true }));
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    const note = cleanup instanceof HostError ? cleanup.message : "无法安全清理，请核对保留目录。";
+    return new HostError("conflict", `${reason}\n${note}${note.includes(tree.checkout) ? "" : " " + tree.checkout}`);
+  }
+  store.deleteKv(DIRECT_WORKTREE_PREFIX + id);
+  return cause;
+}
+
+/** Called on every tool discovery. Do not deserialize every project's file groups to identify one session. */
+export function recordedWorktreeAt(store: Store, cwd: string) {
+  if (!isAbsolute(cwd)) return;
+  const expected = worktreePathKey(cwd);
+  for (let parent = cwd; ; parent = dirname(parent)) {
+    const entry = recordedWorktreeById(store, worktreeId(parent));
+    if (entry && worktreePathKey(entry.record.cwd) === expected) return entry;
+    if (dirname(parent) === parent) return;
+  }
 }
 
 /** A task checkout follows its main sessions across holder changes. An in-place session switch also uses a "fork"
@@ -85,47 +128,58 @@ export const PLAIN_SPARSE_RULE = [
 const LEGACY_LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。用 action=plan 按 checks 规划验证。无 Unity 依赖的纯逻辑可用 logic 指定已审查的相对源码和静态方法用例，在分配目录独立运行返回的 PowerShell，仅作预检。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 PlayMode 测试，独立用例在 additionalTests 合批。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
 const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 acceptance、blocked、dirtyPaths 和完整 commit。用 action=plan 按 checks 规划，action=precheck 离线预检。无 Unity 依赖且无副作用的逻辑可在原分配目录独立运行 logic 返回的脚本。在 plan、precheck 或 start 用 snapshotPaths 只列本轮所需的未提交文件（Git 根相对路径），其他文件沿用 HEAD，禁止为通过而加入别人的改动。迁移资源时列出新旧路径，已跟踪的 .meta 变更须单列。预检方法时传 method 和对应的 editModeFile 或 playModeFile，忽略目录内的本机用例不能当成已在隔离树运行。临时快照仅供本任务。action=start 填 status 中对应的完整提交，mode=compile 仅编译，mode=editmode 跑已有 EditMode，mode=test 跑 PlayMode，mode=visual 核对逐项断言和本版 PNG 或 GIF。测试 method 填命名空间.类.方法，独立用例可在 additionalTests 合批。沿用 runId 用 status 和 log 核对版本与证据。子会话交回主会话验证。";
 const PREVIOUS_LOCAL_VERIFICATION = LOCAL_VERIFICATION.replace("在 plan、precheck 或 start 用 snapshotPaths 只列本轮所需的未提交文件（Git 根相对路径），其他文件沿用 HEAD，禁止为通过而加入别人的改动。迁移资源时列出新旧路径，已跟踪的 .meta 变更须单列。预检方法时传 method 和对应的 editModeFile 或 playModeFile，忽略目录内的本机用例不能当成已在隔离树运行。", "未提交时在 precheck 或 start 附 snapshotPaths，列出本任务全部改动的 Git 根相对路径，不能用旧提交代测。");
-const MANAGED_VERIFICATION = "工单共享稀疏树按 execution.sparsePaths 声明所需文件，执行卡用 task_worktree_add_paths 按需追加。共享 Unity 验收由工单主控安排，保留工单的实测断言，用本版截图或 GIF 核对画面。";
+const LEGACY_MANAGED_VERIFICATION = "工单共享稀疏树按 execution.sparsePaths 声明所需文件，执行卡用 task_worktree_add_paths 按需追加。共享 Unity 验收由工单主控安排，保留工单的实测断言，用本版截图或 GIF 核对画面。";
+const MANAGED_VERIFICATION = "共享 Unity 验收由工单主控安排，保留工单的实测断言，用本版截图或 GIF 核对画面。";
+const SPARSE_TOOLS = "用 task_worktree_search 查当前提交中的跟踪文件，另查本地改动。用 task_worktree_preview 查看文件组和预计新增范围。";
+const SPARSE_ADD = "用 task_worktree_add_paths 按项目相对路径或文件组追加，不手改稀疏规则。检出文件不增加写权限。";
+const SPARSE_DISPATCH = "派卡用 requiredPaths 声明所需文件，沿用已分配的树。";
+export const SPARSE_PEER_RULE = "工作树约束：这是同卡只读核查。只在分配的稀疏树中读取和搜索，需要补文件时把路径交给执行负责人。";
 
 // The rule as sessions before 2026-12-08's session_switch_worktree line were given it: a switch must still find and
 // replace it in their stored prompt instead of adding a second copy.
 const LEGACY_WORKTREE_INSTRUCTIONS = SHARED_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n");
-const WORKTREE_DETAIL = /\n\n(?:当前会话的独立工作树目录为 [^\n]*|独立稀疏工作树的任务目录为 [^\n]*\n用 git rev-parse [^\n]*\n在该根目录用 git sparse-checkout add [^\n]*)/g;
+const WORKTREE_DETAIL = /\n\n(?:当前会话的独立工作树目录为 [^\n]*|独立稀疏工作树的任务目录为 [^\n]*(?:\n用 git rev-parse [^\n]*\n在该根目录用 git sparse-checkout add [^\n]*)?)/g;
 
 /** A stored prompt with its worktree rule (current or legacy, with any checkout details) replaced by `instructions`. */
 export function replaceWorktreeInstructions(prompt: string | undefined, instructions: string): string {
   if (!prompt) return instructions;
-  const rest = prompt.replace(WORKTREE_DETAIL, "").replace("\n" + LOCAL_VERIFICATION, "").replace("\n" + PREVIOUS_LOCAL_VERIFICATION, "").replace("\n" + LEGACY_LOCAL_VERIFICATION, "").replace("\n" + MANAGED_VERIFICATION, "");
-  for (const rule of [SPARSE_RULE, LEGACY_SPARSE_RULE, PLAIN_SPARSE_RULE, SHARED_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n")]) {
+  let rest = prompt.replace(WORKTREE_DETAIL, "");
+  for (const line of [LOCAL_VERIFICATION, PREVIOUS_LOCAL_VERIFICATION, LEGACY_LOCAL_VERIFICATION, LEGACY_MANAGED_VERIFICATION, MANAGED_VERIFICATION, SPARSE_TOOLS, SPARSE_ADD, SPARSE_DISPATCH]) rest = rest.replace("\n" + line, "");
+  for (const rule of [SPARSE_RULE, LEGACY_SPARSE_RULE, PLAIN_SPARSE_RULE, SPARSE_PEER_RULE, SHARED_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n")]) {
     if (rest.includes(rule)) return rest.replace(rule, instructions);
   }
   return `${rest}\n\n${instructions}`;
 }
 
 /** Keep sparse development and shared verification distinct, including when resuming a pre-split thread. */
-export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd?: string): string {
+export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd?: string, managedPeer = false): string {
   const task = taskId ? store.getTask(taskId) : undefined;
-  const engineProject = worktreeGuide(store);
+  const engineProject = worktreeGuide(store, "unity-editor");
   const shared = (project?: string) => project && engineProject?.(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
-  if (!taskId || !cwd) return shared(cwd);
-  if (engineProject && workOrder(store, taskId)?.sharedVerification) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
+  if (!cwd) return shared(cwd);
+  const managedUnity = taskId && engineProject && workOrder(store, taskId)?.sharedVerification;
+  if (managedUnity || (taskId && readTaskCheckoutMode(store, taskId) === "sparse")) {
+    if (managedPeer) return SPARSE_PEER_RULE + "\n" + SPARSE_TOOLS;
+    return [managedUnity ? SPARSE_RULE : PLAIN_SPARSE_RULE, SPARSE_TOOLS, task?.lead ? SPARSE_DISPATCH : SPARSE_ADD, ...(managedUnity ? [MANAGED_VERIFICATION] : [])].join("\n");
+  }
   const path = worktreePathKey(cwd);
-  const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && record.taskId === taskId && worktreePathKey(record.cwd) === path);
+  const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && (record.taskId ?? null) === taskId && worktreePathKey(record.cwd) === path);
   if (!match) return shared(cwd);
   const engine = engineProject?.(match.record.projectPath, task);
   if (!match.record.sparse) return `${shared(match.record.projectPath)}\n\n当前会话的独立工作树目录为 ${cwd}，后续项目操作使用这个目录。`;
+  if (managedPeer) return SPARSE_PEER_RULE + "\n" + SPARSE_TOOLS;
   return [
     ...(engine ? [SPARSE_RULE, LOCAL_VERIFICATION] : [PLAIN_SPARSE_RULE]),
     "",
     `独立稀疏工作树的任务目录为 ${cwd}。把引用文件在原项目 ${match.record.projectPath} 下的相对路径映射到这个目录中读写。`,
-    "用 git rev-parse --show-toplevel 找到当前工作树的仓库根目录。在该根目录用 git ls-tree --name-only HEAD 逐层查找（对子目录使用 HEAD:目录），或用 git grep -n -e '关键词' HEAD -- '目录' 搜索未检出的内容。",
-    "在该根目录用 git sparse-checkout add -- '/仓库相对路径' 追加具体文件或小目录，同时补齐适用的 AGENTS.md 和所需元数据。执行卡提供 task_worktree_add_paths 时优先使用该工具。",
+    SPARSE_TOOLS,
+    SPARSE_ADD,
   ].join("\n");
 }
 
 export function rememberDirectWorktree(store: Store, checkout: DirectCheckout, workspace: Workspace, taskId: Id | undefined, kind: DirectWorktree["kind"]): void {
   const { cwd, directory, storage } = checkout;
-  store.setKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout), JSON.stringify({ cwd, directory, storage, checkout: checkout.checkout, ...(checkout.sparse ? { sparse: true } : {}),
+  store.setKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout), JSON.stringify({ cwd, directory, storage, checkout: checkout.checkout, ...(checkout.sparse ? { sparse: true, sparseState: checkout.sparseState, ...(checkout.scopeGuard && { scopeGuard: true }) } : {}),
     workspaceId: workspace.id, projectPath: workspace.path, projectName: workspace.name, taskId, kind } satisfies DirectWorktree));
 }
 

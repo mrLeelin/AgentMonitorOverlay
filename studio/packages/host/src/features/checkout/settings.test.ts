@@ -11,6 +11,7 @@ import { HostService } from "../../service.js";
 import { buildWorktreeBranchName, createForkWorktree } from "./fork-worktree.js";
 import { rememberDirectWorktree } from "./registry.js";
 import { checkWorktreeSettings, readWorktreeSettings, writeWorktreeSettings } from "./settings.js";
+import { normalizeSparsePaths } from "./sparse-input.js";
 import { hasLocalChanges } from "../worktrees/service.js";
 
 const dirs: string[] = [];
@@ -40,6 +41,54 @@ afterEach(() => {
 });
 
 describe("worktree settings validation and resolution", () => {
+  it("keeps legacy defaults and resolves project-specific sparse paths, groups and budgets", () => {
+    const checked = checkWorktreeSettings({ projects: {
+      app: { checkoutMode: "sparse", sparsePolicy: {
+        alwaysInclude: ["构建 文档.md", "构建 文档.md"], preventWholeDirectory: ["data/"],
+        groups: { " 手机端 ": ["web\\[route]", "web/package.json"] }, maxFiles: 2500, maxMiB: 1024,
+      } },
+      api: { checkoutMode: "full" },
+      legacy: { sparsePolicy: { groups: {}, alwaysInclude: [], preventWholeDirectory: [] } },
+    } });
+    expect(resolveWorktreeSettings(checked, "app")).toMatchObject({
+      checkoutMode: "sparse", sparsePolicy: { alwaysInclude: ["构建 文档.md"], preventWholeDirectory: ["data"],
+        groups: { "手机端": ["web/[route]", "web/package.json"] }, maxFiles: 2500, maxMiB: 1024 },
+    });
+    expect(resolveWorktreeSettings(checked, "api").checkoutMode).toBe("full");
+    expect(resolveWorktreeSettings(checked, "api")).not.toHaveProperty("sparsePolicy");
+    expect(resolveWorktreeSettings(checked, "legacy")).toStrictEqual(resolveWorktreeSettings(undefined));
+    expect(checked.projects).not.toHaveProperty("legacy");
+    expect(() => checkWorktreeSettings({ projects: { app: { checkoutMode: "auto" } } })).toThrow(/检出方式/);
+  });
+
+  it("requires literal project paths for both configured and on-demand selections", () => {
+    for (const path of ["", ".", "../out", "dir/../out", "dir/.", "/root", "\\\\machine\\share", "C:\\temp", "path//file",
+      ".Git/index", "src/GIT~1/HEAD", "*.ts", "glob?", "bad\"name", "NUL.txt", "dir/con .cs", "lpt¹", "log:stream", "tail.", "tail ", "break\nout", "x".repeat(256)]) {
+      expect(() => normalizeSparsePaths([path]), path).toThrow(/项目相对路径/);
+      expect(() => checkWorktreeSettings({ projects: { app: { sparsePolicy: { groups: { files: [path] } } } } }), path).toThrow();
+    }
+    expect(normalizeSparsePaths(["[id]/index.ts", "合法 空格\\foo/", "合法 空格/foo", ".github"])).toEqual([".github", "[id]/index.ts", "合法 空格/foo"]);
+    expect(() => normalizeSparsePaths(Array(101).fill("src"))).toThrow(/1 至 100/);
+    expect(normalizeSparsePaths(Array(101).fill("src"), 101)).toEqual(["src"]);
+  });
+
+  it("rejects ambiguous group names, unbounded settings and invalid budgets", () => {
+    for (const sparsePolicy of [null, [], { maxFiles: 0 }, { maxFiles: 0.1 }, { maxFiles: "10" }, { maxMiB: NaN },
+      { maxFiles: 10_000_001 }, { maxMiB: 10_485_761 }, { maxMiB: -1 }, { preventWholeDirectory: "." },
+      { alwaysInclude: Array(101).fill("x") }, { groups: [] }, { groups: { data: [] } }, { groups: { " ": ["x"] } },
+      { groups: { ["__proto__"]: ["x"] } }, { groups: { constructor: ["x"] } }, { groups: { " src": ["x"], SRC: ["y"] } },
+      { groups: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [String(i), ["x"]])) }]) {
+      expect(() => checkWorktreeSettings({ projects: { app: { sparsePolicy } } })).toThrow();
+    }
+  });
+
+  it("blocks a conflicting group or initial selection before it can strand a new tree", () => {
+    const check = (paths: object) => checkWorktreeSettings({ projects: { app: { sparsePolicy: { preventWholeDirectory: ["Game/Data"], ...paths } } } });
+    expect(() => check({ alwaysInclude: ["game"] })).toThrow(/限制整目录检出/);
+    expect(() => check({ groups: { demo: ["GAME/data/"] } })).toThrow(/限制整目录检出/);
+    expect(() => check({ groups: { demo: ["Game/Data/sample.csv", "Game/DataTools", "Games"] } })).not.toThrow();
+  });
+
   it("validates settings and resolves per-project overrides", () => {
     const checked = checkWorktreeSettings({
       location: "D:\\worktrees",

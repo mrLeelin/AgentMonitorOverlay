@@ -5,9 +5,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { HostError } from "../../core/shared.js";
 import { git, GitError, resolveCommit } from "../repository/git.js";
 import { isObjectId, type ResolvedWorktreeSettings, type SessionForkOptions } from "@amo-studio/protocol";
-import { setSparsePaths } from "./sparse.js";
+import { previewSparsePaths, setSparsePaths } from "./sparse.js";
 import { expandWorktreeLocation, normalizeBranchPrefix } from "./settings.js";
-import { prepareWorktreeDirectory, refsWorktreeStorage, removeWorktreeDirectory } from "./refs-worktree.js";
+import { prepareWorktreeDirectory, refsWorktreeStorage } from "./refs-worktree.js";
+import { captureFork, rollbackFork } from "./fork-rollback.js";
 import { tryUnityClone, unityCacheRoot, unityProjects } from "./unity-worktree.js";
 
 export interface ForkWorktreeCreateOptions {
@@ -15,7 +16,7 @@ export interface ForkWorktreeCreateOptions {
   settings?: ResolvedWorktreeSettings;
   /** 第一条消息或任务标题，用于自动生成分支名。 */
   promptHint?: string;
-  /** Ordinary tasks choose a mode explicitly. Session forks keep Git's existing checkout behaviour. */
+  /** An explicit choice wins. Otherwise forks inherit the project override, if any. */
   checkout?: { kind: "sparse"; referencedPaths: string[] } | { kind: "full" };
 }
 
@@ -143,10 +144,25 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   const root = projectRoot.trim();
   const within = relative(await realpath(sourceRoot.trim()), await realpath(cwd));
   if (!isWithin(within)) throw new HostError("conflict", "会话目录不在 Git 工作树下。");
-  const checkout = createOptions?.checkout;
+  const checkout = createOptions?.checkout ?? (settings?.checkoutMode === "sparse" ? { kind: "sparse", referencedPaths: [] } as const :
+    settings?.checkoutMode === "full" ? { kind: "full" } as const : undefined);
   const sparse = checkout?.kind === "sparse";
   if (sparse && within && (await git(root, ["cat-file", "-t", `${commit}:${within.split(sep).join("/")}`]).catch(() => "")).trim() !== "tree") {
     throw new HostError("conflict", pinnedCommit === undefined ? "所选分支没有当前项目的子目录，请选另一个分支。" : "基准提交没有当前项目的子目录。");
+  }
+  const paths: string[] = [];
+  const includeGitmodules = !!settings && settings.submodules !== "none";
+  if (checkout?.kind === "sparse") {
+    for (const ref of checkout.referencedPaths) {
+      const child = relative(cwd, resolve(cwd, ref));
+      if (!child || !isWithin(child) || /[:\x00-\x1f]/.test(child)) continue;
+      const parts = child.split(sep);
+      if (parts.some((part) => part.toLowerCase() === ".git")) continue;
+      paths.push(parts.join("/"));
+    }
+    // Reject an invalid or over-budget scope before exposing a new directory or creating a branch.
+    const preview = await previewSparsePaths(root, within, paths, includeGitmodules, settings?.sparsePolicy, commit);
+    if (preview.blocked) throw new HostError("bad_request", preview.blocked);
   }
 
   const customBase = settings?.location ? expandWorktreeLocation(settings.location) : "";
@@ -154,7 +170,7 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   let parentDir = dirname(root);
   if (customBase) {
     await mkdir(customBase, { recursive: true });
-    parentDir = customBase;
+    parentDir = await realpath(customBase);
   }
   // Keep the checkout beside the project by default, or inside the configured custom location.
   const prefix = join(parentDir, `${basename(root)}-amo-`);
@@ -164,34 +180,19 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   const worktree = join(storage?.directory ?? dir, "worktree");
   const target = join(dir, "worktree", within);
   const createdBranch = settings ? buildWorktreeBranchName(settings, createOptions?.promptHint, existingBranches) : null;
-
-  const remove = async () => {
-    await git(cwd, ["worktree", "remove", "--", worktree]).catch(() => git(cwd, ["worktree", "remove", "--force", "--", worktree]));
-    if (createdBranch) await git(cwd, ["branch", "-D", createdBranch]).catch(() => undefined);
-    await removeWorktreeDirectory(dir, storage);
-  };
+  let owned: Awaited<ReturnType<typeof captureFork>> | undefined;
+  const remove = () => rollbackFork(root, dir, storage, owned, commit, createdBranch);
   try {
     await prepareWorktreeDirectory(dir, storage);
     const cloned = !!(storage && cache && await tryUnityClone(sourceRoot.trim(), worktree, commit, projects, cache));
     if (cloned) {
-      if (createdBranch) await git(worktree, ["checkout", "-B", createdBranch, commit], undefined, 60_000);
+      if (createdBranch) await git(worktree, ["checkout", "-b", createdBranch, commit], undefined, 60_000);
     } else {
       await git(cwd, ["worktree", "add", ...(sparse ? ["--no-checkout"] : []), ...(createdBranch ? ["-b", createdBranch] : ["--detach"]), "--", worktree, commit], undefined, 180_000);
     }
+    owned = await captureFork(root, worktree);
     if (checkout?.kind === "sparse") {
-      const paths: string[] = [];
-      for (const ref of checkout.referencedPaths) {
-        const child = relative(cwd, resolve(cwd, ref));
-        if (!child || !isWithin(child) || /[:\x00-\x1f]/.test(child)) continue;
-        const parts = child.split(sep);
-        if (parts.some((part) => part.toLowerCase() === ".git")) continue;
-        paths.push(parts.join("/"));
-        // Unity project references often select Foo.meta for the folder or asset Foo.
-        const name = parts.at(-1)!;
-        if (name.endsWith(".meta") && !["", ".", "..", ".git"].includes(name.slice(0, -5).toLowerCase())) paths.push([...parts.slice(0, -1), name.slice(0, -5)].join("/"));
-      }
-      await setSparsePaths(worktree, within, paths, !!settings && settings.submodules !== "none");
-      await git(worktree, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
+      await setSparsePaths(worktree, within, paths, includeGitmodules, settings?.sparsePolicy, true);
       // A tracked project subdirectory with no included files still needs to exist as the session cwd.
       await mkdir(target, { recursive: true });
     } else if (checkout?.kind === "full" && (await git(worktree, ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"])).trim() === "true") {
@@ -211,10 +212,13 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
     if (!resolved || !isWithin(relative(await realpath(worktree), resolved)) || !(await stat(resolved)).isDirectory()) {
       throw new HostError("conflict", pinnedCommit === undefined ? "所选分支没有当前项目的子目录，请选另一个分支。" : "基准提交没有当前项目的子目录。");
     }
-    return { cwd: target, checkout: worktree, directory: dir, storage, branch: createdBranch, ...(sparse ? { sparse: true as const } : {}), remove };
+    const sparseState = sparse ? { paths: [...new Set(paths)].sort(), policy: settings?.sparsePolicy, includeGitmodules } : undefined;
+    return { cwd: target, checkout: worktree, directory: dir, storage, branch: createdBranch, ...(sparseState ? { sparse: true as const, sparseState } : {}), remove };
   } catch (err) {
-    // Git refuses to remove a dirty checkout. Never force cleanup or discard files left by another process.
-    await remove().catch(() => removeWorktreeDirectory(dir, storage).catch(() => undefined));
+    try { await remove(); }
+    catch (cleanup) {
+      throw new HostError("conflict", `${err instanceof Error ? err.message : err} ${cleanup instanceof Error ? cleanup.message : cleanup}`);
+    }
     throw err;
   }
 }

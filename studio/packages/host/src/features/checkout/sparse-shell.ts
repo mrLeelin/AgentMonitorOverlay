@@ -4,7 +4,64 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Store } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
-import { sparseUnityRoots, SPARSE_UNITY_REASON } from "./sparse-unity.js";
+import { sparseCommandProblem, sparseUnityRoots, SPARSE_UNITY_REASON } from "./sparse-unity.js";
+import { recordedWorktreeAt } from "./registry.js";
+
+const scopeReason = "这棵工作树使用项目检出规则。请用 task_worktree_preview 预览，再用 task_worktree_add_paths 追加文件，或在工作树详情操作。";
+
+function usesPolicy(store: Store, cwd?: string) {
+  const record = cwd && recordedWorktreeAt(store, cwd)?.record;
+  return !!(record && record.sparse && (record.scopeGuard || record.sparseState?.policy));
+}
+
+// The shell preview and the Windows launcher share the same verbs. Git options precede
+// the command, and config --get can take a second positional argument as a read filter.
+const optionValues = ["-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"];
+const sparseWrites = ["set", "add", "init", "disable", "reapply"];
+const configKeys = ["core.sparsecheckout", "core.sparsecheckoutcone"];
+const configReads = ["get", "list", "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l"];
+const configWrites = ["set", "unset", "--unset", "--unset-all", "--add", "--replace-all"];
+
+function changesSparseConfig(args: string[]) {
+  const key = args.findIndex(a => configKeys.includes(a.split("=")[0]!));
+  if (key < 0) return false;
+  const options = args.slice(0, key);
+  if (options.some(a => configReads.includes(a))) return false;
+  return key + 1 < args.length || args[key]!.includes("=") || options.some(a => configWrites.includes(a));
+}
+
+export function checkoutCommandProblem(store: Store, cwd?: string, command?: string | null): string | undefined {
+  if (!command || !/sparse-checkout|core\.sparsecheckout/i.test(command)) return sparseCommandProblem(store, cwd, command);
+  const scoped = usesPolicy(store, cwd);
+  // A quoted search string or directory may itself contain a shell separator.
+  for (const part of command.match(/(?:"[^"]*"|'[^']*'|[^"';|&\r\n])+/g) ?? []) {
+    const words = (part.toLowerCase().match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map(word => word.replace(/^["']|["']$/g, ""));
+    if (/(?:^|[\\/])(?:powershell|pwsh|cmd|bash|sh)(?:\.exe)?$/.test(words[0] ?? "")) {
+      const flag = words.findIndex(word => /^(?:-command|-c|-lc|\/c)$/.test(word));
+      const script = flag >= 0 && words[flag + 1];
+      if (script && /\s/.test(script)) {
+        const problem = checkoutCommandProblem(store, cwd, script);
+        if (problem) return problem;
+        continue;
+      }
+    }
+    let i = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word));
+    if (i >= 0) {
+      for (i++; words[i]?.startsWith("-"); i++) if (optionValues.includes(words[i]!)) i++;
+      const redirect = words.findIndex(word => /^\d*>/.test(word));
+      if (words[i] === "config" && changesSparseConfig(words.slice(i + 1, redirect < 0 ? undefined : redirect))) {
+        if (scoped) return scopeReason;
+        if (sparseUnityRoots(store, cwd).length) return SPARSE_UNITY_REASON;
+      }
+      if (words[i] !== "sparse-checkout") continue;
+      if (scoped && sparseWrites.includes(words[i + 1] ?? "")) return scopeReason;
+    }
+    const problem = sparseCommandProblem(store, cwd, part);
+    if (problem) return problem;
+  }
+}
+
+const csStrings = (values: string[]) => "new[]{" + values.map(value => JSON.stringify(value)).join(",") + "}";
 
 // Full-access model shells can run without an approval callback. Use a per-process PATH, never a user
 // profile or a repo hook. A native console entry preserves pipes, binary Git output and quoted arguments
@@ -28,17 +85,27 @@ class SparseCommand {
     static bool Deny(string tool, string[] args) {
         if (tool == "unity") return !args.Contains("--help") && !args.Contains("--version") &&
             !new[]{"help","version","list","status"}.Contains(args.FirstOrDefault());
-        int index = Array.IndexOf(args, "sparse-checkout");
-        if (index >= 0 && index + 1 < args.Length) {
+        int index = 0;
+        for (; index < args.Length && args[index].StartsWith("-"); index++)
+            if (${csStrings(optionValues)}.Contains(args[index])) index++;
+        if (index >= args.Length) return false;
+        if (args[index] == "config") {
+            var keys = ${csStrings(configKeys)};
+            var options = args.Skip(index + 1).TakeWhile(a => !keys.Contains(a.Split('=')[0])).ToArray();
+            int key = index + 1 + options.Length;
+            if (key >= args.Length || options.Any(a => ${csStrings(configReads)}.Contains(a))) return false;
+            return key + 1 < args.Length || args[key].Contains("=") || options.Any(a => ${csStrings(configWrites)}.Contains(a));
+        }
+        if (args[index] == "sparse-checkout" && index + 1 < args.Length) {
             var action = args[index + 1];
+            if (Environment.GetEnvironmentVariable("AMO_SPARSE_SCOPED") == "1" && ${csStrings(sparseWrites)}.Contains(action)) return true;
             if (action == "disable" || action == "init") return true;
             if (action == "add" || action == "set") {
                 var paths = args.Skip(index + 2).Where(a => a != "--" && a != "--no-cone" && a != "--no-sparse-index").ToArray();
                 return paths.Length == 0 || paths.Any(a => a.StartsWith("--") || Broad(a));
             }
         }
-        return args.Contains("config") && args.Any(a => a == "core.sparsecheckout" || a.StartsWith("core.sparsecheckout="))
-            && args.Any(a => a == "false" || a == "0" || a == "off" || a == "--unset" || a.EndsWith("=false"));
+        return false;
     }
     static int Main(string[] args) {
         var self = typeof(SparseCommand).Assembly.Location;
@@ -62,21 +129,23 @@ class SparseCommand {
 export function guardShellEnv(store: Store, cwd: string | undefined, env: NodeJS.ProcessEnv) {
   if (process.platform !== "win32" || !cwd || store.path === ":memory:") return;
   const roots = sparseUnityRoots(store, cwd);
-  if (!roots.length) return;
-  const dir = resolve(dirname(store.path), "sparse-tools", createHash("sha256").update(shim).digest("hex").slice(0, 16));
+  const scoped = usesPolicy(store, cwd);
+  if (!roots.length && !scoped) return;
+  const dir = resolve(dirname(store.path), "sparse-tools", createHash("sha256").update(shim + (roots.length ? "unity" : "git")).digest("hex").slice(0, 16));
   const git = join(dir, "git.exe"), unity = join(dir, "unity.exe");
-  if (!existsSync(git) || !existsSync(unity)) {
+  if (!existsSync(git) || (roots.length && !existsSync(unity))) {
     try {
       mkdirSync(dir, { recursive: true });
       const file = join(dir, "SparseCommand.cs");
       writeFileSync(file, shim);
       execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
         ["/nologo", "/noconfig", "/r:System.Core.dll", "/r:System.dll", "/out:" + git, file], { windowsHide: true, timeout: 15000, cwd: dir });
-      copyFileSync(git, unity);
+      if (roots.length) copyFileSync(git, unity);
     } catch { throw new HostError("conflict", "无法准备稀疏树命令保护，请检查 Windows .NET Framework 和 AMO 数据目录权限。"); }
   }
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   env[key] = dir + ";" + (env[key] ?? process.env.PATH ?? "");
   env.AMO_SPARSE_ASSETS = roots.map((r) => (r ? r + "/assets" : "assets").toLowerCase()).join("|");
-  env.AMO_SPARSE_REASON = SPARSE_UNITY_REASON;
+  env.AMO_SPARSE_SCOPED = scoped ? "1" : "0";
+  env.AMO_SPARSE_REASON = [scoped && scopeReason, roots.length && SPARSE_UNITY_REASON].filter(Boolean).join(" ");
 }
