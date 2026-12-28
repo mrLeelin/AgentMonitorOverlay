@@ -115,6 +115,7 @@ export interface TaskResult {
    * carries it; on acceptance the project part goes to the Bot's 工程笔记 and the general part to its 待确认经验.
    */
   lessons?: TaskResultLessons;
+  practiceUses?: import("./experience.js").ExperienceUse[];
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
   /** Accepted read-only worker to cross-check the frozen candidate while PlayMode runs. */
@@ -213,6 +214,11 @@ export interface TaskWorkflowSummaryQuery {
   cursor?: string;
 }
 
+export interface TaskCheckBlocker {
+  criterion: string;
+  message: string;
+}
+
 export interface TaskWorkflowSummaryRow {
   taskId: Id;
   title: string;
@@ -222,6 +228,10 @@ export interface TaskWorkflowSummaryRow {
   botLead?: BotLeadTaskState;
   directTaskCount: number;
   latestResult: TaskResultHeader | null;
+  /** First blocking check on this row's current submission, without evidence or history. */
+  checkBlocker?: TaskCheckBlocker;
+  /** Live descendants across all pages, including subordinate leads. */
+  branchProgress?: { total: number; accepted: number; blocked: number; unverified: number; firstBlocker?: TaskCheckBlocker };
   acceptedCurrent: boolean;
   prerequisiteResultIds: readonly Id[];
   waitingForTaskIds: readonly Id[];

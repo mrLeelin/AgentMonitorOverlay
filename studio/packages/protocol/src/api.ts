@@ -17,7 +17,7 @@ import type { BotRecipient, BotRoutes } from "./bots.js";
 import { splitFileRefItems, withFileRefs } from "./fileRefs.js";
 import type { BotLeadOperationReceipt, BotLeadRoutes, BotLeadTaskState, BotLeadTermSummary } from "./bot-leads.js";
 import type { WorktreeIntegrationRequirement, WorktreeIntegrationRoutes } from "./worktree-integrations.js";
-import type { WorktreeRoutes, WorktreeSettings } from "./worktrees.js";
+import type { WorktreeCheckoutMode, WorktreeRoutes, WorktreeSettings } from "./worktrees.js";
 import type { FileRoutes } from "./files.js";
 import type { GitReviewRoutes } from "./gitreview.js";
 import type { MaintenanceRoutes } from "./maintenance.js";
@@ -129,10 +129,14 @@ export type NewTaskInput = {
   executorBotId?: Id;
   /** A plain sentence for old callers, or a filed first message with uploaded images. Older Hosts reject the object. */
   firstMessage?: string | { text: string; attachments: Id[] };
-  /** An explicit mode wins over the project's setting. Ordinary independent trees default to sparse. */
+  /** An explicit mode wins over project and global settings. */
   worktree?: { branch?: string; commit?: string; sparse?: boolean };
+  /** Advisory only. Freeze the roster when this local root is filed. */
+  preferredBotGroupId?: Id;
   /** A top local lead (leadMode "local") gets one shared tree for itself and its cards unless this is false (2026-12-02). */
   leadWorktree?: boolean;
+  /** Only applies to the home project of this new top lead. */
+  leadCheckoutMode?: WorktreeCheckoutMode;
   /** The selected local branch of the top lead's project. Omit to use the current checkout. */
   leadBranch?: string;
 };
@@ -223,7 +227,6 @@ export interface ModelPrefs {
   hidden?: string[];
   model?: string;
   effort?: string;
-  permission?: string;
   /** Enable Fast by default for supported models on a Codex channel. */
   fast?: boolean;
   /** Offer native persistent reasoning for supported Codex models, independent of Goal. */
@@ -233,7 +236,7 @@ export interface ModelPrefs {
   fallbackProfiles?: string[];
 }
 
-/** A saved combination for one-click switching: a profile plus its model, effort and permissions. */
+/** Switching a saved model/effort combination never changes execution permissions. */
 export interface SessionPreset {
   id: Id;
   name: string;
@@ -298,10 +301,11 @@ export const ATTACHMENT_MIMES = ["image/png", "image/jpeg", "image/gif", "image/
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 /** Features the person can turn off (设置 → 功能): their pages, panels and agent tools go away; their data stays. */
-export type OptionalFeature = "planning";
+export type OptionalFeature = "planning" | "botGroupWork";
 
 export const OPTIONAL_FEATURES: readonly { id: OptionalFeature; label: string; hint: string }[] = [
   { id: "planning", label: "调度提案", hint: "在看板上查看、批准或拒绝调度 agent 的开工提案" },
+  { id: "botGroupWork", label: "群聊交办", hint: "在机器人群里选方案、建主控任务或追加要求。关闭后仍可查看已有任务，群聊和执行中的工作不受影响。" },
 ];
 
 /**
@@ -799,7 +803,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; teamBoardBadge?: TeamBoardBadgeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; teamBoardBadge?: TeamBoardBadgeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; expectedWorktrees?: WorktreeSettings; expectedPlaneWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
     /** AI-assisted generation of a lead routing group from a natural-language description (2026-12-05). */
   "POST /api/routing/generate": { req: RoutingGenerateInput; res: RoutingGenerateResult };
   /** AI-assisted generation of a custom appearance skin from a natural-language description (2026-12-15). */
@@ -810,6 +814,7 @@ export interface HostRoutes
   "GET /api/stats/tokens": { req: void; res: TokenStats };
   "GET /api/stats/deliveries": { req: void; res: DeliveryStats };
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
+  "POST /api/internal-plugins/robot-office/layout": { req: import("./internal-plugins.js").RobotOfficeRequest; res: import("./internal-plugins.js").RobotOfficeLayout };
   "GET /api/unity/summary": { req: void; res: import("./unity-console.js").UnitySummary };
   "GET /api/unity/console": { req: void; res: import("./unity-console.js").UnityConsole };
   "GET /api/unity/tasks/:taskId/runs": { req: void; res: import("./unity-console.js").UnityConsoleRun[] };

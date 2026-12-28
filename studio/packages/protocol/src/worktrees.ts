@@ -46,7 +46,7 @@ export interface WorktreeCleanupSettings {
 }
 
 export interface WorktreeProjectOverride {
-  /** Undefined keeps each entry point's existing default. */
+  /** Leave unset to inherit the global checkout mode. */
   checkoutMode?: WorktreeCheckoutMode;
   sparsePolicy?: SparseCheckoutPolicy;
   startFromRemote?: boolean;
@@ -57,6 +57,8 @@ export interface WorktreeProjectOverride {
 }
 
 export interface WorktreeSettings {
+  /** Older settings and clients may omit this field. Only affects newly allocated worktrees. */
+  checkoutMode?: WorktreeCheckoutMode;
   /** 新工作树的根目录，留空使用默认位置（项目同级目录，Unity 工程优先 ReFS）。现有工作树不搬迁。 */
   location: string;
   /** 优先使用基准分支跟踪的远程分支最新提交；未跟踪时尝试 origin 同名分支；不存在时退回本地分支。 */
@@ -94,7 +96,8 @@ export const DEFAULT_WORKTREE_CLEANUP_SETTINGS: WorktreeCleanupSettings = {
   keepDirty: "uncommitted",
 };
 
-export const DEFAULT_WORKTREE_SETTINGS: WorktreeSettings = {
+export const DEFAULT_WORKTREE_SETTINGS: WorktreeSettings & { checkoutMode: WorktreeCheckoutMode } = {
+  checkoutMode: "full",
   location: "",
   startFromRemote: true,
   submodules: "none",
@@ -112,7 +115,7 @@ export function resolveWorktreeSettings(settings: WorktreeSettings | undefined, 
   const mode = override?.autoCleanup ?? "inherit";
   return {
     location: base.location,
-    ...(override?.checkoutMode && { checkoutMode: override.checkoutMode }),
+    checkoutMode: override?.checkoutMode ?? base.checkoutMode ?? DEFAULT_WORKTREE_SETTINGS.checkoutMode,
     ...(override?.sparsePolicy && { sparsePolicy: override.sparsePolicy }),
     startFromRemote: override?.startFromRemote ?? base.startFromRemote,
     submodules: override?.submodules ?? base.submodules,

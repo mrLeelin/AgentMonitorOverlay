@@ -70,6 +70,8 @@ export interface TaskOrigin {
 export interface Task {
   originBrief?: TaskOrigin;
   assignmentMode?: NonNullable<import("./bots.js").BotInput["assignmentPolicy"]>["mode"];
+  /** A managed dispatch owns its session permissions. Simply attaching a task to a lead does not. */
+  dispatchPermission?: TaskPlanExecutionPermission;
   requiredChecks?: { id: string; criterion: string; runtime?: boolean }[];
   /** Explicitly commissioned from a Bot's work list. Ordinary cards with participants keep delivering in chat. */
   commissionedWork?: true;
@@ -81,7 +83,7 @@ export interface Task {
   finalDelivery?: { mode: "delivery" | "strict"; pendingId?: Id; reopenedId?: Id; manual?: true };
   id: Id;
   /** Ordered references only. An empty list explicitly revokes previously supplied context. */
-  capabilityBots?: { id: Id; name: string }[];
+  capabilityBots?: { id: Id; name: string; delegated?: true }[];
   /** Bots whose expertise reached an execution turn. Removing a member leaves its contribution intact. */
   botParticipation?: { id: Id; name: string; workspaceId: Id; sessionId: Id; resultId?: Id }[];
   /** Owner of a Bot's conversations. These records back its chats in the Bots area. */
@@ -744,6 +746,8 @@ export const TASK_TEST_SCOPES = ["isolated", "dynamic-ui"] as const;
 export type TaskTestScope = (typeof TASK_TEST_SCOPES)[number];
 
 export interface PlannedTask {
+  capabilityBotIds?: Id[];
+  practiceRefs?: import("./experience.js").ExperienceRef[];
   /** Explicit frozen requirement for this task; absent preserves unbound legacy behavior. */
   contextBasis?: import("./shared-context.js").ContextBasis;
   /** The proposal's own name for it, for dependencies ("t1"). */

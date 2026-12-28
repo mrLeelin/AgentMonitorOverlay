@@ -1,0 +1,90 @@
+import type { BotWorkCard } from "./bot-work.js";
+import type { Id } from "./entities.js";
+import type { OutcomeLibrarySelection } from "./outcomes.js";
+
+export type DiscussionSource = { kind:"chat"; sessionId:Id; itemId:Id } | ({ kind:"outcome"; revision:string } & OutcomeLibrarySelection);
+export interface DiscussionInput {
+  source: DiscussionSource;
+  groupId: Id;
+  postId: Id;
+  targetIds: Id[];
+  text: string;
+  includeImage?: boolean;
+}
+export interface DiscussionPreview {
+  revision: string;
+  text: string;
+  version: string;
+  image?: Id;
+  workspaceId: Id;
+  sourceTaskId: Id;
+  destinationId: Id;
+}
+export interface DiscussionDraft {
+  taskId: Id; workspaceId: Id; sessionId: Id; botId?: Id; text: string;
+}
+
+/** The first selection anchors the card in the timeline. A post can have multiple independent replies. */
+export interface GroupWorkSource { postId: Id; replyId?: Id }
+
+export interface GroupWorkDraft {
+  operationId: Id;
+  workspaceId: Id;
+  sources: GroupWorkSource[];
+  text: string;
+  target: { action: "lead"; botId: Id; title: string; useWorktree: boolean }
+    | { action: "execute"; botId: Id; title: string }
+    | { action: "local"; profileId: Id; title: string; useWorktree: boolean }
+    | { action: "append"; taskId: Id };
+}
+
+export interface GroupWorkTarget {
+  taskId: Id;
+  workspaceId: Id;
+  title: string;
+  ownerId?: Id;
+  owner?: string;
+  sessionId?: Id;
+  /** Detect a replacement while the person is composing an in-place follow-up. */
+  recipientKey: string;
+  blocked?: string;
+}
+
+export interface GroupWorkReceipt {
+  taskId: Id;
+  action: GroupWorkDraft["target"]["action"];
+  state: "carded" | "queued" | "delivered" | "failed" | "unknown";
+}
+
+export interface GroupWorkCard extends GroupWorkTarget {
+  sources: GroupWorkSource[];
+  receipt: GroupWorkReceipt;
+  work: BotWorkCard;
+}
+
+export interface GroupWorkBoard {
+  cards: GroupWorkCard[];
+  /** Sent only while choosing where to work. Not a list of projects shared with the group. */
+  projects: { id: Id; name: string; eligible: Id[]; workers: Id[] }[];
+  targets: GroupWorkTarget[];
+}
+
+export interface GroupWorkPreview {
+  revision: string;
+  message: string;
+  recipient: string;
+  recipientKey?: string;
+  botId?: Id;
+  project: string;
+  title: string;
+  receipt?: GroupWorkReceipt;
+}
+
+export interface GroupWorkRoutes {
+  "POST /api/bot-discussions/preview": { req: DiscussionInput; res: DiscussionPreview };
+  "POST /api/bot-discussions/send": { req: DiscussionInput & { revision:string }; res: { postId: Id } };
+  "POST /api/bot-discussions/return": { req: { groupId:Id; postId:Id; replyId:Id }; res: DiscussionDraft };
+  "GET /api/bot-groups/:id/work": { req: void; res: GroupWorkBoard };
+  "POST /api/bot-groups/:id/work/preview": { req: GroupWorkDraft; res: GroupWorkPreview };
+  "POST /api/bot-groups/:id/work/dispatch": { req: GroupWorkDraft & { revision: string }; res: GroupWorkReceipt };
+}

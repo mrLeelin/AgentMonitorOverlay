@@ -4,7 +4,7 @@ import type { StudioModuleId } from "./studio-modules.js";
 export const INTERNAL_PLUGIN_API = 1;
 export type InternalPluginPermission = "usage.read" | "session.usage" | "usage.events"
   | "delivery.read" | "automation.patrol" | "automation.checks" | "memory.organize"
-  | "remote.control" | "desktop.assistant"
+  | "remote.control" | "desktop.assistant" | "office.layout"
   | "unity.verify" | "gorilla.board" | "orders.manage" | "chat.messaging";
 
 /** Packaging and runtime must agree. Omitted entries are available in every Studio distribution. */
@@ -37,6 +37,13 @@ export interface InternalPluginStatus extends InternalPluginManifest {
   state: "uninstalled" | "disabled" | "ready" | "running" | "faulted";
   preferences: InternalPluginPreferences;
   error?: string;
+}
+/** Request-local numeric aliases only. An empty group identifies the common area. */
+export interface RobotOfficeRequest {
+  members: { id: string; groups: string[]; previous?: string }[];
+}
+export interface RobotOfficeLayout {
+  seats: { id: string; group: string }[];
 }
 export interface DesktopAssistantRequest {
   action: "open" | "drop" | "point" | "region" | "region-hidden" | "media";

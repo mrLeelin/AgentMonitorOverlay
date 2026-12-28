@@ -2,6 +2,8 @@ import { isLocalRuntime, supportsIsolatedReply, type LocalRuntime } from "./runt
 import type { Id, Session, Task, Timestamp } from "./entities.js";
 import type { BotLeadOperationReceipt } from "./bot-leads.js";
 import type { BotWorkRoutes } from "./bot-work.js";
+import type { GroupWorkRoutes } from "./bot-group-work.js";
+import type { ExperienceRoutes } from "./experience.js";
 import type { OutcomeRoutes } from "./outcomes.js";
 import type { PracticeRoutes } from "./practices.js";
 
@@ -33,6 +35,8 @@ export function acceptsBotMessages(bot?: BotInput): boolean {
 }
 
 export interface BotPreferences {
+  /** Exclude from automatic managed appointments and borrowed capabilities. */
+  manualAssignmentOnly?: boolean;
   /** A narrower personal scope for local project lookup. Omission follows each project's eligible roster. */
   workProjectIds?: Id[] | null;
   /** Pause self-initiated patrols and deferred work independently of chat and external messages. */
@@ -200,6 +204,7 @@ export interface BotGroup {
 }
 
 export interface BotGroupPost {
+  discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   id: Id;
   text: string;
   targetIds: Id[];
@@ -398,7 +403,7 @@ export interface BotTopicProposal {
 }
 
 import type { ReleaseDelegationRoutes } from "./release-delegation.js";
-export interface BotRoutes extends BotWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes {
+export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes, ExperienceRoutes {
   /** Proposals filed in one Bot chat, newest first; open ones past their time read as expired. */
   "GET /api/sessions/:id/bot-topic-proposals": { req: void; res: BotTopicProposal[] };
   /** accept builds the topic and appoints the Bot as its root lead (same proposal: the same topic); decline sets it aside. */

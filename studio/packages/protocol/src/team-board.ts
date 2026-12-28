@@ -2,6 +2,7 @@ import type { DecisionRequest, FileDiff, Session, SessionItem, Task } from "./en
 import type { BotAutoIntake, BotRequest } from "./bots.js";
 import type { BotLeadTopicTarget } from "./bot-leads.js";
 import type { TaskWorktreeEvidence } from "./worktree-integrations.js";
+import type { WorktreeCheckoutMode } from "./worktrees.js";
 import type { TaskAcceptanceCheck } from "./task-workflow.js";
 import { taskManagement } from "./task-management.js";
 const PLANE_TICKET_CHAT_PREFIX = "s-plane-ticket-";
@@ -18,7 +19,7 @@ export function planeBotTopicTaskCount(tasks: readonly Task[], rootTaskId: strin
   return members.length === treeSize ? treeSize : 0;
 }
 export type PlaneTaskReference = { url: string; number?: string; title?: string; creator?: string; creatorAvatarUrl?: string | null };
-export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string };
+export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string; checkoutMode?: WorktreeCheckoutMode };
 /** Missing selection preserves the independent workflow for existing clients and approved work. */
 export type PlaneBotExecutionChoice =
   | { mode: "independent" }
@@ -147,6 +148,7 @@ export type PlaneBotJob = {
   manualIntake?: boolean;
   useWorktree?: boolean;
   startBranch?: string;
+  checkoutMode?: WorktreeCheckoutMode;
   topicId?: string | null;
   decisions?: DecisionRequest[];
   requests?: Array<Extract<SessionItem, { type: "approval" | "question" }>>;
@@ -481,6 +483,7 @@ export interface GorillaCardIntakeCheck {
   workspaceId: string;
   useWorktree?: boolean;
   startBranch?: string;
+  checkoutMode?: WorktreeCheckoutMode;
 }
 
 export interface TeamBoardHostRoutes {

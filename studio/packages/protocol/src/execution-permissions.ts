@@ -18,9 +18,9 @@ export interface ExecutionPolicy {
   projects: Array<{ workspaceId: Id; path: string; mode: ExecutionMode; leadFollows?: boolean }>;
 }
 export function executionRule(policy: ExecutionPolicy | undefined, workspace: Pick<Workspace, "id" | "path" | "builtin"> | undefined) {
-  if (!policy || !workspace || workspace.builtin) return;
-  const rule = policy.projects.find(p => p.workspaceId === workspace.id);
-  if (rule) return rule.path === workspace.path ? { mode: rule.mode, source: "project" as const, leadFollows: !!rule.leadFollows } : undefined;
+  if (!policy) return;
+  const rule = workspace && !workspace.builtin ? policy.projects.find(p => p.workspaceId === workspace.id) : undefined;
+  if (rule && workspace) return rule.path === workspace.path ? { mode: rule.mode, source: "project" as const, leadFollows: !!rule.leadFollows } : undefined;
   if (policy.defaultMode) return { mode: policy.defaultMode, source: "default" as const, leadFollows: false };
 }
 
@@ -29,7 +29,40 @@ export function executionPermissionId(mode: ExecutionMode, runtime: SessionRunti
   if (runtime === "codex") return mode === "full" ? "full-auto" : mode === "read-only" ? "read-only" : "workspace-write";
   if (runtime === "remote") return;
   if (mode === "full") return runtime === "claude" ? "bypassPermissions" : "full-access";
-  if (mode === "read-only" && runtime === "deepseek") return "read-only";
+  if (mode === "read-only" && runtime === "claude") return "plan";
+  if (mode === "read-only" && (runtime === "deepseek" || runtime === "dsh")) return "read-only";
+  if (mode === "standard" && runtime === "dsh") return "workspace-write";
+}
+
+/** Ordinary desktop sessions only. A project is a ceiling, never a suggestion that an
+ * old client, preset or the target channel's built-in default can silently supersede. */
+export function modelExecution(limit: ExecutionMode, runtime: SessionRuntime, requested?: string): { permission: string; executionMode?: ExecutionMode } | undefined {
+  const native = executionPermissionId(limit, runtime);
+  const read = executionPermissionId("read-only", runtime);
+  if (runtime === "remote") return;
+  if (requested && requested === read) return { permission: read, executionMode: "read-only" };
+  if (!requested && !native && limit === "standard" && read) return { permission: read, executionMode: "read-only" };
+  if (!native) return;
+  if (!requested || requested === native) return { permission: native, executionMode: limit };
+  if (limit !== "full") return;
+  if (requested === executionPermissionId("standard", runtime)) return { permission: requested, executionMode: "standard" };
+  // With full access the person can still choose a native interactive approval mode.
+  return { permission: requested };
+}
+
+export function narrowerExecutionMode(a?: ExecutionMode, b?: ExecutionMode): ExecutionMode | undefined {
+  const order = ["read-only", "limited", "standard", "full"];
+  return !a ? b : !b || order.indexOf(a) <= order.indexOf(b) ? a : b;
+}
+
+/** Old conversations predate executionMode. Preserve their restrictions when changing model channels. */
+export function sessionExecutionMode(options: { permission?: string; executionMode?: ExecutionMode }): ExecutionMode | undefined {
+  if (options.executionMode) return options.executionMode;
+  switch (options.permission) {
+    case "read-only": case "plan": return "read-only";
+    case "workspace-write": case "auto-review": case "sandbox": return "standard";
+    case "full-auto": case "full-access": case "bypassPermissions": return "full";
+  }
 }
 
 export interface ExecutionCard {

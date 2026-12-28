@@ -54,6 +54,8 @@ export * from "./fileRefs.js";
 export * from "./duty.js";
 export * from "./bots.js";
 export * from "./bot-work.js";
+export * from "./bot-group-work.js";
+export * from "./experience.js";
 export * from "./work-search.js";
 export * from "./note-work.js";
 export * from "./bot-team.js";
