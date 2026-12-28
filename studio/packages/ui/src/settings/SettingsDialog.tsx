@@ -6,7 +6,7 @@ import { ModelsPage } from "./ModelsPage.js";
 import { ExecutionPlanPage } from "./ExecutionPlanPage.js";
 import { NetworkPage } from "./NetworkPage.js";
 import { TopicMemoryPage } from "./TopicMemoryPage.js";
-import { LeadPermissionsPage } from "./LeadPermissionsPage.js";
+import { ExecutionPermissionsPage } from "./ExecutionPermissionsPage.js";
 import { RoutingGroupsPage } from "./RoutingGroupsPage.js";
 import { FeaturesSection } from "./FeaturesSection.js";
 import { DevUiSection } from "./DevUi.js";
@@ -39,7 +39,7 @@ import { PromptTemplateManager } from "../attach/PromptTemplateDialog.js";
 import { SkillsPage } from "./SkillsPage.js";
 import { BotsPage } from "../bots/BotsPage.js";
 import type { Session } from "@amo-studio/protocol";
-import { IconArrowDown, IconCheck, IconChevronRight, IconGlobe, IconPlan, IconRead, IconReply, IconSearch, IconShield, IconSparkle, IconTerminal, IconTrash, IconWorktree, IconX } from "../chat/icons.js";
+import { IconArrowDown, IconCheck, IconChevronRight, IconGlobe, IconPlan, IconRead, IconReply, IconSearch, IconShield, IconSparkle, IconTerminal, IconTrash, IconX } from "../chat/icons.js";
 import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
@@ -359,7 +359,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
                   {page === "execution-plan" && <ExecutionPlanPage link={link} settings={settings} />}
                   {page === "topic-memory" && <TopicMemoryPage link={link} profiles={state.profiles} tasks={state.tasks} topics={state.topics} />}
-                  {page === "lead-permissions" && <LeadPermissionsPage link={link} state={state} settings={settings} />}
+                  {page === "lead-permissions" && <ExecutionPermissionsPage link={link} state={state} settings={settings} />}
                   {page === "routing" && <RoutingGroupsPage initialGroupId={startRoutingId} link={link} settings={settings} />}
                   {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
                   {page === "quota" && <QuotaPage link={link} settings={settings} />}
@@ -513,7 +513,6 @@ function NotificationPage() {
 
 function SafetyPage() {
   const workflowPrefs = useWorkflowPrefs();
-  const wtAutoPermId = useId();
   const confirmArchiveId = useId();
   const confirmDeleteId = useId();
   return (
@@ -547,23 +546,6 @@ function SafetyPage() {
             className="settings-switch"
             checked={workflowPrefs.confirmDelete}
             onChange={(e) => setWorkflowPref("confirmDelete", e.target.checked)}
-          />
-        </SettingField>
-      </SettingCard>
-      <SettingCard title="工作树权限">
-        <SettingField
-          icon={<IconWorktree />}
-          iconTone="green"
-          label="独立工作树自动放宽权限"
-          htmlFor={wtAutoPermId}
-          hint="新建任务勾选独立 Git 工作树时，自动切换到该渠道的推荐隔离权限（如自动接受编辑 / 完全访问）；取消工作树时自动恢复。"
-        >
-          <input
-            id={wtAutoPermId}
-            type="checkbox"
-            className="settings-switch"
-            checked={workflowPrefs.worktreeAutoPermission}
-            onChange={(e) => setWorkflowPref("worktreeAutoPermission", e.target.checked)}
           />
         </SettingField>
       </SettingCard>

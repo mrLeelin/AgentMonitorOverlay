@@ -1,6 +1,6 @@
 import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { readWorkflowPrefs, recommendedWorktreePermission } from "../lib/workflowPrefs.js";
+import { EXECUTION_LABELS, executionPermissionId, executionRule, leadFileRule } from "@amo-studio/protocol";
 import { showToast } from "../lib/toast.js";
 import { BackButton } from "../shell/BackButton.js";
 import { type ModelProfile, type Point, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -129,13 +129,18 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const model = choices ? activeModel(choices, selectedModel ? { model: selectedModel } : {}) : undefined;
   const profile = profiles.find((p) => p.id === profileId);
   const runtime = profile?.runtime;
-  const permission = draft.options.permission ?? choices?.defaultPermission;
+  const [resume, setResume] = useState<OutsideSession | null>(null);
+  const projectExecution = executionRule(settings?.executionPolicy, projects.find(p => p.id === draft.projectId));
+  const executionDefault = !localLead && !resume ? projectExecution : undefined;
+  const leadAutoWrite = runtime === "codex" && settings?.leadFilePolicy && draft.projectId && projectExecution?.mode !== "read-only" &&
+    leadFileRule(settings.leadFilePolicy, draft.projectId).mode === "autowrite";
+  const projectPermission = executionDefault && runtime ? executionPermissionId(executionDefault.mode, runtime) : undefined;
+  const permission = draft.options.permission ?? projectPermission ?? choices?.defaultPermission;
   const ultra = useUltraGuard(runtime === "codex" && !localLead ? draft.pick.profileId + "/" + model?.id : null,
     draft.options.effort ?? model?.defaultEffort, permission, model?.defaultEffort,
     effort => update({ options: withEffort(draft.options, effort) }), id => update({ options: { ...draft.options, permission: id } }));
   const fastProps = { fast: model?.fast, value: draft.options.fast ?? choices?.defaultFast, onChange: (fast: boolean) => update({ options: { ...draft.options, fast } }), disabled: busy };
   // 接续已有会话 (2026-11-05): the outside session picked; not kept in the draft (it may be taken on elsewhere meanwhile).
-  const [resume, setResume] = useState<OutsideSession | null>(null);
   const [pickingResume, setPickingResume] = useState(false);
   const goalDisabled = busy || (todoOnly && !draft.goal) || !!resume || hasCapabilities || !supportsGoal(runtime);
   const toggleGoal = () => {
@@ -155,28 +160,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const leadBranch = leadBranchWorkspace ? draft.leadBranch : undefined;
   const switchesLeadBranch = !!leadBranch && !leadWorktreeOn;
   const worktreeActive = !!worktree || leadWorktreeOn;
-  const autoRelaxedPerm = useRef<string | null>(null);
-  useEffect(() => {
-    if (localLead || !choices) return;
-    const enabled = readWorkflowPrefs().worktreeAutoPermission;
-    if (worktree && enabled) {
-      if (!draft.options.permission) {
-        const rec = recommendedWorktreePermission(choices);
-        if (rec) {
-          autoRelaxedPerm.current = rec.id;
-          update({ options: { ...draft.options, permission: rec.id } });
-          showToast({ key: "wt-auto-perm", text: `独立工作树已自动切换权限为「${rec.label}」` });
-        }
-      }
-    } else if (!worktree && autoRelaxedPerm.current && draft.options.permission === autoRelaxedPerm.current) {
-      autoRelaxedPerm.current = null;
-      const next = { ...draft.options };
-      delete next.permission;
-      update({ options: next });
-    }
-    // Only react when worktree isolation toggles or choices load.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!worktree, choices?.defaultPermission, localLead]);
   const localLeadUnavailable = resume ? "取消接续后可新建主控任务。" : worktree ? "取消新建工作树后可新建主控任务。" : !supportsLocalLead(runtime) ? LOCAL_LEAD_MODEL_REQUIRED : "";
 
   useEffect(() => {
@@ -790,9 +773,15 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                     modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={ultra.effort}
                     onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
                 )}
-                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
+                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">{leadAutoWrite
+                  ? projectExecution?.leadFollows ? "主控无冲突时可完全访问" : "主控无冲突时可修改工作目录"
+                  : "主控只读项目，具体修改交给执行任务"}</span> : choices ? (
                   <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
-                    <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => ultra.permission(e.target.value)}>
+                    <IconShield /><select aria-label="权限" value={executionDefault && !draft.options.permission ? "" : permission ?? ""} onChange={e => {
+                      if (e.target.value) ultra.permission(e.target.value);
+                      else { const next = { ...draft.options }; delete next.permission; update({ options: next }); }
+                    }}>
+                      {executionDefault && <option value="">{projectPermission ? "跟随 · " + EXECUTION_LABELS[executionDefault.mode] : "此渠道不支持项目权限"}</option>}
                       {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
                     </select>
                   </label>

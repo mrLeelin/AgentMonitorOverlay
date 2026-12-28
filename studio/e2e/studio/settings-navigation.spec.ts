@@ -101,7 +101,7 @@ test("settings groups default to preferences, allow independent collapse, rememb
   await search.fill("模型");
   await expect(nav.getByRole("tab")).toHaveCount(7);
   await expect(nav.getByRole("tab", { name: "执行清单", exact: true })).toBeVisible();
-  await expect(nav.getByRole("tab", { name: "主控读写权限" })).toHaveCount(0);
+  await expect(nav.getByRole("tab", { name: "执行权限" })).toHaveCount(0);
   await expect(nav.getByRole("tab", { name: /专题记忆/ })).toBeVisible();
   await expect(nav.getByRole("tab", { name: /模型分工/ })).toBeVisible();
   await expect(nav.getByRole("tab", { name: "子会话", exact: true })).toHaveCount(0);
@@ -155,7 +155,7 @@ test("settings reopens the last page and exposes every group's pages", async () 
   const groups = [
     ["使用偏好", ["通知与侧边栏", "对话与快捷键", "外观皮肤", "便签"]],
     ["模型与会话", ["模型与渠道", "模型分工", "执行清单", "专题记忆", "提示词模板", "额度", "数据统计"]],
-    ["项目与权限", ["项目与目录", "工作树管理", "主控读写权限", "操作确认", "Git 编辑器"]],
+    ["项目与权限", ["项目与目录", "工作树管理", "执行权限", "操作确认", "Git 编辑器"]],
     ["工具与自动化", ["Unity 验收", "Bots", "技能展览", "MCP", "值守", "设备连接"]],
     ["系统与数据", ["网络", "功能开关", "测试功能", "数据管理"]],
   ] as const;

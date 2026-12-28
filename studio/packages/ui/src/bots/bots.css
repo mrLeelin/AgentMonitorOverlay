@@ -228,6 +228,8 @@
 .bot-effort-field .effort-trigger { width: 104px; flex-basis: 104px; border: 1px solid var(--border); background: var(--panel-raised); }
 .bot-permission-panel { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); }
 .bot-permission-panel .ptile { max-width: 100%; }
+.bot-chat-permission summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.bot-chat-permission[open] summary { margin-bottom: 6px; }
 .bot-assignment-policy { display: grid; gap: 8px; padding: 10px 0 0; min-width: 0; margin: 4px 0 0; border: 0; border-top: 1px solid var(--border); }
 .bot-assignment-policy legend { padding: 0 8px 0 0; font-weight: 600; }
 .bot-assignment-policy select { width: 100%; padding: 7px 10px; background: var(--panel-raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-m); }

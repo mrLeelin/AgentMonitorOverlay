@@ -274,7 +274,7 @@ const SHORT: Record<string, string> = {
   "auto-review": "交给审查 agent，拿不准再问你",
   "on-request": "agent 觉得有风险时才问",
   "full-auto": "不再询问，命令直接执行",
-  "workspace-write": "沙箱里只能改这个项目",
+  "workspace-write": "能修改工作目录，超出范围先问你",
   "read-only": "沙箱里只读，要改时询问",
   default: "改文件、运行命令前都先问",
   auto: "分类器按风险审批，拿不准再问你",

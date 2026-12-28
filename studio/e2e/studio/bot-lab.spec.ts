@@ -258,7 +258,10 @@ test("station settings keep search and keyboard focus, save notifications and op
     await expect(btn("巡视")).toBeHidden();
     await btn("权限").click();
     const permission = dialog("权限");
+    const chatOptions = permission.locator(".bot-chat-permission summary");
+    await chatOptions.click();
     await expect(permission.locator(".ptile").first()).toBeVisible({ timeout: 15000 });
+    await chatOptions.click();
     await expect.poll(() => permission.evaluate(el => {
       const rect = el.getBoundingClientRect();
       return Math.max(Math.abs(rect.left + rect.width / 2 - innerWidth / 2), Math.abs(rect.top + rect.height / 2 - innerHeight / 2));
@@ -268,6 +271,18 @@ test("station settings keep search and keyboard focus, save notifications and op
     await permission.getByRole("checkbox", { name: "Garden" }).check();
     await expect.poll(async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === mint.id)?.assignmentPolicy?.workspaceIds.length).toBe(1);
     await shot("station-permission");
+    await assignment.selectOption("project");
+    await permission.getByRole("checkbox", { name: "Garden" }).check();
+    await expect.poll(async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === mint.id)?.assignmentPolicy?.mode).toBe("project");
+    await expect(assignment).toHaveValue("project");
+    await shot("station-project-permission");
+    await page.keyboard.press("Escape");
+    await expect(btn("权限")).toHaveAttribute("aria-description", /接单跟随项目 · 聊天/);
+    await btn("权限").click();
+    await expect(assignment).toHaveValue("project");
+    await expect(permission.getByRole("checkbox", { name: "Garden" })).toBeChecked();
+    await permission.getByRole("checkbox", { name: "Garden" }).uncheck();
+    await expect(assignment).toHaveValue("project");
     const done = permission.getByRole("button", { name: "完成" });
     await done.focus();
     await page.keyboard.press("Tab");

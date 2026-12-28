@@ -154,7 +154,7 @@ export function BotCreation({ entry, link, bots, profiles, workspaces, onBot, on
     </label>}
     <BotLocalFields only="project" workspaces={workspaces} draft={draft} change={change} disabled={busy} />
     <BotModelField link={link} profiles={profiles} draft={draft} change={change} disabled={busy} />
-    <p className="settings-hint">默认项目决定主聊天的工作目录。文件读写权限由上面的权限选项控制，主控始终只读。</p>
+    <p className="settings-hint">默认项目决定主聊天的工作目录。聊天和接单各用自己的权限，带队时按主控设置执行。</p>
     {pkg && <SharePreview data={pkg} result={matched} patrol={patrol} onPatrol={setPatrol} disabled={busy} />}
     {problem}
     <footer className="bot-dialog-actions">

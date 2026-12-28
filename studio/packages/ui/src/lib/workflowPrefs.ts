@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
-import type { ProfileChoices } from "@amo-studio/protocol";
 import { readStored, writeStored } from "./stored.js";
 
 const KEYS = {
-  worktreeAutoPermission: "amo.worktreeAutoPermission",
   confirmArchive: "amo.confirmArchive",
   confirmDelete: "amo.confirmDelete",
 } as const;
@@ -15,7 +13,6 @@ const EVENT = "amo:workflowPrefs";
 
 export function readWorkflowPrefs(): WorkflowPrefs {
   return {
-    worktreeAutoPermission: readStored(KEYS.worktreeAutoPermission) !== "0",
     confirmArchive: readStored(KEYS.confirmArchive) !== "0",
     confirmDelete: readStored(KEYS.confirmDelete) !== "0",
   };
@@ -41,16 +38,4 @@ export function useWorkflowPrefs(): WorkflowPrefs {
     };
   }, []);
   return prefs;
-}
-
-/** Recommended relaxed permission when running inside an isolated Git worktree. */
-const WORKTREE_PREFERRED_PERMISSIONS = ["acceptEdits", "full-auto", "full-access"] as const;
-
-export function recommendedWorktreePermission(choices: ProfileChoices | undefined): { id: string; label: string } | null {
-  if (!choices) return null;
-  for (const id of WORKTREE_PREFERRED_PERMISSIONS) {
-    const found = choices.permissions.find((p) => p.id === id);
-    if (found && found.id !== choices.defaultPermission) return { id: found.id, label: found.label };
-  }
-  return null;
 }

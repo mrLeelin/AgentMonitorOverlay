@@ -5,7 +5,7 @@ import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { settingsPageForPlugin } from "../modules/internalPlugins.js";
 import { TaskUnityRuns } from "../settings/unity/TaskUnityRuns.js";
 import { useContentFade } from "../shell/motion.js";
-import { planeTicketChatJobId, TODO_CONTEXT, type Id } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, planeTicketChatJobId, TODO_CONTEXT, type Id } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type NewSessionInput, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { HISTORY_PAGE_SIZE, useReviewItems, useSessionItems } from "../host/useSessionItems.js";
@@ -879,6 +879,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <NewSessionCard
                   link={link}
                   task={task}
+                  workspace={taskWorkspace}
                   profiles={sessionProfiles}
                   busy={busy}
                   localLead={localLead}
@@ -904,7 +905,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 />
               )}
               leadReadOnly={leadReadOnly}
-              lockPermission={!!task.lead && (leadReadOnly || session?.runtime !== "codex")}
+              lockPermission={!!task.lead && (leadReadOnly || !!task.managerTaskId || session?.runtime !== "codex")}
               link={link}
               {...(ownerBot && proposalChatId ? { turnAction: (turnId: string | undefined, latest: boolean) => <BotTopicProposalCards key={`${proposalChatId}:${turnId ?? "latest"}`}
                 link={link} bot={ownerBot} rows={topicProposals} turnId={turnId} latest={latest} onOpenTopic={(proposal) => openCanvas(proposal.topicId!, proposal.taskId!)} onChanged={reloadTopicProposals} /> } : {})}
@@ -1232,7 +1233,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       className="btn-primary small with-icon task-hub-new-session"
                       aria-expanded={executor ? undefined : creating}
                       disabled={!!executor && (busy || !!botBlock)}
-                      title={localLead ? "启动主控会话，只读项目并安排工作" : copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
+                      title={localLead ? "启动主控会话并安排工作" : copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
                       onClick={triggerNewSession}
                       data-testid="new-session-toggle"
                     >
@@ -1265,6 +1266,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                     <NewSessionCard
                       link={link}
                       task={task}
+                      workspace={taskWorkspace}
                       profiles={sessionProfiles}
                       busy={busy}
                       localLead={localLead}
@@ -1373,7 +1375,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <button type="button" className="btn-ghost small" onClick={() => setDescribing(true)}>{task.description ? "编辑" : "添加说明"}</button>
               </div>}
               <div className="task-sidebar-body" tabIndex={0}>
-                {task.holderBot && session && <p className="side-note">当前会话权限 · {sessionChoices?.permissions.find(p => p.id === session.options.permission)?.label ?? session.options.permission ?? "渠道默认"}{task.assignmentMode && <><br />权限来源 · 机器人接单设置</>}</p>}
+                {task.holderBot && session && <p className="side-note">会话基础权限 · {session.options.executionMode ? EXECUTION_LABELS[session.options.executionMode] :
+                  session.options.permission === "workspace-write" ? "可修改工作目录" : sessionChoices?.permissions.find(p => p.id === session.options.permission)?.label ?? session.options.permission ?? "渠道默认"}
+                  {task.assignmentMode && <><br />接单规则 · {task.assignmentMode === "project" ? "跟随项目" : "机器人接单设置"}</>}</p>}
                 {task.originBrief && task.originBrief.workspaceId === task.workspaceId && <details className="task-origin-brief">
                   <summary>来源与背景</summary>
                   <p className="task-sidebar-description-text">{task.originBrief.goal}</p>

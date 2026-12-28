@@ -11,6 +11,8 @@ import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
 import { showToast } from "../lib/toast.js";
+import { EXECUTION_LABELS, type SessionExecutionStatus } from "@amo-studio/protocol";
+import { ExecutionDialog } from "../task/ExecutionDialog.js";
 
 // Under the composer: what the session runs with — model, effort, permissions — each one click away
 // (design/ui-directions/new-task.html, "会话中切换"). Clicking the model or the permissions opens that group above the
@@ -29,6 +31,7 @@ export function SessionOptionsBar({
   presets,
   disabled,
   botChat = false,
+  hasManager = false,
   lockPermission = false,
   lead = false,
   onRequestPatch,
@@ -50,6 +53,7 @@ export function SessionOptionsBar({
   presets: readonly SessionPreset[];
   disabled: boolean;
   botChat?: boolean;
+  hasManager?: boolean;
   lockPermission?: boolean;
   lead?: boolean;
   onRequestPatch?(): void;
@@ -63,6 +67,7 @@ export function SessionOptionsBar({
   taskTag?: React.ReactNode;
 }) {
   const [tray, setTray] = useState<Tray>(null);
+  const [editTask, setEditTask] = useState<string>();
   useFreshModels(link, tray === "model" && profile && profile.runtime === session.runtime ? [profile] : []);
   const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
   const [stagedModelId, setStagedModelId] = useState<string | null>(null);
@@ -71,12 +76,23 @@ export function SessionOptionsBar({
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const mcp = useSessionMcp(link, session);
-  const [leadAccess] = useLiveResource({
+  const [leadAccess, setLeadAccess] = useLiveResource<SessionExecutionStatus>({
     initial: { automatic: false, reserved: false }, reset: true,
-    load: lead && session.runtime === "codex" ? () => call(link, "GET /api/sessions/:id/lead-file-status", { id: session.id }) : null,
-    reloadOn: e => e.type === "settings.updated" || e.type === "bots.changed" || (e.type === "bot-lead.changed" && e.taskId === session.taskId),
-  }, [link, lead, session.id, session.runtime, session.status, session.options.permission]);
+    load: (lead || hasManager) && session.runtime === "codex" ? () => call(link, "GET /api/sessions/:id/lead-file-status", { id: session.id }) : null,
+    reloadOn: e => e.type === "settings.updated" || e.type === "bots.changed" || (e.type === "bot-lead.changed" && e.taskId === session.taskId) ||
+      (e.type === "session.upserted" && e.session.id === session.id) || (e.type === "task.upserted" && (e.task.id === session.taskId || hasManager && !!e.task.lead)),
+    reloadDelay: 120,
+  }, [link, lead, hasManager, session.id, session.runtime, session.status, session.options.permission]);
+  const managed = !lead && hasManager && leadAccess.managed === true;
   const followsPolicy = leadAccess.automatic && session.options.permission === "read-only";
+  async function fixLead(fixed: boolean) {
+    setBusy(true);
+    try {
+      setLeadAccess(await call(link, "PATCH /api/sessions/:id/lead-file-status", { id: session.id }, { fixed }));
+      setTray(null);
+    } catch (e) { setNote({ text: e instanceof Error ? e.message : String(e), error: true }); }
+    finally { setBusy(false); }
+  }
   const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
   const mine = presets.filter((p) => p.profileId === session.profileId && !isHiddenPick(p.profileId, p.options.model));
   const model = choices ? sessionModel(choices, session.options) : undefined;
@@ -180,7 +196,10 @@ export function SessionOptionsBar({
   const setEffort = (effort: string | null) => apply(withEffort(session.options, effort), effort === null ? "已恢复默认强度" : "思考强度已改");
   const setFast = (on: boolean) => void apply(session.options, on ? "Fast 已开" : "Fast 已关", on);
   const fastProps = { fast: supportsFast(session.runtime) ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
-  const setPermission = (id: string) => void apply({ ...session.options, permission: id }, id === "read-only" && leadAccess.automatic ? "已恢复跟随主控读写设置" : `权限换成「${choices?.permissions.find((p) => p.id === id)?.label ?? id}」`);
+  const permissionChoices = choices && lead ? { ...choices, permissions: ["read-only", "workspace-write", "full-auto"].flatMap(id =>
+    choices.permissions.filter(p => p.id === id).map(p => id === "read-only" && leadAccess.automatic ? { ...p, label: "跟随设置" } :
+      id === "workspace-write" ? { ...p, label: EXECUTION_LABELS.limited } : p)) } : choices;
+  const setPermission = (id: string) => void apply({ ...session.options, permission: id }, id === "read-only" && leadAccess.automatic ? "已恢复跟随主控读写设置" : `权限换成「${permissionChoices?.permissions.find((p) => p.id === id)?.label ?? id}」`);
   const offerPatch = lead && !followsPolicy && !leadAccess.reserved && !!onRequestPatch && (session.options.permission === "read-only" || session.options.permission === "plan");
 
   const ultra = useUltraGuard(session.runtime === "codex" && !lockPermission ? session.id + "/" + model?.id : null,
@@ -209,6 +228,10 @@ export function SessionOptionsBar({
   // The model by name also when it is the profile's default ("Opus 5.5", not just "Claude").
   const label = pickLabel(profile, model?.id ?? session.options.model ?? null, model ? [model] : choices?.models);
   const permission = choices?.permissions.find((p) => p.id === (session.options.permission ?? choices.defaultPermission));
+  const permissionLabel = leadAccess.full ? "本轮完全访问" : leadAccess.reserved ? "本轮可写" : leadAccess.fixed ? "固定只读" :
+    followsPolicy ? (session.status === "idle" ? "自动读写" : "本轮只读") : lead && lockPermission ? "只读" :
+    session.options.executionMode ? EXECUTION_LABELS[session.options.executionMode] :
+    (managed || lead) && permission?.id === "workspace-write" ? EXECUTION_LABELS.limited : permission?.label ?? "默认权限";
   const originProfile = session.pendingHandoff ? otherProfiles.find((p) => p.id === session.pendingHandoff?.fromProfileId) : undefined;
   const effectiveStagedModel = handoffChoices?.models.find((m) => m.id === stagedModelId)
     ?? handoffChoices?.models.find((m) => m.isDefault)
@@ -218,6 +241,7 @@ export function SessionOptionsBar({
   return (
     <div className="session-options" ref={box} data-testid="session-options">
       {ultra.dialog}
+      {editTask && <ExecutionDialog link={link} taskId={editTask} onClose={() => setEditTask(undefined)} />}
       {tray === "mcp" && (
         <div className="tray" role="dialog" aria-label="MCP" data-testid="options-tray">
           <SessionMcpTray link={link} session={session} state={mcp.state} onState={mcp.setState} disabled={disabled} />
@@ -234,9 +258,17 @@ export function SessionOptionsBar({
             onClick={() => { setTray(null); onRequestPatch(); }}>
             <strong>单次修改</strong><span>主控保持只读。你看过差异并确认后，Studio 只改一行说明文字。</span>
           </button>}
-          {lead && !lockPermission && <p className="side-note">{session.status === "idle" ? "手动写权限优先，切回基础权限后按「主控读写权限」判断。只读询问除外。" : "请等主控空闲后再调整权限。"}</p>}
-          {!lockPermission && <PermissionTiles preserveOrder={lead} choices={lead ? { ...choices, permissions: ["read-only", "workspace-write", "full-auto"].flatMap(id => choices.permissions.filter(p => p.id === id).map(p => id === "read-only" && leadAccess.automatic ? { ...p, label: "跟随设置" } : p)) } : choices}
-            descriptions={lead ? { "read-only": leadAccess.automatic ? "跟随设置，工作回合可自动读写" : "默认只读，Git 操作另按任务规则", "workspace-write": "允许修改当前工作区文件", "full-auto": "高风险，无沙箱限制，不再询问" } : undefined}
+          {lead && hasManager && <p className="side-note">下级主控保持只读。请从总主控调整执行卡。</p>}
+          {session.taskId && !session.startedBy && (managed || (lead && !lockPermission && !hasManager)) && <button type="button" className="execution-open" data-testid="execution-open"
+            onClick={() => { setTray(null); setEditTask(session.taskId!); }}><strong>{lead ? "调整下级执行卡" : "调整本卡执行权限"}</strong><span>查看范围 →</span></button>}
+          {managed && <p className="side-note">{session.startedBy ? "同卡协作助手固定只读。" :
+            (leadAccess.pending ? "本批权限等待生效。 " : "") + leadAccess.source + " · 命令" + (leadAccess.network ? "可联网" : "断网") +
+              (session.options.permission === "workspace-write" ? session.options.executionMode === "standard" ? "。可申请单次命令批准。" : "。沙箱外命令直接拒绝，可能无法启动浏览器。" : "。")}</p>}
+          {lead && !lockPermission && <p className="side-note">{session.status === "idle" ? "下方只改主控自己。手动写入会阻止同一工作树上的可写派工。" : "主控自己的权限等本轮结束后再改。"}</p>}
+          {lead && !lockPermission && session.options.permission === "read-only" && <button type="button" className="link-btn" disabled={busy || session.status !== "idle"}
+            onClick={() => void fixLead(!leadAccess.fixed)}>{leadAccess.fixed ? "恢复跟随设置" : "本会话固定只读"}</button>}
+          {!lockPermission && !managed && !leadAccess.fixed && permissionChoices && <PermissionTiles preserveOrder={lead} choices={permissionChoices}
+            descriptions={lead ? { "read-only": leadAccess.automatic ? "跟随设置，工作回合可自动读写" : "默认只读，Git 操作另按任务规则", "workspace-write": "能修改工作目录，超出范围直接拒绝", "full-auto": "高风险，无沙箱限制，不再询问" } : undefined}
             value={session.options.permission ?? null} onChange={ultra.permission} disabled={busy || lead && session.status !== "idle"} />}
           <SandboxHint
             link={link}
@@ -438,7 +470,7 @@ export function SessionOptionsBar({
           </div>
         </div>
       )}
-      <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model })}>
+      <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model }, permissionLabel)}>
         <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"} onOpenTicket={onOpenTicket} assignWork={assignWork}
           goal={goal} references={references} />
         {taskTag}
@@ -477,13 +509,13 @@ export function SessionOptionsBar({
           className="seg-btn"
           aria-expanded={tray === "permission"}
           disabled={disabled || !choices || (lockPermission && !offerPatch)}
-          title={offerPatch ? "主控权限与单次修改" : lockPermission ? "主控会话只读项目" : undefined}
+          title={offerPatch ? "执行权限与单次修改" : lockPermission ? "主控会话只读项目" : "执行权限"}
           onClick={() => setTray((t) => (t === "permission" ? null : "permission"))}
           data-testid="switch-permission"
-          data-risky={permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS) || undefined}
+          data-risky={leadAccess.full || permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS) || undefined}
         >
           <IconShield />
-          <span>{leadAccess.reserved ? "本轮可写" : followsPolicy ? (session.status === "idle" ? "自动读写" : "本轮只读") : lead && lockPermission ? "只读" : permission?.label ?? "默认权限"}</span>
+          <span>{permissionLabel}</span>
         </button>
         {session.runtime !== "remote" && (
           <button

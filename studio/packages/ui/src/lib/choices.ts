@@ -205,12 +205,12 @@ export function sessionModel(choices: ProfileChoices, options: SessionOptions): 
 }
 
 /** "GPT-6.1 Sol · 高 · 逐条询问" — what a session runs with, defaults filled in. */
-export function optionsSummary(choices: ProfileChoices | null, options: SessionOptions): string {
+export function optionsSummary(choices: ProfileChoices | null, options: SessionOptions, permissionLabel?: string): string {
   if (!choices) return [options.model, options.effort && effortLabel(options.effort)].filter(Boolean).join(" · ") || "默认";
   const model = activeModel(choices, options);
   const effort = options.effort ?? model?.defaultEffort;
   const permission = choices.permissions.find((p) => p.id === (options.permission ?? choices.defaultPermission));
-  return [model?.label ?? options.model ?? "默认模型", effort ? effortLabel(effort) : null, permission?.label].filter(Boolean).join(" · ");
+  return [model?.label ?? options.model ?? "默认模型", effort ? effortLabel(effort) : null, permissionLabel ?? permission?.label].filter(Boolean).join(" · ");
 }
 
 export const sameOptions = (a: SessionOptions, b: SessionOptions) => (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "") && (a.permission ?? "") === (b.permission ?? "");

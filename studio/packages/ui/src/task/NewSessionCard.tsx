@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { ModelProfile, NewSessionInput, SessionOptions, Task } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, executionPermissionId, executionRule, leadFileRule, type ModelProfile, type NewSessionInput, type SessionOptions, type Task, type Workspace } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { defaultProfile, pickable, rememberProfile, repick } from "../lib/profiles.js";
@@ -24,6 +24,7 @@ export interface RemoteSessionSpec {
 export interface NewSessionCardProps {
   link: HostLink;
   task: Task;
+  workspace?: Workspace;
   profiles: readonly ModelProfile[];
   busy: boolean;
   localLead?: boolean;
@@ -102,7 +103,7 @@ function RemoteNewSessionCard({
  * Wide new-session card (2026-12-22): reuses the same model, effort, Fast and permission controls as NewTaskPage so
  * starting another session never gets squeezed inside the narrow right sidebar.
  */
-export function NewSessionCard({ link, task, profiles, busy, localLead = false, firstMessage, supplement, remote, variant, onStart, onCancel }: NewSessionCardProps) {
+export function NewSessionCard({ link, task, workspace, profiles, busy, localLead = false, firstMessage, supplement, remote, variant, onStart, onCancel }: NewSessionCardProps) {
   const [pick, setPick] = useState<ModelPick>(() => ({ profileId: defaultProfile(profiles)?.id ?? "", model: null }));
   const [options, setOptions] = useState<SessionOptions>({});
   const [drawer, setDrawer] = useState(false);
@@ -127,7 +128,13 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
   const profile = profiles.find((p) => p.id === pick.profileId);
   const runtime = profile?.runtime;
   const model = choices ? activeModel(choices, pick.model ? { model: pick.model } : {}) : undefined;
-  const permission = options.permission ?? choices?.defaultPermission;
+  const project = executionRule(settings?.executionPolicy, workspace);
+  const leadWrite = runtime === "codex" && !task.managerTaskId && settings?.leadFilePolicy && project?.mode !== "read-only" &&
+    leadFileRule(settings.leadFilePolicy, task.workspaceId).mode === "autowrite";
+  const rule = !task.lead && !task.managerTaskId && !task.holderBot && !task.botId && !task.remote ? project : undefined;
+  const native = rule && runtime ? executionPermissionId(rule.mode, runtime) : undefined;
+  const inherited = rule ? (native ? "跟随 · " + EXECUTION_LABELS[rule.mode] : "此渠道不支持项目权限") : task.managerTaskId ? "按本卡设置" : undefined;
+  const permission = options.permission ?? native ?? (inherited ? undefined : choices?.defaultPermission);
 
   const ultra = useUltraGuard(
     runtime === "codex" && !localLead ? `${pick.profileId}/${model?.id}` : null,
@@ -301,7 +308,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
           ) : null}
 
           {localLead ? (
-            <span className="drawer-note">主控只读项目，具体修改交给执行任务</span>
+            <span className="drawer-note">{leadWrite ? (project?.leadFollows ? "主控无冲突时可完全访问" : "主控无冲突时可修改工作目录") : "主控只读项目，具体修改交给执行任务"}</span>
           ) : choices ? (
             <label
               className="composer-permission"
@@ -310,10 +317,14 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
               <IconShield />
               <select
                 aria-label="权限"
-                value={permission ?? ""}
+                value={inherited && !options.permission ? "" : permission ?? ""}
                 disabled={busy}
-                onChange={(e) => ultra.permission(e.target.value)}
+                onChange={e => {
+                  if (e.target.value) ultra.permission(e.target.value);
+                  else setOptions(({ permission: _override, ...rest }) => rest);
+                }}
               >
+                {inherited && <option value="">{inherited}</option>}
                 {choices.permissions.map((p) => (
                   <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>
                     {p.label}

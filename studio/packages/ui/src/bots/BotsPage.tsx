@@ -451,7 +451,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
         }}>
         <header className="station-detail-header">
           <DialogIcon aria-hidden="true" />
-          <div><h3>{dialog[0]}</h3><span>{draft.name}　/　{botSettingsTabs.find(([key]) => key === section)?.[1]}</span></div>
+          <div><h3>{dialog[0]}</h3><span><BotAvatar botId={null} name={draft.name} avatar={draft.avatar} size={18} /> {draft.name}　/　{botSettingsTabs.find(([key]) => key === section)?.[1]}</span></div>
           <button type="button" className="bot-icon-button" aria-label="返回 Bot 设置" onClick={closeDetail} disabled={busy}><X size={18} /></button>
         </header>
         {renderEditor(section, detail)}

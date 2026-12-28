@@ -164,7 +164,7 @@ export function QuickStart({
             {project && rows.preferred.includes(project.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
             <span aria-hidden="true">▾</span>
           </button>
-          {topic && <label className="quick-pick quick-lead" title={canLead ? "主控只读项目，负责派工和验收" : LOCAL_LEAD_MODEL_REQUIRED}>
+          {topic && <label className="quick-pick quick-lead" title={canLead ? "主控负责派工和验收，读写范围按执行权限设置" : LOCAL_LEAD_MODEL_REQUIRED}>
             <input type="checkbox" checked={!!draft.localLead} disabled={busy || (!draft.localLead && !canLead)} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="quick-lead" />
             主控任务
           </label>}

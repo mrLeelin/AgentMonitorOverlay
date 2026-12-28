@@ -225,7 +225,7 @@ function LeadPermissionsForm({
   return (
     <div className="lp-root" data-testid="lead-permissions-page">
       <div className="lp-intro-bar">
-        <p className="lp-intro-copy">仅对 Codex 主控的工作回合生效，修改自动保存。单次手动授权始终优先。</p>
+        <p className="lp-intro-copy">只管主控自己改文件。主控只读时，仍可派出已授权的执行卡。手动权限在当前会话持续有效。</p>
         <div className="lp-intro-meta">
           {savedHint && <span className="lp-badge is-write" role="status" data-testid="lp-saved-toast">已自动保存</span>}
           <span className="lp-intro-summary" aria-live="polite" data-testid="lp-summary-counts">
@@ -268,7 +268,7 @@ function LeadPermissionsForm({
         <div className="lp-default-row">
           <div className="lp-row-copy">
             <strong>我亲自委托的机器人（机器人默认）</strong>
-            <small>仅对你亲自指派带队的机器人生效；选「自动读写」可覆盖项目只读。</small>
+            <small>只管你亲自指派带队的机器人。项目执行权限为只读时，主控不会自动修改文件。</small>
           </div>
           <div className="settings-seg" role="group" aria-label="机器人默认">
             {(["project", "readonly", "autowrite"] as const).map((mode) => (
@@ -292,17 +292,17 @@ function LeadPermissionsForm({
         <summary>
           <span className="lp-protect-lead">
             <IconShield />
-            <span>哪些情况固定只读？（自动接单、下级主控、执行卡修改期间等）</span>
+            <span>主控什么时候不能自动修改文件？</span>
           </span>
           <span className="lp-protect-chevron" aria-hidden="true">
             <IconChevronDown />
           </span>
         </summary>
         <ul className="lp-protect-list">
-          <li><strong>机器人自动接单</strong>、<strong>下级主控</strong>以及<strong>非 Codex 渠道</strong>始终只读，需要改文件时由主控派执行卡。</li>
-          <li>同一工作树有执行卡正在修改、或后台命令仍在运行时，主控自动切回只读，防止冲突。</li>
+          <li><strong>自动接单的主控</strong>、<strong>下级主控</strong>以及<strong>非 Codex 主控</strong>不使用自动读写。</li>
+          <li>同一工作树有未完成的可写卡（含待办和待验收）、终端或后台命令时，主控保持只读。</li>
           <li>「只问本条」、系统通知/自动唤醒、验收与等待你确认交付期间保持只读。</li>
-          <li>这里只管理工作区文件读写；联网、Git 提交与验收另有独立规则。</li>
+          <li>这里只管主控的文件读写。命令联网、Git 提交与验收另有规则。</li>
         </ul>
       </details>
 

@@ -310,7 +310,7 @@ test("automatically saves Bot settings across tabs, Bot switches and window size
   const roster = settings.getByRole("group", { name: "Bot 列表" });
   const tabs = settings.getByRole("navigation", { name: "Bot 设置分区" });
   await roster.getByRole("button", { name: "审核员", exact: true }).click();
-  await expect(settings.getByRole("button", { name: "执行权限 只读" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "执行权限 接单按原规则 · 聊天只读" })).toBeVisible();
   await expect(roster.getByRole("button", { name: "审核员2", exact: true })).toBeInViewport();
   await screenshot(app, "studio", "bots-settings-layout-light", page);
   await settings.getByRole("button", { name: "长期记忆 MEMORY.md" }).click();
@@ -374,7 +374,7 @@ test("automatically saves Bot settings across tabs, Bot switches and window size
   await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
   const first = roster.getByRole("button", { name: "审核员", exact: true });
   await first.click();
-  await expect(settings.getByRole("button", { name: "执行权限 只读" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "执行权限 接单按原规则 · 聊天只读" })).toBeVisible();
   await tabs.getByRole("button", { name: "运行配置", exact: true }).click();
   await screenshot(app, "studio", "bots-settings-autosave-dark", page);
   await tabs.getByRole("button", { name: "角色与记忆", exact: true }).click();
@@ -807,7 +807,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(settings.getByTestId("effort-label")).toHaveText("低");
   const permissions = settings.getByRole("group", { name: "权限", exact: true });
   await expect(settings.getByText("同渠道主聊天下一轮生效", { exact: true })).toBeVisible();
-  await permissions.getByRole("button", { name: /^工作区可写/ }).click();
+  await permissions.getByRole("button", { name: /^标准开发/ }).click();
   await modelTrigger.click();
   await drawer.getByRole("tab", { name: "Mock Claude" }).click();
   await drawer.getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude-b", exact: true }).click();
@@ -822,8 +822,8 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(picker.getByRole("button", { name: "Fast 加速" })).toHaveAttribute("aria-pressed", "true");
   await screenshot(app, "studio", "bot-effort-slider", page);
   await slider.press("Escape");
-  await permissions.getByRole("button", { name: /^工作区可写/ }).click();
-  await expect(permissions.getByRole("button", { name: /^工作区可写/ })).toHaveAttribute("aria-pressed", "true");
+  await permissions.getByRole("button", { name: /^标准开发/ }).click();
+  await expect(permissions.getByRole("button", { name: /^标准开发/ })).toHaveAttribute("aria-pressed", "true");
   await screenshot(app, "studio", "bot-permission-tiles", page);
   await expect(settings.getByText("已自动保存")).toBeVisible();
   const [bot] = await studio.api<StudioBot[]>("GET", "/api/bots");
@@ -1386,7 +1386,7 @@ test("the Bots section folds independently and remembers sorting and filters", a
   await expect(askBeforeReset).toBeEnabled();
   await settings.getByRole("button", { name: "Alpha", exact: true }).click();
   await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "运行配置" }).click();
-  await settings.getByRole("group", { name: "权限", exact: true }).getByRole("button", { name: /^工作区可写/ }).click();
+  await settings.getByRole("group", { name: "权限", exact: true }).getByRole("button", { name: /^标准开发/ }).click();
   await settings.getByRole("button", { name: "新建主聊天" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(settings).toHaveCount(0);

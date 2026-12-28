@@ -20,7 +20,7 @@ test("current Bot lead can change its work sandbox without losing the conversati
     const change = page.getByTestId("switch-permission");
     await expect(change).toContainText("只读");
     await expect(page.getByRole("checkbox", { name: /本条继续工作/ })).toHaveCount(0);
-    for (const [name, permission] of [["工作区可写", "workspace-write"], ["只读", "read-only"]] as const) {
+    for (const [name, permission] of [["仅限工作目录", "workspace-write"], ["只读", "read-only"]] as const) {
       await change.click();
       const tray = page.getByTestId("options-tray");
       await expect(tray.locator(".ptile")).toHaveCount(3);

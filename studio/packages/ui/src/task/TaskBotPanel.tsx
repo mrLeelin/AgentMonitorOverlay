@@ -462,10 +462,10 @@ export function TaskBotPanel({
               <div className="tbp-identity">
                 <div className="tbp-name-row">
                   <strong className="tbp-name">{term ? term.name : role}</strong>
-                  <span className="tbp-role-tag" data-lead="true">{term ? `${role} · 只读带队` : "本地只读主控"}</span>
+                  <span className="tbp-role-tag" data-lead="true">{term ? role : "本地主控"}</span>
                 </div>
                 {activeBot?.purpose && <p className="tbp-purpose">{activeBot.purpose.split("\n")[0]}</p>}
-                {localLead && live && <p className="tbp-purpose">只读项目，负责拆解执行卡并验收交付。</p>}
+                {localLead && live && <p className="tbp-purpose">负责派工和验收，读写范围见会话下方的执行权限。</p>}
               </div>
             </div>
 

@@ -1,0 +1,113 @@
+import { useState } from "react";
+import { EXECUTION_HINTS, EXECUTION_LABELS, type ExecutionBatch, type ExecutionChange, type ExecutionMode } from "@amo-studio/protocol";
+import { call, type HostLink } from "../host/client.js";
+import { useLiveResource } from "../host/live.js";
+import { Modal } from "../lib/Modal.js";
+import { ConfirmDialog } from "../lib/ConfirmDialog.js";
+import { BotAvatar } from "../bots/BotAvatar.js";
+import "../settings/execution-permissions.css";
+
+type Preview = { request: ExecutionChange; lines: string[]; full: boolean };
+const modeName = (mode?: ExecutionMode) => mode ? EXECUTION_LABELS[mode] : "沿用原设置";
+const label = (value: ExecutionMode, network: boolean) => modeName(value) + (value === "full" ? "（可联网）" : network ? "（沙箱可联网）" : "（沙箱断网）");
+
+export function ExecutionDialog({ link, taskId, onClose }: { link: HostLink; taskId: string; onClose(): void }) {
+  const [problem, setProblem] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<Preview>();
+  const [selected, setSelected] = useState([taskId]);
+  const [choice, setMode] = useState<ExecutionMode>();
+  const [future, setFuture] = useState(false);
+  const [data, setData, reload] = useLiveResource<ExecutionBatch | null>({
+    initial: null, reset: true, load: () => call(link, "GET /api/tasks/:id/execution", { id: taskId }),
+    onError: e => setProblem(e instanceof Error ? e.message : String(e)),
+    reloadOn: e => e.type === "settings.updated" || e.type === "task.upserted" || e.type === "session.upserted",
+    reloadDelay: 200,
+  }, [link, taskId]);
+  const cards = data?.cards ?? [];
+  const suggested = data?.scopeId === taskId ? data.future ?? data.project : undefined;
+  const mode = choice ?? (suggested && suggested !== "read-only" ? suggested : "standard");
+  const checked = cards.filter(c => selected.includes(c.id) && !c.blocked);
+  const affected = checked.filter(c => checked.length === 1 || c.mode !== mode);
+  const pinned = checked.some(c => c.fixed);
+  const exceeds = (c: ExecutionBatch["cards"][number]) => c.ceiling === "read-only" || c.ceiling === "limited" && mode !== "limited" || c.ceiling === "standard" && mode === "full";
+  function plan(action: ExecutionChange["action"]) {
+    if (!data) return;
+    const revision = data.revision;
+    const changes = action === "undo" ? data.last?.restore ?? [] : action === "apply" ? affected.map(c => ({ id: c.id, mode })) : [];
+    const lines = changes.flatMap(change => {
+      const c = cards.find(row => row.id === change.id);
+      return c ? [c.title + " · " + label(c.mode, c.network) + " → " + label(change.mode, c.sandboxNetwork) + (action === "apply" && checked.length === 1 ? "（单独固定）" : "") + (c.busy ? "，等待本轮结束" : "")] : [];
+    });
+    const next = action === "clearFuture" ? null : action === "undo" ? data.last?.future : action === "apply" && future ? mode : undefined;
+    if (next !== undefined) lines.push("此任务以后新派的开发卡 · " + modeName(data.future ?? data.project) + " → " + modeName(next ?? data.project));
+    if (action === "cancel") {
+      lines.push("取消待生效的修改 · " + data.pending?.summary);
+      for (const c of cards) if (data.pending?.ids.includes(c.id)) lines.push(c.title + " · 保留" + label(c.mode, c.network));
+    }
+    if (action === "undo" && data.last) lines.unshift("撤销 " + new Date(data.last.at).toLocaleString() + " 的调整 · " + data.last.summary);
+    setPreview({ request: action === "apply" ? { action, ids: checked.map(c => c.id), mode, revision, future, replaceFixed: pinned } : { action, revision },
+      lines, full: changes.some(c => c.mode === "full") || (next !== undefined && (next ?? data.project) === "full") });
+  }
+  async function submit(change: Preview) {
+    setSaving(true);
+    setProblem("");
+    try {
+      setData(await call(link, "PATCH /api/tasks/:id/execution", { id: taskId }, change.request));
+      setFuture(false);
+      setSelected([]);
+    } catch (e) { setProblem(e instanceof Error ? e.message : String(e)); reload(); }
+    finally { setSaving(false); setPreview(undefined); }
+  }
+  return <Modal portal label="执行权限" className="execution-modal" testId="execution-dialog" onClose={onClose} busy={saving}>
+    <div className="execution-head"><strong className="modal-title">执行权限</strong><button type="button" className="btn-ghost small" onClick={onClose}>关闭</button></div>
+    {problem && <p className="error" role="alert">{problem}</p>}
+    {!data && !problem && <p>正在读取执行卡…</p>}
+    {data && <>
+      <p className="settings-hint">只调整选中的开发卡。主控自己和只读审核不变。</p>
+      {data.pending ? <div className="execution-receipt" role="status">
+        {data.pending.reason ? "未生效 · " + data.pending.reason : "待生效 · " + data.pending.summary + "。等本轮和后台命令结束后整批应用。"}
+        {data.pending.rootOnly ? <span>请从总主控查看整批范围。</span> : <button className="link-btn" onClick={() => plan("cancel")}>取消整批</button>}</div> :
+        <div className="execution-head">
+          <label>调整为<select className="field" aria-label="调整为" value={mode} onChange={e => setMode(e.target.value as ExecutionMode)}>
+            {(["limited", "standard", "full"] as const).map(m => <option key={m} value={m}>{EXECUTION_LABELS[m]}</option>)}
+          </select></label>
+          {data.scopeId === taskId && <>
+            <button className="link-btn" onClick={() => setSelected(cards.filter(c => !c.blocked && !c.fixed && !exceeds(c)).map(c => c.id))}>选中未固定卡</button>
+            <button className="link-btn" onClick={() => { setSelected([]); setFuture(false); }}>清空</button>
+          </>}
+        </div>}
+      {!data.pending && <p className="settings-hint">{EXECUTION_HINTS[mode]}</p>}
+      <div className="execution-cards">
+        {!cards.length && <p className="settings-hint">还没有未完成的执行卡。</p>}
+        {cards.map(c => <label key={c.id} className="execution-check">
+          <input type="checkbox" checked={data.pending ? data.pending.ids.includes(c.id) : !!checked.find(row => row.id === c.id)}
+            disabled={!!c.blocked || !!data.pending || !selected.includes(c.id) && (exceeds(c) || checked.length > 0 && (pinned || c.fixed))}
+            onChange={e => { setSelected(e.target.checked ? [...selected, c.id] : selected.filter(id => id !== c.id)); if (c.fixed) setFuture(false); }} />
+          <span>{c.title}<small>{c.holder && <><BotAvatar botId={null} name={c.holder.name} avatar={c.holder.avatar} size={16} /> {c.holder.name} · </>}
+            {c.blocked ?? (label(c.mode, c.network) + " · " + c.source + (c.fixed ? "（已固定）" : "") + (c.busy ? " · 运行中" : ""))}
+            {!c.blocked && !data.pending && exceeds(c) && " · 超过机器人接单范围"}
+            {c.pending && " → " + modeName(c.pending)}</small></span>
+        </label>)}
+      </div>
+      {!data.pending && <>
+        {data.scopeId === taskId && <label className="execution-check"><input type="checkbox" disabled={pinned} checked={future} onChange={e => setFuture(e.target.checked)} />本任务以后新派的同项目开发卡也用此权限</label>}
+        {data.future && data.scopeId === taskId && <div className="execution-head">后续派工 · {modeName(data.future)}
+          <button type="button" className="link-btn" onClick={() => plan("clearFuture")}>恢复项目规则</button></div>}
+        <div className="execution-head"><small>已选 {checked.length} 张{checked.length === 1 ? " · 单独调整后将固定" : checked.length > 1 ? " · " + affected.length + " 张会改变" : ""}</small>
+          <button className="btn-primary small" type="button" disabled={checked.some(exceeds) || !affected.length && !future} onClick={() => plan("apply")}>预览变更</button></div>
+      </>}
+      {data.notice && <p className="settings-hint" role="status">{data.notice}</p>}
+      {data.last && !data.pending && <div className="execution-receipt" role="status">上次生效 · {data.last.summary}
+        {data.last.canUndo && <button type="button" className="link-btn" onClick={() => plan("undo")}>撤销最近一批</button>}</div>}
+      {!!data.history?.length && <details><summary>最近调整</summary>{data.history.map((h, i) =>
+        <div key={i} className="execution-log"><strong>{new Date(h.at).toLocaleString()} · {h.summary}</strong>{h.lines.map((line, k) => <small key={k}>{line}</small>)}</div>)}</details>}
+    </>}
+    {preview && <ConfirmDialog title={preview.request.action === "cancel" ? "取消待生效修改" : "确认执行权限"} action="确认" danger={preview.full} busy={saving}
+      onCancel={() => setPreview(undefined)} onConfirm={() => void submit(preview)}>
+      {preview.full && <p>{EXECUTION_HINTS.full}</p>}
+      <div className="execution-preview-lines">{preview.lines.map((s, i) => <div key={i}>{s}</div>)}</div>
+      <p>保留原对话，在首次或下轮工作时核对。已有审批不会被自动通过。</p>
+    </ConfirmDialog>}
+  </Modal>;
+}

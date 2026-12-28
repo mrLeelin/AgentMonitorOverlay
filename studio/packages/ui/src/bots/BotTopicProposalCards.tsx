@@ -39,7 +39,7 @@ export function BotTopicProposalCards({ link, bot, rows, turnId, latest, onOpenT
           ? <button type="button" className="btn-primary small" onClick={() => onOpenTopic(proposal)}>打开专题</button>
           : open && <>
             <button type="button" className="btn-primary small" disabled={!!busy || !bot.enabled} data-testid="bot-topic-proposal-accept"
-              title={!bot.enabled ? "Bot 已暂停" : "建好专题，由这个 Bot 当只读主控"} onClick={() => void settle(proposal, "accept")}>同意，开专题</button>
+              title={!bot.enabled ? "Bot 已暂停" : "建好专题，由这个机器人按主控设置带队"} onClick={() => void settle(proposal, "accept")}>同意，开专题</button>
             <button type="button" className="btn-ghost small" disabled={!!busy} onClick={() => void settle(proposal, "decline")}>不用了</button>
           </>}
       </div>

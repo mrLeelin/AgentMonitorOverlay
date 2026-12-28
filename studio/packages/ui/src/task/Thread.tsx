@@ -1274,7 +1274,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar choices={choices}
+              <SessionOptionsBar choices={choices} hasManager={!!task?.managerTaskId}
                 onRequestPatch={task?.lead && !readOnly && !isRemote && !goalMode && !assignment.busy ? () => {
                   const prefix = "请用 task_patch_propose 提议单次修改说明文档，等我确认后再应用。";
                   setDraft(d => d.startsWith(prefix) ? d : prefix + "\n" + d);
