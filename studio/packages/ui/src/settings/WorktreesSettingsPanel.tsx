@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 import { FolderGit2, GitBranch, Play, Recycle, RotateCcw } from "lucide-react";
 import {
   DEFAULT_WORKTREE_CLEANUP_SETTINGS,
-  DEFAULT_WORKTREE_SETTINGS,
   PLANE_WORKTREE_RETENTION_DAYS,
   isCommon,
   type Id,
   type PlaneWorktreeRetentionDays,
   type WorktreeBranchNaming,
-  type WorktreeCheckoutMode,
   type WorktreeCleanupResult,
   type WorktreeDirtyPolicy,
   type WorktreeProjectCleanupMode,
@@ -21,6 +19,8 @@ import { call, type HostLink } from "../host/client.js";
 import { pickDirectory } from "../folders/FolderPicker.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { SparsePolicyDialog, sparseSummary } from "./SparsePolicyDialog.js";
+import { CheckoutModePicker, checkoutLabel } from "../worktrees/CheckoutModePicker.js";
+import { saveWorktreeSettings } from "./worktreeSettings.js";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -60,11 +60,11 @@ const PROJECT_CLEANUP_HINTS: Record<WorktreeProjectCleanupMode, string> = {
   disabled: "此项目不自动清理工作树。",
 };
 
-function cloneSettings(input?: WorktreeSettings): WorktreeSettings {
-  const base = input ?? DEFAULT_WORKTREE_SETTINGS;
+function cloneSettings(base: WorktreeSettings): WorktreeSettings {
   const projects: Record<Id, WorktreeProjectOverride> = {};
   for (const [id, ov] of Object.entries(base.projects ?? {})) projects[id] = { ...ov };
   return {
+    checkoutMode: base.checkoutMode,
     location: base.location ?? "",
     startFromRemote: base.startFromRemote ?? true,
     submodules: base.submodules ?? "none",
@@ -91,15 +91,16 @@ function DayStepper({ value, min, max = 365, disabled, label, onChange }: {
 
 export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays, onCleaned, onOpenReclaim }: {
   link: HostLink;
-  value?: WorktreeSettings;
+  value: WorktreeSettings;
   workspaces: Workspace[];
   retentionDays?: PlaneWorktreeRetentionDays | null;
   onCleaned?: () => void;
   onOpenReclaim?: () => void;
 }) {
-  const [draft, setDraft] = useState<WorktreeSettings>(() => cloneSettings(value));
+  const [pending, setPending] = useState<WorktreeSettings>();
+  const draft = pending ?? value;
   const [scope, setScope] = useState<"" | Id>("");
-  const [editingPolicy, setEditingPolicy] = useState(false);
+  const [editingPolicy, setEditingPolicy] = useState<WorktreeSettings>();
   const [createAdvanced, setCreateAdvanced] = useState(false);
   const [cleanupAdvanced, setCleanupAdvanced] = useState(false);
   const [locationInput, setLocationInput] = useState(draft.location);
@@ -109,10 +110,8 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
 
   useEffect(() => {
-    const next = cloneSettings(value);
-    setDraft(next);
-    setLocationInput(next.location);
-    setPrefixInput(scope ? (next.projects[scope]?.branchPrefix ?? next.branchPrefix) : next.branchPrefix);
+    setLocationInput(value.location);
+    setPrefixInput(scope ? (value.projects[scope]?.branchPrefix ?? value.branchPrefix) : value.branchPrefix);
   }, [value, scope]);
 
   const gitProjects = workspaces.filter((w) => !isCommon(w) && !w.archivedAt);
@@ -124,33 +123,32 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
   const effectiveProjectCleanup = projectOverride?.autoCleanup ?? "inherit";
   const hasProjectOverrides = !!(projectOverride && Object.keys(projectOverride).length > 0);
 
-  async function save(next: WorktreeSettings, okText?: string) {
-    setDraft(next);
+  async function save(next: WorktreeSettings, okText?: string, expected = value) {
+    setPending(next);
     setSaving(true);
     setStatus(undefined);
     try {
-      const updated = await call(link, "PUT /api/settings", {}, { worktrees: next });
-      if (updated.worktrees) setDraft(cloneSettings(updated.worktrees));
+      await saveWorktreeSettings(link, expected, next);
       if (okText) setStatus({ text: okText });
     } catch (error) {
       setStatus({ text: errorText(error), error: true });
-      setDraft(cloneSettings(value));
       return errorText(error);
     } finally {
+      setPending(undefined);
       setSaving(false);
     }
   }
 
-  async function patchProject(patch: Partial<WorktreeProjectOverride>, okText?: string) {
+  async function patchProject(patch: Partial<WorktreeProjectOverride>, okText?: string, expected = value) {
     if (!scope) return;
-    const next = cloneSettings(draft);
+    const next = cloneSettings(expected);
     const current = { ...(next.projects[scope] ?? {}), ...patch };
     for (const [k, v] of Object.entries(current)) {
       if (v === undefined) delete current[k as keyof WorktreeProjectOverride];
     }
     if (Object.keys(current).length) next.projects[scope] = current;
     else delete next.projects[scope];
-    return save(next, okText);
+    return save(next, okText, expected);
   }
 
   function clearProjectOverrides() {
@@ -192,10 +190,11 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
   }
 
   async function savePlaneRetention(days: PlaneWorktreeRetentionDays | null) {
+    if (retentionDays === undefined) return;
     setSaving(true);
     setStatus(undefined);
     try {
-      await call(link, "PUT /api/settings", {}, { planeWorktreeRetentionDays: days });
+      await saveWorktreeSettings(link, value, value, { previous: retentionDays, next: days });
       setStatus({ text: days === null ? "已关闭 猩球工单自动回收" : `猩球工单归档后 ${days} 天自动回收` });
     } catch (error) {
       setStatus({ text: errorText(error), error: true });
@@ -238,7 +237,7 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
         <div className="worktree-scope-bar">
           <FolderGit2 size={15} className="worktree-scope-icon" aria-hidden="true" />
           <label className="worktree-scope-label" htmlFor="worktree-scope-select">设置应用于</label>
-          <select id="worktree-scope-select" className="field worktree-scope-select" value={scope} disabled={saving || editingPolicy}
+          <select id="worktree-scope-select" className="field worktree-scope-select" value={scope} disabled={saving || !!editingPolicy}
             onChange={(e) => { setScope(e.target.value); setStatus(undefined); }}>
             <option value="">所有项目</option>
             {gitProjects.map((w) => (
@@ -256,7 +255,7 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
               </>
             ) : <span className="worktree-muted">当前完全继承全局设置</span>
           ) : (
-            <span className="worktree-muted">选择具体项目可设置检出方式、文件组和上限</span>
+            <span className="worktree-muted">选择具体项目可单独设置检出方式和规则</span>
           )}
         </div>
         <div className="worktree-branch-preview-pill" title="新建工作树时的默认分支命名效果">
@@ -268,23 +267,21 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
 
       {status && <p className={status.error ? "form-error" : "settings-hint"} role={status.error ? "alert" : "status"}>{status.text}</p>}
 
-      {scope && (
+      {(scope || draft.checkoutMode) && (
         <SettingCard title="检出范围" testId="worktree-card-sparse">
-          <SettingField label="默认检出方式" htmlFor="worktree-checkout-mode" badge={overrideBadge(!!projectOverride?.checkoutMode)}
-            hint="只影响此项目新建的工作树。沿用原设置时，普通任务按需检出，专题主控默认完整检出。工单有固定要求时以工单为准。">
-            <select id="worktree-checkout-mode" className="field" value={projectOverride?.checkoutMode ?? ""} disabled={saving}
-              onChange={(e) => void patchProject({ checkoutMode: (e.target.value || undefined) as WorktreeCheckoutMode | undefined })}>
-              <option value="">沿用原设置</option>
-              <option value="sparse">按需检出</option>
-              <option value="full">完整检出</option>
-            </select>
+          <SettingField label="默认检出方式" badge={overrideBadge(!!projectOverride?.checkoutMode)}
+            hint={!draft.checkoutMode ? "旧版后台沿用各入口默认值。" : !scope ? "未单独设置的项目使用此默认值。新建任务和接单时可改选。"
+              : projectOverride?.checkoutMode ? "仅此项目生效，新建任务和接单时仍可改选。" : "跟随全局，当前为" + checkoutLabel(draft.checkoutMode) + "。"}>
+            <CheckoutModePicker label="默认检出方式" inherit={scope ? "跟随全局" : undefined} disabled={saving}
+              value={scope ? projectOverride?.checkoutMode : draft.checkoutMode}
+              onChange={checkoutMode => scope ? void patchProject({ checkoutMode }) : void save({ ...cloneSettings(draft), checkoutMode })} />
           </SettingField>
-          <SettingField label="按需检出规则" badge={overrideBadge(!!projectOverride?.sparsePolicy)}
+          {scope && <SettingField label="按需检出规则" badge={overrideBadge(!!projectOverride?.sparsePolicy)}
             hint={projectOverride?.sparsePolicy ? sparseSummary(projectOverride.sparsePolicy) : "设置必带文件、文件组、需分批检出的目录和工作树总量上限。"}>
-            <button type="button" className="btn-ghost small" disabled={saving} onClick={() => setEditingPolicy(true)}>编辑规则</button>
-          </SettingField>
-          {editingPolicy && <SparsePolicyDialog policy={projectOverride?.sparsePolicy} projectName={gitProjects.find(w => w.id === scope)?.name}
-            disabled={saving} onClose={() => setEditingPolicy(false)} onSave={sparsePolicy => patchProject({ sparsePolicy }, "已保存按需检出规则")} />}
+            <button type="button" className="btn-ghost small" disabled={saving} onClick={() => setEditingPolicy(value)}>编辑规则</button>
+          </SettingField>}
+          {editingPolicy && <SparsePolicyDialog policy={editingPolicy.projects[scope]?.sparsePolicy} projectName={gitProjects.find(w => w.id === scope)?.name}
+            disabled={saving} onClose={() => setEditingPolicy(undefined)} onSave={sparsePolicy => patchProject({ sparsePolicy }, "已保存按需检出规则", editingPolicy)} />}
         </SettingCard>
       )}
 

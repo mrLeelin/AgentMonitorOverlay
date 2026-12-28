@@ -844,7 +844,13 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /GorillaSource/ }).click();
     const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });
     await expect(worktree).toBeChecked();
+    const checkout = intake.getByRole("radiogroup", { name: "本单检出方式" });
+    await expect(checkout.getByRole("radio", { name: "跟随设置" })).toBeChecked();
+    await checkout.getByRole("radio", { name: "按需检出" }).check();
+    await expect(intake).toContainText("本单使用按需检出");
+    await screenshot(app, "studio", "checkout-mode-team", page);
     await worktree.uncheck();
+    await expect(checkout).toHaveCount(0);
     await screenshot(app, "studio", "gorilla-card-dispatch", page);
     await intake.getByRole("button", { name: "开始接单" }).click();
     await expect(intake).toHaveCount(0, { timeout: 25_000 });

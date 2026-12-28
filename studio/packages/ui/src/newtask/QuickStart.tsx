@@ -15,6 +15,7 @@ import { ChoicePicker } from "./ChoiceRow.js";
 import { GROUP_HEADINGS } from "./choices.js";
 import { resourceSpans, resourceText } from "../attach/inlineResources.js";
 import { useDraftChoices } from "./useDraftChoices.js";
+import { useLeadCheckout } from "./useLeadCheckout.js";
 import { readPendingGoalStart } from "./goalStart.js";
 import { PRIMARY_ENTER_LABELS, TODO_SHORTCUTS, useTaskEnter } from "../chat/inputPrefs.js";
 
@@ -82,22 +83,25 @@ export function QuickStart({
     routingConfig: draft.localLead || draft.goal ? undefined : settings?.routingConfig,
   });
   useEffect(() => input.current?.focus(), []);
-  const needsFullPage = mentions.bots(draft.text).length > 0 || resourceSpans(draft.text).length > 0 || !!draft.capabilityBots?.length || !!draft.goal || !!readPendingGoalStart();
+  // The quick bar cannot show an independent task checkout or a switch of the original branch.
+  const needsFullPage = !!draft.worktreeSelection || (draft.leadWorktree === false && !!draft.leadBranch) ||
+    mentions.bots(draft.text).length > 0 || resourceSpans(draft.text).length > 0 || !!draft.capabilityBots?.length || !!draft.goal || !!readPendingGoalStart();
   // The full page displays the selected capabilities, resource previews and upload state.
   useEffect(() => { if (needsFullPage) onExpand(); }, [needsFullPage, onExpand]);
 
   const topic = rows.topic;
+  const leadCheckout = useLeadCheckout(link, settings, draft, !!topic && !!draft.localLead);
 
   async function submit(file: boolean) {
     if (needsFullPage) return onExpand();
-    if (busy) return;
+    if (busy || leadCheckout.blocked) return;
     const issue = mentions.routingError(draft.text);
     if (issue) return setError(issue);
     if (!draft.text.trim()) return setError("写一句话再开始。");
     setBusy(true);
     setError("");
     try {
-      const created = await submitDraft(link, { ...draft, localLead: !!topic && !!draft.localLead }, file, [], undefined, runtime);
+      const created = await submitDraft(link, { ...draft, localLead: !!topic && !!draft.localLead, leadWorktree: leadCheckout.leadWorktree }, file, [], undefined, runtime);
       reset();
       onCreated(created.task, created.session);
     } catch (err) {
@@ -170,6 +174,7 @@ export function QuickStart({
           </label>}
         </div>
         {topic && draft.localLead && !canLead && <span className="form-error quick-error" role="status">{LOCAL_LEAD_MODEL_REQUIRED}</span>}
+        {leadCheckout.notice && <div className="quick-error">{leadCheckout.notice}</div>}
         <MentionList mentions={mentions} inline />
         {error && (
           <span className="form-error quick-error" role="alert">
@@ -183,10 +188,10 @@ export function QuickStart({
           )}
           <FastToggle fast={model?.fast} value={draft.options.fast ?? choices?.defaultFast} onChange={(fast) => update({ options: { ...draft.options, fast } })} small />
           <span className="quick-hints">
-            <button type="button" className="link-btn" onClick={() => void submit(false)} disabled={busy}>
+            <button type="button" className="link-btn" onClick={() => void submit(false)} disabled={busy || leadCheckout.blocked}>
               <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>开始
             </button>
-            <button type="button" className="link-btn" onClick={() => void submit(true)} disabled={busy}>
+            <button type="button" className="link-btn" onClick={() => void submit(true)} disabled={busy || leadCheckout.blocked}>
               {todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}放进待办
             </button>
             <span>

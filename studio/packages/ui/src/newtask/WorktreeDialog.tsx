@@ -1,23 +1,34 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SessionForkOptions, WorktreeProjectOverride } from "@amo-studio/protocol";
+import type { SessionForkOptions, WorktreeCheckoutMode, WorktreeProjectOverride } from "@amo-studio/protocol";
+import { CheckoutModePicker, checkoutHint } from "../worktrees/CheckoutModePicker.js";
+import { WorktreeSettingsPending } from "../settings/worktreeSettings.js";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { IconBranch, IconCheck, IconChevronDown, IconFolder, IconSearch, IconWorktree } from "../chat/icons.js";
 import type { WorktreeChoice } from "./draft.js";
 import "./worktree.css";
 
-export function WorktreeDialog({ link, workspaceId, project, choice, onClose, onApply }: {
+function CheckoutRow({ mode, select }: { mode?: WorktreeCheckoutMode; select(value?: WorktreeCheckoutMode): void }) {
+  return <div className="worktree-row worktree-checkout-row">
+    <IconFolder /><span>检出方式</span>
+    <CheckoutModePicker label="检出方式" inherit="跟随设置" value={mode} onChange={select} />
+  </div>;
+}
+
+export function WorktreeDialog({ link, workspaceId, project, globalMode, settingsPending, choice, onClose, onApply }: {
   link: HostLink;
   workspaceId: string;
   project?: WorktreeProjectOverride;
+  globalMode?: WorktreeCheckoutMode;
+  settingsPending: boolean;
   choice: WorktreeChoice | undefined;
   onClose(): void;
   onApply(choice: WorktreeChoice | undefined): void;
 }) {
   const [options, setOptions] = useState<SessionForkOptions>();
   const [newWorktree, setNewWorktree] = useState(!!choice);
-  const [selectedSparse, setSparse] = useState(choice?.sparse);
-  const sparse = selectedSparse ?? project?.checkoutMode !== "full";
+  const [mode, setMode] = useState<WorktreeCheckoutMode | undefined>(choice?.sparse === undefined ? undefined : choice.sparse ? "sparse" : "full");
+  const sparse = (mode ?? project?.checkoutMode ?? globalMode) !== "full";
   const always = project?.sparsePolicy?.alwaysInclude?.length;
   const [branch, setBranch] = useState("");
   const [error, setError] = useState("");
@@ -37,12 +48,13 @@ export function WorktreeDialog({ link, workspaceId, project, choice, onClose, on
   }, [link, workspaceId, choice, attempt]);
 
   const git = options?.git;
+  const pending = settingsPending && newWorktree && !!git?.head;
   const head = git?.head ? `${git.head.slice(0, 7)}（分离）` : "无提交";
   const currentBranch = git?.branch ?? "";
   return (
     <Modal label="分支与工作树" className="worktree-dialog" backdropClassName="worktree-backdrop" testId="draft-worktree-dialog" onClose={onClose} portal onSubmit={(e) => {
       e.preventDefault();
-      if (options) onApply(newWorktree && git?.head ? { ...(branch ? { branch } : {}), ...(selectedSparse !== undefined && { sparse }) } : undefined);
+      if (options && !pending) onApply(newWorktree && git?.head ? { ...(branch ? { branch } : {}), ...(mode && { sparse }) } : undefined);
     }}>
       <div className="modal-title">分支与工作树</div>
       {git && (
@@ -67,20 +79,13 @@ export function WorktreeDialog({ link, workspaceId, project, choice, onClose, on
               <span className="worktree-value" title={git.branch ?? head}>{git.branch ?? head}</span>
             )}
           </div>
-          {newWorktree && git.head && (
-            <label className="worktree-row">
-              <IconFolder />
-              <span>检出方式</span>
-              <select aria-label="检出方式" value={sparse ? "sparse" : "full"} onChange={(e) => setSparse(e.target.value === "sparse")}>
-                <option value="sparse">按需检出（稀疏）</option>
-                <option value="full">完整检出</option>
-              </select>
-            </label>
-          )}
+          {newWorktree && git.head && !pending && <CheckoutRow mode={mode} select={setMode} />}
         </div>
       )}
-      {options && (
-        <div className="worktree-hint">
+      {pending && <WorktreeSettingsPending link={link} />}
+      {options && !pending && (
+        <div className="worktree-hint" aria-live="polite">
+          {newWorktree && git?.head && globalMode && <strong>{checkoutHint(mode, project?.checkoutMode, globalMode)}。</strong>}
           {!git?.head ? "这个项目没有可用于新建工作树的 Git 提交。" : !newWorktree ? "任务将在项目当前目录中开始。" : sparse
             ? `先检出项目说明和首句引用的项目文件${always ? "，另含项目指定的 " + always + " 条路径" : ""}，其他文件可按需追加。`
             : "从所选提交检出全部跟踪文件。"}
@@ -93,7 +98,7 @@ export function WorktreeDialog({ link, workspaceId, project, choice, onClose, on
         {error ? (
           <button type="button" className="btn-primary" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>重试</button>
         ) : (
-          <button type="submit" className="btn-primary" disabled={!options}>应用</button>
+          <button type="submit" className="btn-primary" disabled={!options || pending}>应用</button>
         )}
       </div>
     </Modal>
@@ -101,16 +106,19 @@ export function WorktreeDialog({ link, workspaceId, project, choice, onClose, on
 }
 
 /** The local lead and its cards share the selected project's checkout. */
-export function LeadWorktreeDialog({ link, workspaceId, project, enabled, selectedBranch, onClose, onApply }: {
+export function LeadWorktreeDialog({ link, workspaceId, project, globalMode, enabled, selectedBranch, selectedMode, onClose, onApply }: {
   link: HostLink;
   workspaceId?: string;
   project?: WorktreeProjectOverride;
+  globalMode?: WorktreeCheckoutMode;
+  selectedMode?: WorktreeCheckoutMode;
   enabled: boolean;
   selectedBranch?: string;
   onClose(): void;
-  onApply(enabled: boolean, branch?: string): void;
+  onApply(enabled: boolean | undefined, branch?: string, mode?: WorktreeCheckoutMode): void;
 }) {
   const [next, setNext] = useState(enabled);
+  const [mode, setMode] = useState(selectedMode);
   const [options, setOptions] = useState<SessionForkOptions>();
   const [selection, setSelection] = useState(selectedBranch);
   const [error, setError] = useState("");
@@ -133,11 +141,12 @@ export function LeadWorktreeDialog({ link, workspaceId, project, enabled, select
   const unavailable = !!selection && !!options && !branches.includes(selection);
   const ready = (!workspaceId || !!options) && !unavailable;
   const switchesBranch = !!branch && branch !== current;
+  const canCheckout = !!git?.head || !!branch && branches.includes(branch);
   const headLabel = git?.head ? `当前提交 · ${git.head.slice(0, 7)}` : "当前目录";
   return (
     <Modal label="分支与工作树" className="worktree-dialog" backdropClassName="worktree-backdrop" testId="draft-worktree-dialog" onClose={onClose} portal onSubmit={(e) => {
       e.preventDefault();
-      if (ready) onApply(next, branch && branches.includes(branch) && (next || switchesBranch) ? branch : undefined);
+      if (ready) onApply(!next ? false : canCheckout && globalMode ? true : undefined, branch && branches.includes(branch) && (next || switchesBranch) ? branch : undefined, next && canCheckout && globalMode ? mode : undefined);
     }}>
       <div className="modal-title">分支与工作树</div>
       <div className="worktree-settings">
@@ -161,6 +170,7 @@ export function LeadWorktreeDialog({ link, workspaceId, project, enabled, select
           <span>使用独立工作树</span>
           <input className="worktree-switch" type="checkbox" role="switch" checked={next} onChange={(e) => setNext(e.target.checked)} data-testid="draft-lead-worktree" />
         </label>
+        {next && canCheckout && globalMode && <CheckoutRow mode={mode} select={setMode} />}
       </div>
       {workspaceId && !options && !error && <div className="worktree-hint" role="status">正在读取分支…</div>}
       {options && !branches.length && !unavailable && <div className="worktree-hint">这个项目没有可选的本地分支。</div>}
@@ -171,10 +181,10 @@ export function LeadWorktreeDialog({ link, workspaceId, project, enabled, select
         </div>
       )}
       {error && <div className="worktree-error" role="alert">{error}</div>}
-      <div className="worktree-hint">
-        {next ? "从所选分支创建主控与执行任务共用的工作树。原目录的未提交改动留在原处。" : switchesBranch ? `开始任务时，项目原目录将切换到「${branch}」。` : "主控和执行任务都在项目原目录中运行。"}
-        {next && project?.checkoutMode === "sparse" && "本项目按需检出，执行任务追加的路径在共享树中可见。"}
-        {next && project?.checkoutMode === "full" && "本项目完整检出。"}
+      <div className="worktree-hint" aria-live="polite">
+        {next && options && !canCheckout ? "当前分支没有可用的 Git 提交，主控和执行卡将在原目录工作。"
+          : next ? "从所选分支创建主控与执行任务共用的工作树。原目录的未提交改动留在原处。" : switchesBranch ? `开始任务时，项目原目录将切换到「${branch}」。` : "主控和执行任务都在项目原目录中运行。"}
+        {next && canCheckout && globalMode && <strong>{checkoutHint(mode, project?.checkoutMode, globalMode)}。</strong>}
       </div>
       <div className="worktree-actions">
         <button type="button" className="btn-ghost" onClick={onClose}>取消</button>

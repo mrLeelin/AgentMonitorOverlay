@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   DEFAULT_WORKTREE_CLEANUP_SETTINGS,
-  DEFAULT_WORKTREE_SETTINGS,
   PLANE_WORKTREE_RETENTION_DAYS,
   isCommon,
   type Id,
@@ -17,17 +16,18 @@ import {
 import { Play, ShieldCheck, Sparkles } from "lucide-react";
 import { call, type HostLink } from "../host/client.js";
 import { SettingSwitch } from "./SettingField.js";
+import { saveWorktreeSettings } from "./worktreeSettings.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 type ReclaimPresetKey = "safe" | "balanced" | "aggressive" | "custom";
 
-function cloneSettings(input?: WorktreeSettings): WorktreeSettings {
-  const base = input ?? DEFAULT_WORKTREE_SETTINGS;
+function cloneSettings(base: WorktreeSettings): WorktreeSettings {
   const projects: Record<Id, WorktreeProjectOverride> = {};
   for (const [id, ov] of Object.entries(base.projects ?? {})) projects[id] = { ...ov };
   return {
+    checkoutMode: base.checkoutMode,
     location: base.location ?? "",
     startFromRemote: base.startFromRemote ?? true,
     submodules: base.submodules ?? "none",
@@ -110,26 +110,20 @@ export function WorktreeReclaimPanel({
   onCleaned,
 }: {
   link: HostLink;
-  value?: WorktreeSettings;
+  value: WorktreeSettings;
   workspaces: Workspace[];
   entries: StudioWorktreeEntry[];
   retentionDays?: PlaneWorktreeRetentionDays | null;
   frameDays?: PlaneWorktreeRetentionDays | null;
   onCleaned?: () => void;
 }) {
-  const [draft, setDraft] = useState<WorktreeSettings>(() => cloneSettings(value));
-  const [planeDays, setPlaneDays] = useState<PlaneWorktreeRetentionDays | null | undefined>(retentionDays);
+  const [pending, setPending] = useState<WorktreeSettings>();
+  const draft = pending ?? value;
+  const [pendingDays, setPendingDays] = useState<PlaneWorktreeRetentionDays | null>();
+  const planeDays = pendingDays === undefined ? retentionDays : pendingDays;
   const [saving, setSaving] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
-
-  useEffect(() => {
-    setDraft(cloneSettings(value));
-  }, [value]);
-
-  useEffect(() => {
-    setPlaneDays(retentionDays);
-  }, [retentionDays]);
 
   const gitGroups = useMemo(() => {
     const byWs = new Map<Id, { id: Id; name: string; localPath: string; remoteUrl: string | null; count: number }>();
@@ -176,22 +170,20 @@ export function WorktreeReclaimPanel({
   }
 
   async function saveSettings(next: WorktreeSettings, nextPlaneDays?: PlaneWorktreeRetentionDays | null, okText?: string) {
-    setDraft(next);
-    if (nextPlaneDays !== undefined) setPlaneDays(nextPlaneDays);
+    setPending(next);
+    setPendingDays(nextPlaneDays);
     setSaving(true);
     setStatus(undefined);
     try {
-      const patch: { worktrees: WorktreeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null } = { worktrees: next };
-      if (nextPlaneDays !== undefined && retentionDays !== undefined) patch.planeWorktreeRetentionDays = nextPlaneDays;
-      const updated = await call(link, "PUT /api/settings", {}, patch);
-      if (updated.worktrees) setDraft(cloneSettings(updated.worktrees));
+      await saveWorktreeSettings(link, value, next, retentionDays !== undefined && nextPlaneDays !== undefined
+        ? { previous: retentionDays, next: nextPlaneDays } : undefined);
       if (okText) setStatus({ text: okText });
       onCleaned?.();
     } catch (error) {
       setStatus({ text: errorText(error), error: true });
-      setDraft(cloneSettings(value));
-      setPlaneDays(retentionDays);
     } finally {
+      setPending(undefined);
+      setPendingDays(undefined);
       setSaving(false);
     }
   }

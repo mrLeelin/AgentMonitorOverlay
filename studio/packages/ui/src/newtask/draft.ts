@@ -5,6 +5,8 @@ import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../l
 import { isHiddenPick, rememberPick, type ModelPick } from "../lib/recents.js";
 import { withMentionRefs, type MentionPick } from "../attach/mentions.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
+import { draftPermission } from "../lib/choices.js";
+import { showToast } from "../lib/toast.js";
 import { activateDraftGoal, draftGoalInput, readPendingGoalStart, savePendingGoalStart, type DraftGoal } from "./goalStart.js";
 
 // The task being written: one draft, shared by the draft task page and the quick bar (Ctrl N), kept across restarts
@@ -16,6 +18,7 @@ export interface TaskDraft {
   text: string;
   /** null: no project (the common folder). */
   projectId: string | null;
+  worktreeSelection?: { workspaceId: string; choice: WorktreeChoice };
   topicId: string | null;
   pick: ModelPick;
   /** Effort and permissions; the model comes from `pick`. */
@@ -24,9 +27,11 @@ export interface TaskDraft {
   localLead?: boolean;
   /** Optional routing group id referenced when localLead is true; null/absent uses global default. */
   routingGroupId?: string | null;
-  /** 总主控的共享执行树 (2026-12-02): false keeps the lead and its cards in the project folder; unset means one shared tree. */
-  leadWorktree?: false;
+  preferredBotGroupId?: string;
+  /** True requires an independent checkout. Unset keeps the in-place fallback for projects without a Git commit. */
+  leadWorktree?: boolean;
   leadBranch?: string;
+  leadCheckoutMode?: NewTaskInput["leadCheckoutMode"];
   /** Explicit Goal mode; the first sentence is the native objective. */
   goal?: DraftGoal;
   capabilityBots?: Task["capabilityBots"];
@@ -54,17 +59,34 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
     const refs = Array.isArray(d.capabilityBots) ? d.capabilityBots : d.executor ? [d.executor] : [];
     const capabilityBots = refs.filter(ref => typeof ref?.id === "string" && typeof ref.name === "string");
     const pick = d.pick && profiles.some((p) => p.id === d.pick!.profileId && !p.hidden && !p.unavailable) ? d.pick : fresh.pick;
+    // Older presets and stored drafts included a channel grant. The quick-start bar has no
+    // permission picker, so it must not restart with an invisible permission override.
+    const { permission, executionMode: _mode, ...stored } = d.options && typeof d.options === "object" ? d.options : {};
+    const options = permission === "read-only" || permission === "plan" || permission === "workspace-write" ? { ...stored, permission } : stored;
+    const saved = d.worktreeSelection;
+    const worktreeSelection = !d.localLead && typeof d.projectId === "string" && saved?.workspaceId === d.projectId &&
+      saved.choice && typeof saved.choice === "object" && !Array.isArray(saved.choice) ? {
+        workspaceId: d.projectId,
+        choice: {
+          ...(typeof saved.choice.branch === "string" && saved.choice.branch ? { branch: saved.choice.branch } : {}),
+          ...(typeof saved.choice.sparse === "boolean" ? { sparse: saved.choice.sparse } : {}),
+        },
+      } : undefined;
     return {
       title: typeof d.title === "string" ? d.title : "",
       text: typeof d.text === "string" ? d.text : "",
       projectId: typeof d.projectId === "string" ? d.projectId : null,
+      ...(worktreeSelection ? { worktreeSelection } : {}),
       topicId: typeof d.topicId === "string" ? d.topicId : null,
       pick,
-      options: d.options && typeof d.options === "object" ? d.options : {},
+      options,
       ...(d.localLead === true && typeof d.topicId === "string" && d.topicId ? {
         localLead: true,
-        ...(d.leadWorktree === false ? { leadWorktree: false as const } : {}),
+        ...(typeof d.preferredBotGroupId === "string" && d.preferredBotGroupId ? { preferredBotGroupId:d.preferredBotGroupId } : {}),
+        ...(typeof d.routingGroupId === "string" && d.routingGroupId ? { routingGroupId:d.routingGroupId } : {}),
+        ...(d.leadWorktree === false || d.leadWorktree === true && typeof d.projectId === "string" ? { leadWorktree: d.leadWorktree } : {}),
         ...(typeof d.projectId === "string" && typeof d.leadBranch === "string" && d.leadBranch ? { leadBranch: d.leadBranch } : {}),
+        ...(typeof d.projectId === "string" && d.leadWorktree !== false && (d.leadCheckoutMode === "full" || d.leadCheckoutMode === "sparse") ? { leadCheckoutMode: d.leadCheckoutMode } : {}),
       } : {}),
       ...(d.goal && typeof d.goal === "object" ? { goal: { tokenBudget: typeof d.goal.tokenBudget === "string" ? d.goal.tokenBudget : "", roundBudget: typeof d.goal.roundBudget === "string" ? d.goal.roundBudget : "" } } : {}),
       ...(capabilityBots.length ? { capabilityBots } : {}),
@@ -124,11 +146,26 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
     });
   }, [profiles, draft.pick.profileId, modelHidden, isolated]);
   const update = useCallback((patch: Partial<TaskDraft>) => {
+    const before = latest.current;
+    const carried = patch.pick && draftPermission(before.options.permission, profiles, before.pick.profileId, patch.pick.profileId);
+    if (carried === null) {
+      showToast({ text: "该渠道不支持你选择的执行权限，已保留原模型。", error: true });
+      return;
+    }
     setDraft((cur) => {
       const next = { ...cur, ...patch };
       if (!next.topicId) delete next.localLead;
-      if (!next.localLead || next.projectId !== cur.projectId) delete next.leadBranch;
-      if (patch.pick && patch.pick.profileId !== cur.pick.profileId) next.options = {};
+      if (next.localLead || next.worktreeSelection?.workspaceId !== next.projectId) delete next.worktreeSelection;
+      if (!next.localLead || next.projectId !== cur.projectId) {
+        delete next.leadBranch;
+        delete next.leadCheckoutMode;
+        if (next.leadWorktree) delete next.leadWorktree;
+      }
+      if (next.leadWorktree === false) delete next.leadCheckoutMode;
+      if (patch.pick && patch.pick.profileId !== cur.pick.profileId) {
+        const { permission: _previous, executionMode: _mode, ...modelOptions } = patch.options ?? {};
+        next.options = { ...modelOptions, ...(carried ? { permission: carried } : {}) };
+      }
       else if (patch.pick && patch.pick.model !== cur.pick.model && !patch.options && cur.options.effort === "persistent" && profiles.find(p => p.id === cur.pick.profileId)?.runtime === "codex") {
         next.options = { ...cur.options };
         delete next.options.effort;
@@ -163,6 +200,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft & Pick<NewTas
   const capabilityBotIds = draft.capabilityBots?.map(bot => bot.id);
   if (capabilityBotIds?.length && (resumeFrom || draft.goal || create)) throw new Error("请在普通新任务中引用机器人能力。");
   const localLead = !!draft.topicId && draft.localLead === true;
+  if (draft.worktreeSelection && (!worktree || draft.worktreeSelection.workspaceId !== draft.projectId)) throw new Error("草稿指定了独立工作树，请在新建任务页确认项目和工作目录。");
   if (localLead) {
     if (!supportsLocalLead(runtime)) throw new Error(LOCAL_LEAD_MODEL_REQUIRED);
     if (resumeFrom || worktree || create) throw new Error("主控任务需要使用所选模型启动新的本地只读会话。");
@@ -181,8 +219,10 @@ export async function submitDraft(link: HostLink, draft: TaskDraft & Pick<NewTas
       lead: true,
       leadMode: "local" as const,
       ...(draft.routingGroupId ? { routingGroupId: draft.routingGroupId } : {}),
-      ...(draft.leadWorktree === false ? { leadWorktree: false } : {}),
+      ...(draft.preferredBotGroupId ? { preferredBotGroupId: draft.preferredBotGroupId } : {}),
+      ...(draft.leadWorktree === undefined ? {} : { leadWorktree: draft.leadWorktree }),
       ...(draft.leadBranch ? { leadBranch: draft.leadBranch } : {}),
+      ...(draft.leadWorktree !== false && draft.leadCheckoutMode ? { leadCheckoutMode: draft.leadCheckoutMode } : {}),
     } : {}),
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),

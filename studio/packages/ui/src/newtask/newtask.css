@@ -53,6 +53,7 @@
 .draft-where { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .draft-where:has(.draft-context-bar) { padding: 0; border: 0; gap: 10px; }
 .draft-context-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.draft-bot-roster { max-width: 176px; color: inherit; background: var(--panel); border: 0; font: inherit; cursor: pointer; text-overflow: ellipsis; }
 .draft-pill {
   display: inline-flex; align-items: center; gap: 7px; height: 32px; max-width: min(320px, 100%); padding: 0 11px;
   border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text-dim);

@@ -28,6 +28,7 @@ import { SettingsPageActions } from "./PageActions.js";
 import { SettingKpiCard, SettingKpiGrid } from "./SettingField.js";
 import { WorktreeReclaimPanel } from "./WorktreeReclaimPanel.js";
 import { WorktreesSettingsPanel } from "./WorktreesSettingsPanel.js";
+import { WorktreeSettingsPending } from "./worktreeSettings.js";
 import { SparseCheckoutDetails } from "./SparseCheckoutDetails.js";
 import "./worktrees.css";
 
@@ -145,11 +146,12 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
   </>;
 }
 
-export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings, workspaces = [], initialProject = "", onOpenTask }: {
+export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings, settingsPending, workspaces = [], initialProject = "", onOpenTask }: {
   link: HostLink;
   retentionDays?: PlaneWorktreeRetentionDays | null;
   frameDays?: PlaneWorktreeRetentionDays | null;
   worktreeSettings?: WorktreeSettings;
+  settingsPending: boolean;
   workspaces?: Workspace[];
   initialProject?: string;
   onOpenTask?: (taskId: string, sessionId?: string) => void;
@@ -468,7 +470,9 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
       )}
     </div>
 
-    {tab === "reclaim" ? (
+    {tab !== "list" && !worktreeSettings ? (
+      settingsPending ? <WorktreeSettingsPending link={link} /> : <p className="settings-hint">当前后台不支持工作树设置。</p>
+    ) : tab === "reclaim" && worktreeSettings ? (
       <WorktreeReclaimPanel
         frameDays={frameDays}
         link={link}
@@ -478,7 +482,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
         retentionDays={retentionDays}
         onCleaned={() => { void refresh(); }}
       />
-    ) : tab === "settings" ? (
+    ) : tab === "settings" && worktreeSettings ? (
       <WorktreesSettingsPanel
         link={link}
         value={worktreeSettings}

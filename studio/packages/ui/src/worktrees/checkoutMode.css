@@ -1,0 +1,12 @@
+.checkout-modes { display: inline-flex; align-items: stretch; gap: 2px; padding: 2px; background: var(--panel-raised); border: 1px solid var(--border-strong); border-radius: 7px; color: var(--text-dim); max-width: 100%; min-width: 0; }
+.checkout-modes label { position: relative; display: flex; flex: 1 1 auto; cursor: pointer; min-width: 0; margin: 0; }
+.checkout-modes label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
+.checkout-modes input:disabled { cursor: default; }
+.checkout-modes label span { flex: 1; display: grid; place-items: center; padding: 4px 10px; min-height: 26px; line-height: 1.35; white-space: nowrap; font-size: var(--fs-sm); font-weight: 400; border-radius: 5px; transition: background-color 150ms, color 150ms; }
+.checkout-modes label:hover span { color: var(--text); background: var(--chip); }
+.checkout-modes label input:checked + span { background: var(--panel); color: var(--primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.09), inset 0 0 0 1px color-mix(in srgb, var(--primary) 36%, var(--border)); }
+.checkout-modes input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: -2px; }
+.checkout-modes input:disabled + span { opacity: .6; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .checkout-modes label span { transition: none; } }
+@media (forced-colors: active) { .checkout-modes input:checked + span { outline: 2px solid Highlight; } }
+@media (max-width: 600px) { .checkout-modes { width: 100%; } .checkout-modes label span { min-height: 39px; padding-inline: 5px; } }

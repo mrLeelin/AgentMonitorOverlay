@@ -1,14 +1,14 @@
 import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { EXECUTION_LABELS, executionPermissionId, executionRule, leadFileRule } from "@amo-studio/protocol";
+import { executionRule, leadFileRule, modelExecution } from "@amo-studio/protocol";
 import { showToast } from "../lib/toast.js";
 import { BackButton } from "../shell/BackButton.js";
 import { type ModelProfile, type Point, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { CapabilityChips, capabilityChoices } from "../bots/CapabilityChips.js";
-import { useBots } from "../bots/roster.js";
+import { useBots, useBotGroups } from "../bots/roster.js";
 import type { Scope } from "../board/Board.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, executionChoices, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, samePick } from "../lib/recents.js";
 import { pickable, pickFolder, shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
@@ -17,12 +17,14 @@ import { PRIMARY_ENTER_LABELS, TODO_SHORTCUTS, useTaskEnter } from "../chat/inpu
 import { FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "../chat/pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "../chat/EffortPicker.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
-import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft, type WorktreeChoice } from "./draft.js";
+import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft } from "./draft.js";
 import { writeSessionDraft } from "../task/sessionDraft.js";
 import { rememberInput } from "../task/inputHistory.js";
 import { Modal } from "../lib/Modal.js";
 import { ModelDrawer, tilePicks } from "./ModelRow.js";
 import { LeadWorktreeDialog, WorktreeDialog } from "./WorktreeDialog.js";
+import { useLeadCheckout } from "./useLeadCheckout.js";
+import { WorktreeSettingsPending } from "../settings/worktreeSettings.js";
 import { ChoicePicker } from "./ChoiceRow.js";
 import { GROUP_HEADINGS } from "./choices.js";
 import { useDraftChoices } from "./useDraftChoices.js";
@@ -110,6 +112,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const presets = settings?.presets ?? [];
   const botsEnabled = !dialog && settings?.botsEnabled !== false;
   const bots = useBots(link, botsEnabled);
+  const preferredGroups = useBotGroups(link);
   const capabilities = draft.capabilityBots ?? [];
   const hasCapabilities = capabilities.length > 0;
   const eligible = capabilityChoices(bots, projects.find(p => p.id === draft.projectId));
@@ -134,8 +137,13 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const executionDefault = !localLead && !resume ? projectExecution : undefined;
   const leadAutoWrite = runtime === "codex" && settings?.leadFilePolicy && draft.projectId && projectExecution?.mode !== "read-only" &&
     leadFileRule(settings.leadFilePolicy, draft.projectId).mode === "autowrite";
-  const projectPermission = executionDefault && runtime ? executionPermissionId(executionDefault.mode, runtime) : undefined;
-  const permission = draft.options.permission ?? projectPermission ?? choices?.defaultPermission;
+  const access = executionChoices(choices, runtime, executionDefault?.mode);
+  const permission = draft.options.permission ?? access.permission;
+  useEffect(() => {
+    if (!executionDefault || !runtime || !draft.options.permission || modelExecution(executionDefault.mode, runtime, draft.options.permission)) return;
+    const { permission: _stale, ...options } = draft.options;
+    update({ options });
+  }, [executionDefault?.mode, runtime, draft.options, update]);
   const ultra = useUltraGuard(runtime === "codex" && !localLead ? draft.pick.profileId + "/" + model?.id : null,
     draft.options.effort ?? model?.defaultEffort, permission, model?.defaultEffort,
     effort => update({ options: withEffort(draft.options, effort) }), id => update({ options: { ...draft.options, permission: id } }));
@@ -148,25 +156,28 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     setError("");
   };
   const subscription = profiles.find((p) => p.id === CLAUDE_SUBSCRIPTION && !p.hidden && !p.unavailable);
-  const [worktreeSelection, setWorktreeSelection] = useState<{ workspaceId: string; choice: WorktreeChoice }>();
+  const worktreeSelection = draft.worktreeSelection;
   const [worktreeDialog, setWorktreeDialog] = useState<string>();
   const [leadWorktreeDialog, setLeadWorktreeDialog] = useState(false);
   const worktreeWorkspace = !resume && !localLead ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   const worktreeProject = draft.projectId ? settings?.worktrees?.projects[draft.projectId] : undefined;
+  const globalMode = settings?.worktrees?.checkoutMode;
   const worktree = worktreeWorkspace && worktreeSelection?.workspaceId === worktreeWorkspace ? worktreeSelection.choice : undefined;
+  const selectedProject = projects.find((w) => w.id === draft.projectId);
+  const leadCheckout = useLeadCheckout(link, settings, draft, localLead, selectedProject?.id);
+  const checkoutBlocked = leadCheckout.blocked || !!worktree && !settings;
   const leadWorktreeAvailable = !dialog && !resume && localLead && !!settings?.leadTrees;
   const leadWorktreeOn = leadWorktreeAvailable && draft.leadWorktree !== false;
   const leadBranchWorkspace = leadWorktreeAvailable && settings?.leadBranches ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   const leadBranch = leadBranchWorkspace ? draft.leadBranch : undefined;
   const switchesLeadBranch = !!leadBranch && !leadWorktreeOn;
-  const worktreeActive = !!worktree || leadWorktreeOn;
+  const worktreeActive = !!worktree || leadWorktreeOn && !leadCheckout.inPlace && !leadCheckout.blocked;
   const localLeadUnavailable = resume ? "取消接续后可新建主控任务。" : worktree ? "取消新建工作树后可新建主控任务。" : !supportsLocalLead(runtime) ? LOCAL_LEAD_MODEL_REQUIRED : "";
 
   useEffect(() => {
-    if (worktreeWorkspace !== worktreeSelection?.workspaceId) setWorktreeSelection(undefined);
     if (worktreeWorkspace !== worktreeDialog) setWorktreeDialog(undefined);
     if (!leadWorktreeAvailable) setLeadWorktreeDialog(false);
-  }, [worktreeWorkspace, worktreeSelection, worktreeDialog, leadWorktreeAvailable]);
+  }, [worktreeWorkspace, worktreeDialog, leadWorktreeAvailable]);
 
   // A fresh draft starts where the page was opened from (in a topic, with its one preferred project); a draft with text
   // keeps its own choices.
@@ -183,7 +194,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       } else if (!capabilities.some(ref => ref.id === participant.id)) {
         update({ ...patch, capabilityBots: [...capabilities, participant] });
       }
-    } else if (!dialog && !hasCapabilities && !draft.text.trim()) {
+    } else if (!dialog && !hasCapabilities && !draft.text.trim() && !draft.worktreeSelection && !draft.leadBranch && !draft.leadCheckoutMode && draft.leadWorktree === undefined) {
       const projectId = scope.kind === "workspace" ? scope.id : null;
       update({ projectId, ...rows.topicPatch(scope.kind === "topic" ? scope.id : null, projectId) });
     }
@@ -227,34 +238,11 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     goal: goalDisabled ? undefined : { select: () => { if (!draft.goal) toggleGoal(); } },
     onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
-  const selectedProject = projects.find((w) => w.id === draft.projectId);
-  const localProjectId = selectedProject?.id;
-  const [projectCheckout, setProjectCheckout] = useState<{ projectId: string; label: string }>();
-  useEffect(() => {
-    if (!localProjectId) return;
-    let request = 0;
-    const refresh = () => {
-      const latest = ++request;
-      void call(link, "GET /api/workspaces/:id/git-options", { id: localProjectId }).then(
-        ({ git }) => {
-          if (latest !== request) return;
-          const label = git?.branch ? `当前分支 · ${git.branch}` : git?.head ? `分离 HEAD · ${git.head.slice(0, 7)}` : "";
-          setProjectCheckout({ projectId: localProjectId, label });
-        },
-        () => { if (latest === request) setProjectCheckout(undefined); },
-      );
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      request++;
-      window.removeEventListener("focus", refresh);
-    };
-  }, [link, localProjectId]);
-  const projectCheckoutLabel = projectCheckout?.projectId === localProjectId ? projectCheckout?.label : undefined;
-  const worktreeLabel = worktree ? `${(worktree.sparse ?? worktreeProject?.checkoutMode !== "full") ? "稀疏" : "完整"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
+  const projectCheckoutLabel = leadCheckout.label;
+  const worktreeLabel = worktree ? !settings ? "等待读取工作树设置" : `${(worktree.sparse ?? (worktreeProject?.checkoutMode ?? globalMode) !== "full") ? "稀疏" : "完整"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
   const worktreeWhere = worktree ? `（${worktreeLabel}）`
-    : leadWorktreeOn && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
+    : leadCheckout.inPlace ? "（原目录）"
+    : worktreeActive && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
     : leadBranch ? `（${leadBranch} 分支）`
     : projectCheckoutLabel ? `（${projectCheckoutLabel}）` : "";
   const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
@@ -290,6 +278,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   }
 
   async function submitTask(draft: TaskDraft, file: boolean) {
+    if (checkoutBlocked) return;
     if (localLead && localLeadUnavailable) return setError(localLeadUnavailable);
     if (capabilities.some(ref => !eligible.some(bot => bot.id === ref.id))) return setError("有协作机器人在当前项目不可用，请移除后再开始。");
     const routingIssue = mentions.routingError(draft.text);
@@ -321,7 +310,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       if (routingConfig && !routingGroup) delete rest.routingGroupId;
       // An older Host has no shared lead tree (2026-12-02): it is not offered the choice, so it gets none.
       if (!settings?.leadTrees) delete rest.leadWorktree;
+      else if (localLead) rest.leadWorktree = leadCheckout.leadWorktree;
       if (!leadBranch) delete rest.leadBranch;
+      if (!leadBranchWorkspace || !globalMode || !leadWorktreeOn) delete rest.leadCheckoutMode;
       const title = rest.title.trim() || (resume ? resume.title : resourceTitle(draft.text)) || "";
       // 草稿会跨页面复用，点击位置只属于本次打开的专题。
       const center = scope.kind === "topic" && scope.id === draft.topicId ? canvasCenter : undefined;
@@ -381,7 +372,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     setPickingResume(false);
     setResume(s);
     setError("");
-    update({ title: s.title.slice(0, 100), goal: undefined, localLead: undefined, ...(subscription ? { pick: { profileId: subscription.id, model: null } } : {}) });
+    update({ title: s.title.slice(0, 100), goal: undefined, localLead: undefined, worktreeSelection: undefined, ...(subscription ? { pick: { profileId: subscription.id, model: null } } : {}) });
     if (s.workspaceId) rows.pickProject(s.workspaceId);
     requestAnimationFrame(() => input.current?.focus());
   }
@@ -526,6 +517,17 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   <span className={localLead ? "draft-pill-v" : undefined}>主控任务</span>
                 </label>
               )}
+              {localLead && (botsEnabled && preferredGroups.length > 0 || !!draft.preferredBotGroupId) && (
+                <label className="draft-pill" title="只有匹配工作且有资格的成员才会被优先推荐，不发群消息">
+                  <select aria-label="优先从群里找人" disabled={busy} className="draft-bot-roster" value={draft.preferredBotGroupId ?? ""}
+                    onChange={e => update({ preferredBotGroupId: e.target.value || undefined })}>
+                    <option value="">优先从群里找人（可选）</option>
+                    {draft.preferredBotGroupId && (!botsEnabled || !preferredGroups.some(g=>g.id===draft.preferredBotGroupId)) &&
+                      <option value={draft.preferredBotGroupId} disabled>原群组不可用，请重新选择</option>}
+                    {botsEnabled && preferredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                  </select>
+                </label>
+              )}
               {localLead && routingGroups.length > 0 && (
                 <button ref={routingButton} type="button" className="draft-pill active"
                   aria-label={`主控派工组：${routingLabel}`} aria-haspopup="dialog" aria-expanded={picking?.kind === "routing"}
@@ -554,6 +556,8 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             {!dialog && topic && localLead && localLeadUnavailable && (
               <div className="draft-lead-note">{localLeadUnavailable}</div>
             )}
+            {leadCheckout.notice && <div className="draft-lead-note">{leadCheckout.notice}</div>}
+            {worktree && !settings && <WorktreeSettingsPending link={link} />}
             {titleOpen && (
               <div className="draft-title-drawer">
                 <span className="draft-title-lab">名称</span>
@@ -696,7 +700,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               link={link}
               workspaceId={draft.projectId ?? workspaces.find((w) => w.builtin === "common")?.id}
               active={!localLead && runtime === "dsh" && permission === "workspace-write"}
-              onUseFull={() => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
+              onUseFull={executionDefault && executionDefault.mode !== "full" ? undefined : () => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
             />
             {presets.length > 0 && (
               <div className="cbar presets" role="group" aria-label="常用预设">
@@ -705,10 +709,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   .filter((p) => !isHiddenPick(p.profileId, p.options.model) && profiles.some((x) => x.id === p.profileId && !x.hidden && !x.unavailable))
                   .map((p) => {
                     const pick = { profileId: p.profileId, model: p.options.model ?? null };
-                    const { model: _model, ...rest } = p.options;
+                    const { model: _model, permission: _ignored, ...rest } = p.options;
                     const active = samePick(pick, draft.pick) && sameOptions(rest, draft.options);
                     return (
-                      <button key={p.id} type="button" className="chip small" aria-pressed={active} onClick={() => update({ pick, options: rest })} data-testid="preset-chip">
+                      <button key={p.id} type="button" className="chip small" aria-pressed={active} onClick={() => update({ pick, options: { ...rest, permission: draft.options.permission } })} data-testid="preset-chip">
                         {p.name}
                       </button>
                     );
@@ -732,7 +736,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   aria-haspopup="dialog"
                   aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
                   aria-pressed={worktreeActive}
-                  title={worktree ? worktreeLabel : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "主控和执行任务共用一棵独立工作树，执行权限不变" : leadWorktreeAvailable ? "独立工作树已关闭，主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  title={worktree ? worktreeLabel : leadCheckout.blocked ? "请先确认主控的工作目录" : leadCheckout.inPlace ? "当前项目没有可用提交，主控和执行卡将在原目录工作" : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "主控和执行任务共用一棵独立工作树，执行权限不变" : leadWorktreeAvailable ? "独立工作树已关闭，主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                   disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
                   onClick={() => {
                     if (leadWorktreeAvailable) setLeadWorktreeDialog(true);
@@ -743,7 +747,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   {worktreeActive || leadBranch ? (
                     <>
                       {worktreeActive ? <IconWorktree /> : <IconBranch />}
-                      <span className="draft-worktree-label">{leadBranch ? (leadWorktreeOn ? `${leadBranch} · 独立工作树` : leadBranch) : leadWorktreeOn ? "独立工作树" : worktreeLabel}</span>
+                      <span className="draft-worktree-label">{leadBranch ? (worktreeActive ? `${leadBranch} · 独立工作树` : leadBranch) : leadWorktreeOn ? "独立工作树" : worktreeLabel}</span>
                     </>
                   ) : (
                     <IconBranch />
@@ -781,8 +785,8 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                       if (e.target.value) ultra.permission(e.target.value);
                       else { const next = { ...draft.options }; delete next.permission; update({ options: next }); }
                     }}>
-                      {executionDefault && <option value="">{projectPermission ? "跟随 · " + EXECUTION_LABELS[executionDefault.mode] : "此渠道不支持项目权限"}</option>}
-                      {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
+                      {access.follow && <option value="">{access.follow}</option>}
+                      {access.permissions.filter(p => !access.follow || p.id !== access.permission || p.id === draft.options.permission).map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
                     </select>
                   </label>
                 ) : (
@@ -790,10 +794,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 )}
               </div>
               <div className="draft-foot-right draft-actions">
-                <button type="button" className={todoOnly ? "btn-primary" : "btn-ghost"} onClick={() => void submit(true)} disabled={busy || !!resume || !!worktree || switchesLeadBranch || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : switchesLeadBranch ? "在项目原目录切换分支需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
+                <button type="button" className={todoOnly ? "btn-primary" : "btn-ghost"} onClick={() => void submit(true)} disabled={busy || checkoutBlocked || !!resume || !!worktree || switchesLeadBranch || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : switchesLeadBranch ? "在项目原目录切换分支需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
                   放进待办 {todoOnly ? <kbd>{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd> : todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}
                 </button>
-                {!todoOnly && <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
+                {!todoOnly && <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || checkoutBlocked || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
                   {busy ? (resume ? "正在接续…" : "正在开始…") : resume ? "接续" : draft.goal ? "开始 Goal" : "开始"} <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>
                 </button>}
               </div>
@@ -824,11 +828,14 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           link={link}
           workspaceId={leadBranchWorkspace}
           project={worktreeProject}
+          globalMode={globalMode}
+          selectedMode={draft.leadCheckoutMode}
           enabled={leadWorktreeOn}
           selectedBranch={leadBranch}
           onClose={() => setLeadWorktreeDialog(false)}
-          onApply={(enabled, branch) => {
-            update({ leadWorktree: enabled ? undefined : false, leadBranch: branch });
+          onApply={(enabled, branch, leadCheckoutMode) => {
+            update({ leadWorktree: enabled, leadBranch: branch, leadCheckoutMode });
+            leadCheckout.retry();
             setLeadWorktreeDialog(false);
             setError("");
           }}
@@ -839,10 +846,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           link={link}
           workspaceId={worktreeWorkspace}
           project={worktreeProject}
+          globalMode={globalMode}
+          settingsPending={!settings}
           choice={worktree}
           onClose={() => setWorktreeDialog(undefined)}
           onApply={(choice) => {
-            setWorktreeSelection(choice ? { workspaceId: worktreeWorkspace, choice } : undefined);
+            update({ worktreeSelection: choice ? { workspaceId: worktreeWorkspace, choice } : undefined });
             setWorktreeDialog(undefined);
             setError("");
           }}

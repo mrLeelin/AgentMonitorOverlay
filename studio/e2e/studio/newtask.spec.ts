@@ -80,6 +80,7 @@ test("新建任务可搜索分支，回车选择后再应用", async () => {
   await expect(search).toBeHidden();
   await expect(branch).toHaveText("Feature/Lin/BallLevel_关卡");
   await expect(worktree).toBeChecked();
+  await page.getByTestId("draft-worktree-dialog").getByRole("radio", { name: "按需检出" }).check();
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect(trigger).toHaveAttribute("title", "稀疏工作树 · Feature/Lin/BallLevel_关卡");
   await expect(scopeHint).toHaveText(`在 ${workspace!.name}（稀疏工作树 · Feature/Lin/BallLevel_关卡） 里运行`);
@@ -129,8 +130,8 @@ test("local lead creation is available only inside a selected topic", async () =
   await lead.check();
   await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
   const worktreeBtn = page.getByTestId("draft-worktree-open");
-  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
-  await expect(worktreeBtn).toContainText("独立工作树");
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(worktreeBtn).toHaveAttribute("title", /没有可用提交.*原目录/);
   await screenshot(app, "studio", "newtask-topic-with-lead", page);
   await worktreeBtn.click();
   const worktreeDlg = page.getByTestId("draft-worktree-dialog");
@@ -142,7 +143,8 @@ test("local lead creation is available only inside a selected topic", async () =
   await worktreeBtn.click();
   await worktreeDlg.getByTestId("draft-lead-worktree").check();
   await worktreeDlg.getByRole("button", { name: "应用" }).click();
-  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("scope-hint")).toContainText("原目录");
   await pickDraftTopic(page, "不选");
   await expect(lead).toHaveCount(0);
   await page.getByLabel("第一句话").fill("核对项目文件");

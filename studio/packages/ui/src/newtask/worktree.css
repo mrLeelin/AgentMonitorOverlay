@@ -29,6 +29,12 @@
 .worktree-branch-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worktree-row { display: grid; grid-template-columns: 16px auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-radius: 6px; }
 .worktree-row > svg { color: var(--text-dim); }
+.worktree-checkout-row .checkout-modes { justify-self: end; background: var(--chip); }
+.worktree-checkout-row .checkout-modes label span { padding-inline: 9px; }
+@media (max-width: 600px) {
+  .worktree-row.worktree-checkout-row { row-gap: 4px; padding-block: 5px; }
+  .worktree-checkout-row .checkout-modes { grid-column: 1 / -1; }
+}
 .worktree-row select { min-width: 0; max-width: 100%; justify-self: end; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; text-overflow: ellipsis; }
 .worktree-branch-trigger { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .worktree-branch-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

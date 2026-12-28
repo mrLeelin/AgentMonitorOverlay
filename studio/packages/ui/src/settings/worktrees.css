@@ -225,6 +225,11 @@
 }
 .worktree-scope-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: var(--panel-raised); border: 1px solid var(--border); }
 .worktree-scope-bar { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0; }
+.worktree-settings .setting-field:has(.checkout-modes) .setting-field-control { min-width: 0; }
+@media (max-width: 920px) {
+  .worktree-settings .setting-field:has(.checkout-modes) { display: flex; flex-wrap: wrap; gap: 8px; }
+  .worktree-settings .setting-field:has(.checkout-modes) .setting-field-lead { min-width: 160px; }
+}
 .worktree-scope-icon { color: var(--primary); flex: none; }
 .worktree-scope-label { color: var(--text); font-size: 13px; font-weight: 600; }
 .worktree-scope-select { min-width: 165px; max-width: 260px; }
