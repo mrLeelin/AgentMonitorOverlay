@@ -28,6 +28,7 @@ import { SettingsPageActions } from "./PageActions.js";
 import { SettingKpiCard, SettingKpiGrid } from "./SettingField.js";
 import { WorktreeReclaimPanel } from "./WorktreeReclaimPanel.js";
 import { WorktreesSettingsPanel } from "./WorktreesSettingsPanel.js";
+import { SparseCheckoutDetails } from "./SparseCheckoutDetails.js";
 import "./worktrees.css";
 
 const STATES = { all: "全部", using: "正在使用", ready: "可删除", dirty: "有本地改动", unmerged: "待接入", retained: "永久保留", blocked: "暂不可删",
@@ -299,6 +300,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
   const hasActiveFilter = filter !== "all" || Boolean(project && projects.has(project)) || Boolean(query);
   const hasSharedEntries = shown.some(isSharedWorktree);
   const selected = dialog && (all.find((entry) => entry.id === dialog.entry.id) ?? dialog.entry);
+  const showSparse = selected?.sparse && !selected.removal && dialog?.mode === "details";
 
   function toggleGroup(workspaceId: string) {
     setCollapsed((current) => ({ ...current, [workspaceId]: !current[workspaceId] }));
@@ -340,6 +342,10 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
             </span>
           </div>
           <div className="wt-row-path-line">
+            {entry.sparse && !entry.removal && <button type="button" className="wt-sparse-link" data-pending={entry.sparse.pending}
+              onClick={() => setDialog({ entry, mode: "details" })} title="查看检出范围和追加路径">
+              按需检出{entry.sparse.pending && " · 待核对"}
+            </button>}
             <button
               type="button"
               className="worktree-inline-path"
@@ -741,19 +747,23 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
       <WorktreeDetails entry={selected} error={dialog.error} />
       <p>这会删除工作树目录、未提交的改动及本地文件。使用该目录的会话、终端或项目可能出错。Git 分支、当前提交和任务历史会保留。</p>
     </ConfirmDialog>}
-    {selected && dialog?.mode === "details" && <Modal portal backdropClassName="confirm-backdrop" className="confirm-modal"
+    {selected && dialog?.mode === "details" && <Modal portal backdropClassName={showSparse ? "confirm-backdrop wt-sparse-layer" : "confirm-backdrop"}
+      className={showSparse ? "confirm-modal wt-sparse-dialog" : "confirm-modal"} busy={working}
       label="工作树详情" onClose={() => setDialog(undefined)}>
       <span className="modal-title">{selected.name}</span>
-      <WorktreeDetails entry={selected} />
+      {showSparse ? <div className="wt-sparse-columns">
+        <div className="wt-sparse-facts"><WorktreeDetails entry={selected} /></div>
+        <SparseCheckoutDetails key={selected.id + selected.head} entry={selected} link={link} working={working} onWorking={setWorking} refresh={refresh} />
+      </div> : <WorktreeDetails entry={selected} />}
       <div className="settings-row end">
         <button type="button" className="btn-ghost small" onClick={() => openWorktreeDir(link, selected.path)}>打开目录</button>
         <button type="button" className="btn-ghost small" onClick={() => copyWorktreePath(selected.path)}>复制路径</button>
         {selected.taskId && onOpenTask && (
-          <button type="button" className="btn-ghost small" onClick={() => { setDialog(undefined); onOpenTask(selected.taskId!, selected.sessionId); }}>
+          <button type="button" className="btn-ghost small" disabled={working} onClick={() => { setDialog(undefined); onOpenTask(selected.taskId!, selected.sessionId); }}>
             跳到任务 →
           </button>
         )}
-        <button type="button" className="btn-ghost small" onClick={() => setDialog(undefined)}>关闭</button>
+        <button type="button" className="btn-ghost small" disabled={working} onClick={() => setDialog(undefined)}>关闭</button>
       </div>
     </Modal>}
   </section>;

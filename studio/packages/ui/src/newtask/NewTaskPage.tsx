@@ -147,6 +147,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const [worktreeDialog, setWorktreeDialog] = useState<string>();
   const [leadWorktreeDialog, setLeadWorktreeDialog] = useState(false);
   const worktreeWorkspace = !resume && !localLead ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
+  const worktreeProject = draft.projectId ? settings?.worktrees?.projects[draft.projectId] : undefined;
   const worktree = worktreeWorkspace && worktreeSelection?.workspaceId === worktreeWorkspace ? worktreeSelection.choice : undefined;
   const leadWorktreeAvailable = !dialog && !resume && localLead && !!settings?.leadTrees;
   const leadWorktreeOn = leadWorktreeAvailable && draft.leadWorktree !== false;
@@ -268,7 +269,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     };
   }, [link, localProjectId]);
   const projectCheckoutLabel = projectCheckout?.projectId === localProjectId ? projectCheckout?.label : undefined;
-  const worktreeLabel = worktree ? `${worktree.sparse === false ? "完整" : "稀疏"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
+  const worktreeLabel = worktree ? `${(worktree.sparse ?? worktreeProject?.checkoutMode !== "full") ? "稀疏" : "完整"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
   const worktreeWhere = worktree ? `（${worktreeLabel}）`
     : leadWorktreeOn && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
     : leadBranch ? `（${leadBranch} 分支）`
@@ -748,7 +749,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   aria-haspopup="dialog"
                   aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
                   aria-pressed={worktreeActive}
-                  title={worktree ? worktreeLabel : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  title={worktree ? worktreeLabel : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "主控和执行任务共用一棵独立工作树，执行权限不变" : leadWorktreeAvailable ? "独立工作树已关闭，主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                   disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
                   onClick={() => {
                     if (leadWorktreeAvailable) setLeadWorktreeDialog(true);
@@ -833,6 +834,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           key={leadBranchWorkspace}
           link={link}
           workspaceId={leadBranchWorkspace}
+          project={worktreeProject}
           enabled={leadWorktreeOn}
           selectedBranch={leadBranch}
           onClose={() => setLeadWorktreeDialog(false)}
@@ -847,6 +849,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
         <WorktreeDialog
           link={link}
           workspaceId={worktreeWorkspace}
+          project={worktreeProject}
           choice={worktree}
           onClose={() => setWorktreeDialog(undefined)}
           onApply={(choice) => {

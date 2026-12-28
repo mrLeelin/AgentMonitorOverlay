@@ -62,7 +62,7 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   duty: "到点了就做一件事：开一个会话、跑一条命令，或者 Studio 自带的任务。等待和计时不用模型，只有动作是开会话时才用额度；同一项上一次还没结束，这次就跳过。Studio 退出时值守也停。",
   experimental: "还在试的新功能，默认都关着。打开后入口才出现；用着别扭、出错可以随时关掉，关掉不影响任务和会话的数据。",
   data: "可恢复或彻底删除已归档的项目、专题、任务和会话。手动删除只清理 Studio 数据，原工程和模型 CLI 保存的对话会保留。",
-  worktrees: "管理 AMO 创建的工作树，配置创建位置、远程分支起点、子模块、分支命名与自动清理策略。",
+  worktrees: "管理 AMO 创建的工作树，配置创建位置、检出范围、分支和自动清理。可在「工作树设置」中选择具体项目，编辑按需检出规则。",
 };
 
 // The page and expanded groups last open, for the next time 设置 opens in this window.
