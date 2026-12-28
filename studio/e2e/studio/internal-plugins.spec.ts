@@ -182,7 +182,7 @@ test("自动化和记忆分别启停，数据统计可按机器人、项目和�
     const { dialog, tab } = await manage(studio);
     const automation = dialog.getByTestId("internal-plugin-automation");
     const memory = dialog.getByTestId("internal-plugin-memory");
-    await expect(dialog.getByTestId("internal-plugin-state")).toHaveCount(9);
+    await expect(dialog.getByTestId("internal-plugin-state")).toHaveCount(10);
     await automation.getByRole("button", { name: "停用" }).click();
     await expect(automation.getByTestId("internal-plugin-state")).toHaveText("已停用");
     expect(duty.nextRun(patrol)).toBeNull();

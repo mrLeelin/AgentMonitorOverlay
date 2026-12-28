@@ -229,7 +229,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
     };
     const manage = async () => {
       await selectSettingsPage(dialog, "内部插件");
-      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(9);
+      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(10);
     };
     const openPlatform = async () => {
       await platformButton.click();

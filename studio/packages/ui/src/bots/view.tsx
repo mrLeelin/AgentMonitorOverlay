@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Boxes } from "lucide-react";
+import { useSettings } from "../settings/useSettings.js";
 import { type BotGroup, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { ArrowLeft, ListFilter, Plus, Search, Settings2, Users, LayoutGrid, X } from "lucide-react";
 import type { ViewDef, ViewContext } from "../shell/views.js";
@@ -21,6 +23,7 @@ import { currentWork, directoryStatus } from "./workDisplay.js";
 import "./BotsWorkbench.css";
 
 const RESTORE_HOME = "恢复任务并打开主聊天";
+const RobotOffice = lazy(() => import("./office/RobotOffice.js"));
 
 export const botsView: ViewDef<"bots"> = {
   kind: "bots", enabledBy: "botsEnabled",
@@ -29,7 +32,7 @@ export const botsView: ViewDef<"bots"> = {
     const openChat = (taskId: string, sessionId?: string, botId?: string) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { ...view, ...(botId ? { botId } : {}) }, ...(botId ? { botWorkspace: botId } : {}), nav: Date.now() });
     if (view.chat && view.botId) return <BotConversationStart key={`${view.botId}:${view.chat}:${view.nav ?? 0}`} link={link} botId={view.botId}
       state={state} mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} onOpenTask={openChat} />;
-    return view.groupId ? <BotGroupPage link={link} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
+    return view.groupId ? <BotGroupPage link={link} workEnabled={!context.disabled.includes("botGroupWork")} profiles={state.profiles} tasks={state.tasks} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
       : <BotTeamOverview context={context} botId={view.botId} />;
   },
 };
@@ -105,6 +108,10 @@ const normalize = (value: string) => value.normalize("NFKC").trim().toLocaleLowe
 
 function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: string }) {
   const { link, state, online, setView } = context;
+  const plugin = useSettings(link)?.internalPlugins?.find(p => p.id === "robot-office" && p.installed && p.enabled &&
+    (p.state === "ready" || p.state === "running") && p.permissions.includes("office.layout"));
+  const [office, setOffice] = useState(false);
+  useEffect(() => { if (!plugin || botId) setOffice(false); }, [!!plugin, botId]);
   const onGroup = (groupId: string) => setView({ kind: "bots", groupId });
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState<StationPage>("概览");
@@ -144,11 +151,16 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
   const noMatches = !roster.length && !matchingTeams.length && !!term;
 
   const manage = () => openSettingsPage("bots");
+  if (office && plugin && !botId) return <Suspense fallback={<button className="btn-ghost" onClick={() => setOffice(false)}>正在打开办公室，点击返回</button>}>
+    <RobotOffice key={plugin.revision} context={context} rows={all} groups={groups} bots={bots} exit={() => setOffice(false)} />
+  </Suspense>;
   return <section className="bot-team" aria-label="机器人团队总览">
     <aside className="bot-team-rail">
       <header className="bot-team-header">
         <button type="button" className="bot-icon-button" title="返回看板" aria-label="返回看板" onClick={() => setView({ kind: "board" })}><ArrowLeft /></button>
         <h2>机器人团队</h2>
+        {plugin && <button type="button" className="bot-icon-button" disabled={busy || online === false} title="打开 3D 办公室" aria-label="打开 3D 办公室"
+          onClick={() => { if (botId) setView({kind:"bots"}); setOffice(true); }}><Boxes /></button>}
         <button type="button" className="bot-icon-button" title="管理机器人" aria-label="管理 Bots" onClick={manage}><Settings2 /></button>
       </header>
       <div className="bot-team-tools">

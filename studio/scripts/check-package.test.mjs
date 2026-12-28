@@ -71,6 +71,7 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
     "plugins/packages/desktop.js": true,
     "plugins/packages/memory.js": true,
     "plugins/packages/remote.js": true,
+    "plugins/packages/robot-office.js": true,
     "plugins/packages/unity.js": selection.unity,
     "plugins/packages/gorilla.js": selection.teamPlatform,
     "plugins/packages/chat.js": selection.teamPlatform,
@@ -134,7 +135,7 @@ it("requires the process runner and exactly the local plugin payloads before pac
   for (const file of ["bin", "plugins/catalog", "plugins/manager", "plugins/process"]) add(dir + "dist/" + file + ".js", "export {}");
   expect(() => checkPackage(root)).toThrow(/runner\.js/);
   add(dir + "dist/plugins/runner.js", "export {}");
-  for (const name of ["automation", "desktop", "memory", "remote"]) {
+  for (const name of ["automation", "desktop", "memory", "remote", "robot-office"]) {
     expect(() => checkPackage(root)).toThrow("packages/" + name + ".js");
     add(dir + "dist/plugins/packages/" + name + ".js", "export {}");
   }

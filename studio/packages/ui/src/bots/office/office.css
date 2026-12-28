@@ -1,0 +1,65 @@
+.robot-office {
+  position:relative; isolation:isolate; flex:1; min-width:0; min-height:0; overflow:hidden; container:office / inline-size;
+  color:#183446; background:radial-gradient(ellipse at 46% 37%,#fffdf4,#e8f1f7 57%,#c2dbe9); font-size:13px;
+  --ro-surface:#fffffff2; --ro-shadow:0 5px 22px #203c5019,0 1px 4px #17344818;
+}
+.robot-office[data-night=true] { background:radial-gradient(ellipse at 50% 42%,#445e87,#10192d 85%); }
+.robot-office :is(button,.ro-choices,.ro-heading,.ro-group,.ro-modes,.ro-tools,.ro-level,.ro-header,.ro-info>div,.ro-panel h2){
+  display:flex; align-items:center; gap:7px;
+}
+.robot-office button { font:inherit; font-weight:550; color:inherit; cursor:pointer; padding:9px 11px; background:transparent; border:0; border-radius:11px; justify-content:center; }
+.robot-office [hidden] { display:none!important }
+.robot-office button:disabled { opacity:.54; cursor:default }
+.robot-office button:hover:not(:disabled) { background:#d9ebf4 }
+.robot-office button:focus-visible { outline:3px solid #18a487;outline-offset:2px }
+.robot-office svg { width:17px; height:17px; flex:none }
+.ro-stage,.robot-office canvas.world,.ro-mask { position:absolute; inset:0; width:100%; height:100%; }
+.robot-office canvas.world { touch-action:none; outline:none; cursor:grab }
+.robot-office canvas.world:active { cursor:grabbing }
+.ro-header { position:absolute; inset:16px 18px auto; justify-content:space-between; pointer-events:none }
+.robot-office .ro-header>*,.robot-office .ro-zone,.robot-office .ro-tag,.ro-info,.ro-tools,.ro-tip,.ro-panel,.ro-empty {
+  pointer-events:auto; background:var(--ro-surface); box-shadow:var(--ro-shadow);border-radius:14px;
+}
+.robot-office .ro-header>button { padding:12px 14px }
+.ro-modes,.ro-tools { padding:4px;gap:2px!important }
+.robot-office .ro-modes { position:absolute; left:50%;transform:translateX(-50%) }
+.robot-office button[aria-pressed=true],.robot-office button[aria-pressed=true]:hover { background:#19394c;color:white }
+.robot-office .ro-tag,.robot-office .ro-zone { position:absolute; transform:translate(-50%,-100%); white-space:nowrap; padding:6px 10px 6px 6px; gap:6px; font-size:12px }
+.robot-office .ro-zone { padding:10px 12px;font-size:13px; max-width:210px }
+.ro-zone strong,.ro-tag strong,.ro-member strong { max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.ro-tag strong {max-width:72px}
+.ro-zone small,.ro-tag small {color:#486780;font-size:11px}
+.ro-tag[data-status=working] small {color:#127b64}
+.robot-office [data-status=help],.robot-office [data-status=help] small {color:#a44611}
+.robot-office [data-status=review],.robot-office [data-status=review] small {color:#315eae}
+.robot-office .ro-tag.nearest,.robot-office .ro-tag:hover {outline:2px solid #23b09c}
+.robot-office .ro-tag.nearest:before {content:"E";font:bold 12px Consolas}
+.robot-office .ro-tag.compact {padding:3px;border:2px solid currentColor}
+.ro-tag.compact :is(small,strong) {display:none}
+.ro-info,.ro-tools,.ro-tip {position:absolute;bottom:18px}
+.ro-info {left:18px;padding:11px 13px}
+.ro-info button {font-size:12px;padding:5px}
+.ro-tools {right:18px}
+.ro-tools button {padding:9px}
+.ro-tip {left:50%;transform:translateX(-50%);padding:9px 14px;color:#486276;font-size:12px;white-space:nowrap}
+.ro-mask {background:#0e293a24}
+.robot-office .ro-panel {position:absolute;right:14px;top:14px;bottom:14px;width:min(365px,94%);padding:17px 19px;background:#fbfdff;overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;box-shadow:0 15px 44px #122e4033}
+.ro-heading,.ro-group {justify-content:space-between;border-bottom:1px solid #dfebef;padding:4px 0}
+.ro-panel h2 {font-size:18px;line-height:1.5}
+.ro-panel h2 small {margin-left:auto;white-space:nowrap;font-size:12px}
+.ro-panel h3 {font-size:14px;margin:17px 0 9px}
+.ro-panel p {white-space:pre-wrap;color:#4d6678;font-size:13px;line-height:1.7}
+.ro-panel .task-models {--text:#1a3648;--text-dim:#385468;--bg-header:#e8f0f5;--border:#cadbe5;max-width:100%;flex-wrap:wrap}
+.ro-panel .ro-wide {background:#dfeef2;width:100%;margin:12px 0}
+.ro-panel .ro-member {width:100%;justify-content:flex-start;padding:8px}
+.ro-member small {margin-left:auto}
+.ro-choices {flex-wrap:wrap}
+.ro-panel .ro-choices button,.ro-card button,.ro-empty button {background:#e7f1f6}
+.ro-panel .ro-choices button[aria-pressed=true] {background:#17394d;color:white}
+.ro-group button:last-child {flex:none}
+.ro-card {padding:14px;background:#edf4f7;border-radius:12px;margin:16px 0}
+.ro-card img {width:100%;max-height:240px;object-fit:contain;border-radius:9px}
+.ro-card .employee-meter {display:flex;gap:6px;align-items:center;font-size:12px}
+.ro-empty {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:14px;max-width:84%;padding:24px}
+@container office (max-width:950px){.ro-tip{display:none}.ro-header>button span{display:none}.ro-zone strong{max-width:74px}}
+@container office (max-width:680px){.ro-header{inset:8px 6px auto}.robot-office .ro-modes button{padding:9px 6px}.ro-modes svg,.ro-zone small{display:none}.ro-tools button{padding:6px}.ro-info{bottom:64px;left:8px}.ro-tools{bottom:8px;right:8px}.robot-office .ro-panel{right:3%}}

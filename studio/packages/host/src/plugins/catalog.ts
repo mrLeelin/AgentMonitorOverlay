@@ -6,6 +6,7 @@ import { automationOperations, automationPlugin } from "./automation.js";
 import { memoryOperations, memoryPlugin } from "./memory.js";
 import { remoteOperations, remotePlugin } from "./remote.js";
 import { desktopOperations, desktopPlugin } from "./desktop.js";
+import { robotOfficeOperations, robotOfficePlugin } from "./robot-office.js";
 import { unityOperations, unityPlugin } from "./unity.js";
 import { gorillaOperations, gorillaPlugin } from "./gorilla.js";
 import { ordersOperations, ordersPlugin } from "./orders.js";
@@ -16,7 +17,7 @@ type Grant<K extends Operation> = { permission: InternalPluginPermission; reply:
   (K extends RefreshEvent ? { kind: "event"; matches(event: HostEvent): boolean } : { kind: "request" | "tool" });
 export const operations = Object.freeze({
   ...usageOperations, ...automationOperations, ...memoryOperations, ...unityOperations, ...gorillaOperations, ...ordersOperations, ...chatOperations,
-  ...remoteOperations, ...desktopOperations,
+  ...remoteOperations, ...desktopOperations, ...robotOfficeOperations,
 } satisfies { [K in Operation]: Grant<K> });
 
 export function definePlugins(entries: readonly PluginRegistration[]): readonly PluginRegistration[] {
@@ -69,4 +70,4 @@ export function definePlugins(entries: readonly PluginRegistration[]): readonly 
 }
 
 // Only the reviewed payloads included in the application can be installed. Settings never supply executable code.
-export const internalCatalog = definePlugins([usagePlugin, automationPlugin, memoryPlugin, remotePlugin, desktopPlugin, unityPlugin, gorillaPlugin, ordersPlugin, chatPlugin]);
+export const internalCatalog = definePlugins([usagePlugin, automationPlugin, memoryPlugin, remotePlugin, desktopPlugin, robotOfficePlugin, unityPlugin, gorillaPlugin, ordersPlugin, chatPlugin]);

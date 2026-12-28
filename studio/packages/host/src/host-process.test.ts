@@ -122,6 +122,24 @@ it("combines startup preferences with immutable shipped modules", () => {
 });
 
 describe("Host process", () => {
+  it("serves robot office layout only to the desktop while the opt-in plugin is enabled", async () => {
+    const host = await boot({ unity: false, teamPlatform: false });
+    const path = "/api/internal-plugins/robot-office/layout";
+    const body = { members: [{ id: "0", groups: ["1", "2"], previous: "2" }, { id: "1", groups: [] }] };
+    const layout = () => call(host, "POST", path, body);
+    const change = (action: string) => call(host, "PUT", "/api/internal-plugins/robot-office", { action });
+    await expect(layout()).rejects.toThrow(/409.*停用/);
+    await change("install");
+    await expect(layout()).rejects.toThrow(/409.*停用/);
+    await change("enable");
+    const unauthenticated = await fetch(host.info.url + path, { method: "POST", body: JSON.stringify(body) });
+    expect(unauthenticated.status).toBe(401);
+    await unauthenticated.text();
+    await expect(layout()).resolves.toEqual({ seats: [{ id: "0", group: "2" }, { id: "1", group: "" }] });
+    await change("disable");
+    await expect(layout()).rejects.toThrow(/409.*停用/);
+  });
+
   it("revokes tools, HTTP, verification guides and live queue registrations without changing the Host", async () => {
     const host = await boot();
     const { service } = host;

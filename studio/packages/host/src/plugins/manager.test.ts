@@ -8,6 +8,7 @@ import { definePlugins, internalCatalog } from "./catalog.js";
 import { InternalPluginManager } from "./manager.js";
 import { PluginProcess } from "./process.js";
 import { desktopPlan } from "./desktop.js";
+import { robotOfficeLayout } from "./robot-office.js";
 
 const launches = vi.hoisted(() => [] as { child: ChildProcess; args: string[]; options: ForkOptions }[]);
 const fixture = vi.hoisted(() => ({ next: undefined as ChildProcess | undefined }));
@@ -76,6 +77,47 @@ it("rejects ambiguous entries, unsupported APIs, forged grants and arbitrary pat
   await expect(manager.call("usage", "session_token_usage", read)).rejects.toThrow(/授权/);
   expect(read).not.toHaveBeenCalled();
   expect(launches).toHaveLength(0);
+});
+
+it("only assigns a primary group after local installation and explicit activation, and never duplicates a member", async () => {
+  const office = () => manager.list().find(p => p.id === "robot-office");
+  const changeOffice = (action: string) => manager.change("robot-office", { action });
+  const layout = (members: unknown[]) => robotOfficeLayout(manager, { members });
+  expect(office()).toMatchObject({ installed: false, enabled: false, state: "uninstalled", events: [], tools: [] });
+  await expect(layout([])).rejects.toThrow(/停用/);
+  expect(launches).toHaveLength(0);
+  await changeOffice("install");
+  await expect(layout([])).rejects.toThrow(/停用/);
+  await changeOffice("enable");
+  await expect(layout([])).resolves.toEqual({ seats: [] });
+  await expect(layout([
+    { id: "0", groups: ["3", "1", "3"], previous: "1" },
+    { id: "1", groups: [], previous: "3" },
+    { id: "2", groups: ["3", "2"], previous: "4" },
+    { id: "3", groups: ["1"], previous: "" },
+  ])).resolves.toEqual({ seats: [
+    { id: "0", group: "1" }, { id: "1", group: "" }, { id: "2", group: "3" }, { id: "3", group: "1" },
+  ] });
+  const member = { id: "0", groups: ["1"] };
+  await expect(layout([member, member])).rejects.toThrow(/重复/);
+  for (const fields of [{ name: "private" }, { id: "bot-id" }, { groups: ["private"] }, { previous: "private" }])
+    await expect(layout([{ ...member, ...fields }])).rejects.toThrow(/检查/);
+  await changeOffice("disable");
+  await expect(layout([member])).rejects.toThrow(/停用/);
+  expect(office()).toMatchObject({ state: "disabled" });
+});
+
+it("refuses replies that omit, duplicate or move office members outside the request", async () => {
+  await manager.change("robot-office", { action: "install" });
+  await manager.change("robot-office", { action: "enable" });
+  const call = vi.spyOn(manager, "call");
+  const member = { id: "1", groups: ["1", "2"], previous: "1" };
+  const seat = { id: "1", group: "1" };
+  for (const seats of [[], [seat, seat], [{ ...seat, id: "2" }], [{ ...seat, group: "3" }], [{ ...seat, group: "2" }]]) {
+    call.mockResolvedValueOnce({ seats });
+    await expect(robotOfficeLayout(manager, { members: [member] })).rejects.toThrow(/工位/);
+  }
+  call.mockRestore();
 });
 
 it("plans desktop gestures without window data, refuses capture escalation and invalidates old plans", async () => {
