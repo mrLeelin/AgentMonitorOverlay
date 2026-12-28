@@ -129,7 +129,7 @@ export type NewTaskInput = {
   executorBotId?: Id;
   /** A plain sentence for old callers, or a filed first message with uploaded images. Older Hosts reject the object. */
   firstMessage?: string | { text: string; attachments: Id[] };
-  /** An ordinary task's independent checkout is sparse by default. Set sparse to false for all tracked files. */
+  /** An explicit mode wins over the project's setting. Ordinary independent trees default to sparse. */
   worktree?: { branch?: string; commit?: string; sparse?: boolean };
   /** A top local lead (leadMode "local") gets one shared tree for itself and its cards unless this is false (2026-12-02). */
   leadWorktree?: boolean;
@@ -420,6 +420,7 @@ export interface StudioSettings {
   /** 设置 → 主控派工组 (2026-12-05): shared behavior pool & routing groups for lead dispatch. */
   routingConfig: RoutingConfig;
   leadFilePolicy?: LeadFilePolicy;
+  executionPolicy?: import("./execution-permissions.js").ExecutionPolicy;
 }
 
 /**
@@ -852,6 +853,9 @@ export interface HostRoutes
   "PATCH /api/tasks/:id": { req: { title?: string; description?: string; firstMessage?: string; lead?: boolean; routingGroupId?: Id | null; managerTaskId?: Id | null; relayAuto?: boolean; column?: TaskColumn; workspaceId?: Id | null; topicId?: Id | null }; res: Task };
   "GET /api/tasks/:id/management": { req: void; res: TaskManagement };
   "GET /api/tasks/:id/network-access": { req: void; res: TaskNetworkAccess };
+  "PUT /api/execution-policy": { req: { expected: import("./execution-permissions.js").ExecutionPolicy; value: import("./execution-permissions.js").ExecutionPolicy }; res: StudioSettings };
+  "GET /api/tasks/:id/execution": { req: void; res: import("./execution-permissions.js").ExecutionBatch };
+  "PATCH /api/tasks/:id/execution": { req: import("./execution-permissions.js").ExecutionChange; res: import("./execution-permissions.js").ExecutionBatch };
   "PATCH /api/tasks/:id/network-access": { req: { enabled: boolean }; res: TaskNetworkAccess };
   "GET /api/tasks/:id/workflow": { req: void; res: TaskWorkflow };
   "PATCH /api/tasks/:id/workflow/commissioned-review": { req: { enabled: boolean; pendingResultId?: Id }; res: Task };
@@ -935,7 +939,8 @@ export interface HostRoutes
   "POST /api/sessions/:id/items/:itemId/resend": { req: void; res: { mode: "start" | "steer" | "queue" } };
   /** Claude (stage 15): stop the session's loop, or switch going on by itself after a usage limit (Session.wake). */
   "POST /api/sessions/:id/wake": { req: { stopLoop: true } | { autoContinue: boolean }; res: Session };
-  "GET /api/sessions/:id/lead-file-status": { req: void; res: { automatic: boolean; reserved: boolean } };
+  "GET /api/sessions/:id/lead-file-status": { req: void; res: import("./execution-permissions.js").SessionExecutionStatus };
+  "PATCH /api/sessions/:id/lead-file-status": { req: { fixed: boolean }; res: import("./execution-permissions.js").SessionExecutionStatus };
   "GET /api/sessions/:id/goal": { req: void; res: SessionGoalState };
   "PUT /api/sessions/:id/goal": { req: SessionGoalUpdate; res: SessionGoalState };
   "DELETE /api/sessions/:id/goal": { req: void; res: SessionGoalState };

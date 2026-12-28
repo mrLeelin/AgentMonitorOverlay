@@ -69,7 +69,7 @@ export interface TaskOrigin {
 
 export interface Task {
   originBrief?: TaskOrigin;
-  assignmentMode?: "follow" | "workspace-write" | "read-only";
+  assignmentMode?: NonNullable<import("./bots.js").BotInput["assignmentPolicy"]>["mode"];
   requiredChecks?: { id: string; criterion: string; runtime?: boolean }[];
   /** Explicitly commissioned from a Bot's work list. Ordinary cards with participants keep delivering in chat. */
   commissionedWork?: true;
@@ -234,6 +234,8 @@ export interface ModelProfile {
  * permissions (ids from the profile's `ProfileChoices`). Absent fields use the profile's defaults.
  */
 export interface SessionOptions {
+  /** Host-only provenance for a newly created ordinary session, cleared on manual permission changes. */
+  executionMode?: import("./execution-permissions.js").ExecutionMode;
   model?: string;
   effort?: string;
   permission?: string;
@@ -577,7 +579,7 @@ export type SessionItem =
    * step); `unsent` — its process went before it was read (it can be sent again). Absent: it reached the model, except
    * for a display-only botLetter.recordOnly that does not start a turn.
    */
-  | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
+  | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; desktopInput?: true; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })
@@ -755,6 +757,8 @@ export interface PlannedTask {
   leadBotId?: Id;
   completionCriteria?: string;
   execution?: PlannedTaskExecution;
+  /** Project-relative inputs needed to start. Does not grant write access or select a different worktree. */
+  requiredPaths?: string[];
   /** Optional stage classification for this task (2026-12-06). */
   phase?: TaskPlanPhase;
   /** Evidence required of this execution card, never inferred from a title, file name or engine. */
@@ -767,6 +771,9 @@ export interface PlannedTask {
   profileId?: Id;
   /** Permission granted by the proposing lead. Older cards can lack a stored assignment. */
   executionPermission?: TaskPlanExecutionPermission;
+  /** Host-derived at proposal. The caller cannot promote a read-only card or select full access. */
+  executionRule?: { mode: "limited" | "standard" | "full"; source: "project" | "default" | "tree" };
+  requireOffline?: true;
   /** Explicit outbound network grant for a workspace-write Codex execution card. */
   networkAccess?: true;
   /** Concrete startup options for this profile. */

@@ -1,6 +1,7 @@
 export * from "./entities.js";
 export * from "./runtime-capabilities.js";
 export * from "./lead-policy.js";
+export * from "./execution-permissions.js";
 export * from "./execution-plan.js";
 export * from "./script-targets.js";
 export * from "./goals.js";

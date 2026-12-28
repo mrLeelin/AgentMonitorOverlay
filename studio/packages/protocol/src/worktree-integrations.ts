@@ -3,7 +3,7 @@ import type { Id, Timestamp } from "./entities.js";
 export type PlannedTaskExecution =
   | { kind: "project" }
   | { kind: "worktree"; baseCommit: string; branch?: string;
-      /** Literal file or directory paths relative to the selected project. Omitted selects a full checkout. */
+      /** Legacy sparse checkout request. Omitted follows the owner's frozen checkout mode or project setting. */
       sparsePaths?: string[];
       /** Subset of dependsOn, with the same planned keys or existing task IDs. */
       integrateFrom?: string[] };
@@ -32,6 +32,8 @@ export interface TaskWorktreeTarget {
   cwd: string;
   baseCommit: string;
   sparsePaths?: string[];
+  /** Successful sparse revisions distinguish prepared diffs across expansions at the same HEAD. */
+  sparseRevision?: number;
 }
 
 export interface WorktreeIntegrationRequirement {

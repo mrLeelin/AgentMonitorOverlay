@@ -16,6 +16,18 @@ export type WorktreeDirtyPolicy = (typeof WORKTREE_DIRTY_POLICIES)[number];
 export const WORKTREE_PROJECT_CLEANUP_MODES = ["inherit", "enabled", "disabled"] as const;
 export type WorktreeProjectCleanupMode = (typeof WORKTREE_PROJECT_CLEANUP_MODES)[number];
 
+export const WORKTREE_CHECKOUT_MODES = ["sparse", "full"] as const;
+export type WorktreeCheckoutMode = (typeof WORKTREE_CHECKOUT_MODES)[number];
+
+/** Paths are literal and relative to this project, even when the workspace is a subdirectory of the Git repository. */
+export interface SparseCheckoutPolicy {
+  alwaysInclude?: string[];
+  preventWholeDirectory?: string[];
+  groups?: Record<string, string[]>;
+  maxFiles?: number;
+  maxMiB?: number;
+}
+
 export interface WorktreeCleanupSettings {
   /** 删除会话或任务时移除不再使用的工作树（保留有本地改动的工作树）。 */
   deleteOnSessionDelete: boolean;
@@ -34,6 +46,9 @@ export interface WorktreeCleanupSettings {
 }
 
 export interface WorktreeProjectOverride {
+  /** Undefined keeps each entry point's existing default. */
+  checkoutMode?: WorktreeCheckoutMode;
+  sparsePolicy?: SparseCheckoutPolicy;
   startFromRemote?: boolean;
   submodules?: WorktreeSubmoduleMode;
   branchNaming?: WorktreeBranchNaming;
@@ -58,6 +73,8 @@ export interface WorktreeSettings {
 
 export interface ResolvedWorktreeSettings {
   location: string;
+  checkoutMode?: WorktreeCheckoutMode;
+  sparsePolicy?: SparseCheckoutPolicy;
   startFromRemote: boolean;
   submodules: WorktreeSubmoduleMode;
   branchNaming: WorktreeBranchNaming;
@@ -95,6 +112,8 @@ export function resolveWorktreeSettings(settings: WorktreeSettings | undefined, 
   const mode = override?.autoCleanup ?? "inherit";
   return {
     location: base.location,
+    ...(override?.checkoutMode && { checkoutMode: override.checkoutMode }),
+    ...(override?.sparsePolicy && { sparsePolicy: override.sparsePolicy }),
     startFromRemote: override?.startFromRemote ?? base.startFromRemote,
     submodules: override?.submodules ?? base.submodules,
     branchNaming: override?.branchNaming ?? base.branchNaming,
@@ -140,6 +159,42 @@ export interface StudioWorktreeEntry {
   releasedAt: Timestamp | null;
   reclaimAt: Timestamp | null;
   removal?: StudioWorktreeRemoval;
+  /** Present only for managed, on-demand development trees. */
+  sparse?: { pending: boolean; shared: boolean };
+}
+
+export interface SparseWorktreeSelection {
+  head: string;
+  paths?: string[];
+  groups?: string[];
+}
+
+export interface SparseWorktreePreview {
+  paths: string[];
+  appliedPaths: string[];
+  pending: string[];
+  groups: string[];
+  /** Includes ancestor guidance, relative to the repository rather than the project. */
+  automatic: string[];
+  existing: string[];
+  missing: string[];
+  files: number;
+  bytes: number;
+  totalFiles: number;
+  totalBytes: number;
+  unknown: boolean;
+  blocked?: string;
+  maxFiles?: number;
+  maxMiB?: number;
+  revision: string;
+}
+
+export interface SparseWorktreeSearch {
+  source: "HEAD";
+  head: string;
+  kind: "path" | "text";
+  matches: Array<{ path: string; state: "sparse" | "present" | "modified" | "deleted" | "unverified" }>;
+  truncated: boolean;
 }
 
 export interface WorktreeRoutes {
@@ -147,4 +202,7 @@ export interface WorktreeRoutes {
   "GET /api/worktrees/removals": { req: void; res: StudioWorktreeRemoval[] };
   "DELETE /api/worktrees/:id": { req: void; res: { ok: true; queued?: true } };
   "POST /api/worktrees/cleanup": { req: void; res: WorktreeCleanupResult };
+  "POST /api/worktrees/:id/sparse-preview": { req: SparseWorktreeSelection; res: SparseWorktreePreview };
+  "POST /api/worktrees/:id/sparse-expand": { req: SparseWorktreeSelection & { revision: string }; res: { ok: true } };
+  "POST /api/worktrees/:id/sparse-search": { req: { head: string; query: string; kind?: "path" | "text"; path?: string; limit?: number }; res: SparseWorktreeSearch };
 }
