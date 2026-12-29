@@ -8,7 +8,7 @@ import { IconChevronRight, IconPlus, IconTrash } from "../chat/icons.js";
 import { Mark } from "../chat/pickers.js";
 import { EffortSummary } from "../chat/EffortPicker.js";
 import { activeModel, effortLabel, useProfileChoices } from "../lib/choices.js";
-import { Activity, Bell, Bot, Brain, CalendarClock, Clock, Cpu, FileText, Folder, FolderOpen, Globe, History, KeyRound, Monitor, NotebookText, Pencil, Puzzle, Search, Share2, Radio, Power, MessageCircle, Inbox, Layers, ChevronRight, Settings2, ShieldCheck, Timer, Users } from "lucide-react";
+import { Activity, Bell, Bot, Shield, Brain, CalendarClock, Clock, Cpu, FileText, Folder, FolderOpen, Globe, History, KeyRound, Monitor, NotebookText, Pencil, Puzzle, Search, Share2, Radio, Power, MessageCircle, Inbox, Layers, ChevronRight, Settings2, ShieldCheck, Timer, Users } from "lucide-react";
 import { setDuty, useDuty } from "../duty/duty.js";
 import { call, type HostLink } from "../host/client.js";
 import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
@@ -21,8 +21,8 @@ import { readStored, writeStored } from "../lib/stored.js";
 import { toyKey } from "./botToys.js";
 import type { StationPage } from "./botSurface.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { botCanSeeProject } from "@amo-studio/protocol";
-import type { ChangeBotDraft } from "./BotProfileFields.js";
+import { botCanSeeProject, sessionExecutionMode } from "@amo-studio/protocol";
+import { BotPermissionSegments, type ChangeBotDraft } from "./BotProfileFields.js";
 
 export const botSettingsTabs = [["overview", "概览"], ["runtime", "运行配置"], ["memory", "角色与记忆"], ["automation", "自动化"], ["access", "访问与技能"], ["notifications", "通知"], ["reception", "接收与接单"]] as const;
 export type BotSettingsTab = typeof botSettingsTabs[number][0];
@@ -361,6 +361,11 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
       row("skills", `${shared?.length ?? "—"} 项共有 · ${skills.length} 项专用`, ["角色与记忆 星盘 星图", ...skills.map(s => s.name), ...(shared?.map(s => s.name) ?? [])].join(" ")),
     ] },
     { title: "访问与协作", Icon: KeyRound, rows: [
+      (collaboration || search) && match("访问与协作 执行权限 只读 需要审批 完全访问") && <div className="bot-workspace-settings-row station-execution" key="execution">
+        <Shield aria-hidden="true" /><span>执行权限</span>
+        <BotPermissionSegments access={draft.executionMode ?? sessionExecutionMode({ permission: draft.permission ?? undefined }) ?? "read-only"}
+          runtime={profile?.runtime} disabled={disabled || !surface.online} change={change} />
+      </div>,
       row("scope", `${visible.length} 个可见项目`, "访问与协作 授权 接单 文件权限 开发项目 " + visible.map(w => w.name).join(" ")),
       autoWork,
       connectors,

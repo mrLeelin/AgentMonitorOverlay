@@ -172,6 +172,9 @@
 .task-sidebar-views { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
 .task-sidebar-views .btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding-inline: 7px; border-color: var(--border); white-space: nowrap; }
 .task-sidebar-views .btn-ghost[aria-pressed="true"] { background: var(--tint); color: var(--primary-hover); border-color: var(--primary); }
+.task-permission-actions:not(:empty) { display: grid; gap: 6px; margin-bottom: 14px; }
+.task-permission-actions .execution-open { padding: 8px 10px; }
+.task-permission-actions svg { width: 14px; height: 14px; color: var(--text-dim); }
 .task-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
 #task-sidebar-activity :is(.tt-local, .tb-local:not(.plane-bot-task)) { margin-block-end: 14px; padding: 0 0 12px; background: transparent; }
 #task-sidebar-activity .tb-source-row { flex-wrap: wrap; }

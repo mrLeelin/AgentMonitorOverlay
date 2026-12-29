@@ -603,7 +603,7 @@
   }
 }
 
-/* 以下样式供 ExecutionDialog 与 SessionOptionsBar 共用，保持原类名不变 */
+/* 普通任务限制和任务侧栏入口 */
 .execution-modal.modal {
   width: min(650px, calc(100vw - 32px));
   padding: 0;

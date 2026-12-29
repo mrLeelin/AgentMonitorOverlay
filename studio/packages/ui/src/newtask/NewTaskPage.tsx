@@ -1,7 +1,8 @@
 import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, modelExecution, sessionExecutionMode, type TaskExecutionChoice } from "@amo-studio/protocol";
-import { exactPermission, inheritedPermission, taskModes } from "../chat/executionDisplay.js";
+import { ComposerPermission } from "../chat/PermissionPicker.js";
+import { exactPermission, inheritedPermission } from "../chat/executionDisplay.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { showToast } from "../lib/toast.js";
 import { BackButton } from "../shell/BackButton.js";
@@ -41,7 +42,7 @@ import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
 import { resourceMessage, resourceTitle } from "../attach/inlineResources.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
-import { IconBranch, IconCheck, IconChevronDown, IconFolder, IconHash, IconPlus, IconRead, IconRotateCcw, IconShield, IconWorktree, IconX } from "../chat/icons.js";
+import { IconBranch, IconCheck, IconChevronDown, IconFolder, IconHash, IconPlus, IconRead, IconRotateCcw, IconWorktree, IconX } from "../chat/icons.js";
 import { ResumePicker, SOURCE_LABEL } from "./ResumePicker.js";
 import { relativeTime } from "../lib/status.js";
 import type { OutsideSession } from "@amo-studio/protocol";
@@ -807,26 +808,17 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                     modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={ultra.effort}
                     onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
                 )}
-                {!localLead && <label className="composer-permission" data-risky={displayMode === "full" || undefined}
-                  title={override ? "本任务单独设置" : projectExecution ? "使用默认权限" : "沿用渠道默认"}>
-                  <IconShield />
-                  <select aria-label="权限" data-testid="draft-execution-choice" disabled={busy} value={selectedMode}
-                    onChange={e => changeExecution(e.target.value as TaskExecutionChoice)}>
-                    {!selectedMode && <option value="" hidden disabled>
-                      {staleGrant ? "项目已变更，请重选" : displayMode ? EXECUTION_LABELS[displayMode] : localLead ? "沿用项目设置" : inherited.label}
-                    </option>}
-                    {taskModes.map(mode => <option key={mode} value={mode} title={EXECUTION_HINTS[mode]}
-                      disabled={!localLead && !!choices && !exactPermission(mode, runtime, choices)}>
-                      {EXECUTION_LABELS[mode]}{legacy && mode === displayMode ? " · 本会话" : projectExecution?.mode === mode ? " · 全局默认" : ""}
-                    </option>)}
-                  </select>
-                </label>}
+                {!localLead && <ComposerPermission testId="draft-execution-choice" label="新任务执行权限"
+                  disabled={busy || !choices} value={selectedMode || undefined} risky={displayMode === "full"}
+                  text={staleGrant ? "请重新选择权限" : !selectedMode ? inherited.label :
+                    EXECUTION_LABELS[selectedMode] + (!override && projectExecution?.mode === selectedMode ? " · 全局默认" : "")}
+                  available={mode => !!exactPermission(mode, runtime, choices)} onChange={mode => changeExecution(mode)} />}
                 {!localLead && draft.executionConfirmed && (draftExecutionChoice === "standard" || draftExecutionChoice === "full") &&
                   executionModeRank(draftExecutionChoice) > executionModeRank(projectExecution?.mode) &&
                   <span className="drawer-note">例外可写</span>}
                 {!localLead && override && <button type="button" className="link-btn" disabled={busy} data-testid="draft-execution-reset"
                   onClick={() => changeExecution("inherit")}>恢复跟随</button>}
-                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控 · 管理与验收</span> : !legacy && (inherited.problem || inherited.narrowed) ?
+                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控 · 协调与验收</span> : !legacy && (inherited.problem || inherited.narrowed) ?
                   <span className="drawer-note">{inherited.problem || "此渠道仅支持只读，换用兼容渠道后可开发"}</span> : null}
               </div>
               <div className="draft-foot-right draft-actions">
@@ -960,7 +952,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             {!localLead && runtime === "codex" && (draft.options.effort ?? model?.defaultEffort) === "ultra" &&
               (confirmDraftExec.mode === "inherit" ? following.mode : confirmDraftExec.mode) === "full" &&
               <div>Ultra 深度推理将搭配完全访问，命令、联网和项目外文件修改无需逐次询问。</div>}
-            <div>仅限本任务。主控自身和下级开发卡的写入授权单独管理。</div>
+            <div>仅限本任务。派工时按执行者的权限自动安排，审核卡始终只读。</div>
           </div>
           {confirmDraftExec.mode !== "inherit" && <p>恢复跟随、改为只读、归档、转交或跨项目派工后例外失效。</p>}
         </ConfirmDialog>

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { EXECUTION_LABELS, EXECUTION_HINTS, type StudioSettings, type TaskExecutionMode } from "@amo-studio/protocol";
-import { taskModes } from "../chat/executionDisplay.js";
+import { EXECUTION_HINTS, type StudioSettings, type TaskExecutionMode } from "@amo-studio/protocol";
+import { PermissionSegments } from "../chat/PermissionPicker.js";
 import { call, type HostLink } from "../host/client.js";
 import { IconShield } from "../chat/icons.js";
 import { SettingCard, SettingField } from "./SettingField.js";
@@ -24,10 +24,7 @@ export function ExecutionPermissionsPage({ link, settings }: { link: HostLink; s
   }
   return <SettingCard title="默认执行权限" ariaLabel="默认执行权限">
     <SettingField icon={<IconShield />} iconTone="cyan" label="新会话和新机器人" hint={"已有权限保持不变。" + EXECUTION_HINTS[mode]}>
-    <div className="chips" role="radiogroup" aria-label="默认执行权限">
-      {taskModes.map(m => <button key={m} className="chip" role="radio" aria-checked={m === mode}
-        aria-pressed={m === mode} title={EXECUTION_HINTS[m]} disabled={busy} onClick={() => void select(m)}>{EXECUTION_LABELS[m]}</button>)}
-    </div>
+      <PermissionSegments label="默认执行权限" value={mode} disabled={busy} onChange={select} />
     </SettingField>
     {error && <p role="alert" className="form-error">{error}</p>}
   </SettingCard>;

@@ -4,7 +4,8 @@ import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, se
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
-import { exactPermission, executionSources, inheritedPermission, taskModes } from "../chat/executionDisplay.js";
+import { ComposerPermission } from "../chat/PermissionPicker.js";
+import { exactPermission, executionSources, inheritedPermission } from "../chat/executionDisplay.js";
 import { useFreshModels, activeModel, draftPermission, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { showToast } from "../lib/toast.js";
 import { defaultProfile, pickable, rememberProfile, repick } from "../lib/profiles.js";
@@ -12,7 +13,7 @@ import { isHiddenPick, rememberPick, samePick, type ModelPick } from "../lib/rec
 import { useSettings } from "../settings/useSettings.js";
 import { FastToggle, Mark, pickLabel } from "../chat/pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "../chat/EffortPicker.js";
-import { IconChevronDown, IconShield, IconX } from "../chat/icons.js";
+import { IconChevronDown, IconX } from "../chat/icons.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
 import { SandboxHint } from "../settings/SandboxHint.js";
 import { splitMentionRefs } from "../attach/mentions.js";
@@ -355,27 +356,19 @@ export function NewSessionCard({ link, task, workspace, profiles, busy, localLea
           ) : null}
 
           {localLead ? (
-            <span className="drawer-note">主控 · 管理与验收</span>
+            <span className="drawer-note">主控 · 协调与验收</span>
           ) : task.dispatchPermission || !personal ? (
             <span className="drawer-note" data-testid="dispatch-permission">{task.dispatchPermission === "read-only" ? "按本卡设置 · 只读" : "按本卡执行权限"}</span>
           ) : loadProblem ? (
             <button type="button" className="link-btn" title={loadProblem} onClick={reload}>权限未核实，重试</button>
           ) : choices && current ? (
             <>
-              <label className="composer-permission" data-risky={(picked ?? follow.mode) === "full" || undefined}
-                title={current.source ? executionSources[current.source] : "使用全局默认权限"}>
-                <IconShield />
-                <select aria-label="权限" value={conflict ? "conflict" : picked ?? ""} disabled={busy}
-                  onChange={e => choosePermission((e.target.value || undefined) as TaskExecutionMode | undefined)}>
-                  {conflict && <option disabled value="conflict">原权限已不可用，请重选</option>}
-                  <option value="" hidden={!follow.mode || follow.mode === "limited"} disabled={!!follow.problem}>{picked ? "恢复跟随" : "跟随"} · {follow.label}</option>
-                  {taskModes.filter(mode => mode !== follow.mode || mode === picked).map(mode => (
-                    <option key={mode} value={mode} disabled={!exactPermission(mode, runtime, choices, limit)} title={EXECUTION_HINTS[mode]}>
-                      {EXECUTION_LABELS[mode]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <ComposerPermission testId="new-session-permission" label="新会话执行权限" disabled={busy}
+                value={conflict ? undefined : picked ?? follow.mode} risky={(picked ?? follow.mode) === "full"}
+                title={current.source ? executionSources[current.source] : "使用全局默认权限"}
+                text={conflict ? "原权限不可用，请重选" : picked ? EXECUTION_LABELS[picked] : "跟随 · " + follow.label}
+                available={mode => !!exactPermission(mode, runtime, choices, limit)}
+                onChange={mode => choosePermission(mode === follow.mode && !follow.problem ? undefined : mode)} />
               {picked && (!follow.mode || follow.mode === "limited") && !follow.problem &&
                 <button type="button" className="link-btn" onClick={() => choosePermission()}>恢复跟随 · {follow.label}</button>}
               {(current.needsReconfirm || current.isException || follow.narrowed || !!follow.problem) &&

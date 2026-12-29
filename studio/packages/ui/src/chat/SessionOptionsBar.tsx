@@ -1,27 +1,21 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { supportsFast, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SessionPreset } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { executionChoices, useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
 import { FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "./EffortPicker.js";
 import { IconShield, IconChevronDown } from "./icons.js";
-import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
+import { DSH_FULL_ACCESS } from "../settings/SandboxHint.js";
 import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
 import { showToast } from "../lib/toast.js";
-import { EXECUTION_LABELS, EXECUTION_HINTS, type ExecutionMode, type SessionExecutionStatus } from "@amo-studio/protocol";
-import { executionDisplay, executionSources, taskModes, exactPermission } from "./executionDisplay.js";
-import { ExecutionDialog } from "../task/ExecutionDialog.js";
-import { TaskExecutionSettingDialog } from "../task/TaskExecutionSettingDialog.js";
+import { type SessionExecutionStatus, type TaskExecutionMode } from "@amo-studio/protocol";
+import { executionDisplay, executionSources, exactPermission } from "./executionDisplay.js";
+import { ComposerPermission } from "./PermissionPicker.js";
 
-// Under the composer: what the session runs with — model, effort, permissions — each one click away
-// (design/ui-directions/new-task.html, "会话中切换"). Clicking the model or the permissions opens that group above the
-// composer; the effort bars are clicked directly. Models switch only within the session's own account (the context
-// stays); another account needs a new session. Codex takes a change from the next turn, Claude at once.
-
-type Tray = "model" | "permission" | "mcp" | null;
+type Tray = "model" | "mcp" | null;
 
 export function SessionOptionsBar({
   attach,
@@ -35,14 +29,12 @@ export function SessionOptionsBar({
   botChat = false,
   hasManager = false,
   dispatched = false,
-  executionLimit: projectLimit,
   lockPermission = false,
   lead = false,
   onSwitchSession,
   onOpenTicket,
   assignWork,
   taskTag,
-  taskTitle,
   references,
   goal,
   choices,
@@ -59,7 +51,6 @@ export function SessionOptionsBar({
   botChat?: boolean;
   hasManager?: boolean;
   dispatched?: boolean;
-  executionLimit?: ExecutionMode;
   lockPermission?: boolean;
   lead?: boolean;
   onSwitchSession?(sessionId: string): void;
@@ -70,11 +61,9 @@ export function SessionOptionsBar({
   onOpenTicket?(): void;
   assignWork?: ComponentProps<typeof ComposerAddMenu>["assignWork"];
   taskTag?: React.ReactNode;
-  taskTitle?: string;
 }) {
   const [tray, setTray] = useState<Tray>(null);
-  const [editTask, setEditTask] = useState<string>();
-  const [editTaskSetting, setEditTaskSetting] = useState<string>();
+  const permissionTrigger = useRef<HTMLButtonElement>(null);
   useFreshModels(link, tray === "model" && profile && profile.runtime === session.runtime ? [profile] : []);
   const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
   const [stagedModelId, setStagedModelId] = useState<string | null>(null);
@@ -92,7 +81,6 @@ export function SessionOptionsBar({
     reloadDelay: 120,
   }, [link, lead, hasManager, session.id, session.taskId, session.runtime, session.status, session.options.permission]);
   const managed = !lead && (dispatched || leadAccess.managed === true);
-  const executionLimit = !lead && !managed && !botChat && !session.startedBy ? leadAccess.effectiveMode ?? projectLimit : projectLimit;
   const workPermission = leadAccess.workPermission ?? session.options.permission;
   const display = executionDisplay(session, leadAccess, choices?.defaultPermission, lead);
   const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
@@ -200,37 +188,45 @@ export function SessionOptionsBar({
   const setEffort = (effort: string | null) => apply(withEffort(session.options, effort), effort === null ? "已恢复默认强度" : "思考强度已改");
   const setFast = (on: boolean) => void apply(session.options, on ? "Fast 已开" : "Fast 已关", on);
   const fastProps = { fast: supportsFast(session.runtime) ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
-  const access = executionChoices(choices, session.runtime, executionLimit);
   const setPermission = (id: string) => void apply({ ...session.options, permission: id }, "已更新会话权限", undefined, true);
-  async function selectSessionPermission(permission: string) {
+  const cardControl = managed && !session.startedBy && !lead && dispatched ? leadAccess.cardControl : undefined;
+  async function selectSessionPermission(permission: string, mode: TaskExecutionMode) {
     if (!session.taskId || busy || session.status !== "idle") return;
     setBusy(true);
     try {
+      if (managed) {
+        if (!cardControl?.modes.includes(mode)) return;
+        setLeadAccess(await call(link, "PATCH /api/sessions/:id/card-execution", { id: session.id }, { mode, revision: cardControl.revision }));
+        return;
+      }
       const view = await call(link, "GET /api/tasks/:id/execution-setting", { id: session.taskId });
       await call(link, "PATCH /api/sessions/:id/options", { id: session.id }, { permission, executionRevision: view.revision });
       setTray(null);
       reloadAccess();
-    } catch (e) { setNote({ text: e instanceof Error ? e.message : String(e), error: true }); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setNote({ text: e instanceof Error ? e.message : String(e), error: true });
+      reloadAccess();
+    } finally { setBusy(false); }
   }
-  const canOpenTaskSetting = !!session.taskId && session.runtime !== "remote" && !botChat && !session.startedBy && !(lead && hasManager) && !managed;
-  const directTask = canOpenTaskSetting && !lead;
-  function openPermission() {
-    setTray(t => t === "permission" ? null : "permission");
-  }
+  const directTask = !!session.taskId && session.runtime !== "remote" && !botChat && !session.startedBy && !managed && !lead && !lockPermission;
+
+  const canChoose = directTask || !!cardControl;
+  const supported = (mode: TaskExecutionMode) => managed && !cardControl?.modes.includes(mode)
+    ? undefined : exactPermission(mode, session.runtime, choices, managed ? undefined : leadAccess.effectiveMode);
 
   const ultra = useUltraGuard(session.runtime === "codex" && !lockPermission ? session.id + "/" + model?.id : null,
     session.options.effort ?? model?.defaultEffort, workPermission ?? choices?.defaultPermission, model?.defaultEffort, setEffort, setPermission);
 
   // Alt M: models, Alt P: permissions, Alt E: one effort up.
   useEffect(() => {
-    if (disabled || busy || botChat || ultra.dialog || editTaskSetting || editTask) return;
+    if (disabled || busy || ultra.dialog) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
-      if (k === "m" || (k === "p" && (!lockPermission || canOpenTaskSetting))) {
+      if (botChat && k !== "p") return;
+      if (k === "m" || (k === "p" && canChoose)) {
         e.preventDefault();
-        if (k === "p") openPermission();
+        if (k === "p") permissionTrigger.current?.click();
         else setTray(t => t === "model" ? null : "model");
       } else if (k === "e" && model) {
         e.preventDefault();
@@ -246,7 +242,7 @@ export function SessionOptionsBar({
   const label = pickLabel(profile, model?.id ?? session.options.model ?? null, model ? [model] : choices?.models);
   const permission = choices?.permissions.find((p) => p.id === (workPermission ?? choices.defaultPermission));
   const effectiveSourceLabel = leadAccess.effectiveSource ? executionSources[leadAccess.effectiveSource] : "";
-  const permissionLabel = lead ? "主控 · 管理与验收" : !display.current && !leadAccess.tightening && !leadAccess.effectiveMode && session.status === "idle" && permission ? permission.label : display.label;
+  const permissionLabel = !lead && !display.current && !leadAccess.tightening && !leadAccess.effectiveMode && session.status === "idle" && permission ? permission.label : display.label;
   const originProfile = session.pendingHandoff ? otherProfiles.find((p) => p.id === session.pendingHandoff?.fromProfileId) : undefined;
   const effectiveStagedModel = handoffChoices?.models.find((m) => m.id === stagedModelId)
     ?? handoffChoices?.models.find((m) => m.isDefault)
@@ -256,63 +252,9 @@ export function SessionOptionsBar({
   return (
     <div className="session-options" ref={box} data-testid="session-options">
       {ultra.dialog}
-      {editTask && <ExecutionDialog link={link} taskId={editTask} onClose={() => setEditTask(undefined)} />}
-      {editTaskSetting && <TaskExecutionSettingDialog link={link} taskId={editTaskSetting} taskTitle={taskTitle}
-        session={session} workMode={display.work} choices={choices} onSaved={reloadAccess} onClose={() => setEditTaskSetting(undefined)} />}
       {tray === "mcp" && (
         <div className="tray" role="dialog" aria-label="MCP" data-testid="options-tray">
           <SessionMcpTray link={link} session={session} state={mcp.state} onState={mcp.setState} disabled={disabled} />
-        </div>
-      )}
-      {tray === "permission" && (lead || !lockPermission || canOpenTaskSetting) && choices && (
-        <div className="tray" role="dialog" aria-label="权限" data-testid="options-tray">
-          <div className="tray-h">
-            权限
-            <span className="tray-note">{effectiveSourceLabel || leadAccess.source}</span>
-            <kbd>Alt P</kbd>
-          </div>
-          {directTask && <div role="radiogroup" aria-label="本会话执行权限" className="chips">
-            {taskModes.map(mode => {
-              const id = exactPermission(mode, session.runtime, choices, leadAccess.effectiveMode);
-              return <button type="button" key={mode} role="radio" className="chip" aria-checked={display.work === mode} aria-pressed={display.work === mode}
-                disabled={!id || busy || session.status !== "idle" || !!leadAccess.tightening} title={id ? EXECUTION_HINTS[mode] : "当前渠道或任务不支持"}
-                onClick={() => id && void selectSessionPermission(id)}>{EXECUTION_LABELS[mode]}</button>;
-            })}
-          </div>}
-          {canOpenTaskSetting && (
-            <button
-              type="button"
-              className="execution-open"
-              data-testid="task-execution-setting-open"
-              onClick={() => { setTray(null); setEditTaskSetting(session.taskId!); }}
-            >
-              <strong>{leadAccess.needsReconfirm ? "重新确认或调整任务权限" : "整项任务限制"}</strong>
-              <span>{leadAccess.tightening ? "正在收紧" : leadAccess.effectiveMode ? EXECUTION_LABELS[leadAccess.effectiveMode] : "沿用默认"} →</span>
-            </button>
-          )}
-          {leadAccess.tightening && leadAccess.tighteningReasons && (
-            <p className="side-note" data-testid="session-tightening-note">收紧中：{leadAccess.tighteningReasons.join("；")}。确认停止或隔离后显示实际档位。</p>
-          )}
-          {leadAccess.taskReadOnly && (
-            <p className="side-note" data-testid="session-task-readonly-note">
-              {leadAccess.lockedByAncestor ? "上级任务生效为只读，本任务及下级均仅可调查。" : "当前任务生效为只读，所有会话、下级任务与文档提案均禁止写入。"}
-            </p>
-          )}
-
-          {lead && hasManager && <p className="side-note">下级主控保持只读。请从总主控调整执行卡。</p>}
-          {!lead && !managed && executionLimit && <p className="side-note">{access.permission ? "执行权限上限 · " + EXECUTION_LABELS[executionLimit] : "当前渠道不支持这项执行权限，请切换兼容渠道。"}</p>}
-          {session.taskId && !session.startedBy && (managed && !!leadAccess.managed || (lead && !hasManager)) && <button type="button" className="execution-open" data-testid="execution-open"
-            onClick={() => { setTray(null); setEditTask(session.taskId!); }}><strong>{lead ? "调整下级执行卡" : "调整本卡执行权限"}</strong><span>查看范围 →</span></button>}
-          {managed && <p className="side-note">{session.startedBy ? "同卡协作助手固定只读。" :
-            (leadAccess.pending ? "本批权限等待生效。 " : "") + (leadAccess.source ?? "主控派工") + " · 命令" + (leadAccess.network ? "可联网" : "断网") +
-              (session.options.permission === "workspace-write" ? session.options.executionMode === "standard" ? "。可申请单次命令批准。" : "。沙箱外命令直接拒绝，可能无法启动浏览器。" : "。")}</p>}
-          {lead && <p className="side-note">主控可调查、派工和组织验收，不能直接修改项目。提交、合并和推送须分别由你授权。</p>}
-          {session.startedBy && !managed && <p className="side-note">助手沿用获准的执行范围，不能在这里放宽权限。</p>}
-          <SandboxHint
-            link={link}
-            workspaceId={session.workspaceId}
-            active={!lead && session.runtime === "dsh" && (session.options.permission ?? choices.defaultPermission) === "workspace-write"}
-          />
         </div>
       )}
       {tray === "model" && choices && (
@@ -541,22 +483,22 @@ export function SessionOptionsBar({
             isGpt={session.runtime === "codex"} continuous={continuous}
             modelLabel={label.main} onChange={ultra.effort} onOpen={() => setTray(null)} onModel={() => setTray("model")} disabled={disabled} saving={busy} />
         )}
-        <button
-          type="button"
-          className="seg-btn"
-          aria-expanded={tray === "permission" || !!editTaskSetting}
-          disabled={disabled || busy || (!choices && !directTask) || (lockPermission && !canOpenTaskSetting && !lead)}
-          title={leadAccess.tightening ? "正在收紧，点击查看原因" : leadAccess.unavailable ?? (effectiveSourceLabel ? `执行权限（${effectiveSourceLabel}）` : "执行权限")}
-          onClick={openPermission}
-          data-testid="switch-permission"
-          data-risky={display.exception || display.current === "full" || leadAccess.full || !display.current && permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS) || undefined}
-        >
-          <IconShield />
-          <span>{permissionLabel}</span>
-        </button>
-        {!lead && display.leadRole && <span className="drawer-note" data-testid="session-lead-role">{display.leadRole}</span>}
-        {display.difference && <span role="status" className="drawer-note" data-testid="session-execution-difference" title={display.exception ? "任务例外可写，待审批命令仍需单独决定" : undefined}>{display.difference}</span>}
-        {session.runtime !== "remote" && (
+        </>}
+        {(!botChat || managed || lead) && (canChoose ? <ComposerPermission testId="switch-permission" trigger={permissionTrigger} text={permissionLabel}
+          label={managed ? "本卡执行权限" : "本会话执行权限"} value={display.work} disabled={disabled || busy || !choices || session.status !== "idle" || !!leadAccess.tightening}
+          title={leadAccess.tightening ? leadAccess.tighteningReasons?.join("，") || "正在收紧" : leadAccess.unavailable ?? (effectiveSourceLabel ? `执行权限（${effectiveSourceLabel}）` : "选择执行权限（Alt P）")}
+          risky={!!(display.exception || display.current === "full" || !display.current && permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS))}
+          onOpen={() => setTray(null)} available={mode => !!supported(mode)}
+          onChange={mode => {
+            const id = supported(mode);
+            if (id) void selectSessionPermission(id, mode);
+          }} /> :
+          <span className="seg-btn permission-status" data-testid="switch-permission"
+            title={lead ? "主控负责协调、派工和验收，不直接修改项目文件。" : session.startedBy ? "协作助手固定只读" : managed && leadAccess.taskReadOnly ? "审核或任务限制为只读" : "当前工作不可调整权限"}>
+            <IconShield /><span>{permissionLabel}</span>
+          </span>)}
+        {!lead && display.difference && <span role="status" className="drawer-note" data-testid="session-execution-difference" title={display.exception ? "任务例外可写，待审批命令仍需单独决定" : undefined}>{display.difference}</span>}
+        {!botChat && session.runtime !== "remote" && (
           <button
             type="button"
             className="seg-btn"
@@ -571,7 +513,6 @@ export function SessionOptionsBar({
             <span>MCP{mcp.state?.amoOnly ? " · amo" : mcp.state ? ` ${mcpOn}` : ""}</span>
           </button>
         )}
-        </>}
       </div>
       {!botChat && mine.length > 0 && <div className="composer-extra">
         {mine.map((p) => (

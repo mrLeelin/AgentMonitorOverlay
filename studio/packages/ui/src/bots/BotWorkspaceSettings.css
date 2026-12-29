@@ -92,6 +92,12 @@ button.bot-workspace-settings-row { border: 0; border-radius: 6px; background: t
 button.bot-workspace-settings-row:hover { background: var(--tint); }
 button.bot-workspace-settings-row:hover :is(small,svg) { color: var(--primary); }
 .bot-workspace-settings-row > span { flex: none; }
+.station-execution { flex-wrap: wrap; }
+.station-execution .permission-segments { margin-inline-start: auto; }
+.lab-panel[data-page="协作概览"] .bot-workspace-settings-group:has(.station-execution) .bot-workspace-settings-row {
+  min-height: calc(40px + var(--station-extra) * .076);
+  padding-block: 3px;
+}
 .bot-workspace-settings-row > svg { width: 16px; height: 16px; flex: none; color: var(--text-dim); }
 .bot-workspace-settings-row > svg:last-child { width: 14px; }
 .bot-workspace-settings-row > :is(small,select) { margin-inline-start: auto; }
@@ -164,6 +170,10 @@ button.bot-workspace-settings-row:hover :is(small,svg) { color: var(--primary); 
 }
 @container station-content (max-height: 610px) and (min-width: 840px) {
   .station-config-grid .bot-workspace-settings-row { min-height: 43px; }
+  .lab-panel[data-page="协作概览"] .bot-workspace-settings-group:has(.station-execution) .bot-workspace-settings-row { min-height: 33px; }
+  .station-execution .permission-segments { padding: 2px; }
+  .station-execution .permission-segments > button { height: 24px; }
+  .lab-panel[data-page="协作概览"] .station-config-grid h4 { min-height: 44px; }
   .station-config-grid h4 { min-height: 48px; }
   .station-stats b { margin-block: 3px; }
   .bot-workspace-settings-schedule:has(.station-switch-hint) { gap: 3px 10px; padding-block: 5px; }

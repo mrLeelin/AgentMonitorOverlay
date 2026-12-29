@@ -1,0 +1,52 @@
+.permission-segments {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chip);
+}
+.permission-segments > button {
+  flex: 1 1 auto;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.permission-segments > button:hover:enabled { color: var(--text); background: var(--hover); }
+.permission-segments > button[aria-checked="true"] {
+  color: var(--primary);
+  background: var(--panel-raised);
+  border-color: color-mix(in srgb, var(--primary) 60%, transparent);
+  font-weight: 600;
+}
+.permission-segments > button:disabled { opacity: .52; cursor: default; }
+.permission-segments > button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.permission-popup {
+  position: fixed;
+  inset: auto;
+  position-area: top center;
+  position-try-fallbacks: flip-block, top span-right, top span-left, bottom span-right, bottom span-left;
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-raised);
+  box-shadow: 0 6px 22px var(--shadow);
+}
+.permission-popup:popover-open { display: flex; }
+button.composer-permission { cursor: pointer; white-space: nowrap; }
+button.composer-permission:disabled { cursor: default; }
+.status-line .seg-btn.permission-status { cursor: default; background: transparent; }

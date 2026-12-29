@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { settingsPageForPlugin } from "../modules/internalPlugins.js";
+import { TaskPermissionActions } from "./TaskPermissionActions.js";
 import { TaskUnityRuns } from "../settings/unity/TaskUnityRuns.js";
 import { useContentFade } from "../shell/motion.js";
 import { EXECUTION_LABELS, planeTicketChatJobId, TODO_CONTEXT, type Id } from "@amo-studio/protocol";
@@ -1302,6 +1303,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             </div>
             {/* Keep views mounted so switching preserves edits and the environment's refresh state. */}
             <div id="task-sidebar-environment" className="task-sidebar-body" hidden={activeSidebarView !== "environment"}>
+              {session && !copy && !readOnly && !inBotWorkspace && <TaskPermissionActions key={session.id} link={link} task={task} session={session} choices={sessionChoices} />}
               <EnvPanel link={link} session={session} items={items} workspace={sessionWorkspace} branch={sessionBranch} machine={null} />
             </div>
             {showUnityTab && <div id="task-sidebar-unity" className="task-sidebar-body" hidden={activeSidebarView !== "unity"}>

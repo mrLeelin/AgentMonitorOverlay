@@ -46,7 +46,8 @@ export function executionDisplay(session: Pick<Session, "status" | "options">, a
   const work = access.unavailable ? undefined : access.taskReadOnly || access.needsReconfirm ? "read-only" : access.workMode ?? legacyMode;
   const current = running ? (access.currentVerified === true ? access.currentMode : undefined) : work;
   const different = running && current && work && current !== work && !access.tightening;
-  const shown = lead && !running && current === "read-only" && !access.taskReadOnly && access.effectiveMode ? access.effectiveMode : current;
+  if (lead) return { work, current, label: "主控 · 协调与验收", exception: false, difference: undefined };
+  const shown = current;
   const legacyApproval = running && access.currentVerified && current === "full" &&
     (access.currentApproval === "untrusted" ? " · 逐条询问" : access.currentApproval === "on-request" ? " · 按需询问" : "");
   const label = access.tightening ? "正在收紧" : running && !current ? "本轮权限未核实"
@@ -54,8 +55,5 @@ export function executionDisplay(session: Pick<Session, "status" | "options">, a
   const exception = access.isException && !access.needsReconfirm && !access.taskReadOnly;
   const suffix = access.needsReconfirm ? " · 待重确认" : !exception || access.tightening || different ? ""
     : shown === "read-only" || !current ? " · 任务例外可写" : " · 例外可写";
-  const leadRole = !lead ? undefined : access.fixed ? "主控固定只读"
-    : !running && access.automatic && session.options.permission === "read-only" && !access.taskReadOnly ? "主控自动读写"
-    : current === "read-only" ? "主控仅协调" : current ? "主控可写" : "主控";
-  return { work, current, label: (different ? "本轮 · " : "") + label + suffix, leadRole, exception, difference: different ? "下次工作使用" + EXECUTION_LABELS[work] : undefined };
+  return { work, current, label: (different ? "本轮 · " : "") + label + suffix, exception, difference: different ? "下次工作使用" + EXECUTION_LABELS[work] : undefined };
 }

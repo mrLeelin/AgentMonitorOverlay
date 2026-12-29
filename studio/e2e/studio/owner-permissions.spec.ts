@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { firstSession, snapshot, submitMessage } from "../support/bot-lead-local.js";
-import type { StudioSettings, Workspace, Session, Topic } from "@amo-studio/protocol";
+import type { StudioSettings, Workspace, Session, Topic, Task } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { selectSettingsPage } from "../support/settings.js";
 
@@ -33,6 +33,27 @@ test("session and Bot defaults are independent of the selected workspace", async
   } finally { await studio.close(); }
 });
 
+test("a new task uses compact permissions", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    await page.getByRole("button", { name: "+ 新任务" }).click();
+    await expect(page.getByTestId("effort")).toBeVisible();
+    await page.getByTestId("draft-execution-choice").click();
+    const options = page.getByRole("radiogroup", { name: "新任务执行权限" });
+    await expect(options.getByRole("radio")).toHaveCount(3);
+    await expect(page.getByTestId("options-tray")).toHaveCount(0);
+    await screenshot(studio.app, "studio/permission-segments", "draft", page);
+    await options.getByRole("radio", { name: "只读" }).click();
+    await expect(page.getByTestId("draft-execution-choice")).toContainText("只读");
+    await page.keyboard.press("Control+N");
+    const quick = page.getByTestId("quick-execution");
+    await quick.click();
+    await expect(page.getByRole("radiogroup", { name: "快速新任务执行权限" }).getByRole("radio")).toHaveCount(3);
+    await screenshot(studio.app, "studio/permission-segments", "quick", page);
+  } finally { await studio.close(); }
+});
+
 test("a session can narrow its own access without changing the default", async () => {
   const studio = await launchStudio();
   try {
@@ -54,26 +75,109 @@ test("a session can narrow its own access without changing the default", async (
     await expect(button).toContainText("只读");
     expect((await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy?.defaultMode).toBe("full");
     await button.click();
-    await screenshot(studio.app, "studio", "session-owner-permissions", page);
+    await expect(choices).toBeVisible();
+    await expect(page.getByTestId("options-tray")).toHaveCount(0);
+    await screenshot(studio.app, "studio/permission-segments", "session", page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "新会话", exact: true }).first().click();
+    await page.getByTestId("new-session-permission").click();
+    const opening = page.getByRole("radiogroup", { name: "新会话执行权限" });
+    await expect(opening.getByRole("radio")).toHaveCount(3);
+    await screenshot(studio.app, "studio/permission-segments", "new-session", page);
+    await opening.getByRole("radio", { name: "只读" }).click();
+    await expect(page.getByTestId("new-session-permission")).toContainText("只读");
   } finally { await studio.close(); }
 });
 
-test("the Bot owns its selection in model settings", async () => {
+test("the workstation and model settings share one permission, without a chat sidebar selector", async () => {
   const studio = await launchStudio();
   try {
     const { page } = studio;
     await studio.api("POST", "/api/bots", { name: "交付助手", purpose: "测试权限", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
     await page.getByTestId("bots-nav").getByRole("button", { name: "交付助手", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "交付助手 的 Bot 侧栏" });
-    await panel.getByRole("button", { name: "机器人设置", exact: true }).click();
+    await expect(panel.locator(".permission-segments")).toHaveCount(0);
+    await page.getByTestId("thread-head").getByRole("button", { name: "打开交付助手的机器人工位" }).click();
     const station = page.getByTestId("bot-action");
-    await station.getByRole("button", { name: "模型", exact: true }).first().click();
-    const select = page.getByLabel("机器人执行权限");
-    await expect(select).toHaveValue("full");
-    await select.selectOption("read-only");
-    await expect(select).toHaveValue("read-only");
+    const button = (name: string) => station.getByRole("button", { name, exact: true });
+    await button("最大化").click();
+    await button("设置").click();
+    await button("消息权限").click();
+    const workspace = station.getByRole("region", { name: "访问与协作" }).getByRole("radiogroup", { name: "机器人执行权限" });
+    await expect(workspace.getByRole("radio")).toHaveCount(3);
+    await expect(workspace.getByRole("radio", { name: "完全访问" })).toHaveAttribute("aria-checked", "true");
+    await workspace.getByRole("radio", { name: "需要审批" }).click();
+    await expect.poll(async () => (await studio.api<{ executionMode?: string }[]>("GET", "/api/bots"))[0]?.executionMode).toBe("standard");
+    await screenshot(studio.app, "studio/permission-segments", "workstation", page);
+    await button("机器人配置").click();
+    await button("模型").first().click();
+    const select = page.getByRole("radiogroup", { name: "机器人执行权限", exact: true });
+    await expect(select.getByRole("radio")).toHaveCount(3);
+    await expect(select.getByRole("radio", { name: "需要审批" })).toHaveAttribute("aria-checked", "true");
+    await select.getByRole("radio", { name: "只读" }).click();
+    await expect(select.getByRole("radio", { name: "只读" })).toHaveAttribute("aria-checked", "true");
     await expect.poll(async () => (await studio.api<{ executionMode?: string }[]>("GET", "/api/bots"))[0]?.executionMode).toBe("read-only");
-    await screenshot(studio.app, "studio", "bot-owner-permissions", page);
+    await screenshot(studio.app, "studio/permission-segments", "bot", page);
+    await page.getByRole("button", { name: "完成", exact: true }).last().click();
+    await button("消息权限").click();
+    await expect(workspace.getByRole("radio", { name: "只读" })).toHaveAttribute("aria-checked", "true");
+    await button("还原").click();
+    for (const [width, height] of [[960, 640], [580, 760]] as const) {
+      await station.evaluate((el, [w, h]) => { el.style.width = w + "px"; el.style.height = h + "px"; }, [width, height]);
+      await expect.poll(() => station.locator(".lab-content").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(workspace.getByRole("radio", { name: "完全访问" })).toBeInViewport();
+      if (width >= 840) await expect.poll(() => station.locator(".lab-content").evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+      await screenshot(studio.app, "studio/permission-segments", "workstation-" + width, page);
+    }
+  } finally { await studio.close(); }
+});
+
+test("lead dispatches automatically, only a development card offers direct execution controls", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Team") });
+    const topic = await studio.api<Topic>("POST", "/api/topics", { title: "登录功能", workspaceIds: [ws.id] });
+    const title = "组织登录页面开发";
+    const plan = { summary: "修复与验收", tasks: [{ title: "修复登录按钮", permission: "workspace-write", firstMessage: "修复登录按钮" }, { title: "独立复核", permission: "read-only", firstMessage: "复核改动" }] };
+    const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead: true,
+      leadMode: "local", leadWorktree: false, firstSession: { profileId: "codex-mock", text: "[[mcp: task_plan_propose " + JSON.stringify(plan) + "]]" } });
+    await expect.poll(async () => (await snapshot(studio)).tasks.filter(t => t.managerTaskId === task.id).length, { timeout: 20000 }).toBe(2);
+    const open = async (name: string) => {
+      await page.getByTestId("scope-topic-" + topic.title).click();
+      if (name !== title) await page.getByTestId("board-fold-leads").uncheck();
+      await page.getByTestId("task-card").filter({ hasText: name }).last().click();
+      const label = page.getByTestId("switch-permission");
+      await page.getByTestId("sidebar-environment").click();
+      await expect(page.getByTestId("execution-open")).toHaveCount(0);
+      await expect(page.getByTestId("task-execution-setting-open")).toHaveCount(0);
+      return label;
+    };
+    const lead = await open(title);
+    await expect(lead).toContainText("主控 · 协调与验收");
+    await expect(lead).toHaveJSProperty("tagName", "SPAN");
+    await expect(page.getByRole("button", { name: "前往处理", exact: true })).toHaveCount(0, { timeout: 16000 });
+    await screenshot(studio.app, "studio/permission-segments", "coordinator", page);
+    const worker = await open("修复登录按钮");
+    await expect(worker).toHaveJSProperty("tagName", "BUTTON");
+    await expect(worker).toContainText("完全访问");
+    await worker.click();
+    const picker = page.getByRole("radiogroup", { name: "本卡执行权限" });
+    await expect(picker.getByRole("radio")).toHaveCount(3);
+    await expect(page.getByTestId("options-tray")).toHaveCount(0);
+    await expect(page.getByTestId("execution-dialog")).toHaveCount(0);
+    await screenshot(studio.app, "studio/permission-segments", "worker", page);
+    await picker.getByRole("radio", { name: "只读" }).click();
+    await expect(worker).toContainText("只读");
+    await worker.click();
+    await picker.getByRole("radio", { name: "需要审批" }).click();
+    await expect(worker).toContainText("需要审批");
+    const review = await open("独立复核");
+    await expect(review).toContainText("只读");
+    await expect(review).toHaveJSProperty("tagName", "SPAN");
+    await review.click();
+    await expect(page.locator(".permission-popup:popover-open")).toHaveCount(0);
+    await screenshot(studio.app, "studio/permission-segments", "review", page);
   } finally { await studio.close(); }
 });
 
@@ -91,7 +195,14 @@ test("coordinator requests Chrome verification through the confirmation card", a
     await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === lead.id)?.status).toBe("idle");
     await page.getByTestId("scope-topic-" + topic.title).click();
     await page.getByTestId("task-card").filter({ hasText: "检查产品页面" }).click();
-    await expect(page.getByTestId("switch-permission")).toContainText("主控 · 管理与验收");
+    const role = page.getByTestId("switch-permission");
+    await expect(role).toContainText("主控 · 协调与验收");
+    await role.click();
+    await expect(page.getByTestId("options-tray")).toHaveCount(0);
+    await expect(page.locator(".permission-popup:popover-open")).toHaveCount(0);
+    await page.getByTestId("sidebar-environment").click();
+    await expect(page.getByTestId("task-execution-setting-open")).toHaveCount(0);
+    await expect(page.getByTestId("execution-open")).toHaveCount(0);
     await submitMessage(studio, lead.id, '[[mcp: lead_operation {"action":"browser","url":"https://example.com/"}]]');
     const card = page.getByLabel("主控操作申请");
     await expect(card).toContainText("待你确认", { timeout: 16000 });

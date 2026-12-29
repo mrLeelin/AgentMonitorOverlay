@@ -1,11 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import type { ExecutionBatch, ProfileChoices, Session, SessionExecutionStatus, Task, TaskExecutionView } from "@amo-studio/protocol";
+import type { ProfileChoices, Session, SessionExecutionStatus, Task, TaskExecutionView } from "@amo-studio/protocol";
 import { SessionOptionsBar } from "./SessionOptionsBar.js";
 import { NewSessionCard } from "../task/NewSessionCard.js";
 import { TaskExecutionSettingDialog } from "../task/TaskExecutionSettingDialog.js";
-import { ExecutionDialog } from "../task/ExecutionDialog.js";
 import { exactPermission, executionDisplay, inheritedPermission, sessionRestriction, taskModes } from "./executionDisplay.js";
 
 const link = { url: "", token: "" };
@@ -16,7 +15,7 @@ const choices: ProfileChoices = {
 const profile = { id: "mock", label: "Mock", runtime: "codex" as const, model: null, provider: null };
 const base = { automatic: false, reserved: false };
 let status: SessionExecutionStatus;
-let view: Partial<TaskExecutionView> | ExecutionBatch;
+let view: Partial<TaskExecutionView>;
 vi.mock("../host/live.js", () => ({ useLiveResource: ({ initial }: { initial: unknown }) => [initial === null ? view : status, vi.fn(), vi.fn()] }));
 vi.mock("../attach/ComposerAddMenu.js", () => ({ ComposerAddMenu: () => null }));
 vi.mock("../lib/Modal.js", () => ({ Modal: ({ children }: { children: unknown }) => children }));
@@ -48,7 +47,7 @@ it("renders the verified turn and only one difference, then removes it on the fo
   expect(missing).toContain("本轮权限未核实");
   expect(missing).not.toContain("下次工作");
   const paused = renderBar({ ...base, needsReconfirm: true, workMode: "full" }, "idle", true);
-  expect(paused).toContain("<span>主控 · 管理与验收</span>");
+  expect(paused).toContain("<span>主控 · 协调与验收</span>");
   expect(paused).not.toContain('data-testid="session-lead-role"');
   expect(paused).not.toContain('data-risky="true"');
   expect(renderBar({ ...base, tightening: true, workMode: "standard" }, "running")).toContain("<span>正在收紧</span>");
@@ -62,8 +61,9 @@ it("renders one selector with three levels and keeps exceptions separate from th
     const html = renderToStaticMarkup(createElement(NewSessionCard, {
       link, profiles: [profile], task: { id: "task" } as Task, variant: "stage", busy: false, onStart() {},
     }));
-    expect(html.match(/aria-label="权限"/g)).toHaveLength(1);
-    expect(html.match(/<option /g)).toHaveLength(3);
+    expect(html.match(/aria-label="新会话执行权限"/g)).toHaveLength(1);
+    expect(html.match(/role="radio"/g)).toHaveLength(3);
+    expect(html).not.toContain('class="tray"');
     expect(html).toContain("跟随 · " + expected);
     expect(html).toContain('title="' + sourceText + '"');
     expect(html.includes("任务例外可写")).toBe(source === "task");
@@ -111,22 +111,17 @@ it("only offers a session PATCH below both current work and the task ceiling", (
   expect(sessionRestriction(task, "full", "standard", "claude", choices)).toBeUndefined();
 });
 
-it("keeps future reauthorization opt-in after a revocation, even with an older writable grant", () => {
-  for (const futureRevoked of [true, false]) {
-    view = { scopeId: "root", revision: "rev", future: "full", project: "standard", futureRevoked, cards: [
-      { id: "worker", title: "开发", fixed: false, network: false, sandboxNetwork: false, mode: "standard", busy: false, source: "项目" },
-    ] };
-    const html = renderToStaticMarkup(createElement(ExecutionDialog, { link, taskId: "root", onClose() {} }));
-    expect(html.includes("后续派工待重新确认")).toBe(futureRevoked);
-    expect(html.includes("恢复默认规则")).toBe(!futureRevoked);
-    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
-    expect(html).not.toContain('checked=""');
+it("does not offer a permission picker for the lead or fixed reviews", () => {
+  for (const html of [renderBar(base, "idle", true), renderBar({ ...base, managed: true, taskReadOnly: true }, "idle")]) {
+    expect(html).not.toContain("permission-popup");
+    expect(html).not.toContain("execution-open");
+    expect(html).not.toContain("team-readonly");
   }
 });
 
 it("keeps unconfigured channels, legacy limits and unsupported native restrictions distinct", () => {
   expect(executionDisplay({ status: "idle", options: { permission: "read-only" } }, { ...base, effectiveMode: "standard", workMode: "read-only" }, undefined, true))
-    .toMatchObject({ label: "需要审批", leadRole: "主控仅协调", current: "read-only" });
+    .toMatchObject({ label: "主控 · 协调与验收", current: "read-only" });
   expect(executionDisplay({ status: "awaiting-approval", options: { permission: "ask" } },
     { ...base, currentVerified: true, currentMode: "full", currentApproval: "untrusted" }).label).toBe("完全访问 · 逐条询问");
   expect(taskModes.map(m => exactPermission(m, "codex", choices))).toEqual(["read-only", "workspace-write", "full-auto"]);

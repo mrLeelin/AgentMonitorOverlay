@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "../settings/useSettings.js";
-import { EXECUTION_LABELS, executionRule, modelExecution, sessionExecutionMode } from "@amo-studio/protocol";
-import { inheritedPermission } from "../chat/executionDisplay.js";
+import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, modelExecution, sessionExecutionMode, type TaskExecutionMode } from "@amo-studio/protocol";
+import { ComposerPermission } from "../chat/PermissionPicker.js";
+import { ConfirmDialog } from "../lib/ConfirmDialog.js";
+import { exactPermission, inheritedPermission } from "../chat/executionDisplay.js";
 import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { activeModel, useProfileChoices } from "../lib/choices.js";
@@ -70,6 +72,19 @@ export function QuickStart({
   const chosen = draft.localLead ? limit : draft.options.permission && runtime && limit
     ? modelExecution(limit, runtime, draft.options.permission)?.executionMode ?? inherited.mode
     : sessionExecutionMode(draft.options) ?? inherited.mode;
+  const scope = JSON.stringify([draft.projectId, draft.pick.profileId, draft.localLead, chosen, settings?.executionPolicyRevision]);
+  const [pending, setPending] = useState<{ mode: TaskExecutionMode; scope: string }>();
+  function selectMode(mode: TaskExecutionMode, confirmed = false) {
+    if (!confirmed && mode !== "read-only" && (mode === "full" || executionModeRank(mode) > executionModeRank(chosen) || executionModeRank(mode) > executionModeRank(projectMode))) {
+      setPending({ mode, scope });
+      return;
+    }
+    const { permission, executionMode, standardPermissionPinned, ...options } = draft.options;
+    update({ options, executionChoice: mode === projectMode ? undefined : mode, executionProjectMode: projectMode,
+      executionConfirmed: confirmed && mode !== projectMode, executionPolicyRevision: settings?.executionPolicyRevision,
+      ...(mode === "read-only" ? { worktreeSelection: undefined, leadBranch: undefined } : {}) });
+    setPending(undefined);
+  }
   // Choosing the first capability takes the same draft to the full page, where all references are visible.
   const mentions = useComposerMentions({
     bots: capabilityChoices(bots, project),
@@ -92,7 +107,7 @@ export function QuickStart({
   });
   useEffect(() => input.current?.focus(), []);
   // The quick bar cannot show an independent task checkout or a switch of the original branch.
-  const needsFullPage = !!draft.executionConfirmed || !!draft.worktreeSelection || (draft.leadWorktree === false && !!draft.leadBranch) ||
+  const needsFullPage = !!draft.executionConfirmed && draft.executionPolicyRevision !== settings?.executionPolicyRevision || !!draft.worktreeSelection || (draft.leadWorktree === false && !!draft.leadBranch) ||
     mentions.bots(draft.text).length > 0 || resourceSpans(draft.text).length > 0 || !!draft.capabilityBots?.length || !!draft.goal || !!readPendingGoalStart();
   // The full page displays the selected capabilities, resource previews and upload state.
   useEffect(() => { if (needsFullPage) onExpand(); }, [needsFullPage, onExpand]);
@@ -177,10 +192,10 @@ export function QuickStart({
             {project && rows.preferred.includes(project.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
             <span aria-hidden="true">▾</span>
           </button>
-          <button type="button" className="quick-pick" data-testid="quick-execution" disabled={!!draft.localLead} title={draft.localLead ? "主控负责管理与验收" : "展开新任务调整执行权限"} onClick={onExpand}>
-            <span className="quick-pick-lab">权限</span>
-            <span className="quick-pick-value">{draft.localLead ? "管理与验收" : chosen ? EXECUTION_LABELS[chosen] : inherited.label}</span>
-          </button>
+          {draft.localLead ? <span className="quick-pick-value">主控 · 协调与验收</span> :
+            <ComposerPermission label="快速新任务执行权限" testId="quick-execution" disabled={busy || !choices}
+              text={chosen ? EXECUTION_LABELS[chosen] : inherited.label} value={chosen} risky={chosen === "full"}
+              available={mode => !!exactPermission(mode, runtime, choices)} onChange={selectMode} />}
           {topic && <label className="quick-pick quick-lead" title={canLead ? "主控负责派工和验收，不直接修改项目文件" : LOCAL_LEAD_MODEL_REQUIRED}>
             <input type="checkbox" checked={!!draft.localLead} disabled={busy || (!draft.localLead && !canLead)} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="quick-lead" />
             主控任务
@@ -216,6 +231,10 @@ export function QuickStart({
           </span>
         </div>
       </div>
+      {pending?.scope === scope && <ConfirmDialog title="确认提高新任务执行权限" action="确认授权"
+        onCancel={() => setPending(undefined)} onConfirm={() => selectMode(pending.mode, true)} danger={pending.mode === "full"}>
+        <p>本次新任务将使用{EXECUTION_LABELS[pending.mode]}。{EXECUTION_HINTS[pending.mode]}</p>
+      </ConfirmDialog>}
       {picking && (
         <ChoicePicker
           noun={picking === "topic" ? "专题" : "项目"}

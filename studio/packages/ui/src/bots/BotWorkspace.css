@@ -333,8 +333,7 @@ button.bot-suggestion-link-chip:hover { background: var(--chip); color: var(--te
 }
 .bot-workspace-panel .bot-person { margin: 5px 9px 9px; flex: none; }
 .bot-permissions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 9px; }
-.bot-permissions :is(button, span) { color: var(--text-dim); background: var(--chip); font: inherit; font-size: 11px; border: 1px solid transparent; border-radius: 6px; padding: 4px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-permissions span { cursor: default; }
+.bot-permissions button { color: var(--text-dim); background: var(--chip); font: inherit; font-size: 11px; border: 1px solid transparent; border-radius: 6px; padding: 4px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-permissions button:hover { color: var(--text); border-color: var(--border); }
 .bot-workspace-home > .bot-workspace-chats { grid-column: 1 / -1; min-width: 0; }
 .bot-workspace-panel .bot-dossier h3 { margin: 0 0 7px; font-size: 13px; }

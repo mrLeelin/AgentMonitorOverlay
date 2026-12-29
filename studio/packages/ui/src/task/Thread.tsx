@@ -1274,7 +1274,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar choices={choices} key={session.id} taskTitle={task?.title} dispatched={!!task?.dispatchPermission} hasManager={!!task?.managerTaskId}
+              <SessionOptionsBar choices={choices} key={session.id} dispatched={!!task?.dispatchPermission} hasManager={!!task?.managerTaskId}
                 references={botChat && !isRemote ? { field: input, mentions, find: () => setFinding({ query: "" }) } : undefined}
                 goal={isRemote ? undefined : {
                   detail: !canGoal ? "当前会话暂不支持" : goalMode ? "取消目标模式，保留输入内容" : goal.goal ? "用下一条消息更新目标" : "把下一条消息设为目标",

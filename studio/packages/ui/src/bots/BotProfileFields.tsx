@@ -8,7 +8,8 @@ import { BotAvatar, botMascotUrl, encodeBotAvatar, randomBotMascot } from "./Bot
 import { botProfiles } from "./roster.js";
 import type { HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
-import { EXECUTION_LABELS, EXECUTION_HINTS, executionPermissionId, sessionExecutionMode, type TaskExecutionMode } from "@amo-studio/protocol";
+import { PermissionSegments } from "../chat/PermissionPicker.js";
+import { EXECUTION_LABELS, EXECUTION_HINTS, executionPermissionId, sessionExecutionMode } from "@amo-studio/protocol";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { useFreshModels, activeModel, effortLabel, modelName, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 
@@ -50,6 +51,18 @@ export function BotAvatarPicker({ botId, draft, busy, change, run }: { botId?: s
   </>;
 }
 
+export function BotPermissionSegments({ access, runtime, disabled, change, showHint = false }: {
+  access: import("@amo-studio/protocol").ExecutionMode; runtime?: ModelProfile["runtime"]; disabled: boolean; change: ChangeBotDraft; showHint?: boolean;
+}) {
+  const resolved = runtime && !executionPermissionId(access, runtime) && executionPermissionId("read-only", runtime) ? "read-only" : access;
+  return <>
+    <PermissionSegments label="机器人执行权限" value={resolved} disabled={disabled || !runtime}
+      available={mode => !!runtime && !!executionPermissionId(mode, runtime)}
+      onChange={mode => change("executionMode", mode)} />
+    {showHint && <small>{resolved !== access ? "此渠道不支持需要审批，保存后按只读执行。" : runtime && !executionPermissionId(access, runtime) ? "当前渠道不支持此权限，请换用兼容渠道。" : EXECUTION_HINTS[access]}</small>}
+  </>;
+}
+
 export function BotModelField({ link, profiles, draft, change, disabled }: { link: HostLink; profiles: readonly ModelProfile[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean }) {
   const settings = useSettings(link);
   const choices = botProfiles(profiles);
@@ -67,7 +80,6 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
   const effortHint = draft.effort ? `${effortLabel(draft.effort)} · 已保存` : loadingCatalog ? "正在读取…" : "此型号不提供强度设置";
   const fastProps = { fast: model?.fast, value: draft.fast ?? catalog?.defaultFast, onChange: (fast: boolean) => change("fast", fast), disabled };
   const access = draft.executionMode ?? (draft.permission ? sessionExecutionMode({ permission: draft.permission }) ?? "read-only" : settings?.executionPolicy?.defaultMode ?? "full");
-  const resolvedAccess = current && !executionPermissionId(access, current.runtime) && executionPermissionId("read-only", current.runtime) ? "read-only" : access;
   const pickModel = (profileId: string, modelId: string | null) => {
     if (draft.profileId !== profileId || (draft.model ?? null) !== modelId) {
       if (draft.profileId !== profileId) {
@@ -107,13 +119,9 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
         onChange={(effort) => change("effort", effort)} onOpen={() => setOpen(false)} onModel={() => { setOpen(true); trigger.current?.focus(); }} />
         : <><small className="settings-hint">{effortHint}</small><FastToggle {...fastProps} small /></>}
     </div>
-    <label className="bot-form-field" style={{ gridColumn: "1 / -1" }}>执行权限
-      <select className="field" aria-label="机器人执行权限" disabled={disabled} value={resolvedAccess} onChange={e => change("executionMode", e.target.value as TaskExecutionMode)}>
-        {(["read-only", "standard", "full"] as const).map(mode => <option key={mode} value={mode}
-          disabled={!current || !executionPermissionId(mode, current.runtime)}>{EXECUTION_LABELS[mode]}{current && !executionPermissionId(mode, current.runtime) ? "（渠道不支持）" : ""}</option>)}
-      </select>
-      <small>{resolvedAccess !== access ? "此渠道不支持需要审批，保存后按只读执行。" : current && !executionPermissionId(access, current.runtime) ? "当前渠道不支持此权限，请换用兼容渠道。" : EXECUTION_HINTS[access]}</small>
-    </label>
+    <div className="bot-form-field" style={{ gridColumn: "1 / -1" }}>执行权限
+      <BotPermissionSegments access={access} runtime={current?.runtime} disabled={disabled} change={change} showHint />
+    </div>
     {error && <small className="form-error">{error}</small>}
   </>;
 }

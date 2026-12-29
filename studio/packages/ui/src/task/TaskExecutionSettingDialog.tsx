@@ -81,7 +81,7 @@ export function TaskExecutionSettingDialog({
         ? EXECUTION_LABELS[data.effectiveMode]
         : "按执行者设置";
 
-  const canChange = !!data?.revision && !saving;
+  const canChange = !!data?.revision && !data.isLead && !saving;
   const dirty = !!data && draft?.revision === data.revision && choice !== data.choice;
   const effective = data?.effectiveMode ?? workMode;
   const selected = draftChoice ?? (data?.needsReconfirm ? data.choice : effective);
@@ -140,7 +140,7 @@ export function TaskExecutionSettingDialog({
       <div className="execution-modal-header">
         <span className="execution-modal-lead">
           {data?.effectiveMode === "read-only" ? <Eye size={18} aria-hidden="true" /> : data?.effectiveMode === "full" ? <ShieldAlert size={18} aria-hidden="true" /> : <ShieldCheck size={18} aria-hidden="true" />}
-          <strong className="modal-title">{data?.isLead ? "整项任务限制" : "任务执行权限"}</strong>
+          <strong className="modal-title">任务执行权限</strong>
         </span>
         <button type="button" className="bot-icon-button" aria-label="关闭" disabled={saving} onClick={onClose}><X size={17} /></button>
       </div>
@@ -155,11 +155,10 @@ export function TaskExecutionSettingDialog({
           <div className="execution-receipt task-permission-summary" role="status" data-testid="task-execution-summary">
             <div>
               <strong>任务权限：{effectiveLabel}</strong>
-              {data.source && <span> · 来源：{executionSources[data.source]}</span>}
-              {data.isException && !data.needsReconfirm && <span> · 例外可写</span>}
+              {!data.isLead && data.source && <span> · 来源：{executionSources[data.source]}</span>}
+              {!data.isLead && data.isException && !data.needsReconfirm && <span> · 例外可写</span>}
             </div>
-            <small>{data.isLead ? "主控本人只管理与验收。整项只读会限制全部下级，解除后需另行确认已撤回的写权限。" : data.workspaceName + "（初始权限：" + projectLabel + "）"}</small>
-            {data.isLead && <small>主控自己的读写权限单独管理。调整下级卡请从主控入口选择范围。</small>}
+            <small>{data.workspaceName}（初始权限：{projectLabel}）</small>
             {data.includeChildren && data.choice !== "read-only" && <small>原授权包含下级卡。本次调整不向下级授予写入权限。</small>}
             {separate && <div data-testid="session-execution-limit">
               {pinned ? "本会话已单独收紧" : "本会话"}{workMode ? " · " + EXECUTION_LABELS[workMode] : "权限未核实"}。
@@ -168,7 +167,7 @@ export function TaskExecutionSettingDialog({
                 {session.status === "idle" ? "本会话恢复跟随任务" : "本轮结束后可恢复跟随"}
               </button> : "当前渠道或旧权限限制仍然有效。"}
             </div>}
-            {data.choice !== "inherit" && <button type="button" className="link-btn" disabled={!canChange || !!data.lockedByAncestor}
+            {!data.isLead && data.choice !== "inherit" && <button type="button" className="link-btn" disabled={!canChange || !!data.lockedByAncestor}
               title={data.lockedByAncestor ? "上级任务只读，不能放宽权限" : undefined} onClick={() => requestSave("inherit")} data-testid="task-exec-choice-inherit">恢复初始权限 · {projectLabel}</button>}
           </div>
 
@@ -201,7 +200,7 @@ export function TaskExecutionSettingDialog({
           )}
 
           <div className="execution-cards" role="radiogroup" aria-label="任务执行权限选择">
-            {taskModes.filter(opt => !data.isLead || opt === "read-only").map(opt => {
+            {taskModes.map(opt => {
               const unsupported = !data.isLead && !exactPermission(opt, session.runtime, choices);
               const disabledOpt = !canChange || opt !== "read-only" && (unsupported || !!data.lockedByAncestor);
               const hint = opt === "read-only"
@@ -237,7 +236,7 @@ export function TaskExecutionSettingDialog({
       </div>
       {data && (
           <div className="execution-head execution-footer">
-            <small>{data.hasChildren || data.isLead ? "选只读会同时收紧所有下级任务。" : "只调整这张卡，全局默认不变。"}</small>
+            <small>{data.hasChildren ? "选只读会同时收紧所有下级任务。" : "只调整这张卡，全局默认不变。"}</small>
             <button
               type="button"
               className="btn-primary small"
@@ -271,7 +270,7 @@ export function TaskExecutionSettingDialog({
             <div>目标任务：{taskTitle || data.taskId}</div>
             <div>{data.workspaceName}（初始权限：{projectLabel}）</div>
             <div>调整档位：{effectiveLabel} → {pending.modeLabel}</div>
-            <div>{pending.target ? EXECUTION_HINTS[pending.target] : "渠道默认可能允许写入。"}</div>
+            <div>{pending.target ? EXECUTION_HINTS[pending.target] : "按执行者自己的权限判断。"}</div>
             {pending.tightening && !!data.affected?.length && (
               <div data-testid="task-affected-grants">将收紧的授权和工作（{data.affected.length} 项）
                 {data.affected.map((entry, i) => <div key={i}>· {entry.title}　{entry.detail}</div>)}
@@ -281,14 +280,14 @@ export function TaskExecutionSettingDialog({
             {pending.update.choice === "full" && !data.isLead && session.runtime === "codex" && (
               <div>下次在电脑端发送工作消息时生效。单独收紧的会话、本轮和待审批命令保持原权限。</div>
             )}
-            {pending.elevated && (
+            {!data.isLead && pending.elevated && (
               <div>
                 作用范围：
                 仅调整当前任务，不额外授权主控或下级开发卡。
               </div>
             )}
           </div>
-          {pending.elevated && (
+          {!data.isLead && pending.elevated && (
             <>
               <p>结束条件（满足任一即自动收回或须重新确认）：</p>
               <div className="execution-preview-lines">

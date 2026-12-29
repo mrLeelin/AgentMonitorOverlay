@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { ExecutionBatch, ExecutionCard, TaskExecutionView } from "@amo-studio/protocol";
-import { batchScope, taskExecutionChange } from "./executionChange.js";
+import type { TaskExecutionView } from "@amo-studio/protocol";
+import { taskExecutionChange } from "./executionChange.js";
 
 const view: TaskExecutionView = {
   revision: "rev-1", taskId: "root", workspaceId: "project", workspaceName: "项目", isLead: true,
@@ -28,29 +28,4 @@ it("binds each choice to its own preview and never transfers a prior grant to ch
   expect(taskExecutionChange({ ...view, effectiveMode: "full", inFlight: [{ kind: "terminal", taskId: "root", title: "命令", detail: "运行中" }] }, "standard"))
     .toMatchObject({ confirm: true, tightening: true, elevated: false });
   expect(taskExecutionChange({ ...view, effectiveMode: "limited", projectMode: "limited" }, "standard").confirm).toBe(true);
-});
-
-const card = (id: string, extra?: Partial<ExecutionCard>): ExecutionCard => ({
-  id, title: id, mode: "standard", source: "项目设置", fixed: false, busy: false, network: false, sandboxNetwork: false, ...extra,
-});
-const batch: ExecutionBatch = {
-  scopeId: "root", revision: "1",
-  cards: [card("worker"), card("fixed", { fixed: true }), card("review", { mode: "read-only", blocked: "仅审核" }),
-    card("suspended", { mode: "read-only" }), card("old", { mode: "limited", ceiling: "limited" })],
-};
-it("keeps current and future grants independent and excludes blocked reviews", () => {
-  for (const future of [true, false]) {
-    const empty = batchScope(batch, "root", undefined, "full", future);
-    expect(empty.checked).toEqual([]);
-    expect(empty.invalid).toBe(!future);
-    const both = batchScope(batch, "root", ["worker", "review", "suspended"], "full", future);
-    expect(both.invalid).toBe(false);
-    expect(both.affected.map(c => c.id)).toEqual(["worker", "suspended"]);
-  }
-  expect(batchScope(batch, "root", ["fixed"], "full", true).invalid).toBe(true);
-  expect(batchScope(batch, "root", ["worker", "fixed"], "full", false).invalid).toBe(true);
-  expect(batchScope(batch, "root", ["fixed"], "full", false)).toMatchObject({ invalid: false, pinned: true });
-  expect(batchScope(batch, "root", ["old"], "standard", false).invalid).toBe(true);
-  expect(batchScope(batch, "worker", undefined, "full", false).checked.map(c => c.id)).toEqual(["worker"]);
-  expect(batchScope(batch, "worker", ["worker"], "full", true).invalid).toBe(true);
 });
