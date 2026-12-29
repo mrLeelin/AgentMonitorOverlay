@@ -13,6 +13,38 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("左栏同名专题在前一行移除后仍可分别归档", async () => {
+  studio = await launchStudio({ mockModel: false });
+  const { page, app, api } = studio;
+  const create = (title: string) => api<Topic>("POST", "/api/topics", { title });
+  const first = await create("先归档这一项");
+  const a = await create("协作 · 发版机器人");
+  const b = await create(a.title);
+  const keep = await create("保留专题");
+  const rows = page.locator('[data-testid^="scope-topic-"] .name');
+  const total = page.getByTestId("fold-topic").locator(".nav-total");
+  const confirm = page.getByTestId("archive-scope-confirm");
+  await expect(rows).toHaveText([first.title, a.title, b.title, keep.title]);
+  // Removing the preceding row forces the remaining siblings to be matched by key.
+  for (const [target, remaining] of [[first, [a, b, keep]], [b, [a, keep]], [a, [keep]]] as const) {
+    await page.getByTestId("scope-topic-" + target.title).last().click({ button: "right" });
+    await page.getByTestId("archive-topic").click();
+    await expect(confirm).toContainText("归档专题「" + target.title + "」");
+    if (target === b) await screenshot(app, "studio", "same-title-confirm", page);
+    await confirm.getByTestId("confirm-action").click();
+    await expect(confirm).toBeHidden();
+    await expect(total).toHaveText(String(remaining.length));
+    const state = await api<StateSnapshot>("GET", "/api/state");
+    expect(state.topics.filter(t => !t.archivedAt).map(t => t.id)).toEqual(remaining.map(t => t.id));
+    await screenshot(app, "studio", "same-title-left-" + remaining.length, page);
+    await expect(rows).toHaveText(remaining.map(t => t.title));
+  }
+  await api("POST", `/api/topics/${b.id}/unarchive`);
+  await expect(rows).toHaveText([b.title, keep.title]);
+  await page.reload();
+  await expect(rows).toHaveText([b.title, keep.title]);
+});
+
 test("projects and topics are archived from the left column; 数据管理 restores them or deletes them for good", async () => {
   studio = await launchStudio();
   const { page, app } = studio;

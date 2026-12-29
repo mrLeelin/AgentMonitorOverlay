@@ -4,7 +4,7 @@ import type { Id, Session } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { sparseGit } from "./sparse-git.js";
-import { DIRECT_WORKTREE_PREFIX, recordedWorktreeAt, worktreeId, worktreePathKey, type DirectSparseState, type DirectWorktree } from "./registry.js";
+import { checkDirectMount, DIRECT_WORKTREE_PREFIX, recordedWorktreeAt, worktreeId, worktreePathKey, type DirectSparseState, type DirectWorktree } from "./registry.js";
 import { trackSparseOperation } from "./sparse-operations.js";
 import { assertSparseCoverage } from "./sparse-coverage.js";
 import { setSparsePaths } from "./sparse.js";
@@ -26,6 +26,7 @@ const changed = () => new HostError("conflict", "工作树或所属项目已变�
 export function assertDirectSparseReady(store: Store, cwd?: string, taskId?: Id) {
   if (!cwd) return;
   const record = recordedWorktreeAt(store, cwd)?.record;
+  checkDirectMount(store, cwd, record);
   if (!record?.sparse || (record.kind !== "task" && record.kind !== "fork")) return;
   if (taskId && record.taskId && record.taskId !== taskId) throw changed();
   const state = record.sparseState;

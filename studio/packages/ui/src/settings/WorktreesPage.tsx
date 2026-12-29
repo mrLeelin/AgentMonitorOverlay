@@ -11,6 +11,7 @@ import {
   GitBranch,
   GitCompareArrows,
   Layers,
+  ShieldCheck,
   Recycle,
   Search,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ import { SettingsPageActions } from "./PageActions.js";
 import { SettingKpiCard, SettingKpiGrid } from "./SettingField.js";
 import { WorktreeReclaimPanel } from "./WorktreeReclaimPanel.js";
 import { WorktreesSettingsPanel } from "./WorktreesSettingsPanel.js";
+import { baselineSize } from "./RefsStorageCard.js";
 import { WorktreeSettingsPending } from "./worktreeSettings.js";
 import { SparseCheckoutDetails } from "./SparseCheckoutDetails.js";
 import "./worktrees.css";
@@ -37,8 +39,10 @@ const STATES = { all: "全部", using: "正在使用", ready: "可删除", dirty
 const STATE_PRIORITY: Record<Exclude<WorktreeFilter, "all">, number> = {
   using: 0, dirty: 1, unmerged: 2, "remove-failed": 3, blocked: 4, removing: 5, ready: 6, retained: 7,
 };
-const KINDS = { task: "任务独立工作树", fork: "会话分支工作树", lead: "主控共享执行树", plane: "猩球工单执行树", unity: "Unity 全量验收树" } as const;
+const KINDS = { task: "任务独立工作树", fork: "会话分支工作树", lead: "主控共享执行树", plane: "猩球工单执行树", unity: "Unity 全量验收树", baseline: "Git 基准树" } as const;
+const isProtected = (entry: StudioWorktreeEntry) => entry.kind === "baseline" || entry.kind === "unity";
 const SHORT_KIND_LABELS: Record<StudioWorktreeKind, string> = {
+  baseline: "Git 基准树",
   unity: "Unity 验收",
   lead: "主控共享",
   plane: "工单共享",
@@ -61,7 +65,7 @@ type SortByMode = "priority" | "created" | "released";
 
 function worktreeState(entry: StudioWorktreeEntry): Exclude<WorktreeFilter, "all"> {
   if (entry.removal) return entry.removal.error === undefined ? "removing" : "remove-failed";
-  if (entry.kind === "unity" && entry.state === "blocked") return "retained";
+  if (isProtected(entry) && entry.state === "blocked") return "retained";
   return entry.state;
 }
 
@@ -124,19 +128,29 @@ function Release({ entry }: { entry: StudioWorktreeEntry }) {
 
 function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?: string }) {
   const failure = error ?? entry.removal?.error;
+  const receipt = entry.checkoutReceipt;
   return <>
     <div className="worktree-dialog-path">{entry.path}</div>
     <dl className="worktree-facts">
       <dt>所属项目</dt><dd>{entry.workspace}</dd>
       {entry.repoPath && <><dt>Git 仓库</dt><dd><code>{entry.repoPath}</code></dd></>}
       {entry.remoteUrl && <><dt>远端地址</dt><dd><code>{entry.remoteUrl}</code></dd></>}
-      <dt>{entry.kind === "unity" && entry.state !== "using" ? "上次验收" : "关联任务"}</dt><dd>{entry.owner}</dd>
+      <dt>{entry.kind === "baseline" ? "维护方式" : entry.kind === "unity" && entry.state !== "using" ? "上次验收" : "关联任务"}</dt><dd>{entry.owner}</dd>
       {entry.bot && <><dt>{entry.kind === "unity" && entry.state !== "using" ? "上次使用" : "依赖机器人"}</dt><dd><span className="worktree-bot-chip"><BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />{entry.bot.name}</span></dd></>}
       <dt>类型</dt><dd>{KINDS[entry.kind]}</dd>
-      <dt>分支</dt><dd>{entry.branch ?? "分离 HEAD"}</dd>
+      {entry.kind !== "baseline" && <><dt>分支</dt><dd>{entry.branch ?? "分离 HEAD"}</dd></>}
       <dt>提交</dt><dd title={entry.head}><code>{entry.head.slice(0, 12)}</code></dd>
-      <dt>创建时间</dt><dd>{formatDateText(entry.createdAt)}</dd>
-      <dt>释放时间</dt><dd><Release entry={entry} /></dd>
+      {entry.baseline ? <>
+        <dt>最近同步</dt><dd><Time value={entry.baseline.syncedAt} /></dd>
+        <dt>文件大小</dt><dd>{baselineSize(entry.baseline.bytes)}</dd>
+        {entry.baseline.sharedBytes !== undefined && <><dt>共享块</dt><dd>{baselineSize(entry.baseline.sharedBytes)}</dd></>}
+      </> : <><dt>创建时间</dt><dd>{formatDateText(entry.createdAt)}</dd></>}
+      {receipt && <>
+        <dt>检出方式</dt><dd>{{ seed: "新建基准并克隆", clone: "复用基准并克隆", git: "普通 Git 检出" }[receipt.method]} · {(receipt.elapsedMs / 1000).toFixed(1)} 秒</dd>
+        {receipt.commit && <><dt>Git 基准</dt><dd><code>{receipt.commit.slice(0, 12)}</code>{receipt.sharedBytes !== undefined && <> · 检出时共享块 {baselineSize(receipt.sharedBytes)}</>}</dd></>}
+        {receipt.reason && <><dt>回退原因</dt><dd>{receipt.reason}</dd></>}
+      </>}
+      {!entry.baseline && <><dt>释放时间</dt><dd><Release entry={entry} /></dd></>}
     </dl>
     <p className="worktree-hint" data-state={worktreeState(entry)} role={failure === entry.reason ? "alert" : undefined}>{entry.reason}</p>
     {failure && failure !== entry.reason && <p className="form-error worktree-delete-error" role="alert">{failure}</p>}
@@ -146,11 +160,12 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
   </>;
 }
 
-export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings, settingsPending, workspaces = [], initialProject = "", onOpenTask }: {
+export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings, refsEnabled, settingsPending, workspaces = [], initialProject = "", onOpenTask }: {
   link: HostLink;
   retentionDays?: PlaneWorktreeRetentionDays | null;
   frameDays?: PlaneWorktreeRetentionDays | null;
   worktreeSettings?: WorktreeSettings;
+  refsEnabled?: boolean;
   settingsPending: boolean;
   workspaces?: Workspace[];
   initialProject?: string;
@@ -167,7 +182,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const [dialog, setDialog] = useState<WorktreeDialog>();
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ protected: true });
   const vscode = useHasVsCode(link);
   const request = useRef(0);
 
@@ -220,6 +235,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
   }, [entries, link, refresh]);
 
   async function remove(entry: StudioWorktreeEntry, force = false) {
+    if (isProtected(entry)) return;
     setWorking(true);
     setMessage(undefined);
     try {
@@ -257,7 +273,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
   }
   const query = search.trim().toLocaleLowerCase();
   const filtered = scoped.filter((entry) => (filter === "all" || worktreeState(entry) === filter) &&
-    [entry.name, entry.owner, entry.path, entry.branch, entry.workspace, entry.remoteUrl, entry.bot?.name].some((text) => text?.toLocaleLowerCase().includes(query)));
+    [entry.name, entry.owner, entry.path, entry.branch, entry.workspace, entry.remoteUrl, entry.bot?.name, KINDS[entry.kind], entry.head].some((text) => text?.toLocaleLowerCase().includes(query)));
 
   const shown = [...filtered].sort((a, b) => {
     if (sortBy === "created") return (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.name.localeCompare(b.name);
@@ -267,8 +283,9 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
 
   const workspacePaths = new Map(workspaces.map((workspace) => [workspace.id, workspace.path]));
 
-  // Build Git Address Groups from `shown`
-  const gitGroups = [...shown.reduce((map, entry) => {
+  const protectedTrees = shown.filter(isProtected).sort((a, b) => Number(b.kind === "baseline") - Number(a.kind === "baseline"));
+  const ordinary = shown.filter(entry => !isProtected(entry));
+  const gitGroups = [...ordinary.reduce((map, entry) => {
     const key = entry.workspaceId;
     const repoPath = entry.repoPath ?? workspacePaths.get(entry.workspaceId) ?? "";
     const group = map.get(key) ?? {
@@ -295,7 +312,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
 
   // Build Status Priority Lanes from `shown`
   const statusLanes = (["using", "dirty", "unmerged", "remove-failed", "blocked", "removing", "ready", "retained"] as const)
-    .map((state) => ({ state, entries: shown.filter((entry) => worktreeState(entry) === state) }))
+    .map((state) => ({ state, entries: ordinary.filter((entry) => worktreeState(entry) === state) }))
     .filter((lane) => lane.entries.length > 0);
 
   const allGroupsCollapsed = gitGroups.length > 0 && gitGroups.every((group) => collapsed[group.workspaceId]);
@@ -310,7 +327,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
 
   function toggleAllGroups() {
     const next = !allGroupsCollapsed;
-    setCollapsed(Object.fromEntries(gitGroups.map((group) => [group.workspaceId, next])));
+    setCollapsed(current => ({ ...current, ...Object.fromEntries(gitGroups.map((group) => [group.workspaceId, next])) }));
   }
 
   function renderWorktreeRow(entry: StudioWorktreeEntry, showRepoTag: boolean) {
@@ -319,37 +336,51 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     const action = failure ? "重试删除" : "删除";
     const { title } = formatWorktreeTitle(entry);
     const occupantText = entry.occupants.length > 0 ? entry.occupants.map((o) => o.name).join("、") : "";
-    const showOwnerSubtitle = entry.owner && entry.owner !== entry.name && entry.owner !== title;
 
     return (
-      <div key={entry.id} role="row" className="wt-row" data-kind={entry.kind} data-state={state}>
-        <div role="cell" className="wt-col-main">
-          <div className="wt-row-title-line">
+      <article key={entry.id} role="row" className="wt-card" data-kind={entry.kind} data-state={state}>
+        <div role="cell" className="wt-card-body">
+          <div className="wt-card-head">
             <button
               type="button"
-              className="worktree-name"
+              className="worktree-name wt-card-title"
               title={entry.name}
               onClick={() => setDialog({ entry, mode: "details" })}
             >
               {title}
             </button>
-            <span className="shared-tree-kind" data-kind={entry.kind} title={KINDS[entry.kind]}>
-              {SHORT_KIND_LABELS[entry.kind]}
-            </span>
-            {showRepoTag && <span className="wt-repo-chip">{entry.workspace}</span>}
-            <span className="worktree-git-pill" title={`分支：${entry.branch ?? "分离 HEAD"} · 提交：${entry.head}`}>
-              <GitBranch size={11} aria-hidden="true" />
-              <span>{entry.branch ?? "分离 HEAD"}</span>
+            <span className="worktree-status" data-state={state} title={failure ?? entry.reason}>{STATES[state]}</span>
+          </div>
+
+          <div className="wt-card-meta">
+            {showRepoTag && entry.workspace !== title && <>
+              <span className="wt-card-repo">{entry.workspace}</span>
+              <span className="wt-meta-sep" aria-hidden="true">·</span>
+            </>}
+            <span className="wt-card-kind" title={KINDS[entry.kind]}>{SHORT_KIND_LABELS[entry.kind]}</span>
+            <span className="wt-meta-sep" aria-hidden="true">·</span>
+            <span className="wt-card-branch" title={entry.baseline ? entry.head : `分支：${entry.branch ?? "分离 HEAD"} · 提交：${entry.head}`}>
+              <GitBranch size={12} aria-hidden="true" />
+              {!entry.baseline && <span>{entry.branch ?? "分离 HEAD"}</span>}
               <code>{entry.head.slice(0, 7)}</code>
             </span>
+            {entry.sparse && !entry.removal && <>
+              <span className="wt-meta-sep" aria-hidden="true">·</span>
+              <button type="button" className="wt-sparse-link" data-pending={entry.sparse.pending}
+                onClick={() => setDialog({ entry, mode: "details" })} title="查看检出范围和追加路径">
+                按需检出{entry.sparse.pending && " · 待核对"}
+              </button>
+            </>}
+            {occupantText && <>
+              <span className="wt-meta-sep" aria-hidden="true">·</span>
+              <span className="worktree-occupant-tag" title={`当前占用：${occupantText}`}>占用：{occupantText}</span>
+            </>}
           </div>
-          <div className="wt-row-path-line">
-            {entry.sparse && !entry.removal && <button type="button" className="wt-sparse-link" data-pending={entry.sparse.pending}
-              onClick={() => setDialog({ entry, mode: "details" })} title="查看检出范围和追加路径">
-              按需检出{entry.sparse.pending && " · 待核对"}
-            </button>}
+
+          <div className="wt-card-path">
             <button
               type="button"
+              disabled={entry.baseline?.unavailable}
               className="worktree-inline-path"
               title={`点击在资源管理器中打开：${entry.path}`}
               onClick={() => openWorktreeDir(link, entry.path)}
@@ -361,84 +392,63 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
           </div>
         </div>
 
-        <div role="cell" className="wt-col-deps">
-          {entry.bot && (
-            <span className="worktree-bot-chip" title={`${entry.kind === "unity" && state !== "using" ? "上次使用" : "依赖机器人"}：${entry.bot.name}`}>
-              <BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
-              <span className="worktree-bot-name">{entry.bot.name}</span>
+        <div role="cell" className="wt-card-foot">
+          <div className="wt-card-foot-left">
+            {entry.bot ? (
+              <span className="worktree-bot-chip" title={`${entry.kind === "unity" && state !== "using" ? "上次使用" : "依赖机器人"}：${entry.bot.name}`}>
+                <BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
+                <span className="worktree-bot-name">{entry.bot.name}</span>
+              </span>
+            ) : entry.baseline ? (
+              <span className="worktree-muted">{entry.baseline.unavailable ? "目录不可用" : entry.baseline.sharedBytes === undefined ? baselineSize(entry.baseline.bytes) : "共享 " + baselineSize(entry.baseline.sharedBytes)}</span>
+            ) : null}
+            <span className="wt-card-time">
+              {entry.baseline ? <>
+                <span className="wt-time-label">同步</span>
+                <Time value={entry.baseline.syncedAt} />
+              </> : <Release entry={entry} />}
             </span>
-          )}
-          {entry.taskId && onOpenTask ? (
-            <button
-              type="button"
-              className="wt-task-chip"
-              title={`打开依赖任务：${entry.owner}`}
-              onClick={() => onOpenTask(entry.taskId!, entry.sessionId)}
-            >
-              <span>{entry.owner}</span>
-            </button>
-          ) : showOwnerSubtitle ? (
-            <span className="wt-owner-text" title={entry.owner}>{entry.owner}</span>
-          ) : !entry.bot ? (
-            <span className="worktree-muted">{entry.owner || "无关联任务"}</span>
-          ) : null}
-          {occupantText && <span className="worktree-occupant-tag" title={`当前占用：${occupantText}`}>占用：{occupantText}</span>}
-        </div>
-
-        <div role="cell" className="wt-col-times">
-          <div className="wt-time-line">
-            <span className="wt-time-label">创建</span>
-            <span className="wt-time-val">{formatDateText(entry.createdAt)}</span>
           </div>
-          <div className="wt-time-line">
-            <span className="wt-time-label">释放</span>
-            <span className="wt-time-val"><Release entry={entry} /></span>
-          </div>
-        </div>
 
-        <div role="cell" className="wt-col-actions">
-          <span className="worktree-status" data-state={state} title={failure ?? entry.reason}>{STATES[state]}</span>
           <div className="worktree-row-actions">
-            <button type="button" className="btn-ghost small worktree-action-btn" title={`在资源管理器中打开：${entry.path}`} onClick={() => openWorktreeDir(link, entry.path)}>
-              <FolderOpen size={13} aria-hidden="true" />
-              目录
+            <button type="button" className="wt-icon-action" disabled={entry.baseline?.unavailable} title={`在资源管理器中打开：${entry.path}`} aria-label={`打开目录 ${entry.name}`} onClick={() => openWorktreeDir(link, entry.path)}>
+              <FolderOpen size={14} aria-hidden="true" />
             </button>
-            {vscode && (
-              <button type="button" className="btn-ghost small worktree-action-btn" title="在 VS Code 中打开" onClick={() => openWorktreeCode(link, entry.path)}>
-                <Code2 size={13} aria-hidden="true" />
-                VS Code
+            {vscode && !entry.baseline && (
+              <button type="button" className="wt-icon-action" title="在 VS Code 中打开" aria-label={`在 VS Code 中打开 ${entry.name}`} onClick={() => openWorktreeCode(link, entry.path)}>
+                <Code2 size={14} aria-hidden="true" />
               </button>
             )}
             {entry.sessionId && (
               <button
                 type="button"
-                className="btn-ghost small worktree-action-btn"
+                className="wt-icon-action"
                 title="查看 Git Diff"
+                aria-label={`查看 Diff ${entry.name}`}
                 onClick={() => openReview({ workspaceId: entry.workspaceId, sessionId: entry.sessionId, worktreeSessionId: entry.sessionId })}
               >
-                <GitCompareArrows size={13} aria-hidden="true" />
-                Diff
+                <GitCompareArrows size={14} aria-hidden="true" />
               </button>
             )}
             {entry.taskId && onOpenTask && (
-              <button type="button" className="btn-ghost small worktree-action-btn" onClick={() => onOpenTask(entry.taskId!, entry.sessionId)}>
+              <button type="button" className="wt-task-btn" onClick={() => onOpenTask(entry.taskId!, entry.sessionId)}>
                 跳到任务 →
               </button>
             )}
-            {entry.kind !== "unity" && <button
+            {!isProtected(entry) && <button
               type="button"
-              className="btn-ghost small worktree-action-btn worktree-delete-btn"
+              className={failure ? "wt-retry-btn" : "wt-icon-action worktree-delete-btn"}
               aria-label={`${action} ${entry.name}`}
               title={action}
               disabled={working || state === "removing"}
               onClick={() => { setMessage(undefined); setDialog({ entry, mode: state === "ready" ? "remove" : "force" }); }}
             >
-              <Trash2 size={13} aria-hidden="true" />
-              {failure ? "重试" : ""}
+              <Trash2 size={14} aria-hidden="true" />
+              {failure ? "重试" : null}
             </button>}
           </div>
         </div>
-      </div>
+      </article>
     );
   }
 
@@ -484,7 +494,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
       />
     ) : tab === "settings" && worktreeSettings ? (
       <WorktreesSettingsPanel
-        link={link}
+        link={link} refsEnabled={refsEnabled}
         value={worktreeSettings}
         workspaces={workspaces}
         retentionDays={retentionDays}
@@ -533,43 +543,40 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
         />
       </SettingKpiGrid>
 
-      {/* Unified Toolbar: Status chips + Git Address Group switcher + View/Sort/Search */}
+      {/* Unified Single-Row Toolbar: supplementary non-KPI states + View/Project/Sort/Search */}
       <div className="worktree-toolbar">
-        <div role="group" aria-label="状态筛选" className="worktree-status-filters">
-          {(Object.keys(STATES) as WorktreeFilter[]).filter((state) => state === filter || counts.has(state) || (state !== "removing" && state !== "remove-failed" && state !== "retained"))
-            .map((state) => {
-              const count = counts.get(state) ?? 0;
-              return (
-                <button
-                  type="button"
-                  key={state}
-                  className="worktree-filter-pill"
-                  data-state={state}
-                  data-empty={count === 0 && filter !== state ? "1" : undefined}
-                  aria-pressed={filter === state}
-                  onClick={() => setFilter(state)}
-                >
-                  {state !== "all" && <span className="worktree-filter-dot" aria-hidden="true" />}
-                  <span>{STATES[state]}</span>
-                  <span className="worktree-filter-count">{count}</span>
-                </button>
-              );
-            })}
-        </div>
-
-        <div className="worktree-filters">
+        <div className="worktree-toolbar-left">
           <div className="wt-view-toggle" role="group" aria-label="分组方式">
             <button type="button" className="wt-view-btn" aria-pressed={groupBy === "git"} onClick={() => setGroupBy("git")}>
               <FolderGit2 size={12} aria-hidden="true" />
-              Git 地址组
+              仓库分区
             </button>
             <button type="button" className="wt-view-btn" aria-pressed={groupBy === "status"} onClick={() => setGroupBy("status")}>
               <Layers size={12} aria-hidden="true" />
               状态泳道
             </button>
           </div>
+          {(["unmerged", "retained", "blocked", "removing", "remove-failed"] as const)
+            .filter((state) => state === filter || (counts.get(state) ?? 0) > 0)
+            .map((state) => (
+              <button
+                type="button"
+                key={state}
+                className="worktree-filter-pill"
+                data-state={state}
+                aria-pressed={filter === state}
+                onClick={() => setFilter(filter === state ? "all" : state)}
+              >
+                <span className="worktree-filter-dot" aria-hidden="true" />
+                <span>{STATES[state]}</span>
+                <span className="worktree-filter-count">{counts.get(state) ?? 0}</span>
+              </button>
+            ))}
+        </div>
+
+        <div className="worktree-filters">
           <select className="field worktree-project-select" aria-label="按项目筛选" value={projects.has(project) ? project : ""} onChange={(event) => setProject(event.target.value)}>
-            <option value="">全部 Git 组</option>
+            <option value="">全部仓库</option>
             {[...projects].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
           <select className="field worktree-sort-select" aria-label="排序方式" value={sortBy} onChange={(event) => setSortBy(event.target.value as SortByMode)}>
@@ -583,7 +590,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
               type="search"
               className="field worktree-search-input"
               aria-label="搜索工作树"
-              placeholder="搜名称、任务、机器人或路径"
+              placeholder="搜名称、分支、机器人或路径"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -610,134 +617,145 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
             </button>
           )}
         </div>
-      ) : groupBy === "git" ? (
-        <section
-          className="wt-groups-section"
-          aria-label="Git 地址组工作树列表"
-          data-testid={hasSharedEntries ? "worktree-shared-section" : "worktree-groups-section"}
-        >
-          <div className="worktree-list-heading">
-            <div className="worktree-heading-left">
-              <strong>Git 地址组</strong>
-              <span className="worktree-count-badge">{gitGroups.length} 个仓库 · {shown.length} 棵</span>
-            </div>
-            <div className="worktree-heading-right">
-              <span className="worktree-muted">组内按状态紧迫度排列，点击名称看详情</span>
-              {gitGroups.length > 1 && (
-                <button type="button" className="worktree-text-btn" onClick={toggleAllGroups}>
-                  {allGroupsCollapsed ? "全部展开" : "全部折叠"}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="worktree-shared-groups">
-            {gitGroups.map((group) => {
-              const isCollapsed = Boolean(collapsed[group.workspaceId]);
-              const groupSummary = summarizeGroupStates(group.entries);
-              const cleanupMode: WorktreeProjectCleanupMode = worktreeSettings?.projects[group.workspaceId]?.autoCleanup ?? "inherit";
-              return (
-                <div
-                  key={group.workspaceId}
-                  className="worktree-shared-project"
-                  data-collapsed={isCollapsed ? "1" : undefined}
-                  data-testid={`worktree-shared-project-${group.workspaceId}`}
-                >
-                  <div className="worktree-shared-project-head">
-                    <div className="wt-git-head-left">
-                      <button
-                        type="button"
-                        className="worktree-group-toggle"
-                        aria-expanded={!isCollapsed}
-                        onClick={() => toggleGroup(group.workspaceId)}
-                      >
-                        {isCollapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                        <strong className="worktree-group-name">{group.workspace}</strong>
-                        <span className="worktree-shared-badge">{group.entries.length}</span>
-                      </button>
-                      {group.repoPath && <code className="wt-git-addr-chip" title={`本地 Git 主仓：${group.repoPath}`}>{group.repoPath}</code>}
-                      {group.remoteUrl && (
-                        <code className="wt-git-addr-chip wt-git-remote" title={`远端地址：${group.remoteUrl}`}>
-                          {group.remoteUrl}{group.defaultBranch ? ` · ${group.defaultBranch}` : ""}
-                        </code>
-                      )}
-                      <span className="worktree-group-summary">
-                        {groupSummary.map(({ state, count }) => (
-                          <span key={state} className="worktree-mini-pill" data-state={state}>
-                            {STATES[state]} {count}
-                          </span>
-                        ))}
-                      </span>
-                    </div>
-                    <div className="worktree-group-meta">
-                      <button
-                        type="button"
-                        className="wt-policy-badge"
-                        data-mode={cleanupMode}
-                        title="点击调整该 Git 地址组的自动回收策略"
-                        onClick={() => setTab("reclaim")}
-                      >
-                        {CLEANUP_MODE_LABELS[cleanupMode]}
-                      </button>
-                      {group.repoPath && (
-                        <button type="button" className="btn-ghost small worktree-action-btn" onClick={() => openWorktreeDir(link, group.repoPath)}>
-                          <FolderOpen size={13} aria-hidden="true" />
-                          原项目
+      ) : <>
+        {ordinary.length > 0 && (groupBy === "git" ? (
+          <section
+            className="wt-groups-section"
+            aria-label="Git 地址组工作树列表"
+            data-testid={hasSharedEntries ? "worktree-shared-section" : "worktree-groups-section"}
+          >
+            <div className="worktree-shared-groups">
+              {gitGroups.map((group) => {
+                const isCollapsed = Boolean(collapsed[group.workspaceId]);
+                const groupSummary = summarizeGroupStates(group.entries);
+                const cleanupMode: WorktreeProjectCleanupMode = worktreeSettings?.projects[group.workspaceId]?.autoCleanup ?? "inherit";
+                return (
+                  <div
+                    key={group.workspaceId}
+                    className="wt-repo-section"
+                    data-collapsed={isCollapsed ? "1" : undefined}
+                    data-testid={`worktree-shared-project-${group.workspaceId}`}
+                  >
+                    <div className="wt-repo-section-head">
+                      <div className="wt-git-head-left">
+                        <button
+                          type="button"
+                          className="worktree-group-toggle"
+                          aria-expanded={!isCollapsed}
+                          title={[group.repoPath && `本地主仓：${group.repoPath}`, group.remoteUrl && `远端：${group.remoteUrl}`].filter(Boolean).join("\n")}
+                          onClick={() => toggleGroup(group.workspaceId)}
+                        >
+                          {isCollapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                          <span className="wt-repo-dot" aria-hidden="true" />
+                          <strong className="worktree-group-name">{group.workspace}</strong>
+                          <span className="wt-repo-count">{group.entries.length} 棵</span>
                         </button>
-                      )}
+                        <span className="worktree-group-summary">
+                          {groupSummary.map(({ state, count }) => (
+                            <span key={state} className="wt-summary-item" data-state={state}>
+                              · {STATES[state]} {count}
+                            </span>
+                          ))}
+                        </span>
+                      </div>
+                      <div className="worktree-group-meta">
+                        <button
+                          type="button"
+                          className="wt-policy-link"
+                          data-mode={cleanupMode}
+                          title="点击调整该 Git 地址组的自动回收策略"
+                          onClick={() => setTab("reclaim")}
+                        >
+                          {CLEANUP_MODE_LABELS[cleanupMode]}
+                        </button>
+                        {group.repoPath && (
+                          <button type="button" className="wt-origin-btn" title={group.repoPath} onClick={() => openWorktreeDir(link, group.repoPath)}>
+                            原项目 ↗
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {!isCollapsed && (
-                    <div className="wt-rows" role="table" aria-label={`${group.workspace} 工作树`}>
-                      <div className="wt-rows-head" role="rowgroup">
-                        <div className="wt-row-header" role="row">
-                          <span role="columnheader">工作树 / 路径</span>
-                          <span role="columnheader">依赖任务 / 机器人</span>
-                          <span role="columnheader">创建 / 释放时间</span>
-                          <span role="columnheader" style={{ textAlign: "right" }}>状态 / 操作</span>
+                    {!isCollapsed && (
+                      <div className="wt-card-grid" role="table" aria-label={`${group.workspace} 工作树`}>
+                        <div className="wt-card-grid-body" role="rowgroup">
+                          {group.entries.map((entry) => renderWorktreeRow(entry, false))}
                         </div>
                       </div>
-                      <div role="rowgroup">
-                        {group.entries.map((entry) => renderWorktreeRow(entry, false))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : (
-        <section
-          className="wt-groups-section"
-          aria-label="按状态优先级工作树列表"
-          data-testid={hasSharedEntries ? "worktree-shared-section" : "worktree-status-section"}
-        >
-          <div className="worktree-shared-groups">
-            {statusLanes.map((lane) => (
-              <div key={lane.state} className="worktree-shared-project">
-                <div className="worktree-shared-project-head">
-                  <div className="wt-git-head-left">
-                    <span className="worktree-status" data-state={lane.state}>{STATES[lane.state]}</span>
-                    <span className="worktree-shared-badge">{lane.entries.length} 棵</span>
+                    )}
                   </div>
-                  {lane.state === "ready" && (
-                    <button type="button" className="btn-ghost small worktree-action-btn" onClick={() => setTab("reclaim")}>
-                      <Recycle size={13} aria-hidden="true" />
-                      去回收设置一键清理
-                    </button>
-                  )}
-                </div>
-                <div className="wt-rows" role="table" aria-label={`${STATES[lane.state]} 工作树`}>
-                  <div role="rowgroup">
-                    {lane.entries.map((entry) => renderWorktreeRow(entry, true))}
-                  </div>
-                </div>
+                );
+              })}
+            </div>
+            {gitGroups.length > 1 && (
+              <div className="wt-groups-foot">
+                <button type="button" className="worktree-text-btn" onClick={toggleAllGroups}>
+                  {allGroupsCollapsed ? "展开全部仓库" : "折叠全部仓库"}
+                </button>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            )}
+          </section>
+        ) : (
+          <section
+            className="wt-groups-section"
+            aria-label="按状态优先级工作树列表"
+            data-testid={hasSharedEntries ? "worktree-shared-section" : "worktree-status-section"}
+          >
+            <div className="worktree-shared-groups">
+              {statusLanes.map((lane) => (
+                <div key={lane.state} className="wt-repo-section">
+                  <div className="wt-repo-section-head">
+                    <div className="wt-git-head-left">
+                      <span className="worktree-status" data-state={lane.state}>{STATES[lane.state]}</span>
+                      <span className="wt-repo-count">{lane.entries.length} 棵</span>
+                    </div>
+                    {lane.state === "ready" && (
+                      <button type="button" className="btn-ghost small worktree-action-btn" onClick={() => setTab("reclaim")}>
+                        <Recycle size={13} aria-hidden="true" />
+                        去回收设置一键清理
+                      </button>
+                    )}
+                  </div>
+                  <div className="wt-card-grid" role="table" aria-label={`${STATES[lane.state]} 工作树`}>
+                    <div className="wt-card-grid-body" role="rowgroup">
+                      {lane.entries.map((entry) => renderWorktreeRow(entry, true))}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+
+        {protectedTrees.length > 0 && (() => {
+          const protectedCollapsed = Boolean(collapsed.protected) && ordinary.length > 0 && filter !== "retained";
+          return (
+            <section className="wt-protected-bar" aria-label="基准与验收树" data-collapsed={protectedCollapsed ? "1" : undefined}>
+              <button
+                type="button"
+                className="wt-protected-toggle"
+                aria-expanded={!protectedCollapsed}
+                onClick={() => toggleGroup("protected")}
+              >
+                <span className="wt-protected-lead">
+                  {protectedCollapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                  <ShieldCheck size={15} className="wt-protected-icon" aria-hidden="true" />
+                  <strong className="wt-protected-title">基准与验收树</strong>
+                  <span className="wt-repo-count">{protectedTrees.length} 棵</span>
+                  <span className="wt-protected-sub">· 永久保留，由 AMO 自动维护，不参与回收</span>
+                </span>
+                <span className="wt-protected-action">{protectedCollapsed ? "展开查看" : "收起"}</span>
+              </button>
+              {!protectedCollapsed && (
+                <div className="wt-card-grid wt-protected-grid" role="table" aria-label="永久保留的工作树">
+                  <div className="wt-card-grid-body" role="rowgroup">
+                    {protectedTrees.map((entry) => renderWorktreeRow(entry, true))}
+                  </div>
+                </div>
+              )}
+            </section>
+          );
+        })()}
+      </>}
       <p className="settings-hint worktree-footer-hint">释放时间是最后一项占用结束的时间；目录能否直接删除取决于本地改动与 Git 提交状态。</p>
     </>}
 
@@ -769,7 +787,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
         <SparseCheckoutDetails key={selected.id + selected.head} entry={selected} link={link} working={working} onWorking={setWorking} refresh={refresh} />
       </div> : <WorktreeDetails entry={selected} />}
       <div className="settings-row end">
-        <button type="button" className="btn-ghost small" onClick={() => openWorktreeDir(link, selected.path)}>打开目录</button>
+        <button type="button" className="btn-ghost small" disabled={selected.baseline?.unavailable} onClick={() => openWorktreeDir(link, selected.path)}>打开目录</button>
         <button type="button" className="btn-ghost small" onClick={() => copyWorktreePath(selected.path)}>复制路径</button>
         {selected.taskId && onOpenTask && (
           <button type="button" className="btn-ghost small" disabled={working} onClick={() => { setDialog(undefined); onOpenTask(selected.taskId!, selected.sessionId); }}>

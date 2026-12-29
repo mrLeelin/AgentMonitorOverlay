@@ -4,7 +4,7 @@ import { emptyDirectoryTree, isRegeneratedSetting } from "./generated.js";
 import { join, relative } from "node:path";
 import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
-import { eligibleChanges, embeddedTestAssembly } from "./resident-transition.js";
+import { eligibleChanges, embeddedTestAssembly, maxScripts } from "./resident-transition.js";
 import type { ProjectionChange } from "./external-editmode.js";
 
 const invoke = (checkout: string, ...args: string[]) => git(checkout, [...gitConfig, ...args], 4 * 1024 * 1024, 30_000);
@@ -140,13 +140,35 @@ function projectionFiles(p: ProjectionChange) {
   return [p.folder + ".meta", p.projectedFile, p.projectedFile + ".meta", p.definition, p.definition + ".meta"];
 }
 
+async function frozenDiff(checkout: string, from: string, to: string) {
+  return paths(await invoke(checkout, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to));
+}
+
+// Prediction only. Use the frozen objects, not selected snapshot paths (they can include
+// unchanged files). Do not inspect the live projection folder while its predecessor owns it.
+export async function incompatibleProjection(checkout: string, cwd: string, from: string, to: string, projection: ProjectionChange) {
+  if (!safeCommit(from) || !safeCommit(to) || from === to || !withinReviewPath(checkout, cwd) || projection.remove) return false;
+  const prefix = cwd === checkout ? "" : pathKey(relative(checkout, cwd)) + "/";
+  const rows = await frozenDiff(checkout, from, to);
+  if (!rows.length || rows.length % 2) return false;
+  const expected = new Set(projectionFiles(projection).map(name => prefix + name));
+  const names: string[] = [];
+  for (let i = 0; i < rows.length; i += 2) {
+    const file = rows[i + 1]!;
+    if (expected.delete(file)) continue;
+    if (!file.startsWith(prefix) || !/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/.test(rows[i]!)) return true;
+    names.push(file.slice(prefix.length));
+  }
+  return !expected.size && !eligibleChanges([...names, projection.projectedFile], projection);
+}
+
 /** The only permitted additions/deletions are all five Host-generated files in one frozen test projection. */
 export async function liveChanges(checkout: string, cwd: string, from: string, to: string, testSource?: string, projection?: ProjectionChange) {
   if (!safeCommit(from) || !safeCommit(to) || from === to || !withinReviewPath(checkout, cwd)) return;
   const prefix = cwd === checkout ? "" : pathKey(relative(checkout, cwd)) + "/";
-  const rows = paths(await invoke(checkout, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to));
-  if (!rows.length || rows.length > (projection ? 24 : 16) || rows.length % 2) return;
+  const rows = await frozenDiff(checkout, from, to);
   const projected = new Set(projection && projectionFiles(projection));
+  if (!rows.length || rows.length > (maxScripts + projected.size) * 2 || rows.length % 2) return;
   if (projection) {
     const folder = join(cwd, projection.folder);
     if (!projection.remove) {
@@ -172,15 +194,25 @@ export async function liveChanges(checkout: string, cwd: string, from: string, t
     const path = file.slice(prefix.length);
     if (path.startsWith("Packages/") && (rows.length !== 2 || !testSource || file !== pathKey(testSource) ||
         !await frozenTestPackage(checkout, cwd, from, prefix, path).catch(() => false))) return;
-    const size = Number(await invoke(checkout, "cat-file", "-s", entry[2]!));
-    if (!size || size > 4 * 1024 * 1024) return;
-    const filter = paths(await invoke(checkout, "check-attr", "-z", "filter", "working-tree-encoding", "--", file));
-    if (filter.length !== 6 || filter[2] !== "unspecified" || filter[5] !== "unspecified") return;
     names.push(path);
   }
   if (projected.size) return;
+  if (names.length) {
+    const files = names.map(name => prefix + name);
+    // Two Git processes for size and filter checks, independent of script count. Literal paths also
+    // prevent a name containing brackets from matching an unrelated blob.
+    const sizes = paths(await invoke(checkout, "--literal-pathspecs", "ls-tree", "-l", "-z", to, "--", ...files));
+    const remaining = new Set(files);
+    if (sizes.length !== files.length) return;
+    for (const row of sizes) {
+      const entry = /^100644 blob [0-9a-f]+ +([0-9]+)\t(.+)$/.exec(row);
+      if (!entry || !remaining.delete(entry[2]!) || !Number(entry[1]) || Number(entry[1]) > 4 * 1024 * 1024) return;
+    }
+    const filter = paths(await invoke(checkout, "--literal-pathspecs", "check-attr", "-z", "filter", "working-tree-encoding", "--", ...files));
+    if (filter.length !== files.length * 6 || filter.some((v, i) => i % 3 === 2 && v !== "unspecified")) return;
+  }
   if (projection) names.push(projection.projectedFile);
-  return eligibleChanges(names) ? names : undefined;
+  return eligibleChanges(names, projection) ? names : undefined;
 }
 
 /** Caller has suspended asset imports, verified ownership and pinned HEAD. A partial write requires closing the Editor. */

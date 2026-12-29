@@ -75,7 +75,7 @@ export function WorktreeBar({
   };
 
   const removeWorktree = async (force: boolean) => {
-    if (!entry || isBusy || loading || cleaning) return;
+    if (!entry || entry.kind === "baseline" || entry.kind === "unity" || isBusy || loading || cleaning) return;
     setCleaning(true);
     setCleanError("");
     try {
@@ -116,7 +116,7 @@ export function WorktreeBar({
             <button type="button" aria-label="刷新" disabled={loading} onClick={() => void refresh()}>
               <RefreshCw size={14} className={loading ? "worktree-dock-spin" : undefined}/>刷新状态
             </button>
-            {entry && <button type="button" className="danger" disabled={isBusy || loading || cleaning} data-testid="worktree-bar-clean"
+            {entry && entry.kind !== "baseline" && entry.kind !== "unity" && <button type="button" className="danger" disabled={isBusy || loading || cleaning} data-testid="worktree-bar-clean"
               title={isBusy ? "会话正在运行，结束后才能清理工作树" : "清理此独立工作树"} onClick={() => {
                 menu.current?.hidePopover();
                 setCleanError("");

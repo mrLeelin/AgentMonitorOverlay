@@ -22,7 +22,7 @@
   color: var(--text-dim);
   white-space: nowrap;
 }
-.shared-tree-kind[data-kind="unity"] {
+.shared-tree-kind:is([data-kind="unity"], [data-kind="baseline"]) {
   background: var(--tint);
   border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
   color: var(--text);

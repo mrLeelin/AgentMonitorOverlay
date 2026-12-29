@@ -35,6 +35,9 @@ export interface InternalPluginStatus extends InternalPluginManifest {
   /** Kept for older Hosts which allowed removing bundled plugins. */
   installed: boolean;
   enabled: boolean;
+  /** No new admissions. Existing operations still have their original authorization until cleanup completes. */
+  stopping?: true;
+  stopError?: string;
   state: "uninstalled" | "disabled" | "ready" | "running" | "faulted";
   preferences: InternalPluginPreferences;
   error?: string;
@@ -46,10 +49,34 @@ export interface RobotOfficeRequest {
 export interface RobotOfficeLayout {
   seats: { id: string; group: string }[];
 }
+/** A machine-local identity. Clients may select an offered id, never provide a path. */
+export type RefsVolume = { drive: string; id: string; serial: string };
+export type RefsUsage = "worktrees" | "acceptance";
+export type RefsAllocation = { revision: number; worktrees?: RefsVolume; acceptance?: RefsVolume };
+export type RefsStorageRequest = { action: "inspect" } |
+  { action: "measure-baseline"; key: string; generation: string } |
+  { action: "assign"; revision: number; worktrees: string | null; acceptance?: string | null } |
+  { action: "assign"; revision: number; acceptance: string | null; worktrees?: never };
+export interface RefsStorageStatus {
+  baselines?: GitBaseline[];
+  allocation: RefsAllocation;
+  volumes: (RefsVolume & { freeBytes: number })[];
+  error?: string;
+  acceptanceEnabled: boolean;
+}
+export interface GitBaseline {
+  key: string; generation: string; name: string; drive: string; commit: string; createdAt: number;
+  bytes: number; sharedBytes?: number; measuredAt?: number; offline?: boolean;
+}
+export interface GitCheckoutReceipt {
+  method: "seed" | "clone" | "git"; elapsedMs: number; reason?: string;
+  commit?: string; sharedBytes?: number;
+}
 export type RefsDriveRequest =
   | { action: "inspect" }
   | { action: "create"; host: string; volume: string; letter: string; sizeGiB: number; auto: boolean }
   | { action: "mount" | "enable" | "disable" | "cleanup"; disk: string }
+  | { action: "expand"; disk: string; letter: string; fromGiB: number; sizeGiB: number }
   | { action: "detach" | "compact"; disk: string; letter: string }
   | { action: "release"; disk: string; letter: string; confirmation: string };
 export interface RefsDriveStatus {
@@ -61,6 +88,7 @@ export interface RefsDriveStatus {
     state: "mounted" | "offline" | "missing" | "conflict" | "cleanup";
     freeGiB: number | null;
     fileBytes: number | null;
+    expandingGiB?: number;
     volumeId: string;
   } | null;
 }

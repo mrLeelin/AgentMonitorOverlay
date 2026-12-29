@@ -242,6 +242,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     });
     const unbind = bindPluginManager(store, this.internalPlugins);
     const refreshDuty = () => this.duty.changed();
+    // Windows disk operations already hold manager.work() through their final read-back.
+    this.internalPlugins.attach("refs-drive", { drain() {} });
     this.internalPlugins.attach("memory", { pause: refreshDuty, resume: refreshDuty });
     this.internalPlugins.attach("remote", { pause: () => this.devices.stop() });
     this.internalPlugins.attach("automation", {
@@ -436,6 +438,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     });
     this.worktrees.resumeRemovals();
     this.worktrees.startAutoCleanup();
+    this.internalPlugins.resumeDrains();
     for (const module of this.hooks) module.resume();
     for (const queue of this.tasks.resourceQueues) queue.watch();
     for (const module of this.hooks) module.afterQueues?.();

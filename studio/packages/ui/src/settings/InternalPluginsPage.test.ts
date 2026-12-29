@@ -16,6 +16,24 @@ function render(...plugins: InternalPluginStatus[]) {
   }));
 }
 
+it("renders the two independent drain states, their blockers and retry controls", () => {
+  const unity: InternalPluginStatus = { ...bundled, id: "unity", name: "Unity 验收", installed: true,
+    enabled: true, stopping: true, state: "running", settingsPage: "unity-verification", permissions: ["unity.verify"] };
+  const working = render(unity);
+  expect(working).toContain(">停用中</span>");
+  expect(working).toContain("已停止接单。排队申请保留");
+  expect(working).toMatch(/<button[^>]*disabled=""[^>]*>正在收尾…<\/button>/);
+  expect(working).not.toContain(">重试收尾</button>");
+  const failed = render({ ...unity, stopError: "磁盘离线" });
+  expect(failed).toContain("异常或未启用（1 故障）");
+  expect(failed).toContain(">收尾失败</span>");
+  expect(failed).toContain('role="alert">磁盘离线');
+  expect(failed).toMatch(/<button(?![^>]*disabled)[^>]*>重试收尾<\/button>/);
+  const refs = render({ ...unity, id: "refs-drive", name: "ReFS 虚拟磁盘", permissions: ["refs.plan"], settingsPage: "refs-drive" });
+  expect(refs).toContain("已暂停新分配，等待当前磁盘操作完成。");
+  expect(refs).not.toContain("排队申请保留");
+});
+
 it("binds plugin details, controls and preferences from two Host snapshots", () => {
   const uninstalled = render(bundled);
   expect(uninstalled).toContain('aria-label="数据统计" data-testid="internal-plugin-usage"');

@@ -3,6 +3,7 @@ import type { RefsDriveRequest, RefsDriveStatus } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { InternalPluginManager } from "./manager.js";
 import type { PluginOperation, PluginRegistration } from "./sdk.js";
+import { reserveMaintenance } from "./refs-volumes.js";
 import { inspectDisks, changeDisk } from "./refs-windows.js";
 
 const letter = z.string().regex(/^[A-Z]$/);
@@ -12,6 +13,7 @@ const request = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("inspect") }),
   z.strictObject({ action: z.literal("create"), host: letter, volume: guid, letter, sizeGiB: size, auto: z.boolean() }),
   z.strictObject({ action: z.enum(["mount", "enable", "disable", "cleanup"]), disk: guid }),
+  z.strictObject({ action: z.literal("expand"), disk: guid, letter, fromGiB: size, sizeGiB: size }),
   z.strictObject({ action: z.enum(["detach", "compact"]), disk: guid, letter }),
   z.strictObject({ action: z.literal("release"), disk: guid, letter, confirmation: z.string().regex(/^[D-Z]:$/) }),
 ]);
@@ -22,7 +24,7 @@ const inventory = z.strictObject({
   letters: z.array(letter).max(26),
   drive: z.strictObject({
     host: letter, volume: guid, letter, disk: guid, sizeGiB: size, auto: z.boolean(), freeGiB: count.nullable(),
-    state: z.enum(["mounted", "offline", "missing", "conflict", "cleanup"]), fileBytes: count.nullable(), volumeId: z.string().min(1),
+    state: z.enum(["mounted", "offline", "missing", "conflict", "cleanup"]), fileBytes: count.nullable(), expandingGiB: size.optional(), volumeId: z.string().min(1),
   }).nullable(),
 });
 
@@ -36,7 +38,7 @@ export const refsDriveOperations = {
 } as const;
 export const refsDrivePlugin = {
   id: "refs-drive", name: "ReFS 虚拟磁盘", version: "1.0.0", apiVersion: 1,
-  description: "在 NTFS 上创建动态扩展的开发驱动器，可由 Windows 开机挂载。停用后保留磁盘和开机设置。",
+  description: "在 NTFS 盘上创建、挂载和维护 ReFS 虚拟盘，也可使用已有的 ReFS 盘。停用后保留磁盘和开机设置。",
   settingsPage: "refs-drive", permissions: ["refs.plan"], operations: ["refs.suggest"], tools: [], events: [],
 } as const satisfies PluginRegistration;
 
@@ -65,18 +67,27 @@ function checkAction(action: Exclude<RefsDriveRequest, { action: "inspect" }>, s
       action.action === "enable" ? drive.auto || drive.state !== "mounted" : !drive.auto)) {
     throw new HostError("conflict", "虚拟磁盘状态已变化，请刷新后重试。");
   }
+  if (action.action === "expand" && drive) {
+    const host = hosts.find(h => h.volume === drive.volume && h.host === drive.host);
+    if (action.fromGiB !== drive.sizeGiB || action.sizeGiB <= drive.sizeGiB || (drive.expandingGiB && action.sizeGiB !== drive.expandingGiB))
+      throw new HostError("conflict", "容量已变化，请刷新后核对。仅支持扩大容量。");
+    if (!host || (!drive.expandingGiB && action.sizeGiB + 10 > host.freeGiB + Math.min(drive.sizeGiB, Math.floor(drive.fileBytes! / 1024 ** 3))))
+      throw new HostError("conflict", "可用空间不足，请为原盘至少保留 10 GiB。");
+  }
 }
 
 // A single machine-wide disk. The elevated helper also serializes separate Studio installations.
 let changing = false;
 export async function refsDrive(manager: InternalPluginManager, body: unknown,
   assertIdle?: (letter: string, release: boolean, volumeId: string) => Promise<void>): Promise<RefsDriveStatus> {
+  if (!manager.accepting("refs-drive")) throw new HostError("read_only", "ReFS 插件已停用或正在收尾。");
   const parsed = request.safeParse(body);
   if (!parsed.success) throw new HostError("bad_request", "请检查虚拟磁盘的操作、容量和盘符。");
   const input = parsed.data;
   if (changing) throw new HostError("conflict", "正在处理虚拟磁盘，请稍后刷新。");
   return manager.work(["refs-drive"], async () => {
     if (input.action === "inspect") return readStatus(manager);
+    const release = input.action !== "create" && "letter" in input ? reserveMaintenance(input.letter) : undefined;
     changing = true;
     try {
       const current = manager.guard(["refs-drive"]);
@@ -95,12 +106,15 @@ export async function refsDrive(manager: InternalPluginManager, body: unknown,
           throw new HostError("conflict", "无法确认虚拟盘已释放，请核对磁盘和登记。");
         return status;
       }
+      if (input.action === "expand" && (!d || d.sizeGiB !== input.sizeGiB || d.expandingGiB || d.volumeId !== before.drive?.volumeId ||
+        d.auto !== before.drive?.auto || d.letter !== input.letter || d.state !== "mounted" || d.disk !== input.disk))
+        throw new HostError("conflict", "扩容结果未确认，请刷新后核对容量和挂载状态。");
       if (!d || (input.action === "create" ? d.volume !== input.volume || d.letter !== input.letter || d.sizeGiB !== input.sizeGiB || d.auto !== input.auto : d.disk !== input.disk) ||
         (input.action === "enable" || input.action === "disable" ? d.auto !== (input.action === "enable") :
           input.action === "detach" ? d.state !== "offline" || d.auto :
           d.state !== "mounted" || (input.action === "compact" && d.auto !== before.drive?.auto)))
         throw new HostError("conflict", "Windows 尚未确认预期状态，请刷新核对，勿重复创建。");
       return status;
-    } finally { changing = false; }
+    } finally { release?.(); changing = false; }
   });
 }

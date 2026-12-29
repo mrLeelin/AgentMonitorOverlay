@@ -1,6 +1,5 @@
 /* 设置 → 外观皮肤（2026-12-10，照 plans/done/studio-appearance-prototype.html）。设置窗口默认只有 1020px 宽：编辑区和预览
    两栏放得下时并排，放不下就上下排。 */
-.settings-page-content[data-layout="editor"] > .settings-page-inner { max-width: 1180px; }
 .skin-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .skin-spacer { flex: 1; }
 .skin-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }

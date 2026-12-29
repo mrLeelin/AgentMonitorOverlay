@@ -11,6 +11,17 @@ export function bindPluginManager(store: Store, manager: InternalPluginManager) 
   return () => { if (bindings.get(store) === manager) bindings.delete(store); };
 }
 
+export function pluginAccepting(store: Store, id: string): boolean {
+  return bindings.get(store)?.accepting(id) ?? false;
+}
+
+export function pluginGrant(store: Store, id: string) {
+  const manager = bindings.get(store);
+  if (!manager?.accepting(id)) return () => false;
+  const current = manager.guard([id]);
+  return () => current() && manager.accepting(id);
+}
+
 export function pluginEnabled(store: Store, id: string): boolean {
   return bindings.get(store)?.enabled(id) ?? false;
 }

@@ -7,10 +7,47 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { UnityRecordError } from "../../store/review-checkouts.js";
 import { git } from "../repository/git.js";
 import { rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
+import { baselineKey } from "../checkout/git-baselines.js";
 
 vi.mock("../repository/git.js", { spy: true });
+
+it("lists an existing Git baseline separately and rejects direct, forced and background deletion", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-worktrees-baseline-")));
+  const store = new Store(join(root, "studio.db"));
+  const servers = new FakeServers([]);
+  const host = new HostService(store, new CodexRuntime({ store, servers, profiles: [] }), [], { deferWorkflows: true });
+  try {
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    await git(repo, ["init", "-qb", "main"]);
+    await git(repo, ["-c", "user.name=AMO test", "-c", "user.email=amo@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "initial"]);
+    const workspace = store.addWorkspace({ name: "Git 项目", path: repo });
+    const volume = "a".repeat(64), head = (await git(repo, ["rev-parse", "HEAD"])).trim();
+    const key = baselineKey(store, join(repo, ".git"), { id: volume }), generation = "89247270-f54e-4929-91aa-7f41d7e414de";
+    const createdAt = Date.parse("2026-12-29T14:39:41Z");
+    store.setKv("refs.git-baseline:" + key + ":" + generation, JSON.stringify({
+      key, generation, volume, drive: "W", serial: "123", name: "repo", commit: head, createdAt, measuredAt: createdAt + 5000,
+      indexHash: "0".repeat(64), stamp: "F".repeat(64), bytes: 42,
+    }));
+    const rows = await host.worktrees.list();
+    expect(rows).toMatchObject([{ workspaceId: workspace.id, kind: "baseline", state: "blocked", head,
+      baseline: { syncedAt: "2026-12-29T14:39:41.000Z", unavailable: true } }]);
+    const id = rows[0]!.id;
+    expect(await host.worktrees.list(workspace.id)).toEqual(rows);
+    expect(await host.worktrees.list("other")).toEqual([]);
+    await expect(host.worktrees.remove(id)).rejects.toThrow("永久保留");
+    await expect(host.worktrees.remove(id, { head })).rejects.toThrow("永久保留");
+    await expect(host.worktrees.queueRemoval(id, { head })).rejects.toThrow("永久保留");
+    expect(host.worktrees.removals()).toEqual([]);
+  } finally {
+    await servers.close();
+    store.close();
+    removeTempDir(root);
+  }
+}, 30000);
 
 it.each([false, true])("resumes a persisted deletion and checks the directory identity (replaced: %s)", async (replace) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-worktrees-removal-")));
@@ -52,7 +89,19 @@ it.each([false, true])("resumes a persisted deletion and checks the directory id
     await expect(first.worktrees.remove(id, { head })).rejects.toThrow("永久保留");
     await expect(first.worktrees.queueRemoval(id, { head })).rejects.toThrow("永久保留");
     expect(existsSync(path)).toBe(true);
+    runner.mockImplementation(() => { throw new UnityRecordError(); });
+    await expect(first.worktrees.list()).resolves.toMatchObject([{ kind: "task", state: "blocked", reason: expect.stringContaining("登记异常") }]);
+    await expect(first.worktrees.remove(id, { head })).rejects.toThrow(/验收记录/);
+    expect(existsSync(path)).toBe(true);
     runner.mockRestore();
+    // An unavailable mount must stay visible by Git identity even if realpath has no result.
+    rememberDirectWorktree(store, { checkout: path, cwd: path, directory, storage: { directory, volumeId: "isolated" } }, workspace, undefined, "task");
+    const absent = join(root, "temporarily-offline");
+    renameSync(directory, absent);
+    await expect(first.worktrees.list()).resolves.toMatchObject([{ id, path, state: "blocked", reason: expect.stringContaining("不可用") }]);
+    await expect(first.worktrees.remove(id, { head })).rejects.toThrow();
+    renameSync(absent, directory);
+    rememberDirectWorktree(store, { checkout: path, cwd: path, directory }, workspace, undefined, "task");
 
     await expect(first.worktrees.queueRemoval(id, { head })).resolves.toEqual({ ok: true, queued: true });
     expect(first.worktrees.removals()).toEqual([{ id, error: undefined }]);

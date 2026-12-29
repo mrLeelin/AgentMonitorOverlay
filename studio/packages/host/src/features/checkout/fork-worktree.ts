@@ -7,11 +7,13 @@ import { git, GitError, resolveCommit } from "../repository/git.js";
 import { isObjectId, type ResolvedWorktreeSettings, type SessionForkOptions } from "@amo-studio/protocol";
 import { previewSparsePaths, setSparsePaths } from "./sparse.js";
 import { expandWorktreeLocation, normalizeBranchPrefix } from "./settings.js";
-import { prepareWorktreeDirectory, refsWorktreeStorage } from "./refs-worktree.js";
+import { prepareWorktreeDirectory, refsWorktreeStorage, reserveWorktree } from "./refs-worktree.js";
 import { captureFork, rollbackFork } from "./fork-rollback.js";
-import { tryUnityClone, unityCacheRoot, unityProjects } from "./unity-worktree.js";
+import { createRefsCheckout } from "./git-checkout.js";
+import type { Store } from "../../store/store.js";
 
 export interface ForkWorktreeCreateOptions {
+  store?: Store;
   /** 解析后的工作树策略；省略时保持原有默认行为（项目同级目录 + 分离 HEAD）。 */
   settings?: ResolvedWorktreeSettings;
   /** 第一条消息或任务标题，用于自动生成分支名。 */
@@ -166,7 +168,6 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   }
 
   const customBase = settings?.location ? expandWorktreeLocation(settings.location) : "";
-  const projects = sparse ? [] : await unityProjects(root, projectDir, commit);
   let parentDir = dirname(root);
   if (customBase) {
     await mkdir(customBase, { recursive: true });
@@ -174,19 +175,18 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   }
   // Keep the checkout beside the project by default, or inside the configured custom location.
   const prefix = join(parentDir, `${basename(root)}-amo-`);
-  const dir = projects.length && !customBase ? `${prefix}checkout-${randomUUID()}` : await mkdtemp(prefix);
-  const cache = projects.length === 1 && !customBase ? await unityCacheRoot(root) : undefined;
-  const storage = projects.length && !customBase ? await refsWorktreeStorage(dir, cache) : undefined;
+  const dir = !sparse && !customBase ? `${prefix}checkout-${randomUUID()}` : await mkdtemp(prefix);
+  const storage = !sparse && !customBase ? await refsWorktreeStorage(dir, createOptions?.store) : undefined;
   const worktree = join(storage?.directory ?? dir, "worktree");
   const target = join(dir, "worktree", within);
   const createdBranch = settings ? buildWorktreeBranchName(settings, createOptions?.promptHint, existingBranches) : null;
   let owned: Awaited<ReturnType<typeof captureFork>> | undefined;
   const remove = () => rollbackFork(root, dir, storage, owned, commit, createdBranch);
+  const release = reserveWorktree(storage);
   try {
     await prepareWorktreeDirectory(dir, storage);
-    const cloned = !!(storage && cache && await tryUnityClone(sourceRoot.trim(), worktree, commit, projects, cache));
-    if (cloned) {
-      if (createdBranch) await git(worktree, ["checkout", "-b", createdBranch, commit], undefined, 60_000);
+    if (storage && createOptions?.store) {
+      await createRefsCheckout(createOptions.store, root, storage, commit, createdBranch);
     } else {
       await git(cwd, ["worktree", "add", ...(sparse ? ["--no-checkout"] : []), ...(createdBranch ? ["-b", createdBranch] : ["--detach"]), "--", worktree, commit], undefined, 180_000);
     }
@@ -220,7 +220,7 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
       throw new HostError("conflict", `${err instanceof Error ? err.message : err} ${cleanup instanceof Error ? cleanup.message : cleanup}`);
     }
     throw err;
-  }
+  } finally { release?.(); }
 }
 
 const isWithin = (path: string) => !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);

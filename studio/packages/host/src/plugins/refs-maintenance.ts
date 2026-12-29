@@ -30,21 +30,55 @@ public static class AmoVolume {
  }
 `;
 
-const compactApi = String.raw`
+const imageApi = String.raw`
  [StructLayout(LayoutKind.Sequential)] struct Storage { public int Device; public Guid Vendor; }
  [StructLayout(LayoutKind.Sequential)] struct Options { public int Version,InfoOnly,ReadOnly; public Guid Resiliency; }
  [DllImport("virtdisk.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
  static extern int OpenVirtualDisk(ref Storage type,string path,int access,int flags,ref Options options,out SafeFileHandle h);
- [DllImport("virtdisk.dll")]
- static extern int CompactVirtualDisk(SafeFileHandle h,int flags,IntPtr options,IntPtr asyncPtr);
- public static void Compact(string path){
+ static SafeFileHandle Open(string path){
    var type=new Storage{Device=3,Vendor=new Guid("EC984AEC-A0F9-47E9-901F-71415A66345B")};
    var opt=new Options{Version=2};
    SafeFileHandle h;
    int err=OpenVirtualDisk(ref type,path,0,0,ref opt,out h);
    if(err!=0) throw new System.ComponentModel.Win32Exception(err);
-   using(h) {
-     err=CompactVirtualDisk(h,0,IntPtr.Zero,IntPtr.Zero);
+   return h;
+ }
+`;
+
+const expandApi = imageApi + String.raw`
+ [StructLayout(LayoutKind.Explicit,Size=16)] struct Growth {
+   [FieldOffset(0)] public int Version;
+   [FieldOffset(8)] public long Size;
+ }
+ [DllImport("virtdisk.dll")]
+ static extern int ExpandVirtualDisk(SafeFileHandle h,int flags,ref Growth options,IntPtr asyncPtr);
+ // FSCTL_EXTEND_VOLUME uses a count of logical sectors, not a byte count.
+ [DllImport("kernel32.dll",SetLastError=true)]
+ static extern bool DeviceIoControl(SafeFileHandle h,int code,ref long sectors,int len,IntPtr output,int size,out int result,IntPtr asyncPtr);
+ public static void ExtendVolume(string id,long bytes,int sector){
+   if((sector!=512 && sector!=4096) || bytes<=0 || bytes%sector!=0) throw new Exception("sector");
+   long count=bytes/sector;
+   int result;
+   using(var h=CreateFile(id.TrimEnd('\\'),0xc0000000,3,IntPtr.Zero,3,0,IntPtr.Zero)){
+     if(h.IsInvalid || !DeviceIoControl(h,0x900f0,ref count,8,IntPtr.Zero,0,out result,IntPtr.Zero))
+       throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   }
+ }
+ public static void Expand(string path,long bytes){
+   using(var h=Open(path)){
+     var opt=new Growth{Version=1,Size=bytes};
+     int err=ExpandVirtualDisk(h,0,ref opt,IntPtr.Zero);
+     if(err!=0) throw new System.ComponentModel.Win32Exception(err);
+   }
+ }
+`;
+
+const compactApi = imageApi + String.raw`
+ [DllImport("virtdisk.dll")]
+ static extern int CompactVirtualDisk(SafeFileHandle h,int flags,IntPtr options,IntPtr asyncPtr);
+ public static void Compact(string path){
+   using(var h=Open(path)) {
+     int err=CompactVirtualDisk(h,0,IntPtr.Zero,IntPtr.Zero);
      if(err!=0) throw new System.ComponentModel.Win32Exception(err);
    }
  }
@@ -69,10 +103,13 @@ function Check-Mounted {
   Check-Storage $dir
   Check-Storage $path
   $d=Image-Disk $path
-  if ([guid]$d.Guid -ne [guid]$c.disk -or $d.Size -ne $c.sizeGiB*1GB) { throw 'disk' }
+  if ([guid]$d.Guid -ne [guid]$c.disk -or ($d.Size -ne $c.sizeGiB*1GB -and (!$c.expandingGiB -or $d.Size -ne $c.expandingGiB*1GB))) { throw 'disk' }
   $data=@(Get-Partition -Disk $d | Where-Object { $_.GptType -ne '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' })
   if ($data.Count -ne 1 -or $data[0].Guid -ne $c.part -or $data[0].DriveLetter -ne $c.letter) { throw 'partition' }
   $v=Get-Volume -Partition $data[0]
+  $script:checkedDisk=$d
+  $script:checkedPart=$data[0]
+  $script:checkedVolume=$v
   if ($v.UniqueId -ne $c.id -or $v.FileSystem -ne 'ReFS' -or (Get-Volume -DriveLetter $c.letter).UniqueId -ne $c.id) { throw 'volume' }
 }
 function Check-Detached {
@@ -116,7 +153,8 @@ function Check-Folder {
   if (Get-ChildItem -LiteralPath $dir -Force | Where-Object Name -notin @('create.txt','Worktrees.vhdx')) { throw 'extra' }
   if (Test-Path -LiteralPath $note) {
     Check-Storage $note
-    $expected=('create vdisk file="{0}" maximum={1} type=expandable' -f $path,($c.sizeGiB*1024))+[Environment]::NewLine
+    $initial=if ($c.createdGiB) { $c.createdGiB } else { $c.sizeGiB }
+    $expected=('create vdisk file="{0}" maximum={1} type=expandable' -f $path,($initial*1024))+[Environment]::NewLine
     if ((Get-Item -LiteralPath $note).Length -ne $expected.Length -or [IO.File]::ReadAllText($note) -cne $expected) { throw 'extra' }
   }
 }
@@ -129,7 +167,7 @@ const confirm = String.raw`
   Check-Folder
   function Check-Trees {
     $root="$($c.letter):\AMO"
-    foreach ($p in @($root,"$root\Worktrees","$root\UnityAcceptance")) {
+    foreach ($p in @($root,"$root\Worktrees","$root\Baselines","$root\UnityAcceptance")) {
       if ((Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'link' }
       if ($p -ne $root -and (Test-Path -LiteralPath $p) -and (Get-ChildItem -LiteralPath $p -Force | Select-Object -First 1)) { throw 'worktrees' }
     }
@@ -138,7 +176,7 @@ const confirm = String.raw`
   if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $inputData.expires) { exit 40 }
   $other=@(Get-ChildItem -LiteralPath "$($c.letter):\" -Force | Where-Object Name -notin @('System Volume Information','$RECYCLE.BIN','AMO'))
   if (Test-Path -LiteralPath "$($c.letter):\AMO") {
-    $other+=@(Get-ChildItem -LiteralPath "$($c.letter):\AMO" -Force | Where-Object Name -notin @('Worktrees','UnityAcceptance'))
+    $other+=@(Get-ChildItem -LiteralPath "$($c.letter):\AMO" -Force | Where-Object Name -notin @('Worktrees','Baselines','UnityAcceptance'))
   }
   $msg="永久删除 $path 和 $($c.letter): 盘内全部文件？此操作无法撤销。"
   if ($other.Count) { $msg+=" 另有 $($other.Count) 个文件或目录也会丢失，请先备份。" }
@@ -195,9 +233,75 @@ const compact = String.raw`
   }
 `;
 
-export function maintenanceScript(action: "detach" | "compact" | "release", attach: string) {
-  const api = handles + (action === "release" ? releaseApi : action === "compact" ? compactApi : "") + "}";
-  return (action === "compact" ? attach : action === "release" ? inspectFolder : "") + verify + String.raw`
+// Persist the requested size before changing the image. Retries can finish the partition or registration alone.
+const prepareGrowth = String.raw`
+  $step=41
+  $goal=$inputData.sizeGiB
+  if ($goal -isnot [long] -and $goal -isnot [int]) { throw 'size' }
+  if ($c.releasing -or $c.sizeGiB -ne $inputData.fromGiB -or $goal -le $c.sizeGiB -or $goal -gt 65536 -or
+      ($c.expandingGiB -and $goal -ne $c.expandingGiB)) { throw 'stale' }
+  function Clear-Unstarted {
+    if ($c.expandingGiB -and $checkedDisk.Size -eq $c.sizeGiB*1GB) {
+      $c.PSObject.Properties.Remove('expandingGiB')
+      Set-ItemProperty -LiteralPath $key -Name Config -Value ($c | ConvertTo-Json -Compress)
+    }
+  }
+  Clear-Unstarted
+  function Check-Space {
+    $available=(Check-Host $c).SizeRemaining
+    $used=[math]::Min([long]($c.sizeGiB*1GB),[long](Get-Item -LiteralPath $path -Force).Length)
+    if ($checkedDisk.Size -eq $goal*1GB) { if ($available -lt 1GB) { exit 46 }; return }
+    if ($available+$used -lt ($goal+10)*1GB) { throw 'space' }
+  }
+  Check-Space
+`;
+
+const expand = String.raw`
+  $step=42
+  try {
+    Check-Detached
+    if ($checkedDisk.Size -ne $goal*1GB) {
+      Check-Space
+      if (!$c.expandingGiB) {
+        $c | Add-Member -NotePropertyName expandingGiB -NotePropertyValue $goal
+        Set-ItemProperty -LiteralPath $key -Name Config -Value ($c | ConvertTo-Json -Compress)
+      }
+      [AmoVolume]::Expand($path,($goal*1GB))
+    }
+  } finally {
+    try { Check-Detached; Attach-Drive $c; Check-Mounted; Clear-Unstarted } catch { exit 43 }
+  }
+  $step=44
+  Check-Mounted
+  if ($checkedDisk.Size -ne $goal*1GB) { throw 'size' }
+  $limit=(Get-PartitionSupportedSize -InputObject $checkedPart).SizeMax
+  if (!$limit -or $limit -lt ($goal*1GB-256MB)) {
+    Update-Disk -InputObject $checkedDisk
+    Check-Mounted
+    $limit=(Get-PartitionSupportedSize -InputObject $checkedPart).SizeMax
+  }
+  if (!$limit -or $limit -lt ($goal*1GB-256MB) -or $limit -gt $goal*1GB -or $limit -lt $checkedPart.Size) { throw 'limit' }
+  Check-Mounted
+  if ($checkedDisk.Size -ne $goal*1GB -or $checkedPart.Size -gt $limit) { throw 'changed' }
+  if ($checkedPart.Size -lt ($limit-1MB)) { Resize-Partition -InputObject $checkedPart -Size $limit -Confirm:$false }
+  Check-Mounted
+  if ($checkedDisk.Size -ne $goal*1GB -or $checkedPart.Size -lt ($limit-1MB) -or $checkedPart.Size -gt $limit) { throw 'partition' }
+  if (!$checkedVolume.Size) { throw 'volume' }
+  if ($checkedVolume.Size -lt ($checkedPart.Size-256MB)) {
+    [AmoVolume]::ExtendVolume($c.id,$checkedPart.Size,$checkedDisk.LogicalSectorSize)
+    Check-Mounted
+    if ($checkedDisk.Size -ne $goal*1GB -or $checkedPart.Size -lt ($limit-1MB) -or $checkedPart.Size -gt $limit -or $checkedVolume.Size -lt ($checkedPart.Size-256MB)) { throw 'incomplete' }
+  }
+  $step=45
+  if (!$c.createdGiB) { $c | Add-Member -NotePropertyName createdGiB -NotePropertyValue $c.sizeGiB }
+  $c.sizeGiB=$goal
+  $c.PSObject.Properties.Remove('expandingGiB')
+  Set-ItemProperty -LiteralPath $key -Name Config -Value ($c | ConvertTo-Json -Compress)
+`;
+
+export function maintenanceScript(action: "expand" | "detach" | "compact" | "release", attach: string) {
+  const api = handles + (action === "expand" ? expandApi : action === "release" ? releaseApi : action === "compact" ? compactApi : "") + "}";
+  return (action === "compact" || action === "expand" ? attach : action === "release" ? inspectFolder : "") + verify + String.raw`
 $mutex=[Threading.Mutex]::new($false,'Global\AmoStudioRefsDrive')
 if (!$mutex.WaitOne(0)) { exit 21 }
 $step=30
@@ -213,7 +317,7 @@ try {
   $folder=[AmoVolume]::Pin($dir)
   $file=[AmoVolume]::Pin($path)
   $fid=[AmoVolume]::Id($file)
-` + (action === "compact" ? "" : checkTask) + (action === "release" ? confirm : "") + String.raw`
+` + (action === "expand" ? prepareGrowth : action === "compact" ? "" : checkTask) + (action === "release" ? confirm : "") + String.raw`
   $step=30
   Check-Mounted
   $step=31
@@ -222,7 +326,7 @@ try {
     $step=32
     Dismount-DiskImage -ImagePath $path
   } finally { $lock.Dispose() }
-` + (action === "compact" ? compact : "\n  Check-Detached\n" + disable) + (action === "release" ? release : "") + String.raw`
+` + (action === "expand" ? expand : action === "compact" ? compact : "\n  Check-Detached\n" + disable) + (action === "release" ? release : "") + String.raw`
 } catch { exit $step }
 finally {
   if ($file) { $file.Dispose() }

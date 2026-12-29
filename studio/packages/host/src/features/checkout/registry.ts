@@ -8,9 +8,9 @@ import { workOrder } from "../../store/work-order.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
-import type { RefsWorktree } from "./refs-worktree.js";
+import { checkWorktreeMount, type RefsWorktree } from "./refs-worktree.js";
 
-export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean; sparse?: { pending: boolean; shared: boolean } };
+export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; location?: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean; sparse?: { pending: boolean; shared: boolean } };
 
 export const DIRECT_WORKTREE_PREFIX = "worktrees.created:";
 
@@ -131,9 +131,24 @@ export function directTaskCwd(store: Store, taskId: Id, workspace: Workspace, se
   const owned = matches.filter(({ record }) => record.kind === "task");
   const candidates = owned.length ? owned : matches;
   if (candidates.length > 1) throw new HostError("conflict", "这张卡有多个独立工作树，无法确定要接续的目录，请先核对原会话。");
+  checkWorktreeMount(candidates[0]?.record.storage, false, candidates[0]?.record.directory);
   const cwd = candidates[0]?.record.cwd;
   if (!cwd || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HostError("conflict", "原执行会话的独立工作树不可用，请先恢复原目录。");
   return cwd;
+}
+
+export function checkDirectMount(store: Store, cwd: string, known?: DirectWorktree) {
+  // The registry key is the physical checkout, while a resumed session sees the repository-side junction.
+  if (!known && !/-amo-checkout-[a-f0-9-]{36}[\\/]worktree(?:[\\/]|$)/i.test(cwd)) return;
+  const record = known ?? recordedWorktrees(store).find(({ record }) => record.storage && !relative(record.cwd, cwd))?.record;
+  if (!record?.storage) return;
+  checkWorktreeMount(record.storage, false, record.directory);
+  try {
+    const resolved = realpathSync.native(cwd);
+    const within = relative(record.checkout, resolved);
+    if (!isAbsolute(within) && within !== ".." && !within.startsWith(".." + sep) && statSync(resolved).isDirectory()) return;
+  } catch { /* Preserve the original binding. */ }
+  throw new HostError("conflict", "原 ReFS 工作树不可用或已重定向，请恢复原卷和工作目录。");
 }
 
 export function sessionUsesWorktree(store: Store, session: Session): boolean {

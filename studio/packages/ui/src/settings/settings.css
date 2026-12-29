@@ -132,7 +132,7 @@
 .settings-kpi-label { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setting-field-label-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .setting-field-label { font-size: 13.5px; font-weight: 550; line-height: 1.45; color: var(--text); }
-.setting-field-info > .settings-hint { max-width: 52ch; line-height: 1.55; }
+.setting-field-info > .settings-hint { line-height: 1.55; }
 .setting-field-control { flex: none; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .setting-field.is-stack > .setting-field-control { align-items: stretch; }
 .setting-field-control > .settings-row { align-self: stretch; }
@@ -323,13 +323,13 @@
 .settings-page .settings-hint, .settings-page-intro { text-wrap: balance; }
 .settings-page .settings-heading { font-family: var(--font-display); font-size: 12.5px; font-weight: 650; letter-spacing: 0.03em; color: var(--text-dim); }
 .settings-page .settings-section > .settings-heading { font-size: 13.5px; color: var(--text); letter-spacing: 0; }
-.settings-page .settings-heading + .settings-hint { margin-top: -2px; max-width: 56ch; }
+.settings-page .settings-heading + .settings-hint { margin-top: -2px; }
 .settings-page .feature-row { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 18px; margin-block: 0; padding: 12px 0; cursor: pointer; }
 .settings-page .feature-row + .feature-row { border-top: 1px solid var(--settings-divider); }
 .settings-page .settings-card-body > .feature-row { padding: 14px 18px; }
 .settings-page .feature-row input { margin-top: 0; }
 .settings-page .feature-text > .settings-label { font-size: 13.5px; font-weight: 550; color: var(--text); display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.settings-page .feature-text > .settings-hint { max-width: 54ch; line-height: 1.55; }
+.settings-page .feature-text > .settings-hint { line-height: 1.55; }
 
 /* 设置 → 模型凭据 */
 .credential { display: flex; flex-direction: column; gap: 6px; }
@@ -429,16 +429,17 @@
 .settings-page-head { flex: none; min-height: 60px; display: flex; align-items: center; gap: 12px; padding: 10px 20px 10px var(--settings-gutter); border-bottom: 1px solid var(--settings-border); background: var(--settings-canvas); }
 .settings-page-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .settings-page-crumb { font-size: 11.5px; line-height: 1.3; color: var(--text-faint); }
+.settings-page-title-row { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .settings-page-title { margin: 0; font-family: var(--font-display); font-size: 19px; font-weight: 700; line-height: 1.3; color: var(--text); }
+.settings-plugin-back { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
 .settings-page-actions { flex: none; display: flex; align-items: center; gap: 8px; }
 .settings-page-content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 20px var(--settings-gutter) 28px; container: settings-page / inline-size; }
-.settings-page-inner { width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-direction: column; gap: 20px; }
-.settings-page-content[data-layout="wide"] > .settings-page-inner { max-width: 880px; }
-.settings-page-content[data-layout="stats"] > .settings-page-inner { max-width: 1020px; }
+.settings-page-inner { width: 100%; display: flex; flex-direction: column; gap: 20px; }
+.refs-drive-page { display: flex; flex-direction: column; gap: 20px; }
 .settings-page-content[data-layout="split"] { padding: 16px 20px 18px; }
-.settings-page-content[data-layout="split"] > .settings-page-inner { max-width: none; flex: 1; min-height: 0; gap: 12px; }
+.settings-page-content[data-layout="split"] > .settings-page-inner { flex: 1; min-height: 0; gap: 12px; }
 .settings-page-inner > .settings-section { flex: none; gap: 10px; padding: 16px 18px; border: 1px solid var(--settings-border); border-radius: var(--settings-radius, 11px); background: var(--settings-card); }
-.settings-page-intro { flex: none; margin: -2px 0 0; max-width: 60ch; font-size: 12.5px; line-height: 1.6; color: var(--text-dim); }
+.settings-page-intro { flex: none; margin: -2px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-dim); }
 .settings-search-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; margin: 0; padding: 36px 8px; text-align: center; color: var(--text-dim); }
 .settings-search-empty svg { margin-bottom: 4px; width: 24px; height: 24px; }
 .settings-search-empty strong { color: var(--text); font-size: var(--fs-body); }
@@ -1183,8 +1184,6 @@
 .ip-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--settings-radius, 12px); border: 1px solid var(--settings-border); background: var(--settings-card); transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; min-width: 0; }
 .ip-card:hover { border-color: var(--settings-border-strong); background: var(--settings-card-hover); }
 .ip-card.is-link { cursor: pointer; }
-.settings-page-crumb.plugin-back { align-self: start; padding: 0; border: 0; background: none; color: var(--text-dim); cursor: pointer; }
-.settings-page-crumb.plugin-back:hover { color: var(--primary); }
 .ip-card.is-selected { border-color: var(--primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent); }
 .ip-card.is-faulted { border-color: var(--error-border); }
 .ip-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }

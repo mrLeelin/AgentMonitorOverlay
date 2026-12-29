@@ -10,8 +10,9 @@ import type { PlannedTask, SparseCheckoutPolicy, Workspace, WorktreeCheckoutMode
 import { enableLeadTree, keepLeadInProject, keepStartedInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, setLeadHomeInPlace, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { TASK_WORKTREE_PREFIX as KEY, taskWorktreeOwner, leadTreeKey, sharedTreeKey } from "../../store/task-worktree.js";
 import { git } from "../repository/git.js";
-import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../checkout/refs-worktree.js";
-import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../checkout/unity-worktree.js";
+import { checkWorktreeMount, prepareWorktreeDirectory, refsWorktreeStorage, reserveWorktree, verifyWorktreeStorage, type RefsWorktree } from "../checkout/refs-worktree.js";
+import { resumeLegacyCheckout } from "../checkout/accelerate.js";
+import { checkGitInstall, createRefsCheckout } from "../checkout/git-checkout.js";
 import { rememberDirectWorktree, sessionUsesWorktree, type ManagedCheckout } from "../checkout/registry.js";
 import { checkoutFree } from "../checkout/occupancy.js";
 import { localGit, missingPath, treeChanges, type PreparedDiff, type PreparedDiffs } from "../checkout/snapshot.js";
@@ -20,7 +21,7 @@ import { assertSparseCoverage } from "../checkout/sparse-coverage.js";
 import { assertDirectSparseReady } from "../checkout/direct-sparse.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { mergeSparsePaths, normalizeSparsePaths } from "../checkout/sparse-input.js";
-import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
+import { expandWorktreeLocation, resolveProjectWorktreeSettings } from "../checkout/settings.js";
 
 export { normalizeSparsePaths };
 const now = () => new Date().toISOString();
@@ -88,7 +89,7 @@ type CheckoutScope = {
   legacyLimit?: true;
   applying?: true;
 };
-type WorktreeSpec = CheckoutScope & { id: Id; workspaceId: Id; baseCommit: string; branch?: string; prerequisites: Id[]; target?: TaskWorktreeTarget; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[]; reclamation?: PlaneReclamation; manualRemovalHead?: string };
+type WorktreeSpec = CheckoutScope & { id: Id; workspaceId: Id; baseCommit: string; branch?: string; prerequisites: Id[]; target?: TaskWorktreeTarget; location?: string; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[]; reclamation?: PlaneReclamation; manualRemovalHead?: string };
 
 function pendingSparse(spec: WorktreeSpec): boolean {
   const applied = spec.target?.sparsePaths;
@@ -243,7 +244,7 @@ export class TaskPlanWorktrees {
       const kind = key.startsWith("lead:") ? "lead" : key.includes(":") || plane ? "plane" : "task";
       return [{ key, taskId: kind === "plane" ? plane?.rootTaskId ?? taskId : taskId, workspaceId: spec.workspaceId, id: spec.id, cwd: spec.target.cwd,
         ...(spec.sparsePaths && spec.ready ? { sparse: { pending: pendingSparse(spec), shared: kind === "lead" || kind === "plane" } } : {}),
-        storage: spec.storage, kind, ready: spec.ready === true && !pendingSparse(spec), busy: this.opening.has(key) || this.reclaiming.has(key) }];
+        storage: spec.storage, location: spec.location, kind, ready: spec.ready === true && !pendingSparse(spec), busy: this.opening.has(key) || this.reclaiming.has(key) }];
     });
   }
 
@@ -312,7 +313,7 @@ export class TaskPlanWorktrees {
     if (!root || !isAbsolute(root)) return;
     const repo = realpathSync(root), project = realpathSync(workspace.path);
     if (!withinPath(repo, project)) return;
-    const directory = join(dirname(root), `${basename(root)}-amo-${spec.id}`);
+    const directory = join(spec.location ?? dirname(root), `${basename(root)}-amo-${spec.id}`);
     const checkout = join(spec.storage?.directory ?? directory, "worktree");
     const cwd = spec.target.cwd;
     if (relative(cwd, join(directory, "worktree", relative(repo, project))) ||
@@ -362,6 +363,7 @@ export class TaskPlanWorktrees {
       try { return withinPath(checkout, realpathSync(path)); } catch { return false; }
     };
     if (this.store.listSessions().some((session) => session.cwd && usesCheckout(session.cwd) && sessionUsesWorktree(this.store, session))) return;
+    if (spec.storage) await verifyWorktreeStorage(directory, spec.storage);
     if (localGit(checkout, "rev-parse", "--verify", "HEAD^{commit}") !== head || !checkoutFree(checkout, head, cwd)) return;
     if (!stillEligible()) return;
     const ref = reclaimedRef(spec, head);
@@ -742,6 +744,10 @@ export class TaskPlanWorktrees {
     if (plane) plane.assertBase();
     if (!workspace || workspace.archivedAt || task.workspaceId !== spec.workspaceId) throw new HostError("conflict", "执行项目已变化，不能接入原工作树。");
     if (spec.ready && spec.target && !(spec.manualRemovalHead && missingPath(spec.target.cwd))) {
+      if (spec.storage) {
+        const root = (await git(workspace.path, ["rev-parse", "--show-toplevel"])).trim();
+        await verifyWorktreeStorage(join(dirname(root), basename(spec.storage.directory)), spec.storage);
+      }
       // Paths a dispatch added to a ready sparse tree (2026-12-02) are applied before anyone works in it.
       if (plane && !spec.sparsePaths) await ensureFullCheckout(spec.target.cwd, false);
       return pendingSparse(spec) ? this.applySparse(taskId, key, spec, beforeAllocate) : spec.sparsePaths ? this.assertCheckout(task, spec) : spec.target;
@@ -760,13 +766,21 @@ export class TaskPlanWorktrees {
     }
     const within = relative(await realpath(root), await realpath(workspace.path));
     if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`)) throw new HostError("conflict", "项目目录不在批准基准所属仓库内。");
-    const dir = join(dirname(root), `${basename(root)}-amo-${spec.id}`);
+    let location = spec.location;
+    if (!spec.target) {
+      const custom = resolveProjectWorktreeSettings(this.store, workspace.id).location;
+      if (custom) {
+        const base = expandWorktreeLocation(custom);
+        await mkdir(base, { recursive: true });
+        location = await realpath(base);
+      }
+    }
+    if (location && relative(location, await realpath(location).catch(() => ""))) throw new HostError("conflict", "原工作树位置不可用或已重定向。");
+    const dir = join(location ?? dirname(root), `${basename(root)}-amo-${spec.id}`);
     const target: TaskWorktreeTarget = { id: spec.id, cwd: join(dir, "worktree", within), baseCommit: spec.baseCommit };
     if (spec.target && relative(spec.target.cwd, target.cwd) !== "") throw new HostError("conflict", "项目路径已变化，请核对原工作树位置。");
     beforeAllocate?.();
-    const projects = !spec.sparsePaths && (!spec.target || spec.storage) ? await unityProjects(root, workspace.path, spec.baseCommit) : [];
-    const cache = projects.length === 1 ? await unityCacheRoot(root) : undefined;
-    const storage = spec.target ? spec.storage : projects.length ? await refsWorktreeStorage(dir, cache) : undefined;
+    const storage = spec.target ? spec.storage : !spec.sparsePaths && !location ? await refsWorktreeStorage(dir, this.store) : undefined;
     const checkout = join(storage?.directory ?? dir, "worktree");
     beforeAllocate?.();
     const allocating = this.read(key);
@@ -776,42 +790,47 @@ export class TaskPlanWorktrees {
       allocating.sparsePolicy = retryBudget();
     }
     // Persist the intended directory before git creates it so recovering the same intent cannot create another checkout.
-    this.save(key, { ...allocating, target, ...(storage ? { storage } : {}) });
-    await prepareWorktreeDirectory(dir, storage);
-    if (relative(dirname(checkout), await realpath(dirname(checkout))) || relative(dirname(checkout), await realpath(dir))) {
-      throw new HostError("conflict", "工作树父目录已指向其他位置，未创建工作树。");
-    }
-    const checkoutRoot = localGit(checkout, "rev-parse", "--show-toplevel");
-    const creating = !checkoutRoot || !samePath(checkoutRoot, checkout);
-    if (creating) {
-      beforeAllocate?.();
-      if (!storage || !cache || !await tryUnityClone(root, checkout, checkoutCommit, projects, cache)) {
-        await git(workspace.path, ["worktree", "add", "--detach", ...(spec.sparsePaths ? ["--no-checkout"] : []), "--", checkout, checkoutCommit], undefined, 180_000);
+    this.save(key, { ...allocating, target, ...(location && { location }), ...(storage && { storage }) });
+    const release = reserveWorktree(storage);
+    try {
+      await prepareWorktreeDirectory(dir, storage);
+      if (relative(dirname(checkout), await realpath(dirname(checkout))) || relative(dirname(checkout), await realpath(dir))) {
+        throw new HostError("conflict", "工作树父目录已指向其他位置，未创建工作树。");
       }
-    } else if (storage) {
-      await finishUnityClone(workspace.path, checkout, checkoutCommit, projects);
-    }
-    if (allocating.sparsePaths) {
-      if (localGit(checkout, "rev-parse", "HEAD") !== checkoutCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
-      await setSparsePaths(checkout, within, allocating.sparsePaths, false, allocating.sparsePolicy, true, () => {
+      const checkoutRoot = localGit(checkout, "rev-parse", "--show-toplevel");
+      const creating = !checkoutRoot || !samePath(checkoutRoot, checkout);
+      if (creating) {
         beforeAllocate?.();
-        if (this.owner(taskId) !== key || this.read(key)?.id !== spec.id || !this.sameTaskScope(task, this.liveTask(taskId))) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
-      });
-      target.sparsePaths = allocating.sparsePaths;
-      target.sparseRevision = (spec.target?.sparseRevision ?? 0) + 1;
-    } else {
-      await ensureFullCheckout(checkout, creating);
-    }
-    // A project folder the base commit does not have yet (new in its repository) starts empty in the checkout, sparse or full.
-    await mkdir(target.cwd, { recursive: true });
-    const current = this.liveTask(taskId), fresh = this.spec(taskId);
-    if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
-    this.assertCheckout(current, fresh, true);
-    this.save(key, { ...fresh, target, ready: true, applying: undefined, manualRemovalHead: undefined });
-    rememberDirectWorktree(this.store, { cwd: target.cwd, checkout, directory: dir, storage, sparse: !!spec.sparsePaths, scopeGuard: !!spec.sparsePolicy }, workspace,
-      key.replace(/^lead:/, "").split(":")[0]!, plane ? "plane" : key.startsWith("lead:") ? "lead" : "task");
-    this.changed(taskId);
-    return target;
+        if (storage && !spec.sparsePaths) await createRefsCheckout(this.store, root, storage, checkoutCommit);
+        else {
+          await git(workspace.path, ["worktree", "add", "--detach", ...(spec.sparsePaths ? ["--no-checkout"] : []), "--", checkout, checkoutCommit], undefined, 180_000);
+        }
+      } else if (storage) {
+        await checkGitInstall(storage);
+        await resumeLegacyCheckout(this.store, root, workspace.path, checkout, checkoutCommit);
+      }
+      if (allocating.sparsePaths) {
+        if (localGit(checkout, "rev-parse", "HEAD") !== checkoutCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
+        await setSparsePaths(checkout, within, allocating.sparsePaths, false, allocating.sparsePolicy, true, () => {
+          beforeAllocate?.();
+          if (this.owner(taskId) !== key || this.read(key)?.id !== spec.id || !this.sameTaskScope(task, this.liveTask(taskId))) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
+        });
+        target.sparsePaths = allocating.sparsePaths;
+        target.sparseRevision = (spec.target?.sparseRevision ?? 0) + 1;
+      } else {
+        await ensureFullCheckout(checkout, creating);
+      }
+      // A project folder the base commit does not have yet (new in its repository) starts empty in the checkout, sparse or full.
+      await mkdir(target.cwd, { recursive: true });
+      const current = this.liveTask(taskId), fresh = this.spec(taskId);
+      if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
+      this.assertCheckout(current, fresh, true);
+      this.save(key, { ...fresh, target, storage, ready: true, applying: undefined, manualRemovalHead: undefined });
+      rememberDirectWorktree(this.store, { cwd: target.cwd, checkout, directory: dir, storage, sparse: !!spec.sparsePaths, scopeGuard: !!spec.sparsePolicy }, workspace,
+        key.replace(/^lead:/, "").split(":")[0]!, plane ? "plane" : key.startsWith("lead:") ? "lead" : "task");
+      this.changed(taskId);
+      return target;
+    } finally { release?.(); }
   }
 
   /** Preflight can reject a request without leaving a poisoned scope. Save the intent immediately before Git writes,
@@ -894,6 +913,7 @@ export class TaskPlanWorktrees {
     const target = spec.target, workspace = this.store.getWorkspace(spec.workspaceId);
     if (!target || !workspace || workspace.archivedAt || task.workspaceId !== workspace.id) throw new HostError("conflict", "任务的独立工作树尚未可用。");
     if (!allowPending && pendingSparse(spec)) throw new HostError("conflict", "稀疏工作树尚有路径未通过检出核对，请先重试补齐。");
+    checkWorktreeMount(spec.storage);
     const paths = localGit(target.cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--show-toplevel", "--verify", "HEAD^{commit}")?.split(/\r?\n/);
     if (spec.storage && !samePath(paths?.[2] ?? "", join(spec.storage.directory, "worktree"))) {
       throw new HostError("conflict", "任务的 ReFS 工作树无法访问，请检查原来的卷和工作树目录。");

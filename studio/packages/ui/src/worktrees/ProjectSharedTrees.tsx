@@ -7,9 +7,10 @@ import "./project-shared-trees.css";
 
 export const SHARED_WORKTREE_KINDS: ReadonlySet<StudioWorktreeKind> = new Set(["unity", "lead", "plane"]);
 
-const KIND_ORDER: Record<StudioWorktreeKind, number> = { unity: 0, lead: 1, plane: 2, task: 3, fork: 4 };
+const KIND_ORDER: Record<StudioWorktreeKind, number> = { baseline: -1, unity: 0, lead: 1, plane: 2, task: 3, fork: 4 };
 
 export const SHARED_KIND_LABELS: Record<StudioWorktreeKind, string> = {
+  baseline: "Git 基准树",
   unity: "项目级共享验收树",
   lead: "主控共享执行树",
   plane: "工单共享执行树",

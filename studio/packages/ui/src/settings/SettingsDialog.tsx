@@ -313,10 +313,13 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
           <div className="settings-page" id="settings-page" role={activeMeta?.group === null ? "region" : page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
             <header className="settings-page-head">
               <div className="settings-page-titles">
-                {page === "unity-verification"
-                  ? <button type="button" className="settings-page-crumb plugin-back" onClick={() => open("plugins")}>‹ 返回插件管理</button>
-                  : activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
-                <h2 className="settings-page-title">{activeMeta?.label ?? "搜索结果"}</h2>
+                {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
+                <div className="settings-page-title-row">
+                  <h2 className="settings-page-title">{activeMeta?.label ?? "搜索结果"}</h2>
+                  {page && isPluginSettingsPage(page) && settings?.internalPlugins && (
+                    <button type="button" className="btn-ghost small settings-plugin-back" onClick={() => open("plugins")}>‹ 返回插件管理</button>
+                  )}
+                </div>
               </div>
               {page && <div className="settings-page-actions" ref={setActionsSlot} />}
               <button type="button" className="settings-close" onClick={onClose} aria-label="关闭设置" title="关闭设置"><IconX /></button>
@@ -372,9 +375,6 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                       : <p className="settings-hint">当前 Host 不支持内部插件。</p>)}
                     {pluginFilter !== "internal-plugins" && <ExternalPluginsPage showInstaller={false} key={link.url} link={link} plugins={settings.externalPlugins} workspaces={state.workspaces} />}
                   </>}
-                  {page && page !== "unity-verification" && isPluginSettingsPage(page) && settings?.internalPlugins && <div className="settings-row">
-                    <button type="button" className="btn-ghost small" onClick={() => open("plugins")}>管理插件</button>
-                  </div>}
 
                   {page === "common" && <DefaultFolderSection />}
                   {page === "git-editor" && <GitEditorPage link={link} />}
@@ -425,6 +425,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                       retentionDays={entries.orders ? settings?.planeWorktreeRetentionDays : undefined}
                       frameDays={entries.unity ? settings?.unityFrameRetentionDays : undefined}
                       worktreeSettings={settings?.worktrees}
+                      refsEnabled={pageAvailable("refs-drive", settings) && !settings?.internalPlugins?.find(p => p.id === "refs-drive")?.stopping}
                       settingsPending={!settings}
                       workspaces={state.workspaces}
                       initialProject={startWorktreeProject}

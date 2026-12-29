@@ -89,6 +89,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "task.route-decline:", scope: "task", owner: "store/task-dispatch-route.ts", what: "派工时主控改用兜底模型的理由" },
   { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）、测试范围（testScope）和允许写入路径（ownedPaths）" },
   { key: "taskplans.worktree:", scope: "task", owner: "store/task-worktree.ts", what: "执行任务批准的 Git 基准、工作树归属、按需检出范围与逐版接入证据" },
+  { key: "refs.storage.allocation", scope: "global", owner: "plugins/refs-storage.ts", what: "本机新建全量工作树和后台验收工程获准使用的存储卷" },
+  { key: "refs.git-baseline:", scope: "global", owner: "features/checkout/git-baselines.ts", what: "本机全量 Git 工作树基准的卷、版本、归属和共享空间统计" },
   { key: "worktrees.created:", scope: "global", owner: "features/checkout/registry.ts", what: "Studio 创建的独立工作树，独立于所属会话的归档保留" },
   { key: "worktrees.removal:", scope: "global", owner: "features/worktrees/service.ts", what: "工作树删除意图，保存 Git 移除登记后重试清理目录所需的身份" },
   { key: "worktrees.force-job:", scope: "global", owner: "features/worktrees/service.ts", what: "后台强制删除工作树的已确认目录、提交和失败原因" },

@@ -20,6 +20,8 @@ export type PluginRegistration = InternalPluginManifest & {
 };
 /** Only a reviewed Host adapter owns these resources. Children receive data, never handles. */
 export interface PluginLifecycle {
+  /** Stop admitting work synchronously. busy() then describes only operations that must finish. */
+  drain?(): void;
   busy?(): boolean;
   pause?(): void | Promise<void>;
   resume?(): void | Promise<void>;

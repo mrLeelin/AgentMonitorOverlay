@@ -1,6 +1,6 @@
 import type { Id, Timestamp } from "./entities.js";
 
-export type StudioWorktreeKind = "task" | "fork" | "lead" | "plane" | "unity";
+export type StudioWorktreeKind = "task" | "fork" | "lead" | "plane" | "unity" | "baseline";
 export type StudioWorktreeState = "using" | "ready" | "dirty" | "unmerged" | "blocked";
 export type StudioWorktreeRemoval = { id: Id; error?: string };
 
@@ -140,6 +140,8 @@ export interface StudioWorktreeBot {
 }
 
 export interface StudioWorktreeEntry {
+  baseline?: { syncedAt: Timestamp; bytes: number; sharedBytes?: number; unavailable: boolean };
+  checkoutReceipt?: import("./internal-plugins.js").GitCheckoutReceipt;
   id: Id;
   kind: StudioWorktreeKind;
   name: string;

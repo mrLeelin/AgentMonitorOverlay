@@ -201,6 +201,25 @@ it("retries only the remaining cleanup of a removed image with startup disabled"
   await expect(request(cleanup)).resolves.toMatchObject({ drive: null });
 });
 
+it("only grows the registered idle disk and verifies refreshed size, volume and startup state", async () => {
+  await enable();
+  data.drive = drive;
+  const idle = vi.fn(async () => {});
+  const grow = (sizeGiB: number, fromGiB = 100) => refsDrive(manager, { action: "expand", letter: "R", disk, sizeGiB, fromGiB }, idle);
+  for (const n of [99, 100, 101.2, 147, 65537]) await expect(grow(n)).rejects.toThrow();
+  await expect(grow(120, 90)).rejects.toThrow();
+  idle.mockRejectedValueOnce(new Error("busy"));
+  await expect(grow(120)).rejects.toThrow("busy");
+  expect(windows.changeDisk).not.toHaveBeenCalled();
+  await expect(grow(120)).rejects.toThrow(/未确认/);
+  data.drive = { ...drive, expandingGiB: 120 };
+  await expect(grow(121)).rejects.toThrow();
+  await expect(refsDrive(manager, { action: "compact", letter: "R", disk }, idle)).resolves.toMatchObject({ drive: { expandingGiB: 120 } });
+  vi.mocked(windows.changeDisk).mockImplementationOnce(async () => { data.drive = { ...drive, sizeGiB: 120 }; });
+  await expect(grow(120)).resolves.toMatchObject({ drive: { ...drive, sizeGiB: 120 } });
+  expect(idle).toHaveBeenCalledWith("R", false, drive.volumeId);
+});
+
 it("checks the mount and automatic startup state after compact and detach", async () => {
   await enable();
   data.drive = drive;
@@ -224,23 +243,26 @@ it.skipIf(process.platform !== "win32")("parses the actual Windows commands with
   parse(windows.inspectScript);
   parse(windows.startupScript);
   expect(windows.startupScript).not.toMatch(/Initialize-Disk|Format-Volume|New-Partition|DiskPart|Register-ScheduledTask/i);
-  for (const action of ["create", "mount", "disable", "enable", "release", "detach", "compact", "cleanup"] as const) {
+  for (const action of ["create", "mount", "disable", "enable", "release", "detach", "compact", "expand", "cleanup"] as const) {
     const cmd = windows.elevationCommand(action === "create" ? create : action === "release" ? { action, disk, letter: "R", confirmation: "R:" } :
-      action === "detach" || action === "compact" ? { action, disk, letter: "R" } : { action, disk });
-    const body = Buffer.from(cmd.match(/-EncodedCommand ([a-z0-9+/=]+)/i)![1]!, "base64").toString("utf16le");
+      action === "expand" ? { action, disk, letter: "R", sizeGiB: 120, fromGiB: 100 } : action === "detach" || action === "compact" ? { action, disk, letter: "R" } : { action, disk });
+    if (action === "expand") expect(cmd).toContain("-Command . ([scriptblock]::Create");
+    expect(cmd.length).toBeLessThan(32000);
+    const body = action === "expand" ? Buffer.from(cmd.match(/FromBase64String\(''([a-z0-9+/=]+)''/i)![1]!, "base64").toString() : Buffer.from(cmd.match(/-EncodedCommand ([a-z0-9+/=]+)/i)![1]!, "base64").toString("utf16le");
     parse(cmd);
     parse(body);
     if (action === "cleanup") {
       expect(body).toContain("$c.releasing -ne $c.disk");
       expect(body).not.toMatch(/DeleteImage|Dismount-DiskImage|CompactVirtualDisk/);
     }
-    if (action === "release" || action === "detach" || action === "compact") {
+    if (action === "release" || action === "detach" || action === "compact" || action === "expand") {
       const source = body.match(/Add-Type -TypeDefinition @'\n([\s\S]+?)\n'@/)![1]!;
       execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Add-Type -TypeDefinition ([Console]::In.ReadToEnd())"], { input: source, windowsHide: true });
       expect(body.indexOf("::Lock($c.id)")).toBeLessThan(body.indexOf("Dismount-DiskImage"));
       expect(body.includes("::DeleteImage(")).toBe(action === "release");
       expect(body.includes("::Compact(")).toBe(action === "compact");
-      expect(body.includes("Unregister-ScheduledTask")).toBe(action !== "compact");
+      expect(body.includes("Unregister-ScheduledTask")).toBe(action !== "compact" && action !== "expand");
+      expect(body.includes("Resize-Partition")).toBe(action === "expand");
       expect(body).not.toMatch(/-Recurse|Remove-Item\s|Clear-Disk/);
     }
     if (action === "create") {

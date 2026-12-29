@@ -13,6 +13,17 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
   ];
   const status: RefsDriveStatus = { hosts, drive: null, letters: ["R", "W"], suggestion: { index: 0, sizeGiB: 100 } };
   try {
+    const devUiDir = process.env.AMO_E2E_UNITY_UI_DIR;
+    if (devUiDir) {
+      await studio.api("PUT", "/api/settings", { devUiDir });
+      await page.reload();
+      await expect(page.getByTestId("dev-ui-bar")).toContainText(devUiDir);
+    }
+    let storageReads = 0;
+    await page.route("**/api/internal-plugins/refs-storage", async route => {
+      storageReads++;
+      await route.abort();
+    });
     // Invalid volume IDs are intentional. Even a failed interception cannot authorize a Windows operation.
     await page.route("**/api/internal-plugins/refs-drive", async route => {
       if (route.request().method() !== "POST") return route.continue();
@@ -25,6 +36,15 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
       } else if (status.drive && body.action === "mount") {
         status.drive.state = "mounted";
         status.drive.freeGiB = 65;
+      } else if (status.drive && body.action === "expand") {
+        if (!status.drive.expandingGiB) {
+          status.drive.expandingGiB = body.sizeGiB;
+          await route.fulfill({ status: 409, json: { error: { code: "conflict", message: "ReFS 分区尚未确认扩展完成" } } });
+          return;
+        }
+        delete status.drive.expandingGiB;
+        status.drive.sizeGiB = body.sizeGiB;
+        status.drive.freeGiB = 85;
       } else if (status.drive && body.action === "compact") {
         status.drive.fileBytes = 212 * 1024 ** 2;
       } else if (status.drive && body.action === "detach") {
@@ -78,10 +98,16 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     await create.click();
     await confirmation.getByText("确认创建", { exact: true }).click();
     await expect(dialog).toContainText("已挂载");
-    await expect(dialog).toContainText("虚拟盘 W: · 上限 80 GiB");
-    await expect(dialog).toContainText("宿主盘 E: · NTFS");
+    await expect(dialog).toContainText("虚拟盘 W: · ReFS · 上限 80 GiB");
+    await expect(dialog).toContainText("存放虚拟盘文件的 E 盘 · NTFS");
     await expect(dialog.locator(".settings-kpi-value")).toHaveText(["78", "90"]);
     await expect(dialog).toContainText("文件大小 324 MiB");
+    await expect(dialog).toContainText("已挂载为 W 盘");
+    await expect(dialog).toContainText("在 W 盘保存数据会占用 E 盘的空间");
+    await expect(dialog.locator("#refs-worktrees, #refs-acceptance")).toHaveCount(0);
+    await expect(dialog.locator(".settings-kpi-card svg")).toHaveCount(2);
+    await expect(dialog.locator(".settings-kpi-card svg").first()).toHaveClass(/lucide-hard-drive/);
+    await expect(dialog.locator(".settings-kpi-card svg").last()).toHaveClass(/lucide-database/);
     await screenshot(app, "studio", "refs-drive-mounted", page);
     await auto.click();
     await expect(auto).not.toBeChecked();
@@ -105,12 +131,56 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     await expect(create).toHaveCount(0);
     await screenshot(app, "studio", "refs-drive-conflict", page);
     const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-    for (const name of ["回收空间", "卸载磁盘", "彻底释放"]) await expect(button(name)).toBeDisabled();
+    for (const name of ["扩容", "回收空间", "卸载磁盘", "彻底释放"]) await expect(button(name)).toBeDisabled();
     status.drive!.state = "mounted";
     status.drive!.freeGiB = 65;
     status.drive!.fileBytes = 1.5 * 1024 ** 3;
     await button("刷新").click();
     await expect(dialog).toContainText("文件大小 1.50 GiB");
+    hosts[1]!.freeGiB = 120;
+    await button("刷新").click();
+    await expect(button("扩容")).toBeEnabled();
+    await button("扩容").click();
+    const goal = confirmation.getByRole("textbox");
+    const expand = confirmation.getByRole("button", { name: "扩容", exact: true });
+    for (const n of ["", "80", "79", "100.5", "112"]) {
+      await goal.fill(n);
+      await expect(expand).toBeDisabled();
+    }
+    await goal.fill("100");
+    await expect(expand).toBeEnabled();
+    await screenshot(app, "studio", "refs-expand-confirm", page);
+    await page.keyboard.press("Escape");
+    expect(calls.filter(c => c.action === "expand")).toHaveLength(0);
+    await button("扩容").click();
+    await goal.fill("100");
+    await expand.click();
+    await expect(button("继续扩容")).toBeEnabled();
+    for (const op of ["回收空间", "卸载磁盘", "彻底释放"]) await expect(button(op)).toBeEnabled();
+    await screenshot(app, "studio", "refs-expand-retry", page);
+    await button("继续扩容").click();
+    await expect(goal).toHaveValue("100");
+    await expect(goal).not.toBeEditable();
+    await expand.click();
+    await expect(dialog).toContainText("W 盘已从 80 GiB 扩容至 100 GiB");
+    await expect(dialog).toContainText("虚拟盘 W: · ReFS · 上限 100 GiB");
+    await expect(dialog.locator(".settings-kpi-value")).toHaveText(["85", "120"]);
+    await expect(dialog.locator(".settings-kpi-card svg").first()).toHaveClass(/lucide-hard-drive/);
+    await expect(dialog.locator(".settings-kpi-card svg").last()).toHaveClass(/lucide-database/);
+    await expect(dialog).toContainText("文件大小 1.50 GiB");
+    await expect(auto).toBeChecked();
+    await dialog.getByText("W 盘已从 80 GiB", { exact: false }).scrollIntoViewIfNeeded();
+    await screenshot(app, "studio", "refs-expand-success", page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await settings.click();
+    await expect(dialog).toContainText("虚拟盘 W: · ReFS · 上限 100 GiB");
+    await expect(dialog.locator(".settings-kpi-value")).toHaveText(["85", "120"]);
+    await expect(auto).toBeChecked();
+    hosts[1]!.freeGiB = 90;
+    await button("刷新").click();
+    await expect(button("扩容")).toBeDisabled();
+    await expect(dialog).toContainText("上限 100 GiB");
     await button("回收空间").click();
     await expect(confirmation).toContainText("暂时断开 W:");
     await confirmation.getByRole("button", { name: "回收空间" }).click();
@@ -151,9 +221,11 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     await expect(create).toBeEnabled();
     await expect(button("彻底释放")).toHaveCount(0);
     await screenshot(app, "studio", "refs-drive-released", page);
+    expect(storageReads).toBe(0);
     expect(calls).toEqual([
       { action: "create", host: "E", volume: "fixture-second", letter: "W", sizeGiB: 80, auto: true },
       { action: "disable", disk: "fixture-disk" }, { action: "mount", disk: "fixture-disk" }, { action: "enable", disk: "fixture-disk" },
+      ...Array(2).fill({ action: "expand", disk: "fixture-disk", letter: "W", fromGiB: 80, sizeGiB: 100 }),
       { action: "compact", disk: "fixture-disk", letter: "W" }, { action: "detach", disk: "fixture-disk", letter: "W" },
       { action: "mount", disk: "fixture-disk" }, { action: "release", disk: "fixture-disk", letter: "W", confirmation: "W:" },
       { action: "cleanup", disk: "fixture-disk" },

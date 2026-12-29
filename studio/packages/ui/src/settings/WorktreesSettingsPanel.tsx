@@ -21,6 +21,7 @@ import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { SparsePolicyDialog, sparseSummary } from "./SparsePolicyDialog.js";
 import { CheckoutModePicker, checkoutLabel } from "../worktrees/CheckoutModePicker.js";
 import { useSettings } from "./useSettings.js";
+import { RefsStorageCard } from "./RefsStorageCard.js";
 import { saveWorktreeSettings } from "./worktreeSettings.js";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -90,7 +91,8 @@ function DayStepper({ value, min, max = 365, disabled, label, onChange }: {
   );
 }
 
-export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays, onCleaned, onOpenReclaim }: {
+export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays, onCleaned, onOpenReclaim, refsEnabled }: {
+  refsEnabled?: boolean;
   link: HostLink;
   value: WorktreeSettings;
   workspaces: Workspace[];
@@ -290,12 +292,16 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
         </SettingCard>
       )}
 
+      {!scope && refsEnabled && <SettingCard title="完整检出的保存位置">
+        <RefsStorageCard link={link} usage="worktrees" disabled={saving} customLocation={draft.location} />
+      </SettingCard>}
+
       <div className="worktree-settings-grid">
         <div className="worktree-settings-col">
           <SettingCard title="创建" testId="worktree-card-create">
             {!scope && (
               <SettingField label="工作树位置" htmlFor="worktree-location"
-                hint="新工作树的创建位置，可选择任意磁盘，例如 D:\worktrees 或 ~/worktrees。现有工作树的位置不变。留空时使用项目同级默认目录。">
+                hint="新工作树的创建位置，可选择任意磁盘，例如 D:\worktrees 或 ~/worktrees。现有工作树的位置不变。指定目录优先。留空时，完整检出可使用已选的 ReFS 盘，其他情况使用项目同级目录。">
                 <div className="worktree-location-row">
                   <input id="worktree-location" type="text" className="field" placeholder="默认" value={locationInput}
                     disabled={saving} onChange={(e) => setLocationInput(e.target.value)}

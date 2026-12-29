@@ -4,8 +4,44 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { reviewGit } from "../repository/review-repository.js";
-import { checkLiveTree, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { checkLiveTree, incompatibleProjection, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { editModeLayout, editModeProjection } from "./external-editmode.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
+
+it("uses the frozen diff for projected script counts and rejects unsupported handoffs before touching the live folder", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "amo-projection-diff-")), cwd = join(repo, "Game");
+  const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+  const file = "UnityTests/EditMode/Count.cs", projection = { ...editModeLayout("", file), remove: false };
+  const names = Array.from({ length: 33 }, (_, i) => "Assets/Code" + String(i).padStart(2, "0") + ".cs");
+  function freeze() { git("add", "."); git("commit", "-qm", "fixture"); return git("rev-parse", "HEAD"); }
+  try {
+    mkdirSync(join(cwd, "Assets"), { recursive: true });
+    git("init", "-q");
+    for (const name of names) {
+      writeFileSync(join(cwd, name), "before\n");
+      writeFileSync(join(cwd, name + ".meta"), "guid: " + names.indexOf(name).toString(16).padStart(32, "a") + "\n");
+    }
+    const base = freeze();
+    mkdirSync(join(cwd, projection.folder));
+    for (const [name, bytes] of editModeProjection("", { file }, Buffer.from("class Count {}")).files) writeFileSync(join(cwd, name), bytes);
+    const revisions = [];
+    for (const n of [10, 32, 33]) {
+      for (const name of names.slice(0, n)) writeFileSync(join(cwd, name), "after\n");
+      revisions.push([n, freeze()] as const);
+    }
+    writeFileSync(join(cwd, "Assets/Extra.asset"), "extra");
+    const unsupported = freeze();
+    expect(await incompatibleProjection(repo, cwd, base, unsupported, projection)).toBe(true);
+    for (const [n, commit] of revisions) {
+      expect(await incompatibleProjection(repo, cwd, base, commit, projection)).toBe(n === 33);
+      const remove = { ...projection, remove: true };
+      expect(await liveChanges(repo, cwd, commit, base, undefined, remove)).toEqual(n === 33 ? undefined : [...names.slice(0, n), projection.projectedFile]);
+    }
+    expect(await incompatibleProjection(repo, cwd, base, "invalid", projection)).toBe(false);
+    expect(git("rev-parse", "HEAD")).toBe(unsupported);
+    expect(git("status", "--porcelain")).toBe("");
+  } finally { removeTempDir(repo); }
+}, 30_000);
 
 it("moves only the declared embedded test script and rechecks its package before writing the detached tree", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-package-checkout-"));

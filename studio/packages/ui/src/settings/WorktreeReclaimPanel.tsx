@@ -72,6 +72,7 @@ function evaluateDryRun(
   retentionDays: PlaneWorktreeRetentionDays | null | undefined,
   nowMs: number,
 ): { hit: boolean; reason: string } {
+  if (entry.kind === "baseline") return { hit: false, reason: "Git 基准树永久保留" };
   if (entry.kind === "unity") return { hit: false, reason: "共享 Unity 验收树永久保留" };
   const override = settings.projects[entry.workspaceId]?.autoCleanup ?? "inherit";
   if (override === "disabled") return { hit: false, reason: "该 Git 地址组已关闭自动回收" };

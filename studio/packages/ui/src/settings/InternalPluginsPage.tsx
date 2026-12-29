@@ -14,6 +14,15 @@ const STATES: Record<InternalPluginStatus["state"], { label: string; tone?: stri
   faulted: { label: "故障", tone: "bad" },
 };
 
+const statusFor = (plugin: InternalPluginStatus) => plugin.stopError ? { label: "收尾失败", tone: "bad" } :
+  plugin.stopping ? { label: "停用中", tone: "warn" } : STATES[plugin.state];
+const toggleText = (plugin: InternalPluginStatus) => plugin.stopError ? "重试收尾" : plugin.stopping ? "正在收尾…" : plugin.enabled ? "停用" : "启用";
+function StopProgress({ plugin }: { plugin: InternalPluginStatus }) {
+  if (!plugin.stopping) return null;
+  return plugin.stopError ? <div className="ip-alert is-error" role="alert">{plugin.stopError}</div> :
+    <p className="settings-hint" role="status">{plugin.id === "unity" ? "已停止接单。排队申请保留，当前验收和清理完成后停用。" : "已暂停新分配，等待当前磁盘操作完成。"}</p>;
+}
+
 const PREFERENCES = [
   { permission: "session.usage", key: "sessionTool", label: "本会话用量工具", hint: "仅查询当前会话。开启后在下次加载工具时生效，已打开的 Claude 会话可能需要重新连接。关闭后立即停止授权。" },
   { permission: "usage.events", key: "autoRefresh", label: "统计页自动刷新", hint: "打开统计页时，收到用量更新通知后重新统计当前范围。" },
@@ -27,8 +36,8 @@ const PERMISSIONS: Readonly<Record<string, string>> = {
   "memory.organize": "从筛选后的专题消息和机器人记录中提取记忆与经验",
   "remote.control": "判断设备连接条件和远程操作所需权限，配对密钥由工作台保管",
   "desktop.assistant": "根据操作和截图授权决定取景方式、等待时间和媒体大小上限",
-  "office.layout": "根据机器人与群组的临时编号分配主工位",
-  "refs.plan": "根据可用空间推荐保存位置和容量。创建、挂载与开机设置由本机后台申请管理员授权。",
+  "office.layout": "根据机器人与团队的临时编号分配主工位",
+  "refs.plan": "根据可用空间推荐容量。由本机后台保存分配，创建、挂载与开机设置另行申请管理员授权。",
   "session.usage": "仅读取当前会话用量",
   "usage.events": "接收用量变更通知",
   "unity.verify": "运行 Unity 验收",
@@ -127,9 +136,9 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   const summary = useMemo(() => {
     let running = 0, ready = 0, faulted = 0, inactive = 0;
     for (const plugin of plugins) {
-      if (plugin.state === "running") running++;
+      if (plugin.stopError || plugin.state === "faulted") { faulted++; inactive++; }
+      else if (plugin.state === "running") running++;
       else if (plugin.state === "ready") ready++;
-      else if (plugin.state === "faulted") { faulted++; inactive++; }
       else inactive++;
     }
     return { total: plugins.length, running, ready, faulted, inactive };
@@ -138,9 +147,10 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
     return plugins.filter(plugin => {
-      if (filter === "running" && plugin.state !== "running") return false;
-      if (filter === "ready" && plugin.state !== "ready") return false;
-      if (filter === "inactive" && plugin.state !== "disabled" && plugin.state !== "uninstalled" && plugin.state !== "faulted") return false;
+      const state = plugin.stopError ? "faulted" : plugin.state;
+      if (filter === "running" && state !== "running") return false;
+      if (filter === "ready" && state !== "ready") return false;
+      if (filter === "inactive" && state !== "disabled" && state !== "uninstalled" && state !== "faulted") return false;
       if (!term) return true;
       const permText = plugin.permissions.map(p => PERMISSIONS[p] ?? p).join(" ");
       return `${plugin.name} ${plugin.id} ${plugin.description} ${permText}`.toLowerCase().includes(term);
@@ -322,7 +332,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
   onChange(body: InternalPluginChange): void;
 }) {
   const preferenceId = useId();
-  const status = STATES[plugin.state];
+  const status = statusFor(plugin);
   const visual = PLUGIN_VISUALS[plugin.id] ?? DEFAULT_VISUAL;
   const page = settingsPageForPlugin(plugin);
   const opensUnity = page?.id === "unity-verification" && !busy;
@@ -356,6 +366,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
       </div>
 
       <p className="ip-card-desc">{plugin.description}</p>
+      <StopProgress plugin={plugin} />
 
       <div className="ip-card-tags">
         <span className="settings-hint internal-plugin-permissions" title={plugin.permissions.join("、")}>权限：{permSummary}</span>
@@ -394,8 +405,8 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
         <div className="ip-card-actions-left">
           {plugin.installed && (
             <>
-              <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
-                {plugin.enabled ? "停用" : "启用"}
+              <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!plugin.stopping && !plugin.stopError || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
+                {toggleText(plugin)}
               </button>
               {plugin.state === "faulted" && (
                 <button type="button" className="btn-primary small" disabled={busy || !!actions.restart} title={actions.restart} onClick={() => onChange({ action: "restart" })}>
@@ -430,7 +441,7 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
   onChange(body: InternalPluginChange): void;
 }) {
   const drawerPrefId = useId();
-  const status = STATES[plugin.state];
+  const status = statusFor(plugin);
   const visual = PLUGIN_VISUALS[plugin.id] ?? DEFAULT_VISUAL;
   const page = settingsPageForPlugin(plugin);
   const { requirements, blockers: actions } = pluginActions(plugin, plugins);
@@ -460,6 +471,7 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
 
         <div className="ip-drawer-body">
           <p className="ip-drawer-desc">{plugin.description}</p>
+          <StopProgress plugin={plugin} />
 
           {plugin.error && <div className="ip-alert is-error">{plugin.error}</div>}
           {blocker && <div className="ip-alert is-warn">{blocker}。</div>}
@@ -535,8 +547,8 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
           <div className="ip-drawer-foot">
             {page && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>打开{page.id === "unity-verification" ? "验收管理" : page.label}</button>}
             {plugin.state === "faulted" && <button type="button" className="btn-primary small" disabled={busy || !!actions.restart} title={actions.restart} onClick={() => onChange({ action: "restart" })}>重试</button>}
-            <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
-              {plugin.enabled ? "停用" : "启用"}
+            <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!plugin.stopping && !plugin.stopError || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
+              {toggleText(plugin)}
             </button>
           </div>
         )}

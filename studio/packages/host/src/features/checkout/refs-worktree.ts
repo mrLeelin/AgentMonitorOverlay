@@ -1,68 +1,54 @@
-import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, realpath, rmdir, symlink } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, join, parse, relative } from "node:path";
+import type { Store } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
+import { worktreeAllocation } from "../../plugins/refs-storage.js";
+import { assertVolumeAvailable, localRefsVolume, reserveVolume, volumeSerial } from "../../plugins/refs-volumes.js";
 
-const run = promisify(execFile);
 const storageFolder = ["AMO", "Worktrees"];
+// Pre-allocation trees have only a native volume id. New records also support a synchronous mount check.
+export type RefsWorktree = { directory: string; volumeId: string; serial?: string; receipt?: import("@amo-studio/protocol").GitCheckoutReceipt };
 
-export type RefsWorktree = { directory: string; volumeId: string };
-type Volume = { id: string; refs: boolean; root: string | null };
-type Volumes = { local: Volume | null; cache: Volume | null; alternatives: Volume[] };
-
-const volumeScript = `
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-function Read-Volume($volume) {
-  if ($null -eq $volume) { return }
-  @{ id = $volume.UniqueId; refs = ($volume.FileSystem -eq 'ReFS' -and $volume.DriveType -eq 'Fixed'); root = $(if ($volume.DriveLetter) { [string]$volume.DriveLetter + ':\\' }) }
-}
-$current = Get-Volume -FilePath $env:AMO_WORKTREE_VOLUME_PATH -ErrorAction SilentlyContinue | Select-Object -First 1
-$cache = if ($env:AMO_WORKTREE_CACHE_PATH) { Get-Volume -FilePath $env:AMO_WORKTREE_CACHE_PATH -ErrorAction SilentlyContinue | Select-Object -First 1 }
-$other = if ($env:AMO_WORKTREE_LIST_VOLUMES -eq '1') { Get-Volume | Where-Object { $_.FileSystem -eq 'ReFS' -and $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending }
-@{ local = (Read-Volume $current); cache = (Read-Volume $cache); alternatives = @($other | ForEach-Object { Read-Volume $_ }) } | ConvertTo-Json -Depth 4 -Compress
-`;
-
-async function volumes(path: string, list = false, cache = ""): Promise<Volumes | null> {
-  const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+export async function refsWorktreeStorage(logicalDirectory: string, store?: Store): Promise<RefsWorktree | undefined> {
+  const allocation = store && await worktreeAllocation(store);
+  if (!allocation) return;
+  const { root, drive, volumeId, serial, check } = allocation;
+  const directory = join(root, ...storageFolder, basename(logicalDirectory));
+  const release = reserveVolume(drive);
   try {
-    const { stdout } = await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", volumeScript], {
-      env: { ...process.env, AMO_WORKTREE_VOLUME_PATH: path, AMO_WORKTREE_LIST_VOLUMES: list ? "1" : "0", AMO_WORKTREE_CACHE_PATH: cache },
-      encoding: "utf8", timeout: 8000, windowsHide: true,
-    });
-    return JSON.parse(stdout) as Volumes;
-  } catch {
-    return null;
-  }
+    check();
+    if (!await prepareStorageHome(root, serial)) throw missingStorage();
+    if (await lstat(directory).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT"))
+      throw new HostError("conflict", "已分配的工作树目录被占用，请核对原目录。");
+    check();
+    return { directory, volumeId, serial };
+  } finally { release(); }
 }
 
-export async function refsWorktreeStorage(logicalDirectory: string, cache?: string): Promise<RefsWorktree | undefined> {
-  if (process.platform !== "win32") return;
-  const parent = await realpath(dirname(logicalDirectory));
-  const available = await volumes(parent, true, cache ? await realpath(cache).catch(() => "") : "");
-  if (!available) return;
-  const { local, cache: preferred, alternatives } = available;
-  const checked = new Set<string>();
-  for (const volume of [preferred, local, ...alternatives]) {
-    if (!volume?.refs || !volume.id) continue;
-    if (volume.id === local?.id) return { directory: logicalDirectory, volumeId: volume.id };
-    if (!volume.root || !/^[A-Z]:\\$/i.test(volume.root) || checked.has(volume.id)) continue;
-    checked.add(volume.id);
-    const home = join(volume.root, ...storageFolder);
-    const directory = join(home, basename(logicalDirectory));
-    if (!await prepareStorageHome(volume.root)) continue;
-    if (await lstat(directory).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT")) continue;
-    return { directory, volumeId: volume.id };
-  }
+export function reserveWorktree(storage?: RefsWorktree) {
+  if (storage) return reserveVolume(parse(storage.directory).root[0]!.toUpperCase());
 }
 
-async function prepareStorageHome(root: string): Promise<boolean> {
+export function checkWorktreeMount(storage?: RefsWorktree, inspect = false, logical?: string) {
+  if (!storage?.serial) return;
+  const root = parse(storage.directory).root;
+  if (!inspect) assertVolumeAvailable(root[0]!.toUpperCase());
+  try {
+    if (volumeSerial(root) !== storage.serial || volumeSerial(storage.directory) !== storage.serial ||
+        relative(realpathSync.native(storage.directory), storage.directory) ||
+        logical && relative(realpathSync.native(logical), storage.directory)) throw missingStorage();
+  } catch { throw missingStorage(); }
+}
+
+async function prepareStorageHome(root: string, serial: string): Promise<boolean> {
   // Avoid following a redirected AMO folder onto a different volume.
   let path = root;
   for (const name of storageFolder) {
     path = join(path, name);
     try {
-      await mkdir(path, { recursive: true });
+      if (volumeSerial(root) !== serial) return false;
+      await mkdir(path).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
       if (!(await lstat(path)).isDirectory() || relative(path, await realpath(path))) return false;
     } catch { return false; }
   }
@@ -95,8 +81,8 @@ export async function prepareWorktreeDirectory(logicalDirectory: string, storage
 }
 
 async function assertVolume(parent: string, storage: RefsWorktree): Promise<void> {
-  const volume = (await volumes(await realpath(parent)))?.local;
-  if (!volume?.refs || volume.id !== storage.volumeId) throw missingStorage();
+  const volume = await localRefsVolume(await realpath(parent));
+  if (!volume?.refs || volume.id !== storage.volumeId || storage.serial && volumeSerial(parent) !== storage.serial) throw missingStorage();
 }
 
 function missingStorage(): HostError {
@@ -122,6 +108,7 @@ export async function removeWorktreeDirectory(logicalDirectory: string, storage?
     await rmdir(storage.directory);
     if (link) await rmdir(logicalDirectory);
   } else {
+    if (storage) await assertVolume(dirname(logicalDirectory), storage);
     await rmdir(logicalDirectory);
   }
 }

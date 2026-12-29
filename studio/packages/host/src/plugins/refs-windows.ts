@@ -64,6 +64,7 @@ if ($c) {
     else { $state='conflict' }
   } elseif ($present -and !$c.auto -and $c.releasing -eq $c.disk) { $state='cleanup' }
   $d=@{host=$c.host;volume=$c.volume;letter=$c.letter;disk=$c.disk;sizeGiB=$c.sizeGiB;auto=$c.auto;state=$state;freeGiB=$free;fileBytes=$bytes;volumeId=$c.id}
+  if ($c.expandingGiB) { $d.expandingGiB=$c.expandingGiB }
 }
 @{hosts=$hosts;letters=$letters;drive=$d} | ConvertTo-Json -Depth 4 -Compress
 `;
@@ -257,10 +258,16 @@ const errors: Record<number, string> = {
   33: "Windows 未完成压缩，已重新挂载原盘。请检查宿主盘空间和虚拟磁盘服务。",
   34: "回收后未能重新挂载，请核对盘符并点「立即挂载」。",
   35: "已取消彻底释放，磁盘保持原状。",
-  36: "盘内仍有工作树或 Unity 验收工程，或保存目录含其他文件。请先核对工作树和验收存储。",
+  36: "盘内仍有工作树、Git 基准、Unity 验收工程或其他文件。请核对工作树和验收存储，永久保留的目录会阻止释放磁盘。",
   37: "未能删除虚拟盘，文件已保留。请刷新并检查挂载和开机设置。",
   38: "释放后的清理尚未完成，请核对 AMO-ReFS 目录并重试清理。",
   39: "开机任务与登记不符或无法关闭。文件已保留，请刷新盘符并检查任务计划程序。",
+  41: "容量或剩余空间已变化，请刷新，并为存放虚拟盘的磁盘保留 10 GiB。",
+  42: "虚拟盘文件未确认扩容。请检查剩余空间，刷新后重试扩容。",
+  43: "扩容期间未能重新挂载，请核对原盘符，点「立即挂载」后继续扩容。",
+  44: "ReFS 分区尚未确认扩展完成。请关闭使用此盘的程序，刷新后继续扩容。",
+  46: "虚拟盘文件已扩大，请为原盘留出至少 1 GiB 空间后继续扩容。",
+  45: "扩容结果尚未登记，请刷新后继续扩容。",
   40: "删除确认已过期，未删除虚拟盘。请刷新状态后重试。",
 };
 
@@ -289,15 +296,25 @@ export function elevationCommand(input: Change) {
   const script = input.action === "cleanup" ? common + mount + data + cleanupScript : input.action !== "create" && "letter" in input
     ? common + mount + data + maintenanceScript(input.action, attach)
     : "$boot={\n" + startupScript + "\n}\n. $boot -Setup\n" + data + (input.action === "create" ? create : "") + control;
+  // Use a single UTF-8 payload for the longer growth command, still entirely in memory.
+  if (input.action === "expand") {
+    const bytes = Buffer.from(script, "utf8").toString("base64");
+    if (bytes.length > 29000) throw new HostError("runtime_error", "扩容操作超出 Windows 命令长度限制。");
+    return elevationLauncher("-Command . ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + bytes + "'))))");
+  }
   const encoded = encode(script);
   if (encoded.length > 31000) throw new HostError("runtime_error", "磁盘操作超出 Windows 命令长度限制。");
+  return elevationLauncher("-EncodedCommand " + encoded);
+}
+
+function elevationLauncher(command: string) {
   return "try { $s=[Diagnostics.ProcessStartInfo]::new([IO.Path]::Combine($PSHOME,'powershell.exe')); " +
     "$s.WorkingDirectory=$PSHOME; $s.UseShellExecute=$true; $s.Verb='runas'; $s.WindowStyle='Hidden'; " +
-    "$s.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded +
+    "$s.Arguments='-NoLogo -NoProfile -NonInteractive " + command.replaceAll("'", "''") +
     "'; $p=[Diagnostics.Process]::Start($s); $p.WaitForExit(); exit $p.ExitCode } " +
     "catch { if ($_.Exception.GetBaseException().NativeErrorCode -eq 1223) { exit 20 }; exit 1 }";
 }
 
 export async function changeDisk(input: Change) {
-  await execute(["-Command", elevationCommand(input)], input.action === "compact" ? 3600000 : 180000);
+  await execute(["-Command", elevationCommand(input)], input.action === "compact" || input.action === "expand" ? 3600000 : 180000);
 }

@@ -13,7 +13,7 @@ const changeSchema = z.union([
   z.strictObject({ action: z.literal("configure"), preferences }),
 ]);
 const recordSchema = z.strictObject({
-  schema: z.literal(1), apiVersion: z.number().int(), installed: z.boolean(), enabled: z.boolean(), preferences,
+  schema: z.literal(1), apiVersion: z.number().int(), installed: z.boolean(), enabled: z.boolean(), stopping: z.literal(true).optional(), preferences,
 });
 type InstallRecord = z.infer<typeof recordSchema>;
 type Control = z.infer<typeof changeSchema>;
@@ -39,6 +39,11 @@ class InstalledPlugin {
   private switching = false;
   private recovering = false;
   private needsPause = false;
+  private drainTimer?: NodeJS.Timeout;
+  private stopError?: string;
+  private finalizing?: Promise<void>;
+  get graceful() { return !!this.lifecycle?.drain; }
+  get accepting() { return this.enabled && !this.record.stopping; }
   get faulted() { return this.worker.state === "faulted"; }
   get enabled() { return !this.closed && !this.switching && this.record.enabled; }
   get revision() { return this.generation; }
@@ -73,7 +78,7 @@ class InstalledPlugin {
     if (saved) {
       try {
         const record = recordSchema.parse(JSON.parse(saved.value));
-        if (record.apiVersion !== spec.apiVersion || (record.enabled && !record.installed)) throw new Error();
+        if (record.apiVersion !== spec.apiVersion || (record.enabled && !record.installed) || (record.stopping && !record.enabled)) throw new Error();
         // The bundle determines availability. A legacy removal revokes activation but keeps preferences.
         this.record = { ...record, installed: true };
       } catch {
@@ -89,6 +94,7 @@ class InstalledPlugin {
     const { installed, enabled, preferences } = this.record;
     return {
       ...manifest, installed, enabled, revision: this.revision, preferences: { ...preferences },
+      ...(this.record.stopping && { stopping: true as const, ...(this.stopError && { stopError: this.stopError }) }),
       state: !enabled ? "disabled" : this.worker.state,
       ...(this.invalid ? { error: "本地插件记录损坏或来自不兼容版本，请检查工作台版本。" } :
         this.worker.error ? { error: this.worker.error } : {}),
@@ -109,7 +115,8 @@ class InstalledPlugin {
     if (!this.allows(operation)) throw new HostError("read_only", "内部插件已停用或未获授权。");
     const generation = this.generation;
     const check = () => {
-      if (generation !== this.generation || !this.allows(operation)) throw new HostError("read_only", "插件授权已变更，请重试。");
+      const finishing = this.record.stopping && generation + 1 === this.generation;
+      if (generation !== this.generation && !finishing || !this.allows(operation)) throw new HostError("read_only", "插件授权已变更，请重试。");
     };
     const value = await this.worker.call(operation, () => {
       check();
@@ -159,11 +166,64 @@ class InstalledPlugin {
     }
   }
 
+  // The intent is durable before the scheduler is fenced. Only this plugin drains,
+  // so neither an Editor exit nor a slow Windows operation holds the global switch.
+  resumeDrain() {
+    if (!this.record.stopping || this.closed || this.finalizing) return;
+    clearTimeout(this.drainTimer);
+    this.stopError = undefined;
+    try {
+      this.lifecycle?.drain?.();
+      this.checkDrain();
+    } catch (error) { this.drainFailed(error); }
+  }
+
+  private drainFailed(error: unknown) {
+    if (this.closed) return;
+    this.stopError = error instanceof Error ? error.message.slice(0, 360) : "未能完成收尾，请核对占用后重试。";
+    this.host.changed();
+  }
+
+  private checkDrain() {
+    if (this.closed || !this.record.stopping || this.finalizing) return;
+    try {
+      if (this.workCount || this.lifecycle?.busy?.()) {
+        this.drainTimer = setTimeout(() => this.checkDrain(), 500);
+        this.drainTimer.unref();
+        return;
+      }
+      this.switching = true;
+      this.finalizing = this.pause().then(() => {
+        if (!this.closed) this.save({ ...this.record, enabled: false, stopping: undefined });
+      }).catch(error => this.drainFailed(error)).finally(() => {
+        this.finalizing = undefined;
+        this.switching = false;
+        if (!this.closed) this.host.changed();
+      });
+    } catch (error) { this.drainFailed(error); }
+  }
+
   async change(control: Control) {
     if (this.closed || this.changing) throw new HostError("conflict", "插件正在切换或工作台正在关闭。");
     if (this.invalid) throw new HostError("conflict", "插件记录无法读取，未覆盖原数据。");
     const { enabled } = this.record;
     const { action } = control;
+    if (this.record.stopping) {
+      if (action !== "disable") throw new HostError("conflict", "插件正在停用，请等待收尾完成。");
+      if (this.stopError) {
+        this.resumeDrain();
+        if (!this.stopError) this.host.changed();
+      }
+      return;
+    }
+    if (enabled && action === "disable" && this.lifecycle?.drain) {
+      this.save({ ...this.record, stopping: true });
+      this.resumeDrain();
+      this.host.changed();
+      // Idle adapters can finish in this request. A busy adapter continues independently.
+      if (this.finalizing) await this.finalizing;
+      return;
+    }
     // Restart a dead worker without disturbing already admitted orders, editor tickets or dependent listeners.
     const repair = enabled && action === "restart" && this.faulted;
     if (enabled && !repair && (action === "disable" || action === "restart") &&
@@ -224,6 +284,8 @@ class InstalledPlugin {
 
   async stop() {
     this.closed = true;
+    clearTimeout(this.drainTimer);
+    if (this.finalizing) await this.finalizing;
     this.generation++;
     this.listen();
     const exit = this.worker.stop();
@@ -262,6 +324,14 @@ export class InternalPluginManager {
   list() { return [...this.entries.values()].map(entry => entry.status()); }
 
   revision(id: string) { return this.get(id).revision; }
+
+  resumeDrains() {
+    for (const entry of this.entries.values()) entry.resumeDrain();
+  }
+
+  accepting(id: string) {
+    return !this.closed && this.entries.get(id)?.accepting === true;
+  }
 
   enabled(id: string) {
     return !this.closed && this.entries.get(id)?.enabled === true;
@@ -315,6 +385,7 @@ export class InternalPluginManager {
       if (!child.spec.requires?.includes(id)) continue;
       if ((action === "disable" || (action === "restart" && !entry.faulted)) && child.enabled) throw new HostError("conflict", "请先停用" + child.spec.name + "。");
     }
+    if (action === "disable" && entry.graceful) return entry.change(control.data);
     this.switching = true;
     try { await entry.change(control.data); } finally { this.switching = false; }
   }
