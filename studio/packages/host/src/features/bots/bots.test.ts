@@ -821,6 +821,44 @@ it("uses the current Bot home grant for new work despite a migrated project appr
   expect(store.getItem(receipt.id)).toEqual(receipt);
 }, 20000);
 
+it("uses the Bot grant only for its own scheduled patrol work despite a migrated approval default", async () => {
+  const { host, store, servers, root } = start();
+  const path = join(root, "project");
+  mkdirSync(path);
+  const workspaceId = host.projects.addWorkspace({ path }).id;
+  const bot = host.bots.save({ ...input, workspaceId, executionMode: "full" });
+  const home = await host.bots.home(bot.id);
+  const key = "execution.initial:" + home.taskId;
+  store.setKv(key, "standard");
+  const lastTurn = () => servers.fakes.get("mock")!.calls.filter(c => c.method === "turn/start").at(-1)?.params;
+  const patrol = async (itemId: string) => {
+    const result = await host.bots.dutyJob().run({ kind: "bot", botId: bot.id, prompt: "核对发布记录" },
+      { itemId, startedAt: new Date().toISOString(), endedAt: null, ok: null, summary: "" }, new AbortController().signal);
+    expect(result).toMatchObject({ ok: true, sessionId: expect.any(String) });
+    const id = result.sessionId!;
+    expect(id).not.toBe(home.id);
+    await vi.waitFor(() => expect(store.getSession(id)?.status).toBe("idle"), { timeout: 6000 });
+    return id;
+  };
+  const id = await patrol("daily");
+  expect(lastTurn()).toMatchObject({ threadId: store.getSession(id)!.runtimeRef, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+  expect(store.findItems(id, "turn")[0]).toMatchObject({ request: { execution: { verified: true, mode: "full" } } });
+  expect(store.getKv(key)?.value).toBe("standard");
+  await host.sessions.sendMessage(id, "后续普通消息", [], [], { fromPerson: true, desktopInput: true });
+  await vi.waitFor(() => expect(store.getSession(id)?.status).toBe("idle"));
+  expect(lastTurn()).toMatchObject({ threadId: store.getSession(id)!.runtimeRef, approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } });
+  const ordinary = await host.bots.request(bot.id, { id: "ordinary", destination: "new", text: "核对发布记录" });
+  await vi.waitFor(() => expect(store.getSession(ordinary.sessionId!)?.status).toBe("idle"));
+  expect(lastTurn()).toMatchObject({ threadId: store.getSession(ordinary.sessionId!)!.runtimeRef, approvalPolicy: "on-request" });
+  store.setKv(key, "read-only");
+  await patrol("restricted");
+  expect(lastTurn()).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "readOnly" } });
+  store.setKv(key, "standard");
+  host.bots.save({ ...input, workspaceId, executionMode: "standard" }, bot.id);
+  await patrol("approval");
+  expect(lastTurn()).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } });
+}, 20000);
+
 it("keeps old chats, absent Bot grants and stricter migration limits out of the home exception", async () => {
   const { host, store } = start();
   const bot = host.bots.save({ ...input, executionMode: "full" });
