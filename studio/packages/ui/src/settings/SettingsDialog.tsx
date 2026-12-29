@@ -51,7 +51,6 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   scratchpad: "便签是独立的小程序，跟 Studio 一起安装。Studio 重启不会关掉它，它的设置也在它自己那里（托盘图标右键 → 设置…）。",
   appearance: "深色和浅色作为不同皮肤管理：选一套预设或自由组合配色、背景、阅读与机器人状态，保存后 Studio 各窗口同步生效。",
   "topic-memory": "各专题独立保存记忆。只整理新增内容。",
-  "execution-plan": "选择模型何时在对话里列出步骤、更新进度。所有模型渠道共用此设置。",
   routing: "主控派任务和普通会话开子会话共用这里的模型、强度和 Fast。开子会话时可在输入框 @派工组，未指定时用默认组。交给 Bot 的行为仅用于主控派任务。",
   "prompt-templates": "管理全局和各项目的常用提示词。在输入框中输入 /，选择「提示词模板…」即可粘入。",
   quota: "Studio 能跟踪的额度：GPT、Claude 订阅的用量，和设置了余额查询的渠道（在 设置 → 模型 里给渠道选查询方式）。左下角点开能看每个窗口剩多少、什么时候重置。",
@@ -347,7 +346,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "network" && <NetworkPage link={link} value={settings?.network} />}
                   {page === "bots" && <BotsPage link={link} state={state} settings={settings} startBotId={startBotId} onOpenChat={onOpenBotChat} />}
                   {page === "ui" && <NotificationPage />}
-                  {page === "chat" && <><ExecutionPermissionsPage link={link} settings={settings} /><ChatPreferences link={link} /></>}
+                  {page === "chat" && <><ExecutionPermissionsPage link={link} settings={settings} /><ChatPreferences link={link} /><ExecutionPlanPage link={link} settings={settings} /></>}
                   {page === "safety" && <SafetyPage />}
                   {page === "appearance" && window.amo?.hdr && (
                     <SettingCard title="显示" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
@@ -357,7 +356,6 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                   {page === "appearance" && <AppearancePage link={link} profiles={state.profiles} />}
 
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
-                  {page === "execution-plan" && <ExecutionPlanPage link={link} settings={settings} />}
                   {page === "topic-memory" && <TopicMemoryPage link={link} profiles={state.profiles} tasks={state.tasks} topics={state.topics} />}
                   {page === "routing" && <RoutingGroupsPage initialGroupId={startRoutingId} link={link} settings={settings} />}
                   {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}

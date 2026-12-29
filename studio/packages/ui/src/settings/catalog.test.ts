@@ -23,7 +23,8 @@ describe("settings catalog", () => {
   });
 
   it("searches across group names, titles and keywords including a pinned platform", () => {
-    expect(settingsPages(["模型与会话", "智能规划"]).map(page => page.id)).toEqual(["execution-plan"]);
+    expect(settingsPages(["使用偏好", "智能规划"]).map(page => page.id)).toEqual(["chat"]);
+    expect(matchingFields("chat", ["智能规划"])).toEqual(["执行清单"]);
     expect(settingsPages(["猩球办公", "配对码"]).map(page => page.id)).toEqual(["gorilla"]);
     expect(matchedKeyword(pageMeta("gorilla"), ["配对码"])).toBe("配对码");
     expect(matchedKeyword(pageMeta("gorilla"), ["平台"])).toBeNull();

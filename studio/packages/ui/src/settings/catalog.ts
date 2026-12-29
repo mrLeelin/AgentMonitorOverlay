@@ -24,12 +24,11 @@ export type SettingsLayout = "form" | "wide" | "split" | "stats" | "editor";
 /** Stable page ids keep links from the rest of Studio opening the right group. */
 export const PAGES = uniqueEntries([
   { id: "ui", group: "general", layout: "form", label: "通知与侧边栏", keywords: "界面 通用 消息 声音 铃声 收件箱 运行中 分组" },
-  { id: "chat", group: "general", layout: "form", label: "对话与快捷键", keywords: "默认执行权限 自动放宽 主控读写权限 只读 需要审批 完全访问 界面 输入 发送 工作步骤 建议 Enter 回车 换行 排队 插话 待办" },
+  { id: "chat", group: "general", layout: "form", label: "对话与快捷键", keywords: "默认执行权限 自动放宽 主控读写权限 只读 需要审批 完全访问 执行清单 计划 规划 不使用 智能规划 强制规划 进度 多步任务 plan update_plan todo 界面 输入 发送 工作步骤 建议 Enter 回车 换行 排队 插话 待办" },
   { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "HDR 亮度 scRGB 皮肤 Focus 桌宠 工作状态 小人 动画 主题 深色 浅色 外观 配色 颜色 主色 底色 侧栏 画布 状态色 机器人状态 分段环 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast 持续模式 Goal 目标" },
   { id: "routing", group: "models", layout: "wide", label: "模型分工", keywords: "分配模型 主控派工组 子会话 子对话 默认 Fast 思考强度 主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
-  { id: "execution-plan", group: "models", layout: "form", label: "执行清单", keywords: "计划 规划 不使用 智能规划 强制规划 对话 进度 多步任务 plan update_plan todo" },
   { id: "topic-memory", group: "models", layout: "form", label: "专题记忆", keywords: "增量 记忆 整理 自动 间隔 频率 分钟 型号 渠道 模型 本机提取 Codex Claude" },
   { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
   { id: "quota", group: "models", layout: "wide", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
@@ -74,7 +73,7 @@ export function pageAvailable(page: SettingsTargetPage, settings: SettingsAvaila
 // Labels match SettingField, so results can focus the associated control after navigation.
 const fields: Partial<Record<SettingsPage, Record<string, string>>> = {
   ui: { 应用内通知: "消息 提醒", 提示音: "声音 铃声", "顶栏「进行中」与折叠栏动态": "顶栏 侧边栏 进行中 收件箱" },
-  chat: { 发送与开始快捷键: "输入 回车 Enter 换行", 后续消息处理方式: "排队 插话", 放进待办快捷键: "待办", 工作步骤展示: "简洁 详细", 发送后跳到最新: "滚动", 建议的下一句: "预测" },
+  chat: { 发送与开始快捷键: "输入 回车 Enter 换行", 后续消息处理方式: "排队 插话", 放进待办快捷键: "待办", 工作步骤展示: "简洁 详细", 发送后跳到最新: "滚动", 建议的下一句: "预测", 执行清单: "计划 规划 不使用 智能规划 强制规划 进度 多步任务 plan update_plan todo" },
   safety: { 归档确认: "", 清理与删除确认: "" },
   appearance: { "HDR 显示（scRGB）": "亮度" },
   network: { 连接方式: "代理 proxy" },
