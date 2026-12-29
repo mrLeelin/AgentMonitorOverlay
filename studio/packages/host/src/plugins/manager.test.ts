@@ -79,15 +79,27 @@ it("rejects ambiguous entries, unsupported APIs, forged grants and arbitrary pat
   expect(launches).toHaveLength(0);
 });
 
-it("only assigns a primary group after local installation and explicit activation, and never duplicates a member", async () => {
+it("rejects installation and removal for every bundled plugin without changing activation or storage", async () => {
+  const snapshot = manager.list();
+  const write = vi.spyOn(store, "setKv");
+  for (const { id, installed } of snapshot) {
+    expect(installed).toBe(true);
+    for (const action of ["install", "uninstall"]) {
+      await expect(manager.change(id, { action })).rejects.toMatchObject({ code: "bad_request" });
+    }
+  }
+  expect(manager.list()).toEqual(snapshot);
+  expect(write).not.toHaveBeenCalled();
+  expect(launches).toHaveLength(0);
+});
+
+it("only assigns a primary group after explicit activation, and never duplicates a member", async () => {
   const office = () => manager.list().find(p => p.id === "robot-office");
   const changeOffice = (action: string) => manager.change("robot-office", { action });
   const layout = (members: unknown[]) => robotOfficeLayout(manager, { members });
-  expect(office()).toMatchObject({ installed: false, enabled: false, state: "uninstalled", events: [], tools: [] });
+  expect(office()).toMatchObject({ installed: true, enabled: false, state: "disabled", events: [], tools: [] });
   await expect(layout([])).rejects.toThrow(/停用/);
   expect(launches).toHaveLength(0);
-  await changeOffice("install");
-  await expect(layout([])).rejects.toThrow(/停用/);
   await changeOffice("enable");
   await expect(layout([])).resolves.toEqual({ seats: [] });
   await expect(layout([
@@ -108,7 +120,6 @@ it("only assigns a primary group after local installation and explicit activatio
 });
 
 it("refuses replies that omit, duplicate or move office members outside the request", async () => {
-  await manager.change("robot-office", { action: "install" });
   await manager.change("robot-office", { action: "enable" });
   const call = vi.spyOn(manager, "call");
   const member = { id: "1", groups: ["1", "2"], previous: "1" };
@@ -132,35 +143,35 @@ it("plans desktop gestures without window data, refuses capture escalation and i
   expect(await plan("region-hidden", true)).toMatchObject({ hide: true, capture: true, timeoutMs: 30000 });
   expect(await plan("media", true)).toMatchObject({ capture: false, maxBytes: 64 * 1024 * 1024 });
   expect(launches).toHaveLength(1);
-  await manager.change("desktop", { action: "uninstall" });
-  await expect(plan("open")).rejects.toThrow(/停用/);
-  await manager.change("desktop", { action: "install" });
+  await manager.change("desktop", { action: "disable" });
   await expect(plan("open")).rejects.toThrow(/停用/);
   await manager.change("desktop", { action: "enable" });
   expect((await plan("open")).version).toBeGreaterThan(first.version);
 });
 
-it("installs from the local package, persists disabled and uninstalled choices, and verifies before activating", async () => {
+it("keeps legacy removals disabled with preferences intact until explicit activation", async () => {
   expect(status()).toMatchObject({ installed: true, enabled: true, state: "ready", preferences: { sessionTool: false, autoRefresh: false } });
   expect(launches).toHaveLength(0);
   await configure(true, true);
   expect(events.size).toBe(1);
-  await change("uninstall");
-  expect(events.size).toBe(0);
+  await change("disable");
   await manager.stop();
+  expect(events.size).toBe(0);
+  const key = "internal.plugin:usage";
+  const legacy = JSON.stringify({ ...JSON.parse(store.getKv(key)!.value), installed: false });
+  store.setKv(key, legacy);
   manager = new InternalPluginManager(host());
-  expect(status()).toMatchObject({ state: "uninstalled", enabled: false });
-  await expect(change("enable")).rejects.toThrow(/安装/);
-  const installing = change("install");
-  await expect(change("install")).rejects.toThrow(/切换/);
-  await installing;
-  expect(launches).toHaveLength(1);
-  expect(launches[0]!.child.connected).toBe(false);
+  expect(store.getKv(key)!.value).toBe(legacy);
+  expect(events.size).toBe(0);
+  expect(launches).toHaveLength(0);
   expect(status()).toMatchObject({ installed: true, state: "disabled", enabled: false, preferences: { sessionTool: true, autoRefresh: true } });
-  await change("enable");
+  const activating = change("enable");
+  await expect(change("enable")).rejects.toThrow(/切换/);
+  await activating;
+  expect(JSON.parse(store.getKv(key)!.value)).toMatchObject({ installed: true, enabled: true });
   expect(status().state).toBe("running");
   expect(events.size).toBe(1);
-  const { child, options, args } = launches[1]!;
+  const { child, options, args } = launches[0]!;
   expect(child.pid).not.toBe(process.pid);
   expect(args).toEqual(["usage"]);
   expect(Object.keys(options.env!).every(key => ["SystemRoot", "ELECTRON_RUN_AS_NODE", "TZ", "LANG"].includes(key))).toBe(true);
@@ -173,7 +184,7 @@ it("installs from the local package, persists disabled and uninstalled choices, 
   manager = new InternalPluginManager(host());
   expect(status().state).toBe("disabled");
   await expect(summary()).rejects.toThrow(/授权/);
-  expect(launches).toHaveLength(2);
+  expect(launches).toHaveLength(1);
 });
 
 it("coalesces usage changes and removes listeners and pending notifications on revocation", async () => {
@@ -272,7 +283,7 @@ it("keeps an active adapter intact on a failed revocation write and prevents cal
   expect(manager.enabled("unity")).toBe(true);
   expect(pause).not.toHaveBeenCalled();
   pause.mockRejectedValueOnce(new Error("fixture pause failed"));
-  await expect(manager.change("unity", { action: "uninstall" })).rejects.toThrow(/pause failed/);
+  await expect(manager.change("unity", { action: "disable" })).rejects.toThrow(/pause failed/);
   expect(manager.list().find(p => p.id === "unity")).toMatchObject({ installed: true, enabled: false });
   expect(JSON.parse(store.getKv("internal.plugin:unity")!.value)).toMatchObject({ installed: true, enabled: false });
   expect(() => manager.work(["unity"], vi.fn())).toThrow(/停用/);
@@ -412,7 +423,7 @@ it("does not re-enable a broken or newer installation record or overwrite it", a
     store.setKv("internal.plugin:usage", raw);
     manager = new InternalPluginManager(host());
     expect(status()).toMatchObject({ enabled: false, error: expect.stringMatching(/不兼容/) });
-    await expect(change("install")).rejects.toThrow(/原数据/);
+    await expect(change("enable")).rejects.toThrow(/原数据/);
     expect(store.getKv("internal.plugin:usage")!.value).toBe(raw);
     await manager.stop();
   }

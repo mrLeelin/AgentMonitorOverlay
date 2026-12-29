@@ -9,7 +9,7 @@ import type { Input, Operation, Output, PluginRegistration, RefreshEvent, Plugin
 
 const preferences = z.strictObject({ sessionTool: z.boolean(), autoRefresh: z.boolean() });
 const changeSchema = z.union([
-  z.strictObject({ action: z.enum(["install", "enable", "disable", "uninstall", "restart"]) }),
+  z.strictObject({ action: z.enum(["enable", "disable", "restart"]) }),
   z.strictObject({ action: z.literal("configure"), preferences }),
 ]);
 const recordSchema = z.strictObject({
@@ -40,7 +40,6 @@ class InstalledPlugin {
   private recovering = false;
   private needsPause = false;
   get faulted() { return this.worker.state === "faulted"; }
-  get installed() { return this.record.installed; }
   get enabled() { return !this.closed && !this.switching && this.record.enabled; }
   get revision() { return this.generation; }
 
@@ -56,11 +55,9 @@ class InstalledPlugin {
   }
 
   // Inconsistent data must not activate a dependent in the absence of its provider.
-  reconcile(installed: boolean, enabled: boolean) {
-    if (this.invalid || (installed && enabled)) return;
-    const next = { ...this.record, installed: this.record.installed && installed, enabled: this.record.enabled && installed && enabled };
-    // Restoring the provider and reopening the Host must not silently re-grant a previously blocked dependent.
-    if (next.installed !== this.record.installed || next.enabled !== this.record.enabled) this.save(next);
+  reconcile(parentEnabled: boolean) {
+    // Do not silently re-enable dependents when a provider returns.
+    if (!parentEnabled && this.record.enabled) this.save({ ...this.record, enabled: false });
   }
   private unsubscribe?: () => void;
   private readonly refreshTimers = new Map<RefreshEvent, NodeJS.Timeout>();
@@ -72,12 +69,13 @@ class InstalledPlugin {
     const key = `internal.plugin:${spec.id}`;
     const saved = host.store.getKv(key);
     const initial = !saved && spec.preinstalled === true;
-    this.record = { schema: 1, apiVersion: spec.apiVersion, installed: initial, enabled: initial, preferences: { sessionTool: false, autoRefresh: false } };
+    this.record = { schema: 1, apiVersion: spec.apiVersion, installed: true, enabled: initial, preferences: { sessionTool: false, autoRefresh: false } };
     if (saved) {
       try {
         const record = recordSchema.parse(JSON.parse(saved.value));
         if (record.apiVersion !== spec.apiVersion || (record.enabled && !record.installed)) throw new Error();
-        this.record = record;
+        // The bundle determines availability. A legacy removal revokes activation but keeps preferences.
+        this.record = { ...record, installed: true };
       } catch {
         // Never enable a preinstalled plugin on malformed or newer data. Keep the original record untouched.
         this.invalid = true;
@@ -91,8 +89,8 @@ class InstalledPlugin {
     const { installed, enabled, preferences } = this.record;
     return {
       ...manifest, installed, enabled, revision: this.revision, preferences: { ...preferences },
-      state: !installed ? "uninstalled" : !enabled ? "disabled" : this.worker.state,
-      ...(this.invalid ? { error: "本地安装记录损坏或来自不兼容版本，请检查工作台版本。" } :
+      state: !enabled ? "disabled" : this.worker.state,
+      ...(this.invalid ? { error: "本地插件记录损坏或来自不兼容版本，请检查工作台版本。" } :
         this.worker.error ? { error: this.worker.error } : {}),
     };
   }
@@ -163,13 +161,12 @@ class InstalledPlugin {
 
   async change(control: Control) {
     if (this.closed || this.changing) throw new HostError("conflict", "插件正在切换或工作台正在关闭。");
-    if (this.invalid) throw new HostError("conflict", "安装记录无法读取，未覆盖原数据。");
-    const { installed, enabled } = this.record;
+    if (this.invalid) throw new HostError("conflict", "插件记录无法读取，未覆盖原数据。");
+    const { enabled } = this.record;
     const { action } = control;
-    if (!installed && action !== "install") throw new HostError("conflict", "请先安装插件。");
     // Restart a dead worker without disturbing already admitted orders, editor tickets or dependent listeners.
     const repair = enabled && action === "restart" && this.faulted;
-    if (enabled && !repair && (action === "disable" || action === "uninstall" || action === "restart") &&
+    if (enabled && !repair && (action === "disable" || action === "restart") &&
       (this.workCount || this.lifecycle?.busy?.())) {
       throw new HostError("conflict", this.spec.name + "仍有任务或资源在使用，请先完成或取消后再试。");
     }
@@ -187,11 +184,6 @@ class InstalledPlugin {
           throw new HostError("read_only", "当前插件未提供此能力。");
         }
         this.save({ ...this.record, preferences: prefs });
-      } else if (action === "install") {
-        if (installed) return;
-        // Validate the actual local payload and its API before committing the installation.
-        try { await this.worker.start(); } finally { await this.worker.stop(); }
-        this.save({ ...this.record, installed: true, enabled: false });
       } else {
         if (action === "restart" && !enabled) throw new HostError("conflict", "请先启用插件。");
         if (action === "enable" && enabled) return;
@@ -203,10 +195,7 @@ class InstalledPlugin {
         this.listen();
         if (enabled || this.needsPause) await this.pause();
         else await this.worker.stop();
-        if (action === "disable" || action === "uninstall") {
-          if (action === "uninstall") this.save({ ...this.record, installed: false, enabled: false });
-          return;
-        }
+        if (action === "disable") return;
         if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
         await this.worker.start();
         if (this.closed) throw new HostError("conflict", "工作台正在关闭。");
@@ -250,7 +239,7 @@ class InstalledPlugin {
   }
 }
 
-/** Installation state belongs to this Host, never to a browser window or a global process registry. */
+/** Activation state belongs to this Host, never to a browser window or a global process registry. */
 export class InternalPluginManager {
   private readonly entries: Map<string, InstalledPlugin>;
   private readonly ending = new StopOnce();
@@ -264,7 +253,7 @@ export class InternalPluginManager {
       const entry = new InstalledPlugin(spec, host);
       for (const dependency of spec.requires ?? []) {
         const parent = this.entries.get(dependency);
-        entry.reconcile(!!parent?.installed, !!parent?.enabled);
+        entry.reconcile(!!parent?.enabled);
       }
       this.entries.set(spec.id, entry);
     }
@@ -280,7 +269,7 @@ export class InternalPluginManager {
 
   attach(id: string, lifecycle: PluginLifecycle) { this.get(id).attach(lifecycle); }
 
-  /** Previously discovered tools cannot survive a disable/reinstall cycle. */
+  /** Previously discovered tools cannot survive a disable/re-enable cycle. */
   guard(ids: readonly string[]) {
     const entries = ids.map(id => this.get(id));
     const revisions = entries.map(entry => entry.revision);
@@ -310,17 +299,20 @@ export class InternalPluginManager {
   async change(id: string, body: unknown) {
     const entry = this.get(id);
     const control = changeSchema.safeParse(body);
-    if (!control.success) throw new HostError("bad_request", "请检查插件操作和设置。");
+    if (!control.success) {
+      if (body && typeof body === "object" && "action" in body && (body.action === "install" || body.action === "uninstall")) {
+        throw new HostError("bad_request", "内部插件不支持安装或卸载操作。");
+      }
+      throw new HostError("bad_request", "请检查插件操作和设置。");
+    }
     if (this.switching || this.closed) throw new HostError("conflict", "插件正在切换或工作台正在关闭。");
     const { action } = control.data;
     for (const parentId of entry.spec.requires ?? []) {
       const parent = this.get(parentId);
-      if (action === "install" && !parent.installed) throw new HostError("conflict", "请先安装" + parent.spec.name + "。");
       if ((action === "enable" || action === "restart") && !parent.enabled) throw new HostError("conflict", "请先启用" + parent.spec.name + "。");
     }
     for (const child of this.entries.values()) {
       if (!child.spec.requires?.includes(id)) continue;
-      if (action === "uninstall" && child.installed) throw new HostError("conflict", "请先卸载" + child.spec.name + "。");
       if ((action === "disable" || (action === "restart" && !entry.faulted)) && child.enabled) throw new HostError("conflict", "请先停用" + child.spec.name + "。");
     }
     this.switching = true;

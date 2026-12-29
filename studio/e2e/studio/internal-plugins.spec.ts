@@ -49,7 +49,72 @@ async function totals(dialog: Locator, values: string[]) {
   await expect(dialog.getByTestId("stats-counted")).toContainText(values[5]! + " 轮");
 }
 
-test("本机安装、停用和卸载跨重启保留选择和用量", async () => {
+test("内部插件只提供启停，外部插件单独安装", async () => {
+  const studio = await launchStudio({});
+  try {
+    const { page, app } = studio;
+    const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await dialog.locator(".settings-sidebar-foot").getByRole("button", { name: "插件管理" }).click();
+    const list = dialog.getByTestId("internal-plugins-page");
+    const office = list.getByTestId("internal-plugin-robot-office");
+    const file = dialog.getByTestId("external-file");
+    const state = office.getByTestId("internal-plugin-state");
+    const forbidden = list.getByRole("button", { name: /^(安装|卸载)$/ });
+    const counts = list.locator(".settings-kpi-value");
+    const bundled = (await studio.api<StudioSettings>("GET", "/api/settings")).internalPlugins!;
+    const manifest = bundled.find(plugin => plugin.id === "robot-office")!;
+    const ready = bundled.filter(plugin => plugin.enabled).length;
+    const expectedCounts = (running: number) => [bundled.length, running, ready, bundled.length - ready - running].map(String);
+    await expect(state).toHaveText("已停用");
+    await expect(file).toHaveCount(0);
+    await expect(forbidden).toHaveCount(0);
+    await expect(counts).toHaveText(expectedCounts(0));
+    await screenshot(app, "studio", "plugins-all-after", page);
+    await dialog.getByRole("button", { name: "内部插件", exact: true }).click();
+    await expect(file).toHaveCount(0);
+    await list.getByRole("searchbox").fill("robot-office");
+    await expect(office.getByRole("button", { name: "启用" })).toBeEnabled();
+    await screenshot(app, "studio", "plugins-office-after", page);
+    await office.getByRole("button", { name: /详情/ }).click();
+    const drawer = list.getByTestId("internal-plugin-drawer");
+    const checkOffice = async (label: string, action: string) => {
+      await expect(state).toHaveText(label);
+      await expect(drawer.locator(".settings-pill")).toHaveText(label);
+      await expect(office.locator(".ip-card-group")).toHaveText("本机工具");
+      await expect(office.locator(".internal-plugin-permissions")).toHaveAttribute("title", "office.layout");
+      for (const area of [office, drawer]) {
+        await expect(area.locator("h3")).toHaveText("3D 机器人办公室");
+        await expect(area.locator(".ip-card-identity svg path")).toHaveAttribute("d", /^M3 21h18M5 21V4/);
+        await expect(area.locator(".ip-card-meta .settings-kbd")).toHaveText("版本 1.0.0 · 接口版本 1");
+        await expect(area).toContainText(manifest.description);
+        await expect(area).toContainText(/根据机器人与(团队|群组)的临时编号分配主工位/);
+        await expect(area.getByRole("button", { name: action, exact: true })).toBeEnabled();
+      }
+      await expect(forbidden).toHaveCount(0);
+    };
+    await checkOffice("已停用", "启用");
+    await screenshot(app, "studio", "plugins-drawer-after", page);
+    await drawer.getByRole("button", { name: "启用" }).click();
+    await checkOffice("运行中", "停用");
+    await expect(counts).toHaveText(expectedCounts(1));
+    await screenshot(app, "studio", "plugins-office-running", page);
+    await drawer.getByRole("button", { name: "关闭插件详情" }).click();
+    await office.getByRole("button", { name: "停用" }).click();
+    await expect(state).toHaveText("已停用");
+    await expect(counts).toHaveText(expectedCounts(0));
+    await office.getByRole("button", { name: /详情/ }).click();
+    await checkOffice("已停用", "启用");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await dialog.getByRole("button", { name: "外部插件", exact: true }).click();
+    await expect(list).toHaveCount(0);
+    await expect(file).toBeInViewport();
+    await screenshot(app, "studio", "plugins-external-after", page);
+  } finally { await studio.close(); }
+});
+
+test("内部插件停用跨重启保留选择和用量，重新启用后恢复入口", async () => {
   test.setTimeout(120000);
   const root = mkdtempSync(join(tmpdir(), "amo-internal-plugin-"));
   const store = new Store(join(root, "data", "studio.db"));
@@ -76,18 +141,13 @@ test("本机安装、停用和卸载跨重启保留选择和用量", async () =>
     await expect(state).toHaveText("已停用");
     await expect(tab).toHaveCount(0);
     await expect(studio.api("GET", "/api/stats/tokens")).rejects.toThrow(/停用/);
-    await card.getByRole("button", { name: "卸载" }).click();
-    await studio.page.getByRole("button", { name: "确认卸载" }).click();
-    await expect(state).toHaveText("未安装");
-    await expect(tool).toBeDisabled();
-    await screenshot(studio.app, "studio", "internal-plugins-uninstalled", studio.page);
+    await expect(card.getByRole("button", { name: /^(安装|卸载)$/ })).toHaveCount(0);
+    await expect(tool).toBeChecked();
+    await screenshot(studio.app, "studio", "internal-plugins-disabled", studio.page);
     await studio.close({ keepData: true });
     studio = undefined;
     studio = await launchStudio({ root });
     const again = await manage(studio);
-    await expect(again.state).toHaveText("未安装");
-    await expect(again.tab).toHaveCount(0);
-    await again.card.getByRole("button", { name: "安装", exact: true }).click();
     await expect(again.state).toHaveText("已停用");
     await expect(again.tab).toHaveCount(0);
     await expect(again.card.getByRole("switch", { name: "本会话用量工具" })).toBeChecked();
@@ -182,7 +242,7 @@ test("自动化和记忆分别启停，数据统计可按机器人、项目和�
     const { dialog, tab } = await manage(studio);
     const automation = dialog.getByTestId("internal-plugin-automation");
     const memory = dialog.getByTestId("internal-plugin-memory");
-    await expect(dialog.getByTestId("internal-plugin-state")).toHaveCount(10);
+    await expect(dialog.getByTestId("internal-plugin-state")).toHaveCount(host.service.internalPlugins.list().length);
     await automation.getByRole("button", { name: "停用" }).click();
     await expect(automation.getByTestId("internal-plugin-state")).toHaveText("已停用");
     expect(duty.nextRun(patrol)).toBeNull();

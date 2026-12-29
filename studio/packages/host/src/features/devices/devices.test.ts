@@ -52,21 +52,20 @@ async function connect(rights: DeviceRight[]) {
   return { command, server, client, devices, seed, store, id: pending.id, address, peer:peer! };
 }
 
-it("stops both sides on plugin removal, keeps grants and requires a fresh local listener", async () => {
+it("stops both sides on plugin disable, keeps grants and requires a fresh local listener", async () => {
   const { server, client, devices, command, peer, id, seed } = await connect(["reading", "screen"]);
   const s = seed();
   await command({ op: "mobile", command: { type: "screen", start: true, ticket: randomUUID() } });
   await devices.configure({ op: "invite" });
   expect(devices.state().invitation).toBeDefined();
   expect(devices.reading({ session: s.id }).enabled).toBe(true);
-  await server.internalPlugins.change("remote", { action: "uninstall" });
+  await server.internalPlugins.change("remote", { action: "disable" });
   expect(devices.state()).toMatchObject({ trusted: [{ id, rights: ["reading", "screen"] }], screenRequests: [] });
   expect(devices.state().address).toBeUndefined();
   expect(devices.state().invitation).toBeUndefined();
   expect(devices.reading({ session: s.id }).enabled).toBe(false);
   await expect(devices.configure({ op: "enable", address: "127.0.0.1" })).rejects.toThrow("停用");
   await expect(command({ op: "list" })).rejects.toThrow("连接");
-  await server.internalPlugins.change("remote", { action: "install" });
   await server.internalPlugins.change("remote", { action: "enable" });
   expect(devices.state().address).toBeUndefined();
   const reopened = await devices.configure({ op: "enable", address: "127.0.0.1" });

@@ -123,8 +123,8 @@ if (!process.argv[3]) {
       const settings = await get("/api/settings");
       const plugins = ["usage", "automation", "memory", "remote", "desktop", "robot-office", ...(selected.unity ? ["unity"] : []), ...(selected.teamPlatform ? ["gorilla", "orders", "chat"] : [])];
       assert.deepEqual(settings.internalPlugins.map(entry => entry.id), plugins);
-      assert.ok(settings.internalPlugins.every(entry => entry.id === "robot-office" ? !entry.installed && !entry.enabled : entry.installed && entry.enabled));
-      await service.internalPlugins.change("robot-office", { action: "install" });
+      assert.ok(settings.internalPlugins.every(entry => entry.installed && entry.enabled === (entry.id !== "robot-office")));
+      for (const action of ["install", "uninstall"]) await assert.rejects(service.internalPlugins.change("robot-office", { action }), /不支持安装或卸载/);
       await service.internalPlugins.change("robot-office", { action: "enable" });
       assert.equal(settings.internalPlugins.find(plugin => plugin.id === "usage")?.state, "ready");
       assert.deepEqual((await get("/api/stats/tokens")).days, []);

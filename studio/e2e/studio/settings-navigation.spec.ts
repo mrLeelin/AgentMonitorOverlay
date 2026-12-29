@@ -254,7 +254,7 @@ test("search focuses live fields, persists changes and opens both plugin sources
   await expect(plugins).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByTestId("internal-plugins-page")).toBeVisible();
   await expect(dialog.getByTestId("external-plugins-page")).toBeVisible();
-  await expect(dialog.getByTestId("external-file")).toBeInViewport();
+  await expect(dialog.getByTestId("external-file")).toHaveCount(0);
   await screenshot(app, "studio", "settings-plugins-unified", page);
   for (const source of ["internal-plugins", "external-plugins"]) {
     await page.evaluate(id => window.dispatchEvent(new CustomEvent("amo:open-settings", { detail: id })), source);

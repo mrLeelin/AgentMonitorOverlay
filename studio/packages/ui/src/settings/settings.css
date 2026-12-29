@@ -1237,7 +1237,7 @@
 .ip-dep-link { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--settings-border); background: var(--settings-well); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; transition: border-color 140ms ease, background-color 140ms ease; }
 .ip-dep-link:hover:not(:disabled) { border-color: var(--primary); background: var(--tint); color: var(--primary); }
 .ip-dep-link:disabled { opacity: 0.55; cursor: default; }
-.ip-drawer-foot { padding: 14px 20px; border-top: 1px solid var(--settings-divider); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--settings-card); }
+.ip-drawer-foot { padding: 14px 20px; border-top: 1px solid var(--settings-divider); display: flex; align-items: center; justify-content: flex-end; gap: 10px; background: var(--settings-card); }
 
 @container settings-page (max-width: 860px) {
   .ip-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

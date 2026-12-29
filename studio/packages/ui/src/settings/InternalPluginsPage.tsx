@@ -7,7 +7,7 @@ import { SettingField, SettingIconBadge, SettingSwitch, type SettingIconTone } f
 import { pluginActions } from "./pluginActions.js";
 
 const STATES: Record<InternalPluginStatus["state"], { label: string; tone?: string }> = {
-  uninstalled: { label: "未安装" },
+  uninstalled: { label: "不可用" },
   disabled: { label: "已停用" },
   ready: { label: "已启用", tone: "brand" },
   running: { label: "运行中", tone: "ok" },
@@ -116,7 +116,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   const [drawerId, setDrawerId] = useState<string | null>(initialDrawerId);
   const [busyById, setBusyById] = useState<Record<string, boolean>>({});
   const [errorById, setErrorById] = useState<Record<string, string | null>>({});
-  const [confirm, setConfirm] = useState<{ id: string; action: "disable" | "uninstall" } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
   const inFlight = useRef<Record<string, boolean>>({});
 
   const summary = useMemo(() => {
@@ -143,10 +143,8 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   }, [plugins, filter, query]);
 
   const drawerPlugin = drawerId ? plugins.find(p => p.id === drawerId) ?? null : null;
-  const confirmPlugin = confirm && plugins.find(p => p.id === confirm.id);
-  const confirmAllowed = confirm && confirmPlugin?.installed && (confirm.action === "uninstall" || confirmPlugin.enabled) &&
-    !pluginActions(confirmPlugin, plugins).blockers[confirm.action];
-  const verb = confirm?.action === "disable" ? "停用" : "卸载";
+  const confirmPlugin = plugins.find(p => p.id === confirm);
+  const confirmAllowed = confirmPlugin?.installed && confirmPlugin.enabled && !pluginActions(confirmPlugin, plugins).blockers.disable;
 
   useEffect(() => {
     if (confirm && !confirmAllowed) setConfirm(null);
@@ -175,7 +173,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
     try {
       // settings.updated also updates the sidebar and other settings windows.
       await call(link, "PUT /api/internal-plugins/:id", { id: plugin.id }, body);
-      setConfirm(curr => curr?.id === plugin.id ? null : curr);
+      setConfirm(curr => curr === plugin.id ? null : curr);
     } catch (err) {
       setErrorById(prev => ({ ...prev, [plugin.id]: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -185,12 +183,12 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   }
 
   function requestChange(plugin: InternalPluginStatus, body: InternalPluginChange) {
-    if (body.action !== "uninstall" && !(body.action === "disable" && plugin.id === "desktop")) {
+    if (body.action !== "disable" || plugin.id !== "desktop") {
       void runChange(plugin, body);
       return;
     }
     setErrorById(prev => ({ ...prev, [plugin.id]: null }));
-    setConfirm({ id: plugin.id, action: body.action });
+    setConfirm(plugin.id);
   }
 
   return (
@@ -223,7 +221,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
               <SettingIconBadge icon={ICON_SHIELD} tone={summary.faulted > 0 ? "red" : "amber"} size="lg" />
               <span className="settings-kpi-body">
                 <span className="settings-kpi-value-row"><span className={`settings-kpi-value${summary.faulted > 0 ? " is-danger" : ""}`}>{summary.inactive}</span><span className="settings-kpi-unit">个</span></span>
-                <span className="settings-kpi-label">{summary.faulted > 0 ? `异常或未启用（${summary.faulted} 故障）` : "未启用或未安装"}</span>
+                <span className="settings-kpi-label">{summary.faulted > 0 ? `异常或未启用（${summary.faulted} 故障）` : "未启用"}</span>
               </span>
             </button>
           </div>
@@ -267,11 +265,10 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
               busy={!!busyById[plugin.id]}
               error={errorById[plugin.id] ?? null}
               selected={drawerId === plugin.id}
-              showingConfirm={confirm?.id === plugin.id && !!confirmAllowed}
+              showingConfirm={confirm === plugin.id && !!confirmAllowed}
               onOpenPage={openPage}
               onOpenDrawer={() => setDrawerId(plugin.id)}
               onChange={body => requestChange(plugin, body)}
-              onRequestUninstall={() => requestChange(plugin, { action: "uninstall" })}
             />
           ))}
         </div>
@@ -287,22 +284,20 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
           onSelectPlugin={id => setDrawerId(id)}
           onOpenPage={openPage}
           onChange={body => requestChange(drawerPlugin, body)}
-          onRequestUninstall={() => requestChange(drawerPlugin, { action: "uninstall" })}
         />
       )}
 
       {confirm && confirmPlugin && confirmAllowed && (
         <ConfirmDialog
-          testId={`internal-plugin-${confirm.action}-confirm`}
-          title={`${verb}「${confirmPlugin.name}」？`}
-          action={`确认${verb}`}
+          testId="internal-plugin-disable-confirm"
+          title={`停用「${confirmPlugin.name}」？`}
+          action="确认停用"
           danger
           busy={!!busyById[confirmPlugin.id]}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => void runChange(confirmPlugin, { action: confirm.action })}
+          onConfirm={() => void runChange(confirmPlugin, { action: "disable" })}
         >
-          {confirmPlugin.id === "desktop" && confirmPlugin.enabled && <p className="settings-hint">将关闭所有桌面助手和取景窗口。未发送的内容和窗口内暂存的草稿都会丢失，请先另行保存。</p>}
-          {confirm.action === "uninstall" && <p className="settings-hint">卸载后会保留{confirmPlugin.id === "usage" ? "原始用量记录和插件偏好" : confirmPlugin.id === "remote" ? "设备配对记录和授权" : confirmPlugin.id === "unity" ? "验收工程、缓存、证据和插件偏好" : "插件偏好"}。需要时可再次安装。</p>}
+          <p className="settings-hint">将关闭所有桌面助手和取景窗口。未发送的内容和窗口内暂存的草稿都会丢失，请先另行保存。</p>
           {errorById[confirmPlugin.id] && <p className="settings-hint error" role="alert" data-testid="internal-plugin-action-error">{errorById[confirmPlugin.id]}</p>}
         </ConfirmDialog>
       )}
@@ -310,7 +305,7 @@ export function InternalPluginsPage({ link, plugins, onOpenPage, initialDrawerId
   );
 }
 
-function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfirm, onOpenPage, onOpenDrawer, onChange, onRequestUninstall }: {
+function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfirm, onOpenPage, onOpenDrawer, onChange }: {
   plugin: InternalPluginStatus;
   plugins: readonly InternalPluginStatus[];
   busy: boolean;
@@ -320,7 +315,6 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
   onOpenPage(page: InternalPluginPage): void;
   onOpenDrawer(): void;
   onChange(body: InternalPluginChange): void;
-  onRequestUninstall(): void;
 }) {
   const preferenceId = useId();
   const status = STATES[plugin.state];
@@ -329,7 +323,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
   const opensUnity = page?.id === "unity-verification" && !busy;
   const { requirements, blockers: actions } = pluginActions(plugin, plugins);
   const toggleAction = plugin.enabled ? "disable" : "enable";
-  const blockers = plugin.installed ? [actions[toggleAction], actions.uninstall].filter(Boolean) : [actions.install].filter(Boolean);
+  const blocker = plugin.installed && actions[toggleAction];
   const prefs = PREFERENCES.filter(({ permission }) => plugin.permissions.includes(permission));
   const permSummary = plugin.permissions.map(permission => PERMISSIONS[permission] ?? permission).join("、") || "无";
 
@@ -369,7 +363,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
       </div>
 
       {plugin.error && <div className="ip-alert is-error" data-testid="internal-plugin-fault">{plugin.error}</div>}
-      {blockers.length > 0 && <p className="ip-alert is-warn">{blockers.join("。")}。</p>}
+      {blocker && <p className="ip-alert is-warn">{blocker}。</p>}
       {!showingConfirm && error && <p className="settings-hint error" role="alert" data-testid="internal-plugin-action-error">{error}</p>}
 
       {prefs.length > 0 && (
@@ -393,7 +387,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
 
       <div className="ip-card-footer">
         <div className="ip-card-actions-left">
-          {plugin.installed ? (
+          {plugin.installed && (
             <>
               <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
                 {plugin.enabled ? "停用" : "启用"}
@@ -408,14 +402,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
                   打开{page.id === "unity-verification" ? "验收管理" : page.label}
                 </button>
               )}
-              <button type="button" className="btn-ghost small" disabled={busy || !!actions.uninstall} title={actions.uninstall} onClick={onRequestUninstall}>
-                卸载
-              </button>
             </>
-          ) : (
-            <button type="button" className="btn-primary small" disabled={busy || !!actions.install} title={actions.install} onClick={() => onChange({ action: "install" })}>
-              安装
-            </button>
           )}
         </div>
         <button type="button" className="btn-ghost small ip-detail-btn" onClick={onOpenDrawer} aria-label={`查看「${plugin.name}」详情与权限`}>
@@ -427,7 +414,7 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
   );
 }
 
-function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, onOpenPage, onChange, onRequestUninstall }: {
+function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, onOpenPage, onChange }: {
   plugin: InternalPluginStatus;
   plugins: readonly InternalPluginStatus[];
   busy: boolean;
@@ -436,7 +423,6 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
   onSelectPlugin(id: string): void;
   onOpenPage(page: InternalPluginPage): void;
   onChange(body: InternalPluginChange): void;
-  onRequestUninstall(): void;
 }) {
   const drawerPrefId = useId();
   const status = STATES[plugin.state];
@@ -445,7 +431,7 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
   const { requirements, blockers: actions } = pluginActions(plugin, plugins);
   const dependents = plugins.filter(candidate => candidate.requires?.includes(plugin.id));
   const toggleAction = plugin.enabled ? "disable" : "enable";
-  const blockers = plugin.installed ? [actions[toggleAction], actions.uninstall].filter(Boolean) : [actions.install].filter(Boolean);
+  const blocker = plugin.installed && actions[toggleAction];
   const prefs = PREFERENCES.filter(({ permission }) => plugin.permissions.includes(permission));
 
   return (
@@ -471,7 +457,7 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
           <p className="ip-drawer-desc">{plugin.description}</p>
 
           {plugin.error && <div className="ip-alert is-error">{plugin.error}</div>}
-          {blockers.length > 0 && <div className="ip-alert is-warn">{blockers.join("。")}。</div>}
+          {blocker && <div className="ip-alert is-warn">{blocker}。</div>}
           {error && <p className="settings-hint error" role="alert">{error}</p>}
 
           {prefs.length > 0 && (
@@ -540,26 +526,15 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
           </div>
         </div>
 
-        <div className="ip-drawer-foot">
-          {plugin.installed ? (
-            <>
-              <button type="button" className="btn-ghost small" disabled={busy || !!actions.uninstall} title={actions.uninstall} onClick={onRequestUninstall}>
-                卸载
-              </button>
-              <div className="settings-row">
-                {page && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>打开{page.id === "unity-verification" ? "验收管理" : page.label}</button>}
-                {plugin.state === "faulted" && <button type="button" className="btn-primary small" disabled={busy || !!actions.restart} title={actions.restart} onClick={() => onChange({ action: "restart" })}>重试</button>}
-                <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
-                  {plugin.enabled ? "停用" : "启用"}
-                </button>
-              </div>
-            </>
-          ) : (
-            <button type="button" className="btn-primary small" disabled={busy || !!actions.install} title={actions.install} onClick={() => onChange({ action: "install" })}>
-              安装
+        {plugin.installed && (
+          <div className="ip-drawer-foot">
+            {page && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onOpenPage(page.id)}>打开{page.id === "unity-verification" ? "验收管理" : page.label}</button>}
+            {plugin.state === "faulted" && <button type="button" className="btn-primary small" disabled={busy || !!actions.restart} title={actions.restart} onClick={() => onChange({ action: "restart" })}>重试</button>}
+            <button type="button" className={plugin.enabled ? "btn-ghost small" : "btn-primary small"} disabled={busy || !!actions[toggleAction]} title={actions[toggleAction]} onClick={() => onChange({ action: toggleAction })}>
+              {plugin.enabled ? "停用" : "启用"}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </aside>
     </div>
   );

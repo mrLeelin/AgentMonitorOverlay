@@ -22,7 +22,7 @@ export interface InternalPluginManifest {
   readonly tools: readonly string[];
   readonly events: readonly string[];
   readonly requires?: readonly string[];
-  /** Preserve features which earlier Studios always included. New plugins are opt-in. */
+  /** Legacy flag for default activation. All bundled plugins are present, new ones are opt-in. */
   readonly preinstalled?: true;
 }
 export interface InternalPluginPreferences {
@@ -32,6 +32,7 @@ export interface InternalPluginPreferences {
 export interface InternalPluginStatus extends InternalPluginManifest {
   /** An activation change invalidates outstanding desktop gestures, even after a quick re-enable. */
   revision?: number;
+  /** Kept for older Hosts which allowed removing bundled plugins. */
   installed: boolean;
   enabled: boolean;
   state: "uninstalled" | "disabled" | "ready" | "running" | "faulted";
@@ -57,6 +58,6 @@ export interface DesktopAssistantPlan {
   maxBytes: number;
 }
 export type InternalPluginChange = {
-  action: "install" | "enable" | "disable" | "uninstall" | "restart" | "configure";
+  action: "enable" | "disable" | "restart" | "configure";
   preferences?: InternalPluginPreferences;
 };

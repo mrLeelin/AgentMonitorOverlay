@@ -229,17 +229,13 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
     };
     const manage = async () => {
       await selectSettingsPage(dialog, "内部插件");
-      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(10);
+      const settings = await api<StudioSettings>("GET", "/api/settings");
+      await expect(dialog.getByTestId("internal-plugins-page").locator("[data-testid=internal-plugin-state]")).toHaveCount(settings.internalPlugins!.length);
     };
     const openPlatform = async () => {
       await platformButton.click();
       await expect(platformNav).toBeVisible();
       await expect(platformButton.locator("svg")).toBeVisible();
-    };
-    const remove = async (id: Plugin) => {
-      await action(id, "卸载").click();
-      await page.getByTestId("internal-plugin-uninstall-confirm").getByTestId("confirm-action").click();
-      await expect(state(id)).toHaveText("未安装");
     };
     const installed = /^(已启用|运行中)$/;
     const assertModules = async (teamPlatform: boolean, unity: boolean, teamTasksEnabled: boolean) => {
@@ -350,9 +346,9 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
         await expect(card(id).getByTestId("internal-plugin-dependencies")).toContainText(connector!.name);
       }
       await expect(action("gorilla", "停用")).toBeDisabled();
-      await expect(action("gorilla", "卸载")).toBeDisabled();
+      await expect(action("gorilla", "卸载")).toHaveCount(0);
       await expect(change("gorilla", "disable")).rejects.toThrow(/请先停用/);
-      await expect(change("gorilla", "uninstall")).rejects.toThrow(/请先卸载/);
+      await expect(change("gorilla", "uninstall")).rejects.toThrow(/不支持安装或卸载/);
       await card("usage").getByRole("switch", { name: "统计页自动刷新" }).click();
       await expect(card("usage").getByRole("switch", { name: "统计页自动刷新" })).toBeChecked();
       await selectSettingsPage(dialog, "数据统计");
@@ -488,26 +484,23 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await focus.close();
     });
 
-    await test.step("依赖校验、卸载重装、设置重开与页面刷新", async () => {
+    await test.step("依赖校验、禁止装卸、设置重开与页面刷新", async () => {
       await open();
       await manage();
       await action("orders", "停用").click();
       await expect(state("orders")).toHaveText("已停用");
-      await expect(action("gorilla", "卸载")).toBeDisabled();
+      await expect(action("gorilla", "卸载")).toHaveCount(0);
       await action("gorilla", "停用").click();
       await expect(state("gorilla")).toHaveText("已停用");
       await expect(platformButton).toHaveCount(0);
       await expect(action("orders", "启用")).toBeDisabled();
       await expect(action("chat", "启用")).toBeDisabled();
       await expect(change("chat", "enable")).rejects.toThrow(/请先启用/);
-      await remove("orders");
-      await remove("chat");
-      await remove("gorilla");
-      await expect(action("orders", "安装")).toBeDisabled();
-      await expect(action("chat", "安装")).toBeDisabled();
-      await expect(card("orders")).toContainText("请先安装");
-      await expect(change("orders", "install")).rejects.toThrow(/请先安装/);
-      await captured(desktop, info, "dependencies-uninstalled");
+      await expect(action("orders", "安装")).toHaveCount(0);
+      await expect(action("chat", "安装")).toHaveCount(0);
+      await expect(card("orders")).toContainText("请先启用");
+      await expect(change("orders", "install")).rejects.toThrow(/不支持安装或卸载/);
+      await captured(desktop, info, "dependencies-disabled");
       await selectSettingsPage(dialog, "数据统计");
       await change("usage", "disable");
       await expect(stats).toHaveCount(0);
@@ -523,10 +516,7 @@ test("真实 Host 动态插件组合、绑定与桌面恢复", async ({}, info) 
       await reclaim(samples[1], false, false);
       await captured(desktop, info, "local-only");
       await manage();
-      await remove("unity");
-      await remove("usage");
       for (const id of ["gorilla", "orders", "chat", "unity", "usage"] as const) {
-        await action(id, "安装").click();
         await expect(state(id)).toHaveText("已停用");
       }
       await expect(action("orders", "启用")).toBeDisabled();

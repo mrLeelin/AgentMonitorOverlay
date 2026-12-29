@@ -176,7 +176,7 @@ export function StorageList({ link, version, data }: { link: HostLink; version: 
       </SettingCard>
     )}
 
-    <div className="uv-hint">合计包含工程、缓存、程序集镜像及证据，不含 Unity 安装。卸载插件会保留验收数据。</div>
+    <div className="uv-hint">合计包含工程、缓存、程序集镜像及证据，不含 Unity 安装。停用插件会保留验收数据。</div>
   </>;
 }
 

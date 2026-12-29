@@ -22,8 +22,8 @@ it("binds plugin details, controls and preferences from two Host snapshots", () 
   expect(uninstalled).toContain("版本 1.0.0 · 接口版本 1");
   expect(uninstalled).toContain("查看本机用量");
   expect(uninstalled).toContain("权限：读取统计所需的用量和渠道信息");
-  expect(uninstalled).toContain("未安装");
-  expect(uninstalled).toContain(">安装</button>");
+  expect(uninstalled).toContain("不可用");
+  expect(uninstalled).not.toContain(">安装</button>");
   expect(uninstalled).not.toMatch(/>启用<|>停用<|>重试<|>卸载<|打开数据统计/);
   expect(uninstalled).not.toMatch(/本会话用量工具|统计页自动刷新|role="switch"/);
 
@@ -38,8 +38,8 @@ it("binds plugin details, controls and preferences from two Host snapshots", () 
   expect(faulted).toContain("权限：读取统计所需的用量和渠道信息、仅读取当前会话用量、接收用量变更通知");
   expect(faulted).toContain(">故障</span>");
   expect(faulted).toContain("统计服务读取失败");
-  for (const label of ["停用", "重试", "卸载", "打开数据统计"]) expect(faulted).toContain(`>${label}</button>`);
-  expect(faulted).not.toMatch(/>安装<|>启用</);
+  for (const label of ["停用", "重试", "打开数据统计"]) expect(faulted).toContain(`>${label}</button>`);
+  expect(faulted).not.toMatch(/>安装<|>卸载<|>启用</);
   const switches = faulted.match(/<input [^>]*role="switch"[^>]*>/g) ?? [];
   expect(switches).toHaveLength(2);
   expect(switches[0]).toMatch(/-sessionTool[^>]*checked=""/);
@@ -56,15 +56,15 @@ it("renders only the preference granted by a plugin's declared permissions", () 
   expect(eventOnly).not.toContain("打开数据统计");
 });
 
-it("shows enable and uninstall after installation, while keeping the statistics shortcut hidden", () => {
+it("shows only enable when disabled, while keeping the statistics shortcut hidden", () => {
   const disabled = render({ ...bundled, installed: true, state: "disabled" });
   expect(disabled).toContain("已停用");
   expect(disabled).toContain(">启用</button>");
-  expect(disabled).toContain(">卸载</button>");
+  expect(disabled).not.toMatch(/>卸载<|>安装</);
   expect(disabled).not.toContain("打开数据统计");
 });
 
-it("binds dependency names and blocks the corresponding actions as installation and enablement change", () => {
+it("binds dependency names and blocks the corresponding actions as availability and enablement change", () => {
   const connector: InternalPluginStatus = {
     ...bundled, id: "gorilla", name: "测试连接器", permissions: ["gorilla.board"], settingsPage: undefined,
   };
@@ -76,21 +76,15 @@ it("binds dependency names and blocks the corresponding actions as installation 
   };
   const card = (html: string, id: string) => html.split(`data-testid="internal-plugin-${id}">`)[1]?.split("</section>")[0] ?? "";
   const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
-  const missing = card(render(orders), "orders");
+  const missing = card(render({ ...orders, installed: true, state: "disabled" }), "orders");
   expect(missing).toContain("gorilla（本版本未提供）");
-  expect(button(missing, "安装")).toContain('disabled=""');
-  const uninstalled = card(render(connector, orders), "orders");
-  expect(uninstalled).toContain("测试连接器（未安装）");
-  expect(button(uninstalled, "安装")).toContain('disabled=""');
-
+  expect(button(missing, "启用")).toContain('disabled=""');
   const installedConnector = { ...connector, installed: true, state: "disabled" } as const;
-  const canInstall = render(installedConnector, orders);
-  expect(button(card(canInstall, "orders"), "安装")).toMatch(/^<button(?![^>]*disabled=)/);
   const installedOrders = { ...orders, installed: true, state: "disabled" } as const;
   const installed = render(installedConnector, installedOrders, chat);
   expect(card(installed, "orders")).toContain("测试连接器（已停用）");
   expect(button(card(installed, "orders"), "启用")).toContain('disabled=""');
-  expect(button(card(installed, "gorilla"), "卸载")).toContain("请先卸载 测试工单");
+  expect(installed).not.toMatch(/>卸载<|>安装</);
   const readyConnector = { ...installedConnector, enabled: true, state: "ready" } as const;
   const ready = render(readyConnector, installedOrders, chat);
   expect(button(card(ready, "orders"), "启用")).toMatch(/^<button(?![^>]*disabled=)/);
@@ -101,9 +95,7 @@ it("binds dependency names and blocks the corresponding actions as installation 
   // Repair the failed process without pausing or replaying the dependent's work.
   expect(button(card(running, "gorilla"), "重试")).toMatch(/^<button(?![^>]*disabled=)/);
   expect(button(card(running, "gorilla"), "停用")).toContain('disabled=""');
-  expect(button(card(running, "gorilla"), "卸载")).toContain('disabled=""');
-  const removed = render(readyConnector, orders, chat);
-  expect(button(card(removed, "gorilla"), "卸载")).toMatch(/^<button(?![^>]*disabled=)/);
+  expect(running).not.toMatch(/>卸载<|>安装</);
 });
 
 it("renders Bento KPI summary counts and slide-over detail drawer when a plugin is selected", () => {
@@ -118,4 +110,5 @@ it("renders Bento KPI summary counts and slide-over detail drawer when a plugin 
   expect(html).toContain('data-testid="internal-plugin-drawer"');
   expect(html).toContain("宿主授权边界（2 项）");
   expect(html).toContain("usage.read");
+  expect(html).not.toMatch(/>卸载<|>安装</);
 });

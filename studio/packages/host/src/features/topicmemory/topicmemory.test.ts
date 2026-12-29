@@ -72,7 +72,7 @@ describe("智能记忆插件", () => {
     expect(reply).toHaveBeenCalledOnce();
   });
 
-  it("停用和卸载智能记忆保留队列和手动编辑，重新启用后按原配置继续", async () => {
+  it("停用智能记忆保留队列和手动编辑，重新启用后按原配置继续", async () => {
     const spy = vi.spyOn(runtime,"replyOnly").mockResolvedValue("[]");
     const s = session(task("交接"));
     await model();
@@ -81,10 +81,8 @@ describe("智能记忆插件", () => {
     await host.topicMemory.tick();
     await expect(run()).rejects.toThrow("智能记忆");
     await expect(host.topicMemory.change(a,{ action:"backfill",days:1 })).rejects.toThrow("智能记忆");
-    await host.internalPlugins.change("memory",{ action:"uninstall" });
     await host.topicMemory.change(a,{ action:"add",kind:"lesson",text:"人工验证优先" });
     expect(host.topicMemory.view(a)).toMatchObject({ pending:1,entries:[{text:"人工验证优先"}] });
-    await host.internalPlugins.change("memory",{ action:"install" });
     await host.topicMemory.tick();
     expect(spy).not.toHaveBeenCalled();
     await host.internalPlugins.change("memory",{ action:"enable" });

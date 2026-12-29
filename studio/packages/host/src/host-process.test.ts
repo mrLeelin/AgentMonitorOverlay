@@ -129,7 +129,7 @@ describe("Host process", () => {
     const layout = () => call(host, "POST", path, body);
     const change = (action: string) => call(host, "PUT", "/api/internal-plugins/robot-office", { action });
     await expect(layout()).rejects.toThrow(/409.*停用/);
-    await change("install");
+    await expect(change("install")).rejects.toThrow(/400.*不支持安装或卸载/);
     await expect(layout()).rejects.toThrow(/409.*停用/);
     await change("enable");
     const unauthenticated = await fetch(host.info.url + path, { method: "POST", body: JSON.stringify(body) });
@@ -192,17 +192,13 @@ describe("Host process", () => {
     await check(true, false, false, true);
     await change("gorilla", "disable");
     await expect(change("orders", "enable")).rejects.toThrow(/先启用/);
-    await expect(change("gorilla", "uninstall")).rejects.toThrow(/先卸载/);
-    await change("unity", "uninstall");
+    await expect(change("gorilla", "uninstall")).rejects.toThrow(/400.*不支持安装或卸载/);
+    await change("unity", "disable");
     await check(false, false, false, false);
     expect(tools().some(t => t.name === "session_start")).toBe(true);
     for (const tool of cached) expect((await tool.run({})).isError).toBe(true);
-    await change("orders", "uninstall");
-    await change("chat", "uninstall");
-    await change("gorilla", "uninstall");
-    await expect(change("chat", "install")).rejects.toThrow(/先安装/);
+    await expect(change("chat", "install")).rejects.toThrow(/400.*不支持安装或卸载/);
     for (const id of ["gorilla", "orders", "chat", "unity"]) {
-      await change(id, "install");
       await change(id, "enable");
     }
     await check(true, true, true, true);
@@ -216,7 +212,7 @@ describe("Host process", () => {
     expect(service.listenerCount("event")).toBe(observers);
   }, 45000);
 
-  it("denies removal during admitted work and preserves disabled choices over a fresh Host", async () => {
+  it("denies deactivation during admitted work and preserves disabled choices over a fresh Host", async () => {
     const host = await boot();
     const plugins = host.service.internalPlugins;
     const pause = (id: string) => plugins.change(id, { action: "disable" });
@@ -224,7 +220,7 @@ describe("Host process", () => {
     const pending = plugins.work(["orders", "unity"], () => new Promise<void>(resolve => { finish = resolve; }));
     try {
       await expect(pause("orders")).rejects.toThrow(/仍有任务/);
-      await expect(plugins.change("unity", { action: "uninstall" })).rejects.toThrow(/仍有任务/);
+      await expect(pause("unity")).rejects.toThrow(/仍有任务/);
     } finally { finish(); await pending; }
     const poller = host.service.teamTasks.poller;
     await pause("orders");

@@ -69,5 +69,5 @@ export function definePlugins(entries: readonly PluginRegistration[]): readonly 
   }));
 }
 
-// Only the reviewed payloads included in the application can be installed. Settings never supply executable code.
+// Only the reviewed payloads included in the application can run. Settings never supply executable code.
 export const internalCatalog = definePlugins([usagePlugin, automationPlugin, memoryPlugin, remotePlugin, desktopPlugin, robotOfficePlugin, unityPlugin, gorillaPlugin, ordersPlugin, chatPlugin]);

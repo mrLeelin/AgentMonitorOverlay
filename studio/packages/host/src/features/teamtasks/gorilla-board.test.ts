@@ -69,14 +69,14 @@ function gorillaFetch(reply: (path: string) => Promise<Response> | Response) {
   return fetch;
 }
 
-it("connects after uninstalling both dependent plugins", async () => {
+it("connects after disabling both dependent plugins", async () => {
   let saved = "";
   const { gorilla, manager, write } = boardFixture(() => saved || null);
   write.mockImplementation((_credential, key: string) => { saved = key; });
-  await manager.change("orders", { action: "uninstall" });
-  await manager.change("chat", { action: "uninstall" });
+  await manager.change("orders", { action: "disable" });
+  await manager.change("chat", { action: "disable" });
   for (const id of ["orders", "chat"]) {
-    expect(manager.list().find((entry) => entry.id === id)).toMatchObject({ installed: false, enabled: false });
+    expect(manager.list().find((entry) => entry.id === id)).toMatchObject({ installed: true, enabled: false });
   }
   const projects = [{ id: "pj_fixture", name: "项目 A" }];
   const remote = gorillaFetch((path) => path.endsWith("/me") ? Response.json({ robot }) : Response.json({ projects }));

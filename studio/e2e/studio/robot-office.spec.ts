@@ -43,8 +43,7 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await selectSettingsPage(dialog, "内部插件");
     const card = dialog.getByTestId("internal-plugin-robot-office");
     const state = card.getByTestId("internal-plugin-state");
-    await expect(state).toHaveText("未安装");
-    await card.getByRole("button", { name: "安装", exact: true }).click();
+    await expect(card.getByRole("button", { name: /^(安装|卸载)$/ })).toHaveCount(0);
     await expect(state).toHaveText("已停用");
     await card.getByRole("button", { name: "启用", exact: true }).click();
     await expect(state).toHaveText(/运行中|已启用/);

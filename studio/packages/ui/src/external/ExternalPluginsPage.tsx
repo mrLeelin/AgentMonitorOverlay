@@ -15,7 +15,7 @@ export function ExternalPluginsPage({ link, plugins, workspaces, showInstaller =
   const projects = projectWorkspaces(workspaces);
   return <div className="external-plugins" data-testid="external-plugins-page">
     {showInstaller && <PluginInstaller link={link} plugins={plugins} />}
-    {!plugins.length && <div className="settings-hint">尚未安装插件。选择文件后可先查看版本、权限和文件摘要。</div>}
+    {!plugins.length && <div className="settings-hint">尚未安装外部插件。可在「外部插件」中选择文件，查看版本、权限和文件摘要。</div>}
     {plugins.map(plugin => <PluginCard key={pluginKey(plugin, projects)} plugin={plugin} link={link} workspaces={projects} />)}
   </div>;
 }
