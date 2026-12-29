@@ -47,12 +47,18 @@ test("lead file settings persist project and independent Bot choices and apply o
     await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === lead.id)?.status).toBe("idle");
     await page.getByTestId("scope-topic-团队协作").click();
     await page.getByTestId("task-card").filter({ hasText: "主控自动读写" }).click();
-    await expect(page.getByTestId("switch-permission")).toContainText("自动读写");
-    await page.getByTestId("switch-permission").click();
+    const role = page.getByTestId("session-lead-role");
+    const permission = page.getByTestId("switch-permission");
+    const controls = page.getByTestId("options-tray").locator("summary").filter({ hasText: "主控自己的读写授权" });
+    await expect(role).toHaveText("主控自动读写");
+    await permission.click();
+    await controls.click();
     await page.getByRole("button", { name: "本会话固定只读" }).click();
-    await expect(page.getByTestId("switch-permission")).toContainText("固定只读");
-    await page.getByTestId("switch-permission").click();
+    await expect(role).toHaveText("主控固定只读");
+    await expect(permission).toHaveText("只读");
+    await permission.click();
+    await controls.click();
     await page.getByRole("button", { name: "恢复跟随设置" }).click();
-    await expect(page.getByTestId("switch-permission")).toContainText("自动读写");
+    await expect(role).toHaveText("主控自动读写");
   } finally { await studio.close(); }
 });

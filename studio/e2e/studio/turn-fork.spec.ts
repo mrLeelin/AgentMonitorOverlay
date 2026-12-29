@@ -196,15 +196,22 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   const request = page.getByTestId("approval").first();
   await expect(request).toHaveAttribute("data-state", "pending", { timeout: 30_000 });
   await expect(request).toContainText("cmd /c type marker.txt");
-  await expect(page.getByTestId("switch-permission")).toContainText("逐条询问");
+  const pending = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.workspaceId === workspace.id)!;
+  expect(pending.status).toBe("awaiting-approval");
+  await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${pending.id}/items`))
+    .find(i => i.type === "turn" && i.state === "running")).toMatchObject({
+      request: { execution: { approval: "untrusted", reviewer: "user", verified: true, purpose: "work" } },
+    });
   await request.getByRole("button", { name: "批准", exact: true }).click();
   await expect(page.getByTestId("msg-agent").last()).toHaveText("MOCK-DONE", { timeout: 30_000 });
+  await expect(page.getByTestId("switch-permission")).toHaveText("逐条询问");
   await expect(page.getByTestId("turn-foot").last().getByRole("button", { name: "复制回复" })).toHaveCount(1);
   await expect(page.getByTestId("turn-fork")).toHaveCount(0);
   await screenshot(app, "studio", "newtask-worktree-reply", page);
 
   const state = await studio.api<StateSnapshot>("GET", "/api/state");
   const session = state.sessions.find((s) => s.workspaceId === workspace.id)!;
+  expect(session.id).toBe(pending.id);
   expect(session.kind).toBe("main");
   expect(session.parentId).toBeNull();
   expect(git(session.cwd!, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "feature/alternate"));

@@ -249,8 +249,8 @@ for (const profileId of ["claude-mock", "dsh-mock"]) {
 }
 
 async function creationMenu(page: Page) {
-  await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
-  return page.getByRole("menu", { name: "新建机器人或群组" });
+  await page.getByRole("button", { name: "新建机器人", exact: true }).click();
+  return page.getByRole("menu", { name: "新建机器人" });
 }
 
 test("reports every manual memory run even when there is still nothing new", async () => {
@@ -310,7 +310,8 @@ test("automatically saves Bot settings across tabs, Bot switches and window size
   const roster = settings.getByRole("group", { name: "Bot 列表" });
   const tabs = settings.getByRole("navigation", { name: "Bot 设置分区" });
   await roster.getByRole("button", { name: "审核员", exact: true }).click();
-  await expect(settings.getByRole("button", { name: "执行权限 接单按原规则 · 聊天只读" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /工作范围与自主工作.*可见/ })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^执行权限/ })).toHaveCount(0);
   await expect(roster.getByRole("button", { name: "审核员2", exact: true })).toBeInViewport();
   await screenshot(app, "studio", "bots-settings-layout-light", page);
   await settings.getByRole("button", { name: "长期记忆 MEMORY.md" }).click();
@@ -374,7 +375,8 @@ test("automatically saves Bot settings across tabs, Bot switches and window size
   await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
   const first = roster.getByRole("button", { name: "审核员", exact: true });
   await first.click();
-  await expect(settings.getByRole("button", { name: "执行权限 接单按原规则 · 聊天只读" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /工作范围与自主工作.*可见/ })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^执行权限/ })).toHaveCount(0);
   await tabs.getByRole("button", { name: "运行配置", exact: true }).click();
   await screenshot(app, "studio", "bots-settings-autosave-dark", page);
   await tabs.getByRole("button", { name: "角色与记忆", exact: true }).click();
@@ -789,7 +791,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await slider.press("Home");
   await expect(slider).toHaveAttribute("aria-valuetext", "低");
   await slider.press("Escape");
-  await expect(create.getByRole("group", { name: "权限", exact: true }).getByRole("button", { name: /^只读/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(create.getByRole("group", { name: "权限", exact: true })).toHaveCount(0);
   await create.getByRole("button", { name: "创建", exact: true }).click();
   const tabs = settings.getByRole("navigation", { name: "Bot 设置分区" });
   await tabs.getByRole("button", { name: "角色与记忆", exact: true }).click();
@@ -806,14 +808,15 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(drawer).toHaveCount(0);
   await expect(settings.getByTestId("effort-label")).toHaveText("低");
   const permissions = settings.getByRole("group", { name: "权限", exact: true });
-  await expect(settings.getByText("同渠道主聊天下一轮生效", { exact: true })).toBeVisible();
-  await permissions.getByRole("button", { name: /^标准开发/ }).click();
+  await expect(permissions).toHaveCount(0);
   await modelTrigger.click();
   await drawer.getByRole("tab", { name: "Mock Claude" }).click();
   await drawer.getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude-b", exact: true }).click();
-  await expect(permissions.getByRole("button", { name: /^只做计划/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.getByRole("button", { name: /选择模型：mock-claude-b/ })).toBeVisible();
+  await expect(permissions).toHaveCount(0);
   await pickMockModel(settings);
-  await expect(permissions.getByRole("button", { name: /^只读/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(modelTrigger).toBeVisible();
+  await expect(permissions).toHaveCount(0);
   await settings.getByTestId("effort").click();
   await slider.press("Home");
   await slider.press("ArrowRight");
@@ -822,13 +825,12 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(picker.getByRole("button", { name: "Fast 加速" })).toHaveAttribute("aria-pressed", "true");
   await screenshot(app, "studio", "bot-effort-slider", page);
   await slider.press("Escape");
-  await permissions.getByRole("button", { name: /^标准开发/ }).click();
-  await expect(permissions.getByRole("button", { name: /^标准开发/ })).toHaveAttribute("aria-pressed", "true");
-  await screenshot(app, "studio", "bot-permission-tiles", page);
+  await expect(settings.locator(".bot-assignment-policy, .bot-chat-permission")).toHaveCount(0);
+  await screenshot(app, "studio/permissions-live-20261228-1350", "bot-runtime-model-only", page);
   await expect(settings.getByText("已自动保存")).toBeVisible();
   const [bot] = await studio.api<StudioBot[]>("GET", "/api/bots");
   expect(bot?.avatar).toMatch(/^data:image\/png;base64,/);
-  expect(bot).toMatchObject({ model: "mock-model", effort: "high", fast: true, permission: "workspace-write" });
+  expect(bot).toMatchObject({ model: "mock-model", effort: "high", fast: true, permission: "read-only" });
   await screenshot(app, "studio", "bots-settings", page);
   await page.getByRole("button", { name: "关闭设置" }).click();
   await expect(page.getByRole("region", { name: "机器人列表" }).locator(".bot-avatar img")).toBeVisible();
@@ -861,7 +863,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   const [request] = await studio.api<BotRequest[]>("GET", `/api/bot-requests?sourceSessionId=${session.id}`);
   expect(request?.sessionId).toBeTruthy();
   const botChats = await studio.api<Session[]>("GET", `/api/bots/${request!.botId}/chats`);
-  expect(botChats.find((s) => s.id === request!.sessionId)?.options).toMatchObject({ model: "mock-model", effort: "high", fast: true, permission: "workspace-write" });
+  expect(botChats.find((s) => s.id === request!.sessionId)?.options).toMatchObject({ model: "mock-model", effort: "high", fast: true, permission: "read-only" });
   expect(request?.sessionId).not.toBe(session.id);
   await result.locator("summary").click();
   const nextHome = await studio.api<Session>("POST", `/api/bots/${bot!.id}/home`, { reset: true });
@@ -1034,8 +1036,7 @@ test("group chat routes its default, explicit mentions and all-member replies in
   const base = { memory: "", profileId: "codex-mock", workspaceId: null, enabled: true };
   const code = await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "代码审核员", purpose: "检查实现和改动风险。" });
   const regression = await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "回归审核员", purpose: "检查回归用例和覆盖范围。" });
-  await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新建群组" }).click();
+  await page.getByTestId("bot-groups-nav").getByRole("button", { name: "新建群聊", exact: true }).click();
   const create = page.getByRole("dialog", { name: "新建群组" });
   const submit = create.getByRole("button", { name: "创建群组" });
   await create.getByLabel("群组名称").fill("复核小组");
@@ -1044,7 +1045,7 @@ test("group chat routes its default, explicit mentions and all-member replies in
   await create.getByRole("checkbox", { name: "回归审核员" }).check();
   await screenshot(app, "studio", "bots-sidebar-new-group", page);
   await submit.click();
-  await expect(page.getByTestId("bots-nav").getByRole("button", { name: "复核小组" })).toBeVisible();
+  await expect(page.getByTestId("bot-groups-nav").getByRole("button", { name: "复核小组" })).toBeVisible();
   const group = page.getByRole("region", { name: "Bot 群组" });
   const input = group.getByRole("textbox", { name: "群组消息" });
   const send = group.getByRole("button", { name: "发送群组消息" });
@@ -1103,12 +1104,25 @@ test("group chat routes its default, explicit mentions and all-member replies in
   expect(shared.replies.map((item) => item.botId).sort()).toEqual([code.id, regression.id].sort());
   expect(new Set(shared.replies.map((item) => item.sessionId)).size).toBe(2);
   expect(shared.replies.find((item) => item.botId === regression.id)?.sessionId).toBe(history.at(-1)?.replies[0]?.sessionId);
-  const groupRow = page.getByTestId("bots-nav").getByRole("button", { name: "复核小组", exact: true });
+  const groupRow = page.getByTestId("bot-groups-nav").getByRole("button", { name: "复核小组", exact: true });
   await groupRow.getByRole("button", { name: `打开${regression.name}的主聊天` }).click();
   await expect(page.getByTestId("thread-head").locator(".bot-chat-identity")).toHaveText(regression.name);
   await expect(page.getByTestId("bot-action")).toHaveCount(0);
   await groupRow.getByText("复核小组", { exact: true }).click();
   await expect(group).toBeVisible();
+  await screenshot(app, "studio", "bot-groups-sidebar-dark", page);
+  // 折叠窄条里应保留独立的群聊入口和浮层
+  await page.getByRole("button", { name: "收起左栏" }).click();
+  const railGroupsBtn = page.getByTestId("nav-rail-groups");
+  await expect(railGroupsBtn).toBeVisible();
+  await railGroupsBtn.click();
+  const railPopover = page.getByRole("dialog", { name: "机器人群聊" });
+  await expect(railPopover.getByRole("button", { name: "复核小组", exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bot-groups-rail-popover-dark", page);
+  await page.keyboard.press("Escape");
+  await expect(railPopover).toBeHidden();
+  await page.getByTestId("nav-expand").click();
+  await expect(page.getByTestId("bot-groups-nav")).toBeVisible();
 });
 
 test("group Bots see peer replies and ask another runtime to answer in the same group", async () => {
@@ -1386,14 +1400,14 @@ test("the Bots section folds independently and remembers sorting and filters", a
   await expect(askBeforeReset).toBeEnabled();
   await settings.getByRole("button", { name: "Alpha", exact: true }).click();
   await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "运行配置" }).click();
-  await settings.getByRole("group", { name: "权限", exact: true }).getByRole("button", { name: /^标准开发/ }).click();
+  await expect(settings.getByRole("group", { name: "权限", exact: true })).toHaveCount(0);
   await settings.getByRole("button", { name: "新建主聊天" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(settings).toHaveCount(0);
   const chats = await studio.api<Session[]>("GET", `/api/bots/${live.id}/chats`);
   expect(chats).toHaveLength(2);
   expect(chats.find((chat) => chat.id === home.id)?.options.permission).toBe("read-only");
-  expect(chats.find((chat) => chat.id !== home.id)?.options.permission).toBe("workspace-write");
+  expect(chats.find((chat) => chat.id !== home.id)?.options.permission).toBe("read-only");
 
   await controls.click();
   await options.getByRole("menuitem", { name: "Bots 设置" }).click();

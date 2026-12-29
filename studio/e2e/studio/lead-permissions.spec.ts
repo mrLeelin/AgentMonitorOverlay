@@ -19,24 +19,29 @@ test("current Bot lead can change its work sandbox without losing the conversati
     await page.getByTestId("task-card").filter({ hasText: title }).click();
     const change = page.getByTestId("switch-permission");
     await expect(change).toContainText("只读");
+    await expect(page.getByTestId("session-lead-role")).toHaveText("主控仅协调");
     await expect(page.getByRole("checkbox", { name: /本条继续工作/ })).toHaveCount(0);
     for (const [name, permission] of [["仅限工作目录", "workspace-write"], ["只读", "read-only"]] as const) {
       await change.click();
       const tray = page.getByTestId("options-tray");
+      await tray.locator("summary").filter({ hasText: "主控自己的读写授权" }).click();
       await expect(tray.locator(".ptile")).toHaveCount(3);
       if (permission === "workspace-write") await screenshot(studio.app, "studio", "lead-permission", page);
       await tray.locator(".ptile").filter({ hasText: name }).click();
-      await expect.poll(async () => (await current())?.options.permission).toBe(permission);
+      await expect.poll(current).toMatchObject({ id: lead.id, runtimeRef: lead.runtimeRef, options: { permission } });
       await expect(change).toContainText(name);
+      await expect(page.getByTestId("session-lead-role")).toHaveText(permission === "read-only" ? "主控仅协调" : "主控可写");
     }
     await screenshot(studio.app, "studio", "lead-work-turn", page);
     const input = page.getByLabel("输入消息");
     for (const text of ["核对验收文件", "进展如何"]) {
       await input.fill(text);
+      await expect(page.getByTestId("send-inquiry")).toHaveCount(0);
+      await expect(page.locator(".chat-send-actions").getByRole("button", { name: "发送", exact: true })).toHaveCount(1);
       await input.press("Enter");
       await expect.poll(async () => (await items(studio, lead.id)).find(i => i.type === "user" && i.text === text)).toMatchObject({ messagePurpose: "work" });
-      await expect(change).toContainText("只读");
       await expect.poll(async () => (await current())?.status).toBe("idle");
+      await expect(change).toContainText("只读");
     }
   } finally { await studio.close(); }
 });

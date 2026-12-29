@@ -5,7 +5,7 @@ import type { DutyState, StudioBot } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 async function startImport(page: Page) {
-  await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
+  await page.getByRole("button", { name: "新建机器人", exact: true }).click();
   await page.getByRole("menuitem", { name: "导入机器人…" }).click();
 }
 

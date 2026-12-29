@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { BotSkillRef, BotRequest, Session, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import type { BotSkillRef, BotRequest, Session, StudioBot, StudioSettings, Task, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../packages/host/dist/store/store.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -28,7 +28,7 @@ async function prepare(studio: Studio) {
   };
   const close = async () => { await page.keyboard.press("Escape"); await expect(panel).toBeHidden(); };
   const requests = () => studio.api<BotRequest[]>("GET","/api/bot-requests");
-  return { page, mint, panel, source, open, close, btn, shot, requests, card, first, second };
+  return { page, mint, project, panel, source, open, close, btn, shot, requests, card, first, second };
 }
 
 test("orbit station uses the same live settings on all pages and draws the current Bot's stars", async () => {
@@ -244,7 +244,13 @@ test("station header pauses and resumes only the current Bot", async () => {
 test("station settings keep search and keyboard focus, save notifications and open the live skill sky", async () => {
   const studio = await launchStudio({ taskSidebar: false });
   try {
-    const { page, mint, panel, open, btn, shot } = await prepare(studio);
+    const { page, mint, project, panel, open, btn, shot } = await prepare(studio);
+    const locked = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Lake") });
+    const expected = (await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy!;
+    await studio.api("PUT", "/api/execution-policy", { expected, value: { projects: [
+      { workspaceId: project.id, path: project.path, mode: "standard" },
+      { workspaceId: locked.id, path: locked.path, mode: "read-only" },
+    ] } });
     const dialog = (name: string) => page.getByRole("dialog", { name, exact: true });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await open();
@@ -254,35 +260,48 @@ test("station settings keep search and keyboard focus, save notifications and op
     await expect(grid.locator("section")).toHaveCount(4);
     await expect.poll(() => grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(2);
     await shot("station-settings");
-    await search.fill("权限");
+    await search.fill("开发项目");
     await expect(btn("巡视")).toBeHidden();
-    await btn("权限").click();
-    const permission = dialog("权限");
-    const chatOptions = permission.locator(".bot-chat-permission summary");
-    await chatOptions.click();
-    await expect(permission.locator(".ptile").first()).toBeVisible({ timeout: 15000 });
-    await chatOptions.click();
+    await expect(btn("权限")).toHaveCount(0);
+    const scope = btn("工作范围与自主工作");
+    await scope.click();
+    const permission = dialog("工作范围与自主工作");
+    const header = permission.locator(".station-detail-header");
+    await expect(header).toContainText(mint.name);
+    await expect(header.locator(".bot-avatar img")).toBeVisible();
+    const list = permission.getByRole("group", { name: "可接开发任务的项目" });
+    const garden = list.getByRole("checkbox", { name: "允许接开发任务 Garden" });
+    const lake = list.getByRole("checkbox", { name: "允许接开发任务 Lake" });
+    const policy = async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === mint.id)?.assignmentPolicy;
+    await expect(permission.locator(".bot-chat-permission, .ptile, .bot-assignment-policy select")).toHaveCount(0);
+    await expect(list.locator("label").filter({ hasText: "Garden" })).toContainText("标准开发");
+    await expect(list.locator("label").filter({ hasText: "Lake" })).toContainText("只读");
+    await expect(lake).toBeDisabled();
+    await expect(garden).not.toBeChecked();
     await expect.poll(() => permission.evaluate(el => {
       const rect = el.getBoundingClientRect();
       return Math.max(Math.abs(rect.left + rect.width / 2 - innerWidth / 2), Math.abs(rect.top + rect.height / 2 - innerHeight / 2));
     })).toBeLessThan(2);
-    const assignment = permission.getByRole("combobox", { name: "接单执行权限" });
-    await assignment.selectOption("follow");
-    await permission.getByRole("checkbox", { name: "Garden" }).check();
-    await expect.poll(async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === mint.id)?.assignmentPolicy?.workspaceIds.length).toBe(1);
-    await shot("station-permission");
-    await assignment.selectOption("project");
-    await permission.getByRole("checkbox", { name: "Garden" }).check();
-    await expect.poll(async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === mint.id)?.assignmentPolicy?.mode).toBe("project");
-    await expect(assignment).toHaveValue("project");
-    await shot("station-project-permission");
+    await garden.click();
+    const approval = page.getByRole("alertdialog", { name: "允许接开发任务？" });
+    await expect(approval).toContainText("Garden");
+    await expect(approval).toContainText("标准开发");
+    await screenshot(studio.app, "studio/permissions-live-20261228-1350", "bot-scope-confirm", page);
+    await approval.getByRole("button", { name: "取消" }).click();
+    await expect(garden).not.toBeChecked();
+    expect(await policy()).toBeUndefined();
+    await garden.click();
+    await approval.getByRole("button", { name: "授权此项目" }).click();
+    await expect.poll(policy).toEqual({ mode: "project", workspaceIds: [project.id] });
     await page.keyboard.press("Escape");
-    await expect(btn("权限")).toHaveAttribute("aria-description", /接单跟随项目 · 聊天/);
-    await btn("权限").click();
-    await expect(assignment).toHaveValue("project");
-    await expect(permission.getByRole("checkbox", { name: "Garden" })).toBeChecked();
-    await permission.getByRole("checkbox", { name: "Garden" }).uncheck();
-    await expect(assignment).toHaveValue("project");
+    await expect(scope).toBeFocused();
+    await scope.click();
+    await expect(garden).toBeChecked();
+    await expect(lake).not.toBeChecked();
+    await expect(lake).toBeDisabled();
+    await screenshot(studio.app, "studio/permissions-live-20261228-1350", "bot-scope-reopened", page);
+    await garden.uncheck();
+    await expect.poll(policy).toEqual({ mode: "project", workspaceIds: [] });
     const done = permission.getByRole("button", { name: "完成" });
     await done.focus();
     await page.keyboard.press("Tab");
@@ -291,8 +310,8 @@ test("station settings keep search and keyboard focus, save notifications and op
     await expect(done).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(permission).toBeHidden();
-    await expect(btn("权限")).toBeFocused();
-    await expect(search).toHaveValue("权限");
+    await expect(scope).toBeFocused();
+    await expect(search).toHaveValue("开发项目");
     await search.fill("");
     await btn("工位通知").click();
     const notify = dialog("工位通知");

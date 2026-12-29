@@ -30,7 +30,10 @@ test("a read-only lead can propose a correction, and only the displayed single e
     await input.fill("更正首次启动的错字");
     await permission.click();
     await expect(page.getByTestId("lead-patch-request")).toBeVisible();
-    await expect(page.getByTestId("options-tray").locator(".ptile").first()).toContainText("只读");
+    const tray = page.getByTestId("options-tray");
+    await tray.locator("summary").filter({ hasText: "主控自己的读写授权" }).click();
+    const selected = tray.locator('.ptile[aria-pressed="true"]');
+    await expect(selected).toContainText("只读");
     await screenshot(studio.app, "studio", "lead-patch-menu", page);
     await page.getByTestId("lead-patch-request").click();
     await expect(input).toContainText("task_patch_propose");

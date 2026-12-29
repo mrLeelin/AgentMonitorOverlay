@@ -91,7 +91,9 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   await expect(continuous).not.toBeChecked();
   await expect(setting).not.toBeChecked();
   await expect.poll(async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).modelPrefs[profileId]?.fast).toBeUndefined();
-  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [] } });
+  const value = { defaultMode: "full", projects: [] };
+  const { revision } = await studio.api<{ revision: string }>("POST", "/api/execution-policy/preview", { value });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value, revision });
   await expect(section.getByLabel("默认权限")).toHaveCount(0);
   await expect(section).not.toContainText(/执行权限|统一设置|全局默认|项目设置优先/);
   await section.getByLabel("默认思考强度").scrollIntoViewIfNeeded();

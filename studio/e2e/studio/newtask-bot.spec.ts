@@ -48,8 +48,8 @@ test("combines Bot capabilities in a single task and edits them without sending 
     expect(skill?.source).toBe("project");
     const options = { model: "mock-claude-b", effort: "high", permission: "acceptEdits" };
     const purpose = "逐项核对交付清单，并指出缺失的验收证据。";
-    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "交付机器人", purpose, memory: "私聊摘要不能外发", profileId, workspaceId: null, enabled: true, skills: [skill], ...options });
-    const other = await studio.api<StudioBot>("POST", "/api/bots", { name: "架构师", purpose: "检查模块边界", memory: "", profileId, workspaceId: null, enabled: true });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "交付机器人", avatar: "mascot:A1", purpose, memory: "私聊摘要不能外发", profileId, workspaceId: null, enabled: true, skills: [skill], ...options });
+    const other = await studio.api<StudioBot>("POST", "/api/bots", { name: "架构师", avatar: "mascot:B1", purpose: "检查模块边界", memory: "", profileId, workspaceId: null, enabled: true });
     await studio.api<StudioBot>("POST", "/api/bots", { name: "停用机器人", purpose, memory: "", profileId, workspaceId: workspace.id, enabled: false });
 
     await page.getByRole("button", { name: "+ 新任务" }).click();
@@ -59,7 +59,9 @@ test("combines Bot capabilities in a single task and edits them without sending 
     const input = page.getByLabel("第一句话");
     const model = page.getByTestId("all-models");
     await expect(model).toContainText("Mock Model");
-    const permission = page.getByLabel("权限", { exact: true });
+    const permission = page.getByTestId("draft-execution-choice");
+    await expect(permission).toHaveAccessibleName("权限");
+    await expect(permission.locator("option:not([hidden])")).toHaveText([/^只读/, /^标准开发/, /^完全访问/]);
     await page.getByTestId("effort").click();
     await page.getByRole("slider", { name: "推理强度" }).press("Home");
     await page.keyboard.press("Escape");
@@ -93,7 +95,8 @@ test("combines Bot capabilities in a single task and edits them without sending 
     await expect(page.getByTestId("draft-file")).toBeEnabled();
     await expect(permission).toHaveValue("read-only");
     await expect(page.getByTestId("effort-label")).toHaveText("低");
-    await screenshot(app, "studio", "newtask-bot-selected", page);
+    await expect(chips.locator(".bot-avatar img")).toHaveCount(2);
+    await screenshot(app, "studio/permissions-live-20261228-1350", "newtask-bot-selected", page);
     const started = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/tasks/with-capabilities"));
     await page.getByTestId("draft-start").click();
     const response = await started;
@@ -118,6 +121,9 @@ test("combines Bot capabilities in a single task and edits them without sending 
     const panel = page.getByTestId("task-participants");
     const rows = panel.getByTestId("task-participant");
     await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: bot.name }).locator(".bot-avatar img")).toBeVisible();
+    await expect(rows.filter({ hasText: other.name }).locator(".bot-avatar img")).toBeVisible();
+    await expect(page.getByTestId("switch-permission")).toContainText("只读");
     await expect(panel.getByText("协作", { exact: true })).toHaveCount(2);
     const member = panel.getByRole("button", { name: "打开 架构师 的工位" });
     await member.hover();
@@ -147,6 +153,13 @@ test("combines Bot capabilities in a single task and edits them without sending 
     await panel.getByRole("button", { name: "＋ 添加协作" }).click();
     await panel.getByRole("button", { name: "添加架构师协作" }).click();
     await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText([other.name]);
+    await expect(page.getByTestId("switch-permission")).toContainText("只读");
+    const reused = await studio.api<StateSnapshot>("GET", "/api/state");
+    expect(reused.tasks.map(t => t.id).sort()).toEqual(state.tasks.map(t => t.id).sort());
+    expect(reused.sessions.map(s => [s.id, s.options.permission])).toEqual([[sessions[0]!.id, "read-only"]]);
+    expect(await studio.api("GET", "/api/bot-requests")).toEqual([]);
+    await screenshot(app, "studio/permissions-live-20261228-1350", "newtask-collaboration-reused", page);
     await composer.fill("现在交付");
     await composer.press("Enter");
     await expect(page.getByText("已核对交付记录。").first()).toBeVisible({ timeout: 25000 });

@@ -1,0 +1,194 @@
+import { expect, test } from "@playwright/test";
+import type { StudioBot, StudioSettings, Workspace } from "@amo-studio/protocol";
+import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
+import { launchStudio, screenshot } from "../support/studio.js";
+
+test("bot home remembers independent work and leadership separately and reuses the original card", async () => {
+  test.setTimeout(150_000);
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    const shop = await project(studio, "ShopStudio");
+    const docs = await project(studio, "GuideBook");
+    const expected = (await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy!;
+    await studio.api("PUT", "/api/execution-policy", { expected, value: { projects: [
+      { workspaceId: shop.id, path: shop.path, mode: "standard" },
+      { workspaceId: docs.id, path: docs.path, mode: "read-only" },
+    ] } });
+    const create = (name: string, avatar: string, effort: string) => studio.api<StudioBot>("POST", "/api/bots", {
+      name, avatar, effort, purpose: "检查页面与修复问题", memory: "", profileId: "codex-mock", model: "mock-model",
+      workspaceId: shop.id, enabled: true, permission: "read-only", assignmentPolicy: { mode: "project", workspaceIds: [shop.id] },
+    });
+    const alice = await create("青柠", "mascot:B1", "high");
+    const bob = await create("小紫", "mascot:A1", "low");
+    for (const bot of [alice, bob]) await studio.api("POST", "/api/bots/" + bot.id + "/home", {});
+    const outside = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("PrivateDesk") });
+    await studio.api("PATCH", "/api/workspaces/" + outside.id, { allowedBotIds: [bob.id] });
+    const cards = async () => (await snapshot(studio)).tasks.filter(t => !t.botId && [shop.id, docs.id, outside.id].includes(t.workspaceId));
+    const grants = (bot: StudioBot) => studio.api<{ workspaceId: string; kind: string }[]>("GET", "/api/bots/" + bot.id + "/home-work/grants");
+    const shot = async (name: string) => {
+      await expect(page.locator(".toast")).toHaveCount(0, { timeout: 20_000 });
+      return screenshot(app, "studio/permissions-live-20261228-1350", "bot-" + name, page);
+    };
+    const input = page.getByRole("textbox", { name: "输入消息", exact: true });
+    const prompt = page.locator(".bot-home-work-dialog");
+    const hint = page.locator(".bot-home-work-hint");
+    const open = async (bot: StudioBot) => {
+      const row = page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true });
+      await row.click();
+      await expect(row).toHaveAttribute("aria-current", "true");
+      await expect(input).toBeEditable();
+      await expect(row.locator(".bot-avatar img")).toBeVisible();
+      return row.locator(".bot-avatar img").getAttribute("src");
+    };
+    const send = async (text: string) => { await input.fill(text); await input.press("Enter"); };
+    const identity = async (bot: StudioBot, src: string | null, effort: string, ws: Workspace, text: string) => {
+      const who = prompt.locator(".bot-home-work-identity");
+      await expect(who.locator("strong")).toHaveText(bot.name);
+      await expect(who.locator(".bot-avatar img")).toHaveAttribute("src", src!);
+      await expect.poll(() => who.locator(".bot-avatar img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+      await expect(who.locator(".bot-model-summary .mark")).toBeVisible();
+      await expect(who.locator(".bot-model-summary")).toContainText("mock-model");
+      await expect(who.locator(".effort-summary")).toHaveText("思考 " + effort);
+      await expect(prompt).toContainText("开工项目 " + ws.name);
+      await expect(prompt.locator("blockquote")).toHaveText(text);
+      await expect(prompt).toContainText("接单不会扩大文件权限");
+    };
+    const cancel = async (draft: string, count: number) => {
+      await prompt.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(prompt).toHaveCount(0);
+      await expect(input).toHaveText(draft);
+      expect(await cards()).toHaveLength(count);
+    };
+    const confirm = async (lead: boolean) => {
+      const yes = lead ? "确认建卡并带队" : "确认建卡并开工";
+      await expect(prompt.getByRole("button", { name: lead ? "确认建卡并开工" : "确认建卡并带队" })).toHaveCount(0);
+      await prompt.getByRole("button", { name: yes }).click();
+      await expect(prompt).toHaveCount(0);
+      await expect(input).toHaveText("");
+    };
+    const created = async (count: number, ws: Workspace, lead: boolean, title: string) => {
+      await expect.poll(async () => (await cards()).length).toBe(count);
+      const matches = (await cards()).filter(t => t.workspaceId === ws.id && t.title === title);
+      expect(matches).toHaveLength(1);
+      const card = matches[0]!;
+      expect(card.holderBot?.id).toBe(alice.id);
+      expect(!!card.lead).toBe(lead);
+      const session = await firstSession(studio, card.id);
+      expect(session.options.permission).toBe(lead || ws === docs ? "read-only" : "workspace-write");
+      if (!lead) expect(session.options.executionMode).toBe(ws === docs ? "read-only" : "standard");
+      return card;
+    };
+    const auto = async (text: string, action: string, scope: string) => {
+      await input.fill(text);
+      await expect(hint).toContainText(shop.name);
+      await expect(hint).toContainText(action);
+      await expect(hint).toContainText(scope);
+      await shot(action.includes("主控") ? "lead-remembered" : "execute-remembered");
+      await input.press("Enter");
+      await expect(input).toHaveText("");
+      await expect(prompt).toHaveCount(0);
+    };
+
+    const avatar = await open(alice);
+    const denied = "在PrivateDesk项目修复支付按钮";
+    await send(denied);
+    await expect(prompt).toContainText("超出工作范围");
+    await expect(prompt.getByRole("button", { name: /确认建卡/ })).toHaveCount(0);
+    await shot("outside-scope");
+    await cancel(denied, 0);
+    const repair = "请修复登录按钮";
+    await send(repair);
+    await identity(alice, avatar, "高", shop, repair);
+    await expect(prompt).toContainText("标准开发");
+    await shot("execute-first");
+    await cancel(repair, 0);
+    expect(await grants(alice)).toEqual([]);
+    await shot("execute-cancelled");
+    await input.press("Enter");
+    await confirm(false);
+    const original = await created(1, shop, false, "修复登录按钮");
+    await send(repair);
+    await expect(prompt).toContainText("核对原任务");
+    await expect(prompt.getByRole("combobox")).toHaveValue(original.id);
+    await expect(prompt.getByRole("button", { name: /确认建卡/ })).toHaveCount(0);
+    await shot("reuse-original");
+    await prompt.getByRole("button", { name: "打开原任务" }).click();
+    await expect(page.getByTestId("task-title")).toContainText(original.title);
+    expect((await cards()).map(t => t.id)).toEqual([original.id]);
+    await open(alice);
+    await auto("请修复结算图标", "发送后新建普通任务并开工", "标准开发");
+    await created(2, shop, false, "修复结算图标");
+
+    const check = "在GuideBook项目排查目录缺页";
+    await send(check);
+    await identity(alice, avatar, "高", docs, check);
+    await expect(prompt).toContainText("只读");
+    await expect(prompt).toContainText("不能修改文件");
+    await shot("readonly-project");
+    await confirm(false);
+    await created(3, docs, false, "排查目录缺页");
+
+    const team = "请开发一套完整的商城系统";
+    await send(team);
+    await identity(alice, avatar, "高", shop, team);
+    await expect(prompt).toContainText("主控默认只协调");
+    await expect(prompt).toContainText("标准开发");
+    await shot("lead-first");
+    await cancel(team, 3);
+    expect((await grants(alice)).map(g => g.kind)).toEqual(["execute", "execute"]);
+    await input.press("Enter");
+    await confirm(true);
+    await created(4, shop, true, "开发一套完整的商城系统");
+    await auto("请开发一套完整的仓储系统", "发送后新建主控任务并带队", "主控默认只协调");
+    await created(5, shop, true, "开发一套完整的仓储系统");
+
+    const other = await open(bob);
+    expect(other).not.toBe(avatar);
+    const next = "请修复商品详情页";
+    await send(next);
+    await identity(bob, other, "低", shop, next);
+    await expect(prompt).toContainText("标准开发");
+    await shot("other-bot-first");
+    await cancel(next, 5);
+    expect(await grants(bob)).toEqual([]);
+    await open(alice);
+    const scope = async () => {
+      await page.getByRole("button", { name: "机器人设置", exact: true }).click();
+      await page.getByRole("button", { name: "工作范围与自主工作", exact: true }).click();
+    };
+    const close = async () => {
+      await page.keyboard.press("Escape");
+      if (await page.getByTestId("bot-action").isVisible()) await page.keyboard.press("Escape");
+      await expect(page.getByTestId("bot-action")).toHaveCount(0);
+    };
+    const revoke = (ws: Workspace, kind: string) => page.getByRole("button", { name: "撤销授权 " + ws.name + " · " + kind, exact: true });
+    await scope();
+    await expect(revoke(shop, "带队")).toBeVisible();
+    await revoke(shop, "独立开工").scrollIntoViewIfNeeded();
+    await shot("separate-grants");
+    await revoke(shop, "独立开工").click();
+    await expect(revoke(shop, "独立开工")).toHaveCount(0);
+    await close();
+    await input.fill("请开发一套完整的配送系统");
+    await expect(hint).toContainText("发送后新建主控任务并带队");
+    await input.fill("");
+    await scope();
+    await expect(revoke(docs, "独立开工")).toBeVisible();
+    await expect(revoke(shop, "独立开工")).toHaveCount(0);
+    await revoke(shop, "带队").click();
+    await expect(revoke(shop, "带队")).toHaveCount(0);
+    expect(await grants(alice)).toEqual([{ workspaceId: docs.id, kind: "execute" }]);
+    await close();
+    await input.fill("在GuideBook项目排查章节顺序");
+    await expect(hint).toContainText("GuideBook");
+    await expect(hint).toContainText("只读");
+    await send(next);
+    await expect(prompt.getByRole("button", { name: "确认建卡并开工" })).toBeVisible();
+    await cancel(next, 5);
+    const nextTeam = "请开发一套完整的物流系统";
+    await send(nextTeam);
+    await expect(prompt.getByRole("button", { name: "确认建卡并带队" })).toBeVisible();
+    await cancel(nextTeam, 5);
+  } finally { await studio.close(); }
+});

@@ -1,6 +1,6 @@
 import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
-import type { ProfileChoices, Session, StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { ProfileChoices, Session, SessionItem, StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 型号 / 思考强度 / 权限: chosen for a new task, switched inside a session (panel or a 常用预设 chip), and each choice
@@ -49,7 +49,9 @@ test("a channel or preset change keeps a personal read-only selection inside ful
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("permission-limit") });
-  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [] } });
+  const value = { defaultMode: "full", projects: [] };
+  const { revision } = await studio.api<{ revision: string }>("POST", "/api/execution-policy/preview", { value });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value, revision });
   await studio.api("PUT", "/api/settings", { presets: [{ name: "更换渠道", profileId: "claude-mock", options: { permission: "bypassPermissions", effort: "high" } }] });
   const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "保留只读", workspaceId: ws.id, firstMessage: "查看项目" });
   await page.getByTestId("task-card").filter({ hasText: task.title }).click();
@@ -61,32 +63,41 @@ test("a channel or preset change keeps a personal read-only selection inside ful
   await form.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
   await expect(picker).toHaveValue("read-only");
   await form.getByTestId("preset-chip").filter({ hasText: "更换渠道" }).click();
-  await expect(picker).toHaveValue("plan");
+  await expect(picker).toHaveValue("read-only");
   await expect(picker.locator("option:checked")).toHaveText("只读");
   await form.getByRole("button", { name: "开始新会话" }).click();
   const current = async (): Promise<Session | undefined> => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.taskId === task.id);
-  await expect.poll(current).toMatchObject({ profileId: "claude-mock", options: { permission: "plan", executionMode: "read-only" } });
+  await expect.poll(current).toMatchObject({ profileId: "claude-mock", options: { permission: "plan", executionMode: "read-only", executionPin: "read-only" } });
   await expect(page.getByTestId("switch-permission")).toContainText("只读");
 });
 
-test("a read-only project never offers wider model choices or honors a saved full-access preset", async () => {
+test("a read-only project disables wider session choices and ignores a saved full-access preset", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("read-only") });
-  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "full", projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" }] } });
+  const value = { defaultMode: "full", projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" }] };
+  const { revision } = await studio.api<{ revision: string }>("POST", "/api/execution-policy/preview", { value });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value, revision });
   await studio.api("PUT", "/api/settings", { modelPrefs: { "codex-mock": { permission: "full-auto", effort: "low" } },
     presets: [{ name: "旧预设", profileId: "codex-mock", options: { permission: "full-auto", effort: "high" } }] });
   const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "模型跟随项目", workspaceId: ws.id, firstMessage: "核查" });
   await page.getByTestId("task-card").filter({ hasText: task.title }).click();
   const form = page.getByTestId("new-session-card");
   await form.getByTestId("preset-chip").click();
-  await expect(form.getByLabel("权限", { exact: true }).locator("option")).toHaveText(["跟随 · 只读"]);
+  const picker = form.getByLabel("权限", { exact: true });
+  await expect(picker.locator("option:checked")).toHaveText("跟随 · 只读");
+  await expect(picker.locator("option:not(:disabled)")).toHaveText(["跟随 · 只读"]);
+  await expect(picker.locator("option:disabled")).toHaveText(["标准开发", "完全访问"]);
   await form.getByRole("button", { name: "开始新会话" }).click();
   const toggle = page.getByTestId("switch-permission");
   await expect(toggle).toContainText("只读");
   await toggle.click();
-  await expect(page.getByTestId("options-tray").locator(".ptile b")).toHaveText(["只读"]);
-  await expect(page.getByTestId("options-tray")).toContainText("不能修改文件");
+  const dialog = page.getByTestId("task-execution-setting-dialog");
+  await expect(dialog.getByTestId("task-execution-summary")).toContainText("任务权限：只读");
+  await expect(dialog.getByTestId("task-exec-choice-read-only")).toBeChecked();
+  await expect(dialog.getByTestId("task-exec-choice-read-only")).toHaveAccessibleName(/不能改文件/);
+  await expect(dialog.getByTestId("task-exec-save")).toBeDisabled();
+  await expect(dialog.getByTestId("task-exec-session-only")).toHaveCount(0);
   await screenshot(app, "studio", "model-project-read-only", page);
 });
 
@@ -95,6 +106,7 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   const { page, app } = studio;
   const mock = studio.mock!;
   await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "standard", projects: [] } });
   const lastBody = (text: string) => mock.requests.filter((r) => r.lastUserText === text).at(-1)?.body as ResponsesBody | undefined;
 
   // The preset carries the desired effort only.
@@ -133,15 +145,23 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   expect(JSON.stringify(lastBody("first effort"))).not.toContain("You are running inside AMO Studio");
   const summary = page.getByTestId("session-options");
   await expect(summary).toContainText("最高");
-  await expect(summary).toContainText("逐条询问");
+  const permission = summary.getByTestId("switch-permission");
+  await expect(permission).toHaveText("标准开发");
 
   // Changing the model preset preserves the current authority. Only a separate personal action changes it.
   await page.getByTestId("preset-chip").filter({ hasText: "快速回复" }).click();
   await expect(page.getByTestId("preset-chip").filter({ hasText: "快速回复" })).toHaveAttribute("aria-pressed", "true");
-  await expect(summary).toContainText("逐条询问");
-  await page.getByTestId("switch-permission").click();
-  await page.getByTestId("options-tray").getByRole("button", { name: /完全访问/ }).click();
-  await expect(summary).toContainText("完全访问");
+  await expect(permission).toHaveText("标准开发");
+  await permission.click();
+  const access = page.getByTestId("task-execution-setting-dialog");
+  await expect(access.getByTestId("task-exec-choice-standard")).toBeChecked();
+  await access.getByTestId("task-exec-choice-full").check();
+  await access.getByTestId("task-exec-save").click();
+  await expect(page.getByRole("alertdialog")).toContainText("标准开发 → 完全访问");
+  await page.getByTestId("confirm-action").click();
+  await expect(access.getByTestId("task-execution-summary")).toContainText("任务权限：完全访问");
+  await access.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(permission).toHaveText("完全访问 · 例外可写");
   const composer = page.getByLabel("输入消息");
   await composer.fill("[[shell: cmd /c echo auto-run]]");
   await composer.press("Enter");
@@ -171,18 +191,25 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   expect(effortWrites).toEqual(["high"]);
   await expect(slider).toBeFocused();
   await page.keyboard.press("Escape");
-  await page.getByTestId("switch-permission").click();
-  const tray = page.getByRole("dialog", { name: "权限" });
-  await expect(tray.getByRole("button", { name: /完全访问/ })).toHaveAttribute("aria-pressed", "true");
+  await permission.click();
+  await expect(access.getByTestId("task-exec-choice-full")).toBeChecked();
   await screenshot(app, "stage-9", "options-panel", page);
-  await tray.getByRole("button", { name: /逐条询问/ }).click();
-  await expect(tray).toHaveCount(0);
-  await expect(summary).toContainText("逐条询问");
-  await expect(page.getByTestId("options-note")).toContainText("下一轮生效");
+  await access.getByTestId("task-exec-choice-standard").check();
+  await access.getByTestId("task-exec-session-only").click();
+  await expect(access).toHaveCount(0);
+  await expect(permission).toHaveText("标准开发 · 例外可写");
+  await permission.click();
+  await expect(access.getByTestId("task-exec-choice-full")).toBeChecked();
+  await expect(access.getByTestId("session-execution-limit")).toContainText("本会话已单独收紧 · 标准开发");
+  await access.getByRole("button", { name: "关闭", exact: true }).click();
   await composer.fill("after switching");
   await composer.press("Enter");
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: after switching", { timeout: 60_000 });
   expect(lastBody("after switching")?.reasoning?.effort).toBe("high");
+  const conversation = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.profileId === "codex-mock" && s.kind === "main")!;
+  expect(conversation.options.executionPin).toBe("standard");
+  const turns = (await studio.api<SessionItem[]>("GET", `/api/sessions/${conversation.id}/items`)).filter(i => i.type === "turn");
+  expect(turns.map(i => i.request?.execution?.verified && i.request.execution.mode)).toEqual(["standard", "full", "standard"]);
   await summary.getByTestId("effort").click();
   await page.getByRole("button", { name: "恢复模型默认推理强度" }).click();
   await expect.poll(() => effortWrites.at(-1)).toBeNull();
@@ -240,12 +267,13 @@ test("Claude sessions offer Claude Code's models, efforts and permission modes",
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  await studio.api("POST", "/api/tasks", { title: "Claude 选项", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: "hello", options: { effort: "high", permission: "plan" } } });
+  const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", { title: "Claude 选项", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: "hello", options: { effort: "high", permission: "plan" } } });
   await page.getByTestId("task-card").first().click();
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: hello", { timeout: 60_000 });
   const summary = page.getByTestId("session-options");
   await expect(summary).toContainText("高");
-  await expect(summary).toContainText("只做计划");
+  expect(session.options.permission).toBe("plan");
+  await expect(summary.getByTestId("switch-permission")).toHaveText("只读");
   // Claude Code offers five slider positions.
   await summary.getByTestId("effort").click();
   await expect(page.getByRole("slider", { name: "推理强度" })).toHaveAttribute("max", "4");
@@ -258,11 +286,17 @@ test("Claude sessions offer Claude Code's models, efforts and permission modes",
   await models.getByRole("button", { name: /mock-claude-b/ }).click();
   await expect(summary).toContainText("mock-claude-b");
   await expect(page.getByTestId("options-note")).toContainText("立即生效");
-  // Permissions: Claude Code's modes as tiles.
+  // The task picker uses the common levels. The Host still supports the legacy native choices.
   await page.getByTestId("switch-permission").click();
-  const tray = page.getByRole("dialog", { name: "权限" });
-  await expect(tray.locator("b")).toHaveText(["每次询问", "帮我审批", "自动接受编辑", "只做计划", "全部允许"]);
-  await tray.getByRole("button", { name: /自动接受编辑/ }).click();
+  const access = page.getByTestId("task-execution-setting-dialog");
+  await expect(access.getByRole("radio")).toHaveCount(3);
+  await expect(access.getByTestId("task-exec-choice-read-only")).toBeChecked();
+  await expect(access.getByTestId("task-exec-choice-standard")).toBeDisabled();
+  await expect(access.getByTestId("task-exec-choice-full")).toBeEnabled();
+  await access.getByRole("button", { name: "关闭", exact: true }).click();
+  const choices = await studio.api<ProfileChoices>("GET", "/api/profiles/claude-mock/choices");
+  expect(choices.permissions.map(p => p.label)).toEqual(["每次询问", "帮我审批", "自动接受编辑", "只做计划", "全部允许"]);
+  await studio.api("PATCH", `/api/sessions/${session.id}/options`, { permission: "acceptEdits" });
   await expect(summary).toContainText("自动接受编辑");
   expect(studio.claudeMock!.requests.filter((r) => r.lastUserText === "hello" && r.tools.length).at(-1)?.body).toMatchObject({ output_config: { effort: "high" } });
 });

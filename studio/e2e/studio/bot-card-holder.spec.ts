@@ -2,7 +2,7 @@ import { selectSettingsPage } from "../support/settings.js";
 import { expect, test, type Page } from "@playwright/test";
 import type { BotLeadTaskView, BotLeadTerm, Session, StudioBot, StudioSettings, Task, TaskHolderView, Topic } from "@amo-studio/protocol";
 import { capture, firstSession, project, snapshot, submitMessage } from "../support/bot-lead-local.js";
-import { launchStudio, type Studio } from "../support/studio.js";
+import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { defaultScript } from "@amo-studio/testkit";
 
 // Bot 持卡 step 2b (2026-12-11): the holder shows on the canvas card and the task header, and 换持卡人 there archives the
@@ -393,7 +393,7 @@ test("task sidebar 机器人 tab shows persistent holder Bot, reverse held tasks
   studio = await launchStudio();
   const { page } = studio;
   const ws = await project(studio, "侧栏项目");
-  const uiBot = await studio.api<StudioBot>("POST", "/api/bots", { name: "UI 助手", purpose: "负责任务侧栏与窄屏响应式修复", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true });
+  const uiBot = await studio.api<StudioBot>("POST", "/api/bots", { name: "UI 助手", avatar: "mascot:B1", purpose: "负责任务侧栏与窄屏响应式修复", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true });
   await studio.api("PUT", `/api/bots/${uiBot.id}/project-notes/${ws.id}`, { text: "## 侧栏规范\n- 390px 下不得出现横向滚动。", expected: null });
   const { task: firstCard, session: firstSession } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "修复窄屏任务侧栏", workspaceId: ws.id, executorBotId: uiBot.id, firstSession: { profileId: "codex-mock", text: "开始排查侧栏宽度" },
@@ -442,11 +442,31 @@ test("task sidebar 机器人 tab shows persistent holder Bot, reverse held tasks
   await page.getByTestId("sidebar-lead").click();
   await expect(panel).toContainText("添加协作，借用机器人的职责、经验和技能");
   await capture(studio, info, "task-bot-sidebar-unassigned");
+  await expect(panel).toContainText("沿用当前模型和权限，不单独开工");
+  const activity = async () => {
+    const { tasks, sessions } = await snapshot(studio!);
+    return {
+      taskIds: tasks.map(t => t.id).sort(),
+      sessions: sessions.map(s => [s.id, s.taskId, s.profileId, s.options.permission, s.options.executionMode]).sort(),
+      requests: await studio!.api<unknown[]>("GET", "/api/bot-requests"),
+      holder: tasks.find(t => t.id === plainCard.id)?.holderBot,
+    };
+  };
+  const before = await activity();
+  expect(before.holder).toBeUndefined();
   await panel.getByRole("button", { name: /添加协作/ }).click();
-  await panel.getByRole("button", { name: "添加" + uiBot.name + "协作" }).click();
+  const add = panel.getByRole("button", { name: "添加" + uiBot.name + "协作" });
+  await expect(add.locator(".bot-avatar img")).toBeVisible();
+  const src = await add.locator(".bot-avatar img").getAttribute("src");
+  await add.click();
   await expect(panel.getByTestId("task-participant")).toContainText(uiBot.name);
   await expect(panel.getByTestId("task-participant")).toContainText("协作");
+  await expect(panel.getByTestId("task-participant").locator(".bot-avatar img")).toHaveAttribute("src", src!);
+  await expect(panel.getByTestId("task-participant")).toContainText(uiBot.purpose);
   await expect(page.getByTestId("holder-tag")).toHaveCount(0);
+  await expect.poll(async () => (await snapshot(studio!)).tasks.find(t => t.id === plainCard.id)?.capabilityBots?.map(b => b.id)).toEqual([uiBot.id]);
+  await screenshot(studio.app, "studio/permissions-live-20261228-1350", "bot-collaboration-only", page);
+  expect(await activity()).toEqual(before);
   await panel.getByText("更多操作", { exact: true }).click();
   await panel.getByRole("button", { name: "交给机器人…" }).click();
   const dialog = page.getByTestId("holder-dialog");
@@ -462,4 +482,24 @@ test("task sidebar 机器人 tab shows persistent holder Bot, reverse held tasks
   await expect(panel).toContainText("负责");
   await expect(held.locator(".tbp-count")).toHaveText("3");
   await expect(held.locator(".tbp-held-row").filter({ hasText: plainCard.title })).toHaveCount(1);
+
+  // A second collaborator must not replace the incumbent or restart its session.
+  const reviewer = await studio.api<StudioBot>("POST", "/api/bots", { name: "排版复核", avatar: "mascot:A1",
+    purpose: "检查字号与换行", memory: "先查文字溢出", profileId: "codex-mock", workspaceId: ws.id, enabled: true });
+  await panel.getByRole("button", { name: /添加协作/ }).click();
+  const addReview = panel.getByRole("button", { name: "添加" + reviewer.name + "协作" });
+  await expect(addReview.locator(".bot-avatar img")).toBeVisible();
+  const reviewSrc = await addReview.locator(".bot-avatar img").getAttribute("src");
+  expect(reviewSrc).not.toBe(src);
+  const heldBefore = await activity();
+  expect(heldBefore.holder?.id).toBe(uiBot.id);
+  await addReview.click();
+  const member = panel.getByTestId("task-participant");
+  await expect(member).toHaveCount(1);
+  await expect(member).toContainText(reviewer.name);
+  await expect(member).toContainText(reviewer.purpose);
+  await expect(member.locator(".bot-avatar img")).toHaveAttribute("src", reviewSrc!);
+  await expect(page.getByTestId("holder-tag")).toContainText(uiBot.name);
+  await screenshot(studio.app, "studio/permissions-live-20261228-1350", "bot-collaboration-held", page);
+  expect(await activity()).toEqual(heldBefore);
 });

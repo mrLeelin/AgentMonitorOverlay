@@ -522,7 +522,8 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
 
     await panel.getByRole("button", { name: "机器人设置", exact: true }).click();
     const station = page.getByTestId("bot-action");
-    await expect(station.getByRole("button", { name: "权限", exact: true })).toBeVisible();
+    await expect(station.getByRole("button", { name: "工作范围与自主工作", exact: true })).toBeVisible();
+    await expect(station.getByRole("button", { name: "权限", exact: true })).toHaveCount(0);
     await screenshot(app, "studio", "bot-workspace-settings-dark", page);
     await station.getByRole("combobox", { name: "多久算长期未活动" }).selectOption("7");
     await expect.poll(async () => (await bots())[0]?.preferences?.inactiveDays).toBe(7);
@@ -748,8 +749,10 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     const reply = rows.getByRole("button", { name: "答复 Bot" });
     const preview = rows.getByText(question, { exact: true });
-    await expectAboveComposer();
     await expect(rows.getByRole("status")).toHaveText("需要你答复或授权");
+    // Reload restores the previous conversation before its updated job list arrives.
+    await expect(reply).toBeVisible();
+    await expectAboveComposer();
     for (const width of [960, 1440]) {
       await app.evaluate(({ BrowserWindow }, { url, width }) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(width, 740); }, { url: page.url(), width });
       await expect(reply).toBeInViewport();

@@ -10,10 +10,11 @@ test("execution checklist mode applies across channels and survives reopening se
   const { page, app, api } = studio;
   const open = async () => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await selectSettingsPage(page.getByRole("dialog", { name: "设置", exact: true }), "执行清单");
+    await selectSettingsPage(page.getByRole("dialog", { name: "设置", exact: true }), "对话与快捷键");
   };
   const radio = (name: string) => page.getByRole("radio", { name, exact: true });
   await open();
+  await radio("智能规划").scrollIntoViewIfNeeded();
   await expect(radio("智能规划")).toBeChecked();
   await screenshot(app, "studio", "execution-plan-settings", page);
   for (const [label, mode] of [["不使用", "off"], ["强制规划", "required"], ["智能规划", "smart"]] as const) {
@@ -99,8 +100,8 @@ test("settings groups default to preferences, allow independent collapse, rememb
   await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "true");
   await expect(nav.getByRole("tab", { name: "提示词模板", exact: true })).toHaveAttribute("aria-selected", "true");
   await search.fill("模型");
-  await expect(nav.getByRole("tab")).toHaveCount(7);
-  await expect(nav.getByRole("tab", { name: "执行清单", exact: true })).toBeVisible();
+  await expect(nav.getByRole("tab")).toHaveCount(6);
+  await expect(nav.getByRole("tab", { name: "执行清单", exact: true })).toHaveCount(0);
   await expect(nav.getByRole("tab", { name: "执行权限" })).toHaveCount(0);
   await expect(nav.getByRole("tab", { name: /专题记忆/ })).toBeVisible();
   await expect(nav.getByRole("tab", { name: /模型分工/ })).toBeVisible();
@@ -154,8 +155,8 @@ test("settings reopens the last page and exposes every group's pages", async () 
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   const groups = [
     ["使用偏好", ["通知与侧边栏", "对话与快捷键", "外观皮肤", "便签"]],
-    ["模型与会话", ["模型与渠道", "模型分工", "执行清单", "专题记忆", "提示词模板", "额度", "数据统计"]],
-    ["项目与权限", ["项目与目录", "工作树管理", "执行权限", "操作确认", "Git 编辑器"]],
+    ["模型与会话", ["模型与渠道", "模型分工", "专题记忆", "提示词模板", "额度", "数据统计"]],
+    ["项目与权限", ["项目与目录", "工作树管理", "操作确认", "Git 编辑器"]],
     ["工具与自动化", ["Unity 验收", "Bots", "技能展览", "MCP", "值守", "设备连接"]],
     ["系统与数据", ["网络", "功能开关", "测试功能", "数据管理"]],
   ] as const;
