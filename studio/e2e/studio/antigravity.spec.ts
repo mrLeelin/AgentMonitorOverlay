@@ -142,8 +142,8 @@ test("Antigravity settings, session conversation, and approval card work via ACP
   await screenshot(app, "studio", "antigravity-session-dark", page);
 
   // 5) 新建 Bot 的模型列表包含 Antigravity，选择后展示其权限卡片与非只读提示
-  await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
-  await page.getByRole("menu", { name: "新建机器人或群组" }).getByRole("menuitem", { name: "新建机器人", exact: true }).click();
+  await page.getByRole("button", { name: "新建机器人", exact: true }).click();
+  await page.getByRole("menu", { name: "新建机器人" }).getByRole("menuitem", { name: "新建机器人", exact: true }).click();
   const botDialog = page.getByRole("dialog", { name: "新建机器人" });
   await botDialog.getByRole("button", { name: /^选择模型/ }).click();
   await botDialog.getByRole("tab", { name: "Antigravity", exact: true }).click();

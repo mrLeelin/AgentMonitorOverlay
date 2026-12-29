@@ -110,7 +110,11 @@ test("reviews a plan: changes from the composer, then approve and leave plan mod
   await expect(plan.getByRole("button", { name: "展开全部计划" })).toBeVisible();
   const bar = page.getByTestId("plan-review-bar");
   await expect(bar).toContainText("计划待审：给导入器加上失败重试");
-  await expect(page.getByTestId("switch-permission")).toContainText("只做计划");
+  // Claude's native plan preference is not a verified receipt for this running turn.
+  const session = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find(s => s.runtime === "claude")!;
+  const planning = await session();
+  expect(planning.options.permission).toBe("plan");
+  await expect(page.getByTestId("switch-permission")).toHaveText("本轮权限未核实");
   await expect(page.getByTestId("run-status")).toContainText("等你回答");
   await screenshot(app, "stage-12", "S12-B-plan-review", page);
 
@@ -127,6 +131,8 @@ test("reviews a plan: changes from the composer, then approve and leave plan mod
   await expect(plan).toHaveAttribute("data-revised", "");
   await expect(plan).toContainText("已要求修改");
   await expect(bar).toHaveCount(0);
+  await expect.poll(session).toMatchObject({ id: planning.id, status: "idle", options: { permission: "plan" } });
+  await expect(page.getByTestId("switch-permission")).toHaveText("只读");
 
   // The revised plan, approved: the session leaves 只做计划 for 每次询问.
   await composer.fill("[[plan]] 改好了");
@@ -140,8 +146,7 @@ test("reviews a plan: changes from the composer, then approve and leave plan mod
   await expect(second).toContainText("已批准");
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-PLAN", { timeout: 60_000 });
   await expect(page.getByTestId("switch-permission")).toContainText("每次询问");
-  const state = await studio.api<StateSnapshot>("GET", "/api/state");
-  expect(state.sessions.find((s) => s.runtime === "claude")!.options.permission).toBe("default");
+  expect(await session()).toMatchObject({ id: planning.id, options: { permission: "default" } });
   // Scroll the thread (it follows the bottom until the person scrolls) so the approved plan shows.
   // Under load the answered card can still be leaving the popup: wait for the one in the thread.
   const approved = page.getByTestId("thread").getByTestId("plan-card").filter({ hasText: "已批准" }).last();

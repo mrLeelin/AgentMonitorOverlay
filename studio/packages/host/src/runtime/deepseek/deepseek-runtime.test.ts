@@ -190,7 +190,7 @@ it.each(["read-only", "full-access"])("publishes the AMO fallback plan from a %s
     await ended(s);
     expect(mock.requests[0]?.tools).toContain(name);
     expect(mock.requests[0]?.tools).toContain("mcp__amo__plan_review");
-    expect(mock.requests[0]?.body.system).toContain(`优先用 ${name} 列出执行清单`);
+    expect(mock.requests[0]?.body.system).toContain(`可用 ${name} 列出执行清单`);
     if (permission === "read-only") expect(mock.requests[0]?.tools).not.toContain("shell");
     expect(store.listItems(s.id).map(readExecutionPlan).filter(Boolean)).toMatchObject([{ steps: [{ title: "检查改动", status: "in-progress" }] }]);
     await runtime.sendMessage(s.id, "next");

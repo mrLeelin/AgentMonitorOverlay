@@ -6,7 +6,6 @@ import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
@@ -521,16 +520,17 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined, current.startedBy);
       if (current.options.permission === "read-only" && (!live.launch?.restricted || live.launch.ref !== current.runtimeRef || live.startupError)) throw unsupported("原 Pi 进程未按只读主控启动，请新开只读主控会话。");
       const { prompt: promptText, bot, delivered } = this.livePrompt(current, live, [queued.itemId], queued.text, botParts);
-      const guidance = live.amoMcp && !isManagedPeer(this.store, current) && !queued.text.trimStart().startsWith("/") ? missingWorkGuidance("pi", readExecutionPlanMode(this.store), promptText) : undefined;
+      const guidance = live.amoMcp && !isManagedPeer(this.store, current) && !queued.text.trimStart().startsWith("/") ? this.liveWorkGuidance(current, live, "pi", promptText) : undefined;
       const launch = live.launch;
       const record = launch && captureExecution(this.store, current, this.profile(current.profileId), live.transcript.turnItemId(), {
         mode: launch.restricted ? "read-only" : "full", sandbox: launch.restricted ? "pi-read-tools" : "pi-native", approval: "never", purpose,
       }, { model: live.model, effort: live.effort }, this.updateItem.bind(this));
       const acknowledge = () => record?.(launch?.ref === current.runtimeRef && !live.startupError);
       live.acknowledge = acknowledge;
-      const accepted = await live.conn.request<Value>("prompt", { message: [promptText, bot, guidance].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
+      const accepted = await live.conn.request<Value>("prompt", { message: [promptText, bot, guidance?.text].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
       acknowledge();
       delivered?.();
+      guidance?.delivered();
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);
       this.messagePurposeConsumed(sessionId, queued.itemId);
       this.emit("message-delivered", sessionId, promptText);

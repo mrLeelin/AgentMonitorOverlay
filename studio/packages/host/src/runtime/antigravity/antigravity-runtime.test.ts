@@ -376,15 +376,19 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     });
 
     const task = store.createTask({ title: "Antigravity MCP 验证", workspaceId: ws.id });
-    const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "antigravity", workspace: ws, text: "查自己 [[mcp: amo_whoami]]" });
+    const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "antigravity", workspace: ws, text: "先核对" });
     await waitFor(() => store.getSession(session.id)?.status === "idle");
-    const reply = store.listItems(session.id).find((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent");
-    expect(reply?.markdown).toContain("MCP_OK:");
-    expect(reply?.markdown).toContain("Antigravity MCP 验证");
+    expect(store.listItems(session.id).filter(i => i.type === "agent").at(-1)).toMatchObject({ markdown: expect.stringContaining("原生计划工具（没有时用 AMO 工具 session_update_plan）") });
+    expect(store.listItems(session.id).filter(i => i.type === "user").at(-1)).toMatchObject({ text: "先核对" });
     await runtime.sendMessage(session.id, "继续核对");
     await waitFor(() => store.listItems(session.id).some(i => i.type === "agent" && i.markdown.includes("继续核对") && !i.streaming));
-    expect(store.listItems(session.id).filter(i => i.type === "agent").at(-1)).toMatchObject({ markdown: expect.stringContaining("原生计划工具（没有时用 AMO 工具 session_update_plan）") });
-    expect(store.listItems(session.id).filter(i => i.type === "user").at(-1)).toMatchObject({ text: "继续核对" });
+    // Subsequent turns on the same live process do not re-append unchanged guidance.
+    expect(store.listItems(session.id).filter(i => i.type === "agent").at(-1)?.markdown).not.toContain("原生计划工具（没有时用 AMO 工具 session_update_plan）");
+    await runtime.sendMessage(session.id, "查自己 [[mcp: amo_whoami]]");
+    await waitFor(() => store.listItems(session.id).some(i => i.type === "agent" && i.markdown.includes("MCP_OK:") && !i.streaming));
+    const reply = store.listItems(session.id).find((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent" && i.markdown.includes("MCP_OK:"));
+    expect(reply?.markdown).toContain("MCP_OK:");
+    expect(reply?.markdown).toContain("Antigravity MCP 验证");
 
     const lead = store.createTask({ title: "Antigravity 主控 MCP 验证", workspaceId: ws.id, lead: true, leadMode: "local" });
     const leadSession = await runtime.startSession({ taskId: lead.id, topicId: null, profileId: PROFILE.id, workspace: ws, text: "查自己 [[ask-mcp: amo_whoami]]" });

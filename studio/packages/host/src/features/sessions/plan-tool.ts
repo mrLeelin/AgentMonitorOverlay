@@ -20,8 +20,8 @@ export function planTools(service: Pick<HostCore, "store" | "publish">, caller: 
   if (!discovering && (!source || executionPlanTool(source.runtime) !== "bridge")) return [];
   return [{
     name: PLAN_TOOL, title: "更新本轮执行清单",
-    description: (mode === "required" ? "Show a checklist before starting multi-step work." : "Optionally show a checklist, especially for long tasks, work across modules, or multiple independent deliverables.") +
-      " Use this when no native plan tool is available. Send the full ordered plan when creating or revising it, including final step statuses. Use [] to clear. Does not create or modify board tasks.",
+    description: (mode === "required" ? "Show a checklist before starting multi-step work." : "Optionally show a checklist only for long tasks, work across modules, or multiple independent deliverables.") +
+      " Use this when no native plan tool is available. Send the full ordered plan when creating or revising it, including final step statuses. Update only at major milestones or completion to avoid extra turns. Use [] to clear. Does not create or modify board tasks.",
     inputSchema: schema.shape,
     readOnly: false, autoApprove: true,
     run(args) {

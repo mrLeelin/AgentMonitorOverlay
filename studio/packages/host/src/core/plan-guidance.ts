@@ -28,7 +28,7 @@ export function planGuidance(runtime: SessionRuntime, mode: ExecutionPlanMode): 
   if (runtime === "remote") return "";
   if (mode === "off") return "不使用对话执行清单。直接处理任务，不调用清单工具，也不为清单创建看板任务。";
   if (mode === "required") return `多步任务开始前，用 ${tools[runtime]} 列出执行清单，随进度更新，结束时标明实际完成情况。简单问答和单步操作跳过。工具不可用时跳过，不为清单创建看板任务。`;
-  return `根据任务复杂度自主决定是否使用执行清单。简单任务直接执行。耗时较长、跨模块或有多个独立交付项时，优先用 ${tools[runtime]} 列出执行清单。建清单后，按实际进展调整步骤和状态，避免重复更新，结束时标明实际完成情况。工具不可用时跳过，不为清单创建看板任务。`;
+  return `根据任务复杂度自主决定是否使用执行清单。简单或常规任务直接执行。仅在耗时较长、跨模块或有多个独立交付项时，可用 ${tools[runtime]} 列出执行清单。建清单后仅在阶段切换或结束时合并更新状态，不要为每一步单独更新，结束时标明实际完成情况。工具不可用时跳过，不为清单创建看板任务。`;
 }
 
 // Some channels and Bot personas supply only part of the role card, or none at all.

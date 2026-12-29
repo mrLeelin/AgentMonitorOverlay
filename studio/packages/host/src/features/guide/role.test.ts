@@ -90,11 +90,11 @@ describe("role card (2026-10-17)", () => {
     const card = roleCardFor(service, subject);
     expect(card).toContain("自主决定是否使用执行清单");
     expect(card).not.toContain("多步任务开始前");
-    expect(card).toContain("耗时较长、跨模块或有多个独立交付项时，优先用");
+    expect(card).toContain("仅在耗时较长、跨模块或有多个独立交付项时，可用");
     expect(card).toContain(tool);
-    expect(card).toContain("按实际进展调整步骤和状态");
+    expect(card).toContain("阶段切换或结束时合并更新状态");
     expect(card).toContain("结束时标明实际完成情况");
-    expect(card).toContain("简单任务直接执行");
+    expect(card).toContain("简单或常规任务直接执行");
     expect(card).toContain("不为清单创建看板任务");
     expect(card).not.toContain("amo-plan");
     expect(card).toContain(TEST_DATA_GUIDANCE);

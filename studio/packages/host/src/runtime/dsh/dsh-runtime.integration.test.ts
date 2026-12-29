@@ -419,7 +419,7 @@ describe("DSH runtime", () => {
     const list = await items(host, s.id);
     expect(list.map((i) => i.type)).toEqual(["user", "turn", "reasoning", "agent"]);
     expect(rawReplies(list)).toEqual([`MOCK-DSH: ${LAUNCH_NOTE}你好 [[context: 4321]]`]);
-    expect(rawReplies(list)[0]).toContain("优先用 todo_write 列出执行清单");
+    expect(rawReplies(list)[0]).toContain("可用 todo_write 列出执行清单");
     expect(userRow(list, "你好 [[context: 4321]]")).toBeDefined(); // The note goes to the model only, not into the chat.
     expect(list.find((i) => i.type === "turn")).toMatchObject({ state: "completed", usage: { context: 4321, contextWindow: 1_000_000 } });
     // Tokens and speed from DSH's own log (ACP has only the context size): 400 output tokens over 2 s.

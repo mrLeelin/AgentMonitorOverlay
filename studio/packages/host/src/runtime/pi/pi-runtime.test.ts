@@ -203,6 +203,10 @@ describe("Pi sessions against a subprocess RPC peer", () => {
     await ended(lead);
     expect(replies(lead).at(-1)?.markdown).toContain("session_update_plan");
     expect(store.listItems(lead.id).find(i => i.type === "user")).toMatchObject({ text: "派工" });
+    // Subsequent turns on the same live process do not re-append unchanged guidance.
+    await runtime.sendMessage(lead.id, "继续");
+    await ended(lead);
+    expect(replies(lead).at(-1)?.markdown).not.toContain("session_update_plan");
     expect(lead.options.permission).toBe("read-only");
     expect(rows(lead).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "read-only", sandbox: "pi-read-tools", verified: true });
     expect(store.getKv(`pi-lead-readonly:${lead.id}`)?.value).toBe(lead.runtimeRef);

@@ -15,6 +15,7 @@ import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo
 import { PendingWork, StopOnce, stopInOrder } from "../core/lifecycle.js";
 import { recordCommunication } from "../store/communication.js";
 import { communicationEpoch } from "../core/communication.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "../core/plan-guidance.js";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
 // belongs to. Codex and Claude implement the same operations; a few are runtime-specific (see the comments).
@@ -1038,10 +1039,22 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
 
   // A fresh CLI/ACP process may restore a different prompt. Never reuse another process's acknowledgement.
   private readonly liveContext = new WeakMap<object, string>();
+  private readonly liveGuidance = new WeakMap<object, string>();
   private pendingContext(session: Session, live: object, value: string) {
     const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(value).digest("hex");
     if (this.liveContext.get(live) === version) return;
     return () => { this.liveContext.set(live, version); };
+  }
+
+  /** Deliver work/checklist guidance once per live process, compaction epoch, or setting change. */
+  protected liveWorkGuidance(session: Session, live: object, runtime: SessionRuntime, existing?: string | null) {
+    const mode = readExecutionPlanMode(this.store);
+    const full = missingWorkGuidance(runtime, mode);
+    if (!full) return;
+    const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(full).digest("hex");
+    if (this.liveGuidance.get(live) === version) return;
+    const text = missingWorkGuidance(runtime, mode, existing);
+    return { text: text || undefined, delivered: () => { this.liveGuidance.set(live, version); } };
   }
 
   protected async liveBotContext(session: Session, live: object) {

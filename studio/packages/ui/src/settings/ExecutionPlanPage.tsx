@@ -14,8 +14,14 @@ const choices = [
 export function ExecutionPlanPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const [pending, setPending] = useState<ExecutionPlanMode | null>(null);
   const [error, setError] = useState("");
-  if (!settings) return <p className="settings-hint">正在读取设置…</p>;
-  if (!settings.executionPlanMode) return <p className="settings-hint">当前 Host 版本不支持设置执行清单。请更新后再试。</p>;
+  if (!settings) return null;
+  if (!settings.executionPlanMode) {
+    return (
+      <SettingCard title="执行清单">
+        <div className="execution-plan-note settings-hint">当前 Host 版本不支持设置执行清单。请更新后再试。</div>
+      </SettingCard>
+    );
+  }
   async function save(mode: ExecutionPlanMode) {
     if (pending || mode === settings?.executionPlanMode) return;
     setPending(mode);
@@ -29,8 +35,8 @@ export function ExecutionPlanPage({ link, settings }: { link: HostLink; settings
     }
   }
   return (
-    <SettingCard title="规划方式" extra={<span role="status" className="settings-hint">{pending ? "正在保存…" : "选择后自动保存"}</span>}>
-      <div role="radiogroup" aria-label="规划方式" className="execution-plan-options">
+    <SettingCard title="执行清单" extra={<span role="status" className="settings-hint">{pending ? "正在保存…" : "选择后自动保存"}</span>}>
+      <div role="radiogroup" aria-label="规划方式" className="execution-plan-options" data-setting-label="执行清单">
         {choices.map(({ mode, label, hint, icon: Icon, tone }) => (
           <label className="execution-plan-option" key={mode}>
             <SettingIconBadge icon={<Icon />} tone={tone} />
@@ -45,7 +51,7 @@ export function ExecutionPlanPage({ link, settings }: { link: HostLink; settings
         ))}
       </div>
       {error && <div className="execution-plan-error" role="alert">保存失败，已恢复原设置。{error}</div>}
-      <div className="execution-plan-note settings-hint">保留历史清单。部分渠道在新会话中才会更新工具列表。</div>
+      <div className="execution-plan-note settings-hint">选择模型何时在对话里列出步骤、更新进度。所有模型渠道共用此设置，保留历史清单；部分渠道在新会话中才会更新工具列表。</div>
     </SettingCard>
   );
 }

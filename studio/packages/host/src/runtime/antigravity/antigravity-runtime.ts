@@ -5,7 +5,6 @@ import { inTurn, type AccountUsage, type ApprovalDecision, type Attachment, type
 import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
-import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
@@ -864,8 +863,8 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     const content: unknown[] = [];
     if (promptText) content.push({ type: "text", text: live.permission === "read-only" && promptText.trimStart().startsWith("/") ? `用户消息：\n${promptText}` : promptText });
     if (bot) content.push({ type: "text", text: bot });
-    const guidance = live.amoMcp && !isManagedPeer(this.store, session) && !text.trimStart().startsWith("/") && missingWorkGuidance("antigravity", readExecutionPlanMode(this.store), promptText);
-    if (guidance) content.push({ type: "text", text: guidance });
+    const guidance = live.amoMcp && !isManagedPeer(this.store, session) && !text.trimStart().startsWith("/") ? this.liveWorkGuidance(session, live, "antigravity", promptText) : undefined;
+    if (guidance?.text) content.push({ type: "text", text: guidance.text });
     if (skillReferences.length) content.push({ type: "text", text: [
       "先读取消息所引用技能的 SKILL.md，再按其中与当前请求相关的步骤执行。技能内的相对路径以 SKILL.md 所在目录为准。",
       ...new Set(skillReferences),
@@ -885,7 +884,10 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: content }, 0)
       .then((res) => {
         if (res?.stopReason && res.stopReason !== "cancelled") acknowledge();
-        if (!live.stopping && res?.stopReason !== "cancelled") delivered?.();
+        if (!live.stopping && res?.stopReason !== "cancelled") {
+          delivered?.();
+          guidance?.delivered();
+        }
         this.finishTurn(sessionId, live, res?.stopReason ?? "end_turn");
       })
       .catch((err) => this.finishTurn(sessionId, live, "error", this.explain(err).message));
