@@ -1,343 +1,376 @@
 import * as T from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { robotFactory } from "./robot.js";
+import { furnishLeisure } from "./leisure.js";
+import { bays, placement, seatsPerBay } from "./floor.js";
 
-const pi = Math.PI;
-type Node = T.Object3D;
-type Finish = string | T.Material;
+type Bay = typeof bays[number];
+const FLOOR_W=18, FLOOR_D=12.6, FLOOR_H=4.2;
 
-export function placement(slot: number) {
-  const col = slot % 4;
-  return { x: (Math.floor(slot / 8) - 1) * 14 + [-5.48, -2.02, 2.02, 5.48][col]!, z: slot % 8 < 4 ? -6.8 : -2.75, turn: col % 2 ? -.9 : 1.02 };
+function makeOfficeFloorTex() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#E6DFD5'; g.fillRect(0, 0, 512, 512);
+  const step = 64;
+  for (let x = 0; x < 512; x += step) {
+    for (let y = 0; y < 512; y += step) {
+      const alt = ((x / step) + (y / step)) % 2 === 0;
+      g.fillStyle = alt ? '#EAE3D9' : '#E2DBD0';
+      g.fillRect(x, y, step - 1, step - 1);
+      g.fillStyle = 'rgba(130, 118, 104, 0.05)';
+      for (let i = 0; i < step; i += 6) {
+        if (alt) g.fillRect(x + i, y, 1, step);
+        else g.fillRect(x, y + i, step, 1);
+      }
+    }
+  }
+  const tex = new T.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(3.2, 2.4);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
 }
 
-// 装饰壁纸没有任务信息，换成真实预览时可保留原图供撤权或过期后恢复。
-function wallpaper(zone: number, small = false) {
-  const canvas = document.createElement("canvas");
-  canvas.width = small ? 192 : 640;
-  canvas.height = canvas.width * 9 / 16;
-  const c = canvas.getContext("2d")!;
-  c.scale(canvas.width / 640, canvas.width / 640);
-  const [sky, horizon, ridge, shore] = ([
-    ["#397dba", "#ffc6a4", "#647fa0", "#16556a"],
-    ["#4745a8", "#e6b6da", "#7763a5", "#313f78"],
-    ["#189c98", "#ffe5a8", "#438c85", "#185461"],
-    ["#3a5366", "#b4ced2", "#658ba0", "#2f5668"],
-  ] as const)[zone]!;
-  const gradient = c.createLinearGradient(0, 0, 0, 243);
-  gradient.addColorStop(0, sky);
-  gradient.addColorStop(1, horizon);
-  c.fillStyle = gradient;
-  c.fillRect(0, 0, 640, 360);
-  c.fillStyle = "#fff2c7";
-  c.beginPath();
-  c.arc(455, 138, 43, 0, pi * 2);
-  c.fill();
-  function polygon(color: string, ...points: number[]) {
-    c.fillStyle = color;
-    c.beginPath();
-    for (let i = 0; i < points.length; i += 2) c.lineTo(points[i]!, points[i + 1]!);
-    c.closePath();
-    c.fill();
+function makeWoodCorridorTex() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d')!;
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = i % 2 === 0 ? '#E2C59F' : '#D8B991';
+    g.fillRect(0, i * 32, 256, 30);
   }
-  polygon(ridge, 0, 156, 83, 83, 227, 213, 318, 152, 412, 221, 560, 86, 640, 141, 640, 360, 0, 360);
-  polygon("#ffefde", 34, 126, 83, 83, 131, 126, 89, 106, 72, 123, 69, 109);
-  polygon("#ffe6d8", 506, 135, 560, 86, 616, 125, 571, 110, 552, 132, 547, 113);
-  c.fillStyle = "#87d3dc";
-  c.fillRect(0, 237, 640, 123);
-  for (let i = 0; i < 24; i++) {
-    c.fillStyle = i % 3 ? "#fff8d366" : "#d9f8ff77";
-    c.fillRect((i * 147) % 600, 241 + 5 * i, 33 + i % 4 * 11, 3);
-  }
-  polygon(shore, 0, 142, 256, 264, 98, 306, 292, 360, 0, 360);
-  polygon(shore, 640, 156, 396, 275, 564, 307, 446, 360, 640, 360);
-  for (let i = 0; i < 19; i++) {
-    const x = i * 11, y = 150 + x * .48, h = 18 + (i * 11 % 23);
-    polygon(shore, x - 11, y, x, y - h, x + 11, y);
-    polygon(shore, 640 - x - 11, y + 14, 640 - x, y - h + 14, 640 - x + 11, y + 14);
-  }
-  c.fillStyle = "white";
-  c.font = "bold 42px Arial";
-  c.textAlign = "center";
-  c.fillText("A M O", 320, 104);
-  return canvas;
+  const tex = new T.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(1.5, 4);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
 }
 
-export function furnish(stage: T.Scene, names: readonly string[], members: readonly { slot: number; color: string ;}[]) {
-  const displays: T.MeshBasicMaterial[] = [];
-  const reviewScreens: T.MeshBasicMaterial[] = [];
-  const solids = new T.Group(); stage.add(solids);
-  const materials = new Map<string, T.Material>(), shapes = new Map<string, T.BufferGeometry>();
-  const ivory = "#fff9e9", wood = "#e5ac72", ink = "#243349", white = "#ffffff", pine = "#188c78", sea = "#74d9c7", gold = "#ffb12e";
-  const texture = (canvas: HTMLCanvasElement) => {
-    const tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
-    return new T.MeshBasicMaterial({ map: tex });
-  };
-  function group(root: Node, x: number, y: number, z: number, a = 0) {
-    const g = new T.Group(); root.add(g); g.position.set(x, y, z); g.rotation.y = a; return g;
-  }
-  function mesh(root: Node, key: string, make: () => T.BufferGeometry, color: Finish, x: number, y: number, z: number) {
-    if (!shapes.has(key)) shapes.set(key, make());
-    if (typeof color === "string" && !materials.has(color)) materials.set(color, new T.MeshStandardMaterial({ color, roughness: .75 }));
-    const m = new T.Mesh(shapes.get(key), typeof color === "string" ? materials.get(color)! : color);
-    m.position.set(x, y, z); m.castShadow = m.receiveShadow = !(m.material instanceof T.MeshBasicMaterial); root.add(m); return m;
-  }
-  function box(g: Node, c: Finish, x: number, y: number, z: number, w: number, h: number, d: number, r = 0) {
-    if (r) return mesh(g, [w, h, d, r].join(), () => new RoundedBoxGeometry(w, h, d, r > .1 ? 2 : 1, r), c, x, y, z);
-    const m = mesh(g, "cube", () => new T.BoxGeometry(), c, x, y, z); m.scale.set(w, h, d); return m;
-  }
-  function ball(g: Node, c: Finish, x: number, y: number, z: number, w: number, h = w, d = w) {
-    const m = mesh(g, "sphere", () => new T.SphereGeometry(1, 14, 10), c, x, y, z); m.scale.set(w, h, d); return m;
-  }
-  function tube(g: Node, c: Finish, x: number, y: number, z: number, r: number, h: number, ratio = 1) {
-    const m = mesh(g, "tube" + ratio, () => new T.CylinderGeometry(1, ratio, 1, 18), c, x, y, z); m.scale.set(r, h, r); return m;
-  }
-  function surface(g: Node, mat: Finish, x: number, y: number, z: number, w: number, h: number) {
-    const m = mesh(g, "plane", () => new T.PlaneGeometry(), mat, x, y, z); m.scale.set(w, h, 1); return m;
-  }
-  const contact = document.createElement("canvas"); contact.width = contact.height = 128;
-  const pen = contact.getContext("2d")!, grad = pen.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grad.addColorStop(0, "#31234177"); grad.addColorStop(.54, "#301e3729"); grad.addColorStop(1, "#341e3700");
-  pen.fillStyle = grad; pen.fillRect(0, 0, 128, 128);
-  const shade = texture(contact); shade.transparent = true; shade.depthWrite = false;
-  function shadow(g: Node, x: number, y: number, z: number, w: number, h: number) {
-    surface(g, shade, x, y, z, w, h).rotation.x = -pi / 2;
-  }
-  function plant(root: Node, x: number, y: number, z: number, s: number, col = ivory) {
-    const g = group(root, x, y, z); g.scale.setScalar(s);
-    shadow(g, 0, .009, 0, 1.45, 1.45);
-    tube(g, col, 0, .3, 0, .39, .58, .78); tube(g, col, 0, .57, 0, .414, .1); tube(g, "#604037", 0, .623, 0, .35, .02);
-    for (let i = 0; i < 12; i++) {
-      const p = group(g, 0, .61, 0, i * 2.4);
-      const leaf = ball(p, ["#117866", "#498f51", "#5eb854", "#288c69", "#86c653"][i % 5]!, 0, .39 + i * .028, .47 - i * .033, .16, .572 + i * .021, .09);
-      leaf.rotation.x = 1.02 - i * .08;
-    }
-  }
-  function cup(g: Node, x: number, y: number, z: number, co: Finish) {
-    tube(g, co, x, y + .117, z, .105, .23); tube(g, "#713a26", x, y + .234, z, .087, .008);
-    mesh(g, "handle", () => new T.TorusGeometry(.064, .018, 8, 16), co, x + .104, y + .12, z);
-  }
-  function books(g: Node, x: number, y: number, z: number, n: number) {
-    for (let i = 0; i < n; i++) {
-      const h = .44 + (i * 7 % 4) * .06;
-      box(g, [pine, ivory, "#f48557", gold, "#376796"][i % 5]!, x + i * .155, y + h / 2, z, .148, h, .31, .013);
-      box(g, "#fff2c2", x + i * .155, y + h * .75, z + .157, .111, .034, .008);
-    }
-  }
-  function rooms() {
-    const palette = ["#178b82", "#5773bd", "#d77f46"];
-    const label = (g: Node, x: number, y: number, z: number, w: number, h: number, title: string, bg: string) => {
-      const sheet = document.createElement("canvas"); sheet.width = 768; sheet.height = 180;
-      const c = sheet.getContext("2d")!; c.fillStyle = bg; c.fillRect(0, 0, 768, 180);
-      c.fillStyle = "#fff"; c.font = "bold 96px Microsoft YaHei"; c.textAlign = "center"; c.fillText(title, 384, 125, 706);
-      surface(g, texture(sheet), x, y, z, w, h);
-    };
-    shadow(solids, 0, -.88, .4, 59, 32);
-    box(solids, "#41637a", 0, -.43, 0, 42.6, .72, 20.3, .31);
-    box(solids, ivory, 0, -.17, 0, 42.72, .31, 20.42, .14);
-    for (let j = 0; j < 40; j++)box(solids, j % 3 ? "#f3d4a9" : "#f9dfbc", 0, -.043, -9.75 + j * .5, 42.35, .083, .493);
-    box(solids, ivory, 0, 2, -9.86, 42.4, 4.1, .33, .125);
-    for (const x of [-21, -7, 7, 21]) {
-      box(solids, ivory, x, 1.37, -5.34, .23, 2.76, 9.06, .09);
-      box(solids, "#bde1ed", x, 1.4, -5.34, .25, 1.87, 8.4);
-      for (let j = 0; j < 5; j++)box(solids, white, x, 1.4, -9.52 + j * 2.1, .28, 2.2, .088);
-    }
-    for (let j = 0; j < 3; j++) {
-      const name = names[j]?.trim();
-      const g = group(solids, (j - 1) * 14, 0, 0), color = name ? palette[j]! : "#778b9c";
-      box(g, name ? ["#78beba", "#93a9d7", "#efb379"][j]! : "#b5c8ce", 0, .012, -4.7, 13.25, .034, 8.04);
-      box(g, ivory, 0, .032, -4.7, 1.33, .008, 8.05);
-      box(g, color, 0, 2, -9.61, 6.65, 3.93, .21, .082);
-      const display = texture(wallpaper(name ? j : 3));
-      displays.push(display);
-      surface(g, display, 0, 2, -9.49, 6.26, 3.51);
-      for (const side of [-1, 1]) {
-        box(g, wood, side * 4.99, 1.29, -9.32, 2.97, 2.55, .71, .08);
-        for (const h of [.42, 1.17, 1.92]) {
-          box(g, "#925f42", side * 4.99, h + .3, -8.954, 2.71, .61, .04);
-          books(g, side * 4.99 - 1.14, h, -8.778, 6);
-          plant(g, side * 4.99 + .65, h, -8.77, .38, sea);
-        }
-        plant(g, side * 6.25, 0, -.97, .88);
-        box(g, color, side * 4.39, .398, -.57, 4.03, .791, .31, .073);
-        label(g, side * 4.39, .43, -.404, 3.11, .63, side === 1 ? "AMO   /   0" + (j + 1) : (name || "未启用"), color);
-      }
-      box(g, color, 0, .002, .11, 13.95, .01, .097);
-    }
-    // 保持两排房间之间的巡视通道畅通。
-    box(solids, "#f9f6e9", 0, .004, 1.88, 42.25, .014, 3.04);
-    for (let i = -20; i <= 20; i++)box(solids, "#e3c496", i, .014, 1.88, .48, .012, .054);
-    function sofa(g: Node, x: number, z: number, a: number, color: string) {
-      const s = group(g, x, 0, z, a);
-      shadow(s, 0, .065, 0, 5.1, 2.8);
-      box(s, color, 0, .38, 0, 3.7, .6, 1.43, .25); box(s, color, 0, .89, -.54, 3.72, 1.42, .45, .192);
-      for (const k of [-1, 1]) {
-        box(s, color, k * 1.64, .71, 0, .42, .94, 1.45, .19);
-        box(s, ivory, k * .98, 1, -.128, .68, .63, .27, .12).rotation.z = k * .22;
-      }
-    }
-    const zones = ["创意会议室", "咖啡角", "中央大厅", "验收中心", "主控办公室"];
-    for (let i = 0; i < 5; i++) {
-      const g = group(solids, (i - 2) * 8.4, 0, 6.82);
-      const accent = ["#287f82", "#c97740", "#163b50", "#4863ab", "#257760"][i]!;
-      box(g, ["#a1d4ca", "#f0c69d", "#d3e6e5", "#a2bbde", "#a5cebc"][i]!, 0, .019, 0, 8.08, .036, 6.13);
-      if (i === 2 || i === 4) {
-        box(g, accent, 0, 1.4, -2.88, 5.65, 2.82, .26, .094);
-        label(g, 0, 2.05, -2.733, 4.58, 1.13, i === 2 ? "A M O" : zones[i]!, accent);
-        const back = group(g, 0, 1.56, -3.022, pi); label(back, 0, 0, 0, 4.54, 1.06, zones[i]!, accent);
-      }
-      box(g, accent, 0, .038, 2.61, 4.5, .03, .89);
-      const plaque = group(g, 0, .068, 2.61); plaque.rotation.x = -pi / 2;
-      label(plaque, 0, 0, 0, 4.4, .8, zones[i]!, accent);
-      if (i !== 4) box(g, ivory, 4.19, .69, .21, .19, 1.43, 5.61, .073);
-      plant(g, -3.43, 0, 1.54, .81); plant(g, 3.38, 0, -1.97, .95, gold);
-      if (i === 0) {
-        box(g, wood, 0, .86, -.16, 5.15, .21, 1.72, .104);
-        for (const sign of [-1, 1]) {
-          box(g, ink, sign * 1.95, .435, -.16, .15, .85, 1.08);
-          for (const x of [-1.72, 0, 1.72]) {
-            tube(g, ink, x, .34, sign * 1.52 - .16, .147, .64);
-            box(g, accent, x, .62, sign * 1.52 - .16, .93, .24, .93, .101);
-            box(g, accent, x, .99, sign * 1.94 - .16, .93, .99, .19, .081); cup(g, x, .975, sign * .51 - .16, ivory);
-          }
-        }
-      } else if (i === 1) {
-        sofa(g, -2.01, -.07, pi / 2, "#f69a47"); sofa(g, 2.01, -.07, -pi / 2, "#ef9358");
-        tube(g, wood, 0, .45, 0, .94, .77, .76); plant(g, 0, .84, 0, .55);
-      } else if (i === 3) {
-        for (const k of [-1, 1]) {
-          box(g, ink, k * 1.37, 1.25, -1.33, 2.72, 1.65, .21, .09);
-          const monitor = texture(wallpaper(k === 1 ? 1 : 0));
-          reviewScreens.push(monitor);
-          surface(g, monitor, k * 1.37, 1.25, -1.21, 2.55, 1.43);
-          tube(g, ink, k * 1.37, .32, -1.33, .14, .6);
-        }
-        sofa(g, 0, 1.25, pi, "#4667a6");
-      } else {
-        box(g, wood, 0, .66, .25, 5.33, 1.2, 1.34, .144);
-        box(g, ivory, 0, 1.267, .25, 5.55, .159, 1.49, .075);
-        label(g, 0, .692, .931, 3.79, .747, i === 2 ? "AMO  STUDIO" : "主控办公室", accent);
-        plant(g, 2, 1.35, .2, .525); cup(g, -1.7, 1.35, .25, accent);
-        box(g, ink, 0, 1.76, .189, 1.6, .79, .151, .071);
-        surface(g, texture(wallpaper(3, true)), 0, 1.76, .275, 1.49, .697);
-      }
-    }
-  }
-  rooms();
-  // 头壳、耳机和天线相对头部不动。共用同色头壳，眼睛仍可独立眨动。
-  const helmets = new Map<string, T.BufferGeometry>();
-  const enamel = new T.MeshStandardMaterial({ roughness: .75, vertexColors: true });
-  function joinHelmet(head: T.Group, color: string) {
-    const parts = head.children.filter((item): item is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> =>
-      item instanceof T.Mesh && item.material instanceof T.MeshStandardMaterial);
-    let geometry = helmets.get(color);
-    if (!geometry) {
-      geometry = mergeGeometries(parts.map(part => {
-        part.updateMatrix();
-        const shape = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
-        shape.applyMatrix4(part.matrix);
-        const colors = new T.BufferAttribute(new Float32Array(shape.getAttribute("position").count * 3), 3);
-        for (let i = 0; i < colors.count; i++) part.material.color.toArray(colors.array, i * 3);
-        return shape.setAttribute("color", colors);
-      }));
-      helmets.set(color, geometry);
-    }
-    head.remove(...parts);
-    const shell = new T.Mesh(geometry, enamel);
-    shell.receiveShadow = true;
-    head.add(shell);
-  }
-  const actors = members.map(({ slot, color }) => {
-    const { x, z, turn } = placement(slot);
-    const seat = group(solids, x, 0, z, turn);
-    const desk = group(seat, 0, 0, .85);
-    shadow(desk, 0, .054, -.351, 4.16, 3.18);
-    for (const dx of [-1.04, 1.04]) {
-      box(desk, ivory, dx, .479, 0, .117, .85, .748, .037);
-      box(desk, "#8798a7", dx, .097, 0, .182, .083, .887, .032);
-    }
-    box(desk, wood, 0, .923, 0, 2.58, .146, 1.046, .069);
-    box(desk, ivory, 0, .985, 0, 2.61, .096, 1.068, .042);
-    box(desk, "#364664", 0, 1.042, -.27, 1.3, .023, .44, .011);
-    box(desk, "#8798a7", -.12, 1.08, -.257, .84, .064, .267, .029);
-    for (let k = 0; k < 3; k++) for (let n = 0; n < 9; n++)box(desk, white, n * .088 - .472, 1.117, -.33 + k * .073, .07, .016, .052);
-    ball(desk, color, .447, 1.094, -.274, .084, .059, .11);
-    const panel = group(desk, turn > 0 ? .447 : -.414, 1.036, .298, pi + Math.sign(turn) * .46);
-    box(panel, ink, 0, .036, 0, .54, .07, .273, .034); box(panel, ink, 0, .243, 0, .13, .45, .094);
-    box(panel, ink, 0, .725, 0, 1.427, .913, .124, .059);
-    box(panel, "#49576c", 0, .733, -.072, .711, .404, .084, .041);
-    box(panel, color, 0, .741, -.121, .213, .052, .018);
-    const screen = texture(wallpaper(Math.floor(slot / 8), true));
-    surface(panel, screen, 0, .748, .065, 1.32, .7425);
-    plant(desk, -Math.sign(turn) * .959, 1.036, .227, .351, color);
-    cup(desk, Math.sign(turn) * .985, 1.036, -.232, color);
-    tube(seat, "#374862", 0, .164, 0, .483, .129); tube(seat, ink, 0, .369, 0, .145, .45);
-    box(seat, "#354561", 0, .566, 0, 1.105, .245, 1.058, .12);
-    box(seat, "#34485c", 0, .899, -.421, 1.041, .825, .235, .107);
-    const bot = group(stage, x, 0, z, turn);
-    box(bot, color, 0, 1.064, 0, .81, .792, .655, .249);
-    box(bot, ivory, 0, 1.05, .272, .521, .463, .212, .1);
-    const head = group(bot, 0, 1.772, .018);
-    box(head, ivory, 0, 0, 0, 1.29, 1.046, 1.047, .368);
-    box(head, "#14233a", 0, .009, .336, 1.157, .81, .533, .257);
-    const light = new T.MeshBasicMaterial({ color: slot % 4 === 0 ? "#ffdf88" : slot % 4 === 2 ? "#7affd1" : "#9eefff" });
-    const eyes = [-1, 1].map(dir => {
-      const pad = tube(head, color, dir * .644, -.01, 0, .286, .162); pad.rotation.z = pi / 2;
-      tube(head, ivory, dir * .735, -.01, 0, .144, .034).rotation.z = pi / 2;
-      ball(head, "#ed8677", dir * .332, -.157, .581, .071, .026, .029);
-      return ball(head, light, dir * .212, .075, .602, .059, .12, .027);
-    });
-    box(head, light, 0, -.105, .61, .113, .026, .023, .011);
-    tube(head, ink, 0, .611, 0, .028, .218);
-    ball(head, color, 0, .737, 0, .105);
-    joinHelmet(head, color);
-    const arms = [-1, 1].map(dir => {
-      const arm = group(bot, dir * .45, 1.215, .139);
-      box(arm, ivory, 0, 0, .19, .234, .255, .511, .113);
-      ball(arm, color, 0, 0, .433, .135);
-      return arm;
-    });
-    const legs = [-1, 1].map(dir => {
-      const leg = group(bot, dir * .203, .78, 0);
-      tube(leg, ink, 0, -.284, 0, .106, .57);
-      box(leg, ivory, 0, -.55, .065, .327, .268, .46, .114);
-      leg.visible = false;
-      return leg;
-    });
-    const mug = group(arms[1]!, 0, .04, .49);
-    mug.visible = false;
-    cup(mug, 0, 0, 0, "#ffb83a");
-    const shadeNode = group(bot, 0, 0, 0);
-    shadeNode.visible = false;
-    shadow(shadeNode, 0, .082, 0, 1.91, 1.54);
-    bot.traverse(obj => { if (obj instanceof T.Mesh) obj.castShadow = false; });
-    return { bot, head, eyes, arms, seat, screen, legs, mug, shadeNode };
+function makeMonitorTex(accentHex:string) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 144;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#242936'; g.fillRect(0, 0, 256, 144);
+  g.fillStyle = '#2F3647'; g.fillRect(0, 0, 48, 144);
+  g.fillStyle = accentHex; g.fillRect(10, 14, 28, 8);
+  g.fillStyle = '#89B4FA'; g.fillRect(62, 18, 115, 8);
+  g.fillStyle = '#F9E2AF'; g.fillRect(62, 36, 152, 8);
+  g.fillStyle = '#A6E3A1'; g.fillRect(62, 54, 96, 8);
+  g.fillStyle = '#F5C2E7'; g.fillRect(62, 72, 134, 8);
+  g.fillStyle = '#94E2D5'; g.fillRect(62, 90, 120, 8);
+  g.fillStyle = '#585B70'; g.fillRect(62, 112, 170, 18);
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
+function makeMeetingScreenTex() {
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#FAF8F4'; g.fillRect(0, 0, 320, 180);
+  g.fillStyle = '#3F5D78'; g.fillRect(0, 0, 320, 30);
+  g.fillStyle = '#FFFFFF'; g.font = 'bold 14px sans-serif';
+  g.fillText('AMO Weekly Sync · 进度同步', 14, 20);
+  ([['#6E9BC2', 140], ['#E6A15C', 195], ['#7CB490', 165], ['#D88DA3', 110]] as const).forEach(([col, w], i) => {
+    g.fillStyle = col; g.fillRect(28, 48 + i * 28, w, 16);
   });
-  // 跨桌合批键帽、书架和植物。需要独立移动的关节及可换图的屏幕保留各自的对象。
-  function batchGroup(root: Node) {
-    const inverse = root.matrixWorld.clone().invert();
-    const instancePaint = new T.MeshStandardMaterial({ roughness: .75 });
-    const batches = new Map<string, T.Mesh[]>();
-    root.traverse(obj => {
-      if (!(obj instanceof T.Mesh)) return;
-      const key = obj.geometry.uuid + (obj.material instanceof T.MeshStandardMaterial ? "" : obj.material.uuid);
-      const batch = batches.get(key) ?? []; batch.push(obj); batches.set(key, batch);
-    });
-    for (const batch of batches.values()) {
-      if (batch.length < 3) continue;
-      const sample = batch[0]!;
-      const painted = sample.material instanceof T.MeshStandardMaterial;
-      const bundle = new T.InstancedMesh(sample.geometry, painted ? instancePaint : sample.material, batch.length);
-      bundle.castShadow = sample.castShadow; bundle.receiveShadow = sample.receiveShadow;
-      batch.forEach((m, i) => {
-        bundle.setMatrixAt(i, m.matrixWorld.clone().premultiply(inverse));
-        if (painted) bundle.setColorAt(i, (m.material as T.MeshStandardMaterial).color);
-        m.removeFromParent();
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
+function makeBrandSignTex(text:string, sub:string) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 192;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#3B4D5E'; g.fillRect(0, 0, 512, 192);
+  g.fillStyle = '#FFF9F0'; g.font = '700 68px -apple-system, BlinkMacSystemFont, sans-serif';
+  g.textAlign = 'center'; g.fillText(text, 256, 102, 490);
+  g.fillStyle = '#C9D8E6'; g.font = '500 22px -apple-system, BlinkMacSystemFont, sans-serif';
+  g.fillText(sub, 256, 145, 486);
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
+export function furnish(scene:T.Scene, names:readonly string[], members:readonly { id:string; slot:number; color:string }[], page=0) {
+    const displays:T.MeshBasicMaterial[]=[];
+    const review=new T.MeshStandardMaterial({map:makeMeetingScreenTex(),roughness:.3});
+    const officeLights:T.PointLight[]=[];
+    const sharedFloorTex = makeOfficeFloorTex();
+    const sharedWoodTex = makeWoodCorridorTex();
+
+    const wallMat = new T.MeshStandardMaterial({ color: 0xF5F1EA, roughness: 0.88 });
+    const trimMat = new T.MeshStandardMaterial({ color: 0xCBB195, roughness: 0.72 });
+    const oakMat = new T.MeshStandardMaterial({ color: 0xE2C199, roughness: 0.62 });
+    const deskWhiteMat = new T.MeshStandardMaterial({ color: 0xFAF7F2, roughness: 0.55 });
+    const metalMat = new T.MeshStandardMaterial({ color: 0x5A616E, roughness: 0.42, metalness: 0.35 });
+    const glassMat = new T.MeshPhysicalMaterial({ color: 0xE6F4FA, transparent: true, opacity: 0.24, roughness: 0.1 });
+    const fixtures:T.Mesh<T.BoxGeometry,T.MeshStandardMaterial>[] = [];
+
+    function buildWorkstationBay(cfg: Bay, index: number) {
+      const bayGroup = new T.Group();
+      const screens: T.MeshStandardMaterial[] = [];
+
+      const deskTop = new T.Mesh(new T.BoxGeometry(3.65, 0.09, 1.56), deskWhiteMat);
+      deskTop.position.set(0, 0.84, 0); deskTop.castShadow = true; deskTop.receiveShadow = true;
+      bayGroup.add(deskTop);
+
+      [-1.72, 0, 1.72].forEach(lx => {
+        const legL = new T.Mesh(new T.BoxGeometry(0.07, 0.82, 0.07), oakMat);
+        legL.position.set(lx, 0.41, -0.7); legL.castShadow = true;
+        const legR = legL.clone(); legR.position.z = 0.7;
+        bayGroup.add(legL, legR);
       });
-      root.add(bundle);
+
+      const display = new T.MeshBasicMaterial({map:makeBrandSignTex(names[index]!, "AMO STUDIO")});
+      displays.push(display);
+      const sign = new T.Mesh(new T.PlaneGeometry(1.34,.5),display);
+      sign.position.set(0,.46,0);
+      sign.position.x = -2.285;
+      sign.rotation.y = -Math.PI/2;
+      bayGroup.add(sign);
+      const screenMat = new T.MeshStandardMaterial({ color: cfg.color, roughness: 0.92 });
+      const centerDiv = new T.Mesh(new T.BoxGeometry(3.58, 0.42, 0.06), screenMat);
+      centerDiv.position.set(0, 1.09, 0); centerDiv.castShadow = true;
+      bayGroup.add(centerDiv);
+      [-0.6, 0.6].forEach(dx => {
+        const subDiv = new T.Mesh(new T.BoxGeometry(0.05, 0.30, 1.48), screenMat);
+        subDiv.position.set(dx, 1.03, 0);
+        bayGroup.add(subDiv);
+      });
+
+      const chairMat = new T.MeshStandardMaterial({ color: 0x4A5260, roughness: 0.8 });
+      const xs = [-1.2, 0, 1.2];
+      const rows = [
+        { z: -0.34, chairZ: -1.08, sitZ: -1.04, entryZ: -1.78, rotY: 0, monRot: Math.PI },
+        { z:  0.34, chairZ:  1.08, sitZ:  1.04, entryZ:  1.78, rotY: Math.PI, monRot: 0 }
+      ];
+
+      rows.forEach(row => {
+        xs.forEach(ox => {
+          const mon = new T.Group();
+          const stand = new T.Mesh(new T.BoxGeometry(0.06, 0.2, 0.06), metalMat);
+          stand.position.y = 0.1;
+          const panel = new T.Mesh(new T.BoxGeometry(0.64, 0.36, 0.04), metalMat);
+          panel.position.y = 0.34; panel.castShadow = true;
+          const monMat = new T.MeshStandardMaterial({ map: makeMonitorTex("#"+cfg.color.toString(16).padStart(6,"0")), emissive:cfg.color, emissiveIntensity:.16, roughness:.25 });
+          screens.push(monMat);
+          const scr = new T.Mesh(new T.PlaneGeometry(0.58, 0.31), monMat);
+          scr.position.set(0, 0.34, 0.025);
+          const kb = new T.Mesh(new T.BoxGeometry(0.34, 0.02, 0.12), new T.MeshStandardMaterial({ color: 0xEFECE6 }));
+          kb.position.set(0, 0.015, 0.24);
+          mon.add(stand, panel, scr, kb);
+          mon.position.set(ox, 0.885, row.z * 0.45);
+          mon.rotation.y = row.monRot;
+          bayGroup.add(mon);
+
+          // 人体工学椅（椅背在身外侧，确保员工坐进坐垫不穿椅背）
+          const ch = new T.Group();
+          const cSeat = new T.Mesh(new T.BoxGeometry(0.46, 0.07, 0.44), chairMat);
+          cSeat.position.y = 0.44; cSeat.castShadow = true;
+          const cBack = new T.Mesh(new T.BoxGeometry(0.42, 0.48, 0.06), chairMat);
+          cBack.position.set(0, 0.72, -0.23); cBack.castShadow = true;
+          const cPost = new T.Mesh(new T.CylinderGeometry(0.035, 0.035, 0.40, 8), metalMat);
+          cPost.position.y = 0.22;
+          const cBase = new T.Mesh(new T.CylinderGeometry(0.22, 0.24, 0.05, 10), metalMat);
+          cBase.position.y = 0.04;
+          ch.add(cSeat, cBack, cPost, cBase);
+          ch.position.set(ox, 0, row.chairZ);
+          ch.rotation.y = row.rotY;
+          bayGroup.add(ch);
+
+        });
+      });
+
+      // 端头矮柜 + 绿植软隔断
+      const cab = new T.Mesh(new T.BoxGeometry(0.44, 0.84, 1.46), oakMat);
+      cab.position.set(-2.06, 0.42, 0); cab.castShadow = true;
+      bayGroup.add(cab);
+      for (let i = 0; i < 3; i++) {
+        const bush = new T.Mesh(
+          new T.DodecahedronGeometry(0.17, 1),
+          new T.MeshStandardMaterial({ color: i % 2 === 0 ? 0x6CA874 : 0x84BF88, roughness: 0.78 })
+        );
+        bush.position.set(-2.06, 0.98, -0.44 + i * 0.44);
+        bayGroup.add(bush);
+      }
+
+      // 头顶暖白长条吊灯
+      const lampBarMat = new T.MeshStandardMaterial({ color: 0xFFF7E8, emissive: 0xFFD99E, emissiveIntensity: 0.35 });
+
+      const bar = new T.Mesh(new T.BoxGeometry(3.1, 0.06, 0.14), lampBarMat);
+      bar.position.set(0, 3.15, 0);
+      fixtures.push(bar);
+      bayGroup.add(bar);
+      const pt = new T.PointLight(0xFFD79A, 0.2, 6.4, 1.6);
+      pt.position.set(cfg.cx, 3.0, cfg.cz);
+
+      bayGroup.position.set(cfg.cx, 0, cfg.cz);
+      return { group: bayGroup, screens, light: pt, cfg };
     }
-  }
-  stage.updateMatrixWorld(true);
-  batchGroup(solids);
-  return { actors, displays, reviewScreens };
+
+    function buildReservedPad(cfg: Bay) {
+      const g = new T.Group();
+      const pad = new T.Mesh(
+        new T.PlaneGeometry(3.8, 2.4),
+        new T.MeshBasicMaterial({ color: 0xD5CCC0, transparent: true, opacity: 0.35 })
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(cfg.cx, 0.055, cfg.cz);
+      g.add(pad);
+      return g;
+    }
+
+    function buildFloorStructure(floorNum: number) {
+      const root = new T.Group();
+
+      const slab = new T.Mesh(
+        new T.BoxGeometry(FLOOR_W + 0.5, 0.45, FLOOR_D + 0.5),
+        new T.MeshStandardMaterial({ color: 0x7A746C, roughness: 0.85 })
+      );
+      slab.position.set(0, -0.23, 0); slab.receiveShadow = true;
+      root.add(slab);
+
+      const floorMesh = new T.Mesh(
+        new T.BoxGeometry(FLOOR_W, 0.06, FLOOR_D),
+        new T.MeshStandardMaterial({ map: sharedFloorTex, roughness: 0.85 })
+      );
+      floorMesh.receiveShadow = true;
+      root.add(floorMesh);
+
+      // 主通道原木动线
+      const corridor = new T.Mesh(
+        new T.BoxGeometry(1.55, 0.07, FLOOR_D - 0.2),
+        new T.MeshStandardMaterial({ map: sharedWoodTex, roughness: 0.65 })
+      );
+      corridor.position.set(-3.65, 0.01, 0); corridor.receiveShadow = true;
+      root.add(corridor);
+
+      // 后墙 + 左墙落地幕墙窗
+      const backWall = new T.Mesh(new T.BoxGeometry(FLOOR_W + 0.3, FLOOR_H, 0.3), wallMat);
+      backWall.position.set(-0.15, FLOOR_H / 2, -FLOOR_D / 2 - 0.15);
+      backWall.receiveShadow = true; backWall.castShadow = true;
+      root.add(backWall);
+
+      const leftBottom = new T.Mesh(new T.BoxGeometry(0.3, 0.55, FLOOR_D), wallMat);
+      leftBottom.position.set(-FLOOR_W / 2 - 0.15, 0.275, 0);
+      const leftTop = new T.Mesh(new T.BoxGeometry(0.3, 0.45, FLOOR_D), wallMat);
+      leftTop.position.set(-FLOOR_W / 2 - 0.15, FLOOR_H - 0.225, 0);
+      root.add(leftBottom, leftTop);
+      [-6.0, -2.0, 2.0, 6.0].forEach(pz => {
+        const mullion = new T.Mesh(new T.BoxGeometry(0.28, FLOOR_H, 0.18), trimMat);
+        mullion.position.set(-FLOOR_W / 2 - 0.15, FLOOR_H / 2, pz);
+        root.add(mullion);
+      });
+      const leftGlass = new T.Mesh(new T.PlaneGeometry(FLOOR_D, FLOOR_H - 1.0), glassMat);
+      leftGlass.rotation.y = Math.PI / 2;
+      leftGlass.position.set(-FLOOR_W / 2 - 0.15, FLOOR_H / 2 + 0.05, 0);
+      root.add(leftGlass);
+
+      const mrGroup = new T.Group();
+      const mrGlassFront = new T.Mesh(new T.BoxGeometry(4.2, 2.9, 0.06), glassMat);
+      mrGlassFront.position.set(-6.75, 1.45, -0.85);
+      // 右侧玻璃墙只铺 z ∈ [-6.2, -2.2]，留出 1.35m 宽的真实门洞
+      const mrGlassRight = new T.Mesh(new T.BoxGeometry(0.06, 2.9, 4.0), glassMat);
+      mrGlassRight.position.set(-4.62, 1.45, -4.25);
+      // 门扇沿内墙打开，和寻路网格保留同一条通道。
+      const mrDoor = new T.Mesh(new T.BoxGeometry(0.05, 2.4, 1.05), glassMat);
+      mrDoor.position.set(-5.15, 1.2, -2.27);
+      mrDoor.rotation.y = Math.PI / 2;
+      const mrFrameTop1 = new T.Mesh(new T.BoxGeometry(4.25, 0.08, 0.09), metalMat);
+      mrFrameTop1.position.set(-6.75, 2.9, -0.85);
+      const mrFrameTop2 = new T.Mesh(new T.BoxGeometry(0.09, 0.08, 5.4), metalMat);
+      mrFrameTop2.position.set(-4.62, 2.9, -3.55);
+
+      const mTable = new T.Mesh(new T.BoxGeometry(2.3, 0.09, 1.15), oakMat);
+      mTable.position.set(-6.65, 0.82, -3.5); mTable.castShadow = true;
+      const mLeg = new T.Mesh(new T.BoxGeometry(1.5, 0.8, 0.28), metalMat);
+      mLeg.position.set(-6.65, 0.4, -3.5);
+      const mScreen = new T.Mesh(new T.BoxGeometry(2.1, 1.25, 0.06), review);
+      mScreen.position.set(-6.65, 2.05, -FLOOR_D / 2 + 0.05);
+      mrGroup.add(mrGlassFront, mrGlassRight, mrDoor, mrFrameTop1, mrFrameTop2, mTable, mLeg, mScreen);
+      root.add(mrGroup);
+
+      // 1F 前台 / 2F 电梯厅
+      if (floorNum === 1) {
+        const recDesk = new T.Mesh(new T.BoxGeometry(2.4, 1.05, 0.78), deskWhiteMat);
+        recDesk.position.set(-6.45, 0.525, 2.6); recDesk.castShadow = true;
+        const recTop = new T.Mesh(new T.BoxGeometry(2.48, 0.08, 0.86), oakMat);
+        recTop.position.set(-6.45, 1.06, 2.6);
+        const brandWall = new T.Mesh(new T.BoxGeometry(2.8, 2.3, 0.16), new T.MeshStandardMaterial({ color: 0x3B4D5E, roughness: 0.7 }));
+        brandWall.position.set(-6.45, 1.15, 1.25); brandWall.castShadow = true;
+        const brandSign = new T.Mesh(new T.PlaneGeometry(2.4, 0.9), new T.MeshBasicMaterial({ map: makeBrandSignTex('AMO', 'STUDIO OFFICE') }));
+        brandSign.position.set(-6.45, 1.55, 1.34);
+        const gateL = new T.Mesh(new T.BoxGeometry(0.18, 0.9, 0.65), metalMat);
+        gateL.position.set(-4.75, 0.45, 4.4);
+        root.add(recDesk, recTop, brandWall, brandSign, gateL);
+      } else {
+        const elevWall = new T.Mesh(new T.BoxGeometry(3.1, 3.1, 0.3), new T.MeshStandardMaterial({ color: 0xE7DFD3, roughness: 0.75 }));
+        elevWall.position.set(-6.4, 1.55, 1.4);
+        const goldMat = new T.MeshStandardMaterial({ color: 0xC9B08A, roughness: 0.35, metalness: 0.55 });
+        const doorL = new T.Mesh(new T.BoxGeometry(0.95, 2.35, 0.06), goldMat);
+        doorL.position.set(-6.95, 1.18, 1.57);
+        const doorR = doorL.clone(); doorR.position.x = -5.85;
+        const sign2F = new T.Mesh(new T.PlaneGeometry(0.95, 0.36), new T.MeshBasicMaterial({ map: makeBrandSignTex(floorNum+'F', 'AMO STUDIO') }));
+        sign2F.position.set(-6.4, 2.65, 1.57);
+        root.add(elevWall, doorL, doorR, sign2F);
+      }
+
+      // 茶水间与打印机
+      const pantryCounter = new T.Mesh(new T.BoxGeometry(2.8, 0.92, 0.72), oakMat);
+      pantryCounter.position.set(7.0, 0.46, -5.65); pantryCounter.castShadow = true;
+      const coffeeMach = new T.Mesh(new T.BoxGeometry(0.46, 0.48, 0.48), new T.MeshStandardMaterial({ color: 0x3D404A, roughness: 0.4 }));
+      coffeeMach.position.set(6.3, 1.16, -5.65);
+      const waterDisp = new T.Mesh(new T.BoxGeometry(0.45, 0.95, 0.45), deskWhiteMat);
+      waterDisp.position.set(8.15, 0.48, -5.65);
+      const waterJug = new T.Mesh(new T.CylinderGeometry(0.18, 0.18, 0.46, 14), new T.MeshPhysicalMaterial({ color: 0x99D6F7, transparent: true, opacity: 0.72 }));
+      waterJug.position.set(8.15, 1.18, -5.65);
+
+      const printer = new T.Mesh(new T.BoxGeometry(0.76, 0.96, 0.68), new T.MeshStandardMaterial({ color: 0xEAECEF, roughness: 0.45 }));
+      printer.position.set(8.1, 0.48, 0.0); printer.castShadow = true;
+      const printerTop = new T.Mesh(new T.BoxGeometry(0.72, 0.14, 0.62), metalMat);
+      printerTop.position.set(8.1, 1.02, 0.0);
+
+      root.add(pantryCounter, coffeeMach, waterDisp, waterJug, printer, printerTop);
+
+      const islands = bays.map((cfg,index) => {
+        if(index>=names.length) {
+          if(index<2)root.add(buildReservedPad(cfg));
+          return;
+        }
+        const built = buildWorkstationBay(cfg,index);
+        root.add(built.group,built.light);
+        officeLights.push(built.light);
+        return built;
+      });
+
+      const mrLight = new T.PointLight(0xFFE1B0, 0.25, 6.5, 1.6);
+      mrLight.position.set(-6.5, 2.8, -3.4);
+      root.add(mrLight);
+      officeLights.push(mrLight);
+
+      return { root, islands };
+    }
+
+    const {root,islands}=buildFloorStructure(page+1);
+    const leisure=furnishLeisure(root,names.length);
+    officeLights.push(leisure.light);
+    scene.add(root);
+    const robots=robotFactory();
+    const actors=members.map(({id,slot,color})=>{
+      const seat=placement(slot);
+      const bot=new T.Group();
+      bot.scale.setScalar(1/1.8);
+      bot.position.set(seat.x,.18,seat.z);
+      bot.rotation.y=seat.turn;
+      scene.add(bot);
+      const model=robots.build(bot,id,color);
+      const screen=islands[Math.floor(slot/seatsPerBay)]!.screens[slot%seatsPerBay]!;
+      const mug=new T.Group();
+      model.arms[1]!.add(mug);
+      mug.position.set(0,-.16,.156);
+      const cup=new T.Mesh(new T.CylinderGeometry(.063,.048,.143,16),deskWhiteMat);
+      const coffee=new T.Mesh(new T.CircleGeometry(.054,16),new T.MeshStandardMaterial({color:0x65412b}));
+      coffee.rotation.x=-Math.PI/2;
+      coffee.position.y=.072;
+      mug.add(cup,coffee);
+      const shadeNode=new T.Mesh(new T.RingGeometry(.63,.792,32),new T.MeshBasicMaterial({color:0x5c7c99,side:T.DoubleSide,transparent:true,opacity:.85}));
+      shadeNode.rotation.x=-Math.PI/2;
+      shadeNode.position.y=.09;
+      bot.add(shadeNode);
+      return { ...model,bot,screen,mug,shadeNode };
+    });
+    return {actors,displays,reviewScreens:[review],expressions:robots.expressions,officeLights,fixtures,leisure};
 }

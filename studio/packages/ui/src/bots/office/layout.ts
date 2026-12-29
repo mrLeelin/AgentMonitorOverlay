@@ -1,3 +1,4 @@
+import { bays, floorGrid, leisureAreas, seatsPerBay } from "./floor.js";
 import type { BotGroup, BotGroupPost } from "@amo-studio/protocol";
 import type { BotNavStatus } from "../botNavStatus.js";
 
@@ -54,52 +55,99 @@ export function roomsFor(ids: string[], groups: readonly BotGroup[], homes: Read
     const members = group.memberIds.filter(id => visible.has(id));
     const seats = ids.filter(id => homes.get(id) === group.id);
     if (!group.id && !seats.length && groups.length) continue;
-    for (let offset = 0; offset < Math.max(seats.length,1); offset += 8) {
-      const suffix = seats.length > 8 ? " · " + (offset / 8 + 1) : "";
-      rooms.push({ name:group.name + suffix, group:group.id, seats:seats.slice(offset,offset+8), members });
+    for (let offset = 0; offset < Math.max(seats.length,1); offset += seatsPerBay) {
+      const suffix = seats.length > seatsPerBay ? " · " + (offset / seatsPerBay + 1) : "";
+      rooms.push({ name:group.name + suffix, group:group.id, seats:seats.slice(offset,offset+seatsPerBay), members });
     }
   }
   return rooms;
 }
 
-export type Destination = "desk" | "meeting" | "review" | "coffee" | "visit";
+export type Destination = "desk" | "meeting" | "review" | "coffee" | "visit" | "sofa" | "pingpong" | "arcade";
+export interface BreakGroup { ids:string[]; round:number }
+export function breakGroup(idle:string[],round:number):BreakGroup {
+  // Spread departures across desk islands instead of emptying the first one.
+  const count=Math.min(idle.length,6,Math.max(2,Math.ceil(idle.length/2)));
+  const ids=Array.from({length:count},(_,i)=>idle[(round+Math.floor(i*idle.length/count))%idle.length]!);
+  return {ids,round};
+}
 export interface Point { x:number; z:number; yaw:number }
 export type Trip = { kind: Destination; path:Point[] };
 const spot = (x:number, z:number, yaw = 0) => ({x,z,yaw});
 
+// React refreshes work summaries more often than routes change. Cache only anonymous
+// seat coordinates for the current floor geometry, never member identities or tasks.
+let cachedFloor: { key:string; grid:ReturnType<typeof floorGrid>; routes:Map<string,Point[]> } | undefined;
+
 // A path runs from a fixed desk to a shared space. Walking back retraces the same aisle.
-export function planTrips(rows: Resident[], rooms: OfficeRoom[], talks: Discussion[], resting: string | undefined) {
+export function planTrips(rows: Resident[], rooms: OfficeRoom[], talks: Discussion[], resting: BreakGroup | undefined, level=0) {
   const trips = new Map<string,Trip>();
   const available = (id:string) => rows.find(r => r.id === id && r.status !== "paused" && r.status !== "help" && !trips.has(id));
-  const send = (row:Resident,kind:Destination,...waypoints:Point[]) => {
-    const center = (Math.floor(row.slot / 8)-1)*14;
-    const side = row.slot%4 === 0 ? -1 : 1;
-    const outer = row.slot%4===0 || row.slot%4===3;
-    const z = row.slot%8<4 ? -6.8 : -2.75;
-    const toDoor = outer ? [spot(center+side*5.52,z-1.66),spot(center,z-1.66)] : [];
-    trips.set(row.id,{kind,path:[...toDoor,spot(center,z),spot(center,1.6),...waypoints]});
+  const send = (row:Resident,kind:Destination,target:Point) => {
+    const key=rooms.length+":"+level;
+    if(cachedFloor?.key!==key) cachedFloor={key,grid:floorGrid(rooms.length,level),routes:new Map()};
+    const routeKey=[row.slot,target.x,target.z,target.yaw].join("/");
+    const path=cachedFloor.routes.get(routeKey)??cachedFloor.grid.route(row.slot,target.x,target.z);
+    if(!path.length)return;
+    path[path.length-1]!.yaw=target.yaw;
+    cachedFloor.routes.set(routeKey,path);
+    trips.set(row.id,{kind,path});
   };
   const reviewer = rows.find(r => r.review && available(r.id));
-  if (reviewer) send(reviewer,"review",spot(10.75,1.6),spot(10.75,6.72),spot(8.42,6.72,.24));
+  if (reviewer) send(reviewer,"review",spot(-6.6,-5,Math.PI));
   let meeting = false;
   for (const talk of talks) {
     const members = talk.ids.flatMap(id => available(id) ?? []);
     if (!meeting && members.length >= 2) {
       meeting = true;
       members.sort((a,b)=>Number(b.lead)-Number(a.lead)).slice(0,3).forEach((row,i)=>{
-        const x = [-16.8,-18.52,-15.08][i]!;
-        send(row,"meeting",spot(x,1.6),spot(x,5.14,[0,.67,-.67][i]));
+        const x = [-8,-7.1,-6.2][i]!;
+        send(row,"meeting",spot(x,-2.5,Math.PI));
       });
     } else {
       const index = rooms.findIndex(room => room.group===talk.group);
       const guest = members.find(row => row.group !== talk.group && row.status==="working");
       if (index>=0 && guest && !Array.from(trips.values()).some(t=>t.kind==="visit")) {
-        const x=(index-1)*14;
-        send(guest,"visit",spot(x,1.6),spot(x,-2.68,-1.23));
+        const bay=bays[index]!;
+        send(guest,"visit",spot(bay.cx,Math.sign(bay.cz)*.8,bay.cz<0?Math.PI:0));
       }
     }
   }
-  const idle = resting && available(resting);
-  if (idle && idle.status==="idle") send(idle,"coffee",spot(-9,1.6),spot(-9,4.86,.5));
+  if(!resting)return trips;
+  const {sofa,table,arcade}=leisureAreas(rooms.length);
+  const {ids,round}=resting;
+  const idle=(i:number)=>{
+    const id=ids[i];
+    const row=id&&available(id);
+    return row&&row.status==="idle"&&!talks.some(t=>t.ids.includes(row.id))?row:undefined;
+  };
+  // Keep partners fixed until the next break. A change of work state cancels
+  // that pair instead of sending a replacement through a returning partner.
+  let index=0;
+  const pair=(game:boolean)=>{
+    if(ids.length<index+2)return;
+    const left=idle(index++),right=idle(index++);
+    if(!left||!right)return;
+    for(const [row,side] of [[left,-1],[right,1]] as const){
+      if(game&&table)send(row,"pingpong",spot(table.x+side*1.8,table.z,-side*Math.PI/2));
+      else {
+        send(row,"sofa",spot(sofa.x+side*.8,sofa.z+1,Math.PI));
+        // Only the last step from the aisle may enter the reserved cushion.
+        const trip=trips.get(row.id);
+        if(trip)trip.path=[...trip.path,spot(sofa.x+side*.8,sofa.z+.06,-side*.94)];
+      }
+    }
+  };
+  const playFirst=!!table&&round%2===1;
+  pair(playFirst);
+  if(table)pair(!playFirst);
+  for(const coffee of [round%2===1,round%2===0]){
+    if(index>=ids.length)break;
+    const row=idle(index++);
+    if(row) {
+      if(coffee)send(row,"coffee",spot(6.3,-4.8,Math.PI));
+      else send(row,"arcade",spot(arcade.x,arcade.z+.9,Math.PI));
+    }
+  }
   return trips;
 }
