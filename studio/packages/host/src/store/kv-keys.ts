@@ -30,7 +30,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "visual.task:", scope: "task", owner: "features/gitreview/visual.ts", what: "任务选稿、区域批注和复验状态" },
   { key: "bot.checks:", scope: "task", owner: "features/bots/checks.ts", what: "主动检查规则、交付依据、处理记录和开工回执" },
   { key: "bots.daily:", scope: "bot", owner: "features/bots/checks.ts", what: "每日检查摘要开关" },
-  { key: "bot.team.templates", scope: "global", owner: "features/bots/team.ts", what: "本机固定小组的岗位、候选与依赖" },
+  { key: "bot.team.templates", scope: "global", owner: "features/bots/team.ts", what: "旧版分工模板，保留历史数据，已停止读写" },
   { key: "bots.practices:", scope: "bot", owner: "features/botdata/lessons.ts", what: "各项目经验历史和本机个人偏好" },
   { key: "outcomes:", scope: "task", owner: "features/bots/outcomes.ts", what: "本机交付文件、选用决定及继续修改回执" },
   { key: "lead-digest:", scope: "session", owner: "features/orchestration/service.ts", what: "上次用户向主控发送消息时的下辖任务状态" },

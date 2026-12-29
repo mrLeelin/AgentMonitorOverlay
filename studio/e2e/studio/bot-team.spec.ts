@@ -1,9 +1,11 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "@playwright/test";
-import type { StudioBot, Session, Task, TeamBoard, TaskResult, Topic } from "@amo-studio/protocol";
+import type { StudioBot, Session, Task, TaskPlan, TeamBoard, TaskResult, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
 
-for (const automatic of [true, false]) test((automatic ? "一次授权复验" : "手动复验") + " · 固定小组按依赖派工，独立检查退回实现，换人后只复验受影响的交付", async () => {
+for (const automatic of [true, false]) test((automatic ? "一次授权复验" : "手动复验") + " · 移除固定小组后，旧卡仍可按独立检查退回实现，换人后只复验受影响的交付", async () => {
   test.setTimeout(120000);
   const studio = await launchStudio();
   const { page, app } = studio;
@@ -14,8 +16,17 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     for (const name of ["需求助手","设计助手","实现甲","独立检查员","实现乙"]) bots.push(await studio.api<StudioBot>("POST","/api/bots",{
       name, purpose:name + "负责背包布局验证", memory:"", profileId:"codex-mock", workspaceId:ws.id, enabled:true,
     }));
+    const roles = (["scope", "design", "build", "check"] as const).map((kind, i) => ({
+      key: "r" + i, kind, candidates: [bots[i]!.id], needs: i ? ["r" + (i-1)] : [],
+      input: "背包布局", output: "底部保持 64", returnTo: "r" + Math.min(i, 2),
+    }));
+    const plan = { summary: "背包布局", tasks: roles.map((r,i) => ({
+      key:r.key, title:["需求整理","设计","实现","独立检查"][i], firstMessage:"底部保持 64", dependsOn:r.needs,
+      holderBotId:bots[i]!.id, holderReason:"负责背包布局验证", permission:i===2?"workspace-write":"read-only",
+      ...(i===2 && { testScope:"isolated" }),
+    })) };
     const { task: lead, session } = await studio.api<{ task:Task; session:Session }>("POST","/api/tasks",{
-      title:"背包总主控", workspaceId:ws.id, topicId:topic.id, lead:true, leadMode:"local", firstSession:{ profileId:"codex-mock", text:"等待派工" },
+      title:"背包总主控", workspaceId:ws.id, topicId:topic.id, lead:true, leadMode:"local", firstSession:{ profileId:"codex-mock", text:"[[mcp: task_plan_propose " + JSON.stringify(plan) + "]]" },
     });
     const idle = async (id:string, turns = 1) => {
       await expect.poll(async () => (await studio.api<{type:string;state:string}[]>("GET","/api/sessions/"+id+"/items")).filter(i => i.type === "turn" && i.state==="completed").length,{timeout:18000}).toBeGreaterThanOrEqual(turns);
@@ -24,39 +35,21 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     await idle(session.id);
     await page.getByTestId("scope-topic-"+topic.title).click();
     await page.getByTestId("task-card").filter({hasText:lead.title}).click();
-    await page.getByText("固定小组",{exact:true}).click();
-    const panel = page.locator(".tm-dialog");
-    for (let i=0;i<4;i++) await panel.getByLabel("本次成员 r"+i).selectOption(bots[i]!.id);
-    await panel.getByLabel("本次可写").last().check();
-    await panel.getByLabel("测试范围").nth(2).selectOption("isolated");
-    await panel.getByLabel("本次委托").fill("本轮按方案 F 实现，保留底部高度 64");
-    await panel.getByText("另存为小组").click();
-    await expect(panel).toContainText("已保存小组");
+    await expect(page.getByTestId("task-lead")).toBeVisible();
+    await expect(page.getByText("固定小组",{exact:true})).toHaveCount(0);
+    if (automatic) await screenshot(app,"studio","lead-without-fixed-team",page);
     const root = "/api/tasks/" + lead.id;
     const team = () => studio.api<TeamBoard>("POST",root+"/team",{action:"board"});
-    const template = (await team()).templates[0]!;
-    expect(template.roles[2]?.testScope).toBe("isolated");
-    for (const forbidden of [ws.id, session.id, "本轮按方案", "workspace-write", "operation"]) expect(JSON.stringify(template)).not.toContain(forbidden);
-    await panel.getByLabel("套用小组").selectOption(template.id);
-    await expect(panel.getByLabel("测试范围").nth(2)).toHaveValue("isolated");
-    expect(await panel.evaluate(el => el.querySelector(".tm-scroll")!.getBoundingClientRect().bottom <= el.querySelector("footer")!.getBoundingClientRect().top)).toBe(true);
-    if (automatic) await screenshot(app,"studio","team-test-scope",page);
-    await expect(panel.getByLabel("本次委托")).toHaveValue("");
-    await expect(panel.getByLabel("本次可写").last()).not.toBeChecked();
-    await panel.getByLabel("本次委托").fill("本次委托 · 方案 F 保持底部不变");
-    await panel.getByLabel("本次成员 r3").selectOption(bots[2]!.id);
-    await panel.getByText("预览本次分工").click();
-    await expect(panel).toContainText("检查员不能检查自己的交付");
-    await expect(panel.getByText("确认分工并派发")).toBeDisabled();
-    await panel.getByText("返回修改").click();
-    await panel.getByLabel("本次成员 r3").selectOption(bots[3]!.id);
-    await panel.getByLabel("本次可写").last().check();
-    await panel.getByText("预览本次分工").click();
-    await expect(panel.getByText("确认分工并派发")).toBeEnabled();
-    await expect(panel).toContainText("测试范围 · 测试数据隔离");
-    if (automatic) await screenshot(app,"studio","team-recheck-preview",page);
-    await panel.getByText("确认分工并派发").click();
-    await expect(panel).toContainText("已派发",{timeout:18000});
+    const [saved] = await studio.api<TaskPlan[]>("GET","/api/task-plans");
+    expect(saved?.state).toBe("accepted");
+    // 仅在测试临时库中补上旧版计划的检查关系，复验必须能读取历史数据。
+    const db = new DatabaseSync(join(studio.dataDir,"studio.db"));
+    try {
+      const result = db.prepare("UPDATE task_plans SET body=json_set(body,'$.team',json(?)) WHERE id=?")
+        .run(JSON.stringify({ name:"背包布局", roles, signature:"legacy" }), saved!.id);
+      expect(result.changes).toBe(1);
+    } finally { db.close(); }
+    const panel = page.getByRole("dialog",{name:"原卡与验收记录"});
     const tasks = (await snapshot(studio)).tasks.filter(t => t.managerTaskId === lead.id);
     expect(tasks).toHaveLength(4);
     const cards = bots.slice(0,4).map(b => tasks.find(t => t.holderBot?.id === b.id)!);
@@ -79,7 +72,10 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
       first.push(r);
       if (i<3) await review(r);
     }
-    await panel.getByText("原卡与验收记录").click();
+    await page.getByTestId("task-delivery-review-open").click();
+    await page.getByRole("button",{name:"原卡与验收记录"}).click();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText("分工设置")).toHaveCount(0);
     await panel.getByText(/按独立检查退回原卡/).click();
     if (automatic) await screenshot(app,"studio","team-recheck-confirm",page);
     await panel.getByText(automatic ? /退回并安排复验/ : /确认退回原交付/).click();
@@ -99,7 +95,6 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     if (!automatic) await review(first[3]!,false);
     else {
       await review(revised);
-      await panel.getByText("原卡与验收记录").click();
       await expect(panel).toContainText("依据已更新");
     }
     await idle((await firstSession(studio,cards[3]!.id)).id,2);
@@ -120,7 +115,6 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     const history = (await team()).history;
     expect(cards.map(t => history.find(h => h.taskId===t.id)!.versions.length)).toEqual([1,1,2,2]);
     expect(history.find(t => t.taskId===impl.id)?.versions.map(v => v.owner)).toEqual(["实现甲","实现乙"]);
-    await panel.getByText("原卡与验收记录").click();
     await expect(panel).toContainText("实现乙");
     await page.evaluate(() => document.documentElement.setAttribute("data-theme","light"));
     if (automatic) await screenshot(app,"studio","team-recheck-history",page);

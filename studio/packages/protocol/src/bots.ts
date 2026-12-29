@@ -202,6 +202,8 @@ export interface BotGroup {
   id: Id;
   name: string;
   memberIds: Id[];
+  /** Optional group owner (must belong to memberIds); prioritized for default replies and lead handoff. */
+  ownerId?: Id;
 }
 
 export interface BotGroupPost {
@@ -456,9 +458,9 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "POST /api/bots/:id/requests": { req: BotRouteInput; res: BotRequest };
   "GET /api/bot-requests": { req: void; res: BotRequest[] };
   "GET /api/bot-groups": { req: void; res: BotGroup[] };
-  "POST /api/bot-groups": { req: Omit<BotGroup, "id">; res: BotGroup };
-  "PUT /api/bot-groups/:id": { req: Omit<BotGroup, "id">; res: BotGroup };
-  "PATCH /api/bot-groups/:id": { req: Partial<Omit<BotGroup, "id">>; res: BotGroup };
+  "POST /api/bot-groups": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null }; res: BotGroup };
+  "PUT /api/bot-groups/:id": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null }; res: BotGroup };
+  "PATCH /api/bot-groups/:id": { req: Partial<Omit<BotGroup, "id" | "ownerId">> & { ownerId?: Id | null }; res: BotGroup };
   "DELETE /api/bot-groups/:id": { req: void; res: { ok: true } };
   "GET /api/bot-groups/:id/posts": { req: void; res: BotGroupPost[] };
   "POST /api/bot-groups/:id/posts": { req: Pick<BotGroupPost, "id" | "text" | "targetIds">; res: BotGroupPost };

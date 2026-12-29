@@ -7,6 +7,7 @@ import { Markdown } from "../lib/markdown.js";
 import { showToast } from "../lib/toast.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import { DeliveryGaps, gapSummary, deliveryGaps } from "./DeliveryGaps.js";
+import { TaskReviewHistory } from "../bots/TaskReviewHistory.js";
 import { useBots } from "../bots/roster.js";
 import { PlaneBotReviewDialog, type ReviewStatusTone } from "../teamtasks/PlaneBotReviewDialog.js";
 import { DeliveryAuthor, DeliveryMain, DeliverySource, type DeliveryIdentity } from "./RootDeliveryEvidence.js";
@@ -369,7 +370,7 @@ export function RootDeliveryNotice({
 }
 
 export function RootDeliveryReviewDialog({
-  link, task, tasks, delivery, onOpenTask, onOpenManagement, onClose, workspaceName, profiles = [],
+  link, task, tasks, delivery, onOpenTask, onOpenManagement, showTaskHistory, onClose, workspaceName, profiles = [],
 }: {
   link: HostLink;
   task: Task;
@@ -379,6 +380,7 @@ export function RootDeliveryReviewDialog({
   profiles?: readonly ModelProfile[];
   onOpenTask(id: Id): void;
   onOpenManagement?(): void;
+  showTaskHistory?: boolean;
   onClose(): void;
 }) {
   const latest = delivery.latestRootResult;
@@ -422,8 +424,11 @@ export function RootDeliveryReviewDialog({
       filesBadge: shown?.worktrees?.length ? `${shown.worktrees.length} 处工作树` : undefined,
       diagnosticsAlert: !!risks || !!blockers.length || !!delivery.workflow.deliveryIssues.length,
     }}
-    footerLeft={delivery.rootResults.length > 0 && <button type="button" className="btn-ghost small" disabled={pending || delivery.refreshing}
+    footerLeft={(showTaskHistory || delivery.rootResults.length > 0) && <>
+      {showTaskHistory && <TaskReviewHistory key={task.id} taskId={task.id} link={link} openTask={openTask} disabled={pending} />}
+      {delivery.rootResults.length > 0 && <button type="button" className="btn-ghost small" disabled={pending || delivery.refreshing}
       aria-expanded={history} onClick={() => setHistory(open => !open)} data-testid="root-delivery-history">历史交付 · {delivery.version}</button>}
+    </>}
     footer={onOpenManagement && <button type="button" className="link-btn" disabled={pending} onClick={() => { onClose(); onOpenManagement(); }}>管理范围与归属设置</button>}
     onClose={onClose}>
     {(target, selectTab) => <>

@@ -732,6 +732,55 @@ it("reloads a legacy Bot home in place and refuses to send until external MCP to
   expect(store.getSession(home.id)).toMatchObject({ runtimeRef: home.runtimeRef, options: { permission: "read-only" } });
 });
 
+it("uses the current Bot home grant for new work despite a migrated project approval default", async () => {
+  const { host, store, servers } = start();
+  const bot = host.bots.save({ ...input, executionMode: "full" });
+  const home = await host.bots.home(bot.id);
+  const key = "execution.initial:" + home.taskId;
+  await host.sessions.sendMessage(home.id, "开始", [], [], { fromPerson: true, desktopInput: true });
+  await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"));
+  store.setKv(key, "standard");
+  const server = servers.fakes.get("mock")!;
+  const send = async (purpose: "work" | "inquiry") => {
+    await host.sessions.sendMessage(home.id, "核对变更", [], [], { purpose, fromPerson: true, desktopInput: true });
+    await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"), { timeout: 6000 });
+    return server.calls.filter(c => c.method === "turn/start").at(-1)?.params;
+  };
+  const fork = await host.sessions.fork(home.id);
+  expect(host.taskFiles.status(fork.id).workMode).toBe("standard");
+  expect(await send("work")).toMatchObject({ threadId: home.runtimeRef, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+  expect(host.taskFiles.status(home.id).workMode).toBe("full");
+  const receipt = store.findItems(home.id, "turn", {}, { newest: true, limit: 1 })[0]!;
+  expect(receipt).toMatchObject({ request: { execution: { verified: true, mode: "full", approval: "never" } } });
+  expect(await send("inquiry")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "readOnly" } });
+  const saved = store.getSession(home.id)!;
+  store.updateSession(home.id, { options: { ...saved.options, executionPin: "standard" } });
+  expect(await send("work")).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } });
+  store.updateSession(home.id, { options: saved.options });
+  host.tasks.updateExecutionSetting(home.taskId!, { choice: "read-only", revision: host.tasks.executionSetting(home.taskId!).revision });
+  expect(host.taskFiles.status(home.id).workMode).toBe("read-only");
+  expect(store.getKv(key)?.value).toBe("standard");
+  expect(store.getItem(receipt.id)).toEqual(receipt);
+}, 20000);
+
+it("keeps old chats, absent Bot grants and stricter migration limits out of the home exception", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save({ ...input, executionMode: "full" });
+  const old = await host.bots.home(bot.id);
+  const home = await host.bots.home(bot.id, true);
+  const key = "execution.initial:" + home.taskId;
+  store.setKv(key, "standard");
+  expect(host.taskFiles.status(old.id).workMode).toBe("standard");
+  expect(host.taskFiles.status(home.id).workMode).toBe("full");
+  for (const restrictive of ["limited", "read-only"]) {
+    store.setKv(key, restrictive);
+    expect(host.taskFiles.status(home.id).workMode).toBe(restrictive);
+  }
+  store.setKv(key, "standard");
+  store.db.prepare("UPDATE studio_bots SET data = json_remove(data, '$.executionMode') WHERE id = ?").run(bot.id);
+  expect(host.taskFiles.status(home.id).workMode).toBe("standard");
+});
+
 it("refreshes the Codex home project and permission on the same thread without migrating forks or history", async () => {
   const { host, servers, store, root } = start();
   const bot = host.bots.save({ ...input, permission: "workspace-write", fast: false });

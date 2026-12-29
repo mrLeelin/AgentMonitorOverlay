@@ -1,19 +1,15 @@
 .modal-backdrop.tm-layer { padding: 10px; align-items: center; z-index: 4750; -webkit-app-region: no-drag; }
 .modal.tm-dialog { width: min(980px, 96vw); max-height: 94vh; gap: 10px; color: var(--text); font-size: 13px; line-height: 1.5; }
-.tm-dialog :is(header,nav,footer), .tm-dialog article > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.tm-dialog header button, .tm-dialog footer button:last-child { margin-left: auto; }
+.tm-dialog header, .tm-dialog article > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.tm-dialog header button { margin-left: auto; }
 .tm-dialog header strong { font-size: 16px; }
 .tm-dialog .tm-member { display: inline-flex; vertical-align: middle; align-items: center; flex-wrap: wrap; gap: 5px; }
 .tm-dialog small { color: var(--text-dim); }
 .tm-dialog .tm-scroll { min-height: 0; overflow: auto; }
 .tm-dialog fieldset { min-width: 0; padding: 0 6px 0 0; border: 0; }
-.tm-dialog > footer { flex: none; background: var(--panel); }
 .tm-dialog article { background: var(--panel-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 8px 0; overflow-wrap: anywhere; }
 .tm-dialog details { margin: 7px 0; }
 .tm-dialog summary { cursor: pointer; }
-.tm-dialog .field { width: auto; max-width: 100%; }
-.tm-dialog textarea.field { width: 100%; margin-top: 8px; min-height: 65px; }
-.tm-dialog article > div input { flex: 1 1 250px; min-width: 0; margin-bottom: 8px; }
 .tm-dialog p { margin: 4px 0; }
 .tm-dialog .tm-recheck { padding: 10px; margin-top: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .tm-dialog .tm-recheck p { flex-basis: 100%; }

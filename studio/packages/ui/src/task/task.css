@@ -98,8 +98,94 @@
 .task-hub-tile:hover:not(:disabled) { background: var(--selected); border-color: var(--border-strong); }
 .task-hub-tile:disabled { opacity: 0.45; cursor: default; }
 .task-hub-tile.soft-danger:hover:not(:disabled) { background: var(--danger-soft-bg); border-color: var(--danger-soft-border); color: var(--danger-soft-text); }
-.task-hub-gov { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-top: 6px; border-top: 1px solid var(--divider); font-size: 12px; }
+.task-hub-gov { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-top: 8px; border-top: 1px solid var(--divider); font-size: 12px; }
 .task-hub-gov .link-btn { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+
+/* V4-A 只读指挥链 (2026-12-29) */
+.gov-chain { display: flex; flex-direction: column; }
+.gov-node { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.gov-rail { width: 14px; flex: none; display: flex; flex-direction: column; align-items: center; }
+.gov-dot { width: 8px; height: 8px; border-radius: 999px; margin-top: 7px; border: 1.8px solid var(--border-strong); background: var(--bg-nav); flex: none; }
+.gov-dot.lead { border-color: var(--primary); background: var(--tint); }
+.gov-dot.ctx { width: 6px; height: 6px; margin-top: 8px; border-color: var(--running); background: var(--bg-nav); }
+.gov-dot.self { width: 7px; height: 7px; margin-top: 6px; border-color: var(--running); background: var(--running); }
+.gov-node:has(.gov-contract-btn.is-pending) .gov-dot.ctx { border-color: var(--attention); background: var(--attention); }
+.gov-line { width: 1.5px; flex: 1; min-height: 8px; margin: 2px 0; background: var(--border-strong); }
+.gov-body { flex: 1; min-width: 0; padding-bottom: 6px; }
+.gov-body.last { padding-bottom: 0; }
+.gov-node-row, .gov-node-static {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: calc(100% + 10px); margin: 0 -5px; padding: 3px 5px; border: 0; border-radius: var(--r-m);
+  background: transparent; color: var(--text); font-size: 12px; text-align: left;
+}
+.gov-node-row { cursor: pointer; transition: background-color 140ms ease; }
+.gov-node-row:hover:not(:disabled) { background: var(--chip); }
+.gov-node-row:disabled { cursor: default; opacity: 0.72; }
+.gov-node-row:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.gov-node-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.gov-node-name { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gov-node-role { font-size: 10.5px; color: var(--text-faint); flex: none; }
+.gov-node-muted { display: inline-block; padding: 3px 0; font-size: 11.5px; color: var(--text-faint); }
+.gov-jump-hint { flex: none; font-size: 11px; color: var(--primary); opacity: 0; transition: opacity 140ms ease; }
+.gov-node-row:hover .gov-jump-hint, .gov-node-row:focus-visible .gov-jump-hint { opacity: 1; }
+.gov-local-icon {
+  width: 16px; height: 16px; border-radius: 999px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--tint); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border)); color: var(--primary);
+}
+.gov-local-icon svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gov-role-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  background: var(--tint); border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border)); color: var(--primary);
+}
+.gov-contract-btn {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--divider);
+  background: var(--chip); color: var(--text-dim); font-size: 11px; cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.gov-contract-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--selected); }
+.gov-contract-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.gov-contract-btn.is-pending { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+.gov-contract-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gov-contract-btn svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gov-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 22px; }
+.gov-foot-label { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gov-tree-toggle { width: auto; flex: 1; min-width: 0; margin: 0 0 0 -5px; padding: 2px 5px; }
+.gov-tree-caret { flex: none; font-size: 11px; color: var(--text-faint); }
+.gov-canvas-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: var(--r-s); border: 1px solid var(--divider);
+  background: var(--chip); color: var(--text-dim); font-size: 11px; cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.gov-canvas-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--selected); }
+.gov-canvas-btn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gov-tree {
+  margin-top: 5px; padding: 4px; border-radius: var(--r-m);
+  background: var(--panel); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 2px; max-height: 168px; overflow-y: auto; scrollbar-width: thin;
+}
+.gov-tree-item-wrap { display: flex; flex-direction: column; gap: 2px; }
+.gov-tree-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; padding: 4px 6px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--text); font-size: 11.5px; cursor: pointer; text-align: left;
+  transition: background-color 120ms ease;
+}
+.gov-tree-row:hover { background: var(--selected); }
+.gov-tree-row-main { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.gov-tree-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gov-tree-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--muted-dot); flex: none; }
+.gov-tree-dot.lead { background: var(--primary); }
+.gov-tree-col { flex: none; font-size: 10.5px; color: var(--text-faint); }
+.gov-waiting {
+  display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: var(--r-m);
+  background: color-mix(in srgb, var(--attention-bg) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--attention-border) 75%, transparent);
+  color: var(--attention); font-size: 11px; line-height: 1.35;
+}
+.gov-waiting svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .task-hub-sessions { flex: none; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; }
 .task-hub-sessions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 11px; }
@@ -168,10 +254,37 @@
 .new-session-card > .settings-hint { padding: 0 14px 12px; }
 .new-session-actions { display: flex; align-items: center; gap: 6px; }
 .new-session-actions .btn-primary { flex: 1; }
-.task-sidebar-head { display: flex; align-items: center; gap: 6px; padding: 8px 11px; border-bottom: 1px solid var(--divider); }
-.task-sidebar-views { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
-.task-sidebar-views .btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding-inline: 7px; border-color: var(--border); white-space: nowrap; }
-.task-sidebar-views .btn-ghost[aria-pressed="true"] { background: var(--tint); color: var(--primary-hover); border-color: var(--primary); }
+/* Single-row underline tab bar for the task sidebar (2026-12-29): avoids wrapping pill buttons in narrow sidebars and stays immune to skin --r-btn overrides. */
+.task-sidebar-head { display: flex; align-items: stretch; gap: 6px; padding: 0 12px; border-bottom: 1px solid var(--divider); min-height: 36px; }
+.task-sidebar-head .session-list-fold { align-self: center; }
+.task-sidebar-views { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.task-sidebar-views::-webkit-scrollbar { display: none; }
+.task-sidebar-views[data-overflow="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%); }
+.task-sidebar-views[data-overflow="left"] { mask-image: linear-gradient(to right, transparent 0, #000 22px); }
+.task-sidebar-views[data-overflow="both"] { mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%); }
+.task-sidebar-tab {
+  position: relative; flex: none; height: 36px; padding: 0 8px; border: 0; background: transparent;
+  color: var(--text-dim); font: inherit; font-size: var(--fs-cap); font-weight: 500; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer;
+}
+.task-sidebar-tab::before {
+  content: ""; position: absolute; inset: 5px 1px; border-radius: 6px; background: transparent; pointer-events: none;
+}
+.task-sidebar-tab::after {
+  content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0;
+  background: transparent; pointer-events: none;
+}
+.task-sidebar-tab:hover { color: var(--text); }
+.task-sidebar-tab:hover::before { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.task-sidebar-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; border-radius: 6px; }
+.task-sidebar-tab[aria-pressed="true"] { color: var(--primary); font-weight: 600; }
+.task-sidebar-tab[aria-pressed="true"]::after { background: var(--primary); }
+.task-sidebar-tab[aria-pressed="true"]:hover::before { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.task-sidebar-tab .sidebar-count { min-width: 15px; height: 15px; font-size: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .task-sidebar-tab { transition: color 150ms ease; }
+  .task-sidebar-tab::before, .task-sidebar-tab::after { transition: background-color 150ms ease; }
+}
 .task-permission-actions:not(:empty) { display: grid; gap: 6px; margin-bottom: 14px; }
 .task-permission-actions .execution-open { padding: 8px 10px; }
 .task-permission-actions svg { width: 14px; height: 14px; color: var(--text-dim); }

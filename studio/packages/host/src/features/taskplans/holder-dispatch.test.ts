@@ -11,7 +11,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
-import { team, teamRoles } from "../bots/team.js";
+import { team } from "../bots/team.js";
 import { rememberGroup } from "../botdata/team-choice.js";
 import { Experiences } from "../bots/experiences.js";
 import { practiceRef, bindings, currentPractices } from "../botdata/experience.js";
@@ -58,29 +58,16 @@ async function dispatch(extra: Record<string, unknown>) {
   return store.getTask(plan.created!.find((item) => item.key === "a")!.taskId)!;
 }
 
-it("checks roster changes, cycles and duplicate confirmation before creating team cards", async () => {
-  const coder = service.bots.save({ ...bot, name:"实现" });
-  const checker = service.bots.save({ ...bot, name:"检查" });
-  const roles = (await team(service,leadTask.id,{action:"board"})).draft.slice(-2);
-  roles[0]!.needs = [];
-  roles[0]!.candidates = [coder.id]; roles[1]!.candidates = [checker.id];
-  expect(() => teamRoles([{...roles[0],needs:["r3"]}, roles[1]])).toThrow("成环");
-  expect(() => teamRoles([{...roles[0],input:"token=secret"}])).toThrow("私密");
-  const run = {name:"固定小组",operation:"test",request:"只测本次",roles,members:{r2:coder.id,r3:checker.id},write:["r2"]};
-  const preview = await team(service,leadTask.id,{action:"preview",run});
-  expect(preview.issues).toEqual([]);
-  service.bots.save({...checker,enabled:false},checker.id);
-  const input = {action:"run",run,revision:preview.revision};
-  await expect(team(service,leadTask.id,input)).rejects.toThrow();
-  expect(store.listTaskPlans()).toHaveLength(0);
-  service.bots.save({...checker,enabled:true},checker.id);
-  input.revision = (await team(service,leadTask.id,{action:"preview",run})).revision;
-  const [a,b] = await Promise.all([team(service,leadTask.id,input),team(service,leadTask.id,input)]);
-  expect(a.receipt).toBeTruthy();
-  expect(b.receipt).toBe(a.receipt);
+it("keeps acceptance history available without extracting roles or accepting old dispatch actions", async () => {
+  const child = await dispatch({});
+  const board = await team(service, leadTask.id, { action: "board" });
+  expect(board.history.map(t => t.taskId)).toEqual([child.id, leadTask.id]);
+  expect(board).not.toHaveProperty("templates");
+  expect(board).not.toHaveProperty("draft");
+  for (const action of ["save", "preview", "run"]) {
+    await expect(team(service, leadTask.id, { action })).rejects.toThrow("仅支持查看验收记录和处理复验");
+  }
   expect(store.listTaskPlans()).toHaveLength(1);
-  expect(store.listTaskPlans()[0]!.created).toHaveLength(2);
-  await expect(team(service,leadTask.id,{...input,run:{...run,request:"改派另一件事"}})).rejects.toThrow("操作编号");
 });
 
 it("dispatches an execution card held by the named Bot on that Bot's model", async () => {

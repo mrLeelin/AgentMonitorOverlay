@@ -1019,7 +1019,11 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         this.stats.clear(id);
         this.topicProposals.clear(id);
         const update = this.store.db.prepare("UPDATE studio_bot_groups SET data = ? WHERE id = ?");
-        for (const group of groups) update.run(JSON.stringify({ ...group, memberIds: group.memberIds.filter((member) => member !== id) }), group.id);
+        for (const group of groups) {
+          const next: BotGroup = { ...group, memberIds: group.memberIds.filter((member) => member !== id) };
+          if (next.ownerId === id) delete next.ownerId;
+          update.run(JSON.stringify(next), group.id);
+        }
       }));
       this.f.duty.removeBotMemory(id);
       this.publish({ type: "bots.changed" });
@@ -1054,7 +1058,10 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const previous = id ? this.group(id) : undefined;
     const memberIds = this.botIds(raw.memberIds);
     for (const memberId of memberIds) this.bot(memberId);
-    return this.writeGroup({ id: previous?.id ?? randomUUID(), name: boundedText(raw.name, "群组名称", 40), memberIds });
+    const ownerId = this.groupOwnerId(raw.ownerId, memberIds, previous?.ownerId);
+    const group: BotGroup = { id: previous?.id ?? randomUUID(), name: boundedText(raw.name, "群组名称", 40), memberIds };
+    if (ownerId) group.ownerId = ownerId;
+    return this.writeGroup(group);
   }
 
   patchGroup(id: Id, raw: Record<string, unknown>): BotGroup {
@@ -1065,7 +1072,19 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       group.memberIds = this.botIds(raw.memberIds);
       for (const memberId of group.memberIds) this.bot(memberId);
     }
+    const ownerId = this.groupOwnerId(raw.ownerId, group.memberIds, group.ownerId);
+    if (ownerId) group.ownerId = ownerId;
+    else delete group.ownerId;
     return this.writeGroup(group);
+  }
+
+  private groupOwnerId(value: unknown, memberIds: readonly Id[], fallback?: Id): Id | undefined {
+    if (value === undefined) return fallback && memberIds.includes(fallback) ? fallback : undefined;
+    if (value === null || value === "") return undefined;
+    if (typeof value !== "string" || !memberIds.includes(value)) {
+      throw new HostError("bad_request", "群主必须是群组成员。");
+    }
+    return value;
   }
 
   private writeGroup(group: BotGroup): BotGroup {

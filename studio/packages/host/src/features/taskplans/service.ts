@@ -45,7 +45,7 @@ const EARLY_START_KEY = "taskplans.early-start:";
 type PendingStart = { taskId: Id; planId: Id; managerTaskId: Id | null; rootTaskId?: Id | null; dependsOn: Id[]; profileId: Id; text: string; options?: PlannedTask["options"]; localLead?: true; starting?: boolean; error?: string };
 const START_HELD = "派工启动期间管理权限或前置交付已变化，开始前需重新核对。";
 type ProposalInput = { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown };
-type ProposalOptions = { deferStart?: boolean; team?: TaskPlan["team"]; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void };
+type ProposalOptions = { deferStart?: boolean; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void };
 
 /** Admission precedes async model selection. Actual path and ownership validation still happens in the plan. */
 function requestsCheckout(tasks: unknown): boolean {
@@ -227,7 +227,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (!task.managerTaskId) return;
     const plan = this.store.listTaskPlans().find(p => p.team && p.created?.some(c => c.taskId === task.id));
     if (!plan?.team) return;
-    if (!botId) throw new HostError("conflict", "固定小组交接需要明确下一位持卡人。");
+    if (!botId) throw new HostError("conflict", "有独立检查关系的任务需要指定下一位持卡人。");
     const bot = enabledExecutorBot(this.store, botId);
     if (!botCanSeeProject({ ...bot, id:botId },this.requireWorkspace(task.workspaceId)) || !acceptsBotMessages(bot))
       throw new HostError("conflict", "接任成员当前不可用或无项目权限。");
@@ -460,7 +460,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         assertDistinctLeadChain(this.store, { id: "", managerTaskId: facts.task.id }, task.leadBotId);
       }
     }
-    const plan: TaskPlan = { id: newId("plan"), ...(options.team ? {team: options.team} : {}), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.planHash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
+    const plan: TaskPlan = { id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.planHash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
     const verify = () => { options.verifyTeam?.(); for (const check of recheckAccess) check(); };
     return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart, verify, options.bindCreated) : this.save(plan);

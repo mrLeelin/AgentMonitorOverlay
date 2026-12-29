@@ -1,34 +1,163 @@
 .task-context-toggle { align-self: flex-start; font-size: var(--fs-sm); }
 .task-context-toggle.context-pending { color: var(--attention); }
-.task-context-dialog { width: min(860px, calc(100vw - 48px)); max-height: calc(100vh - 120px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-.context-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.context-heading h2 { margin: 4px 0 0; font-size: var(--fs-h2); overflow-wrap: anywhere; }
-.context-status { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 12px 14px; border-left: 3px solid var(--border); background: var(--panel-raised); font-size: var(--fs-sm); }
-.context-status[data-pending="true"] { border-left-color: var(--attention); }
-.context-status strong { width: 100%; }
-.context-document > p, .context-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; margin: 12px 0; }
-.context-document { padding: 14px; border: 1px solid var(--border); border-radius: var(--r-m); }
-.context-section { border-top: 1px solid var(--border); padding-top: 12px; font-size: var(--fs-sm); }
-.context-section > summary, .context-version > summary { cursor: pointer; color: var(--text); }
-.context-version { margin: 12px 0; padding: 10px 12px; background: var(--panel-raised); }
+
+/* 弹窗壳：顶部固定标题栏 + 中部巡检滚动区 + 右侧滑出专注编辑抽屉（2026-12-29） */
+.task-context-dialog { position: relative; width: min(920px, calc(100vw - 48px)); max-height: calc(100vh - 96px); min-height: min(540px, calc(100vh - 120px)); padding: 0; gap: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+.context-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 22px; background: var(--bg-header); border-bottom: 1px solid var(--border); }
+.context-heading-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.context-heading-icon { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; color: var(--running); background: color-mix(in srgb, var(--running) 13%, var(--panel)); border: 1px solid color-mix(in srgb, var(--running) 34%, var(--border)); }
+.context-heading-text { min-width: 0; }
+.context-eyebrow { display: block; font-size: var(--fs-cap); color: var(--text-dim); }
+.context-heading h2 { margin: 2px 0 0; font-size: var(--fs-title); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.context-heading-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.context-edit-trigger, .context-close-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+.context-dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
+
+/* 顶部紧凑状态概览条 */
+.context-kpi-strip { display: grid; grid-template-columns: 1.45fr 1fr 0.95fr; gap: 10px; }
+.context-kpi-strip.is-two-col { grid-template-columns: 1.5fr 1fr; }
+.context-kpi-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-raised); font-size: var(--fs-sm); min-width: 0; }
+.context-kpi-card.is-pending { border-color: var(--attention-border); background: color-mix(in srgb, var(--attention-bg) 55%, var(--panel-raised)); }
+.context-kpi-card.is-adopted { border-color: color-mix(in srgb, var(--running) 36%, var(--border)); background: color-mix(in srgb, var(--running) 9%, var(--panel-raised)); }
+.context-kpi-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-cap); color: var(--text-dim); }
+.context-kpi-main { font-size: 15px; font-weight: 600; color: var(--text); margin-top: 2px; }
+.context-kpi-sub { font-size: var(--fs-cap); color: var(--text-dim); overflow-wrap: anywhere; }
+.context-kpi-warn { font-size: var(--fs-cap); color: var(--attention); margin-top: 2px; }
+.context-mono { font-family: var(--font-code); }
+
+/* 语义状态胶囊 */
+.context-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); background: var(--panel); color: var(--text-dim); white-space: nowrap; }
+.context-pill.is-adopted { color: var(--running-text); border-color: color-mix(in srgb, var(--running) 36%, var(--border)); background: color-mix(in srgb, var(--running) 12%, var(--panel)); }
+.context-pill.is-pending { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
+.context-dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; flex: none; }
+.context-dot.is-adopted { color: var(--running); }
+.context-dot.is-pending { color: var(--attention); }
+.context-dot.is-warn { color: var(--error); }
+.context-dot.is-neutral { color: var(--muted-dot); }
+
+/* 规格书正文卡 */
+.context-document { border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); overflow: hidden; }
+.context-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: color-mix(in srgb, var(--bg-header) 65%, var(--panel-raised)); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); flex-wrap: wrap; }
+.context-head-hint { font-size: var(--fs-cap); color: var(--text-dim); font-weight: 400; }
+.context-card-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.context-prose, .context-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; margin: 0; font-size: var(--fs-body); color: var(--text); }
+.context-change-bar { display: flex; align-items: flex-start; gap: 7px; padding: 8px 11px; border-radius: 7px; background: var(--panel); border: 1px solid var(--border); font-size: var(--fs-cap); color: var(--text-dim); }
+.context-change-bar svg { flex: none; margin-top: 2px; color: var(--running); }
+
+/* 空状态引导卡 */
+.context-empty-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 30px 24px; border: 1px dashed var(--border-strong); border-radius: 10px; background: color-mix(in srgb, var(--panel-raised) 70%, var(--panel)); }
+.context-empty-icon { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--text-dim); }
+.context-empty-hero strong { font-size: 15px; color: var(--text); }
+.context-empty-hero p { max-width: 520px; margin: 0; font-size: var(--fs-sm); color: var(--text-dim); line-height: 1.65; }
+.context-empty-hero .btn-primary { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; }
+.context-empty-foot { font-size: var(--fs-cap); color: var(--text-faint); }
+
+/* 来源语义胶囊列表 */
+.context-sources { list-style: none; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; font-size: var(--fs-sm); }
+.context-sources li { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.context-source-tag { flex: none; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); background: var(--panel); color: var(--text-dim); }
+.context-source-tag.is-user_requirement { color: var(--running-text); border-color: color-mix(in srgb, var(--running) 36%, var(--border)); background: color-mix(in srgb, var(--running) 12%, var(--panel)); }
+.context-source-tag.is-lead_agreement { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 36%, var(--border)); background: color-mix(in srgb, var(--primary) 12%, var(--panel)); }
+.context-source-tag.is-suggestion { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
+.context-source-text { color: var(--text-dim); }
+
+/* 卡片化折叠面板（隐藏原生三角，用平滑 SVG 箭头） */
+.context-section { border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); overflow: hidden; font-size: var(--fs-sm); }
+.context-section > summary, .context-version > summary, .context-editor-summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; color: var(--text); font-weight: 500; transition: background 150ms ease; }
+.context-section > summary::-webkit-details-marker, .context-version > summary::-webkit-details-marker, .context-editor-summary::-webkit-details-marker { display: none; }
+.context-section > summary:hover, .context-version > summary:hover, .context-editor-summary:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.context-summary-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.context-summary-meta { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--text-dim); }
+.context-chevron { transition: transform 180ms ease; flex: none; }
+.context-section[open] > summary .context-chevron, .context-version[open] > summary .context-chevron { transform: rotate(180deg); }
+.context-section-body { padding: 0 14px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.context-section-body > .side-note { margin: 10px 0 0; }
+
+.context-version { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.context-version-head { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.context-version-note { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
 .context-version time { color: var(--text-dim); font-size: var(--fs-cap); }
-.context-sources { padding-left: 20px; color: var(--text-dim); overflow-wrap: anywhere; }
-.context-sources span { color: var(--text); }
-.context-table-wrap { overflow-x: auto; margin: 12px 0; }
+.context-version-body { padding: 12px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+
+.context-table-wrap { overflow-x: auto; margin-top: 6px; }
 .context-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; }
-.context-table-wrap th, .context-table-wrap td { padding: 8px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; min-width: 80px; }
-.context-table-wrap th { color: var(--text-dim); font-weight: 500; }
-.context-editor-fields { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.context-table-wrap th, .context-table-wrap td { padding: 9px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; min-width: 80px; }
+.context-table-wrap tr:last-child td { border-bottom: 0; }
+.context-table-wrap th { color: var(--text-dim); font-weight: 500; font-size: var(--fs-cap); }
+
+/* 维护草稿入口条 + 右侧滑出专注编辑抽屉 */
+.context-editor-host { border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); }
+.context-drawer-backdrop { position: absolute; inset: 0; z-index: 10; background: rgba(8, 10, 14, 0.56); backdrop-filter: blur(3px); }
+.context-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 11; width: min(640px, 94%); background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -18px 0 56px var(--shadow); display: flex; flex-direction: column; overflow: hidden; animation: context-drawer-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes context-drawer-in { from { transform: translateX(28px); opacity: 0.6; } to { transform: translateX(0); opacity: 1; } }
+
+.context-drawer-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; background: var(--bg-header); border-bottom: 1px solid var(--border); }
+.context-drawer-eyebrow { display: block; font-size: 11px; font-weight: 600; color: var(--running-text); }
+.context-drawer-head h3 { margin: 2px 0 0; font-size: 15px; font-weight: 600; color: var(--text); }
+
+.context-editor-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* 3 步发布护栏条 */
+.context-step-bar { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg); border-bottom: 1px solid var(--border); }
+.context-step { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-right: 1px solid var(--border); position: relative; min-width: 0; }
+.context-step:last-child { border-right: 0; }
+.context-step.is-active { background: color-mix(in srgb, var(--running) 9%, var(--bg)); }
+.context-step.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--running); }
+.context-step-num { width: 20px; height: 20px; flex: none; border-radius: 99px; display: grid; place-items: center; font-family: var(--font-code); font-size: 11px; font-weight: 600; background: var(--panel-raised); color: var(--text-dim); border: 1px solid var(--border); }
+.context-step.is-active .context-step-num { background: var(--running); color: var(--on-primary); border-color: transparent; }
+.context-step.is-done .context-step-num { color: var(--running-text); border-color: color-mix(in srgb, var(--running) 40%, var(--border)); }
+.context-step strong { display: block; font-size: 12px; color: var(--text); line-height: 1.25; }
+.context-step span { display: block; font-size: 10.5px; color: var(--text-dim); }
+
+.context-editor-fields { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+.context-editor-note { margin: 0; font-size: var(--fs-cap); color: var(--text-dim); }
+.context-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-cap); font-weight: 500; color: var(--text-dim); margin-bottom: 5px; }
+.context-field-hint { font-size: 11px; color: var(--text-faint); font-weight: 400; }
 .context-editor-fields textarea, .context-editor-fields input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; }
-.context-editor-fields textarea, .context-editor-fields input:not([type="checkbox"]), .context-editor-fields select { padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-s); background: var(--panel); color: var(--text); font-size: var(--fs-sm); }
-.context-editor-fields textarea { resize: vertical; }
-.context-source-edit, .context-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.context-source-edit input { flex: 1; min-width: 150px; }
-.context-conflict { padding: 12px; background: var(--panel-raised); color: var(--attention); }
-.context-conflict button { display: block; margin-top: 6px; }
-.context-apply { border: 1px solid var(--border); padding: 12px; min-width: 0; }
-.context-task-choices { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; margin: 12px 0; }
-.context-task-choices label { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.context-editor-fields textarea, .context-editor-fields input:not([type="checkbox"]), .context-editor-fields select { padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg); color: var(--text); font-size: var(--fs-sm); transition: border-color 150ms ease; }
+.context-editor-fields textarea:focus, .context-editor-fields input:not([type="checkbox"]):focus, .context-editor-fields select:focus { outline: none; border-color: var(--primary); }
+.context-editor-fields textarea { resize: vertical; line-height: 1.6; }
+
+/* 分段胶囊来源编辑行 */
+.context-sources-editor { display: flex; flex-direction: column; gap: 8px; }
+.context-add-source { display: inline-flex; align-items: center; gap: 4px; }
+.context-source-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.context-source-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--panel-raised); border: 1px solid var(--border); flex: none; }
+.context-seg-btn { border: 0; background: transparent; color: var(--text-dim); font: inherit; font-size: 11px; padding: 4px 7px; border-radius: 5px; cursor: pointer; transition: background 140ms ease, color 140ms ease; }
+.context-seg-btn:hover { color: var(--text); }
+.context-seg-btn.is-active { background: var(--selected); color: var(--text); font-weight: 500; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.context-source-edit input { flex: 1; min-width: 140px; border-color: transparent !important; background: transparent !important; padding: 5px 6px !important; }
+.context-remove-source { width: 28px; height: 28px; flex: none; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-dim); display: grid; place-items: center; cursor: pointer; transition: background 140ms ease, color 140ms ease; }
+.context-remove-source:hover:not(:disabled) { background: var(--danger-soft-bg); color: var(--danger-soft-text); border-color: var(--danger-soft-border); }
+.context-remove-source:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.context-conflict { flex: none; margin: 12px 18px 0; padding: 11px 13px; border-radius: 8px; border: 1px solid var(--attention-border); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+.context-apply { border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; background: var(--panel-raised); min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.context-apply legend { padding: 0 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.context-apply > .side-note { margin: 0; }
+.context-task-choices { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
+.context-task-choices label { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); cursor: pointer; overflow-wrap: anywhere; font-size: var(--fs-sm); transition: border-color 140ms ease, background 140ms ease; }
+.context-task-choices label.is-checked { border-color: color-mix(in srgb, var(--running) 42%, var(--border)); background: color-mix(in srgb, var(--running) 8%, var(--panel)); }
+
+/* 抽屉底部固定操作栏 */
+.context-drawer-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; background: var(--bg-header); border-top: 1px solid var(--border); flex-wrap: wrap; }
+.context-footer-status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-cap); color: var(--text-dim); min-width: 0; }
+.context-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.context-actions button { display: inline-flex; align-items: center; gap: 5px; }
+
 .workflow-context { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--border); background: var(--panel); }
 .workflow-context[data-mismatch="true"] { border-left-color: var(--attention); }
 .workflow-context p { margin: 6px 0; }
+
+@media (max-width: 720px) {
+  .context-kpi-strip, .context-kpi-strip.is-two-col, .context-step-bar { grid-template-columns: 1fr; }
+  .context-step { border-right: 0; border-bottom: 1px solid var(--border); }
+  .context-step:last-child { border-bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-drawer { animation: none; }
+  .context-chevron { transition: none; }
+}

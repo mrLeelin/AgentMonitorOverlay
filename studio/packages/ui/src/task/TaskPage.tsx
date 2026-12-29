@@ -1,6 +1,5 @@
 import { workbenchEntries } from "../shell/entries.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { settingsPageForPlugin } from "../modules/internalPlugins.js";
 import { TaskPermissionActions } from "./TaskPermissionActions.js";
@@ -75,9 +74,7 @@ import { PINNED_KEY } from "../focus/pins.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { TaskOutcomes } from "../bots/OutcomeLibrary.js";
 import { clearPendingOutcomeDraft, movePendingOutcomeDraft, pendingOutcomeDraft } from "../bots/outcomeDraft.js";
-import { TaskManagement } from "./TaskManagement.js";
-import { Team } from "../bots/Team.js";
-import { TaskContext } from "./TaskContext.js";
+import { TaskGovernanceChain } from "./TaskGovernanceChain.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
 import { LeadProgressCapsule, leadProgressSummary } from "./LeadProgress.js";
 import { moveTask } from "./moveTask.js";
@@ -264,7 +261,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [picking, setPicking] = useState<"topic" | "workspace" | null>(null);
   const [taskMenu, setTaskMenu] = useState<Anchor | null>(null);
   const [describing, setDescribing] = useState(false);
-  const [managementOpen, setManagementOpen] = useState(false);
   const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
   const [sentPulseKey, setSentPulseKey] = useState(0);
   const [jumpQuickReject, setJumpQuickReject] = useState(() => consumeJumpToRootDelivery(task.id));
@@ -273,11 +269,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const rootDeliveryPending = rootDelivery.isRoot && !!rootDelivery.pendingReview && !planeBotJob;
   const rootDeliveryBadge = rootResultStatusBadge(rootDelivery.latestRootResult);
   const deliveryTarget = taskInfoSurface(task, "交付与验收", [rootDelivery.version > 0 && `第 ${rootDelivery.version} 版交付`, rootDeliveryBadge.text].filter(Boolean).join(" · "), "松手引用交付状态 · 不验收");
-  const manager = tasks.find(t => t.id === task.managerTaskId);
   useEffect(() => {
     if (!rootDelivery.isRoot) setDeliveryReviewOpen(false);
   }, [rootDelivery.isRoot]);
-  const management = task.lead && !task.managerTaskId ? "总主控" : manager ? `直属主控 · ${manager.title || "未命名主控"} · ${manager.id}` : task.managerTaskId ? "直属主控 · 暂不可读" : "直属主控 · 未分配";
   useEffect(() => {
     if (lastDeliveryTaskId.current === task.id) return;
     lastDeliveryTaskId.current = task.id;
@@ -287,7 +281,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [task.id]);
   const [leadSeed, setLeadSeed] = useState<LeadSeed>();
   const [preparingHandoff, setPreparingHandoff] = useState(false);
-  const [managedDescription, setManagedDescription] = useState<Task | null>(null);
   /** 绑定到待办 (问题 #10): the 便签's 待办 to pick from, for the task or one of its sessions. */
   const [todoBind, setTodoBind] = useState<{ view: TodoView; target: TodoBindTarget } | null>(null);
   const bindTodo = (target: TodoBindTarget) => void loadTodoForBind().then((view) => view && setTodoBind({ view, target }));
@@ -537,6 +530,32 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     (planeBotJob && !task.archivedAt && planeBotNeedsAttention(planeBotJob) ? 1 : 0) +
     (rootDeliveryPending ? 1 : 0);
   const showActivityBadge = activeSidebarView !== "activity" && sideCount > 0;
+  // Single-row underline tab bar: track horizontal overflow for edge fades and keep the active tab in view (2026-12-29).
+  const sidebarViewsRef = useRef<HTMLDivElement>(null);
+  const [sidebarOverflow, setSidebarOverflow] = useState<"none" | "left" | "right" | "both">("none");
+  const syncSidebarOverflow = () => {
+    const el = sidebarViewsRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    const next = left && right ? "both" : left ? "left" : right ? "right" : "none";
+    setSidebarOverflow((cur) => (cur === next ? cur : next));
+  };
+  useEffect(() => {
+    const el = sidebarViewsRef.current;
+    if (!el) return;
+    syncSidebarOverflow();
+    const ro = new ResizeObserver(syncSidebarOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sidebar, showUnityTab, showLeadTab, showOutcomesTab, showDescriptionTab, showActivityBadge]);
+  useEffect(() => {
+    const el = sidebarViewsRef.current;
+    if (!el) return;
+    const active = el.querySelector<HTMLElement>('.task-sidebar-tab[aria-pressed="true"]');
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    syncSidebarOverflow();
+  }, [activeSidebarView, sidebar]);
   // Shown on 会话 while the list is hidden, when there is more than the one in front to choose from.
   const liveCount = own.filter((s) => !s.archivedAt).length;
 
@@ -719,10 +738,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           task={task}
           tasks={tasks}
           delivery={rootDelivery}
+          showTaskHistory={botsEnabled && task.lead && !task.managerTaskId && !task.remote && !task.archivedAt && tasks.some(t => t.managerTaskId === task.id && !t.lead && !t.archivedAt && !t.remote)}
           workspaceName={workspaces.find(w => w.id === task.workspaceId)?.name}
           profiles={profiles}
           onOpenTask={(id) => openTask(id)}
-          onOpenManagement={() => setManagementOpen(true)}
           onClose={() => setDeliveryReviewOpen(false)}
         />
       )}
@@ -797,8 +816,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {copy && <div className="remote-banner" role="status">历史副本 · {copy.name}　{copy.blocked}</div>}
 
       {describing && <DescriptionDialog link={link} task={task} onClose={() => setDescribing(false)} />}
-      {managedDescription && <DescriptionDialog link={link} task={managedDescription} onClose={() => setManagedDescription(null)} />}
-      {managementOpen && <div className="task-management-panel"><TaskManagement directory={{ profiles, bots }} link={link} task={task} tasks={tasks} onReview={rootDelivery.isRoot && !planeBotJob ? () => setDeliveryReviewOpen(true) : undefined} onOpenTask={(id) => onOpenTask ? onOpenTask(id) : void window.amo?.openInWorkbench?.({ taskId: id })} onDescribe={(id) => setManagedDescription(tasks.find((t) => t.id === id) ?? null)} /></div>}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
       <PlanBanner link={link} plans={plans} tasks={tasks} workspaces={workspaces} profiles={profiles} />
       <RelayBanner link={link} relays={relays} tasks={tasks} />
@@ -953,7 +970,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               composerNotice={<>
                 {teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
-                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || managementOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
+                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
                 {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
               </>}
             />
@@ -1059,7 +1076,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   )}
                 </h1>
 
-                {botsEnabled && task.lead && !task.managerTaskId && !task.remote && !task.archivedAt && !copy && <Team key={task.id} taskId={task.id} link={link} profiles={profiles} openTask={onOpenTask}/>}
                 {leadRoutingLabel && (
                   <button
                     type="button"
@@ -1180,37 +1196,37 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                         </button>
                       )}
                     </div>
-                    <div className="task-hub-gov">
-                      {rootDelivery.isRoot && !copy && !planeBotJob && (
+                    <TaskGovernanceChain
+                      link={link}
+                      task={task}
+                      tasks={tasks}
+                      session={session}
+                      bots={bots}
+                      isCopy={!!copy}
+                      topicIsLive={topicIsLive}
+                      taskTopic={taskTopic}
+                      waitingOn={waitingOn}
+                      onOpenTask={(id) => openTask(id)}
+                      onOpenCanvas={task.topicId ? () => openCanvas(task.topicId!, task.id) : undefined}
+                      rootDeliveryBanner={rootDelivery.isRoot && !copy && !planeBotJob ? (
                         <div className="task-delivery-row">
-                            <button
-                              type="button"
-                              className="task-hub-gov-delivery"
-                              data-pending={rootDeliveryPending ? "true" : undefined}
-                              onClick={() => setDeliveryReviewOpen(true)}
-                              data-testid="task-delivery-review-open"
-                              {...deliveryTarget}
-                            >
-                              <span>
-                                <strong>交付与验收</strong>
-                                {rootDelivery.version > 0 && <span className="task-delivery-version"> · 第 {rootDelivery.version} 版</span>}
-                              </span>
-                              <span className="root-delivery-pill" data-tone={rootDeliveryBadge.tone}>{rootDeliveryBadge.text}</span>
-                            </button>
+                          <button
+                            type="button"
+                            className="task-hub-gov-delivery"
+                            data-pending={rootDeliveryPending ? "true" : undefined}
+                            onClick={() => setDeliveryReviewOpen(true)}
+                            data-testid="task-delivery-review-open"
+                            {...deliveryTarget}
+                          >
+                            <span>
+                              <strong>交付与验收</strong>
+                              {rootDelivery.version > 0 && <span className="task-delivery-version"> · 第 {rootDelivery.version} 版</span>}
+                            </span>
+                            <span className="root-delivery-pill" data-tone={rootDeliveryBadge.tone}>{rootDeliveryBadge.text}</span>
+                          </button>
                         </div>
-                      )}
-                      <button type="button" className="link-btn" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)} data-testid="task-management-toggle"
-                        {...taskInfoSurface(task, "主控归属", management, "松手引用主控归属 · 不更改")}>
-                        {task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{manager?.title || "未分配"}{task.lead || task.managerTaskId ? " · 查看管理与交付" : " · 设置归属"}</>}
-                      </button>
-                      {!copy && <TaskContext link={link} task={task} tasks={tasks} session={session} />}
-                      {!copy && topicIsLive && !task.archivedAt && <button type="button" className="link-btn" {...topicSurface(taskTopic!, tasks)} onClick={() => openCanvas(task.topicId!, task.id)}>在专题画布定位</button>}
-                      {waitingOn.length > 0 && (
-                        <span className="task-waiting" data-testid="task-waiting" title={WAITING_HINT} {...taskInfoSurface(task, "等待前置", waitingOn.join("、"))}>
-                          等待前置：{waitingOn.join("、")}
-                        </span>
-                      )}
-                    </div>
+                      ) : undefined}
+                    />
                   </>
                 )}
               </section>
@@ -1288,16 +1304,31 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             )}
 
             <div className="task-sidebar-head">
-              <div className="task-sidebar-views" role="group" aria-label="侧栏内容">
-                <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "environment"} aria-controls="task-sidebar-environment" onClick={() => setSidebarView("environment")} data-testid="sidebar-environment">环境</button>
-                {showUnityTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "unity"} aria-controls="task-sidebar-unity" onClick={() => setSidebarView("unity")} data-testid="sidebar-unity">Unity 验收</button>}
-                <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "activity"} aria-controls="task-sidebar-activity" aria-description={showActivityBadge ? `${sideCount} 项待处理` : undefined} onClick={() => setSidebarView("activity")} data-testid="sidebar-activity">
+              <div
+                ref={sidebarViewsRef}
+                className="task-sidebar-views"
+                role="group"
+                aria-label="侧栏内容"
+                data-overflow={sidebarOverflow}
+                onScroll={syncSidebarOverflow}
+                onWheel={(e) => {
+                  const el = sidebarViewsRef.current;
+                  if (!el || el.scrollWidth <= el.clientWidth) return;
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.preventDefault();
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+              >
+                <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "environment"} aria-controls="task-sidebar-environment" onClick={() => setSidebarView("environment")} data-testid="sidebar-environment">环境</button>
+                {showUnityTab && <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "unity"} aria-controls="task-sidebar-unity" onClick={() => setSidebarView("unity")} data-testid="sidebar-unity">Unity 验收</button>}
+                <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "activity"} aria-controls="task-sidebar-activity" aria-description={showActivityBadge ? `${sideCount} 项待处理` : undefined} onClick={() => setSidebarView("activity")} data-testid="sidebar-activity">
                   进度和批注
                   {showActivityBadge && <span className="sidebar-count" aria-hidden="true">{sideCount}</span>}
                 </button>
-                {showLeadTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "lead"} aria-controls="task-sidebar-lead" onClick={() => setSidebarView("lead")} data-testid="sidebar-lead">{botTabDotTone && <span className="sidebar-bot-dot" data-tone={botTabDotTone} aria-hidden="true" />}{botTabLabel}</button>}
-                {showOutcomesTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "outcomes"} aria-controls="task-sidebar-outcomes" onClick={() => setSidebarView("outcomes")} data-testid="sidebar-outcomes"><LibraryBig size={14} aria-hidden="true"/>产出</button>}
-                {showDescriptionTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "description"} aria-controls="task-sidebar-description" onClick={() => setSidebarView("description")} data-testid="sidebar-description">任务说明</button>}
+                {showLeadTab && <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "lead"} aria-controls="task-sidebar-lead" onClick={() => setSidebarView("lead")} data-testid="sidebar-lead">{botTabDotTone && <span className="sidebar-bot-dot" data-tone={botTabDotTone} aria-hidden="true" />}{botTabLabel}</button>}
+                {showOutcomesTab && <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "outcomes"} aria-controls="task-sidebar-outcomes" onClick={() => setSidebarView("outcomes")} data-testid="sidebar-outcomes">产出</button>}
+                {showDescriptionTab && <button type="button" className="task-sidebar-tab" aria-pressed={activeSidebarView === "description"} aria-controls="task-sidebar-description" onClick={() => setSidebarView("description")} data-testid="sidebar-description">任务说明</button>}
               </div>
               {inBotWorkspace && <button type="button" className="session-list-fold" aria-label="折叠侧栏" aria-expanded={true} title="折叠侧栏" onClick={() => setSidebar(false)} data-testid="sidebar-collapse">›</button>}
             </div>
@@ -1359,7 +1390,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 onOpenTask={openTask}
                 {...(onOpenBot ? { onOpenBot } : {})}
                 onChooseUpgrade={canContinueLegacyUpgrade ? () => void continueLegacyUpgrade() : undefined}
-                onRepair={() => setManagementOpen(true)}
                 onError={showError}
                 onAppendWork={appointed && !task.managerTaskId && topicIsLive && botsEnabled && !task.archivedAt ? () => setLeadSeed({
                   source: { kind: "manual" }, intent: "continue", taskId: task.id, topicId: task.topicId!, fixedTarget: true,
