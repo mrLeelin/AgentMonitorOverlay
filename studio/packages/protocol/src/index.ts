@@ -1,4 +1,5 @@
 export * from "./entities.js";
+export * from "./tool-outcome.js";
 export * from "./runtime-capabilities.js";
 export * from "./lead-policy.js";
 export * from "./execution-permissions.js";

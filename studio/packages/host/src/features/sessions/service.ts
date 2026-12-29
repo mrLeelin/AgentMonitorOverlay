@@ -15,6 +15,7 @@ import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { buildHandoffDigest } from "./handoff.js";
 import { SessionInbox } from "./inbox.js";
+import { ToolLoopWatch } from "./tool-loop.js";
 import { PeerWaits } from "./peer-wait.js";
 import { prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { childSelection, eligibleChildren } from "./archive-children.js";
@@ -1457,6 +1458,25 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const found = live.find((w) => w.id === want) ?? live.find((w) => w.name.toLowerCase() === want.toLowerCase()) ?? live.find((w) => norm(w.path) === norm(want));
     if (!found) throw new HostError("bad_request", `project ${want} not found; choose one of: ${live.filter((w) => !isCommon(w)).map((w) => w.name).join(", ")}`);
     return found;
+  }
+
+  watchToolCalls(workerAlreadyNotified: (sessionId: Id) => boolean): void {
+    const watch = new ToolLoopWatch((sessionId, turnItemId, reason, message) => {
+      const session = this.store.getSession(sessionId), turn = this.store.getItem(turnItemId);
+      if (!session || session.archivedAt || session.writer !== "workbench" || session.status !== "running" || isRemoteCopy(session) ||
+          turn?.type !== "turn" || turn.state !== "running" || turn.sessionId !== sessionId || turn.retry ||
+          turn.messagePurpose === "notification" || turn.messagePurpose === "inquiry" || workerAlreadyNotified(sessionId) ||
+          this.isInterrupting(sessionId) || this.inbox.isPaused(sessionId) || this.runtime.exclusiveTurn?.(sessionId) ||
+          !this.inbox.canAutoDispatch(sessionId)) return false;
+      const id = `i-turn-reminder-tools-${turnItemId}-${reason}`;
+      if (this.store.getItem(id)) return true;
+      const item = this.store.appendItem({ id, sessionId, type: "notice", level: "info", createdAt: new Date().toISOString(), message });
+      this.publish({ type: "item.appended", item });
+      // Runtimes without in-turn delivery keep just the visible notice. Never schedule a follow-up for it.
+      this.inbox.remindCurrentTurn(item, turnItemId);
+      return true;
+    });
+    this.host.observe(event => watch.observe(event));
   }
 
   /** Register reports before the inbox so the caller hears of a finished turn before its next message. */

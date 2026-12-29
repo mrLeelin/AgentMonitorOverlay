@@ -244,7 +244,7 @@
     {
       "id": "studio.sessions",
       "label": "会话：发消息、收件箱、子会话",
-      "aliases": ["session", "SessionsFeature", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
+      "aliases": ["session", "SessionsFeature", "工具调用异常", "工具调用异常提醒", "重复调用", "连续失败", "重复分页", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
       "category": "host",
       "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（值守、传话）统一走会话收件箱；session_start 在同一任务内开子会话，用户点名模型时直接传 model，自动派工先用 session_routes 查询路线。普通本地 Codex 任务可用 session_switch_worktree 按用户指定的本地分支和检出类型（稀疏或全量）新建工作树，待本轮结束后在原线程切换目录。具体怎么跑交给 runtime。",
       "steps": [
@@ -258,6 +258,8 @@
         { "label": "长对话分页、重连和历史消息合并", "path": "studio/packages/ui/src/host/useSessionItems.ts", "anchor": "export function subscribeSessionItems" },
         { "label": "按消息序号读取更早一页", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "itemsBefore(sessionId:" },
         { "label": "会话收件箱", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "export class SessionInbox" },
+        { "label": "工具调用异常提醒、连续失败和重复分页", "path": "studio/packages/host/src/features/sessions/tool-loop.ts", "anchor": "export class ToolLoopWatch" },
+        { "label": "工具重复调用提醒只发到当前回合", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "watchToolCalls(workerAlreadyNotified:" },
         { "label": "下级实施计划送审和答复 plan_review", "path": "studio/packages/host/src/features/sessions/plan-reviews.ts", "anchor": "export class PlanReviews" },
         { "label": "排队消息拖动、编辑和删除", "path": "studio/packages/ui/src/task/MessageQueue.tsx", "anchor": "export function MessageQueue" },
         { "label": "待办开始新会话时的补充指令", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function todoOpening" },
@@ -270,7 +272,8 @@
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
         { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
-        { "label": "执行过程区分无匹配、查询退出码和失败", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
+        { "label": "执行过程和工具提醒共用的无匹配、查询退出码和失败判断", "path": "studio/packages/protocol/src/tool-outcome.ts", "anchor": "export function classifyToolOutcome" },
+        { "label": "执行过程统计和历史工具类型兼容", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
         { "label": "子会话进度汇总", "path": "studio/packages/ui/src/chat/DelegatedSessions.tsx", "anchor": "export function DelegationDock" },
         { "label": "子会话回传、排队和目标的独立显示", "path": "studio/packages/ui/src/task/Thread.tsx", "anchor": "<DelegationDock key=" },
         { "label": "消息的派工组引用", "path": "studio/packages/protocol/src/routing.ts", "anchor": "export function sessionRoutingRef" }

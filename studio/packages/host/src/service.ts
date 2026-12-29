@@ -430,6 +430,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.watchColumns();
     this.botLeads.watch();
     this.orchestration.watch();
+    this.sessions.watchToolCalls(id => {
+      const stage = this.orchestration.workerWatch.status(id)?.stage;
+      return stage === "reminded" || stage === "reviewed";
+    });
     this.worktrees.resumeRemovals();
     this.worktrees.startAutoCleanup();
     for (const module of this.hooks) module.resume();
