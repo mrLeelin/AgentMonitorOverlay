@@ -14,6 +14,7 @@ import { workerGuidance } from "../../guidance/work-order.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
 import { Store } from "../../store/store.js";
+import { saveExecutionPolicy, readExecutionPolicy } from "../../store/execution-policy.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 
@@ -483,6 +484,7 @@ describe("task plans (拆任务提案)", () => {
 
   it("lists dispatch capabilities and starts each card with its assigned permission instead of the channel default", async () => {
     store.updateSession(leadSession.id, { options: { ...leadSession.options, model: "fake-slow" } });
+    saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { ownerBased: true, projects: [], defaultMode: "standard" } });
     service.config.updateSettings({ modelPrefs: { "p-plain": { permission: "full-auto" } } });
     const tools = amoToolsFor(service, { sessionId: leadSession.id });
     const catalog = tools.find((tool) => tool.name === "task_plan_models")!;
@@ -528,7 +530,7 @@ describe("task plans (拆任务提案)", () => {
     const nativeTurns = servers.fakes.get("p-plain")!.calls.filter((call) => call.method === "turn/start").map((call) => call.params);
     expect(nativeTurns).toEqual(expect.arrayContaining([
       expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: { type: "readOnly", networkAccess: false } }),
-      expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: true, excludeTmpdirEnvVar: true, excludeSlashTmp: true } }),
+      expect.objectContaining({ approvalPolicy: "on-request", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: true } }),
     ]));
     const extra = await service.tasks.addSession(lookup, { profileId: "p-plain" });
     expect(extra.options.permission).toBe("read-only");
@@ -543,13 +545,13 @@ describe("task plans (拆任务提案)", () => {
     const turns = () => servers.fakes.get("p-fast")!.calls.filter(x => x.method === "turn/start");
     await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
     expect(service.tasks.networkAccess(taskId)).toEqual({ enabled: networkAccess, eligible: true });
-    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess } });
+    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess }, approvalPolicy: "on-request", approvalsReviewer: "user" });
     expect(service.tasks.setNetworkAccess(taskId, false)).toEqual({ enabled: false, eligible: true });
     const n = turns().length;
     await service.sessions.sendMessage(session.id, "继续检查", [], [], { fromPerson: true });
     await vi.waitFor(() => expect(turns()).toHaveLength(n + 1));
-    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
-      approvalPolicy: permission === "auto-review" ? "on-request" : "never", approvalsReviewer: permission === "auto-review" ? "auto_review" : "user" });
+    expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess: false },
+      approvalPolicy: "on-request", approvalsReviewer: "user" });
   });
 
   it.each([{}, { lead: true }])("rejects networking on a card without a Codex write grant (%j)", async (task) => {
@@ -882,14 +884,14 @@ describe("task plans (拆任务提案)", () => {
     expect(result.isError).toBeUndefined();
     const { assignments, created } = JSON.parse(result.content[0]!.text);
     expect(assignments).toEqual([
-      { key: "same", profileId: "p-fast", model: "fake-model", effort: "high", fast: true, permission: "workspace-write" },
+      { key: "same", profileId: "p-fast", model: "fake-model", effort: "high", fast: true, permission: "full-auto" },
       { key: "override", profileId: "p-fast", model: "fake-model", effort: "low", fast: false, permission: "read-only" },
       { key: "different", profileId: "p-fast", model: "fake-slow", permission: "read-only" },
       { key: "channel", profileId: "p-ds", permission: "read-only" },
     ]);
     await service.taskPlans.startReady();
     const started = (index: number) => store.listSessions({ taskId: created[index].taskId })[0]!;
-    expect(started(0).options).toMatchObject({ model: "fake-model", effort: "high", fast: true, permission: "workspace-write" });
+    expect(started(0).options).toMatchObject({ model: "fake-model", effort: "high", fast: true, permission: "full-auto" });
     expect(started(1).options).toMatchObject({ model: "fake-model", effort: "low", fast: false, permission: "read-only" });
     const turns = servers.fakes.get("p-fast")!.calls.filter((call) => call.method === "turn/start").map((call) => call.params);
     expect(turns).toEqual(expect.arrayContaining([

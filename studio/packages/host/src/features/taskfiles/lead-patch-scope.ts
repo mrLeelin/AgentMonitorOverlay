@@ -108,6 +108,7 @@ export function leadFileStatus(service: LeadPatchHost, sessionId: string): Sessi
   const turn = active ? store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0] : undefined;
   const receipt = turn?.type === "turn" && turn.state === "running" ? turn.request?.execution : undefined;
   const taskMeta = {
+    ...(managed && !peer ? { managed: true, cardControl: service.taskPlans.execution.cardControl(s) } : {}),
     ...(unavailable ? { unavailable: "当前渠道不支持此权限，请换用兼容渠道" } : {}),
     ...(active ? { currentVerified: !!receipt?.verified, ...(receipt?.verified ? { currentMode: receipt.mode, currentApproval: receipt.approval, currentReviewer: receipt.reviewer } : {}) } : {}),
     ...(workMode ? { workMode } : {}),

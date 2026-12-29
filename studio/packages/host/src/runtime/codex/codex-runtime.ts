@@ -2290,11 +2290,15 @@ export abstract class CodexRuntime extends RuntimeBase {
       ? { approvalPolicy: "never", sandbox: "read-only", reviewer: "user" } as const
       : this.permissionOf(selected, taskId);
     const selfTest = !!isolatedOrderOwner(this.store, taskId);
+    // A separately authorized network grant applies only to the working turn. Restore,
+    // inquiry, lead and review sandboxes remain offline even with the same thread id.
+    const approvalNetwork = approvalPolicy === "on-request" && (purpose === "work" || purpose === "reopen") &&
+      !selfTest && !isManagedPeer(this.store, session) && taskExecutionNetworkAccess(this.store, taskId, workspaceId);
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
         : sandbox === "read-only"
-          ? { type: "readOnly", networkAccess: false }
+          ? { type: "readOnly", networkAccess: approvalNetwork }
           : { type: "workspaceWrite", writableRoots: [], networkAccess: !selfTest && !isManagedPeer(this.store, session) && taskExecutionNetworkAccess(this.store, taskId, workspaceId), excludeTmpdirEnvVar: true, excludeSlashTmp: true };
     const workdir = cwd ?? this.store.getWorkspace(workspaceId)?.path;
     return {
@@ -2382,10 +2386,13 @@ export abstract class CodexRuntime extends RuntimeBase {
       this.store.deleteKv(`codex-lead-readonly:${session.id}`);
       return;
     }
-    // 2026-12-28: Ordinary desktop sessions tightened later to read-only reload their thread via resumeThread before sending.
-    if (beforeResume && !this.leadTask(session.taskId) && !this.sessionPolicy.isBotTask(this.store, session.taskId) && !this.sessionPolicy.taskExecutor(this.store, session.taskId) &&
-        (isTaskEffectivelyReadOnly(this.store, session.taskId) || (session.options.executionMode === "read-only" && !session.startedBy && !taskExecutionPermission(this.store, session.taskId)))) {
-      return;
+    // Both ordinary and Bot-held development cards can tighten between turns. Allow only
+    // the restore step here. The final check still requires the verified read-only thread.
+    if (beforeResume && !this.leadTask(session.taskId) && !this.sessionPolicy.isBotTask(this.store, session.taskId)) {
+      const duty = taskExecutionPermission(this.store, session.taskId);
+      const held = this.sessionPolicy.taskExecutor(this.store, session.taskId);
+      if ((!held || duty === "workspace-write" && !session.startedBy) && isTaskEffectivelyReadOnly(this.store, session.taskId)) return;
+      if (!held && !duty && !session.startedBy && session.options.executionMode === "read-only") return;
     }
     if (this.store.getKv(`codex-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
       throw new Error(this.leadTask(session.taskId)

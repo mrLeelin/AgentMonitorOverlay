@@ -377,9 +377,6 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (input.managerTaskId && workOrder(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
     if (input.worktree !== undefined && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
-    // Bot 持卡 step 5 (2026-12-11, 用户定): the project's 可接卡 list holds for the person's own pick of a Bot too.
-    const refusal = executor && workspaceBotRefusal(this.store, workspace.id, executor.bot.id, executor.bot.name);
-    if (refusal) throw new HostError("bad_request", refusal);
     if (input.capabilityBotIds !== undefined) this.resolveCapabilities(input.capabilityBotIds, workspace.id);
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     // 2026-12-28: Validate optional task-level execution setting before creating any worktree or switching branches.
@@ -580,7 +577,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (!first || typeof first.text !== "string" || !first.text.trim() || first.resumeFrom !== undefined || input.lead || input.leadMode) {
       throw new HostError("bad_request", "机器人执行需要填写第一句话并直接开始新的任务会话。");
     }
-    const executor = assignedExecutor(this.store, this.botExecutor(id), input.workspaceId ?? this.commonWorkspace().id);
+    const workspaceId = input.workspaceId ?? this.commonWorkspace().id;
+    const candidate = this.botExecutor(id);
+    const refusal = workspaceBotRefusal(this.store, workspaceId, id, candidate.bot.name);
+    if (refusal) throw new HostError("bad_request", refusal);
+    const executor = assignedExecutor(this.store, candidate, workspaceId);
     if (executor.assignment?.mode === "project" && !fromPerson && !enabledExecutorBot(this.store, id).executionMode) throw new HostError("read_only", "跟随项目执行权限的机器人需要由本人在电脑端交办，不能转用于自动或外部派工。");
     if (first.profileId !== executor.profileId) throw new HostError("conflict", "机器人的模型渠道已变更，请刷新后重新选择。");
     return executor;
@@ -887,6 +888,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
 
   networkAccess(id: Id): TaskNetworkAccess {
     const task = this.requireTask(id);
+    if (isTaskEffectivelyReadOnly(this.store, id)) return { enabled: false, eligible: false };
     const manager = task.managerTaskId ? this.store.getTask(task.managerTaskId) : undefined;
     const sessions = this.store.listSessions({ taskId: id }).filter((session) => !session.archivedAt && session.kind !== "sub");
     const pendingProfile = this.pendingProfileId?.(id);

@@ -953,6 +953,7 @@ export interface HostRoutes
   "POST /api/sessions/:id/items/:itemId/resend": { req: void; res: { mode: "start" | "steer" | "queue" } };
   /** Claude (stage 15): stop the session's loop, or switch going on by itself after a usage limit (Session.wake). */
   "POST /api/sessions/:id/wake": { req: { stopLoop: true } | { autoContinue: boolean }; res: Session };
+  "PATCH /api/sessions/:id/card-execution": { req: { revision: string; mode: import("./execution-permissions.js").TaskExecutionMode }; res: import("./execution-permissions.js").SessionExecutionStatus };
   "GET /api/sessions/:id/lead-file-status": { req: void; res: import("./execution-permissions.js").SessionExecutionStatus };
   "PATCH /api/sessions/:id/lead-file-status": { req: { fixed: boolean }; res: import("./execution-permissions.js").SessionExecutionStatus };
   "GET /api/sessions/:id/goal": { req: void; res: SessionGoalState };

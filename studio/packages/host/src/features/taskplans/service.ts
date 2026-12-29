@@ -405,14 +405,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       if (holder?.assignment?.mode === "project" && !rule && (!plane || holder.options.executionMode === "read-only")) throw new HostError("read_only", "这个来源不能沿用本机项目的执行授权，请另选持卡人。");
       if (rule) {
         if (rule.mode === "read-only") throw new HostError("read_only", "当前授权为只读，不能启动开发卡。请改派只读审核或由本人调整执行权限。");
-        if (runtime !== "codex") {
-          if (rule.mode !== "full" && !(rule.mode === "limited" && runtime === "dsh") && !(rule.mode === "standard" && runtime === "claude" && holder?.options.permission === "default")) throw new HostError("bad_request", "该渠道无法落实本次派工的执行权限，请选择支持相同限制的渠道。");
-        } else if (!holder || holder.assignment?.mode === "project") {
+        if (!holder || holder.assignment?.mode === "project") {
           // An explicit offline request cannot be satisfied by an unsandboxed mode.
           const mode = t.networkAccess === false ? "limited" : rule.mode;
           if (holder) assertProjectAssignment(holder, mode);
+          const native = executionPermissionId(mode, runtime);
+          if (!native) throw new HostError("bad_request", "该渠道无法落实本次派工的执行权限，请选择支持相同限制的渠道。");
           executionRule = { mode, source: rule.source };
-          permission = executionPermissionId(mode, "codex");
+          permission = native;
         } else if (permission === "read-only" || (rule.mode !== "full" && permission !== "workspace-write" && !(permission === "auto-review" && rule.mode === "standard"))) {
           throw new HostError("read_only", "机器人接单权限与本次工作限制不一致，请调整执行权限或更换执行人。");
         }
@@ -580,7 +580,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       if (t.executionRule) {
         assertProjectAssignment(executor, t.executionRule.mode);
-        executor.options = { ...executor.options, permission: executionPermissionId(t.executionRule.mode, "codex") };
+        executor.options = { ...executor.options, permission: executionPermissionId(t.executionRule.mode, executor.runtime ?? "codex") };
       }
       holders.set(t.key, { ...executor, ...(t.holderReason ? { reason: t.holderReason } : {}) });
     }
@@ -685,7 +685,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       // A checkout can be reclaimed and recreated at exactly the same path. Bind to the
       // allocation after it was recorded, so replacement invalidates the old grant.
       for (const t of kept) if (t.executionRule) {
-        saveExecutionGrant(this.store, this.requireTask(taskIdFor(t.key)), { ...t.executionRule, profileId: t.profileId });
+        const runtime = t.profileId ? this.requireProfile(t.profileId).runtime : "codex";
+        saveExecutionGrant(this.store, this.requireTask(taskIdFor(t.key)), { ...t.executionRule, profileId: t.profileId, ...(runtime !== "codex" ? { runtime } : {}) });
       }
       if (!shared) for (const t of kept) if (t.requiredPaths && !(t.execution?.kind === "worktree" && t.execution.sparsePaths)) {
         this.worktrees.requirePaths(made.find(m => m.key === t.key)!.task, t.requiredPaths);

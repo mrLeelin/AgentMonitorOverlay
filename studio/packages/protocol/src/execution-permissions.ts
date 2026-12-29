@@ -159,7 +159,13 @@ export interface ExecutionCard {
   blocked?: string;
   pending?: ExecutionMode;
 }
+export interface CardModeControl {
+  revision: string;
+  modes: TaskExecutionMode[];
+}
+
 export interface SessionExecutionStatus {
+  cardControl?: CardModeControl;
   unavailable?: string;
   currentMode?: ExecutionMode;
   currentVerified?: boolean;

@@ -357,7 +357,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
         pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, handoffBrief: brief, cwd: cwd ?? null } : undefined, done: pending.operationId,
       });
       if (oldGrant) saveExecutionGrant(this.store, this.requireTask(current.id), next?.assignment?.mode === "project"
-        ? { source: "default", mode: next.options.executionMode === "standard" ? "standard" : oldGrant.mode, profileId: next.profileId } : undefined);
+        ? { source: "default", mode: next.options.executionMode === "standard" ? "standard" : oldGrant.mode, profileId: next.profileId, runtime: next.runtime } : undefined);
       // Published after the record lists them as retired, so the pushed rows carry holderRetired (step 3b, 2026-12-11).
       for (const s of retiring) this.publish({ type: "session.upserted", session: this.store.getSession(s.id)! });
       this.changed(current.id);

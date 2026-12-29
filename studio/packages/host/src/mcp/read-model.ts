@@ -2,7 +2,7 @@ import { buildSessionTree, isCommon, mostUrgentStatus, RUNTIME_LABELS, taskWhere
 import type { HostService } from "../service.js";
 import type { McpCaller } from "./tools.js";
 import { HostError, textPage } from "../core/shared.js";
-import { executionGrant } from "../store/execution-policy.js";
+import { executionGrant, isTaskEffectivelyReadOnly } from "../store/execution-policy.js";
 
 // What agents read through the AMO MCP: plain structures, no coordinates, no full transcripts. Read-only by design;
 // writing tools come in stage 5.
@@ -191,7 +191,8 @@ export class ReadModel {
     const handoff = [...notes].reverse().find((n) => n.kind === "handoff");
     const canvas = t.topicId ? this.service.canvases.canvas(t.topicId) : { nodes: [], groups: [], edges: [] };
     const title = (id: Id) => this.store.getTask(id)?.title || "未命名任务";
-    const access = t.managerTaskId && !t.lead ? executionGrant(this.store, t.id) : undefined;
+    const access = t.managerTaskId && !t.lead ? isTaskEffectivelyReadOnly(this.store, t.id)
+      ? { mode: "read-only", source: "task" } : executionGrant(this.store, t.id) : undefined;
     const node = canvas.nodes.find((n) => n.kind === "task" && n.taskId === t.id);
     const group = node?.groupId ? (canvas.groups.find((g) => g.id === node.groupId)?.title ?? null) : null;
     return {

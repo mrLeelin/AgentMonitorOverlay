@@ -29,6 +29,7 @@ export const leadFixedKey = (sessionId: Id) => `execution.lead-fixed:${sessionId
 export type WriteMode = Exclude<ExecutionMode, "read-only">;
 export type ExecutionSource = "project" | "default" | "tree" | "person" | "batch";
 export interface ExecutionGrant {
+  runtime?: SessionRuntime;
   scope: string;
   mode: WriteMode;
   source: ExecutionSource;
@@ -472,7 +473,8 @@ export function effectiveTaskExecution(store: Store, taskId: Id | null): Effecti
   if (!task || base.lockedByAncestor) return base;
   const { mode, lock } = sourceCeiling(store, task);
   if (lock) return { ...base, mode: "read-only", source: "ancestor", lockedByAncestor: { taskId: lock.id, title: lock.title || "原任务" }, isException: false };
-  if (!task.lead && store.getKv(holdKey(task.id))) return { ...base, mode: "read-only", isException: false, needsReconfirm: true };
+  const hold = !task.lead && store.getKv(holdKey(task.id))?.value;
+  if (hold) return { ...base, mode: "read-only", isException: false, needsReconfirm: hold !== "manual" };
   if (!task.lead && taskExecutionPermission(store, task.id) === "read-only") return { ...base, mode: "read-only", isException: false };
   return mode ? { ...base, mode: narrowerExecutionMode(base.mode, mode) } : base;
 }
@@ -520,6 +522,24 @@ function withdrawExecution(store: Store, task: Task, scope: "read-only" | "stand
         store.updateSession(session.id, { options: { ...session.options, executionMode: scope } });
     }
   }
+}
+
+/** A desktop restriction on a development card leaves its duty and its original thread bindings intact.
+ * The person's next explicit choice may lift this restriction, but never an upstream lock. */
+export function cardModeCeiling(store: Store, task: Task): ExecutionMode {
+  const local = localTaskExecution(store, task.id);
+  const held = store.getKv(holdKey(task.id))?.value;
+  if (task.lead || taskExecutionPermission(store, task.id) !== "workspace-write" ||
+      local.lockedByAncestor || local.needsReconfirm || local.mode === "read-only" ||
+      (held && held !== "manual" && !canReauthorizeCard(store, task))) return "read-only";
+  const limit = local.source === "task" || local.source === "ancestor" || task.holderBot ? local.mode : undefined;
+  return narrowerExecutionMode(limit, sourceCeiling(store, task).mode) ?? "full";
+}
+
+export function restrictCardWrites(store: Store, task: Task) {
+  if (cardModeCeiling(store, task) === "read-only") throw new HostError("read_only", "这张卡已限制写入。");
+  store.setKv(holdKey(task.id), "manual");
+  bumpTightenEpoch(store, withdrawalKey(task.id));
 }
 
 export function futureRevoked(store: Store, id: Id) {

@@ -1,7 +1,7 @@
-import { EXECUTION_LABELS, executionPermissionId, managementRoot, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, executionModeRank, executionPermissionId, managementRoot, type CardModeControl, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
-import { canReauthorizeCard, futureRevoked, rawExecutionGrant, currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
+import { cardModeCeiling, restrictCardWrites, taskExecutionView, canReauthorizeCard, futureRevoked, rawExecutionGrant, currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { assertProjectAssignment, assignmentPermission, taskExecutor } from "../botdata/data.js";
 
@@ -29,6 +29,65 @@ export class ExecutionAccess {
     starting(id: Id): boolean;
     update(id: Id, permission: string): void;
   }) {}
+
+  // Only the live main session can request an override. Recheck the exact card and all
+  // other threads on save, so a handoff, an approval or a background job cannot race it.
+  cardControl(s: Session): CardModeControl | undefined {
+    const { store, tasks, runtime } = this.host;
+    if (!s.taskId || s.kind !== "main" || s.parentId || s.startedBy || s.holderRetired || s.archivedAt ||
+        s.status !== "idle" || s.writer !== "workbench" || s.pendingHandoff || s.runtime === "remote") return;
+    const task = store.getTask(s.taskId);
+    if (!task || task.lead || !task.managerTaskId || task.holderSwitch || task.column === "done" ||
+        task.workspaceId !== s.workspaceId || taskExecutionPermission(store, task.id) !== "workspace-write" ||
+        !executionScope(store, task) || tasks.hasStartingSession(task.id) || this.queue.starting(task.id) ||
+        store.getKv(executionWaitKey(task.id))) return;
+    const ceiling = cardModeCeiling(store, task);
+    if (ceiling === "read-only") return;
+    const holder = taskExecutor(store, task.id);
+    if (holder && (holder.profileId !== s.profileId || holder.assignment?.mode !== "project")) return;
+    const sessions = store.listSessions({ taskId: task.id }).filter(x => !x.archivedAt && !x.holderRetired);
+    if (sessions.some(x => sessionMoving(x) || pendingExecutionCommand(store, x.id) || runtime.hasPendingDispatch?.(x.id) ||
+        x.writer !== "workbench" || x.pendingHandoff || x.goal?.status === "active" || x.wake?.loop || x.wake?.limit ||
+        (!x.startedBy && x.kind !== "sub" && (x.runtime !== s.runtime || x.profileId !== s.profileId || x.workspaceId !== task.workspaceId)))) return;
+    if (holder) {
+      try { assignmentPermission(store, task.id); } catch { return; }
+    }
+    const modes = (["read-only", "standard", "full"] as const).filter(mode =>
+      executionModeRank(mode) <= executionModeRank(ceiling) && !!executionPermissionId(mode, s.runtime));
+    if (modes.length < 2) return;
+    const view = taskExecutionView(store, task.id);
+    if (view.tightening || !view.revision || view.inFlight.length) return;
+    return { modes, revision: executionDigest([s.id, view.revision, modes]) };
+  }
+
+  setCardMode(s: Session, input: { mode?: unknown; revision?: unknown }) {
+    const { store } = this.host;
+    this.host.transaction(() => {
+      const live = store.getSession(s.id);
+      const control = live && this.cardControl(live);
+      if (!live?.taskId || !control || control.revision !== input.revision) throw conflict(scopeChanged);
+      const mode = control.modes.find(m => m === input.mode);
+      if (!mode) throw invalid("当前渠道或执行者不允许此权限。");
+      const task = this.host.requireTask(live.taskId);
+      if (mode === "read-only") {
+        restrictCardWrites(store, task);
+      } else {
+        const permission = executionPermissionId(mode, live.runtime)!;
+        const holder = taskExecutor(store, task.id);
+        if (holder) assertProjectAssignment(holder, mode);
+        saveExecutionGrant(store, task, { source: "person", runtime: live.runtime, profileId: live.profileId, mode });
+        if (holder) assignmentPermission(store, task.id);
+        this.queue.update(task.id, permission);
+        for (const thread of store.listSessions({ taskId: task.id })) {
+          if (thread.archivedAt || thread.holderRetired || thread.startedBy || thread.kind === "sub" ||
+              thread.options.permission === "read-only" || thread.options.permission === "plan") continue;
+          const options = { ...thread.options, permission, executionMode: mode };
+          this.host.publish({ type: "session.upserted", session: store.updateSession(thread.id, { options }) });
+        }
+      }
+      this.host.publish({ type: "task.upserted", task: store.updateTask(task.id, {}) });
+    });
+  }
 
   private target(task: Task): Target {
     const { store, tasks, runtime } = this.host;

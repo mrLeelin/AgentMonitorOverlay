@@ -12,7 +12,7 @@ import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { executionGrant } from "../../store/execution-policy.js";
+import { executionGrant, isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { verificationGuides } from "../../core/verification-guides.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
@@ -150,7 +150,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       const guidance = workerGuidance(service.store, f.session);
       if (guidance) lines.push("- " + guidance.text);
       const currentPermission = f.sessionId && service.store.getSession(f.sessionId)?.options.permission;
-      const permission = currentPermission === "read-only" ? "read-only" : taskExecutionPermission(service.store, f.task.id);
+      const permission = currentPermission === "read-only" || isTaskEffectivelyReadOnly(service.store, f.task.id) ? "read-only" : taskExecutionPermission(service.store, f.task.id);
       if (f.task.managerTaskId && permission === "read-only") {
         lines.push("- 本任务的项目文件只读。评审或调查完成后直接用 task_submit_result 把结果和证据交给直属主控。保持现有权限，交付内容直接填入工具参数。");
       }

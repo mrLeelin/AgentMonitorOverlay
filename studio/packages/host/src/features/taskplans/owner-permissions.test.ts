@@ -128,6 +128,61 @@ it("uses the named holder's ceiling independently of the global default", async 
   expect(effectiveTaskExecution(store, s.taskId).mode).toBe("read-only");
 });
 
+it("applies an optional single-card choice to real turn parameters without changing sibling or future dispatch", async () => {
+  defaults("full");
+  const { s, taskId } = await dispatch("开发");
+  const sibling = await dispatch("并行开发");
+  const review = await dispatch("只读审查", { permission: "read-only" });
+  const access = host.taskPlans.execution;
+  const control = () => host.taskFiles.status(s.id).cardControl!;
+  const adjust = (mode: ExecutionMode, revision = control().revision) => access.setCardMode(s, { mode, revision });
+  const send = async (sandbox: string, approval: string) => {
+    await host.sessions.sendMessage(s.id, "继续", [], [], { fromPerson: true, desktopInput: true });
+    await wait(s.id);
+    expect(turns().at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: { type: sandbox }, approvalPolicy: approval });
+  };
+  expect(host.taskFiles.status(main.id).cardControl).toBeUndefined();
+  expect(host.taskFiles.status(review.s.id).cardControl).toBeUndefined();
+  expect(() => access.setCardMode(review.s, { mode: "full", revision: control().revision })).toThrow();
+  expect(control().modes).toEqual(["read-only", "standard", "full"]);
+  const stale = control().revision;
+  adjust("read-only");
+  expect(() => adjust("full", stale)).toThrow();
+  expect(effectiveTaskExecution(store, taskId).mode).toBe("read-only");
+  expect(host.tasks.networkAccess(taskId)).toEqual({ enabled: false, eligible: false });
+  await send("readOnly", "never");
+  adjust("standard");
+  await send("readOnly", "on-request");
+  expect(store.getSession(sibling.s.id)?.options.permission).toBe("full-auto");
+  expect((await dispatch("后续开发")).s.options.permission).toBe("full-auto");
+  adjust("full");
+  await send("dangerFullAccess", "never");
+  expect(store.getSession(review.s.id)?.options.permission).toBe("read-only");
+  expect(access.view(lead.id).future).toBeUndefined();
+});
+
+it("keeps Bot and inherited restrictions during a manual card change", async () => {
+  const bot = host.bots.save({ profileId: "local", name: "程序员", enabled: true, purpose: "开发", memory: "", workspaceId: ws.id, executionMode: "standard" });
+  const { s } = await dispatch("按机器人派工", { holderBotId: bot.id, holderReason: "开发" });
+  const control = () => host.taskFiles.status(s.id).cardControl!;
+  expect(control().modes).toEqual(["read-only", "standard"]);
+  const access = host.taskPlans.execution;
+  expect(() => access.setCardMode(s, { mode: "full", revision: control().revision })).toThrow();
+  access.setCardMode(s, { mode: "read-only", revision: control().revision });
+  await host.sessions.sendMessage(s.id, "核对改动", [], [], { fromPerson: true, desktopInput: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  access.setCardMode(s, { mode: "standard", revision: control().revision });
+  expect(host.taskFiles.status(s.id).workMode).toBe("standard");
+  await host.sessions.sendMessage(s.id, "继续开发", [], [], { fromPerson: true, desktopInput: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: { type: "readOnly" }, approvalPolicy: "on-request" });
+  const before = control().revision;
+  await setTaskSetting(lead.id, { choice: "read-only" });
+  expect(control()).toBeUndefined();
+  expect(() => access.setCardMode(s, { mode: "standard", revision: before })).toThrow();
+});
+
 async function propose(input: Record<string, unknown>) {
   queueMessagePurpose(store, main.id, "work", false);
   const tools = amoToolsFor(host, { sessionId: main.id });

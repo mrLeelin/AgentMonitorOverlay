@@ -163,6 +163,7 @@ export function assignmentPermission(store: Store, taskId: Id | null) {
   if ((!current.assignmentPolicy && !current.executionMode) || current.profileId !== executor.profileId || live.assignment?.permission !== permission ||
       live.assignment.mode !== executor.assignment.mode || live.options.executionMode !== executor.options.executionMode)
     throw new HostError("conflict", "机器人接单权限已变化，请在当前项目重新指派后继续。");
+  if (isTaskEffectivelyReadOnly(store, taskId)) return readOnlyBotPermission(executor.runtime ?? "codex");
   const grant = executionGrant(store, taskId);
   const order = workOrder(store, taskId);
   if (!grant && executor.runtime === "codex" && !order && executor.assignment.mode === "project" && taskExecutionPermission(store, taskId) === "workspace-write") {
@@ -181,9 +182,10 @@ export function cardPermission(store: Store, taskId: Id | null, runtime: string)
   const assigned = assignmentPermission(store, taskId);
   const grant = executionGrant(store, taskId);
   if (!grant) return assigned;
-  if (runtime !== "codex") throw new HostError("conflict", "当前卡的执行权限只适用于 Codex，请先在原卡调整权限。");
+  const bound = grant.runtime ?? "codex";
+  if (runtime !== bound) throw new HostError("conflict", "当前开发卡的权限绑定原渠道，请先核对执行者。");
   if (assigned && taskExecutor(store, taskId)?.assignment?.mode !== "project") return assigned;
-  return executionPermissionId(grant.mode, "codex");
+  return executionPermissionId(grant.mode, bound);
 }
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {

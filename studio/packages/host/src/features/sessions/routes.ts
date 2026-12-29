@@ -11,6 +11,11 @@ export function sessionsRoutes(service: HostService): Route[] {
     route("GET /api/tasks/:id/archive-children", ({ params }) => service.sessions.finishedChildren(params.id!)),
     route("POST /api/tasks/:id/archive-children", ({ params, body }) => service.sessions.archiveChildren(params.id!, obj(body))),
     route("POST /api/tasks/:id/restore-children", ({ params, body }) => service.sessions.restoreChildren(params.id!, obj(body))),
+    route("PATCH /api/sessions/:id/card-execution", ({ params, body }) => {
+      const session = service.requireSession(params.id!);
+      service.taskPlans.execution.setCardMode(session, obj(body));
+      return service.taskFiles.status(session.id);
+    }),
     route("GET /api/sessions/:id/lead-file-status", ({ params }) => service.taskFiles.status(params.id!)),
     route("PATCH /api/sessions/:id/lead-file-status", ({ params, body }) => {
       const session = service.requireSession(params.id!);

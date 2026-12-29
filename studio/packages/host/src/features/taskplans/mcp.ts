@@ -38,7 +38,7 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
           const choices = await service.config.choices(selected.id);
           const task = session?.taskId && service.store.getTask(session.taskId);
           const rule = task && task.lead ? dispatchExecutionRule(service.store, task, task.workspaceId) : undefined;
-          const canWrite = !rule || rule.mode === "full" || rule.mode !== "read-only" && (selected.runtime === "codex" || rule.mode === "limited" && selected.runtime === "dsh");
+          const canWrite = !rule || rule.mode === "full" || rule.mode !== "read-only" && (selected.runtime === "codex" || rule.mode === "standard" && selected.runtime === "claude");
           const executionPermissions = TASK_PLAN_EXECUTION_PERMISSIONS.filter((scope) => (scope === "read-only" || canWrite) && supportsDispatchPermission(selected.runtime, choices.permissions, scope));
           return json({ channels, profile: selected.id, executionPermissions, ...(rule ? { executionRule: rule } : {}),
             supportsNetworkAccess: selected.runtime === "codex" && rule?.mode !== "full" && executionPermissions.includes("workspace-write"), models: choices.models.map(({ id, label, efforts, defaultEffort, isDefault, fast }) =>
