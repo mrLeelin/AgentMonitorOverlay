@@ -87,7 +87,8 @@ export function MailPanel({ mail, sessions, tasks, current, busy, onForward, onD
     for (const m of filtered) {
       const receipt = isSystemReceipt(m);
       if (receipt) {
-        const dedupKey = `${m.to.kind}:${m.to.kind === "session" ? m.to.sessionId : m.to.taskId}:${m.text.trim()}`;
+        const recipientId = m.to.kind === "session" ? m.to.sessionId : m.to.kind === "task" ? m.to.taskId : m.to.topicId;
+        const dedupKey = JSON.stringify([m.to.kind, recipientId, m.text.trim()]);
         const existing = receiptMap.get(dedupKey);
         if (existing) {
           existing.items.push(m);

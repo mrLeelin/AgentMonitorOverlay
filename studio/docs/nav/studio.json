@@ -359,11 +359,12 @@
     {
       "id": "studio.collab",
       "label": "进度、交接、邮件、等你决定、清单",
-      "aliases": ["collab", "CollabFeature", "mailbox", "邮件", "decision_request", "等你决定", "handoff_submit", "checklist", "task_note_add"],
+      "aliases": ["collab", "CollabFeature", "mailbox", "邮件", "协作收件箱", "系统回执", "decision_request", "等你决定", "handoff_submit", "checklist", "task_note_add"],
       "category": "host",
       "purpose": "任务之间、agent 和人之间的协作数据：进度备注、交接、邮件（mailbox_*）、要人拍板的问题（等你决定）、任务清单。",
       "anchors": [
         { "label": "CollabFeature", "path": "studio/packages/host/src/features/collab/service.ts", "anchor": "export class CollabFeature" },
+        { "label": "协作留言与系统回执分组", "path": "studio/packages/ui/src/collab/MailPanel.tsx", "anchor": "export function MailPanel(" },
         { "label": "给 agent 的工具", "path": "studio/packages/host/src/features/collab/mcp.ts", "anchor": "decision_request" }
       ],
       "related": ["studio.tasks", "studio.relays", "studio.sessions"],

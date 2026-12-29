@@ -12,6 +12,47 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("identical receipts stay separate for a task and its session when dismissed", async () => {
+  studio = await launchStudio();
+  const { app, page, api } = studio;
+  const ws = await api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { task, session } = await api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "回执分组", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "核对回执" },
+  });
+  const send = (to: MailMessage["to"]) => api<MailMessage>("POST", "/api/mail", { to, text: "传话已送达" });
+  const a = await send({ kind: "task", taskId: task.id });
+  const b = await send({ kind: "task", taskId: task.id });
+  const c = await send({ kind: "session", sessionId: session.id });
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  await page.getByTestId("sidebar-activity").click();
+  const cards = page.getByTestId("mail-card");
+  const count = page.getByTestId("mail-count");
+  await expect(count).toHaveText("3");
+  await expect(cards).toHaveCount(2);
+  const group = cards.filter({ hasText: "同类合并 ×2" });
+  await expect(group).toContainText("传话回执");
+  await expect(group).toContainText("传话已送达");
+  await expect(group.getByRole("button", { name: "转进当前会话" })).toBeVisible();
+  await group.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "mail-receipt-groups", page);
+  await group.getByRole("button", { name: "忽略全部(2)" }).click();
+  await expect(count).toHaveText("1");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).not.toContainText("同类合并");
+  await expect(cards.getByRole("button", { name: "转进对话" })).toBeVisible();
+  await expect(cards).toContainText("传话已送达");
+  const statuses = async () => {
+    const mail = await api<MailMessage[]>("GET", `/api/mail?forTask=${task.id}`);
+    return [a, b, c].map(entry => mail.find(m => m.id === entry.id)?.state);
+  };
+  await expect.poll(statuses).toEqual(["dismissed", "dismissed", "unread"]);
+  await page.getByTestId("sidebar-environment").click();
+  await page.getByTestId("sidebar-activity").click();
+  await expect(count).toHaveText("1");
+  await cards.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "mail-receipt-remaining", page);
+});
+
 test("mail between sessions, forwarded or dismissed by the person", async () => {
   studio = await launchStudio();
   const { page } = studio;
