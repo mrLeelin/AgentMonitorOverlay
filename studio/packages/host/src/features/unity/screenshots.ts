@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, opendir, readFile, rename, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { UnityVisualAudit } from "@amo-studio/protocol";
 import { inspectVisual, isUnityImage } from "./visual-review.js";
@@ -30,6 +30,34 @@ export function regularEvidence(path: string, max = maxBytes) {
     if (file.isFile() && file.nlink === 1 && file.size > 0 && file.size <= max && !relative(path, realpathSync(path)))
       return { path, size: file.size };
   } catch { /* Absent, redirected or reclaimed. */ }
+}
+
+// Test-only renders stay in the run directory. They have no signed-off visual audit or runtime.png.
+export async function testScreenshotPaths(dir: string, state: "ready" | "failed"): Promise<string[] | undefined> {
+  const frames = join(dir, "frames");
+  try {
+    if (!lstatSync(frames, { throwIfNoEntry: false })?.isDirectory() || relative(frames, realpathSync(frames)) ||
+        lstatSync(join(dir, "frame-index.tsv"), { throwIfNoEntry: false })) return;
+    // A failed test can exit between rendering its last PNG and writing the final label array.
+    const declared = screenshotLabels(dir)?.length;
+    const limit = declared ?? (state === "failed" ? maxScreenshots : 1);
+    const names = new Set<string>();
+    for await (const entry of await opendir(frames)) {
+      if (!entry.isFile() || names.size >= limit) return;
+      names.add(entry.name);
+    }
+    if (!names.size || declared !== undefined && names.size !== declared) return;
+    const paths: string[] = [];
+    let total = 0;
+    for (let i = 0; i < names.size; i++) {
+      const name = frameName(i);
+      if (!names.has(name)) return;
+      const file = regularEvidence(join(frames, name));
+      if (!file || (total += file.size) > maxGroupBytes || !isUnityImage(file.path, "png")) return;
+      paths.push(file.path);
+    }
+    return paths;
+  } catch { /* Missing or malformed diagnostic files cannot change the NUnit verdict. */ }
 }
 
 function original(dir: string, audit: UnityVisualAudit, index: number) {

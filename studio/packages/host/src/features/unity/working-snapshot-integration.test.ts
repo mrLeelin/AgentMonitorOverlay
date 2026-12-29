@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
 import { reviewGit } from "../repository/review-repository.js";
@@ -328,6 +328,39 @@ it.runIf(process.platform === "win32")("keeps a personal freeze across unrelated
   await vi.waitFor(() => expect(runs()[2]?.screenedCommit).toBe(runs()[2]?.commit), { timeout: 15_000 });
   expect(runs()[1]?.state).toBe("queued");
 }, 100_000);
+
+it.runIf(process.platform === "win32").each(["ready", "failed"] as const)("exposes only this session's %s EditMode renders as diagnostics without certifying visual acceptance", async state => {
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  const paths: string[] = [];
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, _run, spec) => {
+    mkdirSync(join(dir, "frames"), { recursive: true });
+    for (const name of ["frame-0000.png", "frame-0001.png"]) {
+      const path = join(dir, "frames", name);
+      writeFileSync(path, Buffer.from(TINY_PNG_BASE64, "base64"));
+      paths.push(path);
+    }
+    if (state === "ready") writeFileSync(join(dir, "screenshots.json"), JSON.stringify(["打开", "点击"]));
+    writeFileSync(join(dir, "tests.xml"), "<test-run/>");
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state, verifiedAssembly: spec.testAssembly,
+      evidence: { nunitPassed: state === "ready", logVerified: true, completion: false, assertions: null } }));
+  });
+  await verification.verifyUnityForTask(session, standalone());
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe(state), { timeout: 30_000 });
+  const run = runs()[0]!;
+  const request = { action: "status", runId: run.id } as const;
+  const status = await verification.verifyUnityForTask(session, request);
+  expect(paths).toHaveLength(2);
+  expect(status).toMatchObject({ screenshotPaths: paths, screenshotNote: expect.stringContaining("未做正式画面验收"),
+    outcome: { state, complete: state === "ready", id: run.id } });
+  if (state === "failed") expect(status).toMatchObject({ screenshotNote: expect.stringContaining("可能只覆盖部分步骤") });
+  expect(status).not.toHaveProperty("imagePath", expect.any(String));
+  expect(verification.reviews.proof(run)).toBeUndefined();
+  await expect(verification.verifyUnityForTask(localSession("idle", run.taskId), request)).rejects.toThrow();
+  writeFileSync(paths[1]!, "broken");
+  expect(await verification.verifyUnityForTask(session, request)).toMatchObject({ screenshotPaths: undefined, outcome: { state, complete: state === "ready" } });
+}, 60_000);
 
 it.runIf(process.platform === "win32")("never returns a previous EditMode pass after its NUnit receipt is removed", async () => {
   const input = standalone();

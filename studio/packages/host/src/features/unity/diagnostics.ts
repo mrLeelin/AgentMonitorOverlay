@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PlaneUnityRun } from "@amo-studio/protocol";
@@ -183,69 +183,142 @@ export async function readUnityFailureDiagnostics(dir: string, mode?: PlaneUnity
   return undefined;
 }
 
+// Only MCP log previews go through this path. Keep original evidence intact for the reviewer.
+const ENCODED_MIN = 1024;
+const LOG_OVERLAP = ENCODED_MIN + 256; // Also covers a partial first/last row and CRLFs.
+const LOG_CHUNK = 64 * 1024;
+const OMITTED = "[已跳过疑似 Base64 长串。请用 status 的 screenshotPaths 查看截图，勿将图片写入日志。]";
+
+// Walk fixed-width MIME/PEM rows iteratively. Don't join arbitrary lines of log text,
+// or consume diagnostics immediately following the last '=' of a padded image.
+function* encodedBlocks(text: string) {
+  const word = /[A-Za-z0-9+/]+={0,2}/g, row = /\r?\n([A-Za-z0-9+/]+={0,2})/y;
+  let match: RegExpExecArray | null;
+  while ((match = word.exec(text))) {
+    const width = match[0].length;
+    let size = width;
+    if ((width === 64 || width === 76) && !match[0].endsWith("=")) {
+      for (;;) {
+        row.lastIndex = word.lastIndex;
+        const next = row.exec(text)?.[1];
+        if (!next || next.length > width || next.length % 4) break;
+        const padded = next.endsWith("=");
+        // After a full unpadded row, a new log line such as FAIL or FailureCode=123
+        // can also look like a valid short Base64 suffix. Prefer preserving the diagnostic.
+        if (next.length < width && (/^[A-Z]{4,12}$/.test(next) && !/[<\]]/.test(text[row.lastIndex] ?? "") ||
+            /^[A-Za-z][A-Za-z0-9]*=$/.test(next) && /\d/.test(text[row.lastIndex] ?? ""))) break;
+        // A shorter, unpadded final row must end at a line or XML boundary.
+        if (next.length < width && !padded && row.lastIndex < text.length && !/[\r\n<\]]/.test(text[row.lastIndex]!)) break;
+        word.lastIndex = row.lastIndex;
+        size += next.length;
+        if (padded || next.length < width) break;
+      }
+    }
+    if (size >= ENCODED_MIN) yield { start: match.index, end: word.lastIndex };
+  }
+}
+
+// Probe both boundaries, including for 256-byte requests inside a screenshot.
+// latin1 indexes bytes one-to-one; decode only the retained text as UTF-8.
+async function logWindow(handle: FileHandle, total: number, start: number, limit: number) {
+  const base = Math.max(0, start - LOG_OVERLAP);
+  const buf = Buffer.alloc(Math.min(total, start + limit + LOG_OVERLAP) - base);
+  const { bytesRead } = await handle.read(buf, 0, buf.length, base);
+  const raw = buf.toString("latin1", 0, bytesRead);
+  const from = start - base;
+  let to = Math.min(from + limit, bytesRead);
+  while (to > from && to < bytesRead && (buf[to]! & 0xc0) === 0x80) to--;
+  if (to === from) to = Math.min(from + limit, bytesRead);
+  return { buf, raw, base, from, to };
+}
+
+async function skipEncodedBlock(handle: FileHandle, offset: number, total: number) {
+  while (offset < total) {
+    const { raw, base, from, to } = await logWindow(handle, total, offset, LOG_CHUNK);
+    let after = from;
+    for (const block of encodedBlocks(raw)) {
+      if (block.start > from) break;
+      if (block.end > from) after = block.end;
+    }
+    if (after <= to || to <= from) return base + after;
+    offset = base + to;
+  }
+  return offset;
+}
+
+async function logPage(handle: FileHandle, total: number, start: number, limit: number, tail: boolean, query: boolean) {
+  const { buf, raw, base, from, to } = await logWindow(handle, total, start, limit);
+  let first = from;
+  if (tail && start > 0) {
+    const nl = raw.indexOf("\n", from);
+    if (nl >= 0 && nl < to - 1) first = nl + 1;
+  }
+  let cursor = first, end = base + to, content = "";
+  for (const block of encodedBlocks(raw)) {
+    if (block.end <= first || block.start >= to) continue;
+    content += buf.toString("utf8", cursor, block.start);
+    if (!query || block.start >= first) content += OMITTED;
+    if (query) {
+      // Preserve original line numbers while eliminating the payload from searches.
+      content += raw.slice(Math.max(first, block.start), Math.min(to, block.end)).replace(/[^\n]+/g, "");
+    } else if (block.end > to) {
+      end = await skipEncodedBlock(handle, end, total);
+    }
+    cursor = block.end;
+  }
+  content += buf.toString("utf8", cursor, to);
+  return { offset: base + first, end, content };
+}
+
+async function searchLog(handle: FileHandle, totalBytes: number, query: string, limit: number): Promise<RunLogPage> {
+  const needle = query.toLowerCase(), matches: string[] = [];
+  let lineNo = 1, matchedLines = 0, contentChars = 0, truncated = false;
+  // Keep just a preview and enough of a search suffix for a match across windows.
+  let preview = "", suffix = "", found = false;
+  for (let start = 0; start < totalBytes;) {
+    const { content, end } = await logPage(handle, totalBytes, start, LOG_CHUNK, false, true);
+    if (end <= start) break;
+    const lines = content.split("\n");
+    for (const [i, part] of lines.entries()) {
+      const lower = suffix + part.toLowerCase();
+      found ||= lower.includes(needle);
+      preview += part.slice(0, 401 - preview.length);
+      if (i === lines.length - 1 && end < totalBytes) {
+        suffix = lower.slice(-needle.length);
+        continue;
+      }
+      if (found) {
+        matchedLines++;
+        const formatted = "L" + lineNo + ": " + clamp(preview.replace(/\r$/, ""), 400);
+        if (matches.length < 80 && contentChars + formatted.length + 1 <= limit) {
+          matches.push(formatted);
+          contentChars += formatted.length + 1;
+        } else truncated = true;
+      }
+      lineNo++;
+      preview = suffix = "";
+      found = false;
+    }
+    start = end;
+  }
+  return { totalBytes, offset: 0, nextOffset: null, truncated, content: matches.join("\n"), matchedLines };
+}
+
 export async function readUnityRunFile(
   path: string,
   options: { offset?: number; limit?: number; tail?: boolean; query?: string } = {},
 ): Promise<RunLogPage> {
-  const info = await stat(path);
-  const totalBytes = info.size;
   const limit = Math.max(256, Math.min(options.limit ?? 12_000, 32_000));
-  if (options.query) {
-    const needle = options.query.toLowerCase();
-    const matches: string[] = [];
-    let matchedLines = 0;
-    let contentChars = 0;
-    let truncated = false;
-    const stream = createReadStream(path, { encoding: "utf8" });
-    const lines = createInterface({ input: stream, crlfDelay: Infinity });
-    try {
-      let lineNo = 0;
-      for await (const line of lines) {
-        lineNo++;
-        if (!line.toLowerCase().includes(needle)) continue;
-        matchedLines++;
-        const formatted = `L${lineNo}: ${clamp(line, 400)}`;
-        if (matches.length < 80 && contentChars + formatted.length + 1 <= limit) {
-          matches.push(formatted);
-          contentChars += formatted.length + 1;
-        } else {
-          truncated = true;
-        }
-      }
-    } finally {
-      lines.close();
-      stream.destroy();
-    }
-    return { totalBytes, offset: 0, nextOffset: null, truncated, content: matches.join("\n"), matchedLines };
-  }
-  const useTail = options.offset === undefined && options.tail !== false;
-  const start = useTail ? Math.max(0, totalBytes - limit) : Math.min(Math.max(0, options.offset ?? 0), totalBytes);
-  const toRead = Math.min(limit, totalBytes - start);
   const handle = await open(path, "r");
-  let raw = "";
   try {
-    const buf = Buffer.alloc(toRead);
-    const { bytesRead } = await handle.read(buf, 0, toRead, start);
-    raw = buf.subarray(0, bytesRead).toString("utf8");
+    const totalBytes = (await handle.stat()).size;
+    if (options.query) return await searchLog(handle, totalBytes, options.query, limit);
+    const tail = options.offset === undefined && options.tail !== false;
+    const start = tail ? Math.max(0, totalBytes - limit) : Math.min(Math.max(0, options.offset ?? 0), totalBytes);
+    const { offset, end, content } = await logPage(handle, totalBytes, start, limit, tail, false);
+    const nextOffset = end < totalBytes && end > start ? end : null;
+    return { totalBytes, offset, nextOffset, truncated: nextOffset !== null || tail && start > 0, content };
   } finally {
     await handle.close();
   }
-  // When reading from the tail of a larger file, drop a potentially partial first line.
-  let content = raw;
-  let actualOffset = start;
-  if (useTail && start > 0) {
-    const nl = raw.indexOf("\n");
-    if (nl >= 0 && nl < raw.length - 1) {
-      actualOffset = start + Buffer.byteLength(raw.slice(0, nl + 1), "utf8");
-      content = raw.slice(nl + 1);
-    }
-  }
-  const end = start + toRead;
-  return {
-    totalBytes,
-    offset: actualOffset,
-    nextOffset: end < totalBytes ? end : null,
-    truncated: actualOffset > 0 || end < totalBytes,
-    content,
-  };
 }

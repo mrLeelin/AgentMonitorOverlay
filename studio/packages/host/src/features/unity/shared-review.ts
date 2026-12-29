@@ -26,7 +26,7 @@ import { BackgroundUnity } from "./background.js";
 import { standbyProjects, UnityStandby } from "./standby.js";
 import { checkLiveTree, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
 import { editModeLayout, type ProjectionChange } from "./external-editmode.js";
-import { intactScreenshots, savedScreenshot, verifiedScreenshots } from "./screenshots.js";
+import { intactScreenshots, savedScreenshot, testScreenshotPaths, verifiedScreenshots } from "./screenshots.js";
 import { inspectRun, runDetailFile } from "./run-detail.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
 import { consoleView, runMessage, summaryView } from "./console-view.js";
@@ -815,7 +815,12 @@ export class SharedUnityReviews {
     if (run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence))
       return { ...empty, state: "failed" as const, failureStage: "environment" as const, message: "复用的证据已变化，请重新运行本版测试。" };
     const diagnostics = run.state === "failed" ? await readUnityFailureDiagnostics(this.directory(run), run.mode).catch(() => undefined) : undefined;
-    if (run.mode === "compile" || run.mode === "test" || run.mode === "editmode") return { ...empty, complete: run.state === "ready", ...(diagnostics ? { diagnostics } : {}) };
+    if (run.mode === "compile" || run.mode === "test" || run.mode === "editmode") {
+      const screenshotPaths = run.mode !== "compile" && run.started !== undefined && !run.expired && !run.reusedFrom &&
+        run.executionSessionId && run.executionSessionId === candidate.executionSessionId && run.workspaceId === candidate.workspaceId && run.path === candidate.path
+        ? await testScreenshotPaths(this.directory(run), run.state) : undefined;
+      return { ...empty, complete: run.state === "ready", ...(diagnostics ? { diagnostics } : {}), ...(screenshotPaths && { screenshotPaths }) };
+    }
     try {
       const ordered = !!sequenceTestName(run.method);
       let frameCount = run.image === "png" ? run.visualAudit?.screenshots?.length ?? 1 : undefined;

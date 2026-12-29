@@ -68,6 +68,8 @@
       { "label": "Test Runner 清理完毕后再核对场景与时间", "path": "studio/packages/host/src/features/unity/resident-context.ts", "anchor": "export function finishScript(" },
       { "label": "按运行号复核历史报告，诊断图片只读", "path": "studio/packages/host/src/features/unity/run-detail.ts", "anchor": "export async function inspectRun(" },
       { "label": "独立截图组与内容核对", "path": "studio/packages/host/src/features/unity/screenshots.ts", "anchor": "export async function inspectScreenshots(" },
+      { "label": "后台 EditMode、PlayMode 测试的诊断截图路径", "path": "studio/packages/host/src/features/unity/screenshots.ts", "anchor": "export async function testScreenshotPaths(" },
+      { "label": "Unity 验证日志分页与 Base64 图片过滤", "path": "studio/packages/host/src/features/unity/diagnostics.ts", "anchor": "export async function readUnityRunFile(" },
       { "label": "任务侧栏按本任务查看验收记录", "path": "studio/packages/ui/src/settings/unity/TaskUnityRuns.tsx", "anchor": "export function TaskUnityRuns(" },
       { "label": "验收分项与截图放大", "path": "studio/packages/ui/src/settings/unity/RunReport.tsx", "anchor": "export function RunReport(" },
       { "label": "独立宽屏验收报告面板（导航分栏工作台）", "path": "studio/packages/ui/src/settings/unity/UnityRunPanel.tsx", "anchor": "export function UnityRunPanel(" },

@@ -223,7 +223,12 @@ export class UnityVerification {
     const matches = snapshot && await matchesWorkingSnapshot(root, snapshot, current.commit);
     return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "editmode", "test", "visual"], outcome, imagePath, videoPath,
       acceptance: unityRoute(this.store, current.taskId), ...(snapshot && { ...snapshotScope(snapshot), currentHead: current.commit, matchesWorkingTree: matches }),
-      screenshotPaths: (imagePath || videoPath) && outcome ? outcome.screenshotPaths ?? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
+      screenshotPaths: outcome?.screenshotPaths ?? ((imagePath || videoPath) && outcome ? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined),
+      ...(outcome?.screenshotPaths && (outcome.mode === "editmode" || outcome.mode === "test") && {
+        screenshotNote: (outcome.state === "failed" ? "本轮测试失败，截图可能只覆盖部分步骤。" : "") +
+          "仅供本轮测试排查，未做正式画面验收。用 view_image 打开 screenshotPaths 中的本地 PNG，禁止通过日志传输图片。",
+      }),
+      blocked, position: review?.position,
       history: review?.history.slice(0, 20), ...(!snapshot && { dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)) }),
       ...(snapshot ? { message: matches ? snapshot.head === current.commit ? "申报范围与快照一致，未比较其他工作区改动。" :
         "基线已前进，核对后未发现影响本次验收的输入变化。结果仍属于原快照。" : "申报文件或基线已变化，本轮仅保留为旧快照记录。" } :
