@@ -439,8 +439,8 @@
 .usage-pill { height: 24px; padding: 0 8px; border: none; border-radius: 999px; background: transparent; color: var(--chat-dim); font-size: 12px; cursor: pointer; }
 .usage-pill:hover, .usage-pill[aria-expanded="true"] { background: var(--chat-hover); color: var(--chat-dim-hover); }
 .usage-panel {
-  width: 292px; max-height: min(64vh, 520px); overflow: auto; white-space: normal; overflow-wrap: anywhere;
-  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20; min-width: 240px; padding: 12px 14px; border-radius: 12px;
+  width: min(292px, 100vw - 16px); max-height: min(64vh, 520px); overflow: auto; white-space: normal; overflow-wrap: anywhere;
+  position: fixed; inset: auto; margin: 0; padding: 12px 14px; border-radius: 12px;
   background: var(--chat-panel); border: 0.5px solid var(--chat-input-border); box-shadow: var(--chat-elevation); color: var(--chat-label);
 }
 .usage-title { font-weight: 600; font-size: 13px; margin-bottom: 8px; }

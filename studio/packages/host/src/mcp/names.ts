@@ -37,7 +37,7 @@ export const PROMPTED_WRITE_TOOLS = ["bot_create", "canvas_group_create", "canva
 // Keep this explicit: session/terminal, settings and third-party command tools must not inherit management rights.
 export const LEAD_MANAGEMENT_TOOLS = [
   "plan_review",
-  "task_patch_propose",
+  "lead_operation",
   "bot_ask", "bot_collaborate",
   ...BOT_PEER_TOOLS, BOT_WORK_ITEM_REASSIGN_TOOL,
   "context_save", "context_publish", "context_apply", "context_adopt",

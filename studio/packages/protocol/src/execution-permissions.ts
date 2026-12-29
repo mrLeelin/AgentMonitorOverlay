@@ -8,37 +8,45 @@ export type TaskExecutionChoice = typeof TASK_EXECUTION_CHOICES[number];
 export type TaskExecutionMode = Exclude<TaskExecutionChoice, "inherit">;
 export type TaskExecutionSource = "default" | "project" | "task" | "ancestor" | "tree" | "person" | "batch";
 export const EXECUTION_LABELS: Record<ExecutionMode, string> = {
-  "read-only": "只读", standard: "标准开发", full: "完全访问", limited: "仅限工作目录",
+  "read-only": "只读", standard: "需要审批", full: "完全访问", limited: "仅限工作目录",
 };
 export const TASK_EXECUTION_CHOICE_LABELS: Record<TaskExecutionChoice, string> = {
-  inherit: "跟随项目", "read-only": "只读", standard: "标准开发", full: "完全访问",
+  inherit: "使用初始权限", "read-only": "只读", standard: "需要审批", full: "完全访问",
 };
 export const EXECUTION_HINTS: Record<ExecutionMode, string> = {
   "read-only": "只能查看，不能改文件。适合分析和审核。",
-  standard: "可修改工作目录。启动 Chrome 等操作受限时，可申请单次批准。",
-  full: "命令直接执行，可联网并修改项目外的文件。只用于信任的项目。",
+  standard: "修改文件或执行受限命令前由你审批。渠道不支持时收紧为只读或停止。",
+  full: "命令直接执行，可联网并修改项目外的文件。仅交给你信任的执行者。",
   limited: "只能在工作目录写入，超出范围直接拒绝。",
 };
 export interface NewTaskExecutionSetting {
+  revision?: string;
+  workspaceId?: Id;
+  projectMode?: ExecutionMode;
   mode: TaskExecutionMode;
   includeChildren?: boolean;
   confirmElevation?: boolean;
 }
 export interface ExecutionImpactEntry {
-  kind: "task" | "tree" | "card" | "pending-batch" | "lead-manual" | "bot-card" | "running-turn" | "pending-approval" | "background" | "terminal" | "auto-wake";
+  kind: "task" | "tree" | "card" | "pending-batch" | "lead-manual" | "bot-card" | "lead-patch" | "running-turn" | "pending-approval" | "background" | "terminal" | "auto-wake";
   taskId: Id;
   title: string;
   sessionId?: Id;
+  reference?: string;
   mode?: ExecutionMode;
   detail: string;
   needsReconfirm?: boolean;
 }
 export interface ExecutionPolicyPreview {
+  revision?: string;
   tighteningToReadOnly: boolean;
+  tighteningToStandard?: boolean;
+  stopsLeadFullAccess?: boolean;
   exceptions: ExecutionImpactEntry[];
   inFlight: ExecutionImpactEntry[];
 }
 export interface TaskExecutionView {
+  revision?: string;
   taskId: Id;
   workspaceId: Id;
   workspaceName: string;
@@ -53,12 +61,15 @@ export interface TaskExecutionView {
   includeChildren: boolean;
   hasChildren: boolean;
   isLead: boolean;
+  /** Assignments affected by narrowing this task, separate from the lead's own session. */
+  affected?: ExecutionImpactEntry[];
   projectMode?: ExecutionMode;
   projectSource?: "project" | "default";
   endingConditions: string[];
   inFlight: ExecutionImpactEntry[];
 }
 export interface TaskExecutionUpdate {
+  revision?: string;
   choice: TaskExecutionChoice;
   includeChildren?: boolean;
   confirmElevation?: boolean;
@@ -79,12 +90,14 @@ export function isElevatedExecutionMode(requested: TaskExecutionMode, baseline?:
   return executionModeRank(requested) > executionModeRank(baseline);
 }
 export interface ExecutionPolicy {
-  /** An absent rule preserves pre-existing channel and dispatch choices. */
+  /** Older installations retain the input shape for migration, never as a live project rule. */
+  ownerBased?: boolean;
   defaultMode?: ExecutionMode;
   projects: Array<{ workspaceId: Id; path: string; mode: ExecutionMode; leadFollows?: boolean }>;
 }
 export function executionRule(policy: ExecutionPolicy | undefined, workspace: Pick<Workspace, "id" | "path" | "builtin"> | undefined) {
   if (!policy) return;
+  if (policy.ownerBased) return { mode: policy.defaultMode ?? "full" as const, source: "default" as const, leadFollows: false };
   const rule = workspace && !workspace.builtin ? policy.projects.find(p => p.workspaceId === workspace.id) : undefined;
   if (rule && workspace) return rule.path === workspace.path ? { mode: rule.mode, source: "project" as const, leadFollows: !!rule.leadFollows } : undefined;
   if (policy.defaultMode) return { mode: policy.defaultMode, source: "default" as const, leadFollows: false };
@@ -95,9 +108,10 @@ export function executionPermissionId(mode: ExecutionMode, runtime: SessionRunti
   if (runtime === "codex") return mode === "full" ? "full-auto" : mode === "read-only" ? "read-only" : "workspace-write";
   if (runtime === "remote") return;
   if (mode === "full") return runtime === "claude" ? "bypassPermissions" : "full-access";
+  if (mode === "standard" && runtime === "claude") return "default";
   if (mode === "read-only" && runtime === "claude") return "plan";
   if (mode === "read-only" && (runtime === "deepseek" || runtime === "dsh")) return "read-only";
-  if (mode === "standard" && runtime === "dsh") return "workspace-write";
+  // DSH workspace-write allows edits without a prompt. An approval request must stay read-only.
 }
 
 /** Ordinary desktop sessions only. A project is a ceiling, never a suggestion that an
@@ -126,7 +140,7 @@ export function sessionExecutionMode(options: { permission?: string; executionMo
   if (options.executionMode) return options.executionMode;
   switch (options.permission) {
     case "read-only": case "plan": return "read-only";
-    case "workspace-write": case "auto-review": case "sandbox": return "standard";
+    case "default": case "workspace-write": case "auto-review": case "sandbox": return "standard";
     case "full-auto": case "full-access": case "bypassPermissions": return "full";
   }
 }
@@ -146,6 +160,14 @@ export interface ExecutionCard {
   pending?: ExecutionMode;
 }
 export interface SessionExecutionStatus {
+  unavailable?: string;
+  currentMode?: ExecutionMode;
+  currentVerified?: boolean;
+  currentApproval?: string;
+  currentReviewer?: string;
+  workMode?: ExecutionMode;
+  /** Native permission for the next desktop work message when it differs from the saved session default. */
+  workPermission?: string;
   automatic: boolean;
   reserved: boolean;
   fixed?: boolean;
@@ -168,6 +190,7 @@ export interface ExecutionBatch {
   revision: string;
   cards: ExecutionCard[];
   future?: ExecutionMode;
+  futureRevoked?: boolean;
   project?: ExecutionMode;
   notice?: string;
   history?: Array<{ at: string; summary: string; lines: string[] }>;

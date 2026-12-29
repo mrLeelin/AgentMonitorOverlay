@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment, HostEvent, ModelProfile, Session, SessionItem, Workspace } from "@amo-studio/protocol";
 import { startFakeAppServer } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { readExecutionPolicy, relayExecutionStamp, saveExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -74,6 +75,205 @@ function blockApprovalLookup() {
   });
   return { lookup, release };
 }
+
+describe("Codex execution boundaries", () => {
+  const setLimit = (defaultMode: "limited" | "standard" | "read-only" | "full") =>
+    saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { defaultMode, projects: [] } });
+  const calls = (method: string) => servers.fakes.get("p-ds")!.calls.filter(c => c.method === method);
+  const start = (permission: string, executionMode?: Session["options"]["executionMode"]) =>
+    runtime.startSession({ taskId, topicId: null, workspace, profileId: "p-ds", options: { permission, executionMode }, text: "first" });
+  const receipt = (id: string) => items(id).filter(i => i.type === "turn").at(-1)?.request?.execution;
+  const desktop = { fromPerson: true, desktopInput: true as const, purpose: "work" as const };
+  const workspacePolicy = { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true };
+  const readPolicy = { type: "readOnly", networkAccess: false };
+
+  it.each([
+    ["ask", "on-request"], ["on-request", "on-request"], ["auto-review", "on-request"],
+    ["workspace-write", "on-request"], ["full-auto", "on-request"], ["read-only", "never"], ["unknown", "never"],
+  ] as const)("bounds old %s threads at restore and dispatch without rewriting their native preference", async (permission, approval) => {
+    const s = await start(permission);
+    await until(idle(s.id));
+    const original = receipt(s.id);
+    setLimit("standard");
+    await runtime.sendMessage(s.id, "second", [], desktop);
+    await until(idle(s.id));
+    const read = approval === "never";
+    const sandboxPolicy = readPolicy;
+    const native = { approvalPolicy: approval, approvalsReviewer: "user" };
+    expect(calls("turn/start").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, ...native, sandboxPolicy });
+    expect(receipt(s.id)).toEqual({ mode: read ? "read-only" : "standard", sandbox: sandboxPolicy.type, approval, reviewer: "user",
+      verified: true, purpose: "work", revision: relayExecutionStamp(store, taskId) });
+    expect(items(s.id).find(i => i.type === "turn")?.request?.execution).toEqual(original);
+    expect(session(s.id).options.permission).toBe(permission);
+    await runtime.attachInfo(s.id);
+    expect(calls("thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, ...native, sandbox: "read-only",
+      config: { "sandbox_workspace_write.exclude_tmpdir_env_var": true, "sandbox_workspace_write.exclude_slash_tmp": true,
+        "sandbox_workspace_write.writable_roots": [], "features.plugins": false } });
+  });
+
+  it("preserves limited on an old native thread and declines even an explicit command", async () => {
+    const s = await start("workspace-write", "limited");
+    await until(idle(s.id));
+    setLimit("standard");
+    await runtime.sendMessage(s.id, "[[shell: echo limited]]", [], desktop);
+    await until(idle(s.id));
+    expect(calls("turn/start").at(-1)?.params).toMatchObject({ sandboxPolicy: workspacePolicy, approvalPolicy: "never", approvalsReviewer: "user" });
+    expect(receipt(s.id)).toMatchObject({ mode: "limited", verified: true });
+    expect(items(s.id).some(i => i.type === "approval")).toBe(false);
+    expect(lastAgent(s.id)?.markdown).not.toBe("FAKE-RAN");
+  });
+
+  it("refuses to dispatch when a restored thread reports another working directory", async () => {
+    const s = await start("on-request");
+    await until(idle(s.id));
+    setLimit("standard");
+    const client = servers.handles.get("p-ds")!.client;
+    const request = client.request.bind(client);
+    vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => {
+      if (method !== "thread/resume") return request(method as never, params);
+      return request("thread/resume", params).then(r => ({ ...r, cwd: "C:/sandbox/other" }));
+    }) as typeof client.request);
+    await expect(runtime.sendMessage(s.id, "second", [], desktop)).rejects.toMatchObject({ code: "conflict" });
+    expect(calls("turn/start")).toHaveLength(1);
+  });
+
+  it("rechecks and reloads a wider idle sandbox before native review without another work grant", async () => {
+    const s = await start("workspace-write", "standard");
+    await until(idle(s.id));
+    const client = servers.handles.get("p-ds")!.client;
+    const request = client.request.bind(client);
+    let hot = true;
+    vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => {
+      if (!hot || method !== "thread/resume") return request(method as never, params);
+      hot = false;
+      return request("thread/resume", params).then(r => ({ ...r, sandbox: { type: "dangerFullAccess" }, approvalPolicy: "never" }));
+    }) as typeof client.request);
+    await runtime.runCommand(s.id, "code-review", "");
+    await until(idle(s.id));
+    expect(calls("thread/unsubscribe")).toHaveLength(1);
+    expect(calls("thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandbox: "read-only",
+      approvalPolicy: "on-request", approvalsReviewer: "user" });
+    expect(calls("review/start")).toHaveLength(1);
+    expect(calls("turn/start")).toHaveLength(1);
+  });
+
+  it("does not steer a read-only inquiry into a writable native turn", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, workspace, profileId: "p-ds", text: "[[busy: 500]]",
+      options: { permission: "full-auto", executionMode: "full" } });
+    await until(() => session(s.id).status === "running");
+    await expect(runtime.sendMessage(s.id, "status", [], { ...desktop, purpose: "inquiry" })).rejects.toMatchObject({ code: "conflict" });
+    expect(calls("turn/steer")).toHaveLength(0);
+    await until(idle(s.id));
+  });
+
+  it("does not send an inquiry to an unrestricted thread with active external MCP tools", async () => {
+    const s = await start("full-auto", "full");
+    await until(idle(s.id));
+    const client = servers.handles.get("p-ds")!.client;
+    const request = client.request.bind(client);
+    vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => method === "mcpServerStatus/list"
+      ? Promise.resolve({ data: [{ name: "outside", runtimeStatus: "ready" }], nextCursor: null })
+      : request(method as never, params)) as typeof client.request);
+    await expect(runtime.sendMessage(s.id, "status", [], { ...desktop, purpose: "inquiry" })).rejects.toMatchObject({ code: "conflict" });
+    expect(calls("turn/start")).toHaveLength(1);
+  });
+
+  it("binds the exact standard command and rechecks tightened policy after the approval lookup", async () => {
+    setLimit("standard");
+    const s = await start("auto-review");
+    await until(idle(s.id));
+    const ask = async (command: string) => {
+      await runtime.sendMessage(s.id, "[[shell: " + command + "]]", [], desktop);
+      await until(() => session(s.id).status === "awaiting-approval");
+      const item = items(s.id).filter(i => i.type === "approval").at(-1)!;
+      expect(item.summary).toBe(command);
+      return item.approvalId;
+    };
+    const first = await ask("echo first");
+    setLimit("full");
+    await runtime.respondApproval(s.id, first, "accept");
+    await until(idle(s.id));
+    expect(lastAgent(s.id)?.markdown).toBe("FAKE-RAN");
+    setLimit("standard");
+    const second = await ask("echo second");
+    const { release } = blockApprovalLookup();
+    const approval = runtime.respondApproval(s.id, second, "accept");
+    setLimit("read-only");
+    release();
+    await expect(approval).rejects.toMatchObject({ code: "conflict" });
+    await runtime.respondApproval(s.id, second, "decline");
+    await until(idle(s.id));
+    expect(lastAgent(s.id)?.markdown).not.toBe("FAKE-RAN");
+  });
+
+  it("keeps a later confirmed command approval on the work turn of a session following a read-only task", async () => {
+    workspace = store.addWorkspace({ path: "C:/sandbox/common", name: "fixture", builtin: "common" });
+    taskId = store.createTask({ title: "personal", workspaceId: workspace.id }).id;
+    setLimit("read-only");
+    const s = await runtime.startSession({ taskId, topicId: null, workspace, profileId: "p-ds", text: "status",
+      options: { permission: "read-only", executionMode: "read-only", followsTask: true } });
+    await until(idle(s.id));
+    expect(receipt(s.id)).toMatchObject({ mode: "read-only", verified: true });
+    saveTaskExecutionSetting(store, store.getTask(taskId)!, { choice: "standard", confirmElevation: true });
+    await runtime.sendMessage(s.id, "[[shell: echo allowed]]", [], desktop);
+    await until(() => session(s.id).status === "awaiting-approval");
+    expect(receipt(s.id)).toMatchObject({ mode: "standard", verified: true, approval: "on-request", reviewer: "user" });
+    const item = items(s.id).find(i => i.type === "approval")!;
+    await runtime.respondApproval(s.id, item.approvalId, "accept");
+    await until(idle(s.id));
+    expect(lastAgent(s.id)?.markdown).toBe("FAKE-RAN");
+    await runtime.sendMessage(s.id, "notice", [], { purpose: "notification" });
+    await until(idle(s.id));
+    expect(receipt(s.id)).toMatchObject({ mode: "read-only", purpose: "notification", verified: true });
+  });
+
+  it.each(["missing", "replayed", "failed"])("does not verify or overwrite history on a %s turn/start receipt", async (fault) => {
+    const s = await start("workspace-write", "standard");
+    await until(idle(s.id));
+    const previous = items(s.id).find(i => i.type === "turn")!;
+    const client = servers.handles.get("p-ds")!.client;
+    const request = client.request.bind(client);
+    vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => {
+      if (method !== "turn/start") return request(method as never, params);
+      return request("turn/start", params).then(({ turn }) => ({ turn: { ...turn, ...(fault === "failed" ? { status: "failed" } : { id: fault === "missing" ? "" : previous.turnId }) } }));
+    }) as typeof client.request);
+    await runtime.sendMessage(s.id, "inquiry", [], { purpose: "inquiry" });
+    await until(idle(s.id));
+    expect(store.getItem(previous.id)).toMatchObject({ request: previous.request });
+    expect(previous.request?.execution).toMatchObject({ mode: "standard", verified: true });
+    if (fault === "failed") expect(receipt(s.id)).toMatchObject({ mode: "read-only", purpose: "inquiry", verified: false });
+    else expect(receipt(s.id)).toBeUndefined();
+    expect(calls("turn/start")).toHaveLength(2);
+  });
+
+  it("uses only a confirmed desktop turn for elevation and keeps earlier queued, retried and inquiry messages narrower", async () => {
+    workspace = store.addWorkspace({ path: "C:/sandbox/common", name: "fixture", builtin: "common" });
+    taskId = store.createTask({ title: "personal", workspaceId: workspace.id }).id;
+    setLimit("standard");
+    const s = await start("workspace-write", "standard");
+    await until(idle(s.id));
+    saveTaskExecutionSetting(store, store.getTask(taskId)!, { choice: "full", confirmElevation: true });
+    const send = async (expected: string, options = {}) => {
+      await runtime.sendMessage(s.id, "work", [], options);
+      await until(idle(s.id));
+      expect(receipt(s.id)).toMatchObject({ mode: expected, verified: true });
+    };
+    await send("full", desktop);
+    await send("standard");
+    await send("standard", { ...desktop, desktopInput: false });
+    await send("read-only", { ...desktop, purpose: "inquiry" });
+    expect(receipt(s.id)).toMatchObject({ purpose: "inquiry", sandbox: "readOnly", approval: "never" });
+    for (const delivery of ["held", "unsent"] as const) {
+      const item = store.appendItem({ id: "old-" + delivery, sessionId: s.id, type: "user", text: "old", delivery, messagePurpose: "work",
+        createdAt: "2000-01-01T00:00:00.000Z", fromPerson: true, desktopInput: true });
+      await runtime.resend(s.id, item.id);
+      await until(idle(s.id));
+      expect(receipt(s.id)).toMatchObject({ mode: "standard", purpose: "work" });
+    }
+    await send("full", desktop);
+    expect(session(s.id).options).toMatchObject({ permission: "workspace-write", executionMode: "standard" });
+  });
+});
 
 describe("CodexRuntime", () => {
   it("binds the existing session before a channel handoff can cache its AMO catalog", async () => {
@@ -209,19 +409,17 @@ describe("CodexRuntime", () => {
     expect(received).toHaveBeenCalledWith(s.id, text);
   });
 
-  it("uses a human lead grant on work turns only, then restores read-only", async () => {
+  it("rejects previous manual lead grants and keeps the lead read-only", async () => {
     store.updateTask(taskId, { lead: true });
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "read" });
     await until(idle(s.id), "lead idle");
     const fake = servers.fakes.get("p-ds")!;
-    for (const [permission, purpose, expected] of [
-      ["workspace-write", "work", "workspaceWrite"], ["full-auto", "inquiry", "readOnly"], ["full-auto", "work", "dangerFullAccess"], ["read-only", "work", "readOnly"],
-    ] as const) {
-      await runtime.setOptions(s.id, { permission }, () => {});
-      await runtime.sendMessage(s.id, "check", [], { purpose });
-      await until(idle(s.id), "lead idle");
-      expect(fake.calls.filter(x => x.method === "turn/start").at(-1)!.params).toMatchObject({ sandboxPolicy: { type: expected } });
+    for (const permission of ["workspace-write", "full-auto"]) {
+      await expect(runtime.setOptions(s.id, { permission }, () => {})).rejects.toThrow("主控");
     }
+    await runtime.sendMessage(s.id, "check", [], { purpose: "work" });
+    await until(idle(s.id), "lead idle");
+    expect(fake.calls.filter(x => x.method === "turn/start").at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "readOnly" } });
   });
 
   it("locks lead starts, forks, resumed threads and turns to read-only without escalation", async () => {

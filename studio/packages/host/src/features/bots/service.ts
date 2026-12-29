@@ -1,3 +1,5 @@
+import { modelExecution, sessionExecutionMode, TASK_EXECUTION_CHOICES } from "@amo-studio/protocol";
+import { readExecutionPolicy } from "../../store/execution-policy.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { BotLessonDecision } from "@amo-studio/protocol";
@@ -685,7 +687,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         existing.permission !== defaultBotPermission(profile.runtime))) {
       throw new HostError("conflict", `已有同名机器人「${existing.name}」（${existing.id}），配置不同，未覆盖。请先核对个人档案。`);
     }
-    const bot = existing ?? this.save({ name, purpose, profileId, model, effort, fast, workspaceId, memory: "", enabled: true });
+    const bot = existing ?? this.save({ name, purpose, profileId, model, effort, fast, workspaceId, memory: "", permission: defaultBotPermission(profile.runtime), enabled: true });
     return { status: existing ? "existing" : "created", id: bot.id, name: bot.name, profileId: bot.profileId, channel: profile.label,
       model: bot.model, effort: bot.effort, fast: bot.fast, permission: bot.permission, workspaceId: bot.workspaceId, enabled: bot.enabled };
   }
@@ -736,7 +738,16 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const fast = fields.fast === undefined ? (sameModel ? previous?.fast : null) : fields.fast;
     if (fast != null && (typeof fast !== "boolean" || !supportsFast(profile.runtime))) throw new HostError("bad_request", "请检查模型的快速模式设置。");
     const claudeBaseUrl = profile.provider ? this.options.channels?.claudeProviders[profile.provider]?.baseUrl : undefined;
-    const permission = botPermission(fields.permission === undefined && sameProfile ? previous?.permission : fields.permission, profile.runtime, claudeBaseUrl);
+    if (fields.permission != null) botPermission(fields.permission, profile.runtime, claudeBaseUrl);
+    const explicitMode = typeof fields.permission === "string" ? sessionExecutionMode({ permission: fields.permission }) : undefined;
+    const requested = fields.executionMode ?? (fields.permission != null ? explicitMode :
+      fields.permission === null && sameProfile ? "read-only" : previous?.executionMode) ??
+      (!previous && fields.permission == null ? readExecutionPolicy(this.store).defaultMode : undefined);
+    if (requested !== undefined && !TASK_EXECUTION_CHOICES.some(m => m !== "inherit" && m === requested))
+      throw new HostError("bad_request", "请选择有效的机器人执行权限。");
+    const resolved = requested ? modelExecution(requested as "read-only" | "standard" | "full", profile.runtime) : undefined;
+    if (requested && !resolved) throw new HostError("read_only", "所选渠道无法落实机器人权限，请换用兼容渠道。");
+    const permission = botPermission(resolved?.permission ?? (fields.permission === undefined && sameProfile ? previous?.permission : fields.permission), profile.runtime, claudeBaseUrl);
     const routingGroupId = fields.routingGroupId === undefined ? (previous?.routingGroupId ?? null) : (typeof fields.routingGroupId === "string" && fields.routingGroupId.trim() ? fields.routingGroupId.trim() : null);
     const workspaceId = raw.workspaceId === null ? null : boundedText(raw.workspaceId, "项目", 200);
     if (workspaceId) this.requireLiveWorkspace(workspaceId);
@@ -761,11 +772,11 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       ? sameProfile && (previous?.permission === permission || previous?.assignmentPolicy?.mode !== "follow") ? previous?.assignmentPolicy : undefined
       : fields.assignmentPolicy as BotInput["assignmentPolicy"];
     if (assignmentPolicy != null && fields.assignmentPolicy !== undefined) {
-      if (profile.runtime !== "codex" || !["follow", "project", "workspace-write", "read-only"].includes(assignmentPolicy.mode) ||
+      if (!["follow", "project", "workspace-write", "read-only"].includes(assignmentPolicy.mode) ||
         !Array.isArray(assignmentPolicy.workspaceIds) || assignmentPolicy.workspaceIds.some(id => typeof id !== "string" || isCommon(this.requireLiveWorkspace(id))))
         throw new HostError("bad_request", "请核对接单权限和授权项目。");
     }
-    const data: BotInput = { name, avatar, profileId, model: model ?? null, effort: effort ?? null, fast: fast ?? null, permission, ...(assignmentPolicy ? { assignmentPolicy } : {}), routingGroupId, workspaceId, enabled: raw.enabled, purpose, memory, ...(skills ? { skills } : {}), ...(preferences ? { preferences } : {}) };
+    const data: BotInput = { ...(resolved ? { executionMode: resolved.executionMode as BotInput["executionMode"] } : {}), name, avatar, profileId, model: model ?? null, effort: effort ?? null, fast: fast ?? null, permission, ...(assignmentPolicy ? { assignmentPolicy } : {}), routingGroupId, workspaceId, enabled: raw.enabled, purpose, memory, ...(skills ? { skills } : {}), ...(preferences ? { preferences } : {}) };
     const saved = this.writeBot(data, previous, onCreated);
     this.turnSkills.clear(); // The next turn of every chat reads the skills again.
     return saved;
@@ -1596,9 +1607,9 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     assertBotsEnabled(this.store);
     const bot = this.bot(id);
     const runtime = this.requireProfile(bot.profileId).runtime;
-    const readOnly = defaultBotPermission(runtime);
-    if (!bot.enabled || !supportsReadOnlyBotRuntime(runtime) || (bot.permission ?? readOnly) !== readOnly) {
-      throw new HostError("bad_request", "请选择已启用且设置为只读的 Bot。");
+    // A planning session is launched and rechecked as read-only independently of the Bot's ordinary work.
+    if (!bot.enabled || !supportsReadOnlyBotRuntime(runtime)) {
+      throw new HostError("bad_request", "请选择已启用且支持隔离只读会话的机器人。");
     }
     return bot;
   }

@@ -12,17 +12,18 @@ import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
 import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { queueMessagePurpose } from "../message-purpose.js";
+import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { tracksInboxTurn } from "../items.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
 import { deepSeekClient, deepSeekFailure, listDeepSeekModels } from "./api.js";
-import { amoDirectTool, fileTools } from "./tools.js";
+import { amoDirectTool, fileTools, type DirectTool } from "./tools.js";
 import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
 import { describeImages, imageSource, type VisionImage } from "./vision.js";
 import { imageReferences, visionFiles, visionOrigin, visionToolDescription, visionToolSchema } from "./vision-files.js";
 import { z } from "zod";
 
-type Pending = { itemId: Id; images: VisionImage[]; text: string; options: SendOptions };
+type Pending = { itemId: Id; images: VisionImage[]; text: string; options: SendOptions; readOnly: boolean };
 
 function readImages(images: readonly Attachment[]): VisionImage[] {
   return images.map((image) => {
@@ -162,7 +163,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     const blocks = readImages(images);
     const busy = this.running.has(id);
     const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
-    this.enqueue(id, { itemId: item.id, images: blocks, text, options });
+    this.enqueue(id, { itemId: item.id, images: blocks, text, options, readOnly: this.readOnly(session, options.purpose) });
     if (options.now && busy) this.running.get(id)?.controller.abort();
     return { mode: busy ? "queue" : "start" };
   }
@@ -174,9 +175,10 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     if (item?.type !== "user" || item.sessionId !== id || !["held", "unsent"].includes(item.delivery ?? "")) throw fail("这条消息不能重新发送。");
     if ((item.images?.length ?? 0) !== images.length || images.some((image, i) => image.id !== item.images?.[i]?.id)) throw fail("原消息的图片不完整，请重新添加图片。");
     this.assertCurrentMessage(id, itemId, options.confirmedEarly);
-    this.verifiedAmoTools(session, options.purpose ?? item.messagePurpose);
+    const purpose = item.messagePurpose === "inquiry" ? "inquiry" : options.purpose ?? item.messagePurpose;
+    this.verifiedAmoTools(session, purpose);
     const busy = this.running.has(id);
-    this.enqueue(id, { itemId, images: readImages(images), text: item.text, options: { ...options, purpose: options.purpose ?? item.messagePurpose } });
+    this.enqueue(id, { itemId, images: readImages(images), text: item.text, options: { ...options, purpose }, readOnly: this.readOnly(session, purpose) });
     return { mode: busy ? "queue" : "start" };
   }
 
@@ -208,10 +210,15 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     return history;
   }
 
-  private verifiedAmoTools(session: Session, purpose?: SendOptions["purpose"]): AmoTool[] {
+  private readOnly(session: Session, purpose?: SendOptions["purpose"]): boolean {
+    const limit = nonCodexLimit(this.store, session);
+    return session.options.permission !== "full-access" || purpose === "inquiry" || (limit !== undefined && limit !== "full") ||
+      this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "deepseek", session.options);
+  }
+
+  private verifiedAmoTools(session: Session, purpose?: SendOptions["purpose"], readOnly = this.readOnly(session, purpose)): AmoTool[] {
     const task = session.taskId ? this.store.getTask(session.taskId) : undefined;
     const inquiry = purpose === "inquiry", lead = !!task?.lead;
-    const readOnly = session.options.permission !== "full-access" || inquiry || lead;
     const required = requiredDeliveryTools(this.store, session, purpose);
     const amo = (this.options.tools?.(session.id) ?? []).filter((tool) => {
       if (!readOnly) return tool.autoApprove;
@@ -233,18 +240,23 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       pending.options.beforeDispatch?.();
       secret = this.key();
       const session = this.requireSession(id), client = (this.options.client ?? deepSeekClient)(secret);
-      const task = session.taskId ? this.store.getTask(session.taskId) : undefined;
-      const lead = !!task?.lead;
-      const inquiry = pending.options.purpose === "inquiry";
-      const readOnly = session.options.permission !== "full-access" || inquiry || lead;
+      // The same turn can span multiple HTTP requests. Never grant it more than it had when queued.
+      const current = () => {
+        const latest = this.writable(id);
+        pending.readOnly ||= this.readOnly(latest, pending.options.purpose);
+        return latest;
+      };
+      const assertWrite = () => {
+        current();
+        if (pending.readOnly) throw fail("当前权限不允许调用这个工具。");
+      };
       const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)!.path;
-      const tools = [...fileTools(cwd, readOnly, this.store, this.sessionPolicy), ...this.verifiedAmoTools(session, pending.options.purpose).map(amoDirectTool)];
+      const amoTools = () => this.verifiedAmoTools(current(), pending.options.purpose, pending.readOnly);
       const pro = session.options.model === "deepseek-v4-pro";
-      tools.push({ name: "view_image", description: visionToolDescription, schema: z.toJSONSchema(visionToolSchema), run: async (args, signal) => {
+      const viewImage: DirectTool = { name: "view_image", description: visionToolDescription, schema: z.toJSONSchema(visionToolSchema), run: async (args, signal) => {
         const { images, question } = visionToolSchema.parse(args);
         return describeImages(client, "deepseek-flash", visionFiles(this.store, this.writable(id), images), question, signal);
-      } });
-      const toolMap = new Map(tools.map((t) => [t.name, t]));
+      } };
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       const history = this.loadHistory(id);
@@ -273,14 +285,22 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       history.push({ role: "user", content });
       this.store.setKv(historyKey(id), JSON.stringify(history));
       recorded = true;
-      const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
       const persona = botParts ? undefined : this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
-      const system = [base, persona && !base.includes(persona) ? persona : undefined, botContextBlock(botParts, base), skillNote].filter(Boolean).join("\n\n");
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
       const effort = session.options.effort === "max" ? "max" : "high";
       for (let step = 0; step < 100; step++) {
         signal.throwIfAborted();
+        const amo = amoTools();
+        const tools = [...fileTools(cwd, pending.readOnly, this.store, this.sessionPolicy, assertWrite), ...amo.map(amoDirectTool), viewImage];
+        const toolMap = new Map(tools.map((t) => [t.name, t]));
+        const profile = !delivered && this.profiles.find(p => p.id === session.profileId);
+        const writes = ["write", "edit", "shell"].filter(name => toolMap.has(name)).length;
+        const acknowledge = profile ? captureExecution(this.store, session, profile, turnId, {
+          mode: writes ? "full" : "read-only", sandbox: "direct-tools", approval: "never", purpose: pending.options.purpose,
+        }, { model: session.options.model ?? "deepseek-flash", effort: session.options.effort ?? "high" }, this.updateItem.bind(this)) : undefined;
+        const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${pending.readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
+        const system = [base, persona && !base.includes(persona) ? persona : undefined, botContextBlock(botParts, base), skillNote].filter(Boolean).join("\n\n");
         let agent: Id | undefined, reasoning: Id | undefined, text = "", thought = "", lastFlush = 0;
         const flush = (end = false) => {
           if (!end && Date.now() - lastFlush < 120) return;
@@ -291,6 +311,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
         const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", max_tokens: readDeepSeekMaxOutput(this.store), ...(session.options.effort === "off" ? { thinking: { type: "disabled" } } : { output_config: { effort } }), system, messages: pro ? withoutImages(history) : history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
         stream.on("streamEvent", (event) => {
           if (delivered || event.type !== "message_start") return;
+          acknowledge?.(pending.readOnly ? writes === 0 : writes === 3);
           delivered = true;
           this.updateItem(pending.itemId, (row) => {
             if (row.type !== "user") return row;
@@ -326,12 +347,16 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
         if (message.stop_reason !== "tool_use" || !calls.length) return;
         const results: ToolResultBlockParam[] = [];
         for (const call of calls) {
-          const tool = toolMap.get(call.name);
+          let tool = toolMap.get(call.name);
           const item = this.appendItem(id, { type: "tool", name: call.name, kind: call.name.startsWith("mcp__") ? "mcp" : call.name === "shell" ? "command" : call.name === "read" || call.name === "view_image" ? "read" : call.name === "ls" ? "list" : "edit", summary: call.name, input: JSON.stringify(call.input), status: "running", cwd }, { method: "api/tool", itemId: call.id, turnId: nativeTurn });
           let output: string, isError = false;
           try {
             signal.throwIfAborted();
             this.assertExecutionReady(id, pending.options.purpose, pending.options.confirmedEarly);
+            if (tool && call.name.startsWith("mcp__amo__")) {
+              const latest = amoTools().find(t => `mcp__amo__${t.name}` === call.name);
+              tool = latest && amoDirectTool(latest);
+            }
             if (!tool) throw fail("当前权限不允许调用这个工具。");
             output = (await tool.run(call.input as Record<string, unknown>, signal)).slice(0, 40_000);
           } catch (error) { output = signal.aborted ? "已中断，工具可能只执行了一部分，请先检查结果。" : error instanceof Error ? error.message : "工具失败"; isError = true; }

@@ -6,6 +6,7 @@ import { removeTempDir, startMockAnthropic, TINY_PNG_BASE64, type ClaudeMockScri
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { saveExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../../features/guide/role.js";
 import { rememberDirectWorktree } from "../../features/checkout/registry.js";
@@ -300,6 +301,83 @@ it("read-only omits write and shell tools and rejects a model's fabricated write
   expect(() => readFileSync(join(workspace.path, "forbidden.txt"))).toThrow();
 });
 
+it.each(["task", "project", "standard", "limited"] as const)("rechecks %s restrictions before the next turn and an already advertised write", async (scope) => {
+  const session = await start("first", { permission: "full-access", executionMode: "full" });
+  await ended(session);
+  const writable = ["read", "ls", "write", "edit", "shell", "view_image"], readable = ["read", "ls", "view_image"];
+  const path = join(workspace.path, "revoked.txt");
+  writeFileSync(path, "original");
+  script = req => {
+    if (req.afterToolOutput) return { kind: "text", text: req.lastTool!.result };
+    if (req.lastUserText === "during") {
+      if (scope === "task") saveTaskExecutionSetting(store, task, { choice: "read-only" });
+      else saveExecutionPolicy(store, { expected: { projects: [] }, value: { projects: [{ workspaceId: workspace.id, path: workspace.path, mode: scope === "project" ? "read-only" : scope }] } });
+      return { kind: "tool_use", name: "write", input: { path, content: "overwritten" } };
+    }
+    return { kind: "tool_use", name: "read", input: { path } };
+  };
+  await runtime.sendMessage(session.id, "during"); await ended(session);
+  expect(replies(session).at(-1)).toContain("当前权限不允许");
+  await runtime.sendMessage(session.id, "after"); await ended(session);
+  expect(mock.requests.map(req => req.tools)).toEqual([writable, writable, readable, readable, readable]);
+  const receipts = store.listItems(session.id).filter(i => i.type === "turn").map(i => i.request?.execution);
+  expect(receipts).toMatchObject([{ mode: "full", verified: true }, { mode: "full", verified: true }, { mode: "read-only", verified: true }]);
+  expect(receipts[1]?.revision).toBeTruthy();
+  expect(receipts[2]?.revision).not.toBe(receipts[1]?.revision);
+  expect(readFileSync(path, "utf8")).toBe("original");
+  expect(replies(session).at(-1)).toContain("original");
+});
+
+it("keeps a pinned direct session narrow until explicitly following a wider task, then proves the actual tools", async () => {
+  const s = await start("", { permission: "full-access", executionMode: "full", executionPin: "standard" });
+  saveTaskExecutionSetting(store, task, { choice: "full", confirmElevation: true });
+  await runtime.sendMessage(s.id, "pinned"); await ended(s);
+  await runtime.setOptions(s.id, { ...s.options, executionPin: undefined, followsTask: true });
+  await runtime.sendMessage(s.id, "follow"); await ended(s);
+  await runtime.sendMessage(s.id, "inspect", [], { purpose: "inquiry" }); await ended(s);
+  expect(mock.requests.map(r => r.tools.includes("write"))).toEqual([false, true, false]);
+  expect(store.listItems(s.id).filter(i => i.type === "turn").map(i => i.request?.execution)).toMatchObject([
+    { mode: "read-only", verified: true, purpose: "work" }, { mode: "full", verified: true }, { mode: "read-only", verified: true, purpose: "inquiry" },
+  ]);
+});
+
+it.each(["edit", "shell"] as const)("denies an already advertised %s when the global limit becomes read-only", async name => {
+  const path = join(workspace.path, "unchanged.txt");
+  writeFileSync(path, "original");
+  script = req => {
+    if (req.afterToolOutput) return { kind: "text", text: req.lastTool!.result };
+    saveExecutionPolicy(store, { expected: { projects: [] }, value: { projects: [], defaultMode: "read-only" } });
+    return { kind: "tool_use", name, input: name === "edit" ? { path, oldText: "original", newText: "changed" } : { command: "echo changed > unchanged.txt" } };
+  };
+  const session = await start("work", { permission: "full-access" }); await ended(session);
+  expect(mock.requests[0]!.tools).toContain(name);
+  expect(replies(session).at(-1)).toContain("当前权限不允许");
+  expect(readFileSync(path, "utf8")).toBe("original");
+});
+
+it("withdraws already offered AMO writes and keeps queued read-only inputs narrow after a later grant", async () => {
+  await runtime.closeAll();
+  const run = vi.fn(() => json({ changed: true }));
+  runtime = new DeepSeekRuntime(store, profiles, {
+    credentials: { read: () => "test-key" }, client: key => deepSeekClient(key, mock.baseUrl),
+    tools: () => [{ name: "modify", title: "修改", description: "修改", inputSchema: {}, readOnly: false, autoApprove: true, run }],
+  });
+  const s = await start("", { permission: "full-access" });
+  script = req => {
+    if (req.afterToolOutput || req.lastUserText === "queued") return { kind: "text", text: "done" };
+    saveTaskExecutionSetting(store, task, { choice: "read-only" });
+    return { kind: "tool_use", name: "mcp__amo__modify", input: {} };
+  };
+  await runtime.sendMessage(s.id, "first"); await ended(s);
+  expect(mock.requests[0]!.tools).toContain("mcp__amo__modify");
+  expect(run).not.toHaveBeenCalled();
+  expect(mock.requests[1]!.tools).toEqual(["read", "ls", "view_image"]);
+  const queued = runtime.sendMessage(s.id, "queued");
+  saveTaskExecutionSetting(store, task, { choice: "inherit", confirmElevation: true });
+  await queued; await ended(s);
+  expect(mock.requests[2]!.tools).toEqual(["read", "ls", "view_image"]);
+});
+
 it("lets a coordinator call AMO management tools with the filesystem kept read-only", async () => {
   await runtime.closeAll();
   const run = vi.fn(() => json({ assigned: true }));
@@ -353,6 +431,7 @@ it("does not retry HTTP errors or expose the key in failure notices", async () =
   script = () => { calls++; return { kind: "error", status: 401, type: "authentication_error", message: "bad test-key" }; };
   const s = await start(); await ended(s);
   expect(store.getSession(s.id)?.status).toBe("error"); expect(calls).toBe(1);
+  expect(store.listItems(s.id).find(i => i.type === "turn")?.request?.execution).toBeUndefined();
   expect(JSON.stringify(store.listItems(s.id))).not.toContain("test-key");
 });
 

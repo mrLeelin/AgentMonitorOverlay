@@ -1,0 +1,13 @@
+.execution-modal-body .task-permission-summary {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  border: none;
+  padding: 0;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.task-permission-summary > small { color: var(--text-dim); }
+.task-permission-summary .link-btn { text-align: left; }
+.execution-modal-body .execution-cards[role="radiogroup"] { flex: none; max-height: none; }
+.lead-permission-controls > summary { cursor: pointer; font-size: 13px; color: var(--text-dim); padding: 6px 0; }

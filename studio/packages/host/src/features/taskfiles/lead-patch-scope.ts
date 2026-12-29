@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
-import { botCanSeeProject, leadFileRule, managementRoot, readOnlyBotPermission, sessionKeepsBusy, type Session, type Task } from "@amo-studio/protocol";
+import { botCanSeeProject, inTurn, modelExecution, narrowerExecutionMode, sessionExecutionMode, leadFileRule, managementRoot, readOnlyBotPermission, sessionKeepsBusy, type Session, type SessionExecutionStatus, type Task } from "@amo-studio/protocol";
 import { readLeadPolicy } from "../../store/lead-policy.js";
-import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, leadFixedKey, projectExecutionRule, taskTighteningStatus } from "../../store/execution-policy.js";
+import { codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, leadFixedKey, projectExecutionRule, taskTighteningStatus } from "../../store/execution-policy.js";
 import { leadTurnBusy, leadTurnFull, leadTurnReserved, reserveLeadTurn } from "../../store/lead-turn.js";
 import { activeManagementTerm, isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
@@ -20,7 +20,7 @@ const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.
 
 // A lead has no ownedPaths. Until it participates in the dispatcher's path reservations,
 // even a non-overlapping writable card in this checkout rules out the shortcut.
-function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, cwd: string) {
+export function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, cwd: string) {
   const { store } = service;
   if (leadTurnBusy(store, cwd)) throw conflict("同一工作树的主控尚未结束写入或后台命令。");
   const home = worktreePathKey(cwd);
@@ -67,10 +67,7 @@ function requireQuietTree(service: LeadPatchHost, tasks: Task[], lead: Session, 
 export function checkManualLeadWrite(service: LeadPatchHost, sessionId: string, grant = false) {
   const session = service.store.getSession(sessionId);
   if (!session?.taskId || !service.store.getTask(session.taskId)?.lead || (!grant && !manualLeadPermission(service.store, session))) return;
-  if (isTaskEffectivelyReadOnly(service.store, session.taskId)) throw new HostError("read_only", "当前任务生效为只读，请先在任务执行权限中调整。");
-  if (service.store.getKv(leadFixedKey(session.id))) throw new HostError("read_only", "本会话已固定只读，请先恢复跟随设置。");
-  if (!leadMayWrite(service, session)) throw new HostError("read_only", "自动接单、下级主控和工作范围外的机器人只能只读。");
-  checkLeadScope(service, session, true);
+  throw new HostError("read_only", "主控只负责管理与验收，不能直接修改项目文件。");
 }
 
 function leadMayWrite(service: LeadPatchHost, session: Session) {
@@ -86,13 +83,34 @@ function leadMayWrite(service: LeadPatchHost, session: Session) {
   } catch { return false; }
 }
 
-export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
+export function leadFileStatus(service: LeadPatchHost, sessionId: string): SessionExecutionStatus {
   const { store } = service;
   const s = store.getSession(sessionId);
   if (!s || !s.taskId) return { automatic: false, reserved: false };
   const eff = effectiveTaskExecution(store, s.taskId);
   const tight = taskTighteningStatus(store, s.taskId);
+  const task = store.getTask(s.taskId);
+  const managed = !!taskExecutionPermission(store, s.taskId) || isManagedPeer(store, s);
+  const peer = isManagedPeer(store, s);
+  const grant = managed && !peer ? executionGrant(store, s.taskId) : undefined;
+  const workPermission = managed || task?.lead ? undefined : codexTaskWorkPermission(store, s);
+  const readOnly = isTaskEffectivelyReadOnly(store, s.taskId);
+  const native = (managed || task?.lead) && s.options.permission === "workspace-write" && !s.options.executionMode ? "limited"
+    : workPermission ? sessionExecutionMode({ permission: workPermission }) : sessionExecutionMode(s.options);
+  const pin = narrowerExecutionMode(s.options.executionPin, s.options.standardPermissionPinned ? "standard" : undefined);
+  const predicted = narrowerExecutionMode(pin, narrowerExecutionMode(eff.mode, native));
+  const next = readOnly || peer || native === "read-only" && !workPermission ? "read-only" as const : grant?.mode ?? predicted;
+  const mapped = next && modelExecution(next, s.runtime);
+  const unavailable = !!next && !mapped && !task?.lead && !s.botLeadTerm && !s.startedBy;
+  const workMode = unavailable ? undefined : mapped?.executionMode ?? next;
+  // A running turn's accepted request is immutable. Missing evidence cannot be filled in with a preview.
+  const active = inTurn(s.status);
+  const turn = active ? store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0] : undefined;
+  const receipt = turn?.type === "turn" && turn.state === "running" ? turn.request?.execution : undefined;
   const taskMeta = {
+    ...(unavailable ? { unavailable: "当前渠道不支持此权限，请换用兼容渠道" } : {}),
+    ...(active ? { currentVerified: !!receipt?.verified, ...(receipt?.verified ? { currentMode: receipt.mode, currentApproval: receipt.approval, currentReviewer: receipt.reviewer } : {}) } : {}),
+    ...(workMode ? { workMode } : {}),
     ...(eff.mode ? { effectiveMode: eff.mode } : {}),
     ...(eff.source ? { effectiveSource: eff.source } : {}),
     isException: eff.isException,
@@ -100,25 +118,19 @@ export function leadFileStatus(service: LeadPatchHost, sessionId: string) {
     tightening: tight.tightening,
     ...(tight.reasons.length ? { tighteningReasons: tight.reasons } : {}),
     lockedByAncestor: !!eff.lockedByAncestor,
-    taskReadOnly: isTaskEffectivelyReadOnly(store, s.taskId),
+    taskReadOnly: readOnly,
   };
   if (s.runtime !== "codex") return { automatic: false, reserved: false, ...taskMeta };
   if (!store.getTask(s.taskId)?.lead) {
-    const managed = !!taskExecutionPermission(store, s.taskId) || isManagedPeer(store, s);
-    const record = managed ? executionGrant(store, s.taskId) : undefined;
+    const record = grant;
     const sources = { default: "全局默认", project: "项目设置", person: "本卡单独设置", tree: "本次任务设置", batch: "批量调整" };
-    return { automatic: false, reserved: false, managed, ...(managed ? {
+    return { automatic: false, reserved: false, managed, workPermission, ...(managed ? {
       source: record ? sources[record.source] : "主控派工",
       network: s.options.permission !== "read-only" && service.tasks.networkAccess(s.taskId).enabled,
       pending: !!store.getKv("execution.wait:" + s.taskId),
     } : {}), ...taskMeta };
   }
-  const term = s.botLeadTerm && new BotLeadStore(store).currentTerm(s.taskId);
-  const fixed = !!store.getKv(leadFixedKey(s.id));
-  const automatic = !fixed && !taskMeta.taskReadOnly
-    && leadFileRule(readLeadPolicy(store), s.workspaceId, term?.botId).mode === "autowrite"
-    && store.getWorkspace(s.workspaceId)?.builtin !== "common" && leadMayWrite(service, s);
-  return { automatic, reserved: leadTurnReserved(store, s), fixed, full: leadTurnFull(store, s), ...taskMeta };
+  return { automatic: false, reserved: false, fixed: true, ...taskMeta, workMode: "read-only" };
 }
 
 export function leadPatchScope(service: LeadPatchHost, sessionId: string) {
@@ -166,29 +178,6 @@ function checkLeadScope(service: LeadPatchHost, session: Session | undefined, ma
 }
 
 /** Synchronous last check at the native turn boundary. Any uncertainty leaves the thread read-only. */
-export function reserveAutomaticLeadWrite(service: LeadPatchHost, session: Session, itemId?: string): boolean {
-  if (session.runtime !== "codex" || session.options.permission !== "read-only" || !session.taskId || session.goal?.status === "active") return false;
-  const { store } = service;
-  const task = store.getTask(session.taskId);
-  if (!task?.lead || task.managerTaskId || workOrder(store, task.id)) return false;
-  if (store.getKv(leadFixedKey(session.id)) || isTaskEffectivelyReadOnly(store, session.taskId)) return false;
-  const workspace = store.getWorkspace(task.workspaceId);
-  if (!workspace || workspace.builtin === "common") return false;
-  const term = session.botLeadTerm ? activeManagementTerm(store, session) : null;
-  if (session.botLeadTerm && !term) return false;
-  if (leadFileRule(readLeadPolicy(store), workspace.id, term?.botId).mode !== "autowrite") return false;
-  const item = itemId && store.getItem(itemId);
-  if (!item || item.type !== "user" || item.sessionId !== session.id || (item.messagePurpose && item.messagePurpose !== "work") || item.queuedFromDevice || item.relayFromSessionId || item.answersDecisionId) return false;
-  if (!item.fromPerson) {
-    if (!term) return false;
-    const records = new BotLeadStore(store);
-    const op = records.launch(term.termId).operationId;
-    if (!op || records.operation(op)?.delivery?.messageId !== item.id) return false;
-  }
-  try {
-    if (!leadMayWrite(service, session) || (!term && !isLocalLeadSession(store, session))) return false;
-    const { cwd } = checkLeadScope(service, session, true);
-    reserveLeadTurn(store, session, cwd, !session.botLeadTerm && item.desktopInput === true && !!projectExecutionRule(store, session.workspaceId)?.leadFollows);
-    return true;
-  } catch { return false; }
+export function reserveAutomaticLeadWrite(_service: LeadPatchHost, _session: Session, _itemId?: string): boolean {
+  return false;
 }

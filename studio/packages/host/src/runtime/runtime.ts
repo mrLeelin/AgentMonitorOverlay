@@ -542,6 +542,7 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
     this.checkLeadTurn(sessionId);
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    if (this.store.getKv("execution.stopping:" + sessionId)) throw Object.assign(new Error("上一次命令尚未确认停止，暂不能启动新工作。"), { code: "conflict" });
     const task = this.store.getTask(session.taskId);
     // A session opened before the task became managed can still own a writable runtime thread.
     if (task?.managerTaskId && !task.lead && session.startedBy && session.options.permission !== readOnlyBotPermission(session.runtime)) {

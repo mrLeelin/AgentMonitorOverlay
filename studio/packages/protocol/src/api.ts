@@ -91,6 +91,8 @@ export function composeTodoOpening(original: string, { bodyLength, supplement }:
 }
 
 export interface NewSessionInput {
+  /** Revision shown to the person choosing an explicit mode in the new-session form. */
+  executionRevision?: string;
   /** Personal todo start. text already includes the supplement before any reference blocks. */
   todoStart?: "context" | { insertAt: number } | TodoSupplement;
   profileId: Id;
@@ -427,6 +429,7 @@ export interface StudioSettings {
   routingConfig: RoutingConfig;
   leadFilePolicy?: LeadFilePolicy;
   executionPolicy?: import("./execution-permissions.js").ExecutionPolicy;
+  executionPolicyRevision?: string;
 }
 
 /**
@@ -757,6 +760,7 @@ export interface HostRoutes
    */
   "POST /api/sessions/:id/folder-access": { req: void; res: { ok: true } };
   /** A human may decide on the stored preview only. The request never supplies a file path or replacement text. */
+  "POST /api/sessions/:id/lead-operations/:itemId": { req: { decision: "approve" | "reject"; version: string }; res: SessionItem };
   "POST /api/sessions/:id/lead-patches/:itemId": { req: { decision: "apply" | "reject"; baseHash: string; resultHash: string }; res: SessionItem };
   /**
    * 设置 → 项目与目录 (2026-10-23): each project's folder, read for what DSH's write sandbox needs. `available` is
@@ -861,7 +865,7 @@ export interface HostRoutes
   "GET /api/tasks/:id/management": { req: void; res: TaskManagement };
   "GET /api/tasks/:id/network-access": { req: void; res: TaskNetworkAccess };
   "POST /api/execution-policy/preview": { req: { value: import("./execution-permissions.js").ExecutionPolicy }; res: import("./execution-permissions.js").ExecutionPolicyPreview };
-  "PUT /api/execution-policy": { req: { expected: import("./execution-permissions.js").ExecutionPolicy; value: import("./execution-permissions.js").ExecutionPolicy }; res: StudioSettings };
+  "PUT /api/execution-policy": { req: { expected: import("./execution-permissions.js").ExecutionPolicy; value: import("./execution-permissions.js").ExecutionPolicy; revision?: string }; res: StudioSettings };
   "GET /api/tasks/:id/execution-setting": { req: void; res: import("./execution-permissions.js").TaskExecutionView };
   "PUT /api/tasks/:id/execution-setting": { req: import("./execution-permissions.js").TaskExecutionUpdate; res: import("./execution-permissions.js").TaskExecutionView };
   "GET /api/tasks/:id/execution": { req: void; res: import("./execution-permissions.js").ExecutionBatch };
@@ -963,7 +967,7 @@ export interface HostRoutes
   /** Renames the session in its runtime too (Codex thread name, Claude session title). */
   "PATCH /api/sessions/:id": { req: { title: string }; res: Session };
   /** Switches the session's model, effort or permissions (null clears back to the default). Codex: from the next turn. */
-  "PATCH /api/sessions/:id/options": { req: { model?: string | null; effort?: string | null; permission?: string | null; fast?: boolean | null }; res: Session };
+  "PATCH /api/sessions/:id/options": { req: { model?: string | null; effort?: string | null; permission?: string | null; fast?: boolean | null; executionRevision?: string }; res: Session };
   /** Archives the session together with its forks and subagents; returns every session changed. */
   "POST /api/sessions/:id/archive": { req: void; res: Session[] };
   "GET /api/tasks/:id/archive-children": { req: void; res: Session[] };

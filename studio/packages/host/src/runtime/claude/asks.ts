@@ -121,7 +121,7 @@ export class ClaudeAsks {
     const pending = live?.approvals.get(approvalId);
     if (!live || !pending) throw new Error(`approval ${approvalId} is not pending`);
     const session = this.core.requireSession(sessionId);
-    const leadDenied = !!((session.options.executionMode === "read-only" || session.taskId && this.core.store.getTask(session.taskId)?.lead) && !leadToolAllowed(pending.toolName ?? ""));
+    const leadDenied = !!((this.restricted?.(sessionId) || session.options.executionMode === "read-only" || session.taskId && this.core.store.getTask(session.taskId)?.lead) && !leadToolAllowed(pending.toolName ?? ""));
     if (leadDenied) decision = "decline";
     live.approvals.delete(approvalId);
     if (decision === "decline" && pending.toolUseId) {
@@ -145,7 +145,7 @@ export class ClaudeAsks {
     const settle = (patch: Partial<Extract<SessionItem, { type: "question" }>>) =>
       this.core.updateItem(itemId, (it) => (it.type === "question" && it.state === "pending" ? { ...it, ...patch } : it));
     const session = this.core.requireSession(sessionId);
-    if (pending.kind === "plan" && (session.options.executionMode === "read-only" || session.taskId && this.core.store.getTask(session.taskId)?.lead)) {
+    if (pending.kind === "plan" && (this.restricted?.(sessionId) || session.options.executionMode === "read-only" || session.taskId && this.core.store.getTask(session.taskId)?.lead)) {
       live.questions.delete(itemId);
       pending.resolve({ behavior: "deny", message: LEAD_READ_ONLY_REASON });
       settle({ state: "dismissed" });
@@ -168,8 +168,13 @@ export class ClaudeAsks {
       // the permission picker shows it.
       const session = this.core.updateSession(sessionId, { options: { ...this.core.requireSession(sessionId).options, permission: CLAUDE_DEFAULT_PERMISSION } });
       await live.q.setPermissionMode(claudePermissionMode(session.options.permission)).catch((err: unknown) => this.core.log(`could not leave plan mode in ${sessionId}: ${String(err)}`));
-      pending.resolve({ behavior: "allow", updatedInput: pending.input });
-      settle({ state: "answered" });
+      if (this.restricted?.(sessionId)) {
+        pending.resolve({ behavior: "deny", message: LEAD_READ_ONLY_REASON });
+        settle({ state: "dismissed" });
+      } else {
+        pending.resolve({ behavior: "allow", updatedInput: pending.input });
+        settle({ state: "answered" });
+      }
     } else if (reply.action === "revise") {
       live.questions.delete(itemId);
       pending.resolve({ behavior: "deny", message: planRevision(reply.feedback) });

@@ -301,7 +301,7 @@ function LeadPermissionsForm({
         <ul className="lp-protect-list">
           <li><strong>自动接单的主控</strong>、<strong>下级主控</strong>以及<strong>非 Codex 主控</strong>不使用自动读写。</li>
           <li>同一工作树有未完成的可写卡（含待办和待验收）、终端或后台命令时，主控保持只读。</li>
-          <li>「只问本条」、系统通知/自动唤醒、验收与等待你确认交付期间保持只读。</li>
+          <li>系统通知、自动唤醒、验收和等待你确认交付时保持只读。</li>
           <li>这里只管主控的文件读写。命令联网、Git 提交与验收另有规则。</li>
         </ul>
       </details>

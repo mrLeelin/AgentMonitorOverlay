@@ -19,6 +19,21 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); fetcher.mockReset(); });
 
 describe("new-task topic scope", () => {
+  it.each([
+    { localLead: false, mode: "full", projectMode: "standard", confirmed: true },
+    { localLead: true, mode: "standard", projectMode: "read-only", confirmed: true },
+    { localLead: false, mode: "read-only", projectMode: "full", confirmed: false },
+  ] as const)("binds $mode to the original $projectMode policy without granting children", async ({ localLead, mode, projectMode, confirmed }) => {
+    fetcher.mockResolvedValueOnce(reply({ task, session }));
+    await submitDraft(link, {
+      ...emptyDraft([profile]), topicId: "topic", projectId: "workspace", localLead, text: "核对权限",
+      executionChoice: mode, executionProjectMode: projectMode, executionConfirmed: confirmed,
+    }, false, [], undefined, "codex");
+    const request = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
+    expect(request.executionSetting).toEqual(localLead ? undefined : { mode, projectMode, ...(confirmed ? { confirmElevation: true } : {}) });
+    expect(request.firstSession.options?.permission).toBe(localLead ? "read-only" : undefined);
+  });
+
   it.each([false, true])("submits an old project-only lead draft as an ordinary task (file: %s)", async (file) => {
     fetcher.mockResolvedValueOnce(reply({ task, session: file ? null : session }));
     await submitDraft(link, { ...emptyDraft([profile]), projectId: "workspace", localLead: true, text: "继续项目任务" }, file, [], undefined, "codex");

@@ -4,8 +4,8 @@ import { modelExecution, narrowerExecutionMode, executionRule, isElevatedExecuti
 describe("model execution limits", () => {
   it.each([
     ["codex", "read-only", "workspace-write", "full-auto"],
-    ["dsh", "read-only", "workspace-write", "full-access"],
-    ["claude", "plan", "plan", "bypassPermissions"],
+    ["dsh", "read-only", "read-only", "full-access"],
+    ["claude", "plan", "default", "bypassPermissions"],
     ["deepseek", "read-only", "read-only", "full-access"],
     ["antigravity", undefined, undefined, "full-access"],
     ["pi", undefined, undefined, "full-access"],

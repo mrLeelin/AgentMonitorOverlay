@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { isCommon, type StudioModules } from "@amo-studio/protocol";
 import type { HostEventInput, Store } from "./store/store.js";
-import { preserveLegacyModelLimits } from "./store/execution-policy.js";
+import { initializeOwnerPolicy, preserveLegacyModelLimits } from "./store/execution-policy.js";
 import type { SessionRuntimeApi } from "./runtime/runtime.js";
 import type { HostOptions } from "./core/options.js";
 import { DshFeature } from "./features/dsh/service.js";
@@ -221,6 +221,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   ) {
     super();
     preserveLegacyModelLimits(store);
+    initializeOwnerPolicy(store);
     // Feature watchers are permanent observers of this one Host (now more than EventEmitter's default ten).
     this.setMaxListeners(20);
     // Old session records remain readable but cannot start work on another machine.

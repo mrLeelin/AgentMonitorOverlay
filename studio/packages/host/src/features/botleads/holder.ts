@@ -234,7 +234,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const executor = taskExecutor(this.store, taskId);
     if (input.botId === null && !executor) throw new HostError("bad_request", "这张卡没有持卡 Bot。");
     if (input.botId !== null && input.botId === executor?.bot.id &&
-        (actor.by !== "person" || actor.gorilla || (!executor.assignment && !enabledExecutorBot(this.store, input.botId).assignmentPolicy))) throw new HostError("bad_request", "这个 Bot 已经持有这张卡。");
+        (actor.by !== "person" || actor.gorilla || (!enabledExecutorBot(this.store, input.botId).assignmentPolicy && (!executor.assignment || executor.options.executionMode === enabledExecutorBot(this.store, input.botId).executionMode)))) throw new HostError("bad_request", "这个 Bot 已经持有这张卡。");
     this.f.taskPlans.assertTeamHolder(task,input.botId);
     const next = input.botId === null ? undefined : await this.target(task, input.botId, actor.by);
     // The check awaited the channel's choices: another request or the card may have moved meanwhile.
@@ -357,7 +357,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
         pending: text ? { ...pending, stoppingTurn: undefined, refresh: takeover?.refresh, state: "starting", handoff: text, handoffBrief: brief, cwd: cwd ?? null } : undefined, done: pending.operationId,
       });
       if (oldGrant) saveExecutionGrant(this.store, this.requireTask(current.id), next?.assignment?.mode === "project"
-        ? { source: oldGrant.source, mode: oldGrant.mode, profileId: next.profileId } : undefined);
+        ? { source: "default", mode: next.options.executionMode === "standard" ? "standard" : oldGrant.mode, profileId: next.profileId } : undefined);
       // Published after the record lists them as retired, so the pushed rows carry holderRetired (step 3b, 2026-12-11).
       for (const s of retiring) this.publish({ type: "session.upserted", session: this.store.getSession(s.id)! });
       this.changed(current.id);
@@ -459,10 +459,18 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const executionPermission = task.managerTaskId ? taskExecutionPermission(this.store, task.id) : undefined;
     const next = await this.f.taskPlans.holderExecutor(botId, { workspaceId: task.workspaceId, managerTaskId: task.managerTaskId ?? null, executionPermission, networkAccess: taskExecutionNetworkAccess(this.store, task.id) }, by, generation);
     const grant = executionGrant(this.store, task.id);
-    if (next.assignment?.mode === "project") {
+    if (executionPermission === "workspace-write" && workOrder(this.store, task.id)) {
+      if (next.options.executionMode === "read-only" || next.options.executionMode === "standard")
+        throw new HostError("read_only", "当前机器人无法在工单的独立执行环境中自主写入。");
+      // The approved order owns the sandbox, even for a Bot with full access elsewhere.
+      if (next.runtime === "codex") next.options = { ...next.options, permission: "workspace-write" };
+      return next;
+    }
+    if (next.assignment?.mode === "project" && executionPermission === "workspace-write") {
       const manager = task.managerTaskId && this.store.getTask(task.managerTaskId);
-      const policy = manager && dispatchExecutionRule(this.store, manager, task.workspaceId);
-      if (!policy || !grant || next.options.executionMode !== grant.mode || grant.mode !== policy.mode) {
+      const policy = manager && dispatchExecutionRule(this.store, manager, task.workspaceId, next.options.executionMode);
+      if (!policy || !grant || policy.mode === "read-only" || next.options.executionMode !== policy.mode ||
+          grant.mode === "limited" && policy.mode !== "limited" || grant.mode === "standard" && policy.mode === "full") {
         throw new HostError("conflict", "换持卡人不能放宽原卡的权限，请先核对本卡和机器人的执行权限。");
       }
     } else if (grant && next.options.permission !== "workspace-write" && next.options.permission !== "read-only") {

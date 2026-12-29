@@ -3,7 +3,7 @@ import { useAutomationAccess } from "./automationAccess.js";
 import { desktopAccess } from "../modules/desktopAccess.js";
 import { useSettings } from "../settings/useSettings.js";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, type BotFiles, type BotInput, type BotProjectNote, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, type BotFiles, type BotInput, type BotProjectNote, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconChevronRight, IconPlus, IconTrash } from "../chat/icons.js";
 import { Mark } from "../chat/pickers.js";
 import { EffortSummary } from "../chat/EffortPicker.js";
@@ -34,16 +34,6 @@ export const permissionLabels: Record<string, string> = {
   "full-access": "完全访问", "full-auto": "完全访问", bypassPermissions: "完全访问",
   ask: "询问审批", sandbox: "沙箱限制", default: "每次询问", auto: "帮我审批", "auto-review": "帮我审批", "on-request": "需要时询问",
 };
-
-function botPermissionSummary(draft: BotInput, runtime: string) {
-  const permission = draft.permission ?? defaultBotPermission(runtime);
-  const chat = runtime === "codex" && permission === "workspace-write" ? "标准开发" : permissionLabels[permission] ?? "自定义";
-  if (runtime !== "codex") return chat;
-  const rule = draft.assignmentPolicy;
-  const work = rule?.mode === "project" ? (rule.workspaceIds.length ? "跟随项目" : "只读") :
-    rule?.mode === "follow" ? "跟随聊天" : rule?.mode === "read-only" ? "只读" : rule?.mode === "workspace-write" ? "仅限工作目录" : "按原规则";
-  return "接单" + work + " · 聊天" + chat;
-}
 
 export function BotPreference({ label, hint, checked, disabled, onChange }: { label: string; hint: string; checked: boolean; disabled: boolean; onChange(on: boolean): void }) {
   const hintId = useId();
@@ -146,7 +136,6 @@ export function BotSettingsOverview({ link, bot, draft, state, shared, chats, op
   return <div className="bot-settings-summary">
     <section className="bot-settings-card"><h4>运行配置</h4>
       <OverviewRow label="模型" value={summary.content} open={() => open("runtime")} />
-      <OverviewRow label="执行权限" value={botPermissionSummary(draft, profile?.runtime ?? "")} open={() => open("runtime")} />
       <OverviewRow label="默认项目" value={workspace?.name ?? "公共目录"} open={() => open("runtime")} />
     </section>
     <section className="bot-settings-card bot-settings-memory-card"><h4>角色与记忆</h4>
@@ -174,7 +163,6 @@ export function BotSettingsOverview({ link, bot, draft, state, shared, chats, op
 export const stationDetails = {
   identity: ["名称和头像", Pencil, "runtime"],
   model: ["模型", Bot, "runtime"],
-  permission: ["权限", ShieldCheck, "runtime"],
   computer: ["电脑", Monitor, "runtime"],
   project: ["默认项目", Folder, "runtime"],
   patrol: ["巡视", CalendarClock, "automation"],
@@ -301,7 +289,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     if (!match(label, value, aliases)) return null;
     return <div className="bot-workspace-settings-schedule" key={key}>
       <button className="bot-workspace-settings-row" type="button" aria-label={label} aria-description={value} aria-haspopup="dialog" onClick={() => open(key)}>
-        <Icon aria-hidden="true"/><span>{key === "scope" ? "工作范围" : key === "permission" ? "执行权限" : key === "memory" ? "长期记忆" : label}</span><small title={value}>{key === "model" ? summary.content : value}</small><IconChevronRight />
+        <Icon aria-hidden="true"/><span>{key === "scope" ? "工作范围" : key === "memory" ? "长期记忆" : label}</span><small title={value}>{key === "model" ? summary.content : value}</small><IconChevronRight />
       </button>
       {toggle}
       {collaboration && (key === "run" || key === "messages") && <small className="station-switch-hint">{receptionHints[key]}</small>}
@@ -357,8 +345,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
   const patrol = scheduleRow("patrol");
   const cards = [
     { title: "运行环境", Icon: Cpu, rows: [
-      row("model", summary.description, "运行环境 运行配置 渠道 思考强度 推理强度 Fast"),
-      row("permission", botPermissionSummary(draft, profile?.runtime ?? ""), "运行环境 执行权限 接单 聊天 项目"),
+      row("model", summary.description, "运行环境 运行配置 渠道 思考强度 推理强度 Fast 执行权限 只读 需要审批 完全访问"),
       row("computer", "本地 Windows", "运行环境 运行位置"),
       row("project", workspace?.name ?? "公共目录", "运行环境 主控派工组"),
     ] },
@@ -374,7 +361,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
       row("skills", `${shared?.length ?? "—"} 项共有 · ${skills.length} 项专用`, ["角色与记忆 星盘 星图", ...skills.map(s => s.name), ...(shared?.map(s => s.name) ?? [])].join(" ")),
     ] },
     { title: "访问与协作", Icon: KeyRound, rows: [
-      row("scope", `${visible.length} 个可见项目`, "访问与协作 授权 " + visible.map(w => w.name).join(" ")),
+      row("scope", `${visible.length} 个可见项目`, "访问与协作 授权 接单 文件权限 开发项目 " + visible.map(w => w.name).join(" ")),
       autoWork,
       connectors,
       row("ask", ask, "访问与协作 同群"),

@@ -52,7 +52,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
       }).catch(() => { if (!cancelled) setLatest(undefined); });
     }, 220);
     return () => { clearTimeout(timer); cancelled = true; };
-  }, [botId, link, request, bot?.preferences, bot?.workspaceId]);
+  }, [botId, link, request, bot?.preferences, bot?.workspaceId, bot?.assignmentPolicy, bot?.profileId, bot?.permission]);
 
   function finish(attempt: Attempt, receipt: NonNullable<BotHomeWorkPreview["receipt"]>) {
     const key = "amo.botHomeWork." + attempt.request.sessionId;
@@ -107,7 +107,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
   const preview = latest && latest.request === request ? latest.preview : undefined;
   // Ordinary conversation never needs a bar. Only a prior grant can make Send start work immediately.
   const hint = preview?.project && !preview.receipt && !preview.confirmation && (preview.kind === "execute" || preview.kind === "lead")
-    ? <small className="bot-home-work-hint" role="status">{preview.project.name} · 发送后{preview.kind === "lead" ? "新建主控任务并带队" : "新建普通任务并开工"}</small> : null;
+    ? <small className="bot-home-work-hint" role="status">{preview.project.name} · 发送后{preview.kind === "lead" ? "新建主控任务并带队" : "新建普通任务并开工"}{preview.fileAccess && " · " + preview.fileAccess}</small> : null;
   const dialog = prepared && bot ? <HomeWorkDialog link={link} bot={bot} profile={profiles.find(p => p.id === bot.profileId)} attempt={prepared} visibleText={visibleText}
     busy={busy} error={error} onClose={() => setPending(undefined)} confirm={(action, taskId) => void confirm(prepared, action, taskId)}
     onOriginal={onOriginal} /> : null;
@@ -130,8 +130,11 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
     <div className="bot-home-work-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} /><strong>{bot.name}</strong>{model.content}</div>
     {plan.project && <div className="side-note">开工项目 {plan.project.name}</div>}
     <blockquote>{visibleText.trim()}</blockquote>
-    {plan.confirmation && <p>确认后，机器人可以在这个项目中{plan.kind === "lead" ? "为复杂需求建主控任务并带队" : "为明确的独立工作建普通任务并开工"}。同类委托不再重复询问，可在「工作范围」撤销授权。</p>}
-    {plan.kind === "project" && <p>暂时无法确定项目。请在消息里写明一个已授权项目的完整名称或编号。</p>}
+    {plan.confirmation && <>
+      <p>确认后立即{plan.kind === "lead" ? "建主控任务，由机器人带队分工" : "建普通任务，由机器人独立开工"}。只记住这个机器人在本项目的这类委托，下次发送同类要求会直接开工。可在「工作范围」单独撤销。</p>
+      <p className="side-note">接单不会扩大文件权限。{plan.fileAccess}取消会保留草稿，不建卡。</p>
+    </>}
+    {plan.kind === "project" && <p>项目不明确或超出工作范围，尚未开工。请核对项目名单，并在消息里写明已授权项目的完整名称或编号。</p>}
     {plan.kind === "existing" && (plan.candidates?.length ? <>
       <label>原任务 <select value={original} disabled={busy} onChange={e => setOriginal(e.target.value)}>
         <option value="">选择原任务</option>

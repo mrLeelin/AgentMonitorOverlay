@@ -238,6 +238,12 @@ export interface ModelProfile {
 export interface SessionOptions {
   /** Host-only provenance for a newly created ordinary session, cleared on manual permission changes. */
   executionMode?: import("./execution-permissions.js").ExecutionMode;
+  /** A personal Codex session explicitly kept at standard access under a wider task grant. */
+  standardPermissionPinned?: boolean;
+  /** User-selected ceiling survives provider changes, even through providers offering only read-only access. */
+  executionPin?: import("./execution-permissions.js").ExecutionMode;
+  /** The desktop started this session using the task default, with no explicit native override. */
+  followsTask?: boolean;
   model?: string;
   effort?: string;
   permission?: string;
@@ -438,6 +444,18 @@ export interface TurnDecode {
 
 /** Allowlisted fields from an acknowledged local turn/start, not the service's actual processing tier. */
 export interface TurnRequest {
+  /** A missing runtime is a legacy Codex receipt. */
+  runtime?: SessionRuntime;
+  /** Snapshot of the accepted request, never a prediction from the current task setting. */
+  execution?: {
+    mode: import("./execution-permissions.js").ExecutionMode;
+    sandbox?: string;
+    approval?: string;
+    reviewer?: string;
+    verified: boolean;
+    purpose?: MessagePurpose;
+    revision?: string;
+  };
   profileId: Id;
   channel: string;
   model?: string;
@@ -521,6 +539,23 @@ export type MessagePurpose = "inquiry" | "work" | "reopen" | "notification";
 export type NoticeAction = { kind: "folder-access"; path: string; state: "offered" | "running" | "done" | "failed" };
 
 /** A document edit awaiting a person's decision. Never a runtime approval or a reusable session permission. */
+export interface LeadOperation {
+  action: "stage" | "commit" | "merge" | "push" | "browser";
+  taskId: Id;
+  cwd: string;
+  scope: string;
+  version: string;
+  branch?: string;
+  head?: string;
+  paths?: string[];
+  message?: string;
+  target?: string;
+  url?: string;
+  clicks?: string[];
+  state: "pending" | "running" | "rejected" | "completed" | "failed";
+  result?: string;
+  screenshot?: string;
+}
 export interface LeadPatch {
   taskId: Id;
   cwd: string;
@@ -597,7 +632,7 @@ export type SessionItem =
   | (ItemBase & { type: "delegation"; childSessionId: Id; title: string; profileId: Id; preview?: string })
   | (ItemBase & { type: "error"; message: string })
   /** `key`: notices with the same key (and runtime-repeated ones) update one row; `count` says how often it came. */
-  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; collaborationDecisionId?: Id })
+  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; leadOperation?: LeadOperation; collaborationDecisionId?: Id })
   /**
    * The conversation's context was summarised to free room (stage 12, S12-E): Claude's compact_boundary, Codex's
    * contextCompaction. `beforeTokens`: the context before it, when known.

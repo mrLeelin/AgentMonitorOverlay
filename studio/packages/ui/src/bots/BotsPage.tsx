@@ -10,7 +10,7 @@ import { botCanSeeProject } from "@amo-studio/protocol";
 import "./botWork.css";
 import { BotCreation, type BotCreationEntry } from "./BotCreation.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { BotAvatarPicker, BotLocalFields, BotModelField, readBotMarkdown, type BotMarkdownField } from "./BotProfileFields.js";
+import { BotAssignmentProjects, BotAvatarPicker, BotLocalFields, BotModelField, readBotMarkdown, type BotMarkdownField } from "./BotProfileFields.js";
 import { BotSharedSkills, BotSkillsSection } from "./BotSkills.js";
 import { botChatName, useBots } from "./roster.js";
 import { openSettingsPage } from "../settings/navigation.js";
@@ -155,6 +155,7 @@ function HomeWorkGrants({ link, id, state }: { link: HostLink; id: string; state
   if (!grants.length && !error) return null;
   return <div className="employee-visible">
     <strong>已授权的主聊天工作</strong>
+    <small className="settings-hint">撤销后，新委托需要重新确认。已开始的任务不会停止。</small>
     {grants.map(grant => {
       const label = (state.workspaces.find(w => w.id === grant.workspaceId)?.name ?? "原项目") + " · " + (grant.kind === "lead" ? "带队" : "独立开工");
       return <div key={grant.workspaceId + grant.kind}>{label}　<button className="link-btn" type="button" disabled={pending}
@@ -339,7 +340,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
         {detail !== "identity" && <section className="bot-editor-section" aria-labelledby="bot-editor-runtime-title">
           <h4 id="bot-editor-runtime-title">运行配置</h4>
           <div className="bot-editor-runtime">
-            {(!detail || detail === "model" || detail === "permission") && <BotModelField workspaces={visibleProjects} link={link} profiles={state.profiles} draft={draft} change={change} disabled={busy} only={detail} />}
+            {(!detail || detail === "model") && <BotModelField link={link} profiles={state.profiles} draft={draft} change={change} disabled={busy} />}
             {(!detail || detail === "model") && selected.homeSessionId && <small className="settings-hint">主聊天从下一轮起使用新模型。跨渠道切换时，下次发送会自动交接上下文。同渠道的 Codex 主聊天也会同步默认项目和权限。</small>}
             {(!detail || detail === "computer" || detail === "project") && <BotLocalFields only={detail} workspaces={state.workspaces} draft={draft} change={change} disabled={busy} routingConfig={liveSettings?.routingConfig} />}
           </div>
@@ -349,7 +350,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       {(!workspace || section === "access") && <div className="bot-settings-details" hidden={section !== "access"}>
         {(!detail || detail === "scope") && <section className="bot-settings-card">
           <h4>工作范围</h4>
-          <p className="settings-hint">共 {visibleProjects.length} 个项目可查找任务、设置提醒和交办。项目允许使用的机器人名单始终生效。文件读写权限在运行配置中单独设置。</p>
+          <p className="settings-hint">共 {visibleProjects.length} 个项目可查找任务、设置提醒和交办。项目允许使用的机器人名单始终生效。能否修改文件由机器人权限和本次工作限制共同决定。</p>
           {!!visibleProjects.length && !preferences.workProjectIds && <details className="employee-visible"><summary>查看可见项目</summary>
             {visibleProjects.map(w => <span key={w.id}>{w.name}{w.id === draft.workspaceId && " · 默认"}</span>)}</details>}
           <div className="employee-projects">
@@ -367,6 +368,8 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
               {!preferences.workProjectIds.length && <p className="settings-hint">未选择任何项目，无法查找或交办。</p>}
             </div>}
           </div>
+          {!!visibleProjects.length && state.profiles.find(p => p.id === draft.profileId)?.runtime === "codex" &&
+            <BotAssignmentProjects workspaces={visibleProjects} link={link} draft={draft} change={change} disabled={busy} />}
           <BotPreference label="允许自主工作" hint={automationAccess(liveSettings).patrol
             ? "按已设置的巡视计划工作，也可在前置任务验收后执行你授权的工作。关闭后保留提醒、私聊、记忆整理和已开始的工作。"
             : "可在前置任务验收后执行你授权的工作。巡视已暂停，请在「设置 → 插件管理」中检查机器人自动化。"}

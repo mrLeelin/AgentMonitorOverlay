@@ -10,12 +10,15 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { consumeMessagePurpose } from "../../runtime/message-purpose.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { manualLeadPermission } from "../../store/bot-leads.js";
+import { readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { expireLeadPatches, pendingLeadPatches } from "../../store/lead-patches.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { previewDocument } from "./lead-patch-file.js";
-import { endLeadTurn, leadTurnBusy, startLeadTurn } from "../../store/lead-turn.js";
+import { endLeadTurn, leadTurnBusy, startLeadTurn, reserveLeadTurn } from "../../store/lead-turn.js";
 import { leadFileStatus, reserveAutomaticLeadWrite } from "./lead-patch-scope.js";
-import { decideLeadPatch } from "./lead-patch.js";
+import { decideLeadPatch, leadPatchTools } from "./lead-patch.js";
 
 const profiles: ModelProfile[] = [{ id: "p", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
 const edit = { path: "README.md", before: "首次启劫", after: "首次启动", reason: "更正错字" };
@@ -30,7 +33,8 @@ function worker(permission: "workspace-write" | "read-only") {
   setTaskExecutionPermission(store, task.id, permission);
   return task;
 }
-const tool = (id = sessionId) => amoToolsFor(host, { sessionId: id }).find(t => t.name === "task_patch_propose");
+// Exercise the historical document format directly. Live MCP and HTTP entry points are retired.
+const tool = (id = sessionId) => leadPatchTools(host, { sessionId: id })[0];
 async function propose() {
   expect(await tool()!.run(edit)).not.toHaveProperty("isError", true);
   const item = store.findItems(sessionId, "notice", { "leadPatch.state": "pending" })[0];
@@ -69,8 +73,9 @@ function automaticFixture() {
 
 it("holds the checkout across dispatch, a late completion and background commands", () => {
   const lead = automaticFixture();
-  expect(reserveAutomaticLeadWrite(host, lead, "work")).toBe(true);
-  expect(leadFileStatus(host, lead.id).reserved).toBe(true);
+  expect(reserveAutomaticLeadWrite(host, lead, "work")).toBe(false);
+  reserveLeadTurn(store, lead, root, false);
+  expect(leadFileStatus(host, lead.id).automatic).toBe(false);
   const card = worker("workspace-write");
   const start = () => host.taskPlans.assertDependencyExecution(card.id, "work");
   expect(start).toThrow(/主控写入/);
@@ -110,26 +115,18 @@ it("honors a Bot override even when equal to its old default, without overriding
   expect(reserveAutomaticLeadWrite(host, lead, "work")).toBe(false);
 });
 
-it("does not grant a manual writer over an active write card, and always permits revocation", async () => {
+it("blocks direct writes even after an execution card finishes", async () => {
   const card = worker("workspace-write");
-  await expect(host.sessions.updateSessionOptions(sessionId, { permission: "workspace-write" })).rejects.toThrow(/可写任务/);
-  expect(store.getSession(sessionId)?.options.permission).toBe("read-only");
-  store.updateTask(card.id, { column: "done" });
-  await host.sessions.updateSessionOptions(sessionId, { permission: "workspace-write" });
-  store.updateTask(card.id, { column: "doing" });
-  await expect(host.sessions.sendMessage(sessionId, "继续处理", [], [], { purpose: "work" })).rejects.toThrow(/可写任务/);
-  await host.sessions.updateSessionOptions(sessionId, { permission: "read-only" });
-  expect(store.getSession(sessionId)?.options.permission).toBe("read-only");
+  for (const column of ["doing", "done"] as const) {
+    store.updateTask(card.id, { column });
+    await expect(host.sessions.updateSessionOptions(sessionId, { permission: "workspace-write" })).rejects.toThrow(/主控/);
+    expect(store.getSession(sessionId)?.options.permission).toBe("read-only");
+  }
 });
 
-it("keeps read-only dispatch available and blocks a managed writer until the manual lead grant is revoked", async () => {
-  await host.sessions.updateSessionOptions(sessionId, { permission: "full-auto" });
-  const plan = { summary: "实现", tasks: [{ key: "code", title: "修复", permission: "workspace-write" }] };
-  await expect(host.taskPlans.propose(sessionId, plan)).rejects.toThrow(/切回只读/);
+it("retains managed dispatch while refusing manual full access", async () => {
+  await expect(host.sessions.updateSessionOptions(sessionId, { permission: "full-auto" })).rejects.toThrow(/主控/);
   await expect(host.taskPlans.propose(sessionId, { summary: "调查", tasks: [{ key: "doc", title: "调查", permission: "read-only" }] })).resolves.toBeDefined();
-  await expect.poll(() => !host.runtime.hasPendingDispatch?.(sessionId) && !host.sessions.inbox.isDispatching(sessionId) && store.getSession(sessionId)?.status === "idle").toBe(true);
-  await host.sessions.updateSessionOptions(sessionId, { permission: "read-only" });
-  await expect(host.taskPlans.propose(sessionId, plan)).resolves.toBeDefined();
 });
 
 it("does not confuse a disjoint project directory with the active lead checkout", async () => {
@@ -142,8 +139,8 @@ it("does not confuse a disjoint project directory with the active lead checkout"
   } finally { removeTempDir(dir); }
 });
 
-it("only proposes through MCP, deduplicates retries and applies the reviewed bytes once without granting writes", async () => {
-  expect(amoToolsFor(host, { sessionId }).filter(t => t.name.includes("patch")).map(t => t.name)).toEqual(["task_patch_propose"]);
+it("retires the MCP entry and validates the legacy document format", async () => {
+  expect(amoToolsFor(host, { sessionId }).filter(t => t.name.includes("patch")).map(t => t.name)).toEqual([]);
   expect(tool()!.autoApprove).toBe(true);
   const { item, body, choose } = await propose();
   expect(item.leadPatch).toMatchObject({ ...edit, line: 2, state: "pending" });
@@ -174,6 +171,91 @@ it("retains a pending proposal on a paged transcript and makes rejection final",
   expect(host.sessions.items(sessionId, 0, 1).map(i => i.id)).toEqual(["last"]);
   expect(() => choose()).toThrow();
   expect(readFileSync(file, "utf8")).toBe(original);
+});
+
+function projectPermission(mode: "standard" | "read-only", global = false) {
+  const value = { ownerBased: true, defaultMode: mode, projects: [] };
+  saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value });
+}
+
+function taskPermission(id: string, choice: "read-only" | "inherit") {
+  host.tasks.updateExecutionSetting(id, { choice, revision: host.tasks.executionSetting(id).revision, confirmElevation: choice === "inherit" });
+}
+
+it.each(["task", "ancestor"])("does not revive an old Apply button after %s write access is restored", async origin => {
+  const owner = origin === "ancestor" ? store.createTask({ title: "上级", topicId, workspaceId, lead: true, leadMode: "local" }).id : taskId;
+  if (owner !== taskId) store.updateTask(taskId, { managerTaskId: owner });
+  projectPermission("standard", origin === "global");
+  const previous = await propose();
+  const set = (readOnly: boolean) => {
+    if (origin === "project" || origin === "global") projectPermission(readOnly ? "read-only" : "standard", origin === "global");
+    else taskPermission(owner, readOnly ? "read-only" : "inherit");
+  };
+  set(true);
+  expect((await tool()!.run(edit)).isError).toBe(true);
+  set(false);
+  // Simulate a missed invalidation for one case. All others use the actual persisted decision.
+  if (origin === "ancestor") store.replaceItem(previous.item);
+  expect(() => host.taskFiles.decide(sessionId, previous.item.id, previous.body)).toThrow("停用");
+  expect(previous.choose()).toMatchObject({ leadPatch: { state: "expired" } });
+  expect(readFileSync(file, "utf8")).toBe(original);
+  const next = await propose();
+  expect(next.item.id).not.toBe(previous.item.id);
+  expect(next.choose()).toMatchObject({ leadPatch: { state: "applied" } });
+  expect(readFileSync(file, "utf8")).toBe(original.replace(edit.before, edit.after));
+});
+
+it("counts and expires only pending document notices for the selected task, including older pages", async () => {
+  const rejected = await propose();
+  rejected.choose("reject");
+  const current = await propose();
+  const otherId = store.createTask({ title: "另一主控", topicId, workspaceId, lead: true }).id;
+  const otherSession = bindLeadFixture(host, createSession(otherId)).id;
+  expect((await tool(otherSession)!.run(edit)).isError).toBeFalsy();
+  store.appendItem({ sessionId, id: "after", createdAt: new Date().toISOString(), type: "agent", markdown: "等待决定", streaming: false });
+  expect(pendingLeadPatches(store, taskId)).toMatchObject([{ id: current.item.id, sessionId, leadPatch: { path: edit.path, line: 2 } }]);
+  expect(expireLeadPatches(store, taskId)).toMatchObject([{ id: current.item.id, level: "warning", leadPatch: { state: "expired", decidedAt: expect.any(String) } }]);
+  expect(expireLeadPatches(store, taskId)).toEqual([]);
+  expect(store.getItem(rejected.item.id)).toMatchObject({ leadPatch: { state: "rejected" } });
+  expect(pendingLeadPatches(store, otherId)).toHaveLength(1);
+  expect(host.sessions.items(sessionId, 0, 1).map(i => i.id)).toEqual(["after"]);
+  expect(readFileSync(file, "utf8")).toBe(original);
+});
+
+it("denies a stale confirmation while read-only, even if the notice was already withdrawn", async () => {
+  projectPermission("standard");
+  const previous = await propose();
+  taskPermission(taskId, "read-only");
+  expireLeadPatches(store, taskId);
+  expect(previous.choose()).toMatchObject({ leadPatch: { state: "expired" } });
+  const result = await amoToolsFor(host, { sessionId }).find(t => t.name === "task_get")!.run({});
+  expect(JSON.parse(result.content[0]!.text)).toMatchObject({ latestLeadPatch: { itemId: previous.item.id, state: "expired" } });
+  expect(readFileSync(file, "utf8")).toBe(original);
+});
+
+it("requires a new proposal for legacy previews and never reuses their buttons", async () => {
+  const previous = await propose();
+  const patch = previous.item.leadPatch!;
+  store.replaceItem({ ...previous.item, leadPatch: { ...patch, scope: patch.scope.split(":").at(-1)! } });
+  const fresh = await propose();
+  expect(fresh.item.id).not.toBe(previous.item.id);
+  expect(previous.choose()).toMatchObject({ leadPatch: { state: "expired" } });
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(fresh.choose()).toMatchObject({ leadPatch: { state: "applied" } });
+});
+
+it("does not restore a manual lead thread grant when the whole task becomes writable again", async () => {
+  projectPermission("standard");
+  const session = store.getSession(sessionId)!;
+  store.setKv("codex-lead-grant:" + sessionId, session.runtimeRef + ":workspace-write");
+  store.updateSession(sessionId, { options: { ...session.options, permission: "workspace-write" } });
+  expect(manualLeadPermission(store, store.getSession(sessionId)!)).toBe(true);
+  taskPermission(taskId, "read-only");
+  expect(store.getKv("codex-lead-grant:" + sessionId)).toBeFalsy();
+  await expect(host.sessions.updateSessionOptions(sessionId, { permission: "workspace-write" })).rejects.toThrow(/只读|主控/);
+  taskPermission(taskId, "inherit");
+  expect(store.getSession(sessionId)?.options.permission).toBe("read-only");
+  expect(manualLeadPermission(store, store.getSession(sessionId)!)).toBe(false);
 });
 
 it("rechecks the entire file even when the selected line still matches", async () => {
@@ -229,7 +311,7 @@ it.each(["review", "done", "archive", "manual", "newThread", "terminal", "cwd", 
   const { choose } = await propose();
   if (change === "review" || change === "done") store.updateTask(taskId, { column: change });
   if (change === "archive") store.archiveSubtree(sessionId);
-  if (change === "manual") await host.sessions.updateSessionOptions(sessionId, { permission: "workspace-write" });
+  if (change === "manual") store.updateSession(sessionId, { options: { permission: "workspace-write" } });
   if (change === "newThread") store.updateSession(sessionId, { runtimeRef: "other" });
   if (change === "terminal") store.updateSession(createSession(store.createTask({ title: "其他", workspaceId }).id).id, { writer: "terminal-handoff" });
   if (change === "cwd") store.updateSession(sessionId, { cwd: tmpdir() });

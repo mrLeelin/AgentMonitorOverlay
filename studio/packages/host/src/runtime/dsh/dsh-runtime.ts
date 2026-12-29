@@ -5,6 +5,7 @@ import { inTurn, type AccountUsage, type ApprovalDecision, type Attachment, type
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
@@ -160,6 +161,7 @@ interface Live {
   conn: AcpConnection;
   acpId: string;
   permission: DshPermissionMode;
+  acknowledge?: () => void;
   /** Model and effort last set on the DSH session. */
   applied: { model?: string; effort?: string };
   inflight: boolean;
@@ -323,13 +325,16 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       const session = this.writable(sessionId);
       if (session.runtime !== "dsh") throw Object.assign(new Error("这不是 DSH 会话。"), { code: "bad_request" });
       if (input.status !== "paused" && inTurn(session.status) && ["inquiry", "notification"].includes(currentMessagePurpose(this.store, sessionId))) throw Object.assign(new Error("当前询问或通知尚未结束，请等这一轮结束后再开启 Goal。"), { code: "bad_request" });
-      const live = await this.ensureLive(session);
+      // Pausing must still reach an existing Goal after its thread has lost permission to start new work.
+      const existing = input.status === "paused" ? this.live.get(sessionId) : undefined;
+      const live = existing ?? await this.ensureLive(session);
       const selectedPermission = dshPermissionMode(this.requireSession(sessionId).options.permission);
       if (input.status !== "paused" && live.permission !== selectedPermission && selectedPermission !== "danger-full-access" && live.permission !== "read-only") throw Object.assign(new Error("DSH 保存的是会话创建时的权限，不能用更严格的新权限开启 Goal；请新建对应权限的会话。"), { code: "read_only" });
       await this.applyOptions(sessionId, live);
       if (input.status !== "paused") await this.verifyDeliveryTools(this.requireSession(sessionId), live, "work", false);
       this.writable(sessionId);
       beforeDispatch?.();
+      if (input.status !== "paused") this.assertNativeAccess(this.requireSession(sessionId), live);
       if (input.status !== "paused" && stop !== (this.goalStops.get(sessionId) ?? 0)) throw Object.assign(new Error("会话已停止，这次待开启的 Goal 已取消。"), { code: "bad_request" });
       if (input.status !== "paused") queueMessagePurpose(this.store, sessionId, "work", inTurn(this.requireSession(sessionId).status));
       const bridge = this.goalBridges.get(live.conn);
@@ -351,7 +356,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   clearGoal(sessionId: Id): Promise<SessionGoalState> {
     this.goalStops.set(sessionId, (this.goalStops.get(sessionId) ?? 0) + 1);
     return this.goalMutation(sessionId, async () => {
-      const session = this.writable(sessionId), live = await this.ensureLive(session);
+      const session = this.writable(sessionId), live = this.live.get(sessionId) ?? await this.ensureLive(session);
       this.writable(sessionId);
       const bridge = this.goalBridges.get(live.conn);
       if (!bridge) throw new Error("当前 DSH 未提供原生 Goal 桥接。");
@@ -420,11 +425,12 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
     const options = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "dsh", { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...input.options });
     const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
-    const readOnly = this.sessionPolicy.isReadOnlyTask(this.store, input.taskId, "dsh", options);
-    const permission = dshPermissionMode(options.permission);
-    const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly || options.executionMode === "standard" || taskExecutionPermission(this.store, input.taskId) || this.sessionPolicy.taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
+    const scope = { taskId: input.taskId, options, ...input.managedPeer };
+    const permission = this.launchPermission(scope);
+    const readOnly = permission === "read-only";
+    const cwd = input.cwd ?? input.workspace.path;
+    const extra = bot || readOnly || this.workspaceOnly(scope) || taskExecutionPermission(this.store, input.taskId) || this.sessionPolicy.taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
     const token = this.options.identities?.issue(bot, this.channelIds.has(conn) ? "vision" : undefined);
     let session: Session;
@@ -434,6 +440,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     try {
       image = (await this.initialize(conn)).image;
       input.beforeDispatch?.();
+      this.assertLaunchAccess(scope, permission, extra);
       amoMcp = this.amoMcpLaunch(token);
       const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
       this.remember(conn, created.configOptions, profile);
@@ -459,7 +466,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     }
     if (token) this.options.identities!.bind(token, session.id);
     // DSH persists its original sandbox in its own session. Options alone cannot prove an old session is read-only.
-    this.recordReadOnlyStart(session, permission, readOnly);
+    this.recordStart(session, permission);
     const live = this.adopt(session, conn, {}, permission, image, options.model, amoMcp);
     live.initialModel = initialModel;
     live.mcpKey = extra.key;
@@ -471,7 +478,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
 
   async sendMessage(sessionId: Id, text: string, images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     const session = this.writable(sessionId);
-    this.assertInquiryReadOnly(session);
+    this.checkGoalPurpose(session, options.purpose);
+    this.assertInquiryReadOnly(session, options.purpose);
     // Read the images first: a missing file fails the send before anything is shown or queued.
     const blocks = imageBlocks(images);
     if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
@@ -528,9 +536,10 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   /** 重新发送 a message DSH never read (没送到), or one of Studio's inbox: the same row goes again, with its `images`. */
   async resend(sessionId: Id, itemId: Id, images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     const session = this.writable(sessionId);
-    this.assertInquiryReadOnly(session);
     const it = this.store.getItem(itemId);
     if (it?.type !== "user" || it.sessionId !== sessionId) throw Object.assign(new Error(`message ${itemId} not found`), { code: "not_found" });
+    this.checkGoalPurpose(session, it.messagePurpose ?? options.purpose);
+    this.assertInquiryReadOnly(session, it.messagePurpose ?? options.purpose);
     if (it.delivery !== "unsent" && it.delivery !== "held") return { mode: this.live.get(sessionId)?.inflight ? "queue" : "start" };
     if ((it.images?.length ?? 0) !== images.length || images.some((image, i) => image.id !== it.images?.[i]?.id)) throw visionError("原消息的图片不完整，请重新添加图片。");
     return this.deliver(session, imageBlocks(images), it.text, options, (_mode, _live, delivery) => {
@@ -541,15 +550,16 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   }
 
   /** DSH resumes the sandbox saved with its session; a message flag cannot safely narrow an older writable one. */
-  private assertInquiryReadOnly(session: Session): void {
+  private assertInquiryReadOnly(session: Session, purpose?: SendOptions["purpose"]): void {
     // A channel handoff clears pendingHandoff before sendMessage. A new native thread
     // is checked again in prompt(), after its read-only launch has been recorded.
-    if (!session.runtimeRef && this.readOnlyTask(session) && dshPermissionMode(session.options.permission) === "read-only") return;
-    const isReadOnlyThread = !!session.runtimeRef && (this.store.getKv(`dsh-session-readonly:${session.id}`)?.value === session.runtimeRef || this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value === session.runtimeRef);
+    if (!session.runtimeRef && this.readOnlyTask(session)) return;
+    const isReadOnlyThread = !!session.runtimeRef && this.launchPermission(session) === "read-only" &&
+      (this.store.getKv(`dsh-session-readonly:${session.id}`)?.value === session.runtimeRef || this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value === session.runtimeRef);
     if (session.runtimeRef && this.readOnlyTask(session) && !isReadOnlyThread) {
       throw Object.assign(new Error("当前任务已收紧为只读，原有可写 DSH 线程无法可靠收紧，请新开只读会话继续。"), { code: "read_only" });
     }
-    if (currentMessagePurpose(this.store, session.id) === "inquiry" && !isReadOnlyThread) {
+    if ((purpose === "inquiry" || currentMessagePurpose(this.store, session.id) === "inquiry") && !isReadOnlyThread) {
       throw Object.assign(new Error("这个 DSH 会话保存的是可写权限，无法保证本轮只读询问；消息未发送。请在只读 DSH 会话中询问，或由主控明确以 work/reopen 继续工作。"), { code: "read_only" });
     }
   }
@@ -799,7 +809,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     const live = this.live.get(sessionId);
     const w = live?.waiting.get(approvalId);
     if (!live || !w) throw new Error(`approval ${approvalId} is not pending`);
-    this.settleWaiting(sessionId, live, w, decision === "accept" && !this.readOnlyTask(this.requireSession(sessionId)) ? "allow" : "reject");
+    this.settleWaiting(sessionId, live, w, decision === "accept" && this.canApprove(this.requireSession(sessionId), live) ? "allow" : "reject");
   }
 
   async answerQuestion(): Promise<void> {
@@ -930,21 +940,32 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     return { protocolVersion: init.protocolVersion, image: init.agentCapabilities?.promptCapabilities?.image === true };
   }
 
-  private recordReadOnlyStart(session: Session, permission: string, restricted: boolean) {
-    if (!session.runtimeRef || permission !== "read-only") return;
-    if (restricted) this.store.setKv(`dsh-lead-readonly:${session.id}`, session.runtimeRef);
+  private recordStart(session: Session, permission: DshPermissionMode) {
+    if (!session.runtimeRef) return;
+    if (permission === "danger-full-access") this.store.setKv(`dsh-full-access:${session.id}`, session.runtimeRef);
+    if (permission === "workspace-write") this.store.setKv(`dsh-workspace-write:${session.id}`, session.runtimeRef);
+    if (permission !== "read-only") return;
+    this.store.setKv(`dsh-lead-readonly:${session.id}`, session.runtimeRef);
     this.store.setKv(`dsh-session-readonly:${session.id}`, session.runtimeRef);
+  }
+
+  /** DSH persists the original sandbox. A new environment or edited session options cannot narrow it. */
+  private assertNativeAccess(session: Session, live?: Live): void {
+    if (!session.runtimeRef) return;
+    const read = this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value === session.runtimeRef;
+    const workspace = this.store.getKv(`dsh-workspace-write:${session.id}`)?.value === session.runtimeRef;
+    if (this.readOnlyTask(session) && (!read || live && live.permission !== "read-only")) {
+      throw Object.assign(new Error("原 DSH 线程无法可靠收紧权限，请新开只读会话继续。"), { code: "read_only" });
+    }
+    if (this.workspaceOnly(session) && (!read && !workspace || live?.permission === "danger-full-access" || live?.mcpKey)) {
+      throw Object.assign(new Error("无法核实原 DSH 线程按标准开发限制运行，请新开工作区可写会话。"), { code: "read_only" });
+    }
   }
 
   /** The session's process, started and resumed when there is none. */
   private ensureLive(session: Session, purpose?: SendOptions["purpose"], confirmedEarly?: readonly Id[]): Promise<Live> {
-    if (!this.readOnlyTask(session) && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value) {
-      this.store.setKv(`dsh-lead-readonly:${session.id}`, "");
-    }
-    if (session.runtimeRef && this.readOnlyTask(session) && this.store.getKv(`dsh-lead-readonly:${session.id}`)?.value !== session.runtimeRef) {
-      throw Object.assign(new Error("这个 DSH 会话创建时没有主控只读保护，无法安全收紧权限；请在主控任务里新开一个会话，旧对话仍可读取。"), { code: "read_only" });
-    }
     const existing = this.live.get(session.id);
+    this.assertNativeAccess(session, existing);
     if (existing?.conn.alive) return Promise.resolve(existing);
     const pending = this.starting.get(session.id);
     if (pending) return pending;
@@ -952,7 +973,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
       const cwd = session.cwd ?? workspace.path;
-      const permission = this.readOnlyTask(session) ? "read-only" : dshPermissionMode(session.options.permission);
+      const permission = this.launchPermission(session);
       const extra = this.extraMcp(session.id);
       const conn = this.spawn(cwd, this.profile(session.profileId), permission, session.id, session.options.model);
       let image = false;
@@ -962,6 +983,9 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       try {
         image = (await this.initialize(conn)).image;
         if (purpose || session.goal?.status === "active") this.assertExecutionReady(session.id, session.goal?.status === "active" ? "work" : purpose, confirmedEarly);
+        const latest = this.requireSession(session.id);
+        this.assertNativeAccess(latest);
+        this.assertLaunchAccess(latest, permission, extra);
         const token = this.options.identities?.tokenFor(session.id, this.sessionPolicy.isBotTask(this.store, session.taskId));
         amoMcp = this.amoMcpLaunch(token);
         if (!session.runtimeRef) {
@@ -969,7 +993,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
           this.remember(conn, created.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(created.configOptions);
           active = this.updateSession(session.id, { runtimeRef: created.sessionId });
-          this.recordReadOnlyStart(active, permission, this.readOnlyTask(session));
+          this.recordStart(active, permission);
         } else {
           const resumed = await this.connectWithExtras(extra, servers => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
           this.remember(conn, resumed.configOptions, this.profile(session.profileId));
@@ -1001,7 +1025,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     conn.on("notification", (method, params) => {
       if (method !== "session/update") return;
       const p = params as { sessionId?: string; update?: AcpUpdate };
-      if (p.sessionId !== live.acpId || !p.update) return;
+      if (this.live.get(session.id) !== live || p.sessionId !== live.acpId || !p.update) return;
+      if (live.inflight && ["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(p.update.sessionUpdate)) live.acknowledge?.();
       if (!live.inflight) this.autonomous(session.id, live, p.update);
       live.transcript.update(p.update);
       if (live.auto) this.armAutoEnd(session.id, live);
@@ -1312,10 +1337,8 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
         const rows = sent.map((id) => this.store.getItem(id));
         queueMessagePurpose(this.store, sessionId, purpose, false, rows.every(isBotConversationInput));
       }
-      this.assertInquiryReadOnly(current);
-      if (this.readOnlyTask(current) && this.store.getKv(`dsh-lead-readonly:${sessionId}`)?.value !== current.runtimeRef) {
-        throw Object.assign(new Error("旧 DSH 会话不能继续作为主控运行，请新开一个会话。"), { code: "read_only" });
-      }
+      this.assertInquiryReadOnly(current, purpose);
+      this.assertNativeAccess(current, live);
     } catch (err) {
       live.inflight = false;
       this.unsent(live);
@@ -1353,10 +1376,25 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     if (due && launch) text = `${launch}\n\n${text}`;
     const bot = due ? botBlock : undefined;
     this.setStatus(sessionId, "running");
+    // A resume accepts an environment even when the persisted sandbox differs. Only a matching creation
+    // record and an answer from this ACP session establish which sandbox handled this prompt.
+    const read = live.permission === "read-only", full = live.permission === "danger-full-access";
+    const key = read ? "dsh-lead-readonly:" : full ? "dsh-full-access:" : "dsh-workspace-write:";
+    const verified = !!live.acpId && live.acpId === session.runtimeRef && this.store.getKv(key + session.id)?.value === live.acpId && (full || !live.mcpKey);
+    const escalate = !read && !full && this.canApprove(session, live);
+    const record = captureExecution(this.store, session, this.profile(session.profileId), live.transcript.turnItemId(), {
+      mode: read ? "read-only" : full ? "full" : escalate ? "standard" : "limited", sandbox: live.permission,
+      approval: escalate ? "on-request" : "never", reviewer: escalate ? "user" : undefined,
+    }, { model: live.applied.model ?? live.initialModel, effort: live.applied.effort }, this.updateItem.bind(this));
+    const acknowledge = () => record?.(verified);
+    live.acknowledge = acknowledge;
     live.conn
       .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: [...(imageRefs ? [{ type: "text", text: imageRefs }] : []), ...(text ? [{ type: "text", text }] : []), ...(imageNote ? [{ type: "text", text: imageNote }] : []), ...(bot ? [{ type: "text", text: bot }] : []), ...images] }, 0)
       .then(
-        (r) => this.endTurn(sessionId, live, r.stopReason ?? "end_turn"),
+        (r) => {
+          if (r.stopReason && r.stopReason !== "cancelled") acknowledge();
+          return this.endTurn(sessionId, live, r.stopReason ?? "end_turn");
+        },
         (err: unknown) => { due?.revert(); return this.endTurn(sessionId, live, "error", this.explain(err).message); },
       )
       .catch((err: unknown) => this.emit("log", `dsh turn end failed for ${sessionId}: ${String(err)}`));
@@ -1364,6 +1402,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   }
 
   private async endTurn(sessionId: Id, live: Live, stopReason: string, error?: string): Promise<void> {
+    live.acknowledge = undefined;
     live.visionRequest?.abort();
     // The Host is closing: the turn is cut off, not failed — the next start settles it (and its waiting messages were
     // marked 没送到 by release).
@@ -1392,7 +1431,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // A permission changed during the turn: its process ends now; the next message (or the queue) resumes it anew.
     const session = this.store.getSession(sessionId);
     // So did its MCP servers (MCP 设置): DSH takes them only at session/new or resume.
-    if (session && (live.permission !== dshPermissionMode(session.options.permission) || this.mcpChanged(sessionId, live)) && this.live.get(sessionId) === live) {
+    if (session && (live.permission !== this.launchPermission(session) || this.mcpChanged(sessionId, live)) && this.live.get(sessionId) === live) {
       const queued = live.queue.splice(0);
       await this.release(sessionId);
       if (!queued.length) return this.setStatus(sessionId, "idle");
@@ -1493,7 +1532,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     if (this.live.get(sessionId) !== live) return;
     // A permission changed meanwhile: the process ends now (as after a turn of Studio's).
     const session = this.store.getSession(sessionId);
-    if (session && live.permission !== dshPermissionMode(session.options.permission)) return void this.release(sessionId);
+    if (session && live.permission !== this.launchPermission(session)) return void this.release(sessionId);
     this.armIdle(sessionId, live);
   }
 
@@ -1578,7 +1617,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     if (!entry) return { outcome: { outcome: "cancelled" } };
     const [sessionId, live] = entry;
     const session = this.requireSession(sessionId);
-    if (this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || currentMessagePurpose(this.store, sessionId) === "inquiry") {
+    if (!this.canApprove(session, live)) {
       const reject = (p.options ?? []).find((o) => o.kind === DSH_REJECT);
       return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
     }
@@ -1613,8 +1652,32 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
 
   // ---- helpers ----------------------------------------------------------------------------------------------------
 
-  private readOnlyTask(session: Pick<Session, "taskId" | "options">): boolean {
-    return this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "dsh", session.options);
+  private readOnlyTask(session: Pick<Session, "taskId" | "options" | "startedBy">): boolean {
+    return session.options.permission === "read-only" || nonCodexLimit(this.store, session) === "read-only" ||
+      this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "dsh", session.options);
+  }
+
+  private workspaceOnly(session: Pick<Session, "taskId" | "options" | "startedBy">): boolean {
+    const mode = nonCodexLimit(this.store, session);
+    return mode === "standard" || mode === "limited";
+  }
+
+  private launchPermission(session: Pick<Session, "taskId" | "options" | "startedBy">): DshPermissionMode {
+    return this.readOnlyTask(session) ? "read-only" : this.workspaceOnly(session) ? "workspace-write" : dshPermissionMode(session.options.permission);
+  }
+
+  private assertLaunchAccess(session: Pick<Session, "taskId" | "options" | "startedBy">, permission: DshPermissionMode, extra: DshExtras): void {
+    if (this.launchPermission(session) !== permission || extra.list.length && this.workspaceOnly(session)) {
+      throw Object.assign(new Error("DSH 启动期间执行权限已变化，请重试。"), { code: "read_only" });
+    }
+  }
+
+  private canApprove(session: Session, live: Live): boolean {
+    try {
+      this.assertNativeAccess(session, live);
+      return live.permission !== "read-only" && !this.readOnlyTask(session) && nonCodexLimit(this.store, session) !== "limited" &&
+        !taskExecutionPermission(this.store, session.taskId) && currentMessagePurpose(this.store, session.id) !== "inquiry";
+    } catch { return false; }
   }
 
   /** The session's other MCP servers in ACP's shape, and a key to tell a change. */
@@ -1641,7 +1704,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
   private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): DshExtras {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (session.options.executionMode === "standard" || this.sessionPolicy.isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || this.sessionPolicy.taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
+      if (session && (this.workspaceOnly(session) || this.sessionPolicy.isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || this.sessionPolicy.taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
     }
     let plan: McpLaunch | undefined;
     try {
@@ -1653,7 +1716,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     if (!plan) return { list: [], key: "", skipped: [] };
     const cwd = typeof target === "string" ? this.folderOf(target) : target.cwd;
     const names = Object.keys(plan.explicit).sort();
-    const extra: DshExtras = { key: JSON.stringify(names.map(n => [n, plan.explicit[n]])), list: [], skipped: [] };
+    const extra: DshExtras = { key: names.length ? JSON.stringify(names.map(n => [n, plan.explicit[n]])) : "", list: [], skipped: [] };
     if (!forLaunch) return extra;
     const used = new Set(["amo", ...names.filter(n => /^[\w-]{1,32}$/.test(n))]);
     for (const name of names) {

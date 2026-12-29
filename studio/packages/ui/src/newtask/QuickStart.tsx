@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "../settings/useSettings.js";
+import { EXECUTION_LABELS, executionRule, modelExecution, sessionExecutionMode } from "@amo-studio/protocol";
+import { inheritedPermission } from "../chat/executionDisplay.js";
 import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { activeModel, useProfileChoices } from "../lib/choices.js";
@@ -62,6 +64,12 @@ export function QuickStart({
   const canLead = supportsLocalLead(runtime);
   const bots = useBots(link, settings?.botsEnabled !== false);
   const project = rows.projects.find((w) => w.id === draft.projectId);
+  const projectMode = executionRule(settings?.executionPolicy, project)?.mode;
+  const limit = draft.executionChoice && draft.executionChoice !== "inherit" ? draft.executionChoice : projectMode;
+  const inherited = inheritedPermission(runtime, choices, limit);
+  const chosen = draft.localLead ? limit : draft.options.permission && runtime && limit
+    ? modelExecution(limit, runtime, draft.options.permission)?.executionMode ?? inherited.mode
+    : sessionExecutionMode(draft.options) ?? inherited.mode;
   // Choosing the first capability takes the same draft to the full page, where all references are visible.
   const mentions = useComposerMentions({
     bots: capabilityChoices(bots, project),
@@ -84,7 +92,7 @@ export function QuickStart({
   });
   useEffect(() => input.current?.focus(), []);
   // The quick bar cannot show an independent task checkout or a switch of the original branch.
-  const needsFullPage = !!draft.worktreeSelection || (draft.leadWorktree === false && !!draft.leadBranch) ||
+  const needsFullPage = !!draft.executionConfirmed || !!draft.worktreeSelection || (draft.leadWorktree === false && !!draft.leadBranch) ||
     mentions.bots(draft.text).length > 0 || resourceSpans(draft.text).length > 0 || !!draft.capabilityBots?.length || !!draft.goal || !!readPendingGoalStart();
   // The full page displays the selected capabilities, resource previews and upload state.
   useEffect(() => { if (needsFullPage) onExpand(); }, [needsFullPage, onExpand]);
@@ -94,6 +102,7 @@ export function QuickStart({
 
   async function submit(file: boolean) {
     if (needsFullPage) return onExpand();
+    if (!file && !draft.localLead && inherited.problem) return setError(inherited.problem);
     if (busy || leadCheckout.blocked) return;
     const issue = mentions.routingError(draft.text);
     if (issue) return setError(issue);
@@ -101,7 +110,7 @@ export function QuickStart({
     setBusy(true);
     setError("");
     try {
-      const created = await submitDraft(link, { ...draft, localLead: !!topic && !!draft.localLead, leadWorktree: leadCheckout.leadWorktree }, file, [], undefined, runtime);
+      const created = await submitDraft(link, { ...draft, executionProjectMode: projectMode, localLead: !!topic && !!draft.localLead, leadWorktree: leadCheckout.leadWorktree }, file, [], undefined, runtime);
       reset();
       onCreated(created.task, created.session);
     } catch (err) {
@@ -168,7 +177,11 @@ export function QuickStart({
             {project && rows.preferred.includes(project.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
             <span aria-hidden="true">▾</span>
           </button>
-          {topic && <label className="quick-pick quick-lead" title={canLead ? "主控负责派工和验收，读写范围按执行权限设置" : LOCAL_LEAD_MODEL_REQUIRED}>
+          <button type="button" className="quick-pick" data-testid="quick-execution" disabled={!!draft.localLead} title={draft.localLead ? "主控负责管理与验收" : "展开新任务调整执行权限"} onClick={onExpand}>
+            <span className="quick-pick-lab">权限</span>
+            <span className="quick-pick-value">{draft.localLead ? "管理与验收" : chosen ? EXECUTION_LABELS[chosen] : inherited.label}</span>
+          </button>
+          {topic && <label className="quick-pick quick-lead" title={canLead ? "主控负责派工和验收，不直接修改项目文件" : LOCAL_LEAD_MODEL_REQUIRED}>
             <input type="checkbox" checked={!!draft.localLead} disabled={busy || (!draft.localLead && !canLead)} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="quick-lead" />
             主控任务
           </label>}

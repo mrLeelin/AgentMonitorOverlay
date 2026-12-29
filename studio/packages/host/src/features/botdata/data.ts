@@ -1,5 +1,6 @@
 import { defaultBotPermission, readOnlyBotPermission, supportsReadOnlyBotRuntime, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type TaskHolderBot, type TaskHolderSource, type TaskModelOverride } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
+import { workOrder } from "../../store/work-order.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
@@ -7,8 +8,8 @@ import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permis
 import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_PEER_RULE, SPARSE_RULE } from "../checkout/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
-import { botCanSeeProject, executionPermissionId } from "@amo-studio/protocol";
-import { executionGrant, isTaskEffectivelyReadOnly, projectExecutionRule, type WriteMode } from "../../store/execution-policy.js";
+import { botCanSeeProject, executionPermissionId, narrowerExecutionMode, sessionExecutionMode, type ExecutionMode } from "@amo-studio/protocol";
+import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, projectExecutionRule, type WriteMode } from "../../store/execution-policy.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
@@ -26,6 +27,7 @@ export const botsEnabled = (store: Store): boolean => store.getKv(BOTS_ENABLED_K
  */
 export interface TaskExecutor {
   bot: TaskHolderBot;
+  runtime?: Session["runtime"];
   assignment?: { workspaceId: Id; mode: NonNullable<BotInput["assignmentPolicy"]>["mode"]; permission: string };
   source: TaskHolderSource;
   reason?: string;
@@ -92,24 +94,52 @@ export function enabledExecutorBot(store: Store, botId: Id): BotInput {
   return bot;
 }
 
-/** Only a user-saved project grant can broaden the Codex sandbox. A review always stays read-only. */
+/** New assignments take their ceiling from the Bot. A roster can exclude work, never raise this ceiling. */
+export function botWorkOptions(store: Store, bot: BotInput, workspaceId: Id, runtime: Session["runtime"], requested?: string) {
+  const policy = bot.assignmentPolicy;
+  const listed = policy?.workspaceIds.includes(workspaceId);
+  const rule = projectExecutionRule(store, workspaceId);
+  let executionMode: ExecutionMode | undefined;
+  if (bot.executionMode) {
+    executionMode = policy?.mode === "project" && !listed || policy?.mode === "read-only" ? "read-only" : bot.executionMode;
+  } else if (policy?.mode === "project") {
+    executionMode = listed && rule ? rule.mode : "read-only";
+  } else if (policy?.mode === "read-only") {
+    executionMode = "read-only";
+  } else if (rule) {
+    // A managed card may have an independent dispatch grant even when chat defaults to read-only.
+    const prior = sessionExecutionMode({ permission: policy ? bot.permission ?? undefined : requested ?? bot.permission ?? undefined });
+    const limit = policy?.mode === "workspace-write" || policy?.mode === "follow" && !listed ? "limited" : "standard";
+    executionMode = narrowerExecutionMode(rule.mode, narrowerExecutionMode(prior ?? "read-only", limit));
+  } else if (policy) {
+    // Preserve legacy dispatch on projects without a configured execution policy.
+    return { permission: !bot.permission || bot.permission === "read-only" ? "read-only"
+      : policy.mode === "follow" && listed ? bot.permission : "workspace-write" };
+  } else return { permission: requested ?? bot.permission ?? defaultBotPermission(runtime) };
+  const permission = executionMode && executionPermissionId(executionMode, runtime);
+  if (!permission) throw new HostError("read_only", "当前渠道无法落实机器人的执行权限，请换用兼容渠道。");
+  return { permission, executionMode };
+}
+
+function assertBotWorkspace(store: Store, bot: BotInput, botId: Id, workspaceId: Id) {
+  const workspace = store.getWorkspace(workspaceId);
+  if (!workspace || workspace.archivedAt || (workspace.builtin !== "common" && !botCanSeeProject({ id: botId, preferences: bot.preferences }, workspace)) ||
+      workspace.builtin === "common" && (bot.assignmentPolicy?.mode === "project" || bot.preferences?.workProjectIds)) {
+    throw new HostError("read_only", "该项目已不在机器人的工作范围内。");
+  }
+}
+
 export function assignedExecutor(store: Store, executor: TaskExecutor, workspaceId: Id, scope?: string): TaskExecutor {
-  if (scope === "read-only") return executor;
   const bot = enabledExecutorBot(store, executor.bot.id);
   const policy = bot.assignmentPolicy;
   if (bot.profileId !== executor.profileId) throw new HostError("conflict", "机器人渠道已变化，请重新派工。");
-  if (!policy) return executor;
-  const mode = policy.mode;
-  const workspace = store.getWorkspace(workspaceId);
-  if (mode === "project" && (!workspace || !botCanSeeProject({ id: executor.bot.id, preferences: bot.preferences }, workspace))) {
-    throw new HostError("read_only", "该项目已不在机器人的工作范围内。");
-  }
-  // Following a project is an explicit, per-project work authorization. Chat permissions do not grant it.
-  const project = mode === "project" && policy.workspaceIds.includes(workspaceId) ? projectExecutionRule(store, workspaceId) : undefined;
-  const permission = mode === "project" ? (project ? executionPermissionId(project.mode, "codex")! : "read-only")
-    : mode === "read-only" || bot.permission === "read-only" || !bot.permission ? "read-only"
-    : mode === "follow" && policy.workspaceIds.includes(workspaceId) ? bot.permission : "workspace-write";
-  return { ...executor, assignment: { workspaceId, mode, permission }, options: { ...executor.options, permission, ...(project ? { executionMode: project.mode } : {}) } };
+  assertBotWorkspace(store, bot, executor.bot.id, workspaceId);
+  if (scope === "read-only") return executor;
+  const access = botWorkOptions(store, bot, workspaceId, executor.runtime ?? "codex", executor.options.permission);
+  const options = { ...executor.options, ...access };
+  if (bot.executionMode) return { ...executor, assignment: { workspaceId, mode: "project" as const, permission: access.permission }, options };
+  if (!policy) return { ...executor, options };
+  return { ...executor, assignment: { workspaceId, mode: policy.mode, permission: access.permission }, options };
 }
 
 /** Never convert a duty to write into permission for an unlisted or read-only Bot. */
@@ -117,7 +147,7 @@ export function assertProjectAssignment(executor: TaskExecutor, mode: WriteMode)
   const ceiling = executor.options.executionMode;
   if (executor.assignment?.mode !== "project" || executor.assignment.permission === "read-only" || !ceiling || ceiling === "read-only" ||
       (mode === "full" && ceiling !== "full") || (mode === "standard" && ceiling === "limited")) {
-    throw new HostError("read_only", "机器人没有此项目所需的执行授权，请检查工作范围和接单执行权限。");
+    throw new HostError("read_only", "机器人的执行权限或接单范围不允许这项工作。");
   }
 }
 
@@ -127,16 +157,22 @@ export function assignmentPermission(store: Store, taskId: Id | null) {
   const task = store.getTask(taskId);
   const { workspaceId, permission } = executor.assignment;
   if (!task || task.lead || task.workspaceId !== workspaceId || taskExecutionPermission(store, taskId) === "read-only") return "read-only";
+  if (sessionExecutionMode(executor.options) === "read-only") return executor.options.permission;
   const live = assignedExecutor(store, executor, workspaceId);
   const current = enabledExecutorBot(store, executor.bot.id);
-  if (!current.assignmentPolicy || current.profileId !== executor.profileId || live.assignment?.permission !== permission ||
+  if ((!current.assignmentPolicy && !current.executionMode) || current.profileId !== executor.profileId || live.assignment?.permission !== permission ||
       live.assignment.mode !== executor.assignment.mode || live.options.executionMode !== executor.options.executionMode)
     throw new HostError("conflict", "机器人接单权限已变化，请在当前项目重新指派后继续。");
   const grant = executionGrant(store, taskId);
-  if (!grant && executor.assignment.mode === "project" && taskExecutionPermission(store, taskId) === "workspace-write") {
+  const order = workOrder(store, taskId);
+  if (!grant && executor.runtime === "codex" && !order && executor.assignment.mode === "project" && taskExecutionPermission(store, taskId) === "workspace-write") {
     throw new HostError("conflict", "本卡执行授权已失效，不能沿用机器人的项目权限。请在电脑端重新核对持卡人。");
   }
   if (grant) assertProjectAssignment(live, grant.mode);
+  if (order && executor.runtime === "codex") return "workspace-write";
+  const limit = effectiveTaskExecution(store, taskId).mode;
+  if (limit === "read-only") return "read-only";
+  if (limit && limit !== "full" && permission === "full-auto") return "workspace-write";
   return permission;
 }
 
@@ -165,8 +201,14 @@ export function assertBotsEnabled(store: Store): void {
 export function assertBotTaskEnabled(store: Store, taskId: Id | null): void {
   if (!taskId) return;
   const executor = taskExecutor(store, taskId);
-  if (executor && !store.getTask(taskId)?.lead) {
-    enabledExecutorBot(store, executor.bot.id);
+  const task = executor && store.getTask(taskId);
+  if (executor && task && !task.lead) {
+    const bot = enabledExecutorBot(store, executor.bot.id);
+    assertBotWorkspace(store, bot, executor.bot.id, task.workspaceId);
+    // Historical cards without a snapshot cannot adopt a newly enabled assignment policy.
+    if (!executor.assignment && bot.assignmentPolicy && taskExecutionPermission(store, taskId) !== "read-only" &&
+        sessionExecutionMode(executor.options) !== "read-only")
+      throw new HostError("conflict", "机器人接单范围已变化，请重新指派后再开工。");
     return;
   }
   const row = store.db.prepare("SELECT json_extract(data, '$.enabled') AS enabled FROM studio_bots WHERE task_id = ?").get(taskId) as { enabled: number } | undefined;

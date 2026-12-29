@@ -1,6 +1,7 @@
 import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { EXECUTION_HINTS, EXECUTION_LABELS, TASK_EXECUTION_CHOICES, TASK_EXECUTION_CHOICE_LABELS, executionRule, isElevatedExecutionMode, leadFileRule, modelExecution, type TaskExecutionChoice } from "@amo-studio/protocol";
+import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, modelExecution, sessionExecutionMode, type TaskExecutionChoice } from "@amo-studio/protocol";
+import { exactPermission, inheritedPermission, taskModes } from "../chat/executionDisplay.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { showToast } from "../lib/toast.js";
 import { BackButton } from "../shell/BackButton.js";
@@ -9,15 +10,15 @@ import { CapabilityChips, capabilityChoices } from "../bots/CapabilityChips.js";
 import { useBots, useBotGroups } from "../bots/roster.js";
 import type { Scope } from "../board/Board.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { useFreshModels, activeModel, executionChoices, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, samePick } from "../lib/recents.js";
 import { pickable, pickFolder, shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
 import { useSettings } from "../settings/useSettings.js";
 import { PRIMARY_ENTER_LABELS, TODO_SHORTCUTS, useTaskEnter } from "../chat/inputPrefs.js";
-import { FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "../chat/pickers.js";
+import { FastToggle, Mark, nextEffort, pickLabel } from "../chat/pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "../chat/EffortPicker.js";
-import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
+import { SandboxHint } from "../settings/SandboxHint.js";
 import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft } from "./draft.js";
 import { writeSessionDraft } from "../task/sessionDraft.js";
 import { rememberInput } from "../task/inputHistory.js";
@@ -135,22 +136,41 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const runtime = profile?.runtime;
   const [resume, setResume] = useState<OutsideSession | null>(null);
   const projectExecution = executionRule(settings?.executionPolicy, projects.find(p => p.id === draft.projectId));
-  const draftExecutionChoice: TaskExecutionChoice = draft.executionChoice ?? "inherit";
+  const draftExecutionChoice: TaskExecutionChoice = localLead ? "inherit" : draft.executionChoice ?? "inherit";
   const effectiveExecutionMode = draftExecutionChoice === "inherit" ? projectExecution?.mode : draftExecutionChoice;
-  const executionDefault = !localLead && !resume && effectiveExecutionMode ? { mode: effectiveExecutionMode, source: draftExecutionChoice === "inherit" ? projectExecution?.source : "task" } : undefined;
-  const [confirmDraftExec, setConfirmDraftExec] = useState<{ mode: "standard" | "full"; includeChildren: boolean }>();
-  const leadAutoWrite = runtime === "codex" && settings?.leadFilePolicy && draft.projectId && effectiveExecutionMode !== "read-only" &&
-    leadFileRule(settings.leadFilePolicy, draft.projectId).mode === "autowrite";
-  const access = executionChoices(choices, runtime, executionDefault?.mode);
-  const permission = draft.options.permission ?? access.permission;
-  useEffect(() => {
-    if (!executionDefault || !runtime || !draft.options.permission || modelExecution(executionDefault.mode, runtime, draft.options.permission)) return;
-    const { permission: _stale, ...options } = draft.options;
-    update({ options });
-  }, [executionDefault?.mode, runtime, draft.options, update]);
+  const grantScope = JSON.stringify([draft.projectId, projectExecution?.mode, settings?.executionPolicyRevision, profileId, localLead, !!resume]);
+  const [confirmDraftExec, setConfirmDraftExec] = useState<{ mode: TaskExecutionChoice; scope: string }>();
+  useEffect(() => { setConfirmDraftExec(undefined); }, [grantScope]);
+  const inherited = inheritedPermission(runtime, choices, effectiveExecutionMode);
+  const legacy = !localLead && draft.options.permission && (!effectiveExecutionMode || runtime && modelExecution(effectiveExecutionMode, runtime, draft.options.permission))
+    ? draft.options.permission : undefined;
+  const permission = legacy ?? inherited.id;
+  const displayMode = legacy && runtime && effectiveExecutionMode ? modelExecution(effectiveExecutionMode, runtime, legacy)?.executionMode
+    : legacy ? sessionExecutionMode({ permission: legacy }) : localLead ? effectiveExecutionMode : inherited.mode;
+  const override = draftExecutionChoice !== "inherit" || !!legacy;
+  const staleGrant = draftExecutionChoice !== "inherit" && draftExecutionChoice !== "read-only" &&
+    (draft.executionProjectMode !== projectExecution?.mode || draft.executionPolicyRevision !== settings?.executionPolicyRevision);
+  const following = inheritedPermission(runtime, choices, projectExecution?.mode);
+  const selectedMode = !staleGrant && displayMode && displayMode !== "limited" ? displayMode : "";
+  function changeExecution(next: TaskExecutionChoice, confirmed = false) {
+    const target = next === "inherit" ? projectExecution?.mode ?? following.mode : next;
+    const current = displayMode ?? effectiveExecutionMode;
+    if (!confirmed && target !== "read-only" && (target === "full" || !target || (next === "inherit" && !projectExecution?.mode) || executionModeRank(target) > executionModeRank(current)
+        || (next !== "inherit" && executionModeRank(next) > executionModeRank(projectExecution?.mode)))) {
+      setConfirmDraftExec({ mode: next, scope: grantScope });
+      return;
+    }
+    const { permission: _native, executionMode: _mode, standardPermissionPinned: _pin, ...options } = draft.options;
+    update({
+      options, executionChoice: next === "inherit" ? undefined : next,
+      executionProjectMode: projectExecution?.mode, executionConfirmed: confirmed && next !== "inherit",
+      executionPolicyRevision: next === "inherit" || next === "read-only" ? undefined : settings?.executionPolicyRevision,
+      ...(target === "read-only" ? { worktreeSelection: undefined, leadBranch: undefined, ...(localLead ? { leadWorktree: false } : {}) } : {}),
+    });
+  }
   const ultra = useUltraGuard(runtime === "codex" && !localLead ? draft.pick.profileId + "/" + model?.id : null,
     draft.options.effort ?? model?.defaultEffort, permission, model?.defaultEffort,
-    effort => update({ options: withEffort(draft.options, effort) }), id => update({ options: { ...draft.options, permission: id } }));
+    effort => update({ options: withEffort(draft.options, effort) }), () => changeExecution("full"));
   const fastProps = { fast: model?.fast, value: draft.options.fast ?? choices?.defaultFast, onChange: (fast: boolean) => update({ options: { ...draft.options, fast } }), disabled: busy };
   // 接续已有会话 (2026-11-05): the outside session picked; not kept in the draft (it may be taken on elsewhere meanwhile).
   const [pickingResume, setPickingResume] = useState(false);
@@ -283,6 +303,8 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 
   async function submitTask(draft: TaskDraft, file: boolean) {
     if (checkoutBlocked) return;
+    if (staleGrant) return setError("默认权限已变化，请重新选择本任务的执行权限。");
+    if (!file && !localLead && inherited.problem && !legacy) return setError(inherited.problem);
     if (localLead && localLeadUnavailable) return setError(localLeadUnavailable);
     if (capabilities.some(ref => !eligible.some(bot => bot.id === ref.id))) return setError("有协作机器人在当前项目不可用，请移除后再开始。");
     const routingIssue = mentions.routingError(draft.text);
@@ -311,6 +333,11 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     try {
       const { text, ids: images } = resourceMessage(draftText(draft), attach.images);
       const { refs: _refs, ...rest } = draft;
+      if (rest.executionChoice === "read-only") rest.executionProjectMode = projectExecution?.mode;
+      if (!legacy) {
+        rest.options = { ...rest.options };
+        delete rest.options.permission;
+      }
       if (routingConfig && !routingGroup) delete rest.routingGroupId;
       // An older Host has no shared lead tree (2026-12-02): it is not offered the choice, so it gets none.
       if (!settings?.leadTrees) delete rest.leadWorktree;
@@ -542,49 +569,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   <IconChevronDown />
                 </button>
               )}
-              {!resume && (
-                <label className={draftExecutionChoice !== "inherit" ? "draft-pill active" : "draft-pill ghost"} title="本任务执行权限（默认跟随项目；提高权限须确认范围与结束条件）">
-                  <IconShield />
-                  <select
-                    aria-label="任务执行权限"
-                    data-testid="draft-execution-choice"
-                    value={draftExecutionChoice}
-                    style={{ background: "transparent", border: "none", color: "inherit", font: "inherit", cursor: "pointer", outline: "none" }}
-                    onChange={(e) => {
-                      const next = e.target.value as TaskExecutionChoice;
-                      if (next === "inherit") {
-                        update({ executionChoice: undefined, executionIncludeChildren: undefined, executionConfirmed: undefined });
-                        return;
-                      }
-                      if (next === "read-only") {
-                        update({
-                          executionChoice: "read-only",
-                          executionIncludeChildren: true,
-                          executionConfirmed: false,
-                          worktreeSelection: undefined,
-                          leadBranch: undefined,
-                          ...(localLead ? { leadWorktree: false } : {}),
-                        });
-                        return;
-                      }
-                      const elevated = isElevatedExecutionMode(next, projectExecution?.mode) || projectExecution?.mode === "read-only";
-                      if (elevated) {
-                        setConfirmDraftExec({ mode: next, includeChildren: !!localLead });
-                        return;
-                      }
-                      update({ executionChoice: next, executionIncludeChildren: false, executionConfirmed: false });
-                    }}
-                  >
-                    {TASK_EXECUTION_CHOICES.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt === "inherit"
-                          ? `权限：跟随项目${projectExecution?.mode ? `（${EXECUTION_LABELS[projectExecution.mode]}）` : ""}`
-                          : `权限：${TASK_EXECUTION_CHOICE_LABELS[opt]}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
               {!titleOpen && (
                 <button
                   type="button"
@@ -747,7 +731,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               link={link}
               workspaceId={draft.projectId ?? workspaces.find((w) => w.builtin === "common")?.id}
               active={!localLead && runtime === "dsh" && permission === "workspace-write"}
-              onUseFull={executionDefault && executionDefault.mode !== "full" ? undefined : () => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
             />
             {presets.length > 0 && (
               <div className="cbar presets" role="group" aria-label="常用预设">
@@ -824,21 +807,27 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                     modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={ultra.effort}
                     onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
                 )}
-                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">{leadAutoWrite
-                  ? projectExecution?.leadFollows ? "主控无冲突时可完全访问" : "主控无冲突时可修改工作目录"
-                  : "主控只读项目，具体修改交给执行任务"}</span> : choices ? (
-                  <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
-                    <IconShield /><select aria-label="权限" value={executionDefault && !draft.options.permission ? "" : permission ?? ""} onChange={e => {
-                      if (e.target.value) ultra.permission(e.target.value);
-                      else { const next = { ...draft.options }; delete next.permission; update({ options: next }); }
-                    }}>
-                      {access.follow && <option value="">{access.follow}</option>}
-                      {access.permissions.filter(p => !access.follow || p.id !== access.permission || p.id === draft.options.permission).map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
-                    </select>
-                  </label>
-                ) : (
-                  <span className="drawer-note">正在读取这个模型的选项…</span>
-                )}
+                {!localLead && <label className="composer-permission" data-risky={displayMode === "full" || undefined}
+                  title={override ? "本任务单独设置" : projectExecution ? "使用默认权限" : "沿用渠道默认"}>
+                  <IconShield />
+                  <select aria-label="权限" data-testid="draft-execution-choice" disabled={busy} value={selectedMode}
+                    onChange={e => changeExecution(e.target.value as TaskExecutionChoice)}>
+                    {!selectedMode && <option value="" hidden disabled>
+                      {staleGrant ? "项目已变更，请重选" : displayMode ? EXECUTION_LABELS[displayMode] : localLead ? "沿用项目设置" : inherited.label}
+                    </option>}
+                    {taskModes.map(mode => <option key={mode} value={mode} title={EXECUTION_HINTS[mode]}
+                      disabled={!localLead && !!choices && !exactPermission(mode, runtime, choices)}>
+                      {EXECUTION_LABELS[mode]}{legacy && mode === displayMode ? " · 本会话" : projectExecution?.mode === mode ? " · 全局默认" : ""}
+                    </option>)}
+                  </select>
+                </label>}
+                {!localLead && draft.executionConfirmed && (draftExecutionChoice === "standard" || draftExecutionChoice === "full") &&
+                  executionModeRank(draftExecutionChoice) > executionModeRank(projectExecution?.mode) &&
+                  <span className="drawer-note">例外可写</span>}
+                {!localLead && override && <button type="button" className="link-btn" disabled={busy} data-testid="draft-execution-reset"
+                  onClick={() => changeExecution("inherit")}>恢复跟随</button>}
+                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控 · 管理与验收</span> : !legacy && (inherited.problem || inherited.narrowed) ?
+                  <span className="drawer-note">{inherited.problem || "此渠道仅支持只读，换用兼容渠道后可开发"}</span> : null}
               </div>
               <div className="draft-foot-right draft-actions">
                 <button type="button" className={todoOnly ? "btn-primary" : "btn-ghost"} onClick={() => void submit(true)} disabled={busy || checkoutBlocked || !!resume || !!worktree || switchesLeadBranch || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : switchesLeadBranch ? "在项目原目录切换分支需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
@@ -952,38 +941,28 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           }}
         />
       )}
-      {confirmDraftExec && (
+      {confirmDraftExec && confirmDraftExec.scope === grantScope && (
         <ConfirmDialog
-          title={`确认提高新任务执行权限 · ${EXECUTION_LABELS[confirmDraftExec.mode]}`}
+          title={confirmDraftExec.mode === "inherit" ? "确认恢复跟随" : "确认提高新任务执行权限"}
           action="确认授权"
-          danger={confirmDraftExec.mode === "full"}
+          danger={(confirmDraftExec.mode === "inherit" ? following.mode : confirmDraftExec.mode) === "full"}
           onCancel={() => setConfirmDraftExec(undefined)}
           onConfirm={() => {
-            update({
-              executionChoice: confirmDraftExec.mode,
-              executionIncludeChildren: confirmDraftExec.includeChildren,
-              executionConfirmed: true,
-            });
+            changeExecution(confirmDraftExec.mode, true);
             setConfirmDraftExec(undefined);
           }}
         >
           <div className="execution-preview-lines">
             <div>目标任务：{draft.title.trim() || "新建任务"}</div>
             <div>所属项目：{selectedProject?.name ?? "公共目录"}（当前默认：{projectExecution?.mode ? EXECUTION_LABELS[projectExecution.mode] : "沿用渠道默认"}）</div>
-            <div>调整档位：{EXECUTION_LABELS[confirmDraftExec.mode]}</div>
-            <div>{EXECUTION_HINTS[confirmDraftExec.mode]}</div>
+            <div>调整档位：{displayMode ? EXECUTION_LABELS[displayMode] : "渠道默认"} → {confirmDraftExec.mode === "inherit" ? following.label : EXECUTION_LABELS[confirmDraftExec.mode]}</div>
+            <div>{confirmDraftExec.mode !== "inherit" ? EXECUTION_HINTS[confirmDraftExec.mode] : following.mode ? EXECUTION_HINTS[following.mode] : "渠道默认可能允许写入。"}</div>
+            {!localLead && runtime === "codex" && (draft.options.effort ?? model?.defaultEffort) === "ultra" &&
+              (confirmDraftExec.mode === "inherit" ? following.mode : confirmDraftExec.mode) === "full" &&
+              <div>Ultra 深度推理将搭配完全访问，命令、联网和项目外文件修改无需逐次询问。</div>}
+            <div>仅限本任务。主控自身和下级开发卡的写入授权单独管理。</div>
           </div>
-          {localLead && (
-            <label className="execution-check execution-future-check">
-              <input
-                type="checkbox"
-                checked={confirmDraftExec.includeChildren}
-                onChange={(e) => setConfirmDraftExec({ ...confirmDraftExec, includeChildren: e.target.checked })}
-              />
-              <span>同时授权本任务后续同项目下级开发卡（跨项目派工不沿用）</span>
-            </label>
-          )}
-          <p>结束条件：本人改回「跟随项目」或「只读」、任务归档（重开不沿用）、任务转交或跨项目派工自动失效；项目重切只读时暂停写入并须本人重新确认。</p>
+          {confirmDraftExec.mode !== "inherit" && <p>恢复跟随、改为只读、归档、转交或跨项目派工后例外失效。</p>}
         </ConfirmDialog>
       )}
       {pickingResume && <ResumePicker link={link} projects={projects} projectId={draft.projectId} onPick={pickResume} onClose={() => setPickingResume(false)} />}

@@ -611,11 +611,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const approve = (approvalId: string, decision: ApprovalDecision) =>
     session ? run(() => call(link, "POST /api/approvals/:approvalId", { approvalId }, { sessionId: session.id, decision })) : Promise.resolve();
   const interrupt = (id: string) => run(() => call(link, "POST /api/sessions/:id/interrupt", { id }));
-  async function send(text: string, attachments: string[], { now, afterTurn, purpose }: { now: boolean; afterTurn: boolean; purpose?: "inquiry" | "work" }): Promise<boolean> {
+  async function send(text: string, attachments: string[], { now, afterTurn }: { now: boolean; afterTurn: boolean }): Promise<boolean> {
     if (!session) return false;
     try {
       const referred = annotationRefs.list.map((a) => a.id);
-      const effectivePurpose = purpose ?? (session.botLeadTerm ? "work" : undefined);
+      const effectivePurpose = session.botLeadTerm ? "work" : undefined;
       const post = (restartClaudeRef?: string) => call(link, "POST /api/sessions/:id/messages", { id: session.id }, { text, ...(effectivePurpose ? { purpose: effectivePurpose } : {}), ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(afterTurn ? { afterTurn: true } : {}), ...(restartClaudeRef ? { restartClaudeRef } : {}) });
       try {
         await post();
@@ -1378,7 +1378,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               <div className="task-sidebar-body" tabIndex={0}>
                 {task.holderBot && session && <p className="side-note">会话基础权限 · {session.options.executionMode ? EXECUTION_LABELS[session.options.executionMode] :
                   session.options.permission === "workspace-write" ? "可修改工作目录" : sessionChoices?.permissions.find(p => p.id === session.options.permission)?.label ?? session.options.permission ?? "渠道默认"}
-                  {task.assignmentMode && <><br />接单规则 · {task.assignmentMode === "project" ? "跟随项目" : "机器人接单设置"}</>}</p>}
+                  {task.assignmentMode && <><br />接单规则 · 机器人工作范围</>}</p>}
                 {task.originBrief && task.originBrief.workspaceId === task.workspaceId && <details className="task-origin-brief">
                   <summary>来源与背景</summary>
                   <p className="task-sidebar-description-text">{task.originBrief.goal}</p>

@@ -11,6 +11,8 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { readExecutionPolicy, relayExecutionLimit, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { ReleasePlans, releaseRequest } from "./release-plan.js";
 import * as ops from "./release-operations.js";
 import { missingDetails } from "./collaboration-report.js";
@@ -93,7 +95,7 @@ it("carries the failure, applies the project grant to the actual turn and blocks
   const result=host.orchestration.submit(session,"调查","归档",{acceptanceChecks:checks});
   expect(()=>host.orchestration.review(manager,result.id,true,"通过")).toThrow(/尚未验证/);
   host.orchestration.review(manager,result.id,false,"补测");
-  host.bots.save({changes:{assignmentPolicy:null}},request.members.fix);
+  host.bots.save({changes:{executionMode:"read-only"}},request.members.fix);
   expect(()=>assignmentPermission(store,fix)).toThrow(/接单权限已变化/);
 },30000);
 async function fixture() {
@@ -329,7 +331,7 @@ it("queues the delegated repair first and starts read-only verification only aft
   expect(store.listItems(manager).some(i=>i.type==="user" && i.text.includes("只追问缺失的授权"))).toBe(true);
   await host.taskPlans.startReady();
   const session=await idle(fix), task=store.getTask(fix)!;
-  expect(store.getSession(session)?.options.permission).toBe("workspace-write");
+  expect(store.getSession(session)?.options.permission).toBe("full-auto");
   expect(task.originBrief?.goal).toBe(text);
   expect(task.originBrief?.summary).toContain("解压中文路径失败");
   expect(task.requiredChecks?.length).toBeGreaterThan(0);
@@ -352,6 +354,182 @@ it("queues the delegated repair first and starts read-only verification only aft
 },30000);
 
 const retryJobs=[{bot:"修复员",instruction:"修复中文路径解压失败",write:true},{bot:"提交员",instruction:"只读验证中文路径回归用例"}];
+
+async function relayFixture(existingLead=false) {
+  const base=await setup();
+  const {host,project,request,store,idle,plan}=base;
+  const projectMode=(mode:"standard"|"read-only")=>saveExecutionPolicy(store,{
+    expected:readExecutionPolicy(store),value:{ownerBased:true,defaultMode:mode,projects:[]}
+  });
+  projectMode("standard");
+  host.bots.save({changes:{executionMode:"standard", assignmentPolicy:{mode:"project",workspaceIds:[project.id]}}},request.members.fix);
+  const topicId=host.topics.createTopic({title:"接力权限",workspaceIds:[project.id]}).id;
+  const create=async(title:string,lead=false)=>{
+    const {task}=await host.tasks.createTask({workspaceId:project.id,topicId,title,...(lead?{lead:true,leadMode:"local" as const,leadWorktree:false}:{}),
+      firstSession:{profileId:"work-mock",text:title}});
+    await idle(task.id);
+    return task.id;
+  };
+  const managerId=existingLead?await create("已有主控",true):undefined;
+  const original=await create("核对中文路径问题");
+  const source=await idle(original);
+  const authorization={operation:randomUUID(),request:"修复中文路径解压问题并复核",managerId,members:{fix:"",git:"",publish:""},
+    jobs:retryJobs.map((job,i)=>({botId:i?request.members.git:request.members.fix,instruction:job.instruction,write:!!job.write})),
+    paths:[],commit:false,push:false,notes:"",releases:[]};
+  const command=(action:string,preview?:string)=>plan.command(source,{action,input:authorization,operation:authorization.operation,preview});
+  const tighten=()=>host.tasks.updateExecutionSetting(original,{choice:"read-only",revision:host.tasks.executionSetting(original).revision});
+  const restore=()=>host.tasks.updateExecutionSetting(original,{choice:"inherit",confirmElevation:true,revision:host.tasks.executionSetting(original).revision});
+  return {...base,source,original,managerId,command,projectMode,tighten,restore};
+}
+
+it.each([false,true])("refuses writable collaboration from a read-only task in a standard project (existing lead %s)",async existing=>{
+  const {plan,source,store,command,tighten,git,release}=await relayFixture(existing);
+  const count=store.listTasks().length;
+  const preview=(await command("preview"))!.preview;
+  tighten();
+  await expect(command("confirm",preview)).rejects.toThrow(/原任务只读/);
+  await expect(command("preview")).rejects.toThrow(/原任务只读/);
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"请安排机器人修复中文路径解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  await expect(plan.propose(source,{jobs:retryJobs})).rejects.toThrow(/原任务只读/);
+  expect(store.listTasks()).toHaveLength(count);
+  expect(plan.history(source)).toEqual([]);
+  expect(git).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+},30000);
+
+it("invalidates an old preview and persisted queue after restoring the task permission",async()=>{
+  const {plan,source,store,host,command,tighten,restore}=await relayFixture();
+  const revoke=()=>{
+    tighten();
+      if (store.getSession(source)?.status === "running") {
+        expect(restore).toThrow(/停止|收紧/);
+        store.updateSession(source,{status:"idle"});
+      }
+      restore();
+  };
+  const count=store.listTasks().length;
+  const preview=(await command("preview"))!.preview;
+  revoke();
+  await expect(command("confirm",preview)).rejects.toThrow(/已变化/);
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"请安排机器人修复中文路径解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  store.updateSession(source,{status:"running"});
+  const queued=await plan.propose(source,{jobs:retryJobs});
+  expect(queued.taskIds).toEqual([]);
+  revoke();
+  store.updateSession(source,{status:"idle"});
+  const recovered=new ReleasePlans(host);
+  recovered.observe();
+  await vi.waitFor(()=>expect(recovered.history(source)).toMatchObject([{queued:false,stopped:true,error:expect.stringContaining("授权"),stages:[]}]));
+  await expect(recovered.command(source,{action:"retry",operation:queued.operation})).rejects.toThrow(/撤销/);
+  expect(store.listTasks()).toHaveLength(count);
+},30000);
+
+it("still permits a read-only handoff from a read-only origin",async()=>{
+  const {plan,source,host,store,tighten,idle,servers}=await relayFixture();
+  tighten();
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"请 @修复员 先诊断再交给 @提交员 复核",fromPerson:true,createdAt:new Date().toISOString()});
+  const receipt=await plan.propose(source,{jobs:[{bot:"修复员",instruction:"诊断"},{bot:"提交员",instruction:"复核"}]});
+  expect(receipt.error).toBeUndefined();
+  expect(receipt.taskIds.map(id=>taskExecutionPermission(store,id!))).toEqual(["read-only","read-only"]);
+  await host.taskPlans.startReady();
+  const worker=store.getSession(await idle(receipt.taskIds[0]!))!;
+  expect(servers.fakes.get("work-mock")!.calls.filter(c=>c.method==="turn/start").map(c=>c.params)).toContainEqual(expect.objectContaining({
+    threadId:worker.runtimeRef,sandboxPolicy:expect.objectContaining({type:"readOnly"})
+  }));
+},30000);
+
+it("never upgrades a legacy queued repair with no source authorization stamp on recovery",async()=>{
+  const {plan,source,host,store}=await relayFixture();
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"修复解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  store.updateSession(source,{status:"running"});
+  const queued=await plan.propose(source,{jobs:retryJobs});
+  const count=store.listTasks().length;
+  const key="bots.release-plans";
+  const rows=JSON.parse(store.getKv(key)!.value);
+  expect(rows[0]).toMatchObject({queued:true,sourceStamp:expect.any(String)});
+  delete rows[0].sourceStamp;
+  store.setKv(key,JSON.stringify(rows));
+  store.updateSession(source,{status:"idle"});
+  const restart=new ReleasePlans(host);
+  restart.observe();
+  await vi.waitFor(()=>expect(restart.history(source)).toMatchObject([{operation:queued.operation,stopped:true,stages:[]}]));
+  expect(store.listTasks()).toHaveLength(count);
+},30000);
+
+it("rechecks the origin inside the dispatch transaction and before retrying an empty plan",async()=>{
+  const {host,store,source,command,tighten,restore}=await relayFixture(true);
+  const count=store.listTasks().length;
+  const preview=(await command("preview"))!.preview;
+  const propose=host.taskPlans.propose.bind(host.taskPlans);
+  vi.spyOn(host.taskPlans,"propose").mockImplementationOnce((...args)=>{
+    tighten();
+    restore();
+    return propose(...args);
+  });
+  const result=(await command("confirm",preview))!;
+  expect(result.error).toMatch(/授权已变化/);
+  expect(result.stages).toEqual([]);
+  await expect(new ReleasePlans(host).command(source,{action:"retry",operation:result.operation})).rejects.toThrow(/授权已变化/);
+  expect(store.listTasks()).toHaveLength(count);
+},30000);
+
+it.each([false,true])("limits each delivery and only a newly created lead after revocation (existing lead %s)",async existing=>{
+  const {plan,host,store,command,idle,tighten,restore,source,servers}=await relayFixture(existing);
+  const progress=(await command("confirm",(await command("preview"))!.preview))!;
+  expect(progress.error).toBeUndefined();
+  const [worker,review]=progress.stages.map(s=>s.taskId) as [string,string];
+  await idle(progress.managerId!);
+  await host.taskPlans.startReady();
+  const session=store.getSession(await idle(worker))!;
+  expect(servers.fakes.get("work-mock")!.calls.filter(c=>c.method==="turn/start").map(c=>c.params)).toContainEqual(expect.objectContaining({
+    threadId:session.runtimeRef,approvalPolicy:"on-request",sandboxPolicy:expect.objectContaining({type:"readOnly"})
+  }));
+  expect(taskExecutionPermission(store,review)).toBe("read-only");
+  expect(plan.canStart(worker)).toBe(true);
+  tighten();
+  expect(relayExecutionLimit(store,progress.managerId!)).toBe(existing?"standard":"read-only");
+  expect(relayExecutionLimit(store,worker)).toBe("read-only");
+  expect(plan.canStart(worker)).toBe(false);
+  restore();
+  const recovered=new ReleasePlans(host);
+  expect(recovered.canStart(worker)).toBe(false);
+  expect(()=>recovered.checkWork(worker)).toThrow(/授权|只读/);
+  await expect(recovered.command(source,{action:"retry",operation:progress.operation})).rejects.toThrow(/授权|只读/);
+  expect(store.listSessions({taskId:review})).toHaveLength(0);
+},30000);
+
+it("preserves an explicit Bot restriction when the default changes",async()=>{
+  const {host,store,plan,request,projectMode,idle}=await relayFixture();
+  host.bots.save({changes:{permission:"read-only"}},request.members.publish);
+  const home=await host.bots.home(request.members.publish);
+  expect(home.options.permission).toBe("read-only");
+  store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text:"修复解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  projectMode("read-only");
+  await expect(plan.propose(home.id,{jobs:retryJobs})).rejects.toThrow(/当前机器人只读/);
+  projectMode("standard");
+  await expect(plan.propose(home.id,{jobs:retryJobs})).rejects.toThrow(/只读/);
+  host.bots.save({changes:{executionMode:"standard"}},request.members.publish);
+  const receipt=await plan.propose(home.id,{jobs:retryJobs});
+  expect(receipt.status).toBe("已派卡");
+  await host.taskPlans.startReady();
+  expect(store.getSession(await idle(receipt.taskIds[0]!))?.options.permission).toBe("workspace-write");
+  expect(taskExecutionPermission(store,receipt.taskIds[1]!)).toBe("read-only");
+},30000);
+
+it("rejects the accepted Git step and its recovery after the original release task was tightened and restored",async()=>{
+  const {host,source,store,accept,fixSession,push,idle,git,release}=await fixture();
+  await accept(fixSession);
+  const session=await idle(push);
+  const original=store.getSession(source)!.taskId!;
+  host.tasks.updateExecutionSetting(original,{choice:"read-only",revision:host.tasks.executionSetting(original).revision});
+  host.tasks.updateExecutionSetting(original,{choice:"inherit",confirmElevation:true,revision:host.tasks.executionSetting(original).revision});
+  const recovered=new ReleasePlans(host);
+  await expect(recovered.step(session,input.operation)).rejects.toThrow(/授权|只读/);
+  await expect(recovered.command(source,{action:"retry",operation:input.operation})).rejects.toThrow(/授权|只读/);
+  expect(git).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+},30000);
+
 it("limits follow-up to missing details for the requested operations",()=>{
   const ask=(request:string)=>missingDetails({...input,request,jobs:[{botId:"a",instruction:"修复",write:true}]});
   expect(ask("修复发版工具并验证")).toBe("");

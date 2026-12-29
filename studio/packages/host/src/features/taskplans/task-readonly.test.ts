@@ -9,28 +9,30 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { effectiveTaskExecution, previewExecutionPolicyChange, readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { codexTaskWorkPermission, effectiveTaskExecution, previewExecutionPolicyChange, readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { queueMessagePurpose } from "../../runtime/message-purpose.js";
+import { reserveLeadTurn, startLeadTurn } from "../../store/lead-turn.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { tasksRoutes } from "../tasks/routes.js";
 import { configRoutes } from "../config/routes.js";
 
 let root: string, store: Store, host: HostService, servers: FakeServers, ws: Workspace, lead: Task, main: Session;
-const profiles: ModelProfile[] = [{ id: "local", runtime: "codex", label: "本机", model: null, provider: null }];
+const profiles: ModelProfile[] = ["local", "backup"].map(id => ({ id, runtime: "codex", label: id, model: null, provider: null }));
 const wait = (id: string) => vi.waitFor(() => expect(store.getSession(id)?.status).toBe("idle"));
 const turns = () => servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start");
 const permission = async (mode: ExecutionMode) => {
   const route = configRoutes(host).find(r => r.path === "/api/execution-policy" && r.method === "PUT")!;
+  const value = { ownerBased: true, defaultMode: mode, projects: [] };
   await route.handle({
     method: "PUT", path: "/api/execution-policy", params: {}, query: new URLSearchParams(),
-    body: { expected: readExecutionPolicy(store), value: { projects: [{ workspaceId: ws.id, path: ws.path, mode }] } },
+    body: { expected: readExecutionPolicy(store), value, revision: previewExecutionPolicyChange(store, value).revision },
   });
 };
 const setTaskSetting = async (taskId: string, body: Record<string, unknown>) => {
   const route = tasksRoutes(host).find(r => r.path === "/api/tasks/:id/execution-setting" && r.method === "PUT")!;
   return route.handle({
-    method: "PUT", path: `/api/tasks/${taskId}/execution-setting`, params: { id: taskId }, query: new URLSearchParams(), body,
+    method: "PUT", path: `/api/tasks/${taskId}/execution-setting`, params: { id: taskId }, query: new URLSearchParams(), body: { revision: host.tasks.executionSetting(taskId).revision, ...body },
   });
 };
 async function dispatch(title: string, extra: Record<string, unknown> = {}) {
@@ -73,7 +75,124 @@ afterEach(async () => {
 });
 
 describe("task-level read-only & tightening guarantees (2026-12-28)", () => {
-  it("immediately tightens an existing writable session B on its next message when project or task switches to read-only", async () => {
+  it("invalidates an unsubmitted card's confirmation after switching the project away and back", async () => {
+    await permission("standard");
+    const draft = { title: "待创建的卡", workspaceId: ws.id, executionSetting: { mode: "full" as const, projectMode: "standard" as const,
+      workspaceId: ws.id, confirmElevation: true, revision: host.config.settings().executionPolicyRevision } };
+    await permission("read-only");
+    await permission("standard");
+    await expect(host.tasks.createTask(draft, undefined, undefined, true)).rejects.toThrow(/重新核对/);
+    expect(store.listTasks().some(t => t.title === draft.title)).toBe(false);
+    draft.executionSetting.revision = host.config.settings().executionPolicyRevision;
+    const { task } = await host.tasks.createTask(draft, undefined, undefined, true);
+    expect(host.tasks.executionSetting(task.id)).toMatchObject({ effectiveMode: "full", isException: true });
+  });
+
+  it("rejects stale project-wide grants including automatic lead writes", () => {
+    const value = { projects: [{ workspaceId: ws.id, path: ws.path, mode: "full" as const, leadFollows: true }] };
+    expect(() => saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value })).toThrow("更新客户端");
+    expect(host.taskFiles.status(main.id).automatic).toBe(false);
+  });
+
+  it("retains an older per-command approval preference across model and profile changes", async () => {
+    await permission("full");
+    const { session } = await host.tasks.createTask({ title: "保留旧审批", workspaceId: ws.id,
+      firstSession: { profileId: "local", text: "开始", options: { permission: "ask" } } }, undefined, undefined, true);
+    const id = session!.id;
+    await wait(id);
+    await permission("standard");
+    expect((await host.sessions.updateSessionOptions(id, { model: "fake-slow" })).options).toMatchObject({ permission: "ask" });
+    expect((await host.sessions.switchProfile(id, { profileId: "backup" })).options).toMatchObject({ permission: "ask" });
+    expect((await host.sessions.switchProfile(id, { profileId: "local" })).options).toMatchObject({ permission: "ask" });
+    await host.sessions.sendMessage(id, "检查", [], [], { fromPerson: true, desktopInput: true });
+    await wait(id);
+    expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "untrusted", approvalsReviewer: "user", sandboxPolicy: { type: "dangerFullAccess" } });
+  });
+
+  it("preserves a standard pin on legacy sessions without executionMode and explains an unsupported restriction", async () => {
+    await permission("full");
+    const task = store.createTask({ title: "旧会话", workspaceId: ws.id });
+    const s = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "local",
+      workspaceId: ws.id, title: "", status: "idle", writer: "workbench", runtimeRef: "old", options: { permission: "full-auto", standardPermissionPinned: true } });
+    expect(store.getSession(s.id)?.options.standardPermissionPinned).toBe(true);
+    expect(host.taskFiles.status(s.id).workMode).toBe("standard");
+    await setTaskSetting(task.id, { choice: "standard", confirmElevation: true });
+    for (const runtime of ["pi", "antigravity"] as const) {
+      const old = store.createSession({ ...s, id: undefined, runtime, runtimeRef: runtime, options: { permission: "full-access" } });
+      expect(host.taskFiles.status(old.id).unavailable).toContain("换用兼容渠道");
+      expect(host.taskFiles.status(old.id).workMode).toBeUndefined();
+    }
+  });
+
+  it("rejects stale project and task confirmations even after the original value is restored", async () => {
+    await permission("standard");
+    const task = store.createTask({ title: "双窗口", workspaceId: ws.id });
+    await setTaskSetting(task.id, { choice: "read-only" });
+    const stale = host.tasks.executionSetting(task.id).revision;
+    await expect(setTaskSetting(task.id, { choice: "standard" })).rejects.toThrow(/本人明确确认/);
+    await expect(setTaskSetting(task.id, { choice: "inherit", confirmElevation: true, revision: undefined })).rejects.toThrow(/重新确认/);
+    await setTaskSetting(task.id, { choice: "inherit", confirmElevation: true });
+    await setTaskSetting(task.id, { choice: "read-only" });
+    await expect(setTaskSetting(task.id, { choice: "inherit", revision: stale, confirmElevation: true })).rejects.toThrow(/重新确认/);
+    expect(host.tasks.executionSetting(task.id).effectiveMode).toBe("read-only");
+    const value = { projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" as const }] };
+    const revision = previewExecutionPolicyChange(store, value).revision;
+    await setTaskSetting(task.id, { choice: "full", confirmElevation: true });
+    const put = configRoutes(host).find(r => r.path === "/api/execution-policy" && r.method === "PUT")!;
+    await expect(put.handle({ method: "PUT", path: put.path, params: {}, query: new URLSearchParams(), body: { expected: readExecutionPolicy(store), value, revision } })).rejects.toThrow(/更新客户端/);
+    expect(host.tasks.executionSetting(task.id).effectiveMode).toBe("full");
+    await permission("read-only");
+    await permission("standard");
+    expect(host.tasks.executionSetting(task.id)).toMatchObject({ effectiveMode: "full", needsReconfirm: false });
+    await setTaskSetting(task.id, { choice: "inherit", confirmElevation: true });
+    expect(host.tasks.executionSetting(task.id)).toMatchObject({ effectiveMode: undefined, needsReconfirm: false });
+  });
+
+  it("does not offer project document edits through a lead", async () => {
+    await permission("standard");
+    expect(amoToolsFor(host, { sessionId: main.id }).some(t => t.name === "task_patch_propose")).toBe(false);
+  });
+
+  it("honours a confirmed task exception on the next desktop work turn and rechecks it on the same thread", async () => {
+    await permission("standard");
+    const { task, session } = await host.tasks.createTask({
+      title: "模型检查", workspaceId: ws.id, firstSession: { profileId: "local", text: "开始" },
+    }, undefined, undefined, true);
+    const s = session!;
+    await wait(s.id);
+    const standard = { threadId: s.runtimeRef, sandboxPolicy: { type: "readOnly" }, approvalPolicy: "on-request" };
+    const full = { threadId: s.runtimeRef, sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
+    const read = { threadId: s.runtimeRef, sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
+    const send = async (expected: object, overrides = {}) => {
+      const count = turns().length;
+      await host.sessions.sendMessage(s.id, "继续", [], [], { fromPerson: true, desktopInput: true, ...overrides });
+      await wait(s.id);
+      expect(turns()).toHaveLength(count + 1);
+      expect(turns().at(-1)?.params).toMatchObject(expected);
+    };
+    expect(turns().at(-1)?.params).toMatchObject(standard);
+    await expect(setTaskSetting(task.id, { choice: "full" })).rejects.toThrow(/确认/);
+    await setTaskSetting(task.id, { choice: "full", confirmElevation: true });
+    expect(codexTaskWorkPermission(store, s, "2000-01-01T00:00:00.000Z")).toBeUndefined();
+    expect(codexTaskWorkPermission(store, { ...s, kind: "fork" })).toBeUndefined();
+    expect(codexTaskWorkPermission(store, { ...s, startedBy: main.id })).toBeUndefined();
+    expect(codexTaskWorkPermission(store, { ...s, options: { permission: "workspace-write", executionMode: "limited" } })).toBeUndefined();
+    await send(full);
+    await send(read, { purpose: "inquiry" });
+    await send(standard, { desktopInput: false });
+    await send(full);
+    await setTaskSetting(task.id, { choice: "inherit", confirmElevation: true });
+    await send(standard);
+    await setTaskSetting(task.id, { choice: "full", confirmElevation: true });
+    await send(full);
+    await host.sessions.updateSessionOptions(s.id, { permission: "workspace-write" });
+    expect(store.getSession(s.id)?.options.standardPermissionPinned).toBe(true);
+    await send(standard);
+    await host.sessions.updateSessionOptions(s.id, { permission: "read-only" });
+    await send(read);
+  });
+
+  it("immediately tightens an existing writable session B on its next message only when the task itself switches to read-only", async () => {
     await permission("full");
     const created = await host.tasks.createTask({
       title: "普通任务", workspaceId: ws.id,
@@ -83,21 +202,17 @@ describe("task-level read-only & tightening guarantees (2026-12-28)", () => {
     await wait(sB.id);
     expect(turns().at(-1)?.params).toMatchObject({ threadId: sB.runtimeRef, sandboxPolicy: { type: "dangerFullAccess" } });
 
-    // Switch project to read-only: sending directly in existing session B must run with readOnly sandbox!
     await permission("read-only");
-    await host.sessions.sendMessage(sB.id, "项目只读后继续发", [], [], { fromPerson: true });
+    await host.sessions.sendMessage(sB.id, "已有会话保持原档位", [], [], { fromPerson: true });
     await wait(sB.id);
-    expect(turns().at(-1)?.params).toMatchObject({ threadId: sB.runtimeRef, sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" });
-
-    // Switch project back to full, then lock this task to read-only: existing session B stays readOnly.
-    await permission("full");
+    expect(turns().at(-1)?.params).toMatchObject({ threadId: sB.runtimeRef, sandboxPolicy: { type: "dangerFullAccess" } });
     await setTaskSetting(created.task.id, { choice: "read-only" });
     await host.sessions.sendMessage(sB.id, "任务只读后继续发", [], [], { fromPerson: true });
     await wait(sB.id);
     expect(turns().at(-1)?.params).toMatchObject({ threadId: sB.runtimeRef, sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" });
   });
 
-  it("pauses a queued execution elevation batch when the project switches to read-only and never applies it once idle", async () => {
+  it("pauses a queued execution elevation batch when the parent switches to read-only and never applies it once idle", async () => {
     await permission("standard");
     const { s, taskId } = await dispatch("busy-card");
     const setStatus = (status: "running" | "idle") => host.publish({ type: "session.upserted", session: store.updateSession(s.id, { status }) });
@@ -107,11 +222,7 @@ describe("task-level read-only & tightening guarantees (2026-12-28)", () => {
     const queued = host.taskPlans.execution.change(lead.id, { action: "apply", revision: before.revision, ids: [taskId], mode: "full", future: true });
     expect(queued.pending?.ids).toEqual([taskId]);
 
-    const preview = previewExecutionPolicyChange(store, { projects: [{ workspaceId: ws.id, path: ws.path, mode: "read-only" }] });
-    expect(preview.exceptions.some(e => e.kind === "pending-batch" && e.taskId === lead.id)).toBe(true);
-
-    // Switch project to read-only while the card is still running, then let it finish.
-    await permission("read-only");
+    await setTaskSetting(lead.id, { choice: "read-only" });
     expect(host.taskPlans.execution.view(lead.id).pending?.reason).toMatch(/只读|变化/);
 
     setStatus("idle");
@@ -122,26 +233,10 @@ describe("task-level read-only & tightening guarantees (2026-12-28)", () => {
     expect(store.getSession(s.id)?.options.permission).not.toBe("full-auto");
   });
 
-  it("rejects applying an earlier pending lead document patch once the task or project switches to read-only", async () => {
-    await permission("standard");
-    queueMessagePurpose(store, main.id, "work", false);
-    const propose = amoToolsFor(host, { sessionId: main.id }).find(t => t.name === "task_patch_propose")!;
-    const proposed = await propose.run({ path: "README.md", before: "hello world", after: "hello amo", reason: "修正说明" });
-    expect(proposed.isError).toBeFalsy();
-    const item = store.findItems(main.id, "notice", { "leadPatch.state": "pending" }, { newest: true, limit: 1 })[0]!;
-    expect(item?.type === "notice" && item.leadPatch?.state).toBe("pending");
-
-    // Lock the task to read-only, then try clicking Apply on the stale proposal card.
+  it("refuses old direct document approvals after the role change", async () => {
     await setTaskSetting(lead.id, { choice: "read-only" });
-    const patch = item.type === "notice" ? item.leadPatch! : null;
-    const decided = host.taskFiles.decide(main.id, item.id, { decision: "apply", baseHash: patch!.baseHash, resultHash: patch!.resultHash });
-    expect(decided.type === "notice" && decided.leadPatch?.state).toBe("expired");
+    expect(() => host.taskFiles.decide(main.id, "old", { decision: "apply" })).toThrow("停用");
     expect(readFileSync(join(root, "README.md"), "utf8")).toContain("hello world");
-    expect(readFileSync(join(root, "README.md"), "utf8")).not.toContain("hello amo");
-
-    // New proposal attempts while read-only are also denied.
-    const blocked = await propose.run({ path: "README.md", before: "hello world", after: "hello amo", reason: "再次尝试" });
-    expect(blocked.isError).toBe(true);
   });
 
   it("blocks duty_save, writable session_start, worktree creation, and stale approval buttons on read-only tasks", async () => {
@@ -231,12 +326,12 @@ describe("task-level read-only & tightening guarantees (2026-12-28)", () => {
     await permission("read-only");
     const created = await host.tasks.createTask({
       title: "维修例外", workspaceId: ws.id,
-      executionSetting: { mode: "standard", confirmElevation: true },
+      executionSetting: { mode: "standard", confirmElevation: true, workspaceId: ws.id, revision: host.config.settings().executionPolicyRevision },
     }, undefined, undefined, true);
     expect(effectiveTaskExecution(store, created.task.id)).toMatchObject({ mode: "standard", isException: true });
 
     await host.tasks.archiveTask(created.task.id);
     await host.tasks.unarchiveTask(created.task.id);
-    expect(effectiveTaskExecution(store, created.task.id)).toMatchObject({ mode: "read-only", source: "project", isException: false });
+    expect(effectiveTaskExecution(store, created.task.id)).toMatchObject({ mode: undefined, source: undefined, isException: false });
   });
 });

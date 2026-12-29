@@ -689,10 +689,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     if (currentBot) this.assertManagementSession(sessionId);
     if (JSON.stringify(options.mcp) !== JSON.stringify(session.options.mcp)) throw new HostError("read_only", "主控的 MCP 配置在启动后固定。");
     if (options.permission !== session.options.permission) {
-      if (session.runtime !== "codex" || !["read-only", "workspace-write", "full-auto"].includes(options.permission ?? "")) {
-        if (currentBot && session.runtime !== "codex") throw new HostError("read_only", "该操作不能用于任命主控。当前渠道的主控会话只支持只读权限。");
-        throw new HostError("read_only", "主控默认使用只读权限。只有 Codex 主控可切换为工作区可写或完全访问。");
-      }
+      if (options.permission !== readOnlyBotPermission(session.runtime)) throw new HostError("read_only", "主控只负责管理与验收，不能直接修改项目。");
       if (session.status !== "idle" || session.goal?.status === "active" || this.store.findItems(session.id, "background", { state: "running" }).length) {
         throw new HostError("conflict", "请先等主控空闲、暂停 Goal 并结束后台命令，再切换权限。");
       }

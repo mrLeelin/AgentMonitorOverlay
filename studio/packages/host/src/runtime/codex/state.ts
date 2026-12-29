@@ -57,6 +57,7 @@ export function newSessionState(): SessionState {
 export interface PendingApproval {
   turnId?: string;
   executionScope?: string;
+  commandScope?: string;
   /** `elicitation`: an MCP server asking before a tool runs (answered with an action, not a decision). */
   kind: "approval" | "elicitation";
   sessionId: Id;

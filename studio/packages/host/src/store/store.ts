@@ -1,3 +1,4 @@
+import { rememberInitialMode } from "./execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -262,6 +263,7 @@ export class Store extends DocumentStore {
     this.db
       .prepare("INSERT INTO tasks (id, title, workspace_id, topic_id, manager_task_id, column_name, lead, lead_mode, remote, first_message, first_message_attachments, description, created_at, updated_at, archived_at, review_entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)")
       .run(task.id, task.title, task.workspaceId, task.topicId, task.managerTaskId ?? null, task.column, input.lead ? 1 : 0, leadMode ?? null, input.remote ? JSON.stringify(input.remote) : null, firstMessage || null, firstMessageAttachments.length ? JSON.stringify(firstMessageAttachments) : null, description || null, at, at, task.reviewEnteredAt);
+    rememberInitialMode(this, task);
     if (routingGroupId) this.setKv(`task.routing-group:${task.id}`, routingGroupId);
     return task;
   }
@@ -313,7 +315,7 @@ export class Store extends DocumentStore {
     if (patch.completionArchived && next.archivedAt) this.setKv(TASK_COMPLETION_ARCHIVE_PREFIX + id, next.archivedAt);
     if (patch.archivedAt === null && task.completionArchived) this.deleteKv(TASK_COMPLETION_ARCHIVE_PREFIX + id);
     if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || (next.lead && !task.lead)) setTaskExecutionNetworkAccess(this, id, null);
-    if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || !!next.lead !== !!task.lead || !!task.archivedAt !== !!next.archivedAt) {
+    if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || !!next.lead !== !!task.lead || !!task.archivedAt !== !!next.archivedAt || next.column === "done" && task.column !== "done" && !task.managerTaskId && !task.lead && this.getKv("execution.task:" + id)) {
       // Moving a whole branch away and back must not revive its descendants' authorizations.
       this.setKv("execution.epoch:" + id, newId("assignment"));
     }

@@ -250,6 +250,8 @@ export interface BotHomeWorkDraft {
 }
 
 export interface BotHomeWorkPreview {
+  /** User-facing description of the effective file scope of the proposed task. */
+  fileAccess?: string;
   kind: "chat" | "project" | "existing" | "execute" | "lead";
   project?: { id: Id; name: string };
   title?: string;

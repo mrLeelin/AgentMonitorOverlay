@@ -1,7 +1,7 @@
 import { EXECUTION_LABELS, executionPermissionId, managementRoot, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
-import { currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
+import { canReauthorizeCard, futureRevoked, rawExecutionGrant, currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { assertProjectAssignment, assignmentPermission, taskExecutor } from "../botdata/data.js";
 
@@ -41,18 +41,21 @@ export class ExecutionAccess {
     const scope = executionScope(store, task);
     const profileId = this.queue.profile(task.id) ?? sessions[0]?.profileId ?? holder?.profileId;
     const assigned = holder?.assignment?.permission;
+    const canRestore = canReauthorizeCard(store, task);
+    const held = !grant && isTaskEffectivelyReadOnly(store, task.id);
+    const previous = held && rawExecutionGrant(store, task.id);
     let holderProblem: string | undefined;
     if (holder) {
-      if (!grant || holder.assignment?.mode !== "project") holderProblem = "按机器人接单授权执行，请在机器人设置中核对";
-      else try { assignmentPermission(store, task.id); }
+      if ((!grant && !canRestore) || holder.assignment?.mode !== "project") holderProblem = "按机器人接单授权执行，请在机器人设置中核对";
+      else if (!canRestore) try { assignmentPermission(store, task.id); }
       catch { holderProblem = "机器人授权已变化，请重新核对持卡人"; }
     }
     const readOnly = taskExecutionPermission(store, task.id) === "read-only" || assigned === "read-only";
-    const mode = readOnly ? "read-only" : grant?.mode ?? (assigned === "full-auto" ? "full" : "limited");
+    const mode = readOnly || held ? "read-only" : grant?.mode ?? (assigned === "full-auto" ? "full" : "limited");
     const busy = tasks.hasStartingSession(task.id) || this.queue.starting(task.id) || live.some(s =>
       sessionMoving(s) || pendingExecutionCommand(store, s.id) || !!runtime.hasPendingDispatch?.(s.id));
     const blocked = readOnly ? "只读审核不能改为开发卡" :
-      isTaskEffectivelyReadOnly(store, task.id) ? "当前任务或上级任务生效为只读，请先在任务执行权限中调整" :
+      held && !canRestore ? "当前任务或上级任务生效为只读，请先在任务执行权限中调整" :
       !scope || task.lead || taskExecutionPermission(store, task.id) !== "workspace-write" ? "仅支持本人本地派出的可写卡" :
       task.holderSwitch ? "请先完成交接" :
       holderProblem ? holderProblem :
@@ -60,10 +63,10 @@ export class ExecutionAccess {
       !profileId || !this.host.profiles.some(p => p.id === profileId && p.runtime === "codex" && !p.unavailable) ||
         sessions.some(s => s.runtime !== "codex" || s.profileId !== profileId || s.workspaceId !== task.workspaceId || s.pendingHandoff) ? "需要使用同一 Codex 渠道" :
       sessions.some(s => s.writer !== "workbench" || s.goal?.status === "active" || s.wake?.loop || s.wake?.limit) ? "请先收回终端并暂停自动续跑" : undefined;
-    const card: ExecutionCard = { id: task.id, title: task.title, mode, source: grant ? sourceText[grant.source] : holder ? "机器人接单" : "原派工",
+    const card: ExecutionCard = { id: task.id, title: task.title, mode, source: held ? "写入授权已撤回" : grant ? holder && grant.source === "default" ? "机器人设置" : sourceText[grant.source] : holder ? "机器人接单" : "原派工",
       ...(holder ? { holder: holder.bot, ceiling: holder.options.executionMode } : {}),
       network: mode === "full" || (!readOnly && taskExecutionNetworkAccess(store, task.id)), sandboxNetwork: taskExecutionNetworkAccess(store, task.id),
-      fixed: grant?.source === "person", busy, ...(blocked ? { blocked } : {}) };
+      fixed: grant?.source === "person" || !!previous && previous.source === "person", busy, ...(blocked ? { blocked } : {}) };
     return { card, task, profileId, sessions, scope, grant };
   }
 
@@ -89,7 +92,7 @@ export class ExecutionAccess {
     // 2026-12-28: Always pin the latest project rule, tighten epoch, and task effective policy so a queued batch can never bypass a switch to read-only.
     return executionDigest([
       executionScope(this.host.store, view.root),
-      view.tree,
+      view.tree, futureRevoked(this.host.store, view.root.id),
       projectExecutionRule(this.host.store, view.root.workspaceId),
       currentTightenEpoch(this.host.store, view.root.workspaceId),
       effectiveTaskExecution(this.host.store, view.root.id),
@@ -109,7 +112,7 @@ export class ExecutionAccess {
       const row = pending?.rows.find(t => t.id === card.id);
       return row ? { ...card, pending: row.grant?.mode ?? "limited" as const } : card;
     });
-    return { scopeId: v.root.id, revision: v.revision, cards, future: v.tree?.mode, project: projectExecutionRule(this.host.store, v.root.workspaceId)?.mode,
+    return { scopeId: v.root.id, revision: v.revision, cards, future: v.tree?.mode, futureRevoked: futureRevoked(this.host.store, v.root.id), project: projectExecutionRule(this.host.store, v.root.workspaceId)?.mode,
       notice: root ? v.store.notice : undefined, history: root ? v.store.history : undefined,
       ...(pending ? { pending: { ids: pending.rows.map(r => r.id), summary: pending.summary, reason: pending.reason,
         rootOnly: !root && !this.onlyCard(pending, id) } } : {}),
@@ -138,7 +141,7 @@ export class ExecutionAccess {
       let change: Change;
       if (input.action === "undo" && v.store.last?.revert) change = v.store.last.revert;
       else if (input.action === "clearFuture" && v.tree) change = {
-        expected: this.fingerprint(v, [], false, true), rows: [], tree: {}, summary: "后续派工恢复项目设置",
+        expected: this.fingerprint(v, [], false, true), rows: [], tree: {}, summary: "后续派工恢复执行者默认权限",
       };
       else if (input.action === "apply") {
         if (!isExecutionMode(input.mode) || input.mode === "read-only" || !Array.isArray(input.ids) || input.ids.length > 200 ||
@@ -168,8 +171,8 @@ export class ExecutionAccess {
 
   private apply(v: View, change: Change) {
     const { store } = this.host;
-    if (!change.undo && isTaskEffectivelyReadOnly(store, v.root.id)) {
-      throw conflict("项目或任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
+    if (isTaskEffectivelyReadOnly(store, v.root.id)) {
+      throw conflict("任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
     }
     if (change.expected !== this.fingerprint(v, change.rows.map(r => r.id), change.undo, !!change.tree && !change.tree.grant)) throw conflict(scopeChanged);
     const targets = change.rows.map(row => {
@@ -190,6 +193,7 @@ export class ExecutionAccess {
       return;
     }
     this.host.transaction(() => {
+      const restoringRevoked = targets.some(t => t.card.mode === "read-only") || !!change.tree && futureRevoked(store, v.root.id);
       const prior = targets.map(({ card, grant }) => ({ id: card.id, grant, permission: executionPermissionId(card.mode, "codex")! }));
       if (change.tree) saveExecutionGrant(store, v.root, change.tree.grant);
       for (const [index, target] of targets.entries()) {
@@ -211,10 +215,10 @@ export class ExecutionAccess {
         const describe = (card: ExecutionCard) => EXECUTION_LABELS[card.mode] + (card.network ? "（联网）" : "（断网）");
         return t.card.title + " · " + describe(t.card) + " → " + describe(now) + (now.fixed ? " · 已固定" : "");
       });
-      if (change.tree) lines.push("后续开发卡 · " + (applied.tree ? EXECUTION_LABELS[applied.tree.mode] : "跟随项目"));
+      if (change.tree) lines.push("后续开发卡 · " + (applied.tree ? EXECUTION_LABELS[applied.tree.mode] : "按执行者默认权限"));
       const at = new Date().toISOString();
       const history = [{ at, summary: change.summary, lines }, ...v.store.history ?? []].slice(0, 12);
-      this.remember(v.root, { history, last: { at, summary: change.summary, revert: change.undo ? undefined : {
+      this.remember(v.root, { history, last: { at, summary: change.summary, revert: change.undo || restoringRevoked ? undefined : {
         expected: this.fingerprint(applied, prior.map(r => r.id), true, !!change.tree && !v.tree), rows: prior, ...(change.tree ? { tree: { grant: v.tree } } : {}),
         undo: true, summary: "恢复上次调整前的权限",
       } } });
@@ -257,7 +261,7 @@ export class ExecutionAccess {
       try {
         const v = this.read(id);
         if (!pending.undo && isTaskEffectivelyReadOnly(store, v.root.id)) {
-          throw conflict("项目或任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
+          throw conflict("任务已收紧为只读，原排队权限调整已暂停，须按最新规则重新确认。");
         }
         if (pending.expected !== this.fingerprint(v, pending.rows.map(r => r.id), pending.undo, !!pending.tree && !pending.tree.grant)) {
           throw conflict(scopeChanged);

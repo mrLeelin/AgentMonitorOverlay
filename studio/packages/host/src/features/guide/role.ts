@@ -119,8 +119,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       }
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead") {
-        lines.push("- 主控默认本地文件只读。用户可为 Codex 主控设置自动读写或手动授权，按当前回合实际沙箱执行。自动读写回合结束前，同树可写执行卡会等待，派工后及时结束本轮。" + gitGuidance(plane));
-        if (!plane || plane.leadTree) lines.push("- 工作树没有在途写卡、尚未交付时，只读主控可用 task_patch_propose 提议更正已有说明文档的一行普通文字。用户核对差异后由 Studio 应用一次。提案后结束本轮，不能视为已写入。只读回合的代码、配置、指令、测试和构建仍交执行卡。");
+        if (plane) lines.push("- " + gitGuidance(plane));
+        lines.push("- 主控只管理、调查和验收。用 git_history 查看改动，lead_operation 可申请独立 Chrome 网页核验或逐项申请 Git 操作。推送另行授权。用 status 查回执，不能把提案视为已完成。");
         lines.push("- 需要二级主控时，派工填 lead: true 即可启动本地只读主控；可以指定模型，省略时沿用当前模型渠道和型号。需要指定某个机器人带队时才填 leadBotId，可用 task_lead_bots 查询。");
       }
       if (f.role === "lead" && f.task.leadMode !== "local") {
@@ -161,7 +161,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
         if (currentPermission === "full-auto" || grant?.mode === "full") lines.push("- 本卡的工作回合已获完全访问，可运行本机程序。提交、推送、发布仍按本人授权范围执行。");
         else if (f.session.runtime === "codex") {
           lines.push(`- Codex 命令在工作目录沙箱中运行，沙箱联网${enabled ? "已开启" : "已关闭"}。当前状态见 task_get。`);
-          if (grant?.mode === "standard") lines.push("- 标准开发允许申请单次批准。启动 Chrome 等程序受阻时，针对明确的测试命令申请一次沙箱外运行，说明目录和影响。");
+          if (grant?.mode === "standard") lines.push("- 修改文件或执行受限命令要由本人单次审批。启动 Chrome 等程序受阻时，针对明确的测试命令申请一次沙箱外运行，说明目录和影响。");
           else if (currentPermission !== "auto-review") lines.push("- 仅限工作目录，不能申请沙箱外命令。联网不会解除本机程序限制，请在需要时说明受阻阶段和原卡所需权限。");
         }
       }

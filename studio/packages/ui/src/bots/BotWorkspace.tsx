@@ -3,6 +3,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { defaultBotPermission, isCommon, ownsBotWork, type BotRequest, type BotSidebarData, type Session, type StudioBot } from "@amo-studio/protocol";
 import { ProfileSkills } from "./BotSkills.js";
+import { EXECUTION_LABELS } from "@amo-studio/protocol";
 import { permissionLabels } from "./BotSettingsSections.js";
 import { IconAgent, IconChevronDown, IconClock, IconCopy, IconPause, IconPlan, IconPlus, IconSearch, IconSparkle } from "../chat/icons.js";
 import { useDuty } from "../duty/duty.js";
@@ -213,7 +214,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
           <BotWorkspaceIdentity bot={bot} online={online} activity={activity || (chats.some(c => !c.archivedAt && c.status === "running") ? "正在回复" : "")} onSettings={() => openStation(bot.id, "设置")} onShare={() => setSharing(true)} link={link} />
           <div className="bot-permissions">
             <button type="button" onClick={() => openWorkAccess(bot.id)} title="工作范围与自主工作">{workspace?.name ?? "工作范围"} · {work.board?.projects.length ?? "—"} 个可见项目</button>
-            <button type="button" onClick={() => openStation(bot.id, "设置")} title="机器人聊天与接单权限">聊天权限 · {runtime === "codex" && permission === "workspace-write" ? "标准开发" : permission ? permissionLabels[permission] ?? "自定义" : "待核对"}</button>
+            <span title="机器人自己的执行权限。接单、审核和整项任务限制另行核对。">执行权限 · {bot.executionMode ? EXECUTION_LABELS[bot.executionMode] : permission ? permissionLabels[permission] ?? "自定义" : "待核对"}</span>
             {bot.preferences?.autonomousWork !== false && <button type="button" onClick={() => openWorkAccess(bot.id)}>自主工作已开</button>}
             {inspection && <button type="button" onClick={() => openStation(bot.id, "自动化")}>巡视{!access.patrol || bot.preferences?.autonomousWork === false ? "已暂停" : "已开"} · {patrols.length} 项</button>}
             {memory?.enabled && <button type="button" onClick={() => openStation(bot.id, "自动化")}>记忆整理{access.memory ? "已开" : "已暂停"}</button>}

@@ -199,7 +199,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     const manager = card.managerTaskId && this.store.getTask(card.managerTaskId);
     if (manager && card.executionPermission === "workspace-write" && !workOrder(this.store,manager.id)) {
       if (resolved.assignment && resolved.assignment.permission === "read-only") throw new HostError("read_only","机器人接单授权为只读，不能接开发卡。");
-      const rule = dispatchExecutionRule(this.store,manager,card.workspaceId);
+      const rule = dispatchExecutionRule(this.store,manager,card.workspaceId,resolved.options.executionMode);
       if (resolved.assignment?.mode === "project") {
         if (!rule || rule.mode==="read-only") throw new HostError("read_only","该项目没有可用的执行授权。");
         assertProjectAssignment(resolved,rule.mode);
@@ -387,11 +387,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       let permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.config.resolveDispatchPermission(picked.profileId, executionPermission);
       const manager = !plane && facts.task && executionPermission === "workspace-write" ? facts.task : undefined;
-      const rule = manager ? dispatchExecutionRule(this.store, manager, workspaceId) : undefined;
+      const rule = manager ? dispatchExecutionRule(this.store, manager, workspaceId, holder?.options.executionMode) : undefined;
       if (manager) {
         const stamp = executionDigest([rule, holder?.assignment]);
         recheckAccess.push(() => {
-          const actual = dispatchExecutionRule(this.store, this.requireTask(manager.id), workspaceId);
+          const actual = dispatchExecutionRule(this.store, this.requireTask(manager.id), workspaceId, holder?.options.executionMode);
           const latest = holder && assignedExecutor(this.store, this.f.tasks.botExecutor(holder.bot.id), workspaceId, executionPermission);
           if (executionDigest([actual, latest?.assignment]) !== stamp) throw new HostError("conflict", "执行权限或接单范围已改变，请重新核对派工。");
         });
@@ -402,11 +402,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           (runtime !== "codex" || (holder && holder.assignment?.mode !== "project" && permission !== "workspace-write"))) {
         throw new HostError("read_only", "此渠道或接单方式无法保证命令断网，请改用受限的 Codex 执行卡。");
       }
-      if (holder?.assignment?.mode === "project" && !rule) throw new HostError("read_only", "这个来源不能沿用本机项目的执行授权，请另选持卡人。");
+      if (holder?.assignment?.mode === "project" && !rule && (!plane || holder.options.executionMode === "read-only")) throw new HostError("read_only", "这个来源不能沿用本机项目的执行授权，请另选持卡人。");
       if (rule) {
-        if (rule.mode === "read-only") throw new HostError("read_only", "项目执行权限为只读，不能启动开发卡。请改派只读审核或由本人调整执行权限。");
+        if (rule.mode === "read-only") throw new HostError("read_only", "当前授权为只读，不能启动开发卡。请改派只读审核或由本人调整执行权限。");
         if (runtime !== "codex") {
-          if (rule.mode !== "full" && !(rule.mode === "limited" && runtime === "dsh")) throw new HostError("bad_request", "该渠道无法保持项目要求的执行权限，请选择支持相同限制的渠道。");
+          if (rule.mode !== "full" && !(rule.mode === "limited" && runtime === "dsh") && !(rule.mode === "standard" && runtime === "claude" && holder?.options.permission === "default")) throw new HostError("bad_request", "该渠道无法落实本次派工的执行权限，请选择支持相同限制的渠道。");
         } else if (!holder || holder.assignment?.mode === "project") {
           // An explicit offline request cannot be satisfied by an unsandboxed mode.
           const mode = t.networkAccess === false ? "limited" : rule.mode;
@@ -414,7 +414,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           executionRule = { mode, source: rule.source };
           permission = executionPermissionId(mode, "codex");
         } else if (permission === "read-only" || (rule.mode !== "full" && permission !== "workspace-write" && !(permission === "auto-review" && rule.mode === "standard"))) {
-          throw new HostError("read_only", "机器人接单权限与项目限制不一致，请调整执行权限或更换执行人。");
+          throw new HostError("read_only", "机器人接单权限与本次工作限制不一致，请调整执行权限或更换执行人。");
         }
       }
       const options = picked.model || effort || typeof fast === "boolean" || permission
@@ -575,7 +575,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     for (const t of kept) if (t.holderBotId) {
       const executor = await this.holderExecutor(t.holderBotId, { workspaceId: t.workspaceId, managerTaskId: manager?.id ?? null, executionPermission: t.executionPermission, networkAccess: t.networkAccess }, t.holderSource ?? "lead");
       if (executor.profileId !== t.profileId) throw new HostError("conflict", `Bot「${executor.bot.name}」的模型渠道已变更，请重新派工。`);
-      if (!t.executionRule && executor.assignment?.mode === "project") {
+      if (!t.executionRule && executor.assignment?.mode === "project" && (!plane && executor.runtime === "codex" || executor.options.executionMode === "read-only")) {
         throw new HostError("conflict", "机器人接单授权已变化，请重新派工。");
       }
       if (t.executionRule) {
@@ -621,7 +621,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         if (t.capabilityBotIds) collaborators(this.store, manager?.id ?? null, t.workspaceId, t.capabilityBotIds);
         if (t.holderBotId) assertAutoMember(this.store, manager?.id ?? null, t.workspaceId, t.holderBotId);
         if (t.executionRule) {
-          const now = manager && dispatchExecutionRule(this.store, this.requireTask(manager.id), t.workspaceId);
+          const now = manager && dispatchExecutionRule(this.store, this.requireTask(manager.id), t.workspaceId, holders.get(t.key)?.options.executionMode);
           if (!now || now.source !== t.executionRule.source || now.mode === "read-only" ||
               (t.requireOffline ? "limited" : now.mode) !== t.executionRule.mode) throw new HostError("conflict", "执行权限已变化，请重新核对派工。");
         }

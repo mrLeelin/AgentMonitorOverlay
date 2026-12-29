@@ -45,6 +45,7 @@ import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
 import { leadReadOnlyHooks, leadReadTools, leadToolAllowed, managedWorkflowTool, studioSearchProblem, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
 import { claudeAmoOnly, isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
 import { ClaudeGoals } from "./goals.js";
@@ -222,7 +223,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       return profileId ? this.usageTracker.usedUpUntil(this.limitKey(profileId), this.now().getTime()) : null;
     });
     this.turns = new ClaudeTurns(this.core, (sessionId, live, by) => this.wake.onTurnStart(sessionId, live, by));
-    this.asks = new ClaudeAsks(this.core, this.options.reviewPlan, id => this.readOnlyTask(id) || currentMessagePurpose(this.store, id) === "inquiry");
+    this.asks = new ClaudeAsks(this.core, this.options.reviewPlan, id => !!this.live.get(id)?.readOnlyTools || this.readOnlyTask(id) || currentMessagePurpose(this.store, id) === "inquiry");
     this.subagents = new ClaudeSubagents(this.core, this.turns);
     this.messages = new ClaudeMessages(this.core, {
       turns: this.turns,
@@ -418,7 +419,14 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     options.beforeDispatch?.();
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
-    const live = this.ensureLive(this.writable(sessionId), options.fromPerson && !again ? options.restartClaudeRef : undefined);
+    // A mode toggle cannot remove tools, plugins or external MCP from a running Claude process.
+    const inquiry = options.purpose === "inquiry";
+    const previous = this.live.get(sessionId);
+    if (previous && !!previous.readOnlyTools !== (inquiry || this.readOnlyTask(sessionId))) {
+      if (!this.canRestart(previous) || previous.undelivered.size) throw new HostError("read_only", "Claude 仍有工作未结束，暂时无法切换工具权限。请先停止或等待结束后重试。");
+      await this.close(sessionId);
+    }
+    const live = this.ensureLive(this.writable(sessionId), options.fromPerson && !again ? options.restartClaudeRef : undefined, inquiry);
     await this.verifyDeliveryTools(sessionId, live, options.purpose);
     const text = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
     // A resumed process must see the live Bot once. CLI commands (including /compact) retain their original input.
@@ -432,16 +440,17 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
     options.beforeDispatch?.();
+    this.checkLiveAccess(sessionId, live, inquiry);
     const mode: SendMode = live.running ? "queue" : "start";
     if (!live.running) {
       queueMessagePurpose(this.store, sessionId, options.purpose ?? "work", false, !!again && isBotConversationInput(this.store.getItem(again)));
       // 2026-12-28: Re-apply effective permission mode on every new Claude turn so existing writable sessions tighten immediately when a project/task switches to read-only or an inquiry begins.
       if (!live.readOnlyWorkflow && live.q) {
         const latest = this.requireSession(sessionId);
-        const readOnlyNow = this.readOnlyTask(sessionId) || options.purpose === "inquiry";
-        const targetMode = readOnlyNow ? "plan" : claudePermissionMode(latest.options.permission);
+        const targetMode = live.readOnlyTools ? "plan" : claudePermissionMode(latest.options.permission);
         live.ready = live.ready.then(() => live.q?.setPermissionMode(targetMode).catch((err: unknown) => {
           this.emit("log", `could not re-apply Claude permission mode ${targetMode} in ${sessionId}: ${String(err)}`);
+          if (live.readOnlyTools) throw new HostError("read_only", "Claude 未确认只读模式，已停止发送。请重试。");
         })).then(() => undefined);
       }
       this.turns.started(sessionId, live, "person");
@@ -456,6 +465,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     void live.ready.then(() => {
       this.assertCurrentMessage(sessionId, itemId, options.confirmedEarly);
       options.beforeDispatch?.();
+      this.checkLiveAccess(sessionId, live, inquiry);
       const loadRole = this.options.roleInstructions;
       const outbound = live.roleInput && loadRole
         ? live.roleInput.attach(content, uuid, mode === "start" && !live.capabilities.has("msg_lifecycle_v1"), () => {
@@ -476,6 +486,21 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
           ? { ...sent, raw: { runtime: "claude", method: row.raw?.method ?? "user/inbox", itemId: uuid, turnId: live.turn.id } } : sent;
       });
       if (bot && live.capabilities.has("msg_lifecycle_v1")) (live.contextReceipts ??= new Map()).set(uuid, bot.delivered);
+      if (mode === "start" && live.turn) {
+        const current = this.requireSession(sessionId);
+        const turn = live.turn;
+        const native = live.readOnlyWorkflow ? "default" : live.readOnlyTools ? "plan" : claudePermissionMode(current.options.permission);
+        const read = !!live.readOnlyTools;
+        // An ordinary interactive plan can be exited. Only a fixed read catalog proves read-only execution.
+        const record = read || native === "default" || native === "bypassPermissions" ? captureExecution(this.store, current, this.profile(current.profileId), turn.itemId, {
+          mode: read ? "read-only" : native === "default" ? "standard" : "full", sandbox: read ? "claude-read-tools" : "claude-native", approval: native, purpose: options.purpose,
+        }, { model: current.options.model, effort: current.options.effort }, this.updateItem.bind(this)) : undefined;
+        live.acknowledge = (ref, reported, tools) => {
+          if (turn !== live.turn || ref !== current.runtimeRef) return;
+          const writes = tools.some(name => ["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "Agent", "ExitPlanMode"].includes(name));
+          record?.(reported === native && (read ? tools.includes("Read") && !writes : writes));
+        };
+      }
       live.push({ content: bot ? appendSystemReminder(outbound, bot.text) : outbound, uuid });
       // Older CLIs have no consumed-message acknowledgement: report transport delivery only after the process is ready.
       if (!live.capabilities.has("msg_lifecycle_v1")) {
@@ -496,6 +521,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
         this.turns.end(live, "interrupted");
         live.running = false;
         this.setStatus(sessionId, "idle");
+        if (live.readOnlyTools && this.live.get(sessionId) === live) void this.close(sessionId);
       }
     });
     // 立即发送 from the composer (Ctrl+Enter, 2026-11-02): the running turn gives way to it, as the button under a
@@ -559,7 +585,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (item?.type !== "user" || item.sessionId !== sessionId) throw Object.assign(new Error(`message ${itemId} not found`), { code: "not_found" });
     if (item.delivery !== "unsent" && item.delivery !== "held") return { mode: this.live.get(sessionId)?.running ? "queue" : "start" };
     const content = messageContent(item.text, images);
-    return this.deliver(session, content, options, (_mode, delivery) => {
+    return this.deliver(session, content, { ...options, purpose: item.messagePurpose === "inquiry" ? "inquiry" : options.purpose ?? item.messagePurpose }, (_mode, delivery) => {
       this.assertCurrentMessage(sessionId, itemId);
       this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
       return itemId;
@@ -614,7 +640,13 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
   }
 
   getGoal(sessionId: Id): Promise<SessionGoalState> { return this.goals.get(sessionId); }
-  setGoal(sessionId: Id, input: SessionGoalUpdate, beforeDispatch?: () => void): Promise<SessionGoalState> { return this.goals.set(sessionId, input, beforeDispatch); }
+  setGoal(sessionId: Id, input: SessionGoalUpdate, beforeDispatch?: () => void): Promise<SessionGoalState> {
+    return this.goals.set(sessionId, input, () => {
+      beforeDispatch?.();
+      const live = this.live.get(sessionId);
+      if (live && input.status !== "paused") this.checkLiveAccess(sessionId, live);
+    });
+  }
   clearGoal(sessionId: Id): Promise<SessionGoalState> { return this.goals.clear(sessionId); }
 
   /** Copies the transcript into a new Claude session (no model call); the branch continues from there. */
@@ -710,7 +742,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (live) {
       try {
         await live.q.setModel(options.model ?? this.profile(session.profileId).model ?? undefined);
-        await live.q.setPermissionMode(live.readOnlyWorkflow ? "default" : claudePermissionMode(options.permission));
+        await live.q.setPermissionMode(live.readOnlyWorkflow ? "default" : live.readOnlyTools || this.readOnlyTask(sessionId) ? "plan" : claudePermissionMode(options.permission));
         await live.q.applyFlagSettings({ effortLevel: (options.effort as never) ?? null, fastMode: (options.fast as never) ?? null });
       } catch (err) {
         this.emit("log", `could not switch options of ${sessionId}: ${String(err)}`);
@@ -856,6 +888,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (!present) this.checkMissingHistory(session);
     const messages = present ? await readTranscript(ref, cwd, home) : [];
     if (!messages) throw new Error("转交时找不到 Claude 对话记录，请重试。");
+    if (this.readOnlyTask(sessionId)) throw new HostError("read_only", "当前执行权限不允许交给可写终端。");
     // Legacy cursors used "0" for both an empty file and a session without a transcript.
     this.store.setKv(handoffKey(sessionId), present && !messages.length ? "0:present" : String(messages.length));
     this.updateSession(sessionId, { writer: "terminal-handoff" });
@@ -995,10 +1028,18 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     throw new HostError("conflict", "找不到 Claude 的本地历史文件。Studio 仍保留聊天记录，但 Claude 无法接着之前的内容工作。请恢复文件后重试，或在会话中发消息并确认重新开始。", { reason: "claude-history-missing", ref });
   }
 
-  private ensureLive(session: Session, confirmedRef?: string): Live {
+  private checkLiveAccess(sessionId: Id, live: Live, inquiry = false): void {
+    if (this.live.get(sessionId) !== live || live.finished) throw new HostError("conflict", "Claude 会话进程已关闭，请重试。");
+    if (!live.readOnlyTools && (inquiry || this.readOnlyTask(sessionId))) throw new HostError("read_only", "Claude 原进程仍有可写工具，请等当前工作结束后重新发送。");
+  }
+
+  private ensureLive(session: Session, confirmedRef?: string, inquiry = false): Live {
     if (confirmedRef && session.runtimeRef !== confirmedRef) throw new HostError("conflict", "Claude 会话已变化，请检查后重新发送。");
     const existing = this.live.get(session.id);
-    if (existing) return existing;
+    if (existing) {
+      this.checkLiveAccess(session.id, existing, inquiry);
+      return existing;
+    }
     const profile = this.profile(session.profileId);
     const workspace = this.store.getWorkspace(session.workspaceId);
     if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
@@ -1015,9 +1056,10 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const ref = restart ? randomUUID() : original;
     const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
     const executor = !session.botLeadTerm && this.sessionPolicy.taskExecutor(this.store, session.taskId);
-    const isolated = session.options.executionMode === "read-only" || bot || !!executor || !!taskExecutionPermission(this.store, session.taskId) || isManagedPeer(this.store, session);
     const role = session.taskId ? this.store.getTask(session.taskId) : undefined;
-    const readOnly = this.readOnlyTask(session.id);
+    const readOnly = inquiry || this.readOnlyTask(session.id);
+    const localToolsOnly = session.options.executionMode === "read-only" || bot || !!executor || !!taskExecutionPermission(this.store, session.taskId) || isManagedPeer(this.store, session);
+    const isolated = readOnly || localToolsOnly;
     // SDK plan mode instructs Claude to write a plan and call ExitPlanMode. Both are forbidden
     // for a lead. Give AMO-managed work only the native read tools and the existing role-scoped
     // MCP catalog, retaining live checks on every call. A person's ordinary plan remains a plan.
@@ -1050,12 +1092,15 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       }
     }
 
-    const plan = this.mcpPlan(session.id, home);
+    const plan = this.mcpPlan(session.id, home, readOnly);
     const env = agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(isolated && home.login === "local" && this.isSubscription(profile) ? claudeSettingsEnv(home.dir) : {}), ...claudeAutoCompactEnv(this.store, profile.id) });
     this.sessionPolicy.guardAgentShell(this.store, cwd, env);
     const settingsEnv = !isolated && home.login === "local" ? claudeSettingsEnv(home.dir) : {};
     // The SDK hides even deferred TaskCreate/TaskUpdate in non-interactive mode without this opt-in.
     const noChecklist = readExecutionPlanMode(this.store) === "off";
+    const denied = noChecklist ? ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"] : [];
+    // Resuming a writable transcript can restore native tools even when the new query supplies a read list.
+    if (readOnly) denied.push("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "Agent", "Task", "Skill", "ExitPlanMode");
     if (noChecklist) env.CLAUDE_CODE_ENABLE_TODO_TOOLS = "0";
     else env.CLAUDE_CODE_ENABLE_TODO_TOOLS ??= settingsEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1";
     const secrets = [env, settingsEnv].flatMap((source) => [source.ANTHROPIC_API_KEY, source.ANTHROPIC_AUTH_TOKEN, source.CLAUDE_CODE_OAUTH_TOKEN]).filter((key): key is string => !!key);
@@ -1070,6 +1115,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       },
     );
     live.readOnlyWorkflow = workflow;
+    live.readOnlyTools = readOnly;
     if (withRole) live.roleInput = new ClaudeRoleInput();
     live.q = query({
       prompt: input(),
@@ -1084,7 +1130,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
         // Claude Code's own system prompt, as in a terminal (without it the SDK sends a one-line prompt), plus a project's
         // AGENTS.md when it has no CLAUDE.md.
         systemPrompt: { type: "preset", preset: "claude_code", ...(systemAppend ? { append: systemAppend } : {}), ...(withRole ? { snapshot: false } : {}) },
-        ...(noChecklist ? { disallowedTools: ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"] } : {}),
+        ...(denied.length ? { disallowedTools: denied } : {}),
         permissionMode: mode,
         // Lets the person switch to 全部允许 mid-session; the mode itself stays what the session chose.
         allowDangerouslySkipPermissions: !readOnly,
@@ -1111,11 +1157,11 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
             this.options.mcpTools?.(session.id).some(tool => tool.name === amoTool && tool.autoApprove)) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
           }
-          return (this.readOnlyTask(session.id) || inquiry) && !leadToolAllowed(toolName)
+          return (readOnly || this.readOnlyTask(session.id) || inquiry) && !leadToolAllowed(toolName)
             ? Promise.resolve({ behavior: "deny" as const, message: LEAD_READ_ONLY_REASON })
             : this.asks.askPerson(session.id, live, toolName, toolInput, ctx);
         },
-        hooks: { PreToolUse: [...(leadReadOnlyHooks(() => this.readOnlyTask(session.id) || currentMessagePurpose(this.store, session.id) === "inquiry", async (input, signal) => {
+        hooks: { PreToolUse: [...(leadReadOnlyHooks(() => readOnly || this.readOnlyTask(session.id) || currentMessagePurpose(this.store, session.id) === "inquiry", async (input, signal) => {
           if (currentMessagePurpose(this.store, session.id) === "inquiry") return;
           const plan = (input as { plan?: unknown } | null)?.plan;
           if (typeof plan !== "string" || !plan.trim()) return "保留只读权限。有上级时请通过 plan_review 提交完整计划，工具不可用时在本轮回报中交给上级。";
@@ -1134,7 +1180,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
             return reason ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } } : {};
           }] }] },
         ...this.mcpOptions(session.id, plan, live),
-        ...(isolated ? { ...(readOnly ? { tools: ["Read", "Glob", "Grep"] } : {}), plugins: [] } : workflow ? { tools: leadReadTools() } : {}),
+        ...(isolated ? { ...(readOnly ? { tools: workflow && !localToolsOnly ? leadReadTools() : ["Read", "Glob", "Grep"] } : {}), plugins: [] } : {}),
         // MCP 设置 (2026-11-04): in the person's own config dir the CLI loads their servers itself (OAuth, plugins and
         // its approvals as in a terminal); those turned off are denied to this process only (managedSettings is the
         // SDK's policy tier: nothing is written, unlike toggleMcpServer, which writes ~/.claude.json), .mcp.json ones
@@ -1172,7 +1218,9 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
 
   private readOnlyTask(sessionId: Id): boolean {
     const session = this.store.getSession(sessionId);
-    return !!session && this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "claude", session.options);
+    if (!session) return true;
+    const limit = nonCodexLimit(this.store, session);
+    return (limit !== undefined && limit !== "full" && !(limit === "standard" && session.options.permission === "default")) || this.sessionPolicy.isReadOnlyTask(this.store, session.taskId, "claude", session.options);
   }
 
   private async consume(sessionId: Id, live: Live): Promise<void> {
@@ -1197,6 +1245,9 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
   }
 
   private onMessage(sessionId: Id, live: Live, m: SDKMessage): void {
+    if (m.type === "system" && m.subtype === "init" && Array.isArray(m.tools)) {
+      live.acknowledge?.(m.session_id, m.permissionMode, m.tools);
+    }
     this.messages.onMessage(sessionId, live, m);
   }
 
@@ -1368,9 +1419,9 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
   }
 
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */
-  private mcpPlan(sessionId: Id, home: ClaudeHome): McpLaunch {
+  private mcpPlan(sessionId: Id, home: ClaudeHome, readOnly = this.live.get(sessionId)?.readOnlyTools): McpLaunch {
     const session = this.requireSession(sessionId);
-    if (session.options.executionMode === "read-only" || claudeAmoOnly(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
+    if (readOnly || this.readOnlyTask(sessionId) || claudeAmoOnly(this.store, session)) return { explicit: {}, deny: [], enableJson: [], strict: true };
     const native = home.login === "local" && sameDir(home.dir, this.local.dir);
     return this.options.mcp?.launch(sessionId, native) ?? { explicit: {}, deny: [], enableJson: [], strict: home.login === "local" };
   }

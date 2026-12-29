@@ -388,9 +388,9 @@ it("resolves shared and private skills at launch and refreshes Bot context in ol
     const privateSkill = catalog.skills.find((skill) => skill.name === "plugin-review")!;
     expect(privateSkill.id).toBe(cached.id);
     expect(privateSkill.unavailable).toBeUndefined();
-    const bot = host.bots.save({ ...input, skills: [privateSkill, shared] });
+    const bot = host.bots.save({ ...input, permission: "read-only", skills: [privateSkill, shared] });
     expect(host.bots.save(input, bot.id).skills).toHaveLength(2);
-    const second = host.bots.save({ ...input, name: "助手" });
+    const second = host.bots.save({ ...input, name: "助手", permission: "read-only" });
     const home = await host.bots.home(bot.id);
     const peer = await host.bots.home(second.id);
     const sent = (method: string) => servers.fakes.get("mock")!.calls.filter((call) => call.method === method).at(-1)?.params;
@@ -551,7 +551,7 @@ it("allows Antigravity and Pi Bots to coordinate with isolated permissions, with
   const { host, store, root } = start();
   const agy = host.bots.save({ ...input, name: "AGY 助手", profileId: "antigravity" });
   const pi = host.bots.save({ ...input, name: "Pi 助手", profileId: "pi" });
-  expect(agy.permission).toBe("ask");
+  expect(agy.permission).toBe("full-access");
   expect(pi.permission).toBe("full-access");
   expect(() => host.bots.save({ ...input, name: "AGY Fast", profileId: "antigravity", fast: true })).toThrow("快速模式");
   expect(() => host.bots.save({ ...input, name: "Pi Fast", profileId: "pi", fast: true })).toThrow("快速模式");
@@ -625,7 +625,7 @@ it("keeps two queued patrols on independent sessions across a home reset", async
 
 it("routes a request to the home once, ties the result to its own turn, and keeps the old chat on reset", async () => {
   const { host, store } = start();
-  const bot = host.bots.save(input);
+  const bot = host.bots.save({ ...input, permission: "read-only" });
   const { session: source } = await host.tasks.createTask({ title: "Origin", firstSession: { profileId: "mock" } });
   const request = { id: "review-1", sourceSessionId: source!.id, text: "Review the fixture" };
   const [first, retry] = await Promise.all([host.bots.request(bot.id, request), host.bots.request(bot.id, request)]);
@@ -688,7 +688,7 @@ it("restores a pending Bot handoff when queued delivery fails, then retries it",
 
 it("keeps a running read-only Bot home intact and applies saved access to the next direct message", async () => {
   const { host, store, servers, root } = start();
-  const bot = host.bots.save(input);
+  const bot = host.bots.save({ ...input, permission: "read-only" });
   const home = await host.bots.home(bot.id);
   await host.sessions.sendMessage(home.id, "First [[slow]]", [], [], { fromPerson: true });
   await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("running"));
@@ -738,7 +738,7 @@ it("refreshes the Codex home project and permission on the same thread without m
   const home = await host.bots.home(bot.id);
   const last = (method: string) => servers.fakes.get("mock")!.calls.filter((c) => c.method === method).at(-1)?.params;
   expect(home.options).toMatchObject({ permission: "workspace-write", fast: false });
-  expect(last("thread/start")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
+  expect(last("thread/start")).toMatchObject({ approvalPolicy: "on-request", sandbox: "read-only" });
   const fork = await host.sessions.fork(home.id);
   const path = join(root, "project");
   mkdirSync(path);
@@ -750,10 +750,10 @@ it("refreshes the Codex home project and permission on the same thread without m
   expect(last("turn/start")).toMatchObject({ threadId: home.runtimeRef, cwd: path, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
   expect(store.getSession(home.id)).toMatchObject({ workspaceId: project.id, options: { permission: "full-auto", fast: false } });
   expect(fork.options.permission).toBe("workspace-write");
-  expect(last("thread/fork")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
+  expect(last("thread/fork")).toMatchObject({ approvalPolicy: "on-request", sandbox: "read-only" });
   await host.sessions.archive(fork.id);
   await host.sessions.unarchive(fork.id);
-  expect(last("thread/resume")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
+  expect(last("thread/resume")).toMatchObject({ approvalPolicy: "on-request", sandbox: "read-only" });
   const fresh = await host.bots.home(bot.id, true);
   expect(fresh.options.permission).toBe("full-auto");
   expect(last("thread/start")).toMatchObject({ approvalPolicy: "never", sandbox: "danger-full-access" });
@@ -894,7 +894,7 @@ it("starts one board-task session with the selected Bot's project, role, skill a
   writeFileSync(skillPath, "---\nname: project-executor\ndescription: Verify the project.\n---\nReview the task.\n", "utf8");
   const workspace = host.projects.addWorkspace({ path });
   const { skills } = await host.bots.skillCatalog({ profileId: "mock", workspaceId: workspace.id });
-  const bot = host.bots.save({ ...input, model: "mock-model", effort: "high", skills: [skills.find((skill) => skill.name === "project-executor")!] });
+  const bot = host.bots.save({ ...input, permission: "read-only", model: "mock-model", effort: "high", skills: [skills.find((skill) => skill.name === "project-executor")!] });
   const { task, session } = await host.tasks.createTask({
     title: "Review the project", executorBotId: bot.id, workspaceId: workspace.id,
     firstSession: { profileId: "mock", text: "Review the fixture", options: { model: "other", permission: "full-auto" } },
@@ -950,7 +950,7 @@ it("keeps a held card's Fast choice across sessions without pinning inherited mo
   const { task, session } = await host.tasks.createTask({ executorBotId: bot.id, firstSession: { profileId: "mock", text: "审核" } });
   store.updateSession(session!.id, { options: { ...session!.options, model: "fake-model", effort: "high" } });
   await host.sessions.updateSessionOptions(session!.id, { fast: false, permission: "full-auto" });
-  expect(taskExecutor(store, task.id)!.options).toEqual({ fast: false, permission: "read-only" });
+  expect(taskExecutor(store, task.id)!.options).toEqual({ fast: false, permission: "read-only", executionMode: "read-only" });
   expect(store.getTask(task.id)?.modelOverride).toBeUndefined();
   const next = await host.tasks.addSession(task.id, { profileId: "mock" });
   expect(next.options).toMatchObject({ fast: false, permission: "read-only" });
@@ -1110,7 +1110,7 @@ it("recovers a completed review if the Host stopped before the reply reached the
 
 it("starts a separate worktree-scoped chat and rejects an unrelated chat destination", async () => {
   const { host, store } = start();
-  const bot = host.bots.save(input);
+  const bot = host.bots.save({ ...input, permission: "read-only" });
   const { task } = await host.tasks.createTask({ title: "Origin" });
   const worktree = join(host.commonWorkspace().path, "worktree");
   const source = await host.tasks.startSession({ taskId: task.id, topicId: null }, host.commonWorkspace(), { profileId: "mock" }, worktree);
@@ -1452,7 +1452,7 @@ it("keeps group identity and rejects member changes together with a conflicting 
 
 it("preserves ordinary group messages, update fields independently and retain historical replies when deleting members", async () => {
   const { host, store } = start();
-  const alpha = host.bots.save(input);
+  const alpha = host.bots.save({ ...input, permission: "read-only" });
   const beta = host.bots.save({ ...input, name: "回归审核员" });
   const gamma = host.bots.save({ ...input, name: "测试员" });
   const group = host.bots.saveGroup({ name: "复核组", memberIds: [alpha.id, beta.id] });

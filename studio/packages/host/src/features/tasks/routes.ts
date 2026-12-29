@@ -19,6 +19,7 @@ export function tasksRoutes(service: HostService): Route[] {
       queue.retry(str(obj(body).failureId, "排队记录"));
       return { ok: true as const };
     }),
+    route("POST /api/sessions/:id/lead-operations/:itemId", ({ params, body }) => service.taskFiles.operation(params.id!, params.itemId!, body)),
     route("POST /api/sessions/:id/lead-patches/:itemId", ({ params, body }) => service.taskFiles.decide(params.id!, params.itemId!, body)),
     route("GET /api/tasks/:id/management", ({ params }) => service.tasks.management(params.id!)),
     route("GET /api/tasks/:id/execution-setting", ({ params }) => service.tasks.executionSetting(params.id!)),
@@ -26,7 +27,7 @@ export function tasksRoutes(service: HostService): Route[] {
       const { view, tightenedTaskIds } = service.tasks.updateExecutionSetting(params.id!, obj(body) as never);
       if (tightenedTaskIds.length) {
         service.taskPlans.execution.recheckPending();
-        await service.sessions.invalidateReadOnlyApprovals(tightenedTaskIds);
+        await service.sessions.enforceTightening(tightenedTaskIds);
       }
       return service.tasks.executionSetting(params.id!) ?? view;
     }),

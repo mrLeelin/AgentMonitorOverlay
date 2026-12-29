@@ -3,11 +3,12 @@ import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { collaborationRoles, directCollaboration, managementRoot, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
+import { narrowerExecutionMode, collaborationRoles, directCollaboration, managementRoot, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { taskExecutionPermission, taskExecutionNetworkAccess } from "../../store/task-execution-permission.js";
+import { bindRelayExecution, currentTightenEpoch, originatingLimit, relayExecutionLimit, relayExecutionStamp } from "../../store/execution-policy.js";
 import { botsEnabled } from "../botdata/data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
 import { missingDetails, reportCollaboration } from "./collaboration-report.js";
@@ -18,6 +19,7 @@ const fail = (message:string) => new HostError("conflict", message);
 const reason = (error:unknown) => error instanceof Error ? error.message : "请核对原任务和执行记录。";
 const jobAt = (request:ReleaseRequest,role:ReleaseRole)=>request.jobs?.[Number(role.slice(3))];
 const writable = (request:ReleaseRequest,role:ReleaseRole)=>role==="fix" || !!jobAt(request,role)?.write;
+const needsWrite = (request:ReleaseRequest)=>!request.jobs || request.jobs.some(job=>job.write);
 // Git/release grants are bound to the original folder. Only ordinary implementation
 // followed by another step can opt into the normal lead's shared checkout.
 function isolatedJobs(request:ReleaseRequest) {
@@ -78,6 +80,7 @@ type Run = OperationState & {
   stopped?:boolean; error?:string; basis?:string; resumed?:string; reused:boolean;
   started?:"git"|"publish"; gitBasis?:string; releasedBasis?:string; retry?:number;
   cardScope?:string; messageId?:string; retryId?:string; queued?:boolean; generation?:number; sourceTopic?:string|null;
+  sourceManager?:string|null; sourceStamp?:string; managerStamp?:string; attachedStamp?:string;
 };
 export type CollaborationRun = Run;
 type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases"|"sharedContext"|"orchestration">;
@@ -177,9 +180,36 @@ export class ReleasePlans {
       return [id,task?.holderGeneration,task?.modelOverride,taskExecutionPermission(this.store,id),taskExecutionNetworkAccess(this.store,id)];
     }));
   }
+  private sourceStamp(source:Task,workspaceId:string,request:ReleaseRequest,sessionId:string) {
+    const owner=source.botId ? this.host.bots.bot(source.botId) : undefined;
+    const project=this.store.getWorkspace(workspaceId);
+    if (!project || project.archivedAt || source.holderSwitch || !this.host.bots.localPeerTask(source.id) ||
+        workOrder(this.store,source.id) || isolatedOrderOwner(this.store,source.id) ||
+        (owner ? owner.workspaceId!==workspaceId || !owner.enabled || !botCanSeeProject(owner,project) : source.workspaceId!==workspaceId))
+      throw fail("原任务或目标项目已变化，请重新核对接力授权。");
+    const limit=narrowerExecutionMode(relayExecutionLimit(this.store,source.id),originatingLimit(this.store,source,sessionId));
+    if (limit==="read-only" && needsWrite(request))
+      throw fail(owner?"当前机器人只读，不能安排他人修改。":"原任务只读，不能安排他人修改。");
+    const stamp=relayExecutionStamp(this.store,source.id);
+    if (!stamp) throw fail("原任务的管理关系已失效，请重新核对接力安排。");
+    return hash([stamp,source.topicId,source.holderGeneration,project.id,project.path,limit,
+      owner && [owner.id,owner.assignmentPolicy,currentTightenEpoch(this.store,workspaceId)]]);
+  }
+  private checkExecution(run:Run) {
+    const source=this.store.getTask(run.original), session=this.store.getSession(run.source);
+    if (!source || !session || session.taskId!==run.original || session.writer!=="workbench" || !run.sourceStamp ||
+        !source.botId && session.cwd && resolve(session.cwd)!==resolve(run.cwd) ||
+        this.sourceStamp(source,run.workspaceId,run.request,run.source)!==(run.attachedStamp ?? run.sourceStamp))
+      throw fail("原任务或项目的执行授权已变化，请重新核对接力安排。");
+    if (run.managerId && run.managerId!==run.original &&
+        (!run.managerStamp || run.managerStamp!==relayExecutionStamp(this.store,run.managerId) ||
+         relayExecutionLimit(this.store,run.managerId)==="read-only" && needsWrite(run.request)))
+      throw fail("接力主控的执行权限已变化或只读，请重新核对接力安排。");
+  }
   private valid(run:Run) {
     if (run.cardScope && this.cardScope(run)!==run.cardScope) throw fail("持卡记录、模型或执行授权已变化，请核对当前安排。");
     if (run.stopped || this.all().find(r=>r.request.operation===run.request.operation)?.stopped) throw fail("用户已停止后续工作。");
+    this.checkExecution(run);
     if (this.memberState(run.workspaceId,run.request)!==run.members) throw fail("项目、成员或权限已变化，请重新核对。");
     const manager = run.managerId && this.store.getTask(run.managerId);
     if (!manager || manager.remote || manager.archivedAt || !manager.lead || manager.workspaceId !== run.workspaceId || manager.topicId !== run.topic ||
@@ -225,8 +255,9 @@ export class ReleasePlans {
   }
   accepting(result:TaskResult) {
     const found = this.locate(result.taskId);
-    if (!found || found.role !== "fix" || found.run.stopped || !found.run.request.commit) return;
+    if (!found || found.run.stopped) return;
     this.valid(found.run);
+    if (found.role !== "fix" || !found.run.request.commit) return;
     const {run} = found;
     if (result.id !== run.basis || !run.snapshot || run.snapshot !== this.ops.snapshot(run))
       throw fail("修复文件与交付版本不一致，请退回并重新验证。");
@@ -415,10 +446,17 @@ export class ReleasePlans {
     run.queued=false;
     if (!session || !original || this.closedSource(original) || session.archivedAt || session.taskId!==original.id || session.writer!=="workbench" || !["idle","completed"].includes(session.status) ||
         !person || person.id!==run.messageId || person.retryId!==run.retryId || person.text!==run.request.request || original.holderSwitch ||
-        (original.lead?original.id:original.managerTaskId??undefined)!==run.managerId || original.topicId!==run.sourceTopic ||
+        original.managerTaskId!==run.sourceManager || original.topicId!==run.sourceTopic ||
         original.holderGeneration!==run.generation || !this.host.bots.localPeerTask(original.id) || workOrder(this.store,original.id) || isolatedOrderOwner(this.store,original.id)) {
       run.stopped=true;
       run.error="原会话、分工或消息已变化，未启动这次协作。";
+      this.save(run);
+      return;
+    }
+    try { this.checkExecution(run); }
+    catch (error) {
+      run.stopped=true;
+      run.error=reason(error);
       this.save(run);
       return;
     }
@@ -461,6 +499,7 @@ export class ReleasePlans {
         this.save(related);
       } else {
         if (related.stopped) throw fail("授权已撤销。");
+        this.checkExecution(related);
         if (related.queued) throw fail("原会话结束后会自动派卡。");
         if (!Object.keys(related.cards).length) return this.arrange(related);
         this.valid(related);
@@ -507,15 +546,19 @@ export class ReleasePlans {
         manager.workspaceId!==workspace.id || (manager.id===source.id ? this.closedSource(manager) : manager.column==="done" || manager.column==="review") || (source.topicId && source.topicId!==manager.topicId) ||
         workOrder(this.store,managerId))) throw fail("请选同项目、同专题中已启动的独立只读主控。");
     if (managerSession && resolve(this.store.getSession(managerSession)?.cwd ?? workspace.path)!==resolve(workspace.path)) throw fail("主控工作树与原任务不一致。");
+    const sourceStamp=this.sourceStamp(source,workspace.id,request,sessionId);
+    const managerStamp=managerId && managerId!==source.id ? relayExecutionStamp(this.store,managerId) : undefined;
     const members = this.memberState(workspace.id,request);
     const checkout = request.jobs ? {cwd:workspace.path,repository:"",branch:"",base:""} : this.ops.releaseCheckout(workspace.path,request);
     const run:Run = {...checkout, request, source:sessionId, original:source.id, workspaceId:workspace.id, topic:manager?.topicId ?? source.topicId ?? undefined,
-      managerId, managerSession, reused, cards:{}, proofs:{}, members, revision:"", authorizedAt:""};
+      managerId, managerSession, reused, cards:{}, proofs:{}, members, revision:"", authorizedAt:"",
+      generation:source.holderGeneration,sourceTopic:source.topicId,sourceManager:source.managerTaskId,sourceStamp,managerStamp};
     if (!request.jobs && this.ops.snapshot(run)) throw fail("授权文件已有未提交变更，请先隔离既有工作或调整清单。");
-    run.revision=hash([request,sessionId,checkout,source.holderGeneration,run.topic,managerId,managerSession,members]);
+    run.revision=hash([request,sessionId,checkout,sourceStamp,run.topic,managerId,managerSession,managerStamp,members]);
     for (const role of collaborationRoles(request)) await this.host.taskPlans.holderExecutor(request.members[role]!,{
       workspaceId:workspace.id,managerTaskId:managerId ?? null,executionPermission:writable(request,role)?"workspace-write":"read-only"
     },"lead");
+    this.checkExecution(run);
     if (raw.action==="preview") return {...this.view(run), preview:run.revision};
     if (person) {
       const latest=this.person(sessionId);
@@ -525,8 +568,6 @@ export class ReleasePlans {
       run.messageId=person.id;
       run.retryId=person.retryId;
       run.queued=true;
-      run.generation=source.holderGeneration;
-      run.sourceTopic=source.topicId;
     }
     if (raw.preview!==run.revision || this.memberState(workspace.id,request)!==members) throw fail("安排已变化，请核对当前分工。");
     const duplicate = this.all().find(r=>r.request.operation===request.operation);
@@ -556,9 +597,11 @@ export class ReleasePlans {
     if (this.all().some(r=>r.request.operation===request.operation && r.stopped)) throw fail("本次授权已撤销。");
     this.active.add(request.operation);
     try {
+      this.checkExecution(run);
       run.error=undefined;
       const isolate=!run.managerId && isolatedJobs(request) && await this.host.taskPlans.worktrees.cleanCollaborationBase(workspaceId,run.cwd);
       if (this.all().some(r=>r.request.operation===request.operation && r.stopped)) throw fail("本次授权已撤销。");
+      this.checkExecution(run);
       const original = this.store.getTask(run.original);
       const session = this.store.getSession(run.source);
       if (!original || !session || this.closedSource(original) || session.archivedAt || original.archivedAt || (original.botId ? this.host.bots.bot(original.botId).workspaceId : original.workspaceId)!==workspaceId || session.status==="running" ||
@@ -575,9 +618,13 @@ export class ReleasePlans {
           firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。"+reminder+
             (request.jobs ? "按分配的工作目录核对。版本变化用 git_history(operation=status) 对照改动；目录仍在变化时先说明阻塞和已确认的证据，等变更稳定后集中补验，不要反复退回同一张卡。" : "")+"原任务 "+original.id}
         },task=>{
+          this.checkExecution(run);
+          bindRelayExecution(this.store,run.original,task.id,undefined,run.source);
           freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId));
-          run.managerId=task.id; this.save(run);
-        });
+          run.managerId=task.id;
+          run.managerStamp=relayExecutionStamp(this.store,task.id);
+          this.save(run);
+        },()=>this.checkExecution(run));
         run.managerSession=result.session?.id;
       }
       run.managerSession ??= this.host.orchestration.teamSession(run.managerId!);
@@ -602,12 +649,24 @@ export class ReleasePlans {
       await this.host.taskPlans.propose(run.managerSession,{summary:"协作 · "+original.title.slice(0,48),operationKey:"release-"+request.operation,tasks},{
         deferStart:true, verifyTeam:()=>this.valid(run),
         bindCreated: created=>{
-          for (const entry of created) run.cards[entry.key as ReleaseRole]=entry.taskId;
+          this.checkExecution(run);
           if (run.reused && request.releases.length) {
             const current = this.store.getTask(original.id);
             if (!current || current.holderBot?.id!==request.members.publish || current.managerTaskId!==original.managerTaskId || current.topicId!==original.topicId ||
                 this.store.getSession(session.id)?.status==="running") throw fail("原卡归属或运行状态已变化。");
-            this.host.tasks.updateTask(original.id,{topicId:run.topic,managerTaskId:run.managerId});
+            // Only this synchronous, verified transfer may change the original authorization scope.
+            const attached=this.host.tasks.updateTask(original.id,{topicId:run.topic,managerTaskId:run.managerId});
+            if (!request.managerId) {
+              bindRelayExecution(this.store,run.original,run.managerId!,"attach-original",run.source);
+              run.managerStamp=relayExecutionStamp(this.store,run.managerId!);
+            }
+            run.attachedStamp=this.sourceStamp(attached,workspaceId,request,run.source);
+          }
+          for (const entry of created) {
+            bindRelayExecution(this.store,run.original,entry.taskId,undefined,run.source);
+            run.cards[entry.key as ReleaseRole]=entry.taskId;
+          }
+          if (run.reused && request.releases.length) {
             this.host.canvases.ensureManagementCards(original.id);
             this.host.canvases.canvasAddDependency(run.cards.git!,original.id);
             run.cards.publish=original.id;
@@ -694,6 +753,7 @@ export class ReleasePlans {
     const superseded=new Set(this.host.orchestration.results(run.cards.git!).map(result=>result.id));
     this.host.sharedContext.setPrerequisites(taskId,[...prior.filter(id=>!superseded.has(id)),basis]);
     if (!this.store.getItem(itemId)) await this.host.sessions.inbox.put(target.id,this.instruction(run,"publish")+" 推送验收编号 "+basis+"，提交 "+run.pushed,undefined,itemId,{purpose:"work"});
+    this.checkExecution(run);
     const item=this.store.getItem(itemId);
     if (item?.type!=="user" || item.delivery==="expired" || item.delivery==="unsent") throw fail("原卡续办未送达，请核对原会话。");
     if (!item.delivery) await this.host.sessions.inbox.turnSeen(target.id,item.seq);

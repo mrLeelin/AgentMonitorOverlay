@@ -14,10 +14,10 @@ describe("settings catalog", () => {
   it("matches settings by action and group without returning an unrelated field", () => {
     expect(matchingFields("chat", ["使用偏好", "回车"])).toEqual(["发送与开始快捷键"]);
     expect(matchingFields("safety", ["归档"])).toEqual(["归档确认"]);
-    expect(settingsPages(["自动放宽"]).map(p => p.id)).toEqual(["lead-permissions"]);
-    expect(settingsPages(["主控读写权限"]).map(p => p.id)).toEqual(["lead-permissions"]);
-    for (const term of ["默认权限", "模型权限", "工作区可写", "chrome", "playwright"]) {
-      expect(settingsPages([term]).map(p => p.label)).toContain("执行权限");
+    expect(settingsPages(["自动放宽"]).map(p => p.id)).toEqual(["chat"]);
+    expect(settingsPages(["主控读写权限"]).map(p => p.id)).toEqual(["chat"]);
+    for (const term of ["默认执行权限", "需要审批", "完全访问"]) {
+      expect(settingsPages([term]).map(p => p.label)).toContain("对话与快捷键");
     }
     expect(settingsPages(["外部插件"]).map(p => p.id)).toEqual(["plugins"]);
   });

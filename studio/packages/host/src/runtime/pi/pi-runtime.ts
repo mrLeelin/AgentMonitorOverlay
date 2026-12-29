@@ -8,7 +8,7 @@ import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHtt
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
-import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
+import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
@@ -37,6 +37,8 @@ type Queued = { itemId: Id; text: string; images: Image[]; stopVersion: number; 
 type Dialog = { requestId: string; method: string; itemId: Id; timer: NodeJS.Timeout | null };
 type Live = {
   conn: PiRpc;
+  launch?: { ref: string; restricted: boolean };
+  acknowledge?: () => void;
   transcript: PiTranscript;
   queue: Queued[];
   dialogs: Map<Id, Dialog>;
@@ -94,7 +96,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     const profile = this.profile(input.profileId);
     const options: SessionOptions = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "pi", { ...(profile.model ? { model: profile.model } : {}), ...(input.options ?? {}), permission: input.options?.permission ?? "full-access" });
-    this.checkAccess(input.taskId, options);
+    this.checkAccess(input.taskId, options, input.firstMessagePurpose, input.managedPeer?.startedBy);
     if (input.resumeFrom) throw unsupported("Pi 暂不支持接续 Studio 外的会话。");
     input.beforeStart?.();
     const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, ...input.managedPeer, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
@@ -272,6 +274,8 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       const live = await this.ensureLive(session);
       this.checkStopVersion(sessionId, stopVersion);
       if (live.inflight) throw unsupported("等 Pi 这一轮结束后再压缩上下文。");
+      const current = this.writable(sessionId);
+      this.checkAccess(current.taskId, current.options, undefined, current.startedBy);
       live.inflight = true;
       live.turnSeq++;
       live.compactEvents = false;
@@ -330,12 +334,14 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
     return profile;
   }
 
-  private checkAccess(taskId: Id | null, options: SessionOptions, purpose?: string): void {
+  private checkAccess(taskId: Id | null, options: SessionOptions, purpose?: string, startedBy?: Id): void {
     if (taskId && this.store.getTask(taskId)?.lead) {
       if (options.permission !== "read-only") throw unsupported("Pi 主控必须通过只读工具启动。");
       return;
     }
-    if (isTaskEffectivelyReadOnly(this.store, taskId)) throw unsupported("普通 Pi 会话不支持只读模式，请换用支持只读的渠道。");
+    const limit = nonCodexLimit(this.store, { taskId, options, startedBy });
+    if (limit === "read-only") throw unsupported("普通 Pi 会话不支持只读模式，请换用支持只读的渠道。");
+    if (limit && limit !== "full") throw unsupported("普通 Pi 会话无法限制在工作目录内，请换用支持标准开发的渠道。");
     if (options.permission && options.permission !== "full-access") throw unsupported("Pi 普通执行会话需要完全访问权限。");
     if (purpose === "inquiry") throw unsupported("Pi 不提供可核验的只读沙箱，不能接收只读询问；请选择支持只读的模型。");
   }
@@ -356,6 +362,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
   }
 
   private ensureLive(session: Session): Promise<Live> {
+    this.checkAccess(session.taskId, session.options, inTurn(session.status) ? currentMessagePurpose(this.store, session.id) : undefined, session.startedBy);
     const known = this.live.get(session.id);
     if (known?.conn.alive && !known.restart) return Promise.resolve(known);
     if (known?.inflight) return Promise.resolve(known);
@@ -363,8 +370,9 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
     if (starting) return starting;
     const create = (async () => {
       if (this.closing) throw new Error("Studio 正在关闭。");
-      this.checkAccess(session.taskId, session.options, inTurn(session.status) ? currentMessagePurpose(this.store, session.id) : undefined);
       if (known) await this.release(session.id);
+      session = this.writable(session.id);
+      this.checkAccess(session.taskId, session.options, undefined, session.startedBy);
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw unsupported("Pi 会话的工作目录已不存在。");
       const cwd = session.cwd ?? workspace.path;
@@ -399,6 +407,8 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       try {
         const state = await conn.request<Value>("get_state");
         if (live.startupError) throw unsupported(live.startupError);
+        if (state.sessionId === session.runtimeRef) live.launch = { ref: session.runtimeRef, restricted: lead };
+        else if (lead) throw unsupported("Pi 未确认只读主控会话标识，请重新启动会话。");
         live.model = modelId(state.model);
         live.effort = typeof state.thinkingLevel === "string" ? state.thinkingLevel : undefined;
         await this.applyOptions(session, live);
@@ -508,10 +518,18 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       const botParts = await this.botContextParts(sessionId);
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
-      this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined);
+      this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined, current.startedBy);
+      if (current.options.permission === "read-only" && (!live.launch?.restricted || live.launch.ref !== current.runtimeRef || live.startupError)) throw unsupported("原 Pi 进程未按只读主控启动，请新开只读主控会话。");
       const { prompt: promptText, bot, delivered } = this.livePrompt(current, live, [queued.itemId], queued.text, botParts);
       const guidance = live.amoMcp && !isManagedPeer(this.store, current) && !queued.text.trimStart().startsWith("/") ? missingWorkGuidance("pi", readExecutionPlanMode(this.store), promptText) : undefined;
+      const launch = live.launch;
+      const record = launch && captureExecution(this.store, current, this.profile(current.profileId), live.transcript.turnItemId(), {
+        mode: launch.restricted ? "read-only" : "full", sandbox: launch.restricted ? "pi-read-tools" : "pi-native", approval: "never", purpose,
+      }, { model: live.model, effort: live.effort }, this.updateItem.bind(this));
+      const acknowledge = () => record?.(launch?.ref === current.runtimeRef && !live.startupError);
+      live.acknowledge = acknowledge;
       const accepted = await live.conn.request<Value>("prompt", { message: [promptText, bot, guidance].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
+      acknowledge();
       delivered?.();
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);
       this.messagePurposeConsumed(sessionId, queued.itemId);
@@ -538,6 +556,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       this.appendItem(sessionId, { type: "notice", level: "warning", message: live.startupError }, { method: event.type, ...live.transcript.turnRef() });
     }
     if (event.type === "agent_start") {
+      if (live.inflight) live.acknowledge?.();
       live.seenStart = true;
       if (!live.inflight) {
         live.inflight = true;
@@ -556,6 +575,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
 
   private finishTurn(sessionId: Id, live: Live, error?: string): void {
     if (!live.inflight) return;
+    live.acknowledge = undefined;
     this.cancelDialogs(sessionId, live);
     const failure = error ?? (live.stopping ? undefined : live.transcript.failed());
     live.transcript.closeTurn(live.stopping ? "interrupted" : failure ? "failed" : "completed", failure);

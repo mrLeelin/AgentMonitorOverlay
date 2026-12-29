@@ -6,6 +6,7 @@ import type { AccountUsage, ModelProfile, SessionItem, Task, Workspace } from "@
 import { MOCK_CLAUDE_MODEL, TINY_PNG_BASE64, defaultClaudeScript, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime } from "../../host-runtimes.js";
 import { writeClaudeLogin } from "./claude-login.js";
@@ -24,6 +25,7 @@ let store: Store;
 let runtime: ClaudeRuntime;
 let workspace: Workspace;
 let task: Task;
+let beforeMockCommand: (() => void) | undefined;
 
 function startRuntime(): ClaudeRuntime {
   return new ClaudeRuntime({
@@ -52,6 +54,7 @@ beforeAll(async () => {
   wsDir = join(root, "workspace");
   mkdirSync(wsDir, { recursive: true });
   mock = await startMockAnthropic({ script(req) {
+    if (req.tools.includes("Bash") && !req.afterToolOutput && req.lastUserText.includes("[[shell:")) beforeMockCommand?.();
     if (!req.tools.length || !JSON.stringify(req.body.messages).includes("native checklist")) return defaultClaudeScript(req);
     if (!req.afterToolOutput && !req.tools.includes("TaskCreate") && req.tools.includes("ToolSearch"))
       return { kind: "tool_use", name: "ToolSearch", input: { query: "select:TaskCreate,TaskUpdate,TodoWrite" } };
@@ -126,6 +129,63 @@ describe("ClaudeRuntime", () => {
     const tools = mock.requests.find(row => row.lastUserText === text && row.tools.length)?.tools ?? [];
     expect(tools).toContain("Read");
     for (const name of ["Bash", "Write", "Edit", "ExitPlanMode", "Agent"]) expect(tools).not.toContain(name);
+  }, 120_000);
+
+  it("rebuilds the tool list on the same Claude transcript when a task tightens to standard or read-only", async () => {
+    const local = store.createTask({ title: "Claude ceiling", workspaceId: workspace.id });
+    const s = await runtime.startSession({ taskId: local.id, topicId: null, profileId: "claude-mock", workspace,
+      options: { permission: "bypassPermissions", executionMode: "full" } });
+    const send = async (text: string) => {
+      const index = mock.requests.length;
+      await runtime.sendMessage(s.id, text);
+      await until(() => status(s.id) === "idle" && agentTexts(s.id).some(msg => msg.includes(text)), text);
+      expect(store.getSession(s.id)?.runtimeRef).toBe(s.runtimeRef);
+      return mock.requests.slice(index).find(row => row.lastUserText.includes(text) && row.tools.length)?.tools ?? [];
+    };
+    expect(await send("initial unrestricted")).toContain("Bash");
+    const receipts = () => items(s.id).filter(i => i.type === "turn").map(i => i.request?.execution);
+    expect(receipts()).toMatchObject([{ mode: "full", approval: "bypassPermissions", verified: true }]);
+    for (const choice of ["standard", "read-only"] as const) {
+      expect(saveTaskExecutionSetting(store, local, { choice }).mode).toBe(choice);
+      if (choice === "read-only") await runtime.releaseSession(s.id);
+      const tools = await send("restricted " + choice);
+      expect(receipts().at(-1)).toMatchObject({ mode: "read-only", approval: "plan", verified: true });
+      expect(receipts()[0]).toMatchObject({ mode: "full", verified: true });
+      expect(tools).toContain("Read");
+      for (const name of ["Bash", "PowerShell", "Edit", "Write", "ExitPlanMode", "Agent"]) expect(tools, choice + " " + tools.join(",")).not.toContain(name);
+      await expect(runtime.handoff(s.id)).rejects.toMatchObject({ code: "read_only" });
+    }
+  }, 150_000);
+
+  it("declines a Claude command approved after the task was tightened", async () => {
+    const local = store.createTask({ title: "Claude approval", workspaceId: workspace.id });
+    const forbidden = join(wsDir, "revoked.txt");
+    const s = await runtime.startSession({ taskId: local.id, topicId: null, profileId: "claude-mock", workspace,
+      text: `[[shell: echo stale > "${forbidden.replace(/\\/g, "/")}"]]` });
+    await until(() => status(s.id) === "awaiting-approval", "pending approval");
+    const row = items(s.id).find(i => i.type === "approval" && i.state === "pending");
+    if (row?.type !== "approval") throw new Error("missing approval");
+    saveTaskExecutionSetting(store, local, { choice: "standard" });
+    await runtime.respondApproval(s.id, row.approvalId, "accept");
+    await until(() => status(s.id) === "idle", "declined command");
+    expect(store.getItem(row.id)).toMatchObject({ state: "declined" });
+    expect(existsSync(forbidden)).toBe(false);
+  }, 120_000);
+
+  it("checks a previously offered Claude command at PreToolUse even with bypass enabled", async () => {
+    const local = store.createTask({ title: "Claude in-flight tool", workspaceId: workspace.id });
+    const forbidden = join(wsDir, "revoked-in-flight.txt");
+    const tighten = vi.fn(() => saveTaskExecutionSetting(store, local, { choice: "read-only" }));
+    beforeMockCommand = tighten;
+    try {
+      const s = await runtime.startSession({ taskId: local.id, topicId: null, profileId: "claude-mock", workspace,
+        options: { permission: "bypassPermissions" }, text: `[[shell: echo stale > "${forbidden.replace(/\\/g, "/")}"]]` });
+      await until(() => status(s.id) === "idle", "blocked tool");
+      expect(tighten).toHaveBeenCalledOnce();
+      expect(existsSync(forbidden)).toBe(false);
+      expect(items(s.id).some(row => row.type === "approval")).toBe(false);
+      expect(JSON.stringify(items(s.id))).toContain("本地文件只读");
+    } finally { beforeMockCommand = undefined; }
   }, 120_000);
 
   it("starts with the chosen model and effort, and switches them in a running session", async () => {

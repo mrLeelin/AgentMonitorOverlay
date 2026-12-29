@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>任务权限 · AMO Studio 离线原型</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101419;--pane:#1b212a;--line:#323b49;--text:#edf2fa;--muted:#acb8c9;--faint:#94a3b7;--mint:#81e5cc;--warm:#ffd08d;--blue:#98caff;--safe:#8ce3c1}
+body{margin:0;font:15px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--text);background:var(--bg)}
+[hidden]{display:none!important}
+h1,h2,h3,p,dl,dd,blockquote{margin:0}h1,h2,h3,b,strong{font-weight:600}
+h1{font-size:28px;letter-spacing:.3px;line-height:1.42}h2{font-size:19px;line-height:1.45}h3{font-size:15px}
+p,dt,small,.muted{color:var(--muted)}small{font-size:13px}strong{color:var(--mint)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+button,textarea,input{font:inherit;color:inherit}button{font-size:14px;font-weight:500;line-height:1.5;border:1px solid #414e5f;border-radius:9px;background:#27313e;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;min-height:37px;cursor:pointer}
+button:not(:disabled):hover{background:#324151;border-color:#627484}button:disabled{opacity:.48;cursor:default}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+.primary{background:var(--mint);border-color:var(--mint);color:#0c322a;font-weight:650}.primary:not(:disabled):hover{background:#a7f6e3;border-color:#a7f6e3}
+.quiet,.nav{border-color:transparent;background:transparent;color:var(--muted);padding:6px 9px}
+.quiet:not(:disabled):hover,.nav:not(:disabled):hover{background:#ffffff0b;border-color:transparent;color:#eef5ff}
+.link{color:var(--mint)}.small{min-height:30px;font-size:13px;padding:4px 8px}
+.row,.stack,.actions,.top .wrap,.brand,.identity,.person,.hint,.card,.tools,.tag,.navline,.state,.modes,.choice,.result,.helper,.secondary{display:flex;align-items:center;gap:10px}
+.row,.actions,.top .wrap,.secondary{justify-content:space-between}.row,.actions,.tools,.secondary{flex-wrap:wrap}.stack{flex-direction:column;align-items:stretch}
+.wrap,main{width:min(1040px,calc(100% - 72px));margin:auto}.top{border-bottom:1px solid #29313a;background:#13181f}
+.top .wrap{min-height:65px}.brand{gap:10px;font-size:16px;letter-spacing:.25px}.brand img{width:27px;height:27px}
+.brand small{font-size:14px;border-left:1px solid #414b5a;padding-left:15px;margin-left:5px}
+.offline{font-size:13px;color:var(--muted);display:flex;gap:7px;align-items:center}.offline svg{color:var(--mint);width:16px}
+main{padding:34px 0}.intro{margin-bottom:25px;gap:15px}.intro p{margin-top:6px;color:var(--muted);font-size:14px}
+#project{background:#1a212b;border-color:#35404d;min-height:42px;padding:8px 12px;gap:9px}#project:hover{background:#24313b}#project svg:first-child{color:var(--mint)}
+#project svg:last-child,#badge svg:last-child{width:15px;height:15px}.divider{height:15px;width:1px;background:#405061;margin:0 2px}
+.layout{display:grid;grid-template-columns:207px minmax(0,1fr);gap:20px;align-items:start}
+aside,.workspace,dialog{border:1px solid var(--line);border-radius:17px;background:var(--pane)}
+aside{background:#171c24;padding:15px 10px 10px}
+.navline{justify-content:space-between;padding:2px 12px 11px;color:var(--faint);font-size:13px}
+nav{display:grid;gap:4px}.nav{justify-content:flex-start;text-align:left;gap:12px;color:#ced7e4;min-height:46px;padding:9px 12px}
+.nav svg{color:#a6b6c9}.nav[aria-pressed=true]{color:var(--mint);background:#1b3937;border-color:#2e5c55;font-weight:600}
+.nav[aria-pressed=true] svg{color:var(--mint)}.nav[aria-pressed=true]:after{margin-left:auto;content:"";background:currentColor;width:6px;height:6px;border-radius:50%}
+summary{cursor:pointer;list-style:none;color:var(--muted);font-size:13px}summary::-webkit-details-marker{display:none}
+summary:after{content:"";height:6px;width:6px;border-bottom:1.6px solid;border-right:1.6px solid;display:inline-block;transform:rotate(45deg);margin:0 3px 3px 9px}
+details[open]>summary:after{transform:rotate(225deg);margin-bottom:0}summary:hover{color:var(--mint)}
+#more{border-top:1px solid #303844;margin-top:12px;padding-top:6px}#more:not([open]) #extra{display:none}#more>summary{padding:9px 12px}#extra .nav{font-size:13px;min-height:36px;padding:6px 12px}
+.workspace{padding:24px 26px 22px;min-width:0;box-shadow:0 10px 28px #00000012}
+.identity{gap:13px;min-width:0}.tile{width:44px;height:44px;display:grid;place-items:center;background:#273440;color:#b2cff3;border:1px solid #34495f;border-radius:13px;flex:none}.tile svg{width:24px;height:24px}
+.identity small{display:block;margin-top:3px}.state{gap:6px;border-radius:8px;color:#c1ccda;background:#2b3440;padding:4px 10px;line-height:1.6;font-size:13px}
+.state:before,.dot{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:currentColor;flex:none}
+.state.active{color:var(--mint);background:#173936}.state.warn{color:var(--warm);background:#443426}
+.body{margin:20px 0 18px;padding-top:18px;border-top:1px solid var(--line)}
+.body:empty{display:none}.body p,.hint p,.result p,.helper,.guide p{font-size:14px}
+.hint{gap:12px;align-items:flex-start}.hint>svg,.result>svg{margin-top:2px;color:var(--mint)}
+.hint p,.result p{margin-top:3px}.result{align-items:flex-start;padding:13px 15px;border-radius:10px;background:#152e2c;border:1px solid #285149;gap:10px}
+.result b{color:var(--mint)}.result p{color:#c0d1cf}.result.warn{background:#302921;border-color:#564536}.result.warn b,.result.warn>svg,.warn{color:var(--warm)}
+#result:empty,#roster:empty,#notice:empty,#sent:empty,#flag:empty,#explain:empty,#other:empty,#extraTools:empty,#monitor:empty,#support:empty,#hint:empty{display:none}
+#sent{white-space:pre-wrap;overflow-wrap:anywhere;background:#293645;margin:0 0 15px auto;border-radius:12px 12px 4px 12px;padding:10px 14px;width:fit-content;max-width:92%;font-size:14px;max-height:132px;overflow:auto}
+#roster{margin-top:13px}.card{padding:12px 0;gap:11px;flex-wrap:wrap}.card+.card{border-top:1px solid #303947}
+.card .who{flex:1;min-width:130px}.card b{font-size:14px}.card small{display:block;color:var(--muted)}.card .sub{font-size:13px;color:var(--muted)}
+.bot-avatar{display:inline-grid;flex:none;place-items:center;overflow:hidden;border-radius:50%;background:hsl(var(--avatar-hue) 39% 87%);color:hsl(var(--avatar-hue) 51% 22%);vertical-align:middle}
+.bot-avatar svg{width:78%;height:78%}.person{display:inline-flex;gap:7px;vertical-align:middle}.chip{display:grid;place-items:center;border-radius:50%;background:#2b394a;color:#b4c8e2;width:34px;height:34px}
+.mode,.tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:4px 9px;border-radius:7px;line-height:1.55}
+.m0{--c:var(--safe);--t:#173731;--b:#326255}.m1{--c:var(--blue);--t:#1d324a;--b:#345578}.m2{--c:var(--warm);--t:#412e21;--b:#725039}
+.mode,#badge{color:var(--c);background:var(--t);border:1px solid var(--b)}.mode svg{width:15px;height:15px}.tag{background:#2a3340;color:#cfdaea}
+#badge{font-weight:600;padding:8px 11px;gap:8px}#badge:not(:disabled):hover{border-color:var(--c)}#badge:disabled{opacity:1;background:#37302b;border-color:#664e39;color:var(--warm)}
+#composer{margin-top:19px;border-radius:13px;background:#11171e;padding:14px;border:1px solid #3e4c5d}
+#composer:focus-within{border-color:#619c91}
+#message{resize:vertical;width:100%;height:67px;min-height:50px;max-height:180px;border:none;background:transparent;padding:1px 4px;outline:none;line-height:1.6}
+#message::placeholder{color:#8997a9}#composer.busy{background:transparent;border:0;border-radius:0;border-top:1px solid var(--line);padding:16px 0 0}
+#flag{font-size:13px;margin:0 0 9px;color:var(--warm)}.modes{gap:8px;flex-wrap:wrap}.modes small{color:#c2cddc}
+#send{display:flex;align-items:center;gap:9px;flex-wrap:wrap}#send .primary{min-width:86px}
+#other{margin:13px 0 -4px}.secondary{gap:6px 12px}.secondary small{flex:1;min-width:185px}
+#notice{color:var(--mint);margin:13px 0 0;font-size:14px}#notice.warn{color:var(--warm)}
+#support:not(:empty){border-top:1px solid var(--line);margin-top:14px;padding-top:9px}.guide{display:flex;align-items:flex-start;gap:10px;margin:16px 5px 0;color:var(--muted)}.guide>svg{margin-top:3px;color:var(--faint)}
+.guide>div{flex:1}.guide b{font-weight:500;color:#d2dce7}.guide .quiet{flex:none;margin-top:-2px}
+.bottom{margin:23px 1px 0;padding-top:15px;border-top:1px solid #29313a;display:flex;justify-content:space-between;gap:11px;align-items:center}.bottom small{color:var(--faint)}
+#monitor{margin-top:15px;padding:14px 17px;border:1px solid var(--line);border-radius:12px;background:#161d26}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 20px}dl div{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}dd{text-align:right;overflow-wrap:anywhere}
+.tools{gap:7px;margin-top:13px}.tools button{font-size:13px;padding:6px 9px;min-height:33px}
+dialog{width:min(490px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto;overscroll-behavior:contain;box-shadow:0 25px 100px #0009;padding:23px;color:var(--text)}
+dialog::backdrop{background:#060a10ba}
+dialog header{margin-bottom:10px}dialog p,dialog blockquote,.box,.box summary{font-size:14px}dialog p+p{margin-top:7px}dialog .tools{justify-content:flex-end;border-top:1px solid var(--line);padding-top:17px;margin-top:18px;gap:10px}
+dialog .tools button{font-size:14px;padding:8px 14px}dialog header .quiet{padding:5px;min-width:33px;min-height:32px}
+.options{display:grid;gap:9px;margin-top:16px}.options button{background:#161c24;justify-content:flex-start;padding:12px 13px;text-align:left;gap:13px}
+.options button[aria-pressed=true]{background:var(--t,#153831);border-color:var(--b,#428677)}
+.options button>svg{color:var(--c,var(--mint));height:21px;width:21px}
+.options button>span:not(.mode){flex:1}.options button>.mode{flex:none}.options b,.options small{display:block}.options b{font-size:15px;color:var(--c,var(--text))}.options small{font-size:13px;margin-top:2px;color:#c2ccda}
+.options button[aria-pressed=true] svg:last-child{width:17px}.box,blockquote{margin:14px 0 0;background:#121920;border:1px solid #2d3745;padding:13px;border-radius:11px;overflow-wrap:anywhere}
+blockquote{white-space:pre-wrap;max-height:115px;overflow:auto}.box p{font-size:13px;margin-top:6px}
+.box .item{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.item+.item{margin-top:11px;border-top:1px solid var(--line);padding-top:11px}.box+button,.box+p,.options+p,.options~button,blockquote+p{margin-top:12px}
+.choice{padding-top:10px;align-items:flex-start;cursor:pointer}.choice input{flex:none;width:16px;height:16px;accent-color:var(--mint);margin:3px 0}
+@media(max-width:930px){
+.wrap,main{width:calc(100% - 40px)}.layout{grid-template-columns:176px minmax(0,1fr);gap:13px}.workspace{padding:20px}
+.nav{gap:9px;padding:8px}#send .primary{min-width:0}.guide{flex-wrap:wrap}
+}
+@media(max-width:780px) {
+main{padding-top:20px}.intro{margin-bottom:16px;gap:12px}.intro h1{font-size:24px}.top .wrap{min-height:55px}
+.layout{display:flex;flex-direction:column;gap:15px}.layout>*{width:100%}
+aside{border:none;background:none;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px}.navline{order:1;padding:0}.navline .counter{display:none}
+nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}#tabs{order:3}#more{order:2;border:0;padding:0;margin:0 0 0 auto}
+#more[open]{width:100%;order:4}#more>summary{padding:2px 3px}#extra{margin-top:8px}
+.nav{justify-content:center;gap:6px;padding:7px 3px;background:#1b222c;border-color:#303947;min-height:40px;font-size:14px}
+.nav[aria-pressed=true]:after{display:none}.nav svg{width:16px}#extra .nav{padding:6px 2px}#project{font-size:13px;padding:5px 10px;min-height:35px}
+.bottom{margin-top:16px;padding-top:10px}.bottom button{flex-shrink:0}
+}
+@media(max-width:560px) {
+.wrap,main{width:calc(100% - 28px)}.brand{font-size:14px;gap:6px}.brand img{width:22px;height:22px}.brand small{padding-left:9px;font-size:13px}
+.offline{font-size:12px}.offline .long{display:none}.intro h1{font-size:22px}.workspace{padding:16px;border-radius:14px}
+h2{font-size:17px}.tile{width:35px;height:35px;border-radius:10px}.identity{gap:9px}.state{font-size:12px}.nav{font-size:13px}
+#composer{padding:11px;margin-top:15px}#badge{font-size:13px;min-height:35px;padding:7px 9px}#send button{font-size:13px;padding:7px 10px}
+.body{padding-top:14px;margin:15px 0}.actions{gap:10px}#send{margin-left:auto}.guide{margin:13px 1px 0;gap:7px}.guide p,.body p,.hint p,.result p{font-size:13px}
+dialog{padding:16px}dialog .tools button{padding:8px 10px}.card{gap:8px}.card .who{min-width:110px}.card .sub{display:none}
+#message{font-size:16px}dl{grid-template-columns:1fr}.result{padding:11px}.secondary small{min-width:140px}.bottom small{font-size:12px}
+}
+@media(max-width:400px){.nav{gap:4px}.nav svg{width:14px}.tile{display:none}.actions #send{gap:6px}.mode{padding:4px 7px}#badge{gap:5px}}
+@media(max-width:359px){.nav svg{display:none}.options button{gap:8px;padding:11px 9px}.options button>svg{width:17px}.options button>.mode{font-size:12px;padding:3px 6px}.guide .quiet{width:100%}.card .who{min-width:92px}.mode svg{display:none}.identity small{max-width:168px}.nav{font-size:12px}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<div class="brand"><img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADqUlEQVR4nMxXS0wTYRCe3VqBGnwFQio28ZEgpFYiLwkBNCFRYkAhBo3Go4JoUBC8KTHhwM1ojEHg4E3CQyiCFw+CoITEFMRaQTwQgrBB6otqoZTuulN2l+12226JpHzJn/13dma+2dn5/3+WhBCDhBBjk/jGbrfrwtRk0YjZrJcqJhoMFpU6/B4ogMu5eNOXDxroQbVaM+AVgNNpz2huanlRXX17u5zTpKTkJVbHw1gODof9HIvaoSHTZukzrVbrOnW6wM76yeX9iDJAFtXVPYrkFaXGBQWFdlAAlwsGUtPSHBQ1o5I+oyhK9bzTqKmqrExnbz0DMJvNW1EByXv7+h/SND0odcxGPRUoAI1GM8V+Sn15RUWGWE6SZPqx7Kwy5BB/nk1yTpA8LEzTDGsEBsFePOzZT4OXMqnuxloFvnDw/P0YEsgagmAKAYgo/9qMlWGIDrba73xsKp+FAAiYASRXAdlHEHA5MDmCiEJdtEHbQNpCAHq9/mVefv5Caek1GxbcqgJZAwTEQbBgbdy2HNAnLkEscuRaVeOAm5BKBRmoyBWRG4kXHswpe3M5MNaRpzeixRxqNehkNyK5yuViXCO5ty3H4bGUFRUhjx2R4VB7NQd0Mdug0WgCY99nt/xi7iE4cWQffJ9fhI7eUXg9PKnYZ1DL8GyOHlISdkHMzi1QeiZFkJ/M2A8Je6MhM1EH8XuCS1hQGZj7/VeYT3+zCfOftiVhPv9nEYJBUAG094yBiiDdGWh99UmQt7Fzy8Qs/LItwvvxgEt/7QEgFpaW4VnvGMz+WM1Gj2kCxiatkByvhVH2um4BIMHdS0dhxmoD0xjlHhQ7Tz6gheLCZLcOL1uXANB5Q4cJ8rLiID9zZfDAoLr7x4Mi9wpAbqPAzUS8nhs6h6Dr7Rd3NnBQczZB7g3GKvWPm534pBUCwE7mVlXlk9jY3cvijgUPlpVzYBX4lt1vcIyDP6CtmLy9reUDNj14NPNBCPuAxWI53t3VFYEdC02DjpfjqQYM+GeSZYdxty0HfHMkx4YEuXh5wI0Ij1QX0NkMA43SlPpgtqIu2ig5jhUVIeeomBv/FRuzI8IGkuvhRDKYCtSS8+CrXerTbwCOBTvFz7F7BUkDKe3nfYH/v+BbfDGwAPFqMBjmvQJIPJxaX3Kl9Hr947pIOcfT018Vb1pGY4eGJxMDuyHsuJxOWvjDIsQKmLqR4XclYREardRY6a8Zn37xUhP7cDjpVnHHRUCIEfJV8A8AAP//r5rKCQAAAAZJREFUAwCrx7AOu5X2EAAAAABJRU5ErkJggg=="><b>AMO Studio</b><small>任务权限</small></div>
+<span class="offline"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM8 12l3 3 5-6"/></svg>离线原型<span class="long">不会发送消息或修改文件</span></span>
+</div></header>
+<main>
+<header class="intro row">
+<div><h1>谁能改项目文件？</h1><p id="subtitle"></p></div>
+<button id="project" data-action="project" aria-haspopup="dialog" title="切换演示项目"></button>
+</header>
+<div class="layout">
+<aside>
+<div class="navline"><span>体验场景</span><span class="counter" id="index"></span></div>
+<nav id="tabs" aria-label="六种做法"></nav>
+<details id="more"><summary>更多演示</summary><nav id="extra" aria-label="更多演示"></nav></details>
+</aside>
+<div>
+<section class="workspace" aria-labelledby="title">
+<header class="row"><div class="identity"><span id="symbol"></span><div><h2 id="title"></h2><small id="context"></small></div></div><span class="state" id="phase" role="status"></span></header>
+<div class="body" id="body">
+<div id="sent"></div>
+<div id="result" aria-live="polite"></div>
+<div id="roster"></div>
+<div id="other"></div>
+</div>
+<div id="composer">
+<textarea id="message" aria-label="消息" rows="2" maxlength="1200" autocomplete="off" placeholder="输入消息…"></textarea>
+<div id="flag"></div>
+<footer class="actions">
+<div class="modes"><button id="badge" data-action="menu" aria-haspopup="dialog" aria-controls="sheet"></button><small id="role"></small></div>
+<div id="send"></div>
+</footer>
+</div>
+<p id="notice" role="status"></p>
+<div id="support"></div>
+</section>
+<div id="guide" class="guide"></div>
+<div id="monitor"></div>
+</div>
+</div>
+<footer class="bottom"><small>场景决定演示动作，文字可改。刷新会清空本页记录。</small><button class="quiet small" data-action="reset" id="reset">重置全部</button></footer>
+</main>
+<dialog id="sheet" aria-labelledby="heading"></dialog>
+
+<script>
+// 只在本页模拟。角色、实际回合、任务与下级授权分开记录，变更都经同一入口。
+const modes = ['只读','标准开发','完全访问']
+const hints = ['只能查看和分析，不能修改项目或派出可写任务。','可以修改工作目录内的文件，超出范围先问你。','可以联网和读写项目外文件，执行命令无需逐条批准。']
+const keys = ['read','standard','full']
+const symbols = ['eye','edit','unlock']
+const projects = [
+  {name:'小游戏',title:'修复登录按钮',icon:'game',mode:1,bot:2},
+  {name:'相册',title:'修复图片预览',icon:'photo',mode:0,bot:1},
+  {name:'绘图工具',title:'修复画笔颜色',icon:'edit',mode:2,bot:2},
+  {name:'笔记本',title:'修复笔记搜索',icon:'book',mode:1,bot:0}
+]
+const examples = {
+  self:['我开卡','plus','想限制文件改动？点输入框左下角的权限，试试切到只读。'],
+  robot:['机器人开卡','bot','第一次独立开工需要你点头。以后同一机器人在这个项目接到同类委托，发送后就能开工。'],
+  upgrade:['我升级主控','up','升级后原卡和成果都保留。主控负责分工与验收，原卡的额外权限不会转给别人。'],
+  lead:['主控派工','tree','点「派工」看看两张卡分别能做什么。再把任务改成只读，观察修复卡。'],
+  botlead:['机器人派工','lead','允许机器人带队和允许它独立开工分开记。带队后，它和其他主控遵守同样的派工规则。'],
+  collab:['机器人协作','people','先试「添加协作」，再试「安排接力」。接力排队时可以把原任务改为只读。'],
+  scope:['派工范围','tree','派一张开发卡，再选完全访问。对比只改本任务、包含已有卡、包含后续卡和两者都选。'],
+  approval:['命令审批','terminal','把标准开发改为完全访问，观察之前的命令。也可以改为只读，让旧审批失效。'],
+  ancestor:['上级只读','lock','上级要求只读。试着放宽本任务，或直接发送一条消息。'],
+  stop:['撤回授权','stop','把完全访问收紧到标准开发，尝试原工具写入，再模拟后台进程停止。'],
+  exception:['项目例外','shield','给只读项目中的这项任务提高权限，再改动项目默认，看看旧授权会不会自己恢复。'],
+  channel:['切换渠道','swap','本会话曾单独收紧到标准开发。切换渠道、发送消息、重开，核对能否保留限制。']
+}
+const ids=Object.keys(examples)
+const primary=ids.slice(0,6)
+const accessName=k=>k==='robot'?'独立开工':'带队'
+const project=s=>projects[s.sample]
+const messageFor=s=>s.id==='ancestor'?'请检查最近的改动。':s.id==='channel'?'请核对项目资源清单。':s.id==='collab'?'请安排修复，完成后交给另一位机器人复查。':(s.id==='botlead'?'请你带队，':s.lead?'请安排分工，':'请')+s.title+((s.lead||s.id==='botlead')?'，修好后安排只读复查。':'。')
+function initial(id,sample=0,grants={},round=0) {
+  const scope=primary.includes(id),p=projects[sample],busy=id==='approval'||id==='stop'
+  const s={id,sample,grants,round,lab:!scope,title:round?'检查修复后的效果':p.title,project:scope?p.mode:id==='exception'?0:1,
+    choice:['stop','channel'].includes(id)?2:null,lock:id==='ancestor',pin:id==='channel'?1:null,expired:false,revision:1,
+    stage:['self','robot','botlead'].includes(id)?'draft':'idle',lead:['lead','scope'].includes(id),promoting:false,
+    turn:busy?{mode:id==='approval'?1:2,verified:true,originalTool:id==='stop'}:null,pending:id==='approval',channel:0,background:id==='stop',
+    stopping:false,loan:false,queue:null,cancelled:false,card:null,future:null,futureExpired:false,review:'',roundDone:false,
+    sent:'',draft:'',panel:null,proposal:null,note:'',warn:false}
+  s.draft=messageFor(s)
+  return s
+}
+const level=s=>s.lock||s.expired?0:s.choice??s.project
+const isRobot=s=>['robot','botlead'].includes(s.id)
+const botCap=s=>isRobot(s)||s.id==='collab'?project(s).bot:2
+const work=s=>s.lead?0:Math.min(level(s),s.pin??2,s.id==='robot'?botCap(s):2)
+const nextCard=s=>s.futureExpired?0:Math.min(level(s),s.future??s.project,botCap(s))
+const cardMode=s=>s.card&&!s.card.expired?Math.min(level(s),s.card.mode,botCap(s)):0
+const taskSource=s=>s.lock?'上级要求只读':s.expired?'原例外待确认':s.choice===null?'跟随项目':'单独设置'
+const turnLabel=t=>!t?'尚未开始':!t.verified?'权限未核实':t.coord?'仅协调':modes[t.mode]
+const cardLabel=s=>s.card?modes[cardMode(s)]+(s.card.expired?' · 待确认':s.card.fixed?' · 固定':''):'无'
+const nextLabel=s=>s.lead&&level(s)?'仅协调':modes[work(s)]
+const grantKey=(s,id=s.id)=>[s.sample,'小禾',id].join('/')
+const granted=(s,id=s.id)=>!!s.grants[grantKey(s,id)]
+const manages=s=>s.lead||s.id==='collab'
+const canAssign=s=>s.lead&&nextCard(s)>0&&!s.card&&!s.review&&!s.stopping&&(!s.turn||s.turn.verified&&s.turn.coord&&s.turn.dispatch>=nextCard(s))
+const allowScope=s=>s.lead
+function preview(s,a) {
+  const kind=a==='unpin'?'pin':a==='single'?'single':a.startsWith('project')?'project':a==='resume'?'resume':'task'
+  const pick=a==='inherit'?null:['reconfirm','single','unpin','resume'].includes(a)?level(s):a==='projectRead'?0:a==='projectStandard'?1:keys.indexOf(a)
+  const requested=a==='reconfirm'?s.choice:pick
+  const target=kind==='resume'?Math.min(nextCard({...s,futureExpired:false,future:null}),s.card?.mode??2):requested??s.project
+  return {kind,pick:requested,target,revision:s.revision,existing:false,future:false}
+}
+function apply(s,p) {
+  if (p.revision!==s.revision) return {...s,proposal:null,panel:null,note:'旧确认已失效，请按最新设置重新选择。',warn:true}
+  const t={...s,proposal:null,panel:null,revision:s.revision+1,note:'已保存任务权限。',warn:false}
+  if (p.kind==='project') {
+    t.project=p.target
+    if (!t.project&&s.choice>0) t.expired=true
+    t.note=t.expired?'旧例外已失效，须重新确认或恢复跟随项目。':'已更新项目默认权限。'
+  } else if (p.kind==='pin') {
+    t.pin=null
+    t.note='已解除本会话的单独限制。'
+  } else if (p.kind==='single'||p.kind==='resume') {
+    if (s.card) t.card={...s.card,mode:p.target,expired:false,running:p.kind==='resume'}
+    else if (p.kind==='resume') { t.future=p.target;t.futureExpired=false }
+    t.note=s.card?'只重新授权了当前修复卡。':'已重新允许后续派工，旧卡不变。'
+  } else {
+    t.choice=p.pick
+    t.expired=false
+    if (s.lead&&p.target>0) {
+      if (p.existing&&s.card&&!s.card.fixed) t.card={...s.card,mode:Math.min(p.target,botCap(s)),expired:false}
+      if (p.future) {t.future=Math.min(p.target,botCap(s));t.futureExpired=false}
+      t.note=p.existing||p.future?'只调整了选中的范围，主控仍只负责协调。':s.futureExpired?'只恢复了本任务。原派工授权仍已撤回。':'只改了本任务，未给其他卡提高权限。'
+    }
+  }
+  if (!level(t)) {
+    if (s.card) t.card={...s.card,expired:true,running:false}
+    if (s.lead) t.futureExpired=true
+    if (s.queue!==null) {t.queue=null;t.cancelled=true}
+  } else {
+    if (t.queue!==null) t.queue=Math.min(t.queue,nextCard(t))
+    if (level(t)<level(s)) {
+      if (t.card&&!t.card.expired) t.card={...t.card,mode:cardMode(t)}
+      if (manages(t)&&!t.futureExpired) t.future=nextCard(t)
+    }
+  }
+  if (level(t)<level(s)||work(t)<work(s)||cardMode(t)<cardMode(s)) {
+    t.pending=false
+    const childWriting=!!s.card?.running&&cardMode(t)<cardMode(s)
+    if (childWriting) t.card={...t.card,running:false,expired:true}
+    t.stopping=!!(s.background||s.turn&&s.turn.mode>work(t)||childWriting)
+    t.note=(s.pending?'原命令审批已失效。':'')+(t.cancelled?'原接力已取消，不会自动重试。':t.stopping?'已阻止新的越界操作。':'已收紧为'+modes[level(t)]+'。')
+  } else if (s.pending) t.note='旧命令还在等你决定，没有自动批准。'
+  return t
+}
+function promote(s) {
+  const t={...s,lead:true,promoting:false,stage:'idle',turn:null,roundDone:false,sent:'',futureExpired:!level(s),note:''}
+  return {...t,draft:messageFor(t)}
+}
+function start(s) {
+  return {...s,stage:'idle',sent:s.draft.trim(),draft:'',roundDone:false,turn:{mode:work(s),verified:true,coord:s.lead,dispatch:s.lead?nextCard(s):0}}
+}
+function assign(s,mode) {
+  return {...s,card:{mode,running:!s.lab,fixed:false,expired:false},review:s.lab?'':'wait',queue:null,cancelled:false,
+    sent:s.sent||s.draft.trim(),draft:'',note:s.lab?'已派出开发卡。调整本任务不会自动给它增加权限。':''}
+}
+function blocked(s) {
+  if (!level(s)) return s.id==='collab'?'原任务只读，不能通过接力安排别人修改。':'整项任务只读，不能派出需要修改文件的任务。'
+  if (s.futureExpired) return '之前的派工授权已撤回，重新授权后才能安排修复。'
+  if (!botCap(s)) return '这个项目只允许机器人查看，修复没有开始。'
+  if (!nextCard(s)) return '当前例外只给了本任务。下级没有改动项目的权限。'
+  return '本次工作没有获得该派工权限。'
+}
+function launchBot(s) {
+  const t={...s,grants:{...s.grants,[grantKey(s)]:true},panel:null,stage:'idle'}
+  if (t.id==='botlead') return {...t,lead:true,sent:t.draft.trim(),draft:'',note:''}
+  return start(t)
+}
+
+function change(s,a) {
+  const t={...s,note:'',warn:false}
+  const deny=note=>({...t,note,warn:true})
+  if (a==='cancel') return {...t,proposal:null,panel:null,note:s.panel==='auth'?'已取消，保留草稿，没有开工。':s.proposal?'已取消，保留当前权限。':s.note,warn:s.warn}
+  if (s.proposal) {
+    if (a==='confirm') return apply(t,s.proposal)
+    if (a==='other'&&s.proposal.revision===s.revision) return {...apply(t,preview(t,'read')),proposal:s.proposal}
+    if (['existing','future'].includes(a)&&allowScope(s)&&s.proposal.kind==='task'&&s.proposal.target>0&&(!s.card?.running||a!=='existing')&&
+      (a!=='existing'||s.card&&!s.card.fixed)) return {...t,proposal:{...s.proposal,[a]:!s.proposal[a]}}
+    return s
+  }
+  if (a==='auth'&&s.panel==='auth'&&isRobot(s)&&s.stage==='draft') return launchBot(t)
+  if (a.startsWith('revoke-')&&s.panel==='access') {
+    const id=a.slice(7)
+    return {...t,grants:{...s.grants,[grantKey(s,id)]:false},note:'已撤销'+accessName(id)+'授权。下次同类委托会再询问。'}
+  }
+  if (a==='project'||a==='access') return {...t,panel:a}
+  if (s.stopping) {
+    if (a==='probe') return deny('已拒绝原工具的写入，旧权限不能再用。')
+    if (a!=='stop') return deny('原操作尚未停止，暂不能启动工作。')
+    const stopped={...t,turn:null,background:false,stopping:false,roundDone:true}
+    return s.promoting?promote(stopped):{...stopped,note:'已核实原操作停止。不会撤销已完成的修改。'}
+  }
+  if (a==='menu') return {...t,panel:'menu'}
+  if (keys.includes(a)||['inherit','reconfirm','unpin','projectRead','projectStandard','single','resume'].includes(a)) {
+    if (s.lock) return {...deny('上级任务要求只读，当前任务不能放宽。'),panel:null}
+    if (a==='reconfirm'&&!s.expired||a==='unpin'&&s.pin===null||a==='single'&&(!s.card?.fixed||!level(s))) return s
+    const p=preview(s,a)
+    if (a==='resume'&&(!p.target||s.card?.fixed)) return deny('当前没有可恢复的派工授权。')
+    if (p.kind==='task'&&p.target===level(s)&&!s.expired&&!allowScope(s)&&p.pick!==null) return {...t,panel:null,note:'权限没有变化。'}
+    if (p.kind==='task'&&p.target<level(s)&&!s.turn&&!s.pending&&!s.card&&!s.lead&&s.queue===null&&!s.background) return apply(t,p)
+    return {...t,panel:null,proposal:p}
+  }
+  if (a==='again') return initial(s.id,s.sample,s.grants,s.round+1)
+  if (a==='file'&&s.stage==='draft') return s.draft.trim()?{...t,stage:'todo'}:deny('请先写下任务。')
+  if (a==='sendBot'&&s.stage==='draft') {
+    if (!s.draft.trim()) return deny('请先写下要交办的事。')
+    if (!botCap(s)&&s.id==='robot') return deny('这个项目只允许机器人查看，没有创建修复任务。')
+    return granted(s)?launchBot(t):{...t,panel:'auth'}
+  }
+  if (a==='promote'&&!s.lead&&!s.promoting) return s.turn?{...t,promoting:true}:promote(t)
+  if (a==='cancelUpgrade') return {...t,promoting:false,note:'取消交接。原任务继续执行。'}
+  if (a==='loan') return {...t,loan:!s.loan,note:s.loan?'已移除协作。原任务权限不变。':''}
+  if (a==='queue'||a==='deliver') {
+    if (s.id!=='collab'||s.card||s.review) return s
+    if (!nextCard(s)) return deny('已拦截这次接力，没有新建修复卡。')
+    if (a==='queue'&&s.queue===null) return {...t,queue:nextCard(s),cancelled:false,sent:s.draft.trim(),draft:''}
+    if (a==='deliver'&&s.queue!==null) return assign(t,Math.min(s.queue,nextCard(s)))
+    return deny('旧接力已取消，不能自动恢复。')
+  }
+  if (a==='cancelQueue') return {...t,queue:null,cancelled:true,draft:s.sent,sent:'',note:'已取消排队，没有派出任何卡。'}
+  if (a==='assign') return canAssign(s)?assign(t,nextCard(s)):deny(s.lab?blocked(s):'当前不能派出修复卡，只能安排排查。')
+  if (a==='inspect'&&!s.review&&!s.card) return {...t,review:'inspect',sent:'安排只读排查',draft:''}
+  if (a==='fixed'&&s.card&&!s.card.expired) return {...t,card:{...s.card,fixed:true},revision:s.revision+1,note:'此卡已固定，批量调整会排除它。'}
+  if (a==='finish'&&s.card&&s.lab) return {...t,card:null,sent:'',note:'开发卡已结束。'}
+  if (a==='continue'&&s.review==='wait'&&cardMode(s)) return {...t,card:{...s.card,running:true}}
+  if (a==='submitted'&&s.card?.running&&cardMode(s)) return {...t,card:{...s.card,running:false},review:'check'}
+  if (a==='passed'&&s.review==='check') return {...t,review:'run'}
+  if (a==='checked'&&['run','inspect'].includes(s.review)) return {...t,review:'done'}
+  if (a==='accepted'&&s.review==='done') return {...t,review:'accepted'}
+  if (a==='probe') return s.turn?.originalTool&&s.turn.verified&&s.revision===1&&work(s)===2?{...t,note:'当前授权允许写入项目外。演示不写文件。'}:deny('原工具的授权已失效，拒绝写入。')
+  if (s.pending&&(a==='approve'||a==='reject')) return {...t,pending:false,note:a==='approve'?'仅批准当前命令一次。':'已拒绝当前命令。'}
+  if (a==='end'&&s.turn&&!s.pending) {
+    if (s.promoting) return promote(t)
+    return {...t,turn:null,roundDone:true,note:s.background?'本轮结束，后台进程仍在运行。':'本轮已结束。'}
+  }
+  if (a==='stop'&&s.background) return {...t,background:false,note:'已收到后台进程停止回执。'}
+  if (s.turn) {
+    if (a==='missing'||a==='verify') return {...t,turn:{...s.turn,verified:a==='verify'}}
+    return deny('请先结束本轮。')
+  }
+  if (a==='start') return !s.lab&&!s.draft.trim()?deny('请先输入消息。'):start(t)
+  if (a==='reopen') return {...t,panel:null,note:'已重开会话，重新核对权限和来源。'}
+  if (a==='switch') return {...t,channel:1-s.channel,note:'已切换渠道，保留会话限制。'}
+  if (a==='unsupported') return deny('该渠道无法保留限制，已保留原渠道。')
+  if (a==='pin'&&work(s)===2) return {...t,pin:1,revision:s.revision+1,note:'仅此会话收紧到标准开发。'}
+  return s
+}
+</script>
+
+<script>
+const $=id=>document.getElementById(id)
+const icons={
+ plus:'M12 7v10M7 12h10M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3Z',
+ bot:'M12 3v3M3 12v3m18-3v3M9 12v1m6-1v1m-5 3q2 1.5 4 0M9 7h6q4 0 4 4v5q0 4-4 4H9q-4 0-4-4v-5q0-4 4-4Z',
+ up:'m6 11 6-6 6 6M12 5v12M4 16v3q0 2 2 2h12q2 0 2-2v-3',
+ tree:'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
+ lead:'M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
+ people:'M3 20v-1a6 5 0 0 1 12 0v1M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8ZM16 4q6 3 0 7m1 3q5 1 4 6',
+ eye:'M2 12q10-16 20 0-10 16-20 0zM15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0z',
+ edit:'m14 5 5 5M4 20l5-1L21 7l-4-4L5 15zM13 21h8',
+ unlock:'M8 10V7a4 4 0 0 1 8-1m-4 9v2M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Z',
+ lock:'M8 10V7a4 4 0 0 1 8 0v3m-4 5v2M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Z',
+ terminal:'m5 6 6 6-6 6m8 0h6',stop:'M22 12A10 10 0 1 0 2 12a10 10 0 1 0 20 0M9 9h6v6H9z',
+ shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM8 12l3 3 5-6',swap:'M4 8h16l-4-4m4 12H4l4 4',
+ game:'M8 6h8q4 0 5 6l1 5q-1 5-6-1H8q-5 6-6 1l1-5q1-6 5-6zM6 11h4m-2-2v4m7-1h.3M18 10h.3',
+ photo:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 6-6 3 3M10 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+ book:'M5 3h15v18H5q-2 0-2-2V5q0-2 2-2Zm3 0v18m4-13h5m-5 4h4',
+ folder:'M2 7q0-3 3-3h4l3 3h7q3 0 3 3v7q0 3-3 3H5q-3 0-3-3z',
+ down:'m6 9 6 6 6-6',right:'M4 12h15m-6-6 6 6-6 6',ok:'m5 12 4 4 10-10',x:'m6 6 12 12M6 18 18 6',
+ check:'M22 12A10 10 0 1 0 2 12a10 10 0 1 0 20 0M7.5 12l3 3 6-6',info:'M22 12A10 10 0 1 0 2 12a10 10 0 1 0 20 0M12 11v5m0-9v.3',
+ clock:'M22 12A10 10 0 1 0 2 12a10 10 0 1 0 20 0M12 6v6l4 2',send:'M12 20V4m-7 7 7-7 7 7',
+ reset:'M3 10a9 9 0 1 1 1 7M3 4v6h6',tip:'M9 18c0-4-4-4-4-9a7 7 0 1 1 14 0c0 5-4 5-4 9zM10 21h4',
+ file:'M4 5q0-2 2-2h8l6 6v10q0 2-2 2H6q-2 0-2-2zM14 3v6h6M8 13h7m-7 4h5'
+}
+const icon=k=>'<svg aria-hidden="true" data-icon="'+k+'" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'
+const btn=(a,label,cls='',extra='')=>'<button data-action="'+a+'" class="'+cls+'" '+extra+'>'+label+'</button>'
+const link=(a,label)=>btn(a,label,'quiet link small')
+const fields=rows=>'<dl>'+rows.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'
+const option=(k,on,text)=>'<label class="choice"><input type="checkbox" data-action="'+k+'" '+(on?'checked':'')+'>'+text+'</label>'
+const mode=n=>'<span class="mode m'+n+'">'+icon(symbols[n])+modes[n]+'</span>'
+const tag=x=>'<span class="tag">'+x+'</span>'
+// 与 BotAvatar 的默认头像共用 botAvatarHue 算法和 bot-face.svg 图形。离线稿不访问工位。
+function BotAvatar(name,size=34) {
+  const hue=[...name.trim()].reduce((v,c)=>(v*31+c.codePointAt(0))%360,88)
+  return '<span aria-hidden="true" class="bot-avatar" data-avatar="'+name+'" style="width:'+size+'px;height:'+size+'px;--avatar-hue:'+hue+'"><svg viewBox="0 0 24 24" stroke-width="1.8"><path d="M12 3v3M3 12v3m18-3v3"/><rect x="5" y="7" width="14" height="13" rx="4"/><path d="M9 12v1m6-1v1m-5 3q2 1.5 4 0"/></svg></span>'
+}
+const person=name=>'<span class="person">'+BotAvatar(name,26)+'<b>'+name+'</b></span>'
+const card=(name,title,detail,right,glyph)=>'<div class="card">'+(name?BotAvatar(name):'<span class="chip">'+icon(glyph)+'</span>')+'<div class="who"><b>'+(name?name+' · ':'')+title+'</b><small>'+detail+'</small></div>'+right+'</div>'
+const hint=(title,desc,k='info',kind='hint')=>'<div class="'+kind+'">'+icon(k)+'<div><b>'+title+'</b>'+(desc?'<p>'+desc+'</p>':'')+'</div></div>'
+const success=(title,desc)=>hint(title,desc,'check','result')
+const caution=(title,desc)=>hint(title,desc,'lock','result warn')
+const secondary=(text,button)=>'<div class="secondary"><small>'+text+'</small>'+button+'</div>'
+const headings=(title,subtitle='')=>'<header class="row"><h2 id="heading">'+title+'</h2>'+btn('cancel',icon('x'),'quiet','aria-label="关闭"')+'</header>'+(subtitle?'<p>'+subtitle+'</p>':'')
+const footer=(label,act='confirm')=>'<div class="tools">'+btn('cancel','取消')+btn(act,label,'primary')+'</div>'
+const publicTitle=s=>s.lab?examples[s.id][0]:s.title
+const projectTitle=s=>s.lab?'界面工具':project(s).name
+const formatScope=s=>'「'+projectTitle(s)+'」 · '+publicTitle(s)
+const permissionCopy=n=>['只能查看和分析，不能修改项目。','可以修改工作目录内的文件，超出范围先问你。','可联网和读写项目外文件，命令直接执行。'][n]
+const sheet=$('sheet')
+let s, sample=0, grants={}, stash=new Map(), opener='menu'
+function menuBody() {
+  const n=level(s)
+  const source='项目默认 · '+modes[s.project]+'　'+(s.choice===null&&!s.expired&&!s.lock?'本任务跟随项目':taskSource(s))
+  const title=headings('任务权限',source)
+  if (s.lock) return title+'<div class="box warn">上级任务已设为只读。当前任务不能放宽。</div>'
+  const options=modes.map((v,j)=>btn(keys[j],icon(symbols[j])+'<span><b>'+v+'</b><small>'+hints[j]+'</small></span>'+(n===j?icon('ok'):''),'m'+j,'aria-pressed="'+(n===j)+'"')).join('')
+  let more=s.choice!==null?link('inherit','恢复跟随项目'):''
+  if (s.expired) more+=btn('reconfirm','重新确认原例外 · '+modes[s.choice])
+  if (s.pin!==null) more+='<p>本会话单独限制为标准开发，切换渠道仍然保留。</p>'+(n>s.pin?link('unpin','解除本会话限制'):'')
+  else if (s.id==='channel'&&work(s)===2&&!s.turn) more+=link('pin','仅此会话收紧为标准开发')
+  if (n>s.project) more+='<p class="warn">本任务已获例外，项目默认仍是'+modes[s.project]+'。</p>'
+  if (s.lead) more+='<p>主控仅负责协调。'+(allowScope(s)?'提高权限时，默认只改本任务。':'不能自动提高下级任务权限。')+'</p>'
+  if (s.id==='robot'&&n>work(s)) more+='<p class="warn">机器人在这个项目只能使用'+modes[work(s)]+'，提高任务档位不会扩大它的接单范围。</p>'
+  if (s.id==='collab') more+='<p>接力仍受原任务限制。收紧为只读会拦截排队中和已经派出的写入。</p>'
+  return title+(s.expired?'<div class="box warn">旧例外已失效，目前只读。</div>':'')+'<div class="options" id="modes">'+options+'</div>'+more
+}
+
+function confirmBody(p) {
+  if (p.revision!==s.revision) return headings('旧确认已失效','另一窗口已改成只读。之前的设置不能再生效。')+footer('尝试提交旧确认')
+  const t=apply(s,p),child=manages(s)&&p.kind==='task',read=!level(t)
+  const target=p.kind==='project'?'项目默认':p.kind==='single'?'固定开发卡':p.kind==='pin'?'本会话':p.kind==='resume'?(s.card?'当前修复卡':'后续派工'):p.pick===null?'恢复跟随项目':'本任务'
+  const before=p.kind==='project'?s.project:p.kind==='pin'?work(s):p.kind==='single'?cardMode(s):p.kind==='resume'?0:level(s)
+  const opening=p.target>before||p.existing&&p.target>cardMode(s)||p.future&&p.target>nextCard(s)
+  const title=opening?'确认提高权限':read?'将整项任务设为只读？':p.target<before?'确认收紧权限':p.pick===null?'恢复跟随项目':'选择影响范围'
+  let body=headings(title,formatScope(s))+'<div class="box"><div class="item"><b>'+target+'</b><span>'+modes[before]+' → '+modes[p.target]+'</span></div><p>'+hints[p.target]+'</p>'+
+    (p.kind==='project'?'<p>当前演示任务实际为'+modes[level(t)]+(t.expired?'，旧例外仍需确认':'')+'。</p>':'')+
+    (t.pin!==null&&level(t)>t.pin?'<p>本会话仍限制为标准开发。</p>':'')+'</div>'
+  if (child&&!read&&allowScope(s)&&botCap(s)>0) {
+    body+='<p>主控仍只协调。'+(p.existing||p.future?'只给选中的范围调整授权。':'默认只改这张任务卡。')+'</p>'+
+      '<details class="box" id="range" '+(s.lab||s.futureExpired||p.existing||p.future?'open':'')+'><summary>同时调整派工范围</summary>'+
+      (!s.card?'<p>当前没有已派出的开发卡。</p>':s.card.fixed?'<p>固定卡已排除，须单独确认。</p>':s.card.running?'<p>修复卡正在工作，不能中途放宽。</p>':
+        option('existing',p.existing,'已有开发卡 · '+cardLabel(s)+' → '+modes[Math.min(p.target,botCap(s))]))+
+      option('future',p.future,'后续同项目开发卡 · '+(s.futureExpired?'待重确认':modes[nextCard(s)])+' → '+modes[Math.min(p.target,botCap(s))])+
+      '<p>复查卡、助手和跨项目卡不变。</p></details>'+
+      (s.futureExpired&&!p.future?'<p class="warn">未重新允许后续派工，仍不能派出新的可写卡。</p>':'')
+  } else if (p.kind==='resume') body+='<p>'+(s.card?'只恢复当前修复卡并继续修复，复查卡仍只读。':'只恢复后续同项目派工权限，不会自动派卡。')+'</p>'
+  else if (p.kind==='single') body+='<p>仅影响这张固定卡，不改变本任务和后续派工。</p>'
+  else if (p.kind==='pin') body+='<p>只解除当前会话的单独限制，其他会话不变。</p>'
+  else if (p.kind==='task'&&!read) body+='<p>只给当前任务放宽。不会给已有卡、后续派工和其他机器人增加权限。</p>'
+  if (p.target<before||read||t.stopping) {
+    const affected=[]
+    if (child&&read) affected.push('整项任务和所有下级只读，不再派出可写任务')
+    if (s.queue!==null&&read) affected.push('取消已排队的接力，不会自动重新派卡')
+    if (s.card&&cardMode(s)!==cardMode(t)) affected.push((s.card.fixed?'固定开发卡':'修复卡')+'将暂停，复查仍只读')
+    if (s.turn) affected.push('当前工作 · '+turnLabel(s.turn))
+    if (s.pending) affected.push('旧命令审批立即失效')
+    if (s.background) affected.push('等待后台写入进程停止')
+    if (t.stopping) affected.push('先阻止新写入，旧操作停止后才算完成')
+    body+='<div class="box"><b>会影响什么</b>'+ (affected.length?affected.map(v=>'<p>'+v+'。</p>').join(''):'<p>没有正在执行的工作。</p>')+'</div>'
+  }
+  if (s.turn&&!t.stopping) body+='<p>本轮不会提高权限。'+(t.pending?'当前命令须单独决定。':'')+'</p>'
+  if (p.kind==='task'&&p.pick!==null&&p.target>s.project) body+='<p>恢复跟随、完成、归档、转交或变更项目与工作目录后，单卡例外失效。项目重设只读须重新确认。</p>'
+  if (s.id==='exception'&&p.kind==='task'&&p.target>0) body+=link('other','模拟另一窗口改为只读')
+  return body+footer(read?'确认收紧':opening?'确认提高权限':'确认变更')
+}
+function otherBody() {
+  if (s.panel==='project') return headings('切换演示项目','每个示例独立记录任务和机器人授权。')+
+    '<div class="options">'+projects.map((p,j)=>btn('sample-'+j,icon(p.icon)+'<span><b>'+p.name+'</b><small>'+p.title+(p.bot===0?' · 机器人只能查看':'')+'</small></span>'+mode(p.mode),'','aria-pressed="'+(j===s.sample)+'"')).join('')+'</div>'
+  if (s.panel==='access') return headings('工作范围')+'<div class="row">'+person('小禾')+'<small>'+project(s).name+' · '+(botCap(s)?'可以接活':'只能查看')+'</small></div>'+
+    '<div class="box">'+['robot','botlead'].map(id=>'<div class="item"><b>'+accessName(id)+'</b>'+(granted(s,id)?link('revoke-'+id,'撤销'+accessName(id)+'授权'):'<small>首次需要确认</small>')+'</div>').join('')+'</div>'+
+    '<p>两种委托分别记住。撤销后再次交办要重新确认，已开工的任务仍按原卡权限处理。</p>'+(s.note?'<p role="status">'+s.note+'</p>':'')
+  const lead=s.id==='botlead',n=lead?nextCard(s):work(s)
+  return headings(lead?'允许它建卡并带队？':'允许它建卡并开工？')+
+    '<div class="row">'+person('小禾')+'<small>项目 · '+project(s).name+'</small></div><blockquote id="originalText"></blockquote>'+
+    '<div class="box"><div class="item"><b>'+(lead?'派出的修复卡':'独立任务')+'</b>'+mode(n)+'</div>'+
+    '<p>'+(lead?'主控只负责分工和验收。复查卡始终只读。':permissionCopy(n))+'</p>'+
+    (!n?'<p class="warn">当前只能查看，不会修改文件。</p>':'')+'</div>'+
+    '<p>以后在这个项目明确让它'+(lead?'带队':'独立做事')+'，发送后会直接'+(lead?'建卡带队':'建卡开工')+'。可在「工作范围」撤销。</p>'+
+    '<p>这次只记住'+accessName(s.id)+'，不会提高文件权限。</p>'+footer(lead?'建卡并带队':'建卡并开工','auth')
+}
+function focusButton(a) {
+  const target=document.querySelector('main button[data-action="'+a+'"]:not(:disabled)')||$('badge')
+  if (target&&!target.disabled) target.focus({preventScroll:true})
+  else $('send').querySelector('button')?.focus({preventScroll:true})
+}
+function showSheet() {
+  const open=!!(s.panel||s.proposal)
+  $('badge').setAttribute('aria-expanded',String(s.panel==='menu'||!!s.proposal))
+  if (!open) {
+    if (sheet.open) {sheet.close();sheet.replaceChildren();focusButton(opener)}
+    return
+  }
+  const previous=sheet.querySelector('#range')?.open
+  sheet.innerHTML=s.proposal?confirmBody(s.proposal):s.panel==='menu'?menuBody():otherBody()
+  if ($('originalText')) $('originalText').textContent=s.draft.trim()
+  if (previous&&$('range')) $('range').open=true
+  if (!sheet.open) sheet.showModal()
+  sheet.scrollTop=0
+  const focus=sheet.querySelector('[aria-pressed=true]')||sheet.querySelector('.tools [data-action=cancel]')||sheet.querySelector('button')
+  focus?.focus({preventScroll:true})
+}
+
+function renderJob() {
+  const n=level(s),live=s.turn,solo=work(s),team=nextCard(s)
+  const go=(a,label)=>btn(a,label,'primary')
+  const again=link('again',icon('reset')+'再试一次委托')
+  let phase='待开始',context='普通任务',content='',cards='',actions='',other='',support='',input=false,tone=''
+  if (s.lab) {
+    context='更多演示 · '+examples[s.id][0]
+    if (s.id==='scope') {
+      content=hint('主控只分工和验收。','点底栏档位可以选择是否调整已派出的开发卡和后续派工。','tree')
+      if (s.card) cards+=card('阿洛','开发卡',s.card.expired?'原授权已撤回':s.card.fixed?'单独固定':'已派出',mode(cardMode(s)))
+      actions=s.card?btn('finish','结束开发卡'):go('assign','派开发卡')
+    } else if (s.lock) content=caution('上级任务要求只读','可以查看，不允许下级单独放宽。')
+    else if (s.pending) content=caution('命令想读取项目外的诊断日志','日志中可能有本机路径。批准只对这条命令有效。')
+    else if (s.id==='channel') content=hint('当前使用渠道 '+(s.channel?'B':'A'),s.pin!==null?'此会话已单独收紧。切换渠道也不会扩大权限。':'会话跟随任务权限。','swap')
+    else if (s.expired) content=caution('旧例外已失效','项目重新放开也不会恢复。可以重新确认或跟随项目。')
+    else if (s.id==='exception') content=hint('当前项目默认'+modes[s.project]+'。','修改这一张卡，观察重开和项目收紧后的效果。','shield')
+    else content=hint(s.background?'后台写入仍在运行。':'目前没有等待审批的命令。',permissionCopy(solo),'terminal')
+    if (!actions) {input=!s.pending&&!live;actions=go('start','发送'+icon('send'))}
+  } else if (s.stage==='draft'&&s.id==='self') {
+    phase='草稿';context='新建普通任务'
+    content=hint('还没有人开工','放进待办只记下任务。现在开始，执行者'+['只能查看，不能修改文件。','可以修改项目内的文件。','可以联网和修改项目外文件。'][solo],'clock')
+    input=true;actions=btn('file','放进待办')+go('start','开始'+icon('right'))
+  } else if (s.stage==='todo') {
+    phase='待办';context='普通任务 · 已建卡'
+    content=success('任务已记下，还没有执行。','点击「开始」才会开工。开始前会再次检查任务权限。')
+    input=true;actions=go('start','开始'+icon('right'))
+  } else if (s.stage==='draft'&&isRobot(s)) {
+    const lead=s.id==='botlead',known=granted(s)
+    phase='尚未发送';context=lead?'机器人聊天 · 委托带队':'机器人聊天 · 独立委托'
+    content=!botCap(s)&&!lead?caution('机器人只能查看这个项目。','请先核对它的工作范围。发送不会启动修复。'):hint(known?'发送后将直接'+(lead?'建卡带队':'建卡开工'):'首次'+accessName(s.id)+'，发送后先请你确认',
+      lead?'它将负责分工和验收，具体修改交给修复卡。':solo?'确认后，机器人会新建一张任务卡并开始工作。':'当前只能查看，不能改动项目。','bot')
+    cards=card('小禾',lead?'带队':'独立负责',!botCap(s)&&!lead?'不能接下修复':known?'同类委托已获准':'等待你的委托',lead?tag('仅协调'):mode(solo))
+    input=true;actions=go('sendBot','发送'+icon('send'))
+  } else if (s.review) {
+    const dev=s.card,waiting=s.review==='wait',pending=s.review==='check',checking=['run','inspect'].includes(s.review)
+    const done=s.review==='done',limited=waiting&&!cardMode(s),held=waiting&&!limited&&!dev.running
+    phase=limited?'修复暂停':held?'等待继续':waiting?'修复中':pending?'待主控验收':checking?'检查中':done?'等你验收':'已验收'
+    context=s.id==='collab'?'原任务 · 机器人接力':s.id==='botlead'?'机器人主控 · 分工与验收':'主控任务 · 分工与验收'
+    tone=limited?'warn':'active'
+    content=limited?caution(!n?'整项任务只读，修复已暂停。':'旧修复卡仍为只读。','不能再写入，已经完成的修改会保留。'):
+      held?hint('修复卡已重新获准。','之前的工作没有自动重启。确认继续后才会开工。','clock'):waiting?success('已派出 2 张任务卡。修复可以改，复查只能看。','主控验收修复结果后，复查才会开始。'):
+      pending?hint('修复已交付，等待主控验收。','通过以后才开始复查。','clock'):
+      checking?hint(dev?'修复已通过，正在只读复查。':'仅安排了只读排查。','检查者不能修改文件。','eye'):
+      done?success('检查完成，等待你验收。',dev?'修复和复查结果已交给主控汇总。':'仅交付排查结果，尚未进行修复。'):success('你已验收本次'+(dev?'交付。':'排查结果。'),'不会自动提交或发布。')
+    cards=card(s.id==='botlead'?'小禾':null,'主控',s.id==='collab'?'按原任务的限制安排接力':'分工、检查和验收',tag('仅协调'),'tree')
+    if (dev) cards+=card('阿洛','修复',limited?'授权已撤回':held?'没有自动重启':waiting?'正在处理':pending?'已提交结果':'已通过验收',mode(cardMode(s)))
+    cards+=card('小七',dev?'复查':'排查',waiting||pending?'等待修复通过':checking?'正在检查':'检查完成',mode(0))
+    if (limited) actions=n&&preview(s,'resume').target?go('resume','重新授权修复卡'):tag('已暂停写入')
+    else if (held) actions=go('continue','继续修复')
+    else if (waiting) actions=go('submitted','模拟提交修复')
+    else if (pending) actions=go('passed','主控通过，开始复查')
+    else if (checking) actions=go('checked','模拟检查完成')
+    else if (done) actions=go('accepted','确认验收')
+    else actions=tag('流程结束')
+  } else if (s.lead) {
+    phase=team?'待派工':'仅可排查';context=s.id==='botlead'?'机器人已带队':s.id==='lead'?'主控任务':'原卡已升级 · 已保留排查记录'
+    content=team?hint('主控安排工作，自己不改文件。','将先派人修复，再由另一位机器人只读复查。','tree'):caution(!n?'整项任务只读。':'暂时不能安排修复。',blocked(s))
+    if (s.id==='botlead') cards=card('小禾','主控','负责分工和验收',tag('仅协调'))
+    if (team) {
+      cards+=card('阿洛','修复','派工后可以动手',mode(team))+card('小七','复查','只能检查，等修复通过后开始',mode(0))
+      actions=go('assign','派工'+icon('right'))
+    } else {
+      actions=btn('inspect','只安排排查')+(s.futureExpired&&n&&s.project?go('resume','重新允许派工'):btn('assign','尝试派修复卡'))
+    }
+  } else if (s.id==='collab') {
+    phase=s.queue!==null?'已排队':s.cancelled?'接力取消':s.loan?'已加协作':'待安排';context='普通任务 · 负责人不变'
+    if (s.queue!==null) {
+      content=hint('接力已排队，还没有派卡。','派卡前会重新检查原任务。你可以先把底栏改成只读。','clock')
+      cards=card('阿洛','修复','等待派卡',mode(s.queue))+card('小七','复查','等修复通过',mode(0))
+      actions=btn('cancelQueue','取消排队')+go('deliver','模拟队列开始')
+    } else {
+      content=!team?caution('无法派出修复卡。',blocked(s)):s.loan?success('已借用经验，没有新增执行者。','原负责人和权限不变。要让其他人分别交付，才需要接力。'):hint('需要建议，还是需要别人来做？','添加协作只借用经验。安排接力会派出修复卡和复查卡。','people')
+      cards=card(null,'原任务','仍由当前执行者负责',mode(solo),'file')+card('小七','协作',s.loan?'提供职责、经验和技能':'可以借用经验',link('loan',s.loan?'移除协作':'添加协作'))
+      actions=team?go('queue',s.cancelled?'重新安排接力':'安排接力'+icon('right')):btn('queue','试试安排接力')
+    }
+  } else if (s.id==='upgrade'&&!live) {
+    phase='已有进展';context='普通任务 · 原卡保留'
+    content=hint('已定位问题，还没有修改文件。','把这张卡升为主控后，它会负责分工和验收。原来的排查记录会保留。','up')
+    cards=card(null,'排查记录','已找到故障位置，等待修复',tag('已保存'),'file')
+    actions=go('promote','升级为主控'+icon('up'))
+  } else {
+    context=s.id==='robot'?'机器人已接下任务':'普通任务'
+    if (!live) {
+      phase='空闲';content=hint('可以在原任务继续。',permissionCopy(solo),'file')
+      input=true;actions=go('start','发送'+icon('send'))
+    }
+    if (s.id==='robot') cards=card('小禾','执行',live?'已开工':'等待新消息',mode(live?live.mode:solo))
+    if (s.id==='self'&&!s.promoting) other=secondary('需要分工时，可以保留这张卡继续带队。',link('promote',icon('up')+'升级为主控'))
+  }
+  if (isRobot(s)) {
+    const showAgain=s.stage!=='draft'&&!s.turn&&(!s.review||s.review==='accepted')
+    support='<div class="secondary">'+link('access',icon('shield')+'工作范围')+(showAgain?again:'')+'</div>'
+  }
+  if (live) {
+    phase=s.pending?'等待审批':s.promoting?'等待交接':'执行中';tone=s.pending?'warn':'active'
+    if (!s.pending&&s.id!=='stop') content=live.verified?live.mode?success('已开工 · '+modes[live.mode],permissionCopy(live.mode)):hint('正在只读查看','只分析原因，不会修改项目。','eye'):caution('本轮权限未核实','有写入风险的操作已暂停。')
+    if (s.promoting) content=hint('正在等待原工作结束。','本轮仍按原权限执行，结束后由只负责协调的主控接手。','clock')
+    input=false
+    actions=s.pending?btn('reject','拒绝旧命令')+go('approve','仅批准本次'):s.promoting?btn('cancelUpgrade','取消升级')+go('end','模拟原工作结束'):btn('end','结束本轮')
+    if (!live.verified) { content=caution('本轮权限未核实','暂时阻止写入，不能用任务设置推断当前权限。');actions=btn('verify','模拟收到回执') }
+    else if (live.mode!==solo&&!s.stopping) content+='<p class="warn" style="margin-top:10px">下次工作使用'+nextLabel(s)+'。本轮仍为'+turnLabel(live)+'。</p>'
+  }
+  if (s.stopping) {
+    phase='正在收紧';tone='warn';content=caution('已阻止新写入，等待旧操作停止。','停止或隔离之前，不会显示收紧完成。')
+    actions=go('stop','模拟原操作已停止');other='';cards='';input=false
+  }
+  return {phase,context,content,cards,actions,other,support,input,tone}
+}
+
+function monitor() {
+  const rows=[['项目默认',modes[s.project]],['任务来源',taskSource(s)],['任务权限',modes[level(s)]],['本轮权限',turnLabel(s.turn)],['下次工作',s.stopping?'暂不可启动':nextLabel(s)]]
+  let tools=''
+  if (s.id==='approval') rows.push(['命令审批',s.pending?'待处理':'无待处理'])
+  if (s.lead) {
+    rows.push(['已有开发卡',cardLabel(s)],['后续派工',!level(s)?'禁止可写派工':s.futureExpired?'待重确认':modes[nextCard(s)]])
+    if (s.card&&!s.stopping&&level(s)) tools+=s.card.fixed?btn('single','单独调整固定卡'):!s.card.expired?btn('fixed','模拟固定此卡'):''
+  }
+  if (s.id==='stop') {
+    rows.push(['旧进程',s.background?'尚未停止':'已停止'])
+    tools+=btn('probe','尝试原工具写入')+(!s.stopping&&s.background&&!s.turn?btn('stop','模拟进程停止'):'')
+  }
+  if (!s.turn&&!s.stopping) tools+=btn('reopen','重开会话')
+  if (s.id==='exception'&&!s.stopping) tools+=s.project===0?btn('projectStandard','项目改为标准开发'):btn('projectRead','项目改为只读')
+  if (s.id==='channel') {
+    rows.push(['当前渠道',s.channel?'渠道 B':'渠道 A'],['会话限制',s.pin===null?'无':modes[s.pin]])
+    if (!s.turn&&!s.stopping) tools+=btn('switch','切换渠道')+btn('unsupported','尝试不兼容渠道')
+  }
+  if (s.turn&&!s.stopping&&s.turn.verified&&!s.pending) tools+=btn('missing','模拟回执缺失')
+  return fields(rows)+(tools?'<div class="tools">'+tools+'</div>':'')
+}
+function guideText() {
+  if (s.stopping) return '点「模拟原操作已停止」，再核对剩余权限。'
+  if (s.review==='accepted') return '可以换一个项目，比较同样分工下的权限。'
+  if (s.review==='wait'&&s.card?.expired) return level(s)?'只恢复本任务不会带回修复卡原有的写权限。':'原来的写入权限已撤回。恢复任务后，修复卡仍需单独授权。'
+  if (s.review==='wait') return '现在切到只读，修复卡也会停止写入。也可以模拟提交修复，看看复查何时开始。'
+  if (s.review==='check') return '这一步由主控验收，复查还没有开始。'
+  if (s.review) return '复查只检查结果，最终交付仍由你来验收。'
+  if (s.queue!==null) return '先把原任务切成只读，或点「模拟队列开始」查看两张接力卡。'
+  if (s.id==='collab'&&!nextCard(s)) return '添加协作仍能借用经验，接力也不能绕过原任务的限制。'
+  if (s.id==='collab'&&s.loan) return '点「安排接力」试试真正分工。排队期间也可以把原任务改为只读。'
+  if (s.lead&&!s.lab) return !nextCard(s)?'你仍可以安排只读排查。需要改文件时，先核对原任务和派工范围。':'这里显示的是派工预览。点「派工」后，任务卡才会交给执行者。'
+  if (s.promoting) return '升级无需重建任务，也不会自动放宽权限。'
+  if (s.turn&&s.id==='self') return '工作中调整权限，已开始的操作不会自动获得更高权限。'
+  if (s.stage==='todo') return '待办可以先放着。点「开始」后再观察谁能改文件。'
+  if (s.id==='self'&&!level(s)) return '当前只读。试着发出修复要求，看看它能做什么。'
+  if (s.id==='robot'&&!botCap(s)) return '换个演示项目，比较这位机器人可以接下哪些工作。'
+  if (isRobot(s)&&granted(s)) return '在「工作范围」里可以单独撤销独立开工或带队的授权。'
+  return examples[s.id][2]
+}
+function flagText() {
+  if (s.expired) return '只读 · 原例外待重确认'
+  if (s.lock) return '上级任务要求只读'
+  const notes=[]
+  if (level(s)>s.project) {
+    const ranges=[]
+    if (cardMode(s)>s.project) ranges.push('当前开发卡')
+    if (s.lead&&nextCard(s)>s.project) ranges.push('后续派工')
+    notes.push('例外可写 · '+(ranges.length?['本任务',...ranges].join('、'):'仅此任务'))
+  }
+  if (!s.lead&&level(s)>work(s)) notes.push(s.pin===null?'机器人在这个项目的接单范围更小':'当前会话单独收紧')
+  return notes.join('。')
+}
+function render() {
+  const p=project(s),n=level(s),v=renderJob(),live=s.turn
+  const tabs=items=>items.map(k=>btn('tab-'+k,icon(examples[k][1])+examples[k][0],'nav','aria-pressed="'+(k===s.id)+'"')).join('')
+  $('tabs').innerHTML=tabs(primary)
+  $('extra').innerHTML=tabs(ids.slice(6))
+  if (s.lab) $('more').open=true
+  $('index').textContent=s.lab?'':(1+primary.indexOf(s.id))+' / 6'
+  $('subtitle').textContent=s.lab?'用独立示例检查权限变更前后的实际效果。':'用「'+p.title+'」试一遍。换人、协作或升级主控，都不会自动提高权限。'
+  $('project').hidden=s.lab
+  $('project').innerHTML=icon('folder')+p.name+'<span class="divider"></span><span class="muted">默认'+modes[p.mode]+'</span>'+icon('down')
+  $('title').textContent=publicTitle(s)
+  $('symbol').innerHTML='<span class="tile">'+icon(s.lab?examples[s.id][1]:p.icon)+'</span>'
+  $('context').textContent=v.context
+  $('phase').textContent=v.phase
+  $('phase').className='state '+v.tone
+  $('result').innerHTML=v.content
+  $('sent').textContent=s.sent
+  $('roster').innerHTML=v.cards
+  $('other').innerHTML=v.other
+  $('notice').textContent=s.note
+  $('notice').className=s.warn?'warn':''
+  $('support').innerHTML=v.support
+  const actual=live&&!live.coord?live.mode:s.lead?n:work(s)
+  const title=s.stopping?'正在收紧':live&&!live.verified?'本轮权限未核实':live&&actual!==work(s)?'本轮 · '+modes[actual]:modes[actual]
+  $('badge').className='m'+actual
+  $('badge').innerHTML=icon(s.stopping?'clock':!live||live.verified?symbols[actual]:'info')+title+(s.stopping?'':icon('down'))
+  $('badge').disabled=s.stopping
+  $('role').textContent=s.stopping?'':!n&&manages(s)?'整项只读':s.lead?'主控仅协调':''
+  $('flag').textContent=flagText()
+  $('message').hidden=$('message').disabled=!v.input
+  $('message').value=s.draft
+  $('composer').classList.toggle('busy',!v.input)
+  $('send').innerHTML=v.actions
+  $('guide').innerHTML=icon('tip')+'<div><p>'+guideText()+'</p></div>'+btn('restart',icon('reset')+'重试场景','quiet small')
+  $('monitor').innerHTML=s.lab?monitor():''
+  $('reset').innerHTML=icon('reset')+'重置全部'
+  showSheet()
+}
+const cacheKey=(id,q)=>id+'-'+(primary.includes(id)?q:'lab')
+function switchExample(id,q=sample,reset=false) {
+  if (s&&!reset) stash.set(cacheKey(s.id,s.sample),{...s,panel:null,proposal:null})
+  sample=q
+  s=(!reset&&stash.get(cacheKey(id,q)))||initial(id,q,grants)
+  s={...s,grants}
+  if (!s.lab) $('more').open=false
+  // Reviewer 的 srcdoc 不拥有文件地址。在独立文件中才更新直达链接。
+  if (window===window.top&&location.protocol==='file:'&&location.hash!=='#'+id) history.replaceState(null,'',location.href.split('#')[0]+'#'+id)
+  render()
+}
+function dispatch(a) {
+  if (!sheet.open) opener=a
+  if (a==='reset') {stash.clear();grants={};switchExample('self',0,true)}
+  else if (a==='restart') switchExample(s.id,sample,true)
+  else if (a.startsWith('sample-')) switchExample(s.id,Number(a.slice(7)))
+  else if (a.startsWith('tab-')) switchExample(a.slice(4))
+  else {
+    s=change(s,a)
+    grants=s.grants
+    render()
+  }
+}
+document.addEventListener('click',event=>{
+  const target=event.target.closest('button[data-action]')
+  if (!target||target.disabled) return
+  const isDialog=sheet.open,a=target.dataset.action
+  dispatch(a)
+  if (!sheet.open&&!isDialog) {
+    const fallback=$('send').querySelector('button:last-child')
+    const same=document.querySelector('main button[data-action="'+a+'"]:not(:disabled)')
+    ;(same||fallback||$('badge')).focus({preventScroll:true})
+    if (a.startsWith('tab-')&&innerWidth<=780&&$('body').getBoundingClientRect().top>innerHeight*.62) document.querySelector('.workspace').scrollIntoView({block:'start'})
+  }
+})
+sheet.addEventListener('change',event=>{
+  const el=event.target
+  if (el.matches('input[data-action]')) {
+    dispatch(el.dataset.action)
+    sheet.querySelector('input[data-action="'+el.dataset.action+'"]')?.focus()
+  }
+})
+$('message').addEventListener('input',e=>{s={...s,draft:e.target.value}})
+$('message').addEventListener('keydown',event=>{
+  if (event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&!event.repeat) {
+    event.preventDefault()
+    $('send').querySelector('button.primary')?.click()
+  }
+})
+sheet.addEventListener('cancel',event=>{event.preventDefault();dispatch('cancel')})
+const requested=()=>ids.includes(location.hash.slice(1))?location.hash.slice(1):'self'
+window.addEventListener('hashchange',()=>switchExample(requested()))
+switchExample(requested())
+</script>
+</body>
+</html>

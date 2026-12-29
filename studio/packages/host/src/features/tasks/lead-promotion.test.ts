@@ -211,9 +211,9 @@ it.each(["full-auto", "workspace-write", "read-only"])("undo restores %s on the 
   await host.sessions.sendMessage(source.id, "继续执行");
   const sent = calls.slice(offset);
   expect(sent.some(call => call.method === "thread/unsubscribe")).toBe(true);
-  expect(sent.findLast(call => call.method === "thread/resume")?.params).toMatchObject({ threadId: source.runtimeRef, sandbox: permission === "full-auto" ? "danger-full-access" : permission });
+  expect(sent.findLast(call => call.method === "thread/resume")?.params).toMatchObject({ threadId: source.runtimeRef, sandbox: permission === "full-auto" ? "danger-full-access" : "read-only" });
   expect(sent.findLast(call => call.method === "turn/start")?.params).toMatchObject({ threadId: source.runtimeRef,
-    approvalPolicy: permission === "full-auto" ? "never" : "on-request", sandboxPolicy: { type: permission === "full-auto" ? "dangerFullAccess" : permission === "workspace-write" ? "workspaceWrite" : "readOnly" } });
+    approvalPolicy: permission === "workspace-write" ? "on-request" : "never", sandboxPolicy: { type: permission === "full-auto" ? "dangerFullAccess" : "readOnly" } });
 });
 
 it("does not send on a still-shared lead thread after undo, and retries when the other client disconnects", async () => {

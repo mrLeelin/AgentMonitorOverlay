@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readOnlyBotPermission, supportsLeadRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type Task, type TaskExecutionChoice } from "@amo-studio/protocol";
+import { modelExecution, readOnlyBotPermission, supportsLeadRuntime, type ExecutionMode, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type Task, type TaskExecutionChoice } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, type ModelPick } from "../lib/recents.js";
@@ -36,7 +36,8 @@ export interface TaskDraft {
   goal?: DraftGoal;
   /** Optional task-level execution permission choice (2026-12-28). Historical drafts never retain write elevation. */
   executionChoice?: TaskExecutionChoice;
-  executionIncludeChildren?: boolean;
+  executionProjectMode?: ExecutionMode;
+  executionPolicyRevision?: string;
   executionConfirmed?: boolean;
   capabilityBots?: Task["capabilityBots"];
   /**
@@ -148,6 +149,12 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
     if (next === null) return;
     setDraft((cur) => {
       const fixed = { ...cur, pick: { profileId: next, model: null }, options: {} };
+      if (cur.executionConfirmed || cur.executionChoice === "full" || cur.options.permission) {
+        fixed.executionChoice = "read-only";
+        delete fixed.executionConfirmed;
+        delete fixed.executionProjectMode;
+        delete fixed.executionPolicyRevision;
+      }
       if (!isolated) save(fixed);
       return fixed;
     });
@@ -162,6 +169,14 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
     setDraft((cur) => {
       const next = { ...cur, ...patch };
       if (!next.topicId) delete next.localLead;
+      // The working directory doesn't change the actor. A provider change can only narrow a saved choice.
+      if (next.pick.profileId !== cur.pick.profileId && next.executionChoice && next.executionChoice !== "inherit") {
+        const runtime = profiles.find(p => p.id === next.pick.profileId)?.runtime;
+        if (runtime && modelExecution(next.executionChoice, runtime)?.executionMode === "read-only") {
+          next.executionChoice = "read-only";
+          delete next.executionConfirmed;
+        }
+      }
       if (next.localLead || next.worktreeSelection?.workspaceId !== next.projectId) delete next.worktreeSelection;
       if (!next.localLead || next.projectId !== cur.projectId) {
         delete next.leadBranch;
@@ -234,10 +249,11 @@ export async function submitDraft(link: HostLink, draft: TaskDraft & Pick<NewTas
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),
     ...(worktree ? { worktree } : {}),
-    ...(draft.executionChoice && draft.executionChoice !== "inherit" ? {
+    ...(!localLead && draft.executionChoice && draft.executionChoice !== "inherit" ? {
       executionSetting: {
         mode: draft.executionChoice,
-        ...(draft.executionIncludeChildren ? { includeChildren: true } : {}),
+        ...(draft.executionChoice !== "read-only" && draft.executionPolicyRevision ? { revision: draft.executionPolicyRevision, workspaceId: draft.projectId || undefined } : {}),
+        ...(draft.executionProjectMode ? { projectMode: draft.executionProjectMode } : {}),
         ...(draft.executionConfirmed ? { confirmElevation: true } : {}),
       },
     } : {}),

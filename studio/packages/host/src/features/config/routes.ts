@@ -4,7 +4,8 @@ import { checkNetwork, testNetwork } from "../../runtime/network.js";
 import { HostError } from "../../core/shared.js";
 import { desktopPlan } from "../../plugins/desktop.js";
 import { robotOfficeLayout } from "../../plugins/robot-office.js";
-import { isTaskEffectivelyReadOnly, previewExecutionPolicyChange, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { policyChangePlan, previewExecutionPolicyChange, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { expireLeadPatches } from "../../store/lead-patches.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function configRoutes(service: HostService): Route[] {
@@ -16,18 +17,23 @@ export function configRoutes(service: HostService): Route[] {
     }),
     route("PUT /api/execution-policy", async ({ body }) => {
       const b = obj(body);
-      const preview = previewExecutionPolicyChange(service.store, b.value as never);
-      const settings = service.transaction(() => {
+      const { settings, targets, stoppedLeads } = service.transaction(() => {
+        const { preview, targets, requirePreview, stoppedLeads } = policyChangePlan(service.store, b.value as never);
+        if ((requirePreview || b.revision !== undefined) && b.revision !== preview.revision) {
+          throw new HostError("conflict", "执行权限或受影响的工作已变化，请重新选择并核对。");
+        }
         saveExecutionPolicy(service.store, b);
+        for (const id of targets.keys()) {
+          if (service.store.getTask(id)?.lead) for (const item of expireLeadPatches(service.store, id)) service.publish({ type: "item.updated", item });
+        }
         const next = service.config.settings();
         service.publish({ type: "settings.updated", settings: next });
-        return next;
+        return { settings: next, targets, stoppedLeads };
       });
-      if (preview.tighteningToReadOnly) {
+      if (targets.size) {
         service.taskPlans.execution.recheckPending();
-        const readOnlyTasks = service.store.listTasks().filter(t => !t.archivedAt && !t.remote && isTaskEffectivelyReadOnly(service.store, t.id)).map(t => t.id);
-        await service.sessions.invalidateReadOnlyApprovals(readOnlyTasks);
       }
+      if (targets.size || stoppedLeads.size) await service.sessions.enforceTightening([...targets.keys(), ...new Set(stoppedLeads.values())], stoppedLeads);
       return settings;
     }),
     route("POST /api/desktop-assistant/plan", ({ body }) => desktopPlan(service.internalPlugins, body)),

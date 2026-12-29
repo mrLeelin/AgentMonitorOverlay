@@ -1,14 +1,14 @@
-import { botMascotAvatar, botMascotId, defaultBotPermission, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, supportsReadOnlyBotRuntime, type BotInput, type ModelProfile, type RoutingConfig, type Workspace } from "@amo-studio/protocol";
+import { botMascotAvatar, botMascotId, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, type BotInput, type ModelProfile, type RoutingConfig, type Workspace } from "@amo-studio/protocol";
 import { useId, useRef, useState } from "react";
 import { IconChevronDown, IconChevronRight, IconEnvironment } from "../chat/icons.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
-import { FastToggle, Mark, PermissionTiles } from "../chat/pickers.js";
+import { FastToggle, Mark } from "../chat/pickers.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
 import { BotAvatar, botMascotUrl, encodeBotAvatar, randomBotMascot } from "./BotAvatar.js";
 import { botProfiles } from "./roster.js";
 import type { HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
-import { EXECUTION_LABELS, executionRule } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, EXECUTION_HINTS, executionPermissionId, sessionExecutionMode, type TaskExecutionMode } from "@amo-studio/protocol";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { useFreshModels, activeModel, effortLabel, modelName, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 
@@ -50,9 +50,8 @@ export function BotAvatarPicker({ botId, draft, busy, change, run }: { botId?: s
   </>;
 }
 
-export function BotModelField({ workspaces = [], link, profiles, draft, change, disabled, only }: { workspaces?: readonly Workspace[]; only?: "model" | "permission"; link: HostLink; profiles: readonly ModelProfile[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean }) {
+export function BotModelField({ link, profiles, draft, change, disabled }: { link: HostLink; profiles: readonly ModelProfile[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean }) {
   const settings = useSettings(link);
-  const [confirmProject, setConfirmProject] = useState<Workspace>();
   const choices = botProfiles(profiles);
   const current = profiles.find((profile) => profile.id === draft.profileId);
   const { choices: catalog, error } = useProfileChoices(link, draft.profileId);
@@ -64,14 +63,17 @@ export function BotModelField({ workspaces = [], link, profiles, draft, change, 
   const catalogs = useChoicesFor(link, open ? choices.map((p) => p.id) : []);
   const close = () => { setOpen(false); trigger.current?.focus(); };
   const title = modelName(model) ?? draft.model ?? current?.label ?? "选择模型";
-  const defaultPermission = defaultBotPermission(current?.runtime ?? "");
-  const readOnlySupported = !current || supportsReadOnlyBotRuntime(current.runtime);
   const loadingCatalog = !!current && !catalog && !error;
   const effortHint = draft.effort ? `${effortLabel(draft.effort)} · 已保存` : loadingCatalog ? "正在读取…" : "此型号不提供强度设置";
   const fastProps = { fast: model?.fast, value: draft.fast ?? catalog?.defaultFast, onChange: (fast: boolean) => change("fast", fast), disabled };
+  const access = draft.executionMode ?? (draft.permission ? sessionExecutionMode({ permission: draft.permission }) ?? "read-only" : settings?.executionPolicy?.defaultMode ?? "full");
+  const resolvedAccess = current && !executionPermissionId(access, current.runtime) && executionPermissionId("read-only", current.runtime) ? "read-only" : access;
   const pickModel = (profileId: string, modelId: string | null) => {
     if (draft.profileId !== profileId || (draft.model ?? null) !== modelId) {
-      if (draft.profileId !== profileId) change("permission", null);
+      if (draft.profileId !== profileId) {
+        change("executionMode", access === "limited" ? "read-only" : access);
+        change("permission", null);
+      }
       change("profileId", profileId);
       change("model", modelId);
       change("effort", null);
@@ -79,12 +81,8 @@ export function BotModelField({ workspaces = [], link, profiles, draft, change, 
     }
     close();
   };
-  const chatOptions = catalog?.permissions.length ? <PermissionTiles choices={catalog} value={draft.permission ?? defaultPermission} onChange={id => change("permission", id)} disabled={disabled}
-    descriptions={readOnlySupported ? { [defaultPermission]: "只读项目文件，不能写入" } : undefined} /> : <small className="settings-hint">{loadingCatalog ? "正在读取…" : "暂无可选权限"}</small>;
-  const chatLabel = catalog?.permissions.find(o => o.id === (draft.permission ?? defaultPermission))?.label ?? "当前渠道默认";
-  const applies = <small className="settings-hint">{current?.runtime === "codex" ? "同渠道主聊天下一轮生效" : "新聊天生效"}</small>;
   return <>
-    {only !== "permission" && <><div className="bot-form-field" onKeyDown={(e) => {
+    <div className="bot-form-field" onKeyDown={(e) => {
       if (open && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
     }}>
       <span>模型</span>
@@ -108,45 +106,48 @@ export function BotModelField({ workspaces = [], link, profiles, draft, change, 
         fallback={model.defaultEffort} modelLabel={title} fastControl={<FastToggle {...fastProps} iconOnly />} disabled={disabled}
         onChange={(effort) => change("effort", effort)} onOpen={() => setOpen(false)} onModel={() => { setOpen(true); trigger.current?.focus(); }} />
         : <><small className="settings-hint">{effortHint}</small><FastToggle {...fastProps} small /></>}
-    </div></>}
-    {only !== "model" && <div className="bot-permission-panel">
-      {only === "permission" ? <details className="bot-chat-permission"><summary>聊天权限 · {chatLabel}</summary>
-        {applies}{chatOptions}</details>
-        : <><div className="tray-h">聊天权限{applies}</div>{chatOptions}</>}
-      {!readOnlySupported && <small className="settings-hint">这里的权限用于聊天和执行任务。担任主控时使用只读会话。</small>}
-      {current?.runtime === "codex" && workspaces.length > 0 && <fieldset className="bot-assignment-policy" disabled={disabled}>
-        <legend>接单执行权限</legend>
-        <select aria-label="接单执行权限" value={draft.assignmentPolicy?.mode ?? ""} onChange={event => {
-          const mode = event.target.value as NonNullable<BotInput["assignmentPolicy"]>["mode"] | "";
-          change("assignmentPolicy", mode ? { mode, workspaceIds: [] } : null);
-        }}>
-          <option value="">沿用原有派工规则</option>
-          <option value="project">跟随项目执行权限</option>
-          <option value="follow">跟随机器人聊天权限</option>
-          <option value="workspace-write">仅限工作目录</option>
-          <option value="read-only">只读</option>
-        </select>
-        {(draft.assignmentPolicy?.mode === "follow" || draft.assignmentPolicy?.mode === "project") && <>
-          <small>{draft.assignmentPolicy.mode === "project" ? "只跟随勾选项目的执行权限。未勾选或未设置的项目只读。" : "勾选的项目使用聊天权限。未勾选项目最多可写工作目录。完全访问会允许联网和修改项目外文件。"}</small>
-          {projectWorkspaces(workspaces).map(w => {
-            const { mode, workspaceIds: ids } = draft.assignmentPolicy!;
-            const rule = executionRule(settings?.executionPolicy, w);
-            const visible = !draft.preferences?.workProjectIds || draft.preferences.workProjectIds.includes(w.id);
-            return <label key={w.id}><input type="checkbox" checked={ids.includes(w.id)} disabled={!visible && !ids.includes(w.id)} onChange={event => {
-              if (event.target.checked && mode === "project" && rule?.mode === "full") { setConfirmProject(w); return; }
-              change("assignmentPolicy", { mode, workspaceIds: event.target.checked ? [...ids, w.id] : ids.filter(id => id !== w.id) });
-            }} />{w.name}{mode === "project" && <small> · {!visible ? "超出工作范围" : rule ? EXECUTION_LABELS[rule.mode] : "未设置，保持只读"}</small>}</label>;
-          })}
-        </>}
-        <small>已有卡的授权变化后可能需要重新指派。带队按主控设置执行，只读审核卡不变。</small>
-      </fieldset>}
-    </div>}
-    {confirmProject && draft.assignmentPolicy?.mode === "project" && <ConfirmDialog title="允许机器人跟随完全访问？" action="授权此项目" danger onCancel={() => setConfirmProject(undefined)} onConfirm={() => {
-      if (draft.assignmentPolicy?.mode === "project") change("assignmentPolicy", { mode: "project", workspaceIds: [...new Set([...draft.assignmentPolicy.workspaceIds, confirmProject.id])] });
-      setConfirmProject(undefined);
-    }}><p>在「{confirmProject.name}」明确交办的开发任务可以执行本机命令、联网并修改项目外的文件。审核和主控仍按各自的规则执行。</p></ConfirmDialog>}
+    </div>
+    <label className="bot-form-field" style={{ gridColumn: "1 / -1" }}>执行权限
+      <select className="field" aria-label="机器人执行权限" disabled={disabled} value={resolvedAccess} onChange={e => change("executionMode", e.target.value as TaskExecutionMode)}>
+        {(["read-only", "standard", "full"] as const).map(mode => <option key={mode} value={mode}
+          disabled={!current || !executionPermissionId(mode, current.runtime)}>{EXECUTION_LABELS[mode]}{current && !executionPermissionId(mode, current.runtime) ? "（渠道不支持）" : ""}</option>)}
+      </select>
+      <small>{resolvedAccess !== access ? "此渠道不支持需要审批，保存后按只读执行。" : current && !executionPermissionId(access, current.runtime) ? "当前渠道不支持此权限，请换用兼容渠道。" : EXECUTION_HINTS[access]}</small>
+    </label>
     {error && <small className="form-error">{error}</small>}
   </>;
+}
+
+export function BotAssignmentProjects({ workspaces, link, draft, change, disabled }: {
+  workspaces: readonly Workspace[]; link: HostLink; draft: BotInput; change: ChangeBotDraft; disabled: boolean;
+}) {
+  const settings = useSettings(link);
+  const [pending, setPending] = useState<Workspace>();
+  const policy = draft.assignmentPolicy;
+  const ids = policy?.mode === "project" ? policy.workspaceIds : [];
+  const allow = (id: string) => change("assignmentPolicy", { mode: "project", workspaceIds: [...new Set([...ids, id])] });
+  const current = pending && workspaces.find(w => w.id === pending.id && w.path === pending.path);
+  const rule = { mode: draft.executionMode ?? (draft.permission ? sessionExecutionMode({ permission: draft.permission }) ?? "read-only" : settings?.executionPolicy?.defaultMode ?? "full") };
+  return <fieldset className="bot-assignment-policy" disabled={disabled}>
+    <legend>可接开发任务的项目</legend>
+    <small>勾选后可以接开发任务，执行权限在机器人模型设置中选择。启用名单后，未勾选的项目只允许查看，审核始终只读。</small>
+    {policy?.mode !== "project" && <small>当前沿用{policy?.mode === "read-only" ? "旧版只读限制" : "原有接单规则"}。首次勾选并保存后，改用下列项目名单。</small>}
+    {workspaces.map(w => {
+      const project = rule;
+      const checked = ids.includes(w.id);
+      return <label key={w.id}><input type="checkbox" aria-label={"允许接开发任务 " + w.name} checked={checked}
+        disabled={!checked && (!project || project.mode === "read-only")} onChange={event => {
+          if (!event.target.checked) change("assignmentPolicy", { mode: "project", workspaceIds: ids.filter(id => id !== w.id) });
+          else if (project?.mode === "full" || policy?.mode !== "project") setPending(w);
+          else allow(w.id);
+        }} />{w.name}</label>;
+    })}
+    {current && rule && rule.mode !== "read-only" && <ConfirmDialog title="允许接开发任务？" action="授权此项目" danger={rule.mode === "full"} onCancel={() => setPending(undefined)}
+      onConfirm={() => { if (!disabled) allow(current.id); setPending(undefined); }}>
+      <p>允许在「{current.name}」接开发任务。机器人当前为{EXECUTION_LABELS[rule.mode]}。{rule.mode === "full" ? "可以执行本机命令、联网并修改项目外的文件。" : "可以修改工作目录内的文件。"}</p>
+      {policy?.mode !== "project" && <p>保存后替换旧接单规则，未勾选的项目只允许查看。已有卡可能需要重新指派。</p>}
+    </ConfirmDialog>}
+  </fieldset>;
 }
 
 export function BotLocalFields({ workspaces, draft, change, disabled, routingConfig, only }: { only?: "computer" | "project"; workspaces: readonly Workspace[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean; routingConfig?: RoutingConfig }) {

@@ -12,6 +12,7 @@ import { ProcessCounts, ProcessGroup, ProcessActions, Shimmer, MemberRow } from 
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
 import { TimelineRailFx } from "./TimelineRailFx.js";
 import { DelegationRow } from "./DelegatedSessions.js";
+import { LeadOperationCard } from "./LeadOperationCard.js";
 import { LeadPatchCard } from "./LeadPatchCard.js";
 import { TurnWork, WorkThread } from "../bots/WorkThread.js";
 import { createTranscriptBuilder, foldable, formatDuration, formatTokens, outputSpeed, previousPlan, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
@@ -433,6 +434,7 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
         </div>
       );
     case "notice":
+      if (item.leadOperation) return <LeadOperationCard item={item} operation={item.leadOperation} />;
       if (item.leadPatch) return <LeadPatchCard item={item} patch={item.leadPatch} />;
       if (item.id.startsWith("bot-assignment:")) return <TurnWork inputs={[item]} />;
       if (item.collaborationDecisionId && leadDirectory && collaborations) {
@@ -750,6 +752,38 @@ const n = (v: number) => v.toLocaleString("en-US");
 function UsageButton({ turn, usage, speed, subs = null, model }: { turn: TurnItem; usage: TurnUsage; speed: number | null; subs?: SubsUsage | null; model: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const popup = panel.current, anchor = box.current;
+    if (!open || !popup || !anchor) return;
+    // The transcript clips its scrolling children. The top layer also lets the first
+    // reply open downward without moving the person's position in the conversation.
+    popup.showPopover();
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const { width, height } = popup.getBoundingClientRect();
+      const above = rect.top - 6 - height;
+      const alongside = above < 8 && rect.bottom + height + 14 > innerHeight && rect.right + width + 14 <= innerWidth;
+      const top = alongside ? rect.top - height / 2 : above >= 8 ? above : rect.bottom + 6;
+      const left = alongside ? rect.right + 6 : rect.left;
+      popup.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
+      popup.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + "px";
+    };
+    const scroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(anchor)) place();
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(popup);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", scroll, true);
+      if (popup.matches(":popover-open")) popup.hidePopover();
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
@@ -769,10 +803,10 @@ function UsageButton({ turn, usage, speed, subs = null, model }: { turn: TurnIte
         用量 {formatTokens(usage.input + usage.output)}
       </button>
       {open && (
-        <div className="usage-panel" role="dialog" aria-label="本轮用量">
+        <div ref={panel} popover="manual" className="usage-panel" role="dialog" aria-label="本轮用量">
           <div className="usage-title">本轮用量</div>
           <dl>
-            {turn.request ? <RequestRows request={turn.request} /> : <><dt>会话模型</dt><dd>{model}</dd></>}
+            {turn.request ? <RequestRows request={turn.request} /> : <><dt>会话模型</dt><dd>{model}</dd><dt>本轮权限</dt><dd data-testid="turn-execution">未核实</dd></>}
             {hit !== null && (
               <>
                 <dt>缓存命中</dt>

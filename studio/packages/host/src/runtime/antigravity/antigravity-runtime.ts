@@ -7,6 +7,7 @@ import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
+import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { AcpConnection, AcpError } from "../acp/connection.js";
@@ -112,6 +113,8 @@ interface Live {
   acpId: string;
   transcript: AntigravityTranscript;
   permission: AntigravityPermissionMode | "read-only";
+  readonly launchPermission: AntigravityPermissionMode | "read-only";
+  acknowledge?: () => void;
   leadMcp: boolean;
   images: boolean;
   applied: { model?: string; effort?: string };
@@ -247,13 +250,15 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     return p;
   }
 
-  private checkAccess(taskId: Id | null, options: SessionOptions, purpose?: SendOptions["purpose"]): void {
+  private checkAccess(taskId: Id | null, options: SessionOptions, purpose?: SendOptions["purpose"], startedBy?: Id): void {
     if (taskId && this.store.getTask(taskId)?.lead) {
       if (options.permission !== "read-only") throw unsupported("Antigravity 主控必须通过只读会话启动。");
       return;
     }
-    const readOnly = this.sessionPolicy.isReadOnlyTask(this.store, taskId, "antigravity", options) || options.permission === "read-only";
+    const limit = nonCodexLimit(this.store, { taskId, options, startedBy });
+    const readOnly = limit === "read-only" || this.sessionPolicy.isReadOnlyTask(this.store, taskId, "antigravity", options) || options.permission === "read-only";
     if (readOnly) throw unsupported("普通 Antigravity 会话不提供只读模式。");
+    if (limit && limit !== "full") throw unsupported("普通 Antigravity 会话无法限制在工作目录内，请换用支持标准开发的渠道。");
     if (purpose === "inquiry") throw unsupported("Antigravity 首版暂不支持只读询问，请选择支持只读权限的模型或直接发送工作消息。");
   }
 
@@ -502,7 +507,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       ...input.options,
       permission: input.options?.permission ?? ANTIGRAVITY_DEFAULT_PERMISSION,
     });
-    this.checkAccess(input.taskId, options, input.firstMessagePurpose);
+    this.checkAccess(input.taskId, options, input.firstMessagePurpose, input.managedPeer?.startedBy);
     const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
     const permission = options.permission === "read-only" ? "read-only" : antigravityPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
@@ -511,6 +516,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       : this.extraMcp({ workspaceId: input.workspace.id, ...(options.mcp ? { mcp: options.mcp } : {}) }, cwd);
 
     input.beforeStart?.();
+    this.checkAccess(input.taskId, options, input.firstMessagePurpose, input.managedPeer?.startedBy);
     const conn = this.spawn(cwd, permission, `new-${Date.now()}`);
     const token = this.options.identities?.issue(bot, "plan");
     const { list: mcpServers, amoMcp } = this.mcpServersFor(token, extra.list);
@@ -519,6 +525,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     try {
       image = (await this.initialize(conn)).image;
       input.beforeDispatch?.();
+      this.checkAccess(input.taskId, options, input.firstMessagePurpose, input.managedPeer?.startedBy);
       const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[]; models?: ModelsPayload }>("session/new", {
         cwd: permission === "read-only" ? this.leadPaths().cwd : cwd,
         mcpServers,
@@ -580,6 +587,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       acpId: session.runtimeRef!,
       transcript,
       permission,
+      launchPermission: permission,
       leadMcp: permission === "read-only" && hasMcpIdentity,
       images,
       applied,
@@ -599,6 +607,8 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       if (method !== "session/update" || !params || typeof params !== "object") return;
       const update = (params as { update?: AgyAcpUpdate }).update;
       if (!update || typeof update !== "object") return;
+      if (live.inflight && (params as { sessionId?: string }).sessionId === live.acpId &&
+          ["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) live.acknowledge?.();
       live.transcript.update(update);
     });
     void conn.exited.then((code) => {
@@ -631,6 +641,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
   }
 
   private async ensureLive(session: Session): Promise<Live> {
+    this.checkAccess(session.taskId, session.options, undefined, session.startedBy);
     const existing = this.live.get(session.id);
     if (existing && existing.conn.alive) {
       if (existing.restartPending && !existing.inflight) {
@@ -644,6 +655,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
 
     const start = (async () => {
       const fresh = this.requireSession(session.id);
+      this.checkAccess(fresh.taskId, fresh.options, undefined, fresh.startedBy);
       const cwd = fresh.cwd ?? this.store.getWorkspace(fresh.workspaceId)?.path;
       if (!cwd) throw new Error(`找不到会话 ${fresh.id} 对应的工作区目录`);
       const permission = fresh.options.permission === "read-only" ? "read-only" : antigravityPermissionMode(fresh.options.permission);
@@ -654,6 +666,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       const token = this.options.identities?.issue(bot, "plan");
       try {
         const { image } = await this.initialize(conn);
+        this.checkAccess(fresh.taskId, fresh.options, undefined, fresh.startedBy);
         const { list: mcpServers, amoMcp } = this.mcpServersFor(token, extra.list);
         let acpId = fresh.runtimeRef;
         const replaceLeadThread = !!acpId && permission === "read-only" && this.store.getKv(leadAgentKey(fresh.id))?.value !== acpId;
@@ -824,7 +837,13 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     }
     const botParts = await this.botContextParts(sessionId);
     beforeDispatch?.();
-    for (const id of itemIds) this.assertCurrentMessage(sessionId, id, confirmedEarly);
+    const latest = this.writable(sessionId);
+    for (const id of itemIds) {
+      this.assertCurrentMessage(sessionId, id, confirmedEarly);
+      const row = this.store.getItem(id);
+      this.checkAccess(latest.taskId, latest.options, row?.type === "user" ? row.messagePurpose : undefined, latest.startedBy);
+    }
+    if (latest.options.permission === "read-only" && live.permission !== "read-only") throw unsupported("原 Antigravity 进程未按只读主控启动，请新开只读主控会话。");
 
     live.inflight = true;
     live.turnSeq++;
@@ -853,9 +872,19 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     ].join("\n") });
     for (const img of images) content.push(img);
 
+    // ask and --sandbox are native interactive modes without a verified three-level equivalent.
+    // Only the dedicated agent with an acknowledged plan mode or an explicit skip-permissions launch maps exactly.
+    const launch = live.launchPermission;
+    const record = launch === "read-only" || launch === "full-access" ? captureExecution(this.store, session, this.profile(session.profileId), live.transcript.turnItemId(), {
+      mode: launch === "read-only" ? "read-only" : "full", sandbox: launch === "read-only" ? "plan" : "full-access", approval: "never",
+    }, live.applied, this.updateItem.bind(this)) : undefined;
+    const verified = !!live.acpId && live.acpId === session.runtimeRef && live.permission === launch && !live.restartPending;
+    const acknowledge = () => record?.(verified);
+    live.acknowledge = acknowledge;
     void live.conn
       .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: content }, 0)
       .then((res) => {
+        if (res?.stopReason && res.stopReason !== "cancelled") acknowledge();
         if (!live.stopping && res?.stopReason !== "cancelled") delivered?.();
         this.finishTurn(sessionId, live, res?.stopReason ?? "end_turn");
       })
@@ -864,6 +893,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
 
   private finishTurn(sessionId: Id, live: Live, stopReason: string, error?: string): void {
     if (this.live.get(sessionId) !== live || !live.inflight) return;
+    live.acknowledge = undefined;
     // agy can outlive its language server. Reconnect on the next send without replaying work.
     if (error && /^session not found(?::|$)/i.test(error.trim())) {
       live.restartPending = true;
@@ -1028,7 +1058,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     const live = this.live.get(sessionId);
     const w = live?.waiting.get(approvalId);
     if (!live || !w) throw Object.assign(new Error("这个审批请求已结束。"), { code: "conflict" });
-    this.settleWaiting(sessionId, live, w, decision);
+    this.settleWaiting(sessionId, live, w, decision === "accept" && !this.canApprove(sessionId) ? "decline" : decision);
   }
 
   async answerQuestion(): Promise<void> {
@@ -1118,6 +1148,14 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
     return null;
   }
 
+  private canApprove(sessionId: Id): boolean {
+    try {
+      const session = this.writable(sessionId);
+      this.checkAccess(session.taskId, session.options, currentMessagePurpose(this.store, sessionId), session.startedBy);
+      return session.options.permission !== "read-only";
+    } catch { return false; }
+  }
+
   private async onRequest(conn: AcpConnection, boundSessionId: Id | undefined, method: string, params: unknown): Promise<unknown> {
     if (method !== "session/request_permission") throw new AcpError(`Studio does not handle ${method}`, -32601);
     const req = (params ?? {}) as { sessionId?: string; toolCall?: { toolCallId?: string; title?: string; kind?: string; rawInput?: unknown }; options?: PermissionOption[] };
@@ -1139,6 +1177,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       }
       return { outcome: { outcome: "cancelled" } };
     }
+    if (live.conn !== conn || !this.canApprove(sessionId)) return { outcome: { outcome: "cancelled" } };
     const info = live.transcript.approvalText(req.toolCall?.toolCallId, req.toolCall);
     const problem = info.kind === "command" && this.sessionPolicy.agentCommandProblem(this.store, this.store.getSession(sessionId)?.cwd, info.summary);
     if (problem) {

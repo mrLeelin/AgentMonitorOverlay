@@ -1,4 +1,4 @@
-import type { TurnRequest, TurnTiming } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, type TurnRequest, type TurnTiming } from "@amo-studio/protocol";
 import { effortLabel } from "../lib/choices.js";
 import { Mark } from "./pickers.js";
 import { formatDuration, MIN_SAMPLE_MS, type TurnItem } from "./turns.js";
@@ -12,16 +12,20 @@ export function speedDescription(turn?: TurnItem): string {
 
 /** Only show settings from this turn's RPC receipt. The user may have changed models since then. */
 export function RequestRows({ request }: { request: TurnRequest }) {
-  const { profileId, channel, model, effort, serviceTier } = request;
+  const { profileId, channel, model, effort, serviceTier, execution, runtime = "codex" } = request;
   const fast = !serviceTier ? "默认" : serviceTier === "default" ? "关" : serviceTier === "priority" ? "开" : serviceTier;
+  const approval = runtime === "codex" && execution?.verified && execution.mode !== "read-only" &&
+    (execution.approval === "untrusted" ? "逐条询问" : execution.reviewer === "auto_review" ? "自动审核"
+      : execution.approval === "on-request" ? "按需询问" : execution.approval === "never" && execution.mode === "limited" ? "越界直接拒绝" : undefined);
   return <>
     <dt>请求渠道</dt><dd>{channel}</dd>
     <dt>请求模型</dt>
     <dd className="usage-model">
-      <Mark profile={{ id: profileId, label: channel, model: model ?? null, provider: null, runtime: "codex" }} small />
+      <Mark profile={{ id: profileId, label: channel, model: model ?? null, provider: null, runtime }} small />
       <span>{model || "默认"} · 思考 {effort ? effortLabel(effort) : "默认"}</span>
     </dd>
-    <dt>Fast 请求</dt><dd title="仅显示发送给 Codex 的请求，服务端实际档位未知。">{fast}</dd>
+    <dt>本轮权限</dt><dd data-testid="turn-execution">{execution?.verified ? EXECUTION_LABELS[execution.mode] : "未核实"}{approval && " · " + approval}</dd>
+    {runtime === "codex" && <><dt>Fast 请求</dt><dd title="仅显示发送给 Codex 的请求，服务端实际档位未知。">{fast}</dd></>}
   </>;
 }
 

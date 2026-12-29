@@ -1776,7 +1776,7 @@ it.skipIf(process.platform !== "win32").each(["refresh", "queued holder", "cance
     expect(interrupt).toHaveBeenCalledExactlyOnceWith(sessionId, { expectedTurnId: "stuck-native", beforeHandoff: expect.any(Function) });
     expect(store.getSession(sessionId)?.holderRetired).toBe(true);
     const live = store.listSessions({ taskId }).filter(s => !s.archivedAt);
-    expect(live).toHaveLength(1);
+    expect(live, host.botLeads.holders.view(taskId).switch?.error).toHaveLength(1);
     expect(live[0]).toMatchObject({ profileId: worker.profileId, cwd: worker.cwd, options: { permission: worker.options.permission } });
     const greeting = successor ? "优先补齐原测试" : "原卡更换执行上下文";
     expect(store.findItems(live[0]!.id, "user").some(row => row.type === "user" && !row.delivery && row.text.includes(decision.summary))).toBe(true);
@@ -3494,6 +3494,8 @@ it("shows the latest delivery without requesting a check, then checks in the ori
   git("add", "outside-project.txt");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "outside project fixture");
   const { analysis, worker, taskId, plan } = await dispatchForReview(fixture);
+  host.bots.save({ changes: { executionMode: "standard" } }, bot.id);
+  expect(store.getSession(analysis.sessionId!)?.options.permission).toBe("read-only");
   const cwd = worker.cwd!;
   writeFileSync(join(cwd, "fixture.txt"), "worker committed change");
   gitAt(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qam", "fixture delivery commit");
@@ -3637,7 +3639,8 @@ it("opens a new read-only chat when the original analysis chat is archived", asy
   expect(store.getSession(check.sessionId!)).toMatchObject({ workspaceId: workspace.id, options: { permission: "read-only" }, archivedAt: null });
 }, 15_000);
 
-it.each([{ enabled: false }, { permission: "workspace-write" }])("refuses a check when the planning Bot is no longer eligible (%j)", async (changes) => {
+it("refuses a check when the planning Bot has been disabled", async () => {
+  const changes = { enabled: false };
   const fixture = prepare();
   const { host, jobs, bot, boardCall } = fixture;
   const { worker, taskId } = await dispatchForReview(fixture);

@@ -1,4 +1,4 @@
-import { codexAnswers, elicitationForm, formContent, storedAnswers, type ApprovalDecision, type Id, type QuestionReply, type SessionItem } from "@amo-studio/protocol";
+import { codexAnswers, elicitationForm, formContent, storedAnswers, type ApprovalDecision, type Id, type QuestionReply, type Session, type SessionItem } from "@amo-studio/protocol";
 import type { RuntimePolicy } from "../policy.js";
 import { newId } from "../../store/store.js";
 import type { ServerRequest } from "./rpc-client.js";
@@ -7,7 +7,8 @@ import { inputQuestions } from "./describe.js";
 import { clockFor } from "./turn-clock.js";
 import { approvalKey, ELICITATION, isApprovalMethod, USER_INPUT, type CodexCore, type PendingApproval, type PendingQuestion } from "./state.js";
 
-import { executionGrant } from "../../store/execution-policy.js";
+import { currentTightenEpoch, executionGrant, withdrawalVersion } from "../../store/execution-policy.js";
+import { codexLimit } from "./execution.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { currentMessagePurpose } from "../message-purpose.js";
 
@@ -54,6 +55,30 @@ export class CodexAsks {
     }
   }
 
+  private commandBoundary(session: Session, turnId?: string) {
+    const { store } = this.core;
+    const { id, taskId, workspaceId } = session;
+    const state = this.core.sessionState(id);
+    const itemId = turnId && state.turns.get(turnId);
+    const item = itemId && store.getItem(itemId);
+    const execution = item && item.type === "turn" && item.sessionId === id && item.turnId === turnId ? item.request?.execution : undefined;
+    const grant = executionGrant(store, taskId);
+    // A thread that followed a read-only default can now have one confirmed desktop work request at standard.
+    // An early approval callback can precede turn/start's reply. Acceptance below still requires the original receipt.
+    const followsStandard = session.options.followsTask && session.options.executionMode === "read-only" &&
+      (!execution || (execution.mode === "standard" && execution.purpose === "work"));
+    const limit = codexLimit(store, taskId, followsStandard ? { ...session.options, permission: "workspace-write", executionMode: "standard" } : session.options);
+    const scoped = !!grant || !!session.options.executionMode || limit === "standard" || execution?.mode === "standard";
+    const blocked = isManagedPeer(store, session) || limit === "read-only" || limit === "limited" || grant?.mode === "limited" ||
+      (taskExecutionPermission(store, taskId) && !grant) || currentMessagePurpose(store, id) === "inquiry" ||
+      (taskId && store.getKv("execution.wait:" + taskId)) || store.getKv("execution.stopping:" + id) ||
+      (execution && (!execution.verified || execution.approval === "never" || execution.purpose === "inquiry" ||
+        (scoped && (execution.mode !== "standard" || execution.reviewer !== "user"))));
+    // Widening defaults never approves or invalidates a pending standard command. Revocation does, even after reopening.
+    const scope = JSON.stringify([taskId, workspaceId, session.cwd, currentTightenEpoch(store, workspaceId), withdrawalVersion(store, taskId), taskId && store.getKv("execution.epoch:" + taskId)?.value]);
+    return { blocked, scoped, scope, grant, execution, active: !!turnId && state.activeTurnId === turnId };
+  }
+
   onServerRequest(handle: CodexServerHandle, r: ServerRequest): void {
     const scope = r.params as { threadId?: string; serverName?: string };
     const owner = scope.threadId ? this.core.findByThread(scope.threadId) : undefined;
@@ -87,12 +112,9 @@ export class CodexAsks {
     const toolSummary = tool?.type === "tool" ? (kind === "command" ? tool.input : tool.summary) || undefined : undefined;
     const details = r.params as { kind?: string; networkApprovalContext?: unknown; environmentId?: string };
     const command = Array.isArray(params.command) ? params.command.join(" ") : params.command;
-    const grant = executionGrant(this.core.store, s.taskId);
-    const scoped = !!grant || !!s.options.executionMode;
-    if (!elicitation && (isManagedPeer(this.core.store, s) || taskExecutionPermission(this.core.store, s.taskId) === "read-only" ||
-        currentMessagePurpose(this.core.store, s.id) === "inquiry" ||
-        (scoped && ((grant?.mode ?? s.options.executionMode) !== "standard" || r.method !== "item/commandExecution/requestApproval" ||
-          !command || !params.turnId || (details.kind && details.kind !== "command") || details.networkApprovalContext)))) {
+    const { blocked, scoped, scope: commandScope, grant, active } = this.commandBoundary(s, params.turnId);
+    if (!elicitation && (blocked || (scoped && (r.method !== "item/commandExecution/requestApproval" ||
+          !command?.trim() || !active || (details.kind && details.kind !== "command") || details.networkApprovalContext)))) {
       handle.client.respond(r.id, { decision: "decline" });
       this.core.appendItem(s.id, { type: "notice", level: "warning", message: "当前执行权限不允许这项申请。标准开发仅支持明确的单条命令审批。" }, { method: r.method });
       return;
@@ -114,7 +136,7 @@ export class CodexAsks {
       state: "pending",
     }, { method: r.method, ...(params.itemId ? { itemId: params.itemId } : {}), ...(params.turnId ? { turnId: params.turnId } : {}) });
     this.approvals.set(key, { kind: elicitation ? "elicitation" : "approval", sessionId: s.id, itemId: item.id, approvalId, profileId: handle.profileId, requestId: r.id, threadId, client: handle.client,
-      ...(scoped && !elicitation ? { turnId: params.turnId, executionScope: grant?.scope } : {}) });
+      ...(!elicitation ? { turnId: params.turnId, commandScope, executionScope: grant?.scope } : {}) });
     clockFor(this.core.sessionState(s.id), params.turnId)?.wait(item.id, true);
     this.core.setStatus(s.id, "awaiting-approval");
   }
@@ -167,16 +189,16 @@ export class CodexAsks {
       throw conflict("审批原会话或 Codex 连接已变更，请刷新并处理仍有效的请求。");
     }
     if (!handle.client.isOpen) throw conflict("Codex 连接当前不可用，审批尚未发送，请刷新后重试。");
-    if (pending.turnId && decision === "accept") {
-      this.checkAssignment(this.core.store, session.taskId);
-      const grant = executionGrant(this.core.store, session.taskId);
-      if (pending.turnId !== this.core.sessionState(sessionId).activeTurnId || grant?.scope !== pending.executionScope ||
-          (grant?.mode ?? session.options.executionMode) !== "standard" || (session.taskId && this.core.store.getKv("execution.wait:" + session.taskId))) {
-        throw conflict("本次执行权限已变化或正在收回。请拒绝旧请求，或取消待生效的权限修改后再核对。");
-      }
-    }
     if (session.taskId && this.core.store.getTask(session.taskId)?.lead) {
       if (pending.kind !== "elicitation" || item.detail !== "MCP：amo") decision = "decline";
+    }
+    if (pending.kind === "approval" && decision === "accept") {
+      this.checkAssignment(this.core.store, session.taskId);
+      const { blocked, scoped, scope, grant, active, execution } = this.commandBoundary(session, pending.turnId);
+      if (blocked || pending.commandScope !== scope || grant?.scope !== pending.executionScope || (pending.turnId && !active) ||
+          (scoped && (!active || !execution?.verified || item.kind !== "command" || item.raw?.method !== "item/commandExecution/requestApproval"))) {
+        throw conflict("本次执行权限已变化或正在收回。请拒绝旧请求，或取消待生效的权限修改后再核对。");
+      }
     }
     // Keep the native identity until resolution or disconnect so a replay cannot reopen this approval.
     pending.claimed = true;

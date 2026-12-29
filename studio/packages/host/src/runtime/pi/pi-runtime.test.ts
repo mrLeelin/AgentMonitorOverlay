@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { saveExecutionPolicy } from "../../store/execution-policy.js";
 import { McpIdentities } from "../../mcp/identity.js";
 import { PiRuntime } from "../../host-runtimes.js";
 import { piCommands } from "./pi-runtime.js";
@@ -38,6 +39,25 @@ beforeEach(() => {
 afterEach(async () => { await runtime.closeAll(); store.close(); removeTempDir(root); });
 
 describe("Pi sessions against a subprocess RPC peer", () => {
+  it("blocks ordinary Pi launches, live sends and compaction when the project no longer permits full access", async () => {
+    const session = await start("正常工作");
+    await ended(session);
+    expect(rows(session).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "full", sandbox: "pi-native", verified: true });
+    saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "standard", projects: [] } });
+    await expect(start("blocked")).rejects.toThrow("标准开发");
+    await expect(runtime.sendMessage(session.id, "blocked")).rejects.toThrow("标准开发");
+    await expect(runtime.runCommand(session.id, "compact", "")).rejects.toThrow("标准开发");
+    expect(users(session).map(row => row.text)).toEqual(["正常工作"]);
+  });
+
+  it("rejects read-only and limited launches even with a full-access native preset", async () => {
+    await expect(start("", { permission: "full-access", executionMode: "read-only" })).rejects.toThrow("只读");
+    await expect(start("", { permission: "full-access", executionMode: "limited" })).rejects.toThrow("标准开发");
+    await expect(start("", { permission: "full-access", standardPermissionPinned: true })).rejects.toThrow("标准开发");
+    await expect(start("", { permission: "full-access", executionPin: "read-only", standardPermissionPinned: true })).rejects.toThrow("只读");
+    expect(store.listSessions()).toHaveLength(0);
+  });
+
   it("delivers a Bot reminder once, refreshes on edits and replays after compaction", async () => {
     let rules = "项目约定甲";
     runtime.setBotContextResolver(async () => [rules]);
@@ -184,6 +204,7 @@ describe("Pi sessions against a subprocess RPC peer", () => {
     expect(replies(lead).at(-1)?.markdown).toContain("session_update_plan");
     expect(store.listItems(lead.id).find(i => i.type === "user")).toMatchObject({ text: "派工" });
     expect(lead.options.permission).toBe("read-only");
+    expect(rows(lead).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "read-only", sandbox: "pi-read-tools", verified: true });
     expect(store.getKv(`pi-lead-readonly:${lead.id}`)?.value).toBe(lead.runtimeRef);
     expect((await runtime.setOptions(lead.id, { permission: "full-access" })).options.permission).toBe("read-only");
   });

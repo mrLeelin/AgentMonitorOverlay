@@ -10,6 +10,7 @@ import { McpIdentities } from "../../mcp/identity.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { saveExecutionPolicy } from "../../store/execution-policy.js";
 import { peerPermission } from "../permissions.js";
 import { AntigravityRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { parseAntigravityModels } from "./antigravity-runtime.js";
@@ -259,6 +260,30 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(store.listItems(session.id).some(i => i.type === "approval")).toBe(false);
   });
 
+  it("denies a pending approval and subsequent ordinary launches after tightening to standard", async () => {
+    const { store, ws, task, runtime } = setup();
+    const input = { taskId: task.id, topicId: null, profileId: PROFILE.id, workspace: ws };
+    const session = await runtime.startSession({ ...input, text: "执行 [[ask: npm test]]" });
+    const approval = await waitFor(() => store.listItems(session.id).find(i => i.type === "approval" && i.state === "pending"));
+    if (approval.type !== "approval") throw new Error("missing approval");
+    saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "standard", projects: [] } });
+    await runtime.respondApproval(session.id, approval.approvalId, "accept");
+    expect(store.getItem(approval.id)).toMatchObject({ state: "declined" });
+    await expect(runtime.sendMessage(session.id, "blocked")).rejects.toThrow("标准开发");
+    await expect(runtime.startSession({ ...input, options: { permission: "sandbox" } })).rejects.toThrow("标准开发");
+  });
+
+  it("rechecks the ceiling after asynchronous prompt preparation", async () => {
+    const { store, ws, task, runtime } = setup();
+    const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: PROFILE.id, workspace: ws });
+    runtime.setBotContextResolver(async () => {
+      saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "read-only", projects: [] } });
+      return [];
+    });
+    await expect(runtime.sendMessage(session.id, "blocked")).rejects.toThrow("只读");
+    expect(store.listItems(session.id).some(i => i.type === "turn")).toBe(false);
+  });
+
   it("shows approval card in default ask mode and auto-approves in full-access", async () => {
     const { store, ws, task, runtime } = setup();
     const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "antigravity", workspace: ws, text: "执行 [[ask: npm test]]" });
@@ -278,6 +303,9 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     await waitFor(() => store.listItems(session.id).filter((i) => i.type === "agent").length >= 2);
     const second = store.listItems(session.id).filter((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent")[1];
     expect(second?.markdown).toContain("MOCK-AGY APPROVED: echo hi");
+    const turns = store.listItems(session.id).filter(i => i.type === "turn");
+    expect(turns[0]?.request?.execution).toBeUndefined();
+    expect(turns[1]?.request?.execution).toMatchObject({ mode: "full", sandbox: "full-access", verified: true });
   });
 
   it("queues messages while running, supports sendNow, and cancels on interrupt", async () => {
@@ -391,6 +419,7 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(readFileSync(join(root, "antigravity", "lead-workspace", ".agents", "agents", "amo-read-only-lead.md"), "utf8"))
       .toContain('tools: [read_file]\ncommandExecutionPolicy: "off"');
     await vi.waitFor(() => expect(store.listItems(session.id)).toContainEqual(expect.objectContaining({ type: "tool", status: "failed" })));
+    expect(store.listItems(session.id).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "read-only", sandbox: "plan", verified: true });
     expect(store.listItems(session.id).some((item) => item.type === "approval")).toBe(false);
     await expect(runtime.runCommand(session.id, "mode", "auto")).rejects.toThrow("主控不运行原生会话命令");
   });

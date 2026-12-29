@@ -22,7 +22,7 @@ const schema = z.object({
 const denied = (message: string) => new HostError("read_only", message);
 
 // Never accept a repository, flags, wildcard pathspecs or directory from the model.
-function checkFile(root: string, file: string) {
+export function checkFile(root: string, file: string) {
   const parts = file.split("/");
   if (/[\\:*?"<>|\x00-\x1f]/.test(file) || parts.some(p => !p || /[. ]$/.test(p) || /^\.git$/i.test(p))) {
     throw denied("只接受以 / 分隔的项目相对文件路径。");

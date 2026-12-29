@@ -19,6 +19,7 @@ export interface BotInput {
   fast?: boolean | null;
   /** A permission id from this profile. Older records and null use the Bot's read-only default. */
   permission?: string | null;
+  executionMode?: import("./execution-permissions.js").TaskExecutionMode;
   /** Explicit project-scoped policy for new assignments. Absence preserves existing dispatch behavior. */
   assignmentPolicy?: { mode: "follow" | "project" | "workspace-write" | "read-only"; workspaceIds: Id[] } | null;
   /** 设置 → 主控派工组 (2026-12-05): referenced routing group id when this Bot acts as a lead; null/absent inherits global default. */

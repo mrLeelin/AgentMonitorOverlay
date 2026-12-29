@@ -242,7 +242,7 @@ describe("Codex native Goals", () => {
     await Promise.all([activating, editing]);
     expect(store.getSession(session.id)?.options).toEqual({ permission: "read-only", model: "fake-model", effort: "low" });
     const nativeSettings = servers.fakes.get(session.profileId)!.calls.filter((call) => call.method === "thread/settings/update").at(-1);
-    expect(nativeSettings?.params).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly", networkAccess: false }, model: "fake-model", effort: "low" });
+    expect(nativeSettings?.params).toMatchObject({ approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false }, model: "fake-model", effort: "low" });
   });
 
   it("lets Stop bypass pending settings and cancels all previously queued Goal activations", async () => {

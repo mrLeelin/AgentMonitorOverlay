@@ -17,7 +17,7 @@ const help = {
   remind: "只提示发生了什么，不启动模型。",
   analyze: "按本机交付、操作与补丁记录分析，不启动模型。",
   propose: "先列出检查依据与方案，等你确认后再开独立任务。",
-  execute: "符合条件时，按下方授权内容开独立任务。沿用此机器人的项目权限，同一事项只开一次。",
+  execute: "符合条件时，按下方授权内容开独立任务。沿用此机器人的执行权限，同一事项只开一次。",
 };
 
 export function useCheckSummary(link: HostLink, botId: string, enabled: boolean) {

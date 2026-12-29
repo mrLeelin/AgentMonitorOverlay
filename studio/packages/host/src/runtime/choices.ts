@@ -66,7 +66,7 @@ export function codexPermissions(windowsSandbox: string | null = process.platfor
     },
     { id: "on-request", label: "需要时询问", description: "不进沙箱；agent 觉得有风险时才问（Codex：on-request）" },
     { id: "full-auto", label: "完全访问", description: "不进沙箱，也不再询问，命令直接执行（Codex：never + danger-full-access）" },
-    { id: "workspace-write", label: "标准开发", description: `可修改工作目录和临时文件。需要在沙箱外执行命令时，先问你。${sandboxNote}` },
+    { id: "workspace-write", label: "需要审批", description: `修改文件或执行超出只读范围的命令前，先问你。${sandboxNote}` },
     { id: "read-only", label: "只读", description: `在 Codex 沙箱里只读运行，要改东西时询问（Codex 的 Read Only）${sandboxNote}` },
   ];
 }

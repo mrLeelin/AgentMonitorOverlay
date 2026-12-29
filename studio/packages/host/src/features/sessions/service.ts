@@ -1,6 +1,6 @@
 import { cardPermission } from "../botdata/data.js";
-import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
-import { executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode } from "@amo-studio/protocol";
+import { collectInFlightWrites, taskExecutionView, codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
+import { executionModeRank, executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -156,17 +156,44 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (granted && next.permission !== ((!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, s.runtime)) || dispatchPermissionId(s.runtime, granted))) {
       throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
     }
-    if (!granted && (s.options.permission !== next.permission || s.options.model !== next.model)) {
-      const permissionChange = s.options.permission !== next.permission;
+    const permissionChange = s.options.permission !== next.permission || ("permission" in p && (!!codexTaskWorkPermission(this.store, s) ||
+      !!s.options.executionPin || !!s.options.standardPermissionPinned || p.executionRevision !== undefined));
+    const pin = narrowerExecutionMode(s.options.executionPin, s.options.standardPermissionPinned ? "standard" : undefined);
+    const desired = sessionExecutionMode({ permission: next.permission });
+    if ("permission" in p && s.taskId && (p.executionRevision !== undefined || pin && (!desired || executionModeRank(desired) > executionModeRank(pin)))) {
+      const view = taskExecutionView(this.store, s.taskId);
+      if (p.executionRevision !== view.revision || view.tightening) throw new HostError("conflict", "会话或任务权限已变化，请重新核对后再调整。");
+    }
+    if (!granted && (permissionChange || s.options.model !== next.model)) {
       const project = personalExecutionLimit(this.store, s);
-      const limit = permissionChange ? project : narrowerExecutionMode(project, s.options.executionMode);
+      const limit = permissionChange ? (!next.permission ? narrowerExecutionMode(project, s.options.executionMode) : project) : narrowerExecutionMode(project, s.options.executionMode);
       if (limit && (permissionChange || limit !== "full")) {
         const selection = permissionChange ? requireModelExecution(limit, s.runtime, next.permission)
+          : s.runtime === "codex" && next.permission === "ask" && limit === "standard" ? { permission: "ask", executionMode: limit }
           : modelExecution(limit, s.runtime, next.permission) ?? requireModelExecution(limit, s.runtime);
         delete next.executionMode;
         Object.assign(next, selection);
       } else if (permissionChange) delete next.executionMode;
-      if ((limit || s.options.executionMode) && (s.options.permission !== next.permission || s.options.executionMode !== next.executionMode) &&
+      if (permissionChange) {
+        // Retired defaults can be stricter than the current project even without an
+        // explicit session pin. A reset from an older client must not remove that cap.
+        const prior = s.options.executionMode;
+        if (project && prior && prior !== "full" && p.executionRevision === undefined &&
+            executionModeRank(next.executionMode ?? project) > executionModeRank(prior) && !codexTaskWorkPermission(this.store, s)) {
+          throw new HostError("conflict", "原会话权限更严格，请在任务权限中确认恢复跟随。");
+        }
+        if (s.runtime === "codex" && next.executionMode === "standard" && limit === "full") next.standardPermissionPinned = true;
+        else delete next.standardPermissionPinned;
+        const chosen = next.executionMode ?? desired;
+        if (chosen && chosen !== "full" && (project && chosen !== project || !project && p.executionRevision !== undefined)) {
+          next.executionPin = chosen;
+          delete next.followsTask;
+        } else {
+          delete next.executionPin;
+          if (project && next.executionMode === project) next.followsTask = true;
+        }
+      }
+      if ((limit || s.options.executionMode || p.executionRevision !== undefined) && (permissionChange || s.options.executionMode !== next.executionMode) &&
           (sessionMoving(s) || pendingExecutionCommand(this.store, s.id) || this.runtime.hasPendingDispatch?.(s.id) || s.writer !== "workbench")) {
         throw new HostError("conflict", "请先处理本轮请求、结束后台命令并收回终端，再修改执行权限。");
       }
@@ -218,6 +245,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       if (plan) waiting.push(plan);
     }
     if (from > 1 && session.taskId && this.store.getTask(session.taskId)?.lead) {
+      waiting.push(...this.store.findItems(sessionId, "notice", { "leadOperation.state": "pending" }).filter(i => i.seq < from));
       waiting.push(...this.store.findItems(sessionId, "notice", { "leadPatch.state": "pending" }, { newest: true, limit: 1 }).filter(i => i.seq < from));
     }
     return [...waiting, ...last].sort((a, b) => a.seq - b.seq);
@@ -639,6 +667,14 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const workspace = this.store.getWorkspace(s.workspaceId);
     if (!workspace) throw new HostError("not_found", "找不到会话所属的项目目录。");
     const botHome = !!homeOptions && isBotHome(this.store, sessionId);
+    const pin = narrowerExecutionMode(s.options.executionPin, s.options.standardPermissionPinned ? "standard" : undefined);
+    const ask = !botHome && s.runtime === "codex" && s.options.permission === "ask";
+    const keepOrigin = (options: SessionOptions) => {
+      if (botHome) return;
+      if (pin) options.executionPin = pin;
+      if (pin === "standard" && options.executionMode === "standard") options.standardPermissionPinned = true;
+      if (s.options.followsTask) options.followsTask = true;
+    };
 
     // Switching back to the origin profile before sending cancels the queued handoff and restores the original native ref.
     if (s.pendingHandoff && target.id === s.pendingHandoff.fromProfileId) {
@@ -654,7 +690,9 @@ export class SessionsFeature extends Feature<SessionDependencies> {
           const restoredOptions = requireModelExecution(limit, target.runtime);
           if (target.runtime === "dsh" && s.pendingHandoff.fromRuntimeRef && restoredOptions.permission !== nextOptions.permission)
             throw new HostError("conflict", "原 DSH 会话无法收紧到当前权限。请按当前权限新开会话。");
+          const restoreAsk = target.runtime === "codex" && (nextOptions.permission === "ask" || ask) && limit === "standard";
           Object.assign(nextOptions, restoredOptions);
+          if (restoreAsk) nextOptions.permission = "ask";
         } else if (s.options.permission && !sessionExecutionMode(s.options) && sessionExecutionMode(nextOptions) === "full") {
           // Native interactive approval modes do not have a safe full-access equivalent.
           if (s.runtime !== target.runtime) throw new HostError("conflict", "原渠道无法保留当前审批方式。请先切为只读，或继续使用当前渠道。");
@@ -662,6 +700,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
           delete nextOptions.executionMode;
         }
       }
+      keepOrigin(nextOptions);
       const restored = this.store.updateSession(sessionId, {
         runtime: s.pendingHandoff.fromRuntime,
         profileId: s.pendingHandoff.fromProfileId,
@@ -707,12 +746,15 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     // would grant more. A newly relaxed project never promotes an existing conversation.
     const previous = sessionExecutionMode(s.options);
     const limit = personalExecutionLimit(this.store, s);
-    const ceiling = narrowerExecutionMode(previous, limit);
+    const ceiling = narrowerExecutionMode(pin, narrowerExecutionMode(previous, limit));
+    if (ask && !scope && target.runtime !== "codex" && ceiling !== "read-only")
+      throw new HostError("read_only", "目标渠道不能保留逐条询问。请先将本会话收紧为只读。");
     const pinned = !scope && !botHome && ceiling && (ceiling !== "full" || !!s.options.executionMode)
       ? requireModelExecution(ceiling, target.runtime) : undefined;
     const sameRuntime = target.runtime === s.runtime ? s.options.permission : undefined;
     const resolvedPermission = scope
       ? (!isManagedPeer(this.store, s) && cardPermission(this.store, s.taskId, target.runtime)) || await this.f.config.resolveDispatchPermission(target.id, scope)
+      : ask && target.runtime === "codex" && ceiling !== "read-only" && ceiling !== "limited" ? "ask"
       : pinned?.permission ?? filled.permission ?? sameRuntime ?? (targetChoices?.defaultPermission || undefined);
     if (!scope && !botHome && previous !== "full" && sessionExecutionMode({ permission: resolvedPermission }) === "full")
       throw new HostError("read_only", "目标渠道只能完全访问，无法沿用当前会话的权限。已保留原渠道。");
@@ -720,6 +762,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (current.archivedAt || busy(current) || current.profileId !== s.profileId || current.runtimeRef !== s.runtimeRef || current.pendingHandoff?.fromRuntimeRef !== s.pendingHandoff?.fromRuntimeRef
         || this.runtime.hasPendingDispatch?.(sessionId) || taskExecutionPermission(this.store, s.taskId) !== granted || this.isLeadSession(current)
         || current.options.permission !== s.options.permission || current.options.executionMode !== s.options.executionMode
+        || current.options.executionPin !== s.options.executionPin || personalExecutionLimit(this.store, current) !== limit
         || (target.runtime !== "codex" && (taskExecutionNetworkAccess(this.store, s.taskId) || executionGrant(this.store, s.taskId)))) {
       throw new HostError("conflict", "会话或派工权限已变化，请刷新后再切换渠道。");
     }
@@ -728,6 +771,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       ...(pinned ? pinned : scope && s.options.executionMode ? { executionMode: s.options.executionMode } : {}),
       ...(resolvedPermission ? { permission: resolvedPermission } : {}),
     };
+    keepOrigin(nextOptions);
 
     const updated = this.store.updateSession(sessionId, {
       runtime: target.runtime,
@@ -816,35 +860,63 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     await this.wrap(() => this.runtime.respondApproval(sessionId, approvalId, decision), "conflict");
   }
 
-  /** Invalidate all pending approvals on tasks tightened to read-only so stale buttons cannot authorize writes. */
-  async invalidateReadOnlyApprovals(taskIds: readonly Id[]): Promise<number> {
-    let count = 0;
-    for (const taskId of taskIds) {
-      if (!isTaskEffectivelyReadOnly(this.store, taskId)) continue;
-      for (const s of this.store.listSessions({ taskId })) {
+  /** The new limit is already durable. Stop only work that could exceed it. The native
+   * completion event, never a declined approval or a timeout, acknowledges a running turn. */
+  async enforceTightening(taskIds: readonly Id[], stoppedLeads: ReadonlyMap<Id, Id> = new Map()): Promise<void> {
+    const actions: Promise<unknown>[] = [];
+    const leadTasks = new Set(stoppedLeads.values());
+    for (const id of taskIds) {
+      const task = this.store.getTask(id);
+      if (!task || task.archivedAt || task.remote) continue;
+      const leadOnly = leadTasks.has(id);
+      const limit = leadOnly ? "standard" : effectiveTaskExecution(this.store, id).mode;
+      if (limit !== "read-only" && limit !== "standard") continue;
+      const affected = collectInFlightWrites(this.store, [id]);
+      for (const s of this.store.listSessions({ taskId: id })) {
         if (s.archivedAt || s.holderRetired || s.runtime === "remote") continue;
+        if (leadOnly && !stoppedLeads.has(s.id)) continue;
+        if (!leadOnly) this.publish({ type: "session.upserted", session: s });
+        const turn = affected.find(entry => entry.sessionId === s.id && entry.kind === "running-turn");
+        const stop = leadOnly || turn && (limit === "read-only" || !turn.mode || turn.mode === "full");
         const pending = this.store.findItems(s.id, "approval", { state: "pending" });
-        if (!pending.length) continue;
+        const action = (run: () => Promise<unknown>, label: string) => {
+          const report = () => {
+            const notice = this.store.appendItem({ id: newId("i"), type: "notice", sessionId: s.id, level: "warning",
+              createdAt: new Date().toISOString(), message: "已限制新操作，" + label + "尚未确认停止。请在原会话核对。" });
+            this.publish({ type: "item.appended", item: notice });
+          };
+          try { actions.push(run().catch(report)); } catch { report(); }
+        };
+        if (stop || pending.length || this.inbox.held(s.id).length) this.inbox.pause(s.id);
+        if (s.wake?.loop) action(() => this.setWakeChoice(s.id, { stopLoop: true }), "循环唤醒");
+        if (s.wake?.limit?.autoContinue) action(() => this.setWakeChoice(s.id, { autoContinue: false }), "自动续跑");
+        if (s.goal?.status === "active") action(() => this.setGoal(s.id, { status: "paused" }), "Goal");
+        if (stop && turn?.reference && s.runtime === "codex") this.store.setKv("execution.stopping:" + s.id, turn.reference);
+        if (stop) action(() => this.runtime.interrupt(s.id, turn?.reference && s.runtime === "codex" ? { expectedTurnId: turn.reference } : {}), "原工作回合");
+        for (const state of ["pending", "running"]) {
+          for (const item of this.store.findItems(s.id, "background", { state })) {
+            if (item.type === "background" && this.runtime.stopBackground) action(() => this.runtime.stopBackground!(s.id, item.taskId), "后台命令");
+          }
+        }
+        // A shared terminal is not a child we can safely terminate. Keep its writer visible until reclaimed.
+        if (s.writer === "terminal-handoff" && this.handoffs.get(s.id)?.running) action(() => this.reclaim(s.id), "接管终端");
         for (const item of pending) {
           if (item.type !== "approval") continue;
-          await this.runtime.respondApproval(s.id, item.approvalId, "decline").catch(() => undefined);
-          const fresh = this.store.getItem(item.id);
-          if (fresh?.type === "approval" && fresh.state === "pending") {
-            this.publish({ type: "item.updated", item: this.store.replaceItem({ ...fresh, state: "declined" }) });
-          }
-          count++;
+          const decline = this.runtime.respondApproval(s.id, item.approvalId, "decline").catch(() => undefined);
+          actions.push(decline.then(() => {
+            const fresh = this.store.getItem(item.id);
+            if (fresh?.type === "approval" && fresh.state === "pending")
+              this.publish({ type: "item.updated", item: this.store.replaceItem({ ...fresh, state: "declined" }) });
+          }));
         }
-        if (this.store.getSession(s.id)?.status === "awaiting-approval") {
-          this.publish({ type: "session.upserted", session: this.store.updateSession(s.id, { status: "idle" }) });
+        if (pending.length) {
+          const notice = this.store.appendItem({ id: newId("i"), type: "notice", sessionId: s.id, level: "warning", createdAt: new Date().toISOString(),
+            message: "权限已收紧，原有 " + pending.length + " 条待审批请求已失效。" });
+          this.publish({ type: "item.appended", item: notice });
         }
-        const notice = this.store.appendItem({
-          id: newId("i"), type: "notice", sessionId: s.id, level: "warning", createdAt: new Date().toISOString(),
-          message: "执行权限已收紧为只读，原有挂起审批已直接失效。",
-        });
-        this.publish({ type: "item.appended", item: notice });
       }
     }
-    return count;
+    await Promise.allSettled(actions);
   }
 
   /**
@@ -883,10 +955,11 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (isBotTask(this.store, s.taskId)) throw new HostError("read_only", "Bot 聊天由 Studio 管理，不能交给终端。");
     if (taskExecutor(this.store, s.taskId)) throw new HostError("read_only", "机器人任务的会话由 Studio 管理，不能交给终端。");
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be opened in a terminal");
+    if (s.taskId && isTaskEffectivelyReadOnly(this.store, s.taskId)) throw new HostError("read_only", "只读任务不能接管可写终端。");
     if (s.runtime === "claude") return this.handToTerminal(s, launch);
     const info = await this.wrap(() => this.runtime.attachInfo(sessionId));
     this.f.tasks.leadPromotion.assertAvailable(s.taskId);
-    if ((s.taskId && this.store.getTask(s.taskId)?.lead) || this.requireSession(sessionId).archivedAt) throw new HostError("read_only", "这条会话已归档或已完成主控交接。");
+    if ((s.taskId && (this.store.getTask(s.taskId)?.lead || isTaskEffectivelyReadOnly(this.store, s.taskId))) || this.requireSession(sessionId).archivedAt) throw new HostError("read_only", "这条会话已归档、权限已收紧或已完成主控交接。");
     const command = `codex --remote ${info.url} --remote-auth-token-env ${TERMINAL_TOKEN_ENV} resume ${info.threadId}`;
     if (launch) {
       if (!this.options.launcher) throw new HostError("bad_request", "no terminal launcher configured");
@@ -916,6 +989,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const plan = await this.wrap(() => this.runtime.handoff!(s.id), "conflict");
     let handle: TerminalHandle | undefined;
     try {
+      if (s.taskId && isTaskEffectivelyReadOnly(this.store, s.taskId)) throw new HostError("read_only", "当前任务已收紧为只读，不能接管终端。");
       // The complete environment: nothing Claude-related from the Host's own environment leaks into the terminal.
       handle = launcher.launch({ command: plan.command, cwd: plan.cwd, env: plan.env, envMode: "replace", track: true, title: `AMO Studio · ${s.title || "Claude 会话"}` });
     } catch (err) {
@@ -950,6 +1024,10 @@ export class SessionsFeature extends Feature<SessionDependencies> {
         handle.kill();
         // The terminal's Claude process must be gone before Studio starts its own for the same session id.
         await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+        if (handle.running) {
+          this.handoffs.set(sessionId, handle);
+          throw new HostError("conflict", "接管的终端尚未确认退出，请先在终端结束工作。");
+        }
       }
       return this.wrap(() => (this.runtime.reclaim ? this.runtime.reclaim(sessionId) : Promise.resolve(this.runtime.setWriter(sessionId, "workbench"))));
     })();

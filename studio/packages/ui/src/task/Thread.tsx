@@ -1,4 +1,4 @@
-import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention, executionRule } from "@amo-studio/protocol";
+import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention } from "@amo-studio/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { draftRoutingPicks, readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
 import { listenOutcomeDraft } from "../bots/outcomeDraft.js";
@@ -136,7 +136,7 @@ interface ThreadProps {
   busy: boolean;
   onApprove(item: ApprovalItem, decision: ApprovalDecision): void;
   onJump(sessionId: string): void;
-  onSend(text: string, attachments: string[], delivery: { now: boolean; afterTurn: boolean; purpose?: "inquiry" | "work" }): Promise<boolean>;
+  onSend(text: string, attachments: string[], delivery: { now: boolean; afterTurn: boolean }): Promise<boolean>;
   onInterrupt(): void;
   /** 立即发送 a waiting message / 重新发送 one never read (the buttons under it). */
   onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean>;
@@ -704,7 +704,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     },
   });
 
-  async function send(action: "send" | "opposite" | "now" = "send", explicitPurpose?: "inquiry" | "work") {
+  async function send(action: "send" | "opposite" | "now" = "send") {
     const text = draft.trim();
     if (!canSend) return;
     if (preview.prepared) return preview.dispatch();
@@ -837,8 +837,8 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     setDraft("");
     const sent = attach.take();
     jumpToEnd();
-    const givesWay = explicitPurpose === "inquiry" ? false : action === "now" && sendsNow;
-    const afterTurn = explicitPurpose === "inquiry" ? true : !givesWay && !planReview && (action === "opposite" ? !queueAfterTurn : queueAfterTurn);
+    const givesWay = action === "now" && sendsNow;
+    const afterTurn = !givesWay && !planReview && (action === "opposite" ? !queueAfterTurn : queueAfterTurn);
     const undoHalt = givesWay ? askHalt("now") : undefined;
     // 2026-11-05: a message sent right after 停止 never came back — no row, no error, the composer already empty. Slow:
     // the hint says it is on its way; given up on: its text comes back into the composer, saying why.
@@ -859,7 +859,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       onError?.(`发出去 ${SEND_GIVE_UP_MS / 1000} 秒了，Host 还没回应：文字放回了输入框。先看一眼对话里有没有这条，没有再发。`);
     }, SEND_GIVE_UP_MS);
     let ok = false;
-    try { ok = await onSend(message, ids, { now: givesWay, afterTurn, ...(explicitPurpose ? { purpose: explicitPurpose } : {}) }); }
+    try { ok = await onSend(message, ids, { now: givesWay, afterTurn }); }
     finally { settleReferences(ok); }
     settled = true;
     clearTimeout(slow);
@@ -1274,14 +1274,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar choices={choices} hasManager={!!task?.managerTaskId}
-                executionLimit={task && !task.lead && !task.dispatchPermission && !task.holderBot && !task.botId && !task.remote && !session.startedBy
-                  ? executionRule(settings?.executionPolicy, projects?.find(w => w.id === session.workspaceId))?.mode : undefined}
-                onRequestPatch={task?.lead && !readOnly && !isRemote && !goalMode && !assignment.busy ? () => {
-                  const prefix = "请用 task_patch_propose 提议单次修改说明文档，等我确认后再应用。";
-                  setDraft(d => d.startsWith(prefix) ? d : prefix + "\n" + d);
-                  requestAnimationFrame(() => input.current?.focus());
-                } : undefined}
+              <SessionOptionsBar choices={choices} key={session.id} taskTitle={task?.title} dispatched={!!task?.dispatchPermission} hasManager={!!task?.managerTaskId}
                 references={botChat && !isRemote ? { field: input, mentions, find: () => setFinding({ query: "" }) } : undefined}
                 goal={isRemote ? undefined : {
                   detail: !canGoal ? "当前会话暂不支持" : goalMode ? "取消目标模式，保留输入内容" : goal.goal ? "用下一条消息更新目标" : "把下一条消息设为目标",
@@ -1313,18 +1306,6 @@ ${d}` : restored));
                     title={halting === "stop" ? "正在停止：等模型收住手上的这一步" : unansweredPrompt(items) ? "停止生成：还没有回复，刚发的消息放回输入框" : "停止生成"}
                   >
                     <IconStop />
-                  </button>
-                )}
-                {!readOnly && !isRemote && !assignment.active && !isRevising && !goalMode && !dispatchCount && !botChat && (
-                  <button
-                    type="button"
-                    className="btn-ghost small"
-                    disabled={!canSend}
-                    onClick={() => void send("send", "inquiry")}
-                    data-testid="send-inquiry"
-                    title="本次只询问：本轮仅查询与回答，不改文件、不派新工作；若当前正在写入，等本轮结束后单独以只读方式回答"
-                  >
-                    本次只询问
                   </button>
                 )}
                 <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}

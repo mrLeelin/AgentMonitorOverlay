@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, HostEvent } from "@amo-studio/protocol";
 import { fakeAcpAgent, removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { saveExecutionPolicy } from "../../store/execution-policy.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { DshRuntime } from "../../host-runtimes.js";
 import { DshGoalBridge, dshGoalState, type DshNativeGoal } from "./goal-bridge.js";
@@ -28,6 +29,52 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await runtime?.closeAll(); store?.close(); if (root) removeTempDir(root); });
 
 describe("DSH native Goal bridge", () => {
+  it("blocks the original full-access thread live and after release, while keeping a proven workspace thread", async () => {
+    const input = { taskId: session.taskId, topicId: null, profileId: profile.id, workspace: store.getWorkspace(session.workspaceId)!, options: { permission: "full-access" } };
+    const full = await runtime.startSession(input);
+    saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "standard", projects: [] } });
+    await expect(runtime.sendMessage(full.id, "blocked")).rejects.toThrow("标准开发");
+    await expect(runtime.setGoal(full.id, { objective: "blocked", status: "active" })).rejects.toThrow("标准开发");
+    await runtime.releaseSession(full.id);
+    await expect(runtime.sendMessage(full.id, "blocked")).rejects.toThrow("标准开发");
+    const fresh = await runtime.startSession(input);
+    for (const id of [session.id, fresh.id]) {
+      await runtime.sendMessage(id, "[[env]]");
+      await vi.waitFor(() => expect(store.listItems(id).some(i => i.type === "agent" && i.markdown.includes("permission=workspace-write"))).toBe(true));
+      expect(store.listItems(id).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "standard", verified: true, sandbox: "workspace-write", reviewer: "user" });
+    }
+  });
+
+  it("does not certify a resumed DSH thread as full from its new environment alone", async () => {
+    await runtime.setOptions(session.id, { permission: "full-access" });
+    await runtime.sendMessage(session.id, "[[env]]");
+    await vi.waitFor(() => expect(store.listItems(session.id).some(i => i.type === "agent" && i.markdown.includes("permission=danger-full-access"))).toBe(true));
+    expect(store.listItems(session.id).find(i => i.type === "turn")?.request?.execution).toMatchObject({ sandbox: "danger-full-access", verified: false });
+  });
+
+  it("rejects a queued approval after tightening and refuses new approvals in limited mode", async () => {
+    await runtime.sendMessage(session.id, "[[ask: sample]]");
+    await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("awaiting-approval"));
+    const approval = store.listItems(session.id).find(row => row.type === "approval");
+    if (approval?.type !== "approval") throw new Error("missing approval");
+    saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "limited", projects: [] } });
+    await runtime.respondApproval(session.id, approval.approvalId, "accept");
+    await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+    expect(store.getItem(approval.id)).toMatchObject({ state: "declined" });
+    await runtime.sendMessage(session.id, "[[ask: again]]");
+    await vi.waitFor(() => expect(store.listItems(session.id).some(i => i.type === "agent" && i.markdown.includes("REJECTED again"))).toBe(true));
+  });
+
+  it("rechecks when a Goal is about to be activated and never reuses a writable thread as read-only", async () => {
+    await expect(runtime.setGoal(session.id, { objective: "blocked", status: "active" }, () => {
+      saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "read-only", projects: [] } });
+    })).rejects.toThrow("只读");
+    await expect(runtime.sendMessage(session.id, "blocked")).rejects.toThrow("只读");
+    const read = await runtime.startSession({ taskId: session.taskId, topicId: null, profileId: profile.id, workspace: store.getWorkspace(session.workspaceId)!, options: { permission: "full-access" }, text: "[[env]]" });
+    await vi.waitFor(() => expect(store.listItems(read.id).some(i => i.type === "agent" && i.markdown.includes("permission=read-only"))).toBe(true));
+    expect(store.listItems(read.id).find(i => i.type === "turn")?.request?.execution).toMatchObject({ mode: "read-only", verified: true });
+  });
+
   it("uses round budgets and native states through the private bridge, never slash prompt commands", async () => {
     expect(await runtime.getGoal(session.id)).toMatchObject({ goal: null, capabilities: { tokenBudget: false, roundBudget: true, tokens: false, elapsed: false } });
     expect((await runtime.setGoal(session.id, { objective: "核对中文目标😀", roundBudget: 3, status: "active" })).goal).toMatchObject({ objective: "核对中文目标😀", status: "active", roundBudget: 3, iterations: 0 });

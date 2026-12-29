@@ -230,6 +230,11 @@ function parseOptions(v: unknown): SessionOptions {
     const out: SessionOptions = {};
     for (const k of ["model", "effort", "permission"] as const) if (typeof o[k] === "string" && o[k]) out[k] = o[k] as string;
     if (o.executionMode === "read-only" || o.executionMode === "limited" || o.executionMode === "standard" || o.executionMode === "full") out.executionMode = o.executionMode;
+    if (o.standardPermissionPinned === true) out.standardPermissionPinned = true;
+    if (o.executionMode !== undefined && !out.executionMode) out.executionMode = "read-only";
+    if (o.executionPin === "read-only" || o.executionPin === "limited" || o.executionPin === "standard") out.executionPin = o.executionPin;
+    else if (o.executionPin !== undefined) out.executionPin = "read-only";
+    if (o.followsTask === true) out.followsTask = true;
     if (typeof o.fast === "boolean") out.fast = o.fast;
     // MCP 设置 (2026-11-04): the session's own choices by server name.
     if (o.mcp && typeof o.mcp === "object" && !Array.isArray(o.mcp)) {

@@ -1,16 +1,25 @@
 import { isDeepStrictEqual } from "node:util";
 import { realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { EXECUTION_LABELS, EXECUTION_MODES, TASK_EXECUTION_CHOICES, executionModeRank, executionRule, isElevatedExecutionMode, modelExecution, type ExecutionImpactEntry, type ExecutionMode, type ExecutionPolicy, type ExecutionPolicyPreview, type Id, type Session, type SessionRuntime, type Task, type TaskExecutionChoice, type TaskExecutionMode, type TaskExecutionSource, type TaskExecutionUpdate, type TaskExecutionView } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, EXECUTION_MODES, TASK_EXECUTION_CHOICES, executionPermissionId, sessionExecutionMode, executionModeRank, executionRule, isElevatedExecutionMode, modelExecution, narrowerExecutionMode, type ExecutionImpactEntry, type ExecutionMode, type ExecutionPolicy, type ExecutionPolicyPreview, type Id, type Session, type SessionRuntime, type Task, type TaskExecutionChoice, type TaskExecutionMode, type TaskExecutionSource, type TaskExecutionUpdate, type TaskExecutionView } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 import { isWorkOrderTask } from "./work-order.js";
 import { taskExecutionPermission } from "./task-execution-permission.js";
 import { TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { TASK_WORKTREE_PREFIX, taskWorktreeOwner } from "./task-worktree.js";
-import { grantedLeadSessions } from "./bot-leads.js";
+import { leadTurnFull } from "./lead-turn.js";
+import { pendingLeadPatches } from "./lead-patches.js";
 
 const key = "execution.policy";
+const POLICY_VERSION_KEY = "execution.policy-version";
+export function executionPolicyRevision(store: Store) {
+  return executionDigest([store.getKv(POLICY_VERSION_KEY)?.value, store.getKv(key)?.value]);
+}
+const withdrawalKey = (taskId: Id) => `execution.withdrawn:${taskId}`;
+export function withdrawalVersion(store: Store, taskId: Id | null) {
+  return taskId ? store.getKv(withdrawalKey(taskId))?.value : undefined;
+}
 const grantKey = (id: Id, tree: boolean) => tree ? `execution.tree:${id}` : `execution.card:${id}`;
 export const TASK_EXECUTION_PREFIX = "execution.task:";
 const taskExecutionKey = (taskId: Id) => TASK_EXECUTION_PREFIX + taskId;
@@ -45,10 +54,10 @@ export interface EffectiveTaskExecution {
   projectSource?: "project" | "default";
 }
 export const TASK_EXCEPTION_ENDING_CONDITIONS = [
-  "本人改回「跟随项目」或「只读」",
+  "本人恢复初始权限或改为只读",
   "任务完成归档后自动失效（归档后重开不沿用）",
   "任务转交或跨项目派工不沿用原授权",
-  "项目重新切换为只读时阻断新写入，须本人再次确认",
+  "上级任务或接力来源收紧时，按更严格的限制执行",
 ];
 
 export function isExecutionMode(v: unknown): v is ExecutionMode {
@@ -95,6 +104,61 @@ export function readExecutionPolicy(store: Store): ExecutionPolicy {
   return { defaultMode: "read-only", projects: [] };
 }
 
+const initialKey = (id: Id) => "execution.initial:" + id;
+export function initializeOwnerPolicy(store: Store) {
+  const policy = readExecutionPolicy(store);
+  if (policy.ownerBased) return;
+  // Freeze prior ceilings before retiring workspace rules. Never turn a project's grant into a Bot default.
+  store.transaction(() => {
+    for (const task of store.listTasks()) {
+      if (task.remote) continue;
+      const ws = store.getWorkspace(task.workspaceId);
+      const rule = executionRule(policy, ws);
+      const old = rule?.mode ?? (policy.projects.some(p => p.workspaceId === task.workspaceId) ? "read-only" : undefined);
+      store.setKv(initialKey(task.id), old ?? "legacy");
+    }
+    // A legacy assignment inherited a per-project ceiling. Require a fresh choice instead of copying it across all work.
+    for (const row of store.db.prepare("SELECT id, data FROM studio_bots").all() as Array<{ id: Id; data: string }>) {
+      const bot = JSON.parse(row.data);
+      if (bot.deletedAt || bot.executionMode) continue;
+      const explicit = sessionExecutionMode({ permission: bot.permission });
+      const mode = bot.assignmentPolicy || !explicit || explicit === "limited" ? "read-only" : explicit;
+      if (bot.assignmentPolicy) bot.permission = "read-only";
+      store.db.prepare("UPDATE studio_bots SET data = ? WHERE id = ?").run(JSON.stringify({ ...bot, executionMode: mode }), row.id);
+    }
+    const defaultMode = policy.defaultMode === "limited" ? "read-only" : policy.defaultMode ?? "full";
+    store.setKv(key, JSON.stringify({ ownerBased: true, defaultMode, projects: [] }));
+    bumpTightenEpoch(store, POLICY_VERSION_KEY);
+  });
+}
+
+export function rememberInitialMode(store: Store, task: Task) {
+  const policy = readExecutionPolicy(store);
+  if (!task.remote && policy.ownerBased) store.setKv(initialKey(task.id), task.lead ? "coordinator" : task.managerTaskId ? policy.defaultMode ?? "full" : "session");
+}
+
+function botMode(store: Store, id: Id): ExecutionMode | undefined {
+  const row = store.db.prepare("SELECT data FROM studio_bots WHERE id = ?").get(id) as { data: string } | undefined;
+  const bot = row && JSON.parse(row.data);
+  if (!bot || !bot.enabled || bot.deletedAt) return "read-only";
+  if (bot.executionMode) return isExecutionMode(bot.executionMode) ? bot.executionMode : "read-only";
+  return sessionExecutionMode({ permission: bot.permission });
+}
+
+function initialRule(store: Store, task: Task) {
+  const saved = store.getKv(initialKey(task.id))?.value;
+  if (!saved) return projectExecutionRule(store, task.workspaceId);
+  // A chat reloads its own native profile after checking the thread. Do not apply a new
+  // chat mode before that reload. Assigned work cannot outgrow the holder's launch grant.
+  if (task.holderBot && !task.lead) {
+    const raw = store.getKv(TASK_EXECUTOR_PREFIX + task.id)?.value;
+    const initial = raw ? sessionExecutionMode(JSON.parse(raw).options ?? {}) : undefined;
+    return { mode: narrowerExecutionMode(initial, botMode(store, task.holderBot.id)), source: "default" as const };
+  }
+  if (saved === "coordinator" || saved === "session" || saved === "legacy") return;
+  return { mode: isExecutionMode(saved) ? saved : "read-only" as const, source: "default" as const };
+}
+
 /** Older installations may have only a channel restriction. Do this once before model
  * preferences are edited, so removing that field cannot turn a read-only project into
  * an unrestricted CLI session. Never infer a global full-access grant from a channel. */
@@ -111,10 +175,38 @@ export function preserveLegacyModelLimits(store: Store): void {
   if (mode) store.setKv(key, JSON.stringify({ defaultMode: mode, projects: [] }));
 }
 
+/** Include cross-project descendants and separate relay managers. A parent's read-only
+ * constraint reaches those tasks even when their own project did not change. */
+function narrowingTargets(store: Store, prior: ExecutionPolicy, policy: ExecutionPolicy) {
+  const projects = new Map<Id, "read-only" | "standard">();
+  if (prior.ownerBased) return { projects, targets: new Map<Id, "read-only" | "standard">() };
+  for (const ws of store.listWorkspaces()) {
+    if (ws.archivedAt) continue;
+    const before = executionRule(prior, ws)?.mode;
+    const after = executionRule(policy, ws)?.mode;
+    if (after === "read-only" && before !== "read-only" ||
+        after === "standard" && (before === "full" || before === undefined)) projects.set(ws.id, after);
+  }
+  const targets = new Map<Id, "read-only" | "standard">();
+  if (projects.size) {
+    const tasks = store.listTasks().filter(t => !t.archivedAt && !t.remote);
+    const roots: Id[] = [];
+    for (const task of tasks) {
+      const scope = projects.get(task.workspaceId);
+      if (scope) targets.set(task.id, scope);
+      if (scope === "read-only") roots.push(task.id);
+    }
+    if (roots.length) for (const id of descendantIds(store, tasks, roots)) targets.set(id, "read-only");
+  }
+  return { projects, targets };
+}
+
 export function saveExecutionPolicy(store: Store, input: unknown): ExecutionPolicy {
   const p = input as { expected: unknown; value: unknown };
   if (!p || !valid(p.expected) || !valid(p.value)) throw new HostError("bad_request", "请检查执行权限设置。");
   const prior = readExecutionPolicy(store);
+  if (prior.ownerBased && (!p.value.ownerBased || p.value.projects.length || !p.value.defaultMode || p.value.defaultMode === "limited"))
+    throw new HostError("bad_request", "请更新客户端，只能设置新会话和新机器人的默认权限。");
   if (!isDeepStrictEqual(prior, p.expected)) throw new HostError("conflict", "其他窗口已修改执行权限，请刷新后重试。");
   for (const row of p.value.projects) {
     const w = store.getWorkspace(row.workspaceId);
@@ -122,18 +214,13 @@ export function saveExecutionPolicy(store: Store, input: unknown): ExecutionPoli
       throw new HostError("conflict", "项目目录发生变化，请重新选择项目。");
     }
   }
+  const { projects, targets } = narrowingTargets(store, prior, p.value);
   store.setKv(key, JSON.stringify(p.value));
-  // 2026-12-28: Switching global or any project to read-only invalidates prior write exceptions until reconfirmed.
-  if (p.value.defaultMode === "read-only" && prior.defaultMode !== "read-only") {
-    bumpTightenEpoch(store, GLOBAL_TIGHTEN_EPOCH_KEY);
-  }
-  for (const ws of store.listWorkspaces()) {
-    if (ws.archivedAt) continue;
-    const before = executionRule(prior, ws)?.mode;
-    const after = executionRule(p.value, ws)?.mode;
-    if (after === "read-only" && before !== "read-only") {
-      bumpTightenEpoch(store, TIGHTEN_EPOCH_PREFIX + ws.id);
-    }
+  if (!isDeepStrictEqual(prior, p.value)) bumpTightenEpoch(store, POLICY_VERSION_KEY);
+  for (const [id, scope] of projects) if (scope === "read-only") bumpTightenEpoch(store, TIGHTEN_EPOCH_PREFIX + id);
+  for (const [id, scope] of targets) {
+    const task = store.getTask(id);
+    if (task && !task.archivedAt && !task.remote) withdrawExecution(store, task, scope, true, true);
   }
   return p.value;
 }
@@ -176,17 +263,19 @@ export function readTaskExecutionRecord(store: Store, taskId: Id | null): TaskEx
   if (!raw) return;
   try {
     const record = JSON.parse(raw) as TaskExecutionRecord;
-    if (!record || (record.mode !== "read-only" && record.mode !== "standard" && record.mode !== "full")) return;
-    return record;
-  } catch { return; }
+    if (record?.mode === "read-only") return record;
+    if ((record?.mode === "standard" || record?.mode === "full") && record.scope && Number.isInteger(record.tightenEpoch) &&
+        typeof record.confirmedAt === "string" && Number.isFinite(Date.parse(record.confirmedAt))) return record;
+  } catch { /* Keep the damaged record untouched. Never take a missing scope as authority. */ }
+  return { mode: "read-only", tightenEpoch: -1, includeChildren: true, confirmedAt: "" };
 }
 
 /** Single source of truth for a task's effective execution permission (2026-12-28).
  * Ancestor read-only locks all descendants; writable exceptions cover only the project default and auto-expire on scope change or re-tightening. */
-export function effectiveTaskExecution(store: Store, taskId: Id | null): EffectiveTaskExecution {
+function localTaskExecution(store: Store, taskId: Id | null): EffectiveTaskExecution {
   const task = taskId ? store.getTask(taskId) : undefined;
   if (!task) return { choice: "inherit", isException: false, needsReconfirm: false, includeChildren: false };
-  const proj = projectExecutionRule(store, task.workspaceId);
+  const proj = initialRule(store, task);
   const epoch = currentTightenEpoch(store, task.workspaceId);
   const own = readTaskExecutionRecord(store, task.id);
 
@@ -204,7 +293,7 @@ export function effectiveTaskExecution(store: Store, taskId: Id | null): Effecti
 
   let inheritedException: { mode: WriteMode; workspaceId: Id } | undefined;
   for (const anc of ancestors) {
-    const ancProj = projectExecutionRule(store, anc.workspaceId);
+    const ancProj = initialRule(store, anc);
     const ancEpoch = currentTightenEpoch(store, anc.workspaceId);
     const ancOwn = readTaskExecutionRecord(store, anc.id);
     if (ancOwn?.mode === "read-only") {
@@ -216,9 +305,9 @@ export function effectiveTaskExecution(store: Store, taskId: Id | null): Effecti
       };
     }
     const ancScopeValid = !!ancOwn && !!ancOwn.scope && ancOwn.scope === taskWritableScope(store, anc);
-    const ancNeedsReconfirm = ancScopeValid && ancProj?.mode === "read-only" && ancOwn.tightenEpoch < ancEpoch;
+    const ancNeedsReconfirm = ancScopeValid && ancOwn.tightenEpoch < ancEpoch;
     const ancHasActiveWrite = ancScopeValid && !ancNeedsReconfirm;
-    if (!ancHasActiveWrite && !(inheritedException && inheritedException.workspaceId === anc.workspaceId) && ancProj?.mode === "read-only") {
+    if (ancNeedsReconfirm || !ancHasActiveWrite && !(inheritedException && inheritedException.workspaceId === anc.workspaceId) && ancProj?.mode === "read-only") {
       return {
         mode: "read-only", source: "ancestor", choice: own?.mode ?? "inherit", isException: false, needsReconfirm: false,
         lockedByAncestor: { taskId: anc.id, title: anc.title || "上级任务" },
@@ -241,7 +330,7 @@ export function effectiveTaskExecution(store: Store, taskId: Id | null): Effecti
   if (own) {
     const scopeValid = !!own.scope && own.scope === taskWritableScope(store, task);
     if (scopeValid) {
-      const needsReconfirm = proj?.mode === "read-only" && own.tightenEpoch < epoch;
+      const needsReconfirm = own.tightenEpoch < epoch;
       if (needsReconfirm) {
         return {
           mode: "read-only", source: proj?.source ?? "project", choice: own.mode, isException: false, needsReconfirm: true,
@@ -270,60 +359,265 @@ export function effectiveTaskExecution(store: Store, taskId: Id | null): Effecti
   };
 }
 
+/** Relay managers are created alongside the original task. Their management parents
+ * alone cannot express the work's source or its original ceiling. */
+const relayPrefix = "execution.relay:";
+const holdKey = (id: Id) => `execution.revoked:${id}`;
+const changeKey = (id: Id) => `execution.revision:${id}`;
+type RelayBinding = { sourceId: Id; scope: string; mode?: ExecutionMode; sessionId?: Id };
+
+export function originatingLimit(store: Store, source: Task, sessionId?: Id) {
+  if (!sessionId || source.lead || source.botId || source.holderBot) return;
+  const session = store.getSession(sessionId);
+  if (!session || session.taskId !== source.id || session.archivedAt || session.writer !== "workbench") return "read-only" as const;
+  return narrowerExecutionMode(session.options.executionPin, sessionExecutionMode(session.options));
+}
+
+function readRelay(store: Store, id: Id): RelayBinding | undefined {
+  const raw = store.getKv(relayPrefix + id)?.value;
+  if (!raw) return;
+  try {
+    const binding = JSON.parse(raw) as RelayBinding;
+    if (binding.sourceId && binding.scope && (binding.mode == null || isExecutionMode(binding.mode))) return binding;
+  } catch { /* A damaged source must never become an unbounded root. */ }
+  throw new HostError("conflict", "接力来源记录异常，请从原任务重新安排。");
+}
+
+export function relayExecutionStamp(store: Store, sourceId: Id): string {
+  const inputs: unknown[] = [];
+  const seen = new Set<Id>();
+  const pending = [sourceId];
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const task = store.getTask(id);
+    if (!task || task.archivedAt || task.remote) return "";
+    const binding = readRelay(store, id);
+    inputs.push([id, taskWritableScope(store, task), task.lead, task.managerTaskId, taskExecutionPermission(store, id),
+      currentTightenEpoch(store, task.workspaceId), initialRule(store, task), readTaskExecutionRecord(store, id),
+      store.getKv(changeKey(id))?.value, store.getKv(holdKey(id))?.value, store.getKv(grantKey(id, !!task.lead))?.value, binding]);
+    if (task.managerTaskId) pending.push(task.managerTaskId);
+    if (binding) pending.push(binding.sourceId);
+  }
+  return executionDigest(inputs);
+}
+
+export function relayExecutionLimit(store: Store, sourceId: Id): ExecutionMode | undefined {
+  const task = store.getTask(sourceId);
+  if (!task || task.archivedAt || task.remote || taskExecutionPermission(store, sourceId) === "read-only") return "read-only";
+  const eff = effectiveTaskExecution(store, sourceId);
+  if (eff.mode === "read-only") return "read-only";
+  if (task.botId) return narrowerExecutionMode(eff.mode, botMode(store, task.botId));
+  if (task.lead) return dispatchExecutionRule(store, task, task.workspaceId)?.mode;
+  const card = executionGrant(store, sourceId);
+  if (card) return card.mode;
+  if (taskExecutionPermission(store, sourceId) === "workspace-write") return narrowerExecutionMode(eff.mode, "limited");
+  // A single-card exception cannot silently become an exception for the new team.
+  return narrowerExecutionMode(eff.mode, eff.projectMode);
+}
+
+export function bindRelayExecution(store: Store, sourceId: Id, targetId: Id, transfer?: "attach-original", sessionId?: Id): void {
+  if (sourceId === targetId) return;
+  const source = store.getTask(sourceId), target = store.getTask(targetId);
+  const scope = source && taskWritableScope(store, source);
+  if (!target || !scope || !source || source.workspaceId !== target.workspaceId && !source.botId)
+    throw new HostError("conflict", "接力来源或项目已变化，请重新确认原任务。");
+  const prior = readRelay(store, targetId);
+  // A release may move the original card *under* the freshly created manager.
+  // Only the checked, synchronous attach step may refresh that single edge.
+  const attaching = transfer === "attach-original" && prior?.sourceId === sourceId && target.lead && source.managerTaskId === targetId;
+  if (prior && (prior.sourceId !== sourceId || prior.scope !== scope && !attaching)) throw new HostError("conflict", "接力来源已改变，不能沿用旧的派工授权。");
+  const limit = attaching ? localTaskExecution(store, sourceId).mode : relayExecutionLimit(store, sourceId);
+  const mode = narrowerExecutionMode(prior?.mode, narrowerExecutionMode(limit, originatingLimit(store, source, sessionId)));
+  store.setKv(relayPrefix + targetId, JSON.stringify({ sourceId, scope, mode, sessionId }));
+}
+
+function sourceCeiling(store: Store, task: Task): { mode?: ExecutionMode; lock?: Task } {
+  let mode: ExecutionMode | undefined;
+  const pending: Task[] = [task];
+  const seen = new Set<Id>();
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    const parent = item.managerTaskId && store.getTask(item.managerTaskId);
+    if (parent) pending.push(parent);
+    const binding = readRelay(store, item.id);
+    if (!binding) continue;
+    const origin = store.getTask(binding.sourceId);
+    if (!origin || binding.scope !== taskWritableScope(store, origin)) return { mode: "read-only", lock: origin ?? item };
+    mode = narrowerExecutionMode(mode, originatingLimit(store, origin, binding.sessionId));
+    if (mode === "read-only") return { mode, lock: origin };
+    if (origin.id === task.id && origin.managerTaskId === item.id) {
+      mode = narrowerExecutionMode(mode, binding.mode);
+      continue;
+    }
+    if (origin.botId) mode = narrowerExecutionMode(mode, botMode(store, origin.botId));
+    const base = localTaskExecution(store, origin.id);
+    const grant = rawExecutionGrant(store, origin.id, !!origin.lead);
+    const stale = grant && (grant.tightenEpoch ?? 0) < currentTightenEpoch(store, origin.workspaceId);
+    const restricted = base.mode === "read-only" || taskExecutionPermission(store, origin.id) === "read-only" || !!store.getKv(holdKey(origin.id)) || stale;
+    const active = restricted ? "read-only" : grant?.mode ?? narrowerExecutionMode(base.mode, base.projectMode);
+    mode = narrowerExecutionMode(mode, narrowerExecutionMode(binding.mode, active));
+    if (mode === "read-only") return { mode, lock: origin };
+    pending.push(origin);
+  }
+  return { mode };
+}
+
+export function effectiveTaskExecution(store: Store, taskId: Id | null): EffectiveTaskExecution {
+  const base = localTaskExecution(store, taskId);
+  const task = taskId && store.getTask(taskId);
+  if (!task || base.lockedByAncestor) return base;
+  const { mode, lock } = sourceCeiling(store, task);
+  if (lock) return { ...base, mode: "read-only", source: "ancestor", lockedByAncestor: { taskId: lock.id, title: lock.title || "原任务" }, isException: false };
+  if (!task.lead && store.getKv(holdKey(task.id))) return { ...base, mode: "read-only", isException: false, needsReconfirm: true };
+  if (!task.lead && taskExecutionPermission(store, task.id) === "read-only") return { ...base, mode: "read-only", isException: false };
+  return mode ? { ...base, mode: narrowerExecutionMode(base.mode, mode) } : base;
+}
+
 export function isTaskEffectivelyReadOnly(store: Store, taskId: Id | null): boolean {
   if (!taskId) return false;
   if (taskExecutionPermission(store, taskId) === "read-only") return true;
   return effectiveTaskExecution(store, taskId).mode === "read-only";
 }
 
-export function saveTaskExecutionSetting(store: Store, task: Task, update: TaskExecutionUpdate): EffectiveTaskExecution {
+/** Narrowing applies to work already assigned, including work started by a separate
+ * relay manager. A later relaxation only changes tasks explicitly confirmed again. */
+function withdrawExecution(store: Store, task: Task, scope: "read-only" | "standard", includeTask: boolean, projectChange = false) {
+  const id = task.id;
+  bumpTightenEpoch(store, withdrawalKey(id));
+  const record = readTaskExecutionRecord(store, id);
+  if (includeTask && record && record.mode !== "read-only") {
+    if (scope === "read-only") store.setKv(taskExecutionKey(id), JSON.stringify({ ...record, tightenEpoch: -1 }));
+    else if (record.mode === "full") store.setKv(taskExecutionKey(id), JSON.stringify({ ...record, mode: scope }));
+  }
+  if (task.lead || taskExecutionPermission(store, id) === "workspace-write") {
+    if (scope === "read-only") store.setKv(holdKey(id), task.lead ? "future" : "card");
+    else {
+      const grant = rawExecutionGrant(store, id, !!task.lead);
+      if (grant?.mode === "full") store.setKv(grantKey(id, !!task.lead), JSON.stringify({ ...grant, mode: scope }));
+    }
+  }
+  const relay = readRelay(store, id);
+  if (relay) store.setKv(relayPrefix + id, JSON.stringify({ ...relay, mode: narrowerExecutionMode(relay.mode, scope) }));
+  for (const session of store.listSessions({ taskId: id })) {
+    if (session.archivedAt || session.runtime === "remote") continue;
+    // A grant for a specific native thread must not survive the re-opening of its task.
+    const leadKey = "codex-lead-grant:" + session.id;
+    if (task.lead && store.getKv(leadKey) && (scope === "read-only" || session.options.permission === "full-auto")) {
+      store.deleteKv(leadKey);
+      store.updateSession(session.id, { options: { ...session.options, permission: "read-only" } });
+    } else if (scope === "standard" && session.runtime === "codex" && session.options.permission === "full-auto" &&
+        taskExecutionPermission(store, id) === "workspace-write" && rawExecutionGrant(store, id)?.mode === "standard") {
+      store.updateSession(session.id, { options: { ...session.options, permission: "workspace-write", executionMode: "standard" } });
+    } else if (projectChange && !task.lead && !task.botId && !task.holderBot && !taskExecutionPermission(store, id)) {
+      // Remember the reduced ceiling without rewriting the user's native approval preference.
+      // A subsequent change to the project default must not revive an old conversation's full access.
+      const prior = sessionExecutionMode(session.options);
+      if (!prior || executionModeRank(scope) < executionModeRank(prior))
+        store.updateSession(session.id, { options: { ...session.options, executionMode: scope } });
+    }
+  }
+}
+
+export function futureRevoked(store: Store, id: Id) {
+  return store.getKv(holdKey(id))?.value === "future";
+}
+
+/** A suspended writable card can be reauthorized independently once all upstream
+ * restrictions are cleared. A read-only review can never turn into a writer. */
+export function canReauthorizeCard(store: Store, task: Task) {
+  if (store.getKv(holdKey(task.id))?.value !== "card" || taskExecutionPermission(store, task.id) !== "workspace-write") return false;
+  const base = localTaskExecution(store, task.id);
+  return !base.lockedByAncestor && base.mode !== "read-only" && sourceCeiling(store, task).mode !== "read-only";
+}
+
+function taskSettingRevision(store: Store, taskId: Id, inFlight: ExecutionImpactEntry[]) {
+  return executionDigest([store.getKv(POLICY_VERSION_KEY)?.value, relayExecutionStamp(store, taskId), taskSubtreeIds(store, taskId).sort().map(id => {
+    const t = store.getTask(id);
+    return [id, t?.holderGeneration, t?.managerTaskId, t?.workspaceId, t?.title, t?.column, store.getKv(changeKey(id))?.value,
+      store.getKv(holdKey(id))?.value, store.getKv(grantKey(id, !!t?.lead))?.value, withdrawalVersion(store, id),
+      store.getKv("execution.batch:" + id)?.value, store.getKv(TASK_WORKTREE_PREFIX + taskWorktreeOwner(store, id))?.value,
+      store.listSessions({ taskId: id }).filter(s => !s.archivedAt).map(s =>
+        [s.id, s.profileId, s.runtimeRef, s.cwd, s.writer, s.options.permission, s.options.executionPin, s.options.executionMode])];
+  }), inFlight]);
+}
+
+export function saveTaskExecutionSetting(store: Store, task: Task, update: TaskExecutionUpdate, fromSettings = false): EffectiveTaskExecution {
   if (!update || !isTaskExecutionChoice(update.choice)) throw new HostError("bad_request", "请选择有效的任务执行权限。");
   if (task.archivedAt || task.remote) throw new HostError("conflict", "已归档或远程任务不能调整本地执行权限。");
   const current = effectiveTaskExecution(store, task.id);
-  if (update.choice === "inherit") {
-    store.deleteKv(taskExecutionKey(task.id));
-    return effectiveTaskExecution(store, task.id);
-  }
-  if (update.choice === "read-only") {
-    const record: TaskExecutionRecord = {
-      mode: "read-only", includeChildren: true, tightenEpoch: currentTightenEpoch(store, task.workspaceId), confirmedAt: new Date().toISOString(),
-    };
-    store.setKv(taskExecutionKey(task.id), JSON.stringify(record));
-    return effectiveTaskExecution(store, task.id);
-  }
-  if (current.lockedByAncestor) {
+  const proj = initialRule(store, task);
+  const next = update.choice === "inherit" ? proj?.mode : update.choice;
+  if (task.holderBot && !task.lead && next && proj && executionModeRank(next) > executionModeRank(proj.mode))
+    throw new HostError("read_only", "不能通过任务设置提高机器人的权限。");
+  const higher = next !== "read-only" && (current.needsReconfirm || (current.mode !== undefined &&
+    (!next || executionModeRank(next) > executionModeRank(current.mode))) ||
+    update.choice !== "inherit" && isElevatedExecutionMode(update.choice, proj?.mode) ||
+    !!update.includeChildren && !current.includeChildren);
+  if (current.lockedByAncestor && update.choice !== "read-only") {
     throw new HostError("read_only", `上级任务「${current.lockedByAncestor.title}」当前为只读，子任务不能放宽执行权限。`);
   }
-  const proj = projectExecutionRule(store, task.workspaceId);
-  const elevated = isElevatedExecutionMode(update.choice, proj?.mode) || proj?.mode === "read-only";
-  if (elevated && update.confirmElevation !== true && update.reconfirm !== true) {
+  if (higher && update.confirmElevation !== true && !(current.needsReconfirm && update.reconfirm === true)) {
     throw new HostError("bad_request", "提高任务执行权限须由本人明确确认范围和结束条件。");
   }
-  const scope = taskWritableScope(store, task);
-  if (!scope) throw new HostError("conflict", "当前任务不在可单独授权的本地任务范围内。");
-  const record: TaskExecutionRecord = {
-    mode: update.choice, includeChildren: !!update.includeChildren, scope,
-    tightenEpoch: currentTightenEpoch(store, task.workspaceId), confirmedAt: new Date().toISOString(),
-  };
-  store.setKv(taskExecutionKey(task.id), JSON.stringify(record));
+  if (fromSettings) {
+    const preview = taskExecutionView(store, task.id);
+    if ((higher || update.revision !== undefined || preview.inFlight.length || preview.affected?.length) && update.revision !== preview.revision) {
+      throw new HostError("conflict", "权限、任务范围或运行状态已变化，请刷新后重新确认。");
+    }
+    if (higher && preview.tightening) throw new HostError("conflict", "原有工作尚未确认停止，请先完成收紧再放宽权限。");
+  }
+  if (fromSettings && update.includeChildren && update.choice !== "read-only" && !(current.includeChildren && current.mode !== "read-only" && update.choice === current.choice)) {
+    throw new HostError("bad_request", "请在主控的下级执行卡中分别确认已有卡和后续派工范围。");
+  }
+  if (update.choice === "inherit") {
+    store.deleteKv(taskExecutionKey(task.id));
+  } else {
+    const scope = update.choice === "read-only" ? undefined : taskWritableScope(store, task);
+    if (update.choice !== "read-only" && !scope) throw new HostError("conflict", "当前任务不在可单独授权的本地任务范围内。");
+    const record: TaskExecutionRecord = {
+      mode: update.choice, includeChildren: update.choice === "read-only" || !!update.includeChildren, scope,
+      tightenEpoch: currentTightenEpoch(store, task.workspaceId), confirmedAt: new Date().toISOString(),
+    };
+    store.setKv(taskExecutionKey(task.id), JSON.stringify(record));
+  }
+  bumpTightenEpoch(store, changeKey(task.id));
+  if (next === "read-only" || next === "standard" && current.mode === "full") {
+    for (const id of taskSubtreeIds(store, task.id)) {
+      const member = store.getTask(id);
+      if (member && !member.archivedAt && !member.remote) withdrawExecution(store, member, next, id !== task.id);
+    }
+  }
   return effectiveTaskExecution(store, task.id);
 }
 
 /** Collect descendants of a task (including the task itself). */
 export function taskSubtreeIds(store: Store, rootId: Id): Id[] {
-  const tasks = store.listTasks();
+  // Used when an active turn updates. Do not project every unrelated task and its bot metadata.
+  const links = store.db.prepare("SELECT id, manager_task_id AS managerTaskId FROM tasks WHERE manager_task_id IS NOT NULL AND archived_at IS NULL").all() as Array<{ id: string; managerTaskId: string }>;
+  return descendantIds(store, links, [rootId]);
+}
+
+function descendantIds(store: Store, tasks: readonly { id: Id; managerTaskId?: Id | null }[], roots: Id[]): Id[] {
   const children = new Map<Id, Id[]>();
   for (const t of tasks) {
-    if (!t.managerTaskId || t.archivedAt) continue;
+    if (!t.managerTaskId) continue;
     const list = children.get(t.managerTaskId) ?? [];
     list.push(t.id);
     children.set(t.managerTaskId, list);
   }
+  for (const row of store.listKv(relayPrefix)) {
+    const id = row.key.slice(relayPrefix.length);
+    const binding = readRelay(store, id);
+    if (binding) children.set(binding.sourceId, [...(children.get(binding.sourceId) ?? []), id]);
+  }
   const out: Id[] = [];
-  const queue = [rootId];
+  const queue = [...roots];
   const seen = new Set<Id>();
-  while (queue.length) {
-    const id = queue.shift()!;
+  for (const id of queue) {
     if (seen.has(id)) continue;
     seen.add(id);
     out.push(id);
@@ -340,20 +634,26 @@ export function collectInFlightWrites(store: Store, taskIds: readonly Id[]): Exe
     const title = task.title || "未命名任务";
     for (const s of store.listSessions({ taskId: id })) {
       if (s.archivedAt || s.holderRetired || s.runtime === "remote") continue;
-      const isReadOnlyOpt = s.options.permission === "read-only" || s.options.permission === "plan";
-      if (s.status === "running" && !isReadOnlyOpt) {
-        entries.push({ kind: "running-turn", taskId: id, title, sessionId: s.id, detail: "仍有可写工作回合正在运行" });
+      if (s.status === "running" || s.status === "awaiting-answer" || s.status === "awaiting-approval") {
+        const turn = store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0];
+        const active = turn?.type === "turn" && turn.state === "running" ? turn : undefined;
+        const receipt = active?.request?.execution;
+        const mode = receipt?.verified ? receipt.mode : leadTurnFull(store, s) ? "full" : active ? undefined : sessionExecutionMode(s.options);
+        if (mode !== "read-only") entries.push({ kind: "running-turn", taskId: id, title, sessionId: s.id, reference: active?.turnId, mode,
+          detail: mode ? "正在执行，将请求停止超出新权限的工作" : "本轮权限尚未核实，将请求停止" });
       }
       if (s.status === "awaiting-approval") {
-        entries.push({ kind: "pending-approval", taskId: id, title, sessionId: s.id, detail: "存在待处理的命令或写入审批（收紧后将直接失效）" });
+        const ids = store.findItems(s.id, "approval", { state: "pending" }).map(item => item.id);
+        entries.push({ kind: "pending-approval", taskId: id, title, sessionId: s.id, reference: executionDigest(ids), detail: "待处理的写入审批将失效" });
       }
       if (pendingExecutionCommand(store, s.id)) {
-        entries.push({ kind: "background", taskId: id, title, sessionId: s.id, detail: "存在未结束的后台命令" });
+        entries.push({ kind: "background", taskId: id, title, sessionId: s.id, reference: store.getKv("execution.stopping:" + s.id)?.value ??
+          executionDigest(["running", "pending"].flatMap(state => store.findItems(s.id, "background", { state }).map(item => item.id))), detail: "存在尚未确认停止的命令" });
       }
       if (s.writer === "terminal-handoff" || s.writer === "terminal-shared") {
         entries.push({ kind: "terminal", taskId: id, title, sessionId: s.id, detail: "已接管本地终端，尚未收回" });
       }
-      if (s.goal?.status === "active" || s.wake?.loop || s.wake?.limit) {
+      if (s.goal?.status === "active" || s.wake?.loop || s.wake?.limit?.autoContinue) {
         entries.push({ kind: "auto-wake", taskId: id, title, sessionId: s.id, detail: "已开启自动续跑或循环唤醒" });
       }
     }
@@ -364,8 +664,14 @@ export function collectInFlightWrites(store: Store, taskIds: readonly Id[]): Exe
 export function taskTighteningStatus(store: Store, taskId: Id): { tightening: boolean; reasons: string[]; inFlight: ExecutionImpactEntry[] } {
   const ids = taskSubtreeIds(store, taskId);
   const inFlight = collectInFlightWrites(store, ids);
-  if (!isTaskEffectivelyReadOnly(store, taskId)) return { tightening: false, reasons: [], inFlight };
-  const blocking = inFlight.filter(e => e.kind === "running-turn" || e.kind === "background" || e.kind === "terminal");
+  const mode = effectiveTaskExecution(store, taskId).mode;
+  const blocking = inFlight.filter(e => {
+    const revoked = withdrawalVersion(store, e.taskId);
+    if (e.kind === "background" && e.sessionId && store.getKv("execution.stopping:" + e.sessionId)) return true;
+    if (mode !== "read-only" && !(revoked && mode === "standard")) return false;
+    return e.kind === "running-turn" ? mode === "read-only" || e.mode === "full" || !e.mode
+      : e.kind === "background" || e.kind === "terminal" || e.kind === "auto-wake";
+  });
   const reasons = [...new Set(blocking.map(e => e.detail))];
   return { tightening: reasons.length > 0, reasons, inFlight };
 }
@@ -377,7 +683,10 @@ export function taskExecutionView(store: Store, taskId: Id): TaskExecutionView {
   const eff = effectiveTaskExecution(store, task.id);
   const tight = taskTighteningStatus(store, task.id);
   const hasChildren = store.listTasks().some(t => t.managerTaskId === task.id && !t.archivedAt && !t.remote);
+  const affected = executionImpacts(store, taskSubtreeIds(store, task.id)).filter(e => e.taskId !== task.id || e.kind !== "task");
   return {
+    revision: taskSettingRevision(store, task.id, [...tight.inFlight, ...affected]),
+    affected,
     taskId: task.id,
     workspaceId: task.workspaceId,
     workspaceName: ws?.name ?? "公共目录",
@@ -399,73 +708,124 @@ export function taskExecutionView(store: Store, taskId: Id): TaskExecutionView {
   };
 }
 
-export function previewExecutionPolicyChange(store: Store, nextPolicy: ExecutionPolicy): ExecutionPolicyPreview {
-  if (!valid(nextPolicy)) throw new HostError("bad_request", "请检查执行权限设置。");
-  const current = readExecutionPolicy(store);
-  const affectedWorkspaces = new Set<Id>();
-  for (const ws of store.listWorkspaces()) {
-    if (ws.archivedAt) continue;
-    const before = executionRule(current, ws)?.mode;
-    const after = executionRule(nextPolicy, ws)?.mode;
-    if (after === "read-only" && before !== "read-only") affectedWorkspaces.add(ws.id);
-  }
-  if (!affectedWorkspaces.size) return { tighteningToReadOnly: false, exceptions: [], inFlight: [] };
-
+function executionImpacts(store: Store, taskIds: readonly Id[]): ExecutionImpactEntry[] {
   const exceptions: ExecutionImpactEntry[] = [];
-  const affectedTasks = store.listTasks().filter(t => !t.archivedAt && !t.remote && t.column !== "done" && affectedWorkspaces.has(t.workspaceId));
-  const taskIds = affectedTasks.map(t => t.id);
-
-  for (const t of affectedTasks) {
+  for (const id of taskIds) {
+    const t = store.getTask(id);
+    if (!t || t.archivedAt || t.remote) continue;
     const title = t.title || "未命名任务";
     const rec = readTaskExecutionRecord(store, t.id);
-    if (rec && rec.mode !== "read-only" && rec.scope && rec.scope === taskWritableScope(store, t)) {
-      exceptions.push({ kind: "task", taskId: t.id, title, mode: rec.mode, detail: `任务单独授权：${EXECUTION_LABELS[rec.mode]}${rec.includeChildren ? "（含下级）" : ""}`, needsReconfirm: true });
+    if (rec && rec.mode !== "read-only" && rec.scope && rec.scope === taskWritableScope(store, t) && rec.tightenEpoch >= currentTightenEpoch(store, t.workspaceId)) {
+      exceptions.push({ kind: "task", taskId: id, title, mode: rec.mode, detail: `任务单独授权 · ${EXECUTION_LABELS[rec.mode]}${rec.includeChildren ? "（含下级）" : ""}`, needsReconfirm: true });
     }
-    const tree = rawExecutionGrant(store, t.id, true);
-    if (tree) {
-      exceptions.push({ kind: "tree", taskId: t.id, title, mode: tree.mode, detail: `任务树后续派工规则：${EXECUTION_LABELS[tree.mode]}`, needsReconfirm: true });
+    if (t.lead) {
+      const tree = rawExecutionGrant(store, id, true);
+      if (!futureRevoked(store, id)) exceptions.push({ kind: "tree", taskId: id, title, mode: tree?.mode,
+        detail: "后续开发卡 · " + (tree ? EXECUTION_LABELS[tree.mode] : "跟随项目"), needsReconfirm: true });
+      for (const item of pendingLeadPatches(store, id)) {
+        exceptions.push({ kind: "lead-patch", taskId: id, title, sessionId: item.sessionId, reference: item.id, detail: "待确认的文档修改将失效 · " + item.leadPatch.path });
+      }
+      for (const s of store.listSessions({ taskId: id })) {
+        if (!s.archivedAt && store.getKv("codex-lead-grant:" + s.id))
+          exceptions.push({ kind: "lead-manual", taskId: id, title, sessionId: s.id, mode: sessionExecutionMode(s.options), detail: "主控持续写入授权", needsReconfirm: true });
+      }
+    } else if (taskExecutionPermission(store, id) === "workspace-write" && !store.getKv(holdKey(id))) {
+      const card = rawExecutionGrant(store, id);
+      exceptions.push({ kind: "card", taskId: id, title, mode: card?.mode, detail: (card?.source === "person" ? "固定开发卡" : "已有开发卡") +
+        (card ? " · " + EXECUTION_LABELS[card.mode] : ""), needsReconfirm: true });
     }
-    const card = rawExecutionGrant(store, t.id, false);
-    if (card && card.source === "person") {
-      exceptions.push({ kind: "card", taskId: t.id, title, mode: card.mode, detail: `单卡固定授权：${EXECUTION_LABELS[card.mode]}`, needsReconfirm: true });
-    }
-    const batchRaw = store.getKv(`execution.batch:${t.id}`)?.value;
+    const batchRaw = store.getKv("execution.batch:" + id)?.value;
     if (batchRaw) {
-      try {
-        const batch = JSON.parse(batchRaw) as { pending?: { summary?: string } };
-        if (batch?.pending) {
-          exceptions.push({ kind: "pending-batch", taskId: t.id, title, detail: `待生效的排队调权批次：${batch.pending.summary || "权限调整"}（将暂停并按新规则复核）`, needsReconfirm: true });
-        }
-      } catch { /* ignore malformed batch */ }
+      const batch = JSON.parse(batchRaw) as { pending?: { summary?: string } };
+      if (batch.pending) exceptions.push({ kind: "pending-batch", taskId: id, title, reference: executionDigest(batch.pending),
+        detail: "将暂停排队调整 · " + (batch.pending.summary || "权限调整"), needsReconfirm: true });
     }
-    const holderRaw = store.getKv(TASK_EXECUTOR_PREFIX + t.id)?.value;
+    const holderRaw = store.getKv(TASK_EXECUTOR_PREFIX + id)?.value;
     if (holderRaw) {
-      try {
-        const holder = JSON.parse(holderRaw) as { bot?: { name?: string }; assignment?: { mode?: string } };
-        if (holder?.assignment?.mode === "project") {
-          exceptions.push({ kind: "bot-card", taskId: t.id, title, detail: `跟随项目的机器人持卡：${holder.bot?.name ?? "机器人"}` });
-        }
-      } catch { /* ignore */ }
+      const holder = JSON.parse(holderRaw) as { assignment?: { mode?: string } };
+      if (holder.assignment?.mode === "project")
+        exceptions.push({ kind: "bot-card", taskId: id, title, reference: executionDigest(holder.assignment), detail: "机器人持卡 · 按项目收紧" });
     }
   }
-  for (const s of grantedLeadSessions(store)) {
-    if (!s.taskId || !affectedWorkspaces.has(s.workspaceId)) continue;
-    const t = store.getTask(s.taskId);
-    if (!t || t.archivedAt || t.column === "done") continue;
-    exceptions.push({ kind: "lead-manual", taskId: t.id, title: t.title || "未命名主控", sessionId: s.id, detail: "主控手动持续授权（收紧后须重新确认）", needsReconfirm: true });
+  return exceptions;
+}
+
+/** The same snapshot drives the confirmation and the withdrawal. Never interrupt an
+ * unrelated read-only project just because another project's setting changed. */
+export function policyChangePlan(store: Store, next: ExecutionPolicy) {
+  if (!valid(next)) throw new HostError("bad_request", "请检查执行权限设置。");
+  const prior = readExecutionPolicy(store);
+  const { projects, targets } = narrowingTargets(store, prior, next);
+  const ids = [...targets.keys()].sort();
+  const exceptions = executionImpacts(store, ids).filter(e => targets.get(e.taskId) === "read-only" ||
+    e.mode === "full" || e.kind === "pending-batch" || e.kind === "lead-patch");
+  const inFlight = collectInFlightWrites(store, ids).filter(e => targets.get(e.taskId) === "read-only" || !e.mode || e.mode === "full");
+  // The project may stay at full while the person withdraws only automatic lead access.
+  // In that case keep all manual grants and worker cards intact.
+  const stoppedLeads = new Map<Id, Id>();
+  const removed = new Set(prior.projects.filter(row => row.leadFollows &&
+    !next.projects.some(p => p.workspaceId === row.workspaceId && p.path === row.path && p.leadFollows)).map(row => row.workspaceId));
+  if (removed.size) for (const task of store.listTasks()) {
+    if (!task.lead || task.remote || task.archivedAt || targets.has(task.id) || !removed.has(task.workspaceId)) continue;
+    for (const s of store.listSessions({ taskId: task.id })) {
+      if (s.archivedAt || !leadTurnFull(store, s)) continue;
+      stoppedLeads.set(s.id, task.id);
+      const current = collectInFlightWrites(store, [task.id]).find(e => e.sessionId === s.id && e.kind === "running-turn");
+      inFlight.push({ ...current, taskId: task.id, sessionId: s.id, kind: "running-turn", title: task.title,
+        detail: "将停止主控正在使用完全访问的工作，已派出的卡不变" });
+    }
   }
-  const inFlight = collectInFlightWrites(store, taskIds);
-  return { tighteningToReadOnly: true, exceptions, inFlight };
+  const revision = executionDigest([store.getKv(POLICY_VERSION_KEY)?.value, prior, next, exceptions, inFlight,
+    ids.map(id => [id, store.getKv(changeKey(id))?.value, store.getKv("execution.epoch:" + id)?.value, store.getKv(grantKey(id, false))?.value]),
+    [...projects.keys()].sort().map(id => [id, store.getWorkspace(id)?.path])]);
+  const preview: ExecutionPolicyPreview = {
+    revision, exceptions, inFlight, tighteningToReadOnly: [...projects.values()].includes("read-only"),
+    tighteningToStandard: [...projects.values()].includes("standard"), stopsLeadFullAccess: stoppedLeads.size > 0,
+  };
+  const widens = (from: ExecutionMode | undefined, to: ExecutionMode | undefined) =>
+    from ? !to || executionModeRank(to) > executionModeRank(from) : to === "full";
+  const requirePreview = !!exceptions.length || !!inFlight.length || widens(prior.defaultMode, next.defaultMode) ||
+    store.listWorkspaces().some(ws => !ws.archivedAt && (widens(executionRule(prior, ws)?.mode, executionRule(next, ws)?.mode) ||
+      (!executionRule(prior, ws)?.leadFollows && executionRule(next, ws)?.leadFollows)));
+  return { preview, targets, requirePreview, stoppedLeads };
+}
+
+export function previewExecutionPolicyChange(store: Store, nextPolicy: ExecutionPolicy): ExecutionPolicyPreview {
+  return policyChangePlan(store, nextPolicy).preview;
 }
 
 /** Model defaults are for personal desktop sessions. A Bot, delegated work or an
  * external order has its own authority and may not inherit a desktop full-access grant. */
-export function personalExecutionLimit(store: Store, session: Pick<Session, "taskId" | "workspaceId" | "startedBy" | "botLeadTerm" | "runtime">) {
+type PersonalSession = Pick<Session, "taskId" | "workspaceId" | "startedBy" | "botLeadTerm" | "runtime">;
+function personalExecutionTask(store: Store, session: PersonalSession) {
   if (!session.taskId || session.startedBy || session.botLeadTerm || session.runtime === "remote") return;
   const task = store.getTask(session.taskId);
   if (!task || task.lead || task.remote || task.botId || task.holderBot ||
       taskExecutionPermission(store, task.id) || isWorkOrderTask(store, task.id)) return;
-  return effectiveTaskExecution(store, task.id).mode;
+  return task;
+}
+
+export function personalExecutionLimit(store: Store, session: PersonalSession) {
+  const task = personalExecutionTask(store, session);
+  if (!task) return;
+  return effectiveTaskExecution(store, task.id).mode ?? (store.getKv(initialKey(task.id))?.value === "session" ? "full" : undefined);
+}
+
+/** Apply the confirmed exception at dispatch, without copying a revocable grant into the thread's permanent defaults. */
+export function codexTaskWorkPermission(store: Store, s: Session, sentAt?: string) {
+  if (s.runtime !== "codex" || s.kind !== "main" || s.parentId || s.archivedAt || s.writer !== "workbench" || s.options.standardPermissionPinned || s.options.executionPin) return;
+  const task = personalExecutionTask(store, s);
+  if (!task || task.managerTaskId || task.workspaceId !== s.workspaceId || task.archivedAt || store.getKv(TASK_EXECUTOR_PREFIX + task.id)) return;
+  const effective = effectiveTaskExecution(store, task.id);
+  if (effective.mode === "standard" && s.options.permission === "full-auto" && s.options.executionMode !== "read-only" && s.options.executionMode !== "limited") return "workspace-write";
+  if (!effective.mode || effective.source !== "task" || effective.mode === "read-only" || s.options.executionMode === "limited") return;
+  const record = readTaskExecutionRecord(store, task.id);
+  // A legacy read-only thread may have been explicitly locked. Only follow a later desktop
+  // choice when we know it started with the task or the old standard default.
+  if (!s.options.followsTask && !(s.options.executionMode === "standard" && s.options.permission === "workspace-write")) return;
+  if (record?.mode !== effective.mode || !record.confirmedAt || record.confirmedAt < s.createdAt || (sentAt && sentAt < record.confirmedAt)) return;
+  if (sessionExecutionMode(s.options) === effective.mode) return;
+  return executionPermissionId(effective.mode, "codex");
 }
 
 export function requireModelExecution(limit: ExecutionMode, runtime: SessionRuntime, requested?: string) {
@@ -526,11 +886,11 @@ export function executionGrant(store: Store, id: Id | null, tree = false): Execu
   const record = rawExecutionGrant(store, id, tree);
   if (!record || !id) return;
   const task = store.getTask(id)!;
-  // Task-level or ancestor read-only always overrides existing writable grants.
-  if (effectiveTaskExecution(store, task.id).mode === "read-only") return;
-  // A project switched to read-only blocks older tree/card grants until reconfirmed.
-  const proj = projectExecutionRule(store, task.workspaceId);
-  if (proj?.mode === "read-only" && (record.tightenEpoch ?? 0) < currentTightenEpoch(store, task.workspaceId)) return;
+  if (store.getKv(holdKey(id)) || effectiveTaskExecution(store, id).mode === "read-only") return;
+  if ((record.tightenEpoch ?? 0) < currentTightenEpoch(store, task.workspaceId)) return;
+  const ceiling = sourceCeiling(store, task).mode;
+  if (ceiling === "read-only") return;
+  if (ceiling && executionModeRank(ceiling) < executionModeRank(record.mode)) return { ...record, mode: ceiling };
   return record;
 }
 
@@ -539,26 +899,36 @@ export function saveExecutionGrant(store: Store, task: Task, value: Omit<Executi
   if (!value) { store.deleteKv(target); return; }
   const scope = executionScope(store, task);
   if (!scope) throw new HostError("conflict", "当前任务不在本人授权的本地任务范围内。");
+  if (["tree", "person", "batch"].includes(value.source)) store.deleteKv(holdKey(task.id));
   store.setKv(target, JSON.stringify({ ...value, scope, tightenEpoch: currentTightenEpoch(store, task.workspaceId) }));
 }
 
-export function dispatchExecutionRule(store: Store, manager: Task, workspaceId: Id) {
+export function dispatchExecutionRule(store: Store, manager: Task, workspaceId: Id, holderMode?: ExecutionMode) {
   const eff = effectiveTaskExecution(store, manager.id);
-  if (eff.mode === "read-only") return { mode: "read-only" as const, source: (eff.source === "task" || eff.source === "ancestor" ? "tree" : eff.projectSource ?? "project") as "tree" | "project" | "default" };
+  if (eff.mode === "read-only" || futureRevoked(store, manager.id)) return { mode: "read-only" as const, source: (eff.source === "task" || eff.source === "ancestor" ? "tree" : eff.projectSource ?? "project") as "tree" | "project" | "default" };
   // Cross-project dispatch never inherits a single-task exception from another workspace.
-  if (manager.workspaceId !== workspaceId) return projectExecutionRule(store, workspaceId);
+  const target = holderMode ? { mode: holderMode, source: "default" as const } : projectExecutionRule(store, workspaceId);
+  const ceiling = sourceCeiling(store, manager).mode;
+  const limitedDefault = () => {
+    const localLimit = eff.source === "task" && !eff.includeChildren && (eff.mode === "standard" || eff.mode === "limited") ? eff.mode : undefined;
+    const cap = narrowerExecutionMode(ceiling, localLimit);
+    if (cap && (!target || executionModeRank(cap) < executionModeRank(target.mode))) return { mode: cap, source: "tree" as const };
+    return target;
+  };
+  if (manager.workspaceId !== workspaceId) return limitedDefault();
   if (!executionScope(store, manager)) {
     if (eff.mode && eff.source === "task" && eff.includeChildren) return { mode: eff.mode, source: "tree" as const };
-    return projectExecutionRule(store, workspaceId);
+    return limitedDefault();
   }
   for (let ancestor: Task | undefined = manager; ancestor; ancestor = ancestor.managerTaskId ? store.getTask(ancestor.managerTaskId) : undefined) {
     const grant = executionGrant(store, ancestor.id, true);
-    if (grant) return { mode: grant.mode, source: "tree" as const };
+    if (futureRevoked(store, ancestor.id)) return { mode: "read-only" as const, source: "tree" as const };
+    if (grant) return { mode: narrowerExecutionMode(grant.mode, narrowerExecutionMode(holderMode, ceiling))!, source: "tree" as const };
   }
   if (eff.mode && (eff.source === "task" || eff.source === "ancestor") && (eff.includeChildren || eff.source === "ancestor")) {
     return { mode: eff.mode, source: "tree" as const };
   }
-  return projectExecutionRule(store, workspaceId);
+  return limitedDefault();
 }
 
 /** A device or a scheduled job must not pick up an authorization later given
@@ -567,7 +937,7 @@ export function usesDesktopExecution(store: Store, task: Task): boolean {
   if (store.getKv("execution.wait:" + task.id) || executionGrant(store, task.id, !!task.lead)) return true;
   const own = readTaskExecutionRecord(store, task.id);
   if (own && own.mode !== "read-only") return true;
-  if (task.lead && projectExecutionRule(store, task.workspaceId)) return true;
+  if (task.lead && readTaskExecutionRecord(store, task.id)) return true;
   const holder = store.getKv(TASK_EXECUTOR_PREFIX + task.id)?.value;
   if (holder && JSON.parse(holder).assignment?.mode === "project") return true;
   return store.listSessions({ taskId: task.id }).some(s => !s.archivedAt && !s.holderRetired &&
