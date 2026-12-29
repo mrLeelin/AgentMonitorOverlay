@@ -519,11 +519,32 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       setToast({ text: "已把留言转进对话。" });
     });
   const dismissMail = (m: { id: string }) => run(() => call(link, "PATCH /api/mail/:id", { id: m.id }, { state: "dismissed" }));
+  const dismissMails = (items: readonly { id: string }[]) => {
+    if (!items.length) return;
+    void run(async () => {
+      for (const item of items) await call(link, "PATCH /api/mail/:id", { id: item.id }, { state: "dismissed" });
+    }, () => setToast({ text: `已忽略 ${items.length} 条留言。` }));
+  };
+  const [activityFilter, setActivityFilter] = useState<"all" | "decision" | "mail" | "checklist" | "notes" | "annotations">("all");
+  const openMailCount = mail.filter((m) => m.state === "unread" || m.state === "read").length;
+  const otherDecisionCount = decisions.filter((d) => d.taskId === task.id && d.sessionId !== session?.id).length;
+  const checklistDoneCount = checklist.filter((c) => c.done).length;
+  const activityKindsCount =
+    (otherDecisionCount > 0 ? 1 : 0) + (openMailCount > 0 ? 1 : 0) + (checklist.length > 0 ? 1 : 0) + (notes.length > 0 ? 1 : 0) + (annotations.length > 0 ? 1 : 0);
+  const showActivityFilterBar = activityKindsCount >= 2 || openMailCount > 3;
+  const activeActivityFilter = !showActivityFilterBar
+    || (activityFilter === "decision" && otherDecisionCount === 0)
+    || (activityFilter === "mail" && openMailCount === 0)
+    || (activityFilter === "checklist" && checklist.length === 0)
+    || (activityFilter === "notes" && notes.length === 0)
+    || (activityFilter === "annotations" && annotations.length === 0)
+    ? "all" : activityFilter;
 
   const appointedSession = task.botLead?.kind === "appointed" && task.botLead.term.state === "active" && task.botLead.term.sessionId === session?.id &&
     (task.botLead.term.runState === "idle" || task.botLead.term.runState === "running");
   const leadReadOnly = !!task.lead && (localLead ? !!session && session.id !== localMain?.id : !appointedSession);
   const readOnly = !session || session.writer === "archived" || session.writer === "terminal-handoff" || leadReadOnly;
+  const botChat = !!executor || !!ownerBot && session?.kind === "main" && !session.parentId;
   // Show what's waiting even when the activity view or the whole sidebar is hidden.
   const sideCount =
     decisions.filter((d) => d.taskId === task.id).length + mail.filter((m) => m.state === "unread").length + annotations.filter((a) => !a.sentAt).length +
@@ -934,7 +955,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(!copy && botsEnabled && !task.archivedAt && ownerBot?.enabled && session?.kind === "main" && !session.parentId && !session.archivedAt ? { localTicketBot: ownerBot } : {})}
               bots={bots}
               botsEnabled={botsEnabled}
-              botChat={!!executor || !!ownerBot && session?.kind === "main" && !session.parentId}
+              botChat={botChat}
               botBlock={botBlock || undefined}
               emptyBot={inBotWorkspace && session && !session.endedAt && !session.archivedAt ? ownerBot : undefined}
               {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}
@@ -1334,42 +1355,84 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             </div>
             {/* Keep views mounted so switching preserves edits and the environment's refresh state. */}
             <div id="task-sidebar-environment" className="task-sidebar-body" hidden={activeSidebarView !== "environment"}>
+              <EnvPanel link={link} session={session} items={items} workspace={sessionWorkspace} branch={sessionBranch} machine={null}
+                mcpReadOnly={readOnly || botChat || !!copy || !!task.archivedAt} />
               {session && !copy && !readOnly && !inBotWorkspace && <TaskPermissionActions key={session.id} link={link} task={task} session={session} choices={sessionChoices} />}
-              <EnvPanel link={link} session={session} items={items} workspace={sessionWorkspace} branch={sessionBranch} machine={null} />
             </div>
             {showUnityTab && <div id="task-sidebar-unity" className="task-sidebar-body" hidden={activeSidebarView !== "unity"}>
               {activeSidebarView === "unity" && <TaskUnityRuns key={task.id} link={link} taskId={task.id} />}
             </div>}
             <div id="task-sidebar-activity" className="task-sidebar-body" hidden={activeSidebarView !== "activity"}>
-              {teamTasksEnabled && !copy && <>
+              {showActivityFilterBar && (
+                <div className="activity-filter-bar" role="tablist" aria-label="进度和批注筛选">
+                  <button type="button" className={`activity-filter-chip${activeActivityFilter === "all" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "all"} onClick={() => setActivityFilter("all")}>全部</button>
+                  {otherDecisionCount > 0 && (
+                    <button type="button" className={`activity-filter-chip is-alert${activeActivityFilter === "decision" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "decision"} onClick={() => setActivityFilter("decision")}>
+                      <span>待决策</span><span className="cnt">{otherDecisionCount}</span>
+                    </button>
+                  )}
+                  {openMailCount > 0 && (
+                    <button type="button" className={`activity-filter-chip${activeActivityFilter === "mail" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "mail"} onClick={() => setActivityFilter("mail")}>
+                      <span>留言</span><span className="cnt">{openMailCount}</span>
+                    </button>
+                  )}
+                  {checklist.length > 0 && (
+                    <button type="button" className={`activity-filter-chip${activeActivityFilter === "checklist" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "checklist"} onClick={() => setActivityFilter("checklist")}>
+                      <span>清单</span><span className="cnt">{checklistDoneCount}/{checklist.length}</span>
+                    </button>
+                  )}
+                  {notes.length > 0 && (
+                    <button type="button" className={`activity-filter-chip${activeActivityFilter === "notes" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "notes"} onClick={() => setActivityFilter("notes")}>
+                      <span>进度</span><span className="cnt">{notes.length}</span>
+                    </button>
+                  )}
+                  {annotations.length > 0 && (
+                    <button type="button" className={`activity-filter-chip${activeActivityFilter === "annotations" ? " is-active" : ""}`} aria-pressed={activeActivityFilter === "annotations"} onClick={() => setActivityFilter("annotations")}>
+                      <span>批注</span><span className="cnt">{annotations.length}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {teamTasksEnabled && !copy && activeActivityFilter === "all" && <>
                 {!planeBotJob && <LocalGorillaTask link={link} taskId={task.id} onOpen={onOpenGorillaOriginal} />}
                 <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal} source={taskSource}
                   onDescribe={planeBotJob && task.description && !task.archivedAt ? () => setDescribing(true) : undefined}
                   actions={planeBotJob ? (openOriginal) => <PlaneBotTaskAction key={task.id} link={link} task={task} tasks={tasks} job={planeBotJob} setJob={setPlaneBotJob}
                     openOriginal={openOriginal} onOpen={openTask} /> : undefined} />
               </>}
-              <DecisionPanel decisions={decisions} task={task} current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
-              <MailPanel
-                mail={mail}
-                sessions={sessions}
-                tasks={tasks}
-                current={session}
-                busy={busy}
-                onForward={(m, sessionId) => void forwardMail(m, sessionId)}
-                onDismiss={(m) => void dismissMail(m)}
-              />
-              <ChecklistPanel link={link} items={checklist} sessions={sessions} />
-              <NotesPanel link={link} taskId={task.id} notes={notes} sessions={sessions} />
-              <AnnotationPanel
-                annotations={annotations}
-                busy={busy}
-                canSend={!readOnly}
-                onEdit={(id, note) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { note }))}
-                onDelete={(id) => void run(() => call(link, "DELETE /api/annotations/:id", { id }))}
-                onPin={(id, pinned) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { pinned }))}
-                onLocate={locate}
-                refs={annotationRefs}
-              />
+              {(activeActivityFilter === "all" || activeActivityFilter === "decision") && (
+                <DecisionPanel decisions={decisions} task={task} current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
+              )}
+              {(activeActivityFilter === "all" || activeActivityFilter === "mail") && (
+                <MailPanel
+                  mail={mail}
+                  sessions={sessions}
+                  tasks={tasks}
+                  current={session}
+                  busy={busy}
+                  onForward={(m, sessionId) => void forwardMail(m, sessionId)}
+                  onDismiss={(m) => void dismissMail(m)}
+                  onDismissMany={dismissMails}
+                />
+              )}
+              {(activeActivityFilter === "all" || activeActivityFilter === "checklist") && (
+                <ChecklistPanel link={link} items={checklist} sessions={sessions} />
+              )}
+              {(activeActivityFilter === "all" || activeActivityFilter === "notes") && (
+                <NotesPanel link={link} taskId={task.id} notes={notes} sessions={sessions} />
+              )}
+              {(activeActivityFilter === "all" || activeActivityFilter === "annotations") && (
+                <AnnotationPanel
+                  annotations={annotations}
+                  busy={busy}
+                  canSend={!readOnly}
+                  onEdit={(id, note) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { note }))}
+                  onDelete={(id) => void run(() => call(link, "DELETE /api/annotations/:id", { id }))}
+                  onPin={(id, pinned) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { pinned }))}
+                  onLocate={locate}
+                  refs={annotationRefs}
+                />
+              )}
             </div>
             {showLeadTab && <div id="task-sidebar-lead" className="task-sidebar-body" hidden={activeSidebarView !== "lead"}>
               <TaskBotPanel

@@ -27,7 +27,11 @@ test("a Claude lead shows its live built-in MCP without the project's optional s
   await expect.poll(() => studio!.api("GET", `/api/sessions/${session.id}/mcp`)).toMatchObject({
     live: true, amoOnly: true, perSession: false, entries: [], amoStatus: { status: "connected" },
   });
-  await page.getByTestId("switch-mcp").click();
+  await expect(page.getByTestId("session-options")).not.toContainText("MCP");
+  await page.getByTestId("env-refresh").click();
+  await expect(page.getByTestId("env-mcp-amo")).toContainText("✓ 已连接");
+  await expect(page.getByTestId("env-mcp-count")).toHaveCount(0);
+  await page.getByTestId("env-mcp-toggle").click();
   await expect(page.getByTestId("mcp-built-in")).toContainText("已连接");
   await expect(page.getByTestId("mcp-tray")).not.toContainText("optional-tool");
   await expect(page.getByTestId("mcp-tray").getByRole("checkbox")).toHaveCount(0);

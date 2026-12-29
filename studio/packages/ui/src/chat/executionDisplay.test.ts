@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { ProfileChoices, Session, SessionExecutionStatus, Task, TaskExecutionView } from "@amo-studio/protocol";
 import { SessionOptionsBar } from "./SessionOptionsBar.js";
 import { NewSessionCard } from "../task/NewSessionCard.js";
-import { TaskExecutionSettingDialog } from "../task/TaskExecutionSettingDialog.js";
+import { TaskExecutionSettings } from "../task/TaskExecutionSettings.js";
 import { exactPermission, executionDisplay, inheritedPermission, sessionRestriction, taskModes } from "./executionDisplay.js";
 
 const link = { url: "", token: "" };
@@ -19,7 +19,6 @@ let view: Partial<TaskExecutionView>;
 vi.mock("../host/live.js", () => ({ useLiveResource: ({ initial }: { initial: unknown }) => [initial === null ? view : status, vi.fn(), vi.fn()] }));
 vi.mock("../attach/ComposerAddMenu.js", () => ({ ComposerAddMenu: () => null }));
 vi.mock("../lib/Modal.js", () => ({ Modal: ({ children }: { children: unknown }) => children }));
-vi.mock("../mcp/SessionMcp.js", () => ({ useSessionMcp: () => ({}), SessionMcpTray: () => null }));
 vi.mock("../settings/useSettings.js", () => ({ useSettings: () => null }));
 vi.mock("./inputPrefs.js", () => ({ useNewlineShortcut: () => ["shift"], useTaskEnter: () => ({}) }));
 vi.mock("../lib/choices.js", async importOriginal => ({
@@ -82,13 +81,14 @@ it("opens on task choices, reports stricter sessions and never exposes an all-ch
       revision: "rev", taskId: "task", workspaceName: "项目", projectMode: "standard", hasChildren: true,
       choice, source, effectiveMode: mode, isException: recovery, includeChildren: recovery,
     };
-    const html = renderToStaticMarkup(createElement(TaskExecutionSettingDialog, {
+    const html = renderToStaticMarkup(createElement(TaskExecutionSettings, {
       link, taskId: "task", choices, session: { runtime: "codex", status: "idle" } as Session,
-      workMode: "standard", onSaved() {}, onClose() {},
+      workMode: "standard",
     }));
     expect(html.match(/type="radio"/g)).toHaveLength(3);
     expect(html).not.toContain('type="checkbox"');
-    expect(html).toContain("任务权限：" + expected);
+    expect(html).toContain('aria-label="任务权限"');
+    expect(html).toContain("</svg>" + expected);
     expect(html).toContain("来源：" + (recovery ? "本任务设置" : "项目设置"));
     const checked = html.match(/<input [^>]+>/g)?.filter(input => input.includes("checked="));
     expect(checked).toHaveLength(1);

@@ -1,13 +1,15 @@
-.execution-modal-body .task-permission-summary {
-  display: grid;
-  gap: 5px;
-  justify-items: start;
-  border: none;
-  padding: 0;
-  line-height: 1.5;
-  font-size: 13px;
-}
-.task-permission-summary > small { color: var(--text-dim); }
-.task-permission-summary .link-btn { text-align: left; }
-.execution-modal-body .execution-cards[role="radiogroup"] { flex: none; max-height: none; }
+.task-permission-actions { margin-top: 14px; border-top: 1px solid var(--divider); padding-top: 14px; overflow-wrap: anywhere; }
+.task-permission-heading, .task-permission-heading > span, .task-permission-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.task-permission-heading { justify-content: space-between; }
+.task-permission-summary { display: grid; gap: 4px; }
+.task-permission-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; gap: 2px; border-radius: 8px; border: 1px solid var(--border); background: var(--chip); }
+.task-permission-choices label { position: relative; cursor: pointer; }
+.task-permission-choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.task-permission-choices span { display: grid; place-items: center; min-height: 28px; border-radius: 6px; border: 1px solid transparent; font-size: var(--fs-cap); color: var(--text-dim); }
+.task-permission-choices input:enabled:hover + span { background: var(--hover); color: var(--text); }
+.task-permission-choices input:checked + span { color: var(--primary); background: var(--panel-raised); border-color: color-mix(in srgb, var(--primary) 60%, transparent); font-weight: 600; }
+.task-permission-choices input:disabled { cursor: default; }
+.task-permission-choices input:disabled + span { opacity: .52; }
+.task-permission-choices input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 1px; }
+.task-permission-buttons { justify-content: flex-end; font-size: var(--fs-cap); }
 .lead-permission-controls > summary { cursor: pointer; font-size: 13px; color: var(--text-dim); padding: 6px 0; }

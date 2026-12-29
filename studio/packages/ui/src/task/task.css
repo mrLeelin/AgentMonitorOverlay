@@ -109,6 +109,7 @@
 .gov-dot.lead { border-color: var(--primary); background: var(--tint); }
 .gov-dot.ctx { width: 6px; height: 6px; margin-top: 8px; border-color: var(--running); background: var(--bg-nav); }
 .gov-dot.self { width: 7px; height: 7px; margin-top: 6px; border-color: var(--running); background: var(--running); }
+.gov-node:has(.gov-contract-btn.is-idle) .gov-dot.ctx { border-color: var(--border-strong); background: var(--bg-nav); opacity: 0.6; }
 .gov-node:has(.gov-contract-btn.is-pending) .gov-dot.ctx { border-color: var(--attention); background: var(--attention); }
 .gov-line { width: 1.5px; flex: 1; min-height: 8px; margin: 2px 0; background: var(--border-strong); }
 .gov-body { flex: 1; min-width: 0; padding-bottom: 6px; }
@@ -144,8 +145,10 @@
   background: var(--chip); color: var(--text-dim); font-size: 11px; cursor: pointer;
   transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
 }
-.gov-contract-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--selected); }
+.gov-contract-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--selected); opacity: 1; }
 .gov-contract-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.gov-contract-btn.is-idle { background: transparent; border-color: transparent; color: var(--text-faint); opacity: 0.72; padding-left: 4px; }
+.gov-contract-btn.is-active { border-color: color-mix(in srgb, var(--running) 34%, var(--divider)); color: var(--running-text); background: color-mix(in srgb, var(--running) 9%, var(--chip)); }
 .gov-contract-btn.is-pending { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
 .gov-contract-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gov-contract-btn svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -285,9 +288,6 @@
   .task-sidebar-tab { transition: color 150ms ease; }
   .task-sidebar-tab::before, .task-sidebar-tab::after { transition: background-color 150ms ease; }
 }
-.task-permission-actions:not(:empty) { display: grid; gap: 6px; margin-bottom: 14px; }
-.task-permission-actions .execution-open { padding: 8px 10px; }
-.task-permission-actions svg { width: 14px; height: 14px; color: var(--text-dim); }
 .task-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
 #task-sidebar-activity :is(.tt-local, .tb-local:not(.plane-bot-task)) { margin-block-end: 14px; padding: 0 0 12px; background: transparent; }
 #task-sidebar-activity .tb-source-row { flex-wrap: wrap; }

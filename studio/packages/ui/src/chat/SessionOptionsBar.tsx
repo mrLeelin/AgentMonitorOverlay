@@ -7,15 +7,12 @@ import { FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "./pi
 import { EffortPicker, useUltraGuard, withEffort } from "./EffortPicker.js";
 import { IconShield, IconChevronDown } from "./icons.js";
 import { DSH_FULL_ACCESS } from "../settings/SandboxHint.js";
-import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
 import { showToast } from "../lib/toast.js";
 import { type SessionExecutionStatus, type TaskExecutionMode } from "@amo-studio/protocol";
 import { executionDisplay, executionSources, exactPermission } from "./executionDisplay.js";
 import { ComposerPermission } from "./PermissionPicker.js";
-
-type Tray = "model" | "mcp" | null;
 
 export function SessionOptionsBar({
   attach,
@@ -62,16 +59,15 @@ export function SessionOptionsBar({
   assignWork?: ComponentProps<typeof ComposerAddMenu>["assignWork"];
   taskTag?: React.ReactNode;
 }) {
-  const [tray, setTray] = useState<Tray>(null);
+  const [modelOpen, setModelOpen] = useState(false);
   const permissionTrigger = useRef<HTMLButtonElement>(null);
-  useFreshModels(link, tray === "model" && profile && profile.runtime === session.runtime ? [profile] : []);
+  useFreshModels(link, modelOpen && profile && profile.runtime === session.runtime ? [profile] : []);
   const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
   const [stagedModelId, setStagedModelId] = useState<string | null>(null);
-  const { choices: handoffChoices, error: handoffChoicesError } = useProfileChoices(link, tray === "model" ? handoffTarget?.id : null);
+  const { choices: handoffChoices, error: handoffChoicesError } = useProfileChoices(link, modelOpen ? handoffTarget?.id : null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const mcp = useSessionMcp(link, session);
   const [leadAccess, setLeadAccess, reloadAccess] = useLiveResource<SessionExecutionStatus>({
     initial: { automatic: false, reserved: false }, reset: true,
     load: !!session.taskId && session.runtime !== "remote" ? () => call(link, "GET /api/sessions/:id/lead-file-status", { id: session.id }) : null,
@@ -83,7 +79,6 @@ export function SessionOptionsBar({
   const managed = !lead && (dispatched || leadAccess.managed === true);
   const workPermission = leadAccess.workPermission ?? session.options.permission;
   const display = executionDisplay(session, leadAccess, choices?.defaultPermission, lead);
-  const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
   const mine = presets.filter((p) => p.profileId === session.profileId && !isHiddenPick(p.profileId, p.options.model));
   const model = choices ? sessionModel(choices, session.options) : undefined;
   const when = session.runtime === "claude" ? "立即生效" : "下一轮生效";
@@ -91,21 +86,21 @@ export function SessionOptionsBar({
   // Reset cross-channel preview whenever the tray closes or the session's active profile changes,
   // so reopening always lands on the current channel rather than a stale preview.
   useEffect(() => {
-    if (tray !== "model") {
+    if (!modelOpen) {
       setHandoffTarget(null);
       setStagedModelId(null);
     }
-  }, [tray, session.id, session.profileId]);
+  }, [modelOpen, session.id, session.profileId]);
 
   useEffect(() => {
     setStagedModelId(null);
   }, [handoffTarget?.id]);
 
   useEffect(() => {
-    if (!tray) return;
+    if (!modelOpen) return;
     const close = (e: Event) => {
       if (e.defaultPrevented || (e.target instanceof Element && e.target.closest(".modal-backdrop"))) return;
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setTray(null);
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setModelOpen(false);
     };
     window.addEventListener("keydown", close);
     window.addEventListener("mousedown", close);
@@ -113,7 +108,7 @@ export function SessionOptionsBar({
       window.removeEventListener("keydown", close);
       window.removeEventListener("mousedown", close);
     };
-  }, [tray]);
+  }, [modelOpen]);
 
   useEffect(() => {
     if (!note || note.error) return;
@@ -124,7 +119,7 @@ export function SessionOptionsBar({
   // Model/effort changes and presets must not re-submit an obsolete grant from the renderer.
   async function apply(next: SessionOptions, what: string, fast?: boolean, pickingPermission = false) {
     setBusy(true);
-    setTray(null);
+    setModelOpen(false);
     try {
       await call(
         link,
@@ -168,7 +163,7 @@ export function SessionOptionsBar({
         ...(chosenModel ? { model: chosenModel } : {}),
       });
       setHandoffTarget(null);
-      setTray(null);
+      setModelOpen(false);
       const targetText = `${target.label}${chosenModelLabel ? ` · ${chosenModelLabel}` : ""}`;
       setNote({
         text: returningOrigin
@@ -201,7 +196,7 @@ export function SessionOptionsBar({
       }
       const view = await call(link, "GET /api/tasks/:id/execution-setting", { id: session.taskId });
       await call(link, "PATCH /api/sessions/:id/options", { id: session.id }, { permission, executionRevision: view.revision });
-      setTray(null);
+      setModelOpen(false);
       reloadAccess();
     } catch (e) {
       setNote({ text: e instanceof Error ? e.message : String(e), error: true });
@@ -227,7 +222,7 @@ export function SessionOptionsBar({
       if (k === "m" || (k === "p" && canChoose)) {
         e.preventDefault();
         if (k === "p") permissionTrigger.current?.click();
-        else setTray(t => t === "model" ? null : "model");
+        else setModelOpen(open => !open);
       } else if (k === "e" && model) {
         e.preventDefault();
         const next = nextEffort(model.efforts, session.options.effort ?? model.defaultEffort, session.runtime === "codex");
@@ -252,12 +247,7 @@ export function SessionOptionsBar({
   return (
     <div className="session-options" ref={box} data-testid="session-options">
       {ultra.dialog}
-      {tray === "mcp" && (
-        <div className="tray" role="dialog" aria-label="MCP" data-testid="options-tray">
-          <SessionMcpTray link={link} session={session} state={mcp.state} onState={mcp.setState} disabled={disabled} />
-        </div>
-      )}
-      {tray === "model" && choices && (
+      {modelOpen && choices && (
         <div className={otherProfiles.length > 0 ? "tray tray-model-split" : "tray tray-model-single"} role="dialog" aria-label="换型号" data-testid="options-tray">
           {session.pendingHandoff && (
             <div className="model-tray-pending" data-testid="pending-handoff-banner">
@@ -460,14 +450,14 @@ export function SessionOptionsBar({
         <button
           type="button"
           className={session.pendingHandoff ? "seg-btn seg-btn-handoff" : "seg-btn"}
-          aria-expanded={tray === "model"}
+          aria-expanded={modelOpen}
           disabled={disabled || !choices}
           title={session.pendingHandoff ? `下次发送消息时将从 ${session.pendingHandoff.fromLabel} 自动交接上下文` : undefined}
-          onClick={() => setTray((t) => (t === "model" ? null : "model"))}
+          onClick={() => setModelOpen(open => !open)}
           onContextMenu={(e) => {
             // Right click: the same models, as on the tiles elsewhere.
             e.preventDefault();
-            setTray("model");
+            setModelOpen(true);
           }}
           data-testid="switch-model"
         >
@@ -481,14 +471,14 @@ export function SessionOptionsBar({
           <EffortPicker key={session.id + "/" + model.id} efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort}
             fastControl={<FastToggle {...fastProps} iconOnly />}
             isGpt={session.runtime === "codex"} continuous={continuous}
-            modelLabel={label.main} onChange={ultra.effort} onOpen={() => setTray(null)} onModel={() => setTray("model")} disabled={disabled} saving={busy} />
+            modelLabel={label.main} onChange={ultra.effort} onOpen={() => setModelOpen(false)} onModel={() => setModelOpen(true)} disabled={disabled} saving={busy} />
         )}
         </>}
         {(!botChat || managed || lead) && (canChoose ? <ComposerPermission testId="switch-permission" trigger={permissionTrigger} text={permissionLabel}
           label={managed ? "本卡执行权限" : "本会话执行权限"} value={display.work} disabled={disabled || busy || !choices || session.status !== "idle" || !!leadAccess.tightening}
           title={leadAccess.tightening ? leadAccess.tighteningReasons?.join("，") || "正在收紧" : leadAccess.unavailable ?? (effectiveSourceLabel ? `执行权限（${effectiveSourceLabel}）` : "选择执行权限（Alt P）")}
           risky={!!(display.exception || display.current === "full" || !display.current && permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS))}
-          onOpen={() => setTray(null)} available={mode => !!supported(mode)}
+          onOpen={() => setModelOpen(false)} available={mode => !!supported(mode)}
           onChange={mode => {
             const id = supported(mode);
             if (id) void selectSessionPermission(id, mode);
@@ -498,21 +488,6 @@ export function SessionOptionsBar({
             <IconShield /><span>{permissionLabel}</span>
           </span>)}
         {!lead && display.difference && <span role="status" className="drawer-note" data-testid="session-execution-difference" title={display.exception ? "任务例外可写，待审批命令仍需单独决定" : undefined}>{display.difference}</span>}
-        {!botChat && session.runtime !== "remote" && (
-          <button
-            type="button"
-            className="seg-btn"
-            aria-expanded={tray === "mcp"}
-            onClick={() => {
-              if (tray !== "mcp") mcp.refresh();
-              setTray((t) => (t === "mcp" ? null : "mcp"));
-            }}
-            title="这个会话用哪些 MCP（Studio 自带的 amo 一直都在）"
-            data-testid="switch-mcp"
-          >
-            <span>MCP{mcp.state?.amoOnly ? " · amo" : mcp.state ? ` ${mcpOn}` : ""}</span>
-          </button>
-        )}
       </div>
       {!botChat && mine.length > 0 && <div className="composer-extra">
         {mine.map((p) => (

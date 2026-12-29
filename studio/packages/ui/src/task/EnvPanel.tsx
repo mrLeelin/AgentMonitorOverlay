@@ -4,7 +4,7 @@ import { inTurn } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { formatTokens, sessionStats } from "../chat/turns.js";
 import { McpStatus } from "../mcp/shared.js";
-import { useSessionMcp } from "../mcp/SessionMcp.js";
+import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { shortFolder } from "../files/paths.js";
 import { IconChevronRight } from "../chat/icons.js";
@@ -64,6 +64,7 @@ function useContextUsage(link: HostLink, session: Session | null) {
 export interface EnvPanelProps {
   link: HostLink;
   session: Session | null;
+  mcpReadOnly: boolean;
   items: readonly SessionItem[];
   workspace: Workspace | undefined;
   branch: string | null;
@@ -71,7 +72,7 @@ export interface EnvPanelProps {
   machine: string | null;
 }
 
-export function EnvPanel({ link, session, items, workspace, branch, machine }: EnvPanelProps) {
+export function EnvPanel({ link, session, items, workspace, branch, machine, mcpReadOnly }: EnvPanelProps) {
   const headingId = useId();
   const sectionsId = useId();
   const [folded, setFoldedState] = useState(() => readStored(FOLD_KEY) === "1");
@@ -100,7 +101,7 @@ export function EnvPanel({ link, session, items, workspace, branch, machine }: E
         {!folded && <>
           <EnvFacts link={link} session={session} workspace={workspace} branch={branch} machine={machine} />
           {session && <ContextBlock session={session} items={items[0]?.sessionId === session.id ? items : []} usage={usage} />}
-          {session && session.runtime !== "remote" && <McpBlock key={session.id} link={link} session={session} refreshKey={usage} />}
+          {session && session.runtime !== "remote" && <McpBlock key={session.id} link={link} session={session} refreshKey={usage} readOnly={mcpReadOnly} />}
         </>}
       </div>
     </section>
@@ -210,8 +211,11 @@ function ContextBlock({ session, items, usage }: { session: Session; items: read
   );
 }
 
-function McpBlock({ link, session, refreshKey }: { link: HostLink; session: Session; refreshKey: SessionContextUsage | null }) {
+function McpBlock({ link, session, refreshKey, readOnly }: { link: HostLink; session: Session; refreshKey: SessionContextUsage | null; readOnly: boolean }) {
   const { state, setState, refresh } = useSessionMcp(link, session);
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const disabled = readOnly || !!session.archivedAt || (session.kind === "sub" && (session.runtime === "claude" || session.runtime === "dsh"));
   const [reconnecting, setReconnecting] = useState<string | null>(null);
   const [note, setNote] = useState<{ name: string; text: string } | null>(null);
   // 上下文刷新了（一轮结束、点了刷新）就顺带再读一次连接状态。
@@ -240,29 +244,45 @@ function McpBlock({ link, session, refreshKey }: { link: HostLink; session: Sess
   }
   const on = (state?.entries ?? []).filter((e) => e.on);
   return (
-    <div className="env-block" data-testid="env-mcp">
-      <h3 className="env-sub">MCP</h3>
-      {!state && <div className="env-note">正在读取…</div>}
-      {state?.amoStatus && <div className="env-mcp" data-testid="env-mcp-amo"><span className="env-mcp-name">内置 amo</span><McpStatus status={state.amoStatus} /></div>}
-      {state?.amoOnly && <div className="env-note">本会话不加载外部 MCP。</div>}
-      {state && !state.amoOnly && !state.amoStatus && !on.length && <div className="env-note">没有启用外部 MCP。</div>}
-      {on.map((e) => (
-        <div key={e.name} className="env-mcp-item">
-          <div className="env-mcp" data-testid={`env-mcp-${e.name}`}>
-            <span className="env-mcp-name" title={e.summary || e.name}>
-              {e.name}
-            </span>
-            <McpStatus status={e.status} />
-            {canReconnect && (e.status?.status === "failed" || e.status?.status === "needs-auth") && (
-              <button type="button" className="link-btn env-reconnect" disabled={reconnecting !== null} title="让这个会话的进程重新连接它（不改设置）" onClick={() => void reconnect(e.name)} data-testid={`env-mcp-reconnect-${e.name}`}>
-                {reconnecting === e.name ? "重连中…" : "重连"}
-              </button>
-            )}
+    <div className="env-block" data-testid="env-mcp" onKeyDown={event => {
+      if (expanded && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setExpanded(false);
+        toggle.current?.focus();
+      }
+    }}>
+      <div className="env-mcp">
+        <h3 className="env-sub">MCP</h3>
+        {state && !state.amoOnly && <span className="env-note" data-testid="env-mcp-count" title="已启用的外部 MCP 数量">{on.length}</span>}
+        <button type="button" className="link-btn env-mcp-toggle" ref={toggle} aria-expanded={expanded} data-testid="env-mcp-toggle" onClick={() => {
+          if (!expanded) refresh();
+          setExpanded(!expanded);
+        }}>{expanded ? "收起" : state?.perSession && !disabled ? "会话设置" : "查看详情"}</button>
+      </div>
+      {expanded ? <SessionMcpTray link={link} session={session} state={state} onState={setState} disabled={disabled} /> : <>
+        {!state && <div className="env-note">正在读取…</div>}
+        {state?.amoStatus && <div className="env-mcp" data-testid="env-mcp-amo"><span className="env-mcp-name">内置 amo</span><McpStatus status={state.amoStatus} /></div>}
+        {state?.amoOnly && <div className="env-note">本会话不加载外部 MCP。</div>}
+        {state && !state.amoOnly && !state.amoStatus && !on.length && <div className="env-note">没有启用外部 MCP。</div>}
+        {on.map((e) => (
+          <div key={e.name} className="env-mcp-item">
+            <div className="env-mcp" data-testid={`env-mcp-${e.name}`}>
+              <span className="env-mcp-name" title={e.summary || e.name}>
+                {e.name}
+              </span>
+              <McpStatus status={e.status} />
+              {canReconnect && (e.status?.status === "failed" || e.status?.status === "needs-auth") && (
+                <button type="button" className="link-btn env-reconnect" disabled={reconnecting !== null} title="让这个会话的进程重新连接它（不改设置）" onClick={() => void reconnect(e.name)} data-testid={`env-mcp-reconnect-${e.name}`}>
+                  {reconnecting === e.name ? "重连中…" : "重连"}
+                </button>
+              )}
+            </div>
+            {note?.name === e.name && <div className="env-note env-error">{note.text}</div>}
           </div>
-          {note?.name === e.name && <div className="env-note env-error">{note.text}</div>}
-        </div>
-      ))}
-      {state && !state.live && session.runtime === "claude" && on.length > 0 && <div className="env-note">会话进程没开着，状态是上一次看到的。</div>}
+        ))}
+        {state && !state.live && session.runtime === "claude" && on.length > 0 && <div className="env-note">会话进程没开着，状态是上一次看到的。</div>}
+      </>}
     </div>
   );
 }

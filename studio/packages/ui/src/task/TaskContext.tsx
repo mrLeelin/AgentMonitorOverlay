@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { taskManagement, type ContextSource, type Session, type SharedContext, type SharedContextView, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -9,6 +9,30 @@ import "./context.css";
 const SOURCE_LABEL = { user_requirement: "用户明确要求", lead_agreement: "主控约定", suggestion: "可选建议" } as const;
 const SOURCE_KINDS: ContextSource["kind"][] = ["user_requirement", "lead_agreement", "suggestion"];
 const EMPTY: SharedContextView = { context: null, binding: null, validBinding: false, receipts: [], prerequisiteResultIds: [] };
+const DIALOG_SIZE_KEY = "amo-studio.task-context-dialog-size";
+const MIN_DIALOG_W = 600;
+const MIN_DIALOG_H = 420;
+
+type DialogSize = { width: number; height: number };
+
+function readDialogSize(): DialogSize | null {
+  try {
+    const raw = window.localStorage.getItem(DIALOG_SIZE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DialogSize>;
+    if (typeof parsed.width === "number" && typeof parsed.height === "number" && parsed.width >= MIN_DIALOG_W && parsed.height >= MIN_DIALOG_H) {
+      return { width: parsed.width, height: parsed.height };
+    }
+  } catch { /* ignore storage errors */ }
+  return null;
+}
+
+function writeDialogSize(size: DialogSize | null) {
+  try {
+    if (!size) window.localStorage.removeItem(DIALOG_SIZE_KEY);
+    else window.localStorage.setItem(DIALOG_SIZE_KEY, JSON.stringify(size));
+  } catch { /* ignore storage errors */ }
+}
 
 export function contextStatus(view: SharedContextView): string {
   if (!view.binding) return "未绑定共同需求";
@@ -50,6 +74,11 @@ function IconSave() {
 function IconSend() {
   return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>;
 }
+function IconMaximize({ maximized }: { maximized: boolean }) {
+  return maximized
+    ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" /><line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" /></svg>
+    : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg>;
+}
 
 /** Reading this panel never impersonates an agent's declaration of adoption. */
 export function TaskContext({ link, task, tasks, session, onDismiss, variant = "link" }: { link: HostLink; task: Task; tasks: readonly Task[]; session: Session | null; onDismiss?(): void; variant?: "link" | "chain" }) {
@@ -70,16 +99,75 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
   const previewDoc = required ?? latestPublished;
   const [editing, setEditing] = useState(false);
   const [showAdoption, setShowAdoption] = useState(false);
+  const [dialogSize, setDialogSize] = useState<DialogSize | null>(() => readDialogSize());
+  const [maximized, setMaximized] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const boxRef = useRef<HTMLElement>(null);
   const dismiss = () => { setOpen(false); setEditing(false); setShowAdoption(false); onDismiss?.(); };
   const canEdit = root && !task.archivedAt && !task.remote && session?.kind === "main" && !session.archivedAt && session.writer !== "archived";
   const managedCount = root ? 1 + taskManagement(tasks, task.id).descendants.length : 0;
   const adoptedVersions = [...new Set(view.receipts.filter((r) => r.adoptedAt).map((r) => r.version))];
+  const active = !!view.binding || !!view.context?.currentVersion;
   const summary = error ? "共同需求暂不可读" : view.binding ? `共同需求 · 要求第 ${version} 版 · ${state}` :
-    root ? `共同需求 · ${view.context?.currentVersion ? "已发布第 " + view.context.currentVersion + " 版" : "尚未发布"}` : "共同需求 · 未绑定";
-  const chainLabel = error ? "暂不可读" : pending ? `第 ${version} 版 · 待采用` : root ? (view.context?.currentVersion ? `已发布第 ${view.context.currentVersion} 版` : "查看") : view.binding ? `第 ${version} 版 · 已采用` : "未绑定";
+    root ? `共同需求 · ${view.context?.currentVersion ? "已发布第 " + view.context.currentVersion + " 版" : "未启用"}` : "共同需求 · 未绑定";
+  const chainLabel = error ? "暂不可读" : pending ? `第 ${version} 版 · 待采用` : root ? (view.context?.currentVersion ? `已发布第 ${view.context.currentVersion} 版` : "未启用") : view.binding ? `第 ${version} 版 · 已采用` : "未启用";
+
+  function startResize(edge: "left" | "right" | "bottom" | "corner-br" | "corner-bl", event: ReactMouseEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const box = boxRef.current;
+    if (!box) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startRect = box.getBoundingClientRect();
+    const maxW = Math.max(MIN_DIALOG_W, Math.floor(window.innerWidth - 32));
+    const maxH = Math.max(MIN_DIALOG_H, Math.floor(window.innerHeight - 96));
+    let latest: DialogSize = { width: Math.round(startRect.width), height: Math.round(startRect.height) };
+
+    setMaximized(false);
+    setResizing(true);
+    document.body.style.userSelect = "none";
+    document.body.style.cursor =
+      edge === "left" || edge === "right" ? "ew-resize"
+        : edge === "bottom" ? "ns-resize"
+          : edge === "corner-br" ? "nwse-resize" : "nesw-resize";
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      // Modal is horizontally centered in its flex backdrop, so symmetric dx * 2 keeps the dragged edge locked to the pointer.
+      const nextW = edge === "right" || edge === "corner-br"
+        ? Math.min(maxW, Math.max(MIN_DIALOG_W, Math.round(startRect.width + dx * 2)))
+        : edge === "left" || edge === "corner-bl"
+          ? Math.min(maxW, Math.max(MIN_DIALOG_W, Math.round(startRect.width - dx * 2)))
+          : latest.width;
+      const nextH = edge === "bottom" || edge === "corner-br" || edge === "corner-bl"
+        ? Math.min(maxH, Math.max(MIN_DIALOG_H, Math.round(startRect.height + dy)))
+        : latest.height;
+      latest = { width: nextW, height: nextH };
+      setDialogSize(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      setResizing(false);
+      writeDialogSize(latest);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  const dialogStyle: CSSProperties | undefined = maximized
+    ? { width: "min(1360px, calc(100vw - 32px))", height: "calc(100vh - 96px)", maxHeight: "calc(100vh - 96px)" }
+    : dialogSize
+      ? { width: `${dialogSize.width}px`, height: `${dialogSize.height}px`, maxHeight: "calc(100vh - 96px)" }
+      : undefined;
+
   return <>
     {!onDismiss && (variant === "chain" ? (
-      <button type="button" className={`gov-contract-btn${pending ? " is-pending" : ""}`} data-testid="task-context-toggle" onClick={() => setOpen(true)}
+      <button type="button" className={`gov-contract-btn${pending ? " is-pending" : active ? " is-active" : " is-idle"}`} data-testid="task-context-toggle" onClick={() => setOpen(true)}
         {...taskInfoSurface(task, "共同需求", summary, "松手引用共同需求状态 · 不变更绑定")}>
         {pending ? (
           <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg>
@@ -89,12 +177,12 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
         <span>共同需求 · {chainLabel}</span>
       </button>
     ) : (
-      <button type="button" className={`link-btn task-context-toggle${pending ? " context-pending" : ""}`} data-testid="task-context-toggle" onClick={() => setOpen(true)}
+      <button type="button" className={`link-btn task-context-toggle${pending ? " context-pending" : active ? "" : " is-idle"}`} data-testid="task-context-toggle" onClick={() => setOpen(true)}
         {...taskInfoSurface(task, "共同需求", summary, "松手引用共同需求状态 · 不变更绑定")}>
-        共同需求 · {error ? "暂不可读" : pending ? "待处理更新" : root ? "查看" : view.binding ? `要求第 ${version} 版` : "未绑定"}
+        共同需求 · {error ? "暂不可读" : pending ? "待处理更新" : root ? (view.context?.currentVersion ? `已发布第 ${view.context.currentVersion} 版` : "未启用") : view.binding ? `要求第 ${version} 版` : "未绑定"}
       </button>
     ))}
-    {open && <Modal className="task-context-dialog" label="共同需求" testId="task-context" portal onClose={dismiss}>
+    {open && <Modal className={`task-context-dialog${resizing ? " is-resizing" : ""}`} style={dialogStyle} boxRef={boxRef} label="共同需求" testId="task-context" portal onClose={dismiss}>
       <div className="context-heading">
         <div className="context-heading-left">
           <div className="context-heading-icon"><IconDoc /></div>
@@ -109,6 +197,15 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
               <IconEdit /><span>维护草稿</span>
             </button>
           )}
+          <button
+            type="button"
+            className="btn-ghost small context-size-btn"
+            title={maximized ? "还原弹窗大小" : "最大化弹窗（也可拖拽边缘自由调整大小）"}
+            aria-label={maximized ? "还原弹窗大小" : "最大化弹窗"}
+            onClick={() => setMaximized((v) => !v)}
+          >
+            <IconMaximize maximized={maximized} />
+          </button>
           <button type="button" className="btn-ghost small context-close-btn" aria-label="关闭" onClick={dismiss}>
             <IconClose /><span>关闭</span>
           </button>
@@ -291,6 +388,13 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
           )}
         </>}
       </div>
+
+      {/* 5 向自由缩放手柄（2026-12-29：支持拖拽自定义弹窗大小，双击还原默认尺寸） */}
+      <div className="context-resize-edge is-left" onMouseDown={(e) => startResize("left", e)} onDoubleClick={() => { setMaximized(false); setDialogSize(null); writeDialogSize(null); }} />
+      <div className="context-resize-edge is-right" onMouseDown={(e) => startResize("right", e)} onDoubleClick={() => { setMaximized(false); setDialogSize(null); writeDialogSize(null); }} />
+      <div className="context-resize-edge is-bottom" onMouseDown={(e) => startResize("bottom", e)} onDoubleClick={() => { setMaximized(false); setDialogSize(null); writeDialogSize(null); }} />
+      <div className="context-resize-corner is-bl" onMouseDown={(e) => startResize("corner-bl", e)} onDoubleClick={() => { setMaximized(false); setDialogSize(null); writeDialogSize(null); }} />
+      <div className="context-resize-corner is-br" title="拖拽调整窗口大小（双击还原默认）" onMouseDown={(e) => startResize("corner-br", e)} onDoubleClick={() => { setMaximized(false); setDialogSize(null); writeDialogSize(null); }} />
     </Modal>}
   </>;
 }

@@ -8,7 +8,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // MCP 设置 (2026-11-04, plans/done/mcp.md): 设置 → MCP (the person's own Claude Code servers and Studio's, pasted as JSON),
-// 编辑项目's MCP (its .mcp.json), the composer's MCP button; a DSH session gets them, and a change from its next message.
+// 编辑项目's MCP (its .mcp.json), 环境 → MCP; a DSH session gets them, and a change from its next message.
 
 let studio: Studio | undefined;
 let root: string | undefined;
@@ -66,15 +66,30 @@ test("MCP: settings page, a project's .mcp.json, a session's own choice", async 
   await screenshot(app, "studio", "mcp-project", page);
   await edit.getByRole("button", { name: "取消" }).click();
 
-  // The composer's MCP: figma off for this session alone; from its next message.
-  await page.getByTestId("switch-mcp").click();
+  // 环境 → MCP: figma off for this session alone; from its next message.
+  const mcp = page.getByTestId("env-mcp");
+  const toggle = mcp.getByTestId("env-mcp-toggle");
+  await expect(page.getByTestId("session-options")).not.toContainText("MCP");
+  await expect(toggle).toHaveText("会话设置");
+  await expect(mcp.getByTestId("env-mcp-count")).toHaveText("3");
+  await expect(mcp.locator(".env-mcp-name")).toHaveText(["img", "shared-new", "figma"]);
+  await toggle.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "mcp-session-enabled", page);
+  await toggle.click();
   const tray = page.getByTestId("mcp-tray");
-  await expect(tray.getByTestId("mcp-tray-shared-new")).toBeVisible();
+  for (const name of ["figma", "img", "shared-new"]) await expect(tray.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  await expect(tray.getByRole("checkbox", { name: "amo-relay" })).not.toBeChecked();
   await tray.getByTestId("mcp-tray-figma").locator("input").uncheck();
   await expect(page.getByTestId("mcp-tray-note")).toContainText("从下一条消息起生效");
   await expect(tray.getByTestId("mcp-tray-figma")).toContainText("本会话单独关掉的");
+  await expect(mcp.getByTestId("env-mcp-count")).toHaveText("2");
+  await mcp.getByTestId("mcp-manage").scrollIntoViewIfNeeded();
+  expect(await mcp.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await screenshot(app, "studio", "mcp-session-tray", page);
   await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(tray).toHaveCount(0);
+  await expect(mcp.locator(".env-mcp-name")).toHaveText(["img", "shared-new"]);
   const composer = page.getByLabel("输入消息");
   await composer.fill("[[mcp-list]]");
   await composer.press("Enter");
@@ -82,7 +97,15 @@ test("MCP: settings page, a project's .mcp.json, a session's own choice", async 
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((x) => x.id === session.id)?.options.mcp).toEqual({ figma: false });
 
   // 管理 MCP… opens 设置 on its MCP page.
-  await page.getByTestId("switch-mcp").click();
+  await page.getByTestId("env-refresh").click();
+  await page.getByTestId("env-fold").click();
+  await expect(mcp).toHaveCount(0);
+  await page.getByTestId("env-fold").click();
+  await expect(mcp.getByTestId("env-mcp-count")).toHaveText("2");
+  await expect(mcp.locator(".env-mcp-name")).toHaveText(["img", "shared-new"]);
+  await toggle.click();
+  for (const name of ["img", "shared-new"]) await expect(tray.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  for (const name of ["figma", "amo-relay"]) await expect(tray.getByRole("checkbox", { name, exact: true })).not.toBeChecked();
   await page.getByTestId("mcp-manage").click();
   await expect(page.getByRole("dialog", { name: "设置" }).getByRole("tab", { name: "MCP" })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByRole("button", { name: "工具与自动化", exact: true })).toHaveAttribute("aria-expanded", "true");

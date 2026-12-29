@@ -157,8 +157,7 @@ kbd {
 
 /* ---- the session's status line and its trays ------------------------------------------------------------------- */
 
-/* flex: none (2026-11-04): shrunk below its chips (MCP N came on 11-04) they ran over the composer hint beside it; the
-   hint is the one to give way (it ellipsizes). */
+/* Keep the chips at their natural width and let the composer hint ellipsize. */
 .session-options { position: static; display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; flex-wrap: wrap; }
 .composer-card { position: relative; }
 .status-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -176,8 +175,6 @@ kbd {
   padding: 12px 14px; border: 1px solid var(--border-strong); border-bottom: none; border-radius: var(--r-l) var(--r-l) 0 0;
   background: var(--panel-raised); box-shadow: 0 -10px 30px var(--shadow-soft);
 }
-.tray-h { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-sm); font-weight: 600; }
-.tray-h kbd { margin-left: auto; }
 .tray-note { font-size: var(--fs-cap); font-weight: 400; color: var(--text-faint); }
 .tray-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: stretch; }
 .ptile {

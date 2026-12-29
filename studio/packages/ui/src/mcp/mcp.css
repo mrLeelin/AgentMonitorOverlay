@@ -1,4 +1,4 @@
-/* MCP 设置 (2026-11-04): 设置 → MCP, 编辑项目 and the composer's MCP tray. */
+/* MCP 设置：设置 → MCP、编辑项目和任务侧栏的「环境」。 */
 .mcp-list { display: flex; flex-direction: column; gap: 2px; }
 .mcp-entry { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--r-m); }
 .mcp-entry:hover { background: var(--menu-hover); }
@@ -24,8 +24,10 @@
 .settings-page .mcp-entry:hover { background: var(--settings-card-hover, var(--menu-hover)); }
 .settings-page .mcp-actions label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .mcp-tray-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow: auto; }
-.mcp-tray-list .mcp-entry { padding: 4px 6px; }
-.mcp-tray-list label.mcp-entry { cursor: pointer; }
-.mcp-tray-foot { display: flex; align-items: center; gap: 10px; }
+.mcp-tray-list .mcp-entry { padding: 4px 6px; overflow-wrap: anywhere; }
+.mcp-tray-list label.mcp-entry { cursor: pointer; flex-wrap: wrap; gap: 2px 6px; }
+.mcp-tray-list label > .mcp-entry { flex: 1; min-width: 0; padding: 0; }
+.mcp-tray-list label > .tray-note { flex-basis: 100%; }
+.mcp-tray-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--fs-cap); overflow-wrap: anywhere; }
 .mcp-tray-foot .link-btn { margin-left: auto; }
 .edit-project-mcp { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }

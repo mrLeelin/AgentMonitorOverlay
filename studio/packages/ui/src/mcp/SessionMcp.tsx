@@ -3,7 +3,7 @@ import type { McpApply, McpSessionState, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { EntryLine, McpStatus, openMcpSettings, useMcpChanges } from "./shared.js";
 
-// The composer's 「MCP」 (2026-11-04, plans/done/mcp.md): which MCP servers this session has, ticked on or off for it alone;
+// 环境 → MCP (plans/done/mcp.md): which MCP servers this session has, ticked on or off for it alone;
 // the rest follow its project and 设置 → MCP. A new session of the same task starts with the same choices.
 
 /** The session's MCP, kept up to date; `refresh` reads the running process's statuses again (Claude). */
@@ -44,6 +44,8 @@ export function SessionMcpTray({ link, session, state, onState, disabled }: { li
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
 
   async function choose(name: string, choice: boolean | null) {
+    // 保留键盘焦点，保存时按 Esc 仍可收起侧栏里的列表。
+    if (busy || disabled) return;
     setBusy(true);
     setNote(null);
     // Shown at once; the Host's answer replaces it (or the error, and the next read, puts it back).
@@ -70,20 +72,17 @@ export function SessionMcpTray({ link, session, state, onState, disabled }: { li
   const entries = state?.entries ?? [];
   return (
     <>
-      <div className="tray-h">
-        MCP
-        <span className="tray-note">{state?.amoOnly ? "本会话只加载内置 amo，外部 MCP 设置保持不变。" : state?.perSession === false ? "Codex 的 MCP 在它启动时就定了，这里只能看；它自己 config.toml 里的不在这里列" : "只改这个会话；同一任务新开的会话会沿用"}</span>
-      </div>
+      {state && <div className="env-note">{state.amoOnly ? "本会话只加载内置 amo，外部 MCP 设置保持不变。" : !state.perSession ? "Codex 启动时确定 MCP。这里只显示 Studio 配置的服务。" : disabled ? "当前会话只能查看 MCP。" : "只更改当前会话。同一任务新开的会话会沿用这些设置。"}</div>}
       <div className="mcp-tray-list" data-testid="mcp-tray">
         {!state && <span className="tray-note">正在读取…</span>}
         {state?.amoStatus && <div className="mcp-entry" data-testid="mcp-built-in">内置 amo <McpStatus status={state.amoStatus} /></div>}
         {state && !state.amoStatus && entries.length === 0 && <span className="tray-note">{state.amoOnly ? "当前未收到内置 amo 的连接状态。" : "没有配置外部 MCP。"}</span>}
         {entries.map((e) =>
-          state?.perSession === false ? (
+          !state?.perSession || disabled ? (
             <EntryLine key={e.name} entry={e} />
           ) : (
             <label key={e.name} className="mcp-entry" data-testid={`mcp-tray-${e.name}`}>
-              <input type="checkbox" checked={e.on} disabled={disabled || busy} onChange={(ev) => void choose(e.name, ev.target.checked === e.inherited ? null : ev.target.checked)} />
+              <input type="checkbox" checked={e.on} aria-disabled={busy} aria-label={e.name} onChange={(ev) => void choose(e.name, ev.target.checked === e.inherited ? null : ev.target.checked)} />
               <EntryLine entry={e} />
               {e.choice !== undefined && <span className="tray-note">本会话单独{e.choice ? "打开" : "关掉"}的</span>}
             </label>
