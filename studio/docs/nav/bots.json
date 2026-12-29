@@ -31,17 +31,24 @@
     {
       "id": "studio.groupWork",
       "label": "机器人群聊交办、按方案开工和原卡追加",
-      "aliases": ["群里开工", "群组交办", "群聊带队", "按这个方案开工", "群内任务", "群工作卡", "从这条消息交办", "GroupWork"],
+      "aliases": ["群里开工", "群组交办", "群聊带队", "按这个方案开工", "群内任务", "群工作卡", "从这条消息交办", "GroupWork", "群聊协作", "协作式", "交叉补充", "顺序接力", "讨论汇总", "自动退回", "协作进度"],
       "category": "host",
       "purpose": "本人在群里选文字回复，预览后由一位成员带队、独立做或用本地主控，也可以追加到已有总主控。任务卡只向本人展示状态和交付。从私聊或成果发起的讨论可将单条意见带回原会话草稿。",
       "steps": [
         "检查群、项目和来源归属。预览、提交和排队送达分别复核，默认回复人不自动带队。",
         "机器人主控沿用任期操作，本地主控在同一事务保存关联和收件箱消息。测试双窗口重试、权限变化、换任、同群多卡、退回重提和删群保留任务。",
-        "修改界面后跑 bot-group-work.spec.ts，核对普通群聊草稿、私有工作卡、窄窗口和原验收弹窗。"
+        "讨论、协作、接力先走独立文本回合。核对隔离渠道、成员授权、停止和中断不重放。只可采用完成的汇总，接力派工必须成链，自动退回以新建根任务为限。",
+        "修改界面后跑 group-coordination.spec.ts、bot-group-work.spec.ts，核对普通群聊草稿、私有工作卡、窄窗口和原验收弹窗。"
       ],
       "anchors": [
         { "label": "本机接口", "path": "studio/packages/protocol/src/bot-group-work.ts", "anchor": "export interface GroupWorkRoutes" },
         { "label": "群聊选择来源与工作卡", "path": "studio/packages/ui/src/bots/BotGroupChat.tsx", "anchor": "function BotGroupChat" },
+        { "label": "回复更多菜单和右键", "path": "studio/packages/ui/src/chat/ReplyMenu.tsx", "anchor": "export function ReplyMenu" },
+        { "label": "群聊方式建议", "path": "studio/packages/ui/src/bots/groupRouting.ts", "anchor": "export function inferCoordination" },
+        { "label": "讨论汇总及继续讨论", "path": "studio/packages/ui/src/bots/GroupCoordination.tsx", "anchor": "export function GroupCoordination" },
+        { "label": "讨论的隔离回复、交叉补充和停止", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "export class GroupCoordinations" },
+        { "label": "工作卡的协作进度", "path": "studio/packages/ui/src/bots/GroupProgress.tsx", "anchor": "export function GroupProgress" },
+        { "label": "交叉检查的自动退回条件", "path": "studio/packages/host/src/features/orchestration/group-recheck.ts", "anchor": "export function groupCheckScope" },
         { "label": "交办与预览", "path": "studio/packages/ui/src/bots/GroupWork.tsx", "anchor": "export function GroupWorkDialog" },
         { "label": "交办和回执", "path": "studio/packages/host/src/features/botleads/group-work.ts", "anchor": "export class GroupWork" },
         { "label": "讨论来源、附件和回传目标", "path": "studio/packages/host/src/features/bots/discussion.ts", "anchor": "export function returnDiscussion" },
@@ -49,7 +56,7 @@
         { "label": "本地主控持久消息", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "stageGroupWork(" }
       ],
       "related": ["studio.bots", "studio.managedWorkflow", "studio.experience"],
-      "next": ["studio/plans/done/bot-discussion-to-task.md", "studio/e2e/studio/bot-group-work.spec.ts", "studio/e2e/studio/bot-discussion-return.spec.ts"]
+      "next": ["studio/plans/done/group-coordination.md", "studio/plans/done/bot-discussion-to-task.md", "studio/e2e/studio/group-coordination.spec.ts", "studio/e2e/studio/bot-group-work.spec.ts", "studio/e2e/studio/bot-discussion-return.spec.ts"]
     },
     {
       "id": "studio.experience",
@@ -74,7 +81,7 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守）",
-      "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "原卡与验收记录", "旧卡复验", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
+      "aliases": ["临时聊天", "聊天归档", "长期保留", "自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "原卡与验收记录", "旧卡复验", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与群组。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。机器人团队总览铺满工作区，左侧头像列表和侧栏共用状态，支持按名称、职责、模型或群组搜索。点击成员直接切换右侧工位，保留所在分区。每张任务最多由一个机器人负责，也可直接用模型。添加协作可借用多位机器人的职责、项目经验和技能，保持当前模型，不发消息，不单独开工。点 @ 名字发消息，点右侧添加协作。",
       "steps": [
@@ -181,6 +188,8 @@
         { "label": "机器人团队总览与群组管理", "path": "studio/packages/ui/src/bots/view.tsx", "anchor": "function BotTeamOverview" },
         { "label": "总览和侧栏共用的实时状态", "path": "studio/packages/ui/src/bots/BotActivity.tsx", "anchor": "export function BotActivityProvider" },
         { "label": "Bot 右侧栏", "path": "studio/packages/ui/src/bots/BotWorkspace.tsx", "anchor": "export function BotWorkspace" },
+        { "label": "新建临时聊天、悬停归档或恢复、右键长期保留和到期提示", "path": "studio/packages/ui/src/bots/BotWorkspace.tsx", "anchor": "function BotWorkspaceChats" },
+        { "label": "临时聊天闲置 7 天归档，巡视完成归档，归档后按数据管理期限清理", "path": "studio/packages/host/src/features/bots/chat-retention.ts", "anchor": "export class ChatRetention" },
         { "label": "群聊与成员回复", "path": "studio/packages/ui/src/bots/BotGroupChat.tsx", "anchor": "export function BotGroupPage" },
         { "label": "同群 Bot 提问", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async askGroupMember" },
         { "label": "Bot 主动协作与工单转交工具", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "export function botsTools" },

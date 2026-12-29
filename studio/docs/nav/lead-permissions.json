@@ -9,7 +9,7 @@
       "purpose": "2026-12-29 执行权限归使用者。新会话和机器人默认完全访问，档位可选只读、需要审批、完全访问。主控固定管理与验收，不能直接编辑项目。",
       "steps": [
         "设置 → 使用偏好 → 对话与快捷键 → 默认执行权限。POST /api/execution-policy/preview 与 PUT /api/execution-policy 只修改初始化档位。禁止新增项目覆盖。「机器人工位 → 设置 → 消息权限 → 访问与协作」和「机器人设置 → 模型」共享同一档位，聊天侧栏不提供权限设置。",
-        "输入栏只展开三档选择。普通任务右侧「环境」保留整项任务限制。主控固定协调与验收，没有手工配置下级的面板。接单名单、派工身份和文件权限独立复核。机器人带队期间只管理与验收。",
+        "输入栏只调整本会话。普通任务右侧「环境」在 MCP 下方直接显示「任务权限」三档，保存时核对授权范围。主控固定协调与验收，没有手工配置下级的面板。接单名单、派工身份和文件权限独立复核。机器人带队期间只管理与验收。",
         "派工按执行者权限自动开始。开发卡在空闲时从底栏调用 PATCH /api/sessions/:id/card-execution 只调整当前卡，主控、审核卡和只读助手不可提权。",
         "Codex 需要审批使用只读沙箱和 on-request，主控使用只读沙箱和 never。换渠道不能自动放宽限制。已确认完全访问的 Codex 机器人主聊天只在工作与重开回合忽略迁移来的 standard 默认值，预览也核对当前会话身份。",
         "主控调用 lead_operation 发起 Git 或 Chrome 验收申请，桌面通过 POST /api/sessions/:id/lead-operations/:itemId 单次确认，推送单独授权。",
@@ -24,7 +24,7 @@
         { "label": "简版执行权限入口", "path": "studio/packages/ui/src/settings/ExecutionPermissionsPage.tsx", "anchor": "export function ExecutionPermissionsPage(" },
         { "label": "机器人和输入栏三段选择器", "path": "studio/packages/ui/src/chat/PermissionPicker.tsx", "anchor": "export function PermissionSegments(" },
         { "label": "任务右侧环境中的权限管理", "path": "studio/packages/ui/src/task/TaskPermissionActions.tsx", "anchor": "export function TaskPermissionActions(" },
-        { "label": "任务执行权限设置与提权确认", "path": "studio/packages/ui/src/task/TaskExecutionSettingDialog.tsx", "anchor": "export function TaskExecutionSettingDialog(" },
+        { "label": "任务执行权限设置与提权确认", "path": "studio/packages/ui/src/task/TaskExecutionSettings.tsx", "anchor": "export function TaskExecutionSettings(" },
         { "label": "开发卡底栏单独调整", "path": "studio/packages/host/src/features/taskplans/execution-access.ts", "anchor": "setCardMode(s: Session" },
         { "label": "任务有效权限判断", "path": "studio/packages/host/src/store/execution-policy.ts", "anchor": "export function effectiveTaskExecution(" },
         { "label": "权限预览与收紧范围", "path": "studio/packages/host/src/store/execution-policy.ts", "anchor": "export function policyChangePlan(" },

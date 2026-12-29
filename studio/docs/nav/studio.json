@@ -427,7 +427,7 @@
       "label": "MCP 设置（会话用哪些 MCP 服务）",
       "aliases": ["MCP 设置", "McpFeature", "mcp_server_save", ".mcp.json", "mcpServers"],
       "category": "host",
-      "purpose": "设置 → MCP、项目对话框、会话上的开关：Studio 自己的、用户 Claude Code 里的（~/.claude.json、项目 .mcp.json）MCP 服务，各会话开哪些；启动 runtime 时带上。",
+      "purpose": "设置 → MCP、项目对话框、任务侧栏「环境 → MCP」里的会话开关：Studio 自己的、用户 Claude Code 里的（~/.claude.json、项目 .mcp.json）MCP 服务，各会话开哪些；启动 runtime 时带上。",
       "anchors": [
         { "label": "McpFeature", "path": "studio/packages/host/src/features/mcp/service.ts", "anchor": "export class McpFeature" },
         { "label": "Claude 仅加载内置 amo 的会话范围", "path": "studio/packages/host/src/store/task-execution-permission.ts", "anchor": "export function claudeAmoOnly" },
@@ -587,7 +587,7 @@
         { "label": "CLI 更新列表", "path": "studio/packages/ui/src/settings/CliUpdates.tsx", "anchor": "export function CliUpdates" },
         { "label": "维护接口", "path": "studio/packages/protocol/src/maintenance.ts", "anchor": "export interface MaintenanceRoutes" },
         { "label": "统计", "path": "studio/packages/host/src/features/stats/service.ts", "anchor": "export class StatsFeature" },
-          { "label": "数据管理（任务默认归档满7天删除，可选1/3/5/7天或关闭；启动及每分钟检查，复用删除保护）", "path": "studio/packages/host/src/features/datamgmt/service.ts", "anchor": "export class DataFeature" },
+          { "label": "数据管理（任务和机器人临时聊天默认归档满7天删除，可选1/3/5/7天或关闭；启动及每分钟检查，复用删除保护）", "path": "studio/packages/host/src/features/datamgmt/service.ts", "anchor": "export class DataFeature" },
           { "label": "归档保留设置与列表、全部删除（跨类型确认；新 Host 整批删除，旧 Host 兼容逐项删除并报告部分成功）", "path": "studio/packages/ui/src/settings/DataPage.tsx", "anchor": "export function DataPage" },
           { "label": "归档 Plane 工单执行工作树回收与恢复", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async reclaimPlaneExecution(" },
           { "label": "批量删除合并与依赖保护", "path": "studio/packages/host/src/features/datamgmt/service.ts", "anchor": "batch(entries: unknown, execute: boolean)" },
@@ -896,7 +896,7 @@
       "label": "对话区",
       "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "执行清单", "历史清单", "最近清单", "执行过程", "折叠", "工具调用", "Markdown 表格", "markdown table", "update_plan", "TodoWrite"],
       "category": "ui",
-      "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。对话文字与输入框随窗口宽度伸展，最大宽度 1120px。Markdown 表格按单元格换行长路径和代码标识符，窄窗口下不横向溢出。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，思考强度面板可切换 Fast，权限旁显示 MCP，输入 /goal 为本次发送设置目标，开启持续模式的内置及第三方 GPT 渠道仅在型号支持 persistent 时提供独立的 ∞ 按钮，与 /goal 无关。已设置的目标显示在输入框上方。",
+      "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。对话文字与输入框随窗口宽度伸展，最大宽度 1120px。Markdown 表格按单元格换行长路径和代码标识符，窄窗口下不横向溢出。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，思考强度面板可切换 Fast，输入 /goal 为本次发送设置目标，开启持续模式的内置及第三方 GPT 渠道仅在型号支持 persistent 时提供独立的 ∞ 按钮，与 /goal 无关。已设置的目标显示在输入框上方。",
       "anchors": [
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
         { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
@@ -925,7 +925,7 @@
       "label": "任务页侧栏：环境、进度和批注、主控、任务说明",
       "aliases": ["任务侧栏", "环境与上下文", "进度和批注", "侧栏切换", "主控页签", "任务说明", "任务描述", "上下文分项", "context usage", "getContextUsage", "说明文件", "memory files", "MCP 重连", "reconnectMcpServer", "EnvPanel"],
       "category": "ui",
-      "purpose": "任务页侧栏默认显示「环境」并记住页签。任务自身有主控记录时显示「主控」页签，打开主控对话、管理任期，符合条件的总主控可以追加工作。「进度和批注」显示关联的 Plane 原单、交付与验收，以及待决策、留言与清单。说明可在侧栏阅读和编辑，归档及远程副本只读，处理中的 Plane Bot 任务从原单菜单查看。环境保留电脑、项目和分支、上下文占用、CLAUDE.md，以及会话的 MCP 状态和 Claude 重连；打开侧栏、每轮结束、点刷新时读取。",
+      "purpose": "任务页侧栏默认显示「环境」并记住页签。任务自身有主控记录时显示「主控」页签，打开主控对话、管理任期，符合条件的总主控可以追加工作。「进度和批注」显示关联的 Plane 原单、交付与验收，以及待决策、留言与清单。说明可在侧栏阅读和编辑，归档及远程副本只读，处理中的 Plane Bot 任务从原单菜单查看。环境保留电脑、项目和分支、上下文占用、CLAUDE.md，以及会话的 MCP 数量、连接状态、服务开关和 Claude 重连；打开侧栏、每轮结束、点刷新时读取。",
       "anchors": [
         { "label": "侧栏切换", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "sidebar-activity" },
         { "label": "主控页签", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "data-testid=\"sidebar-lead\"" },
