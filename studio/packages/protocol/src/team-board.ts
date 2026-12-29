@@ -46,6 +46,16 @@ export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; editorWai
   /** Transition is part of checkout, test preparation is part of Editor time. Unity's log counters may overlap both. */
   transitionMs?: number; testReadyMs?: number; compileMs?: number; reloadMs?: number };
 export type TaskUnityMode = "compile" | "editmode" | "test" | "visual";
+/** Wall clock starts at admission to preflight. Finalization includes cleanup.
+ * The previous invalidated run can overlap this request's queue wait. */
+export type UnityRunAccounting = {
+  elapsedMs: number;
+  finalizeMs?: number;
+  cleanupMs?: number;
+  invalidatedAt?: "preflight" | "queue" | "preparing" | "execution" | "cleanup";
+  retryOf?: string;
+  previousElapsedMs?: number;
+};
 export type UnityVisualAudit = { frames: number; changes: string; warnings: { first: number; last: number; issue: "white" | "flat" }[];
   screenshots?: { label: string; sha256: string }[] };
 export type UnityCheckState = "passed" | "failed" | "unverified";
@@ -88,6 +98,7 @@ export type PlaneUnityRun = {
   sourcePreflight?: "undeclared" | "checked";
   evidenceFiles?: PlaneUnityEvidenceFile[];
   timings?: PlaneUnityTimings;
+  accounting?: UnityRunAccounting;
 };
 export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresVisual?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
 export type PlaneUnityReviewInput = UnityTestPlan & { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };

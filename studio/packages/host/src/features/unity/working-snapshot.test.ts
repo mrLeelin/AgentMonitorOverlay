@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { removeTempDir } from "@amo-studio/testkit";
 import { reviewGit } from "../repository/review-repository.js";
-import { freezeWorkingSnapshot, isWorkingSnapshotValid, matchesWorkingSnapshot, releaseWorkingSnapshot } from "./working-snapshot.js";
+import { compatibleSnapshotHead, freezeWorkingSnapshot, isWorkingSnapshotValid, matchesWorkingSnapshot, releaseWorkingSnapshot } from "./working-snapshot.js";
 
 let root: string;
 afterEach(() => { if (root) removeTempDir(root); });
@@ -35,6 +35,32 @@ const index = (cwd: string) => readFileSync(git(cwd, "rev-parse", "--path-format
 
 const testFile = "UnityTests/EditMode/棋盘/MergeEnergyTests.cs";
 const testBody = "namespace UnityTests.EditMode { public class MergeEnergyTests { [NUnit.Framework.Test] public void VerifyMerge() {} } }";
+
+it("only accepts forward changes to independent inputs outside the Unity project", async () => {
+  const { repo, freeze, head } = repoFixture();
+  write(repo, script, "changed");
+  const frozen = await freeze([script]);
+  const advance = (file: string) => {
+    write(repo, file, "new");
+    git(repo, "add", "--", file);
+    git(repo, "commit", "-qm", "revision");
+    return git(repo, "rev-parse", "HEAD");
+  };
+  const docs = advance("docs/Notes.md");
+  expect(compatibleSnapshotHead(frozen, docs)).toBe(true);
+  expect(compatibleSnapshotHead({ ...frozen, head: docs }, head)).toBe(false);
+  expect(await matchesWorkingSnapshot(repo, frozen, docs)).toBe(true);
+  expect(await matchesWorkingSnapshot(repo, frozen, head)).toBe(false);
+  let prior = docs;
+  for (const name of ["Game/Assets/UI.prefab", "Game/Packages/manifest.json", "Game/ProjectSettings/Settings.asset",
+    "Game/Assets/README.md", "Game/Assets/New.cs", ".gitattributes", "shared/External.cs", "UnityTests/EditMode/Chosen.cs"]) {
+    const next = advance(name);
+    const testSource = { file: "UnityTests/EditMode/Chosen.cs", sha256: "0".repeat(64), assembly: "Chosen", projectedFile: "Game/Assets/Chosen.cs" };
+    expect(compatibleSnapshotHead({ ...frozen, testSource, head: prior }, next), name).toBe(false);
+    prior = next;
+  }
+  expect(compatibleSnapshotHead(frozen, "a".repeat(40))).toBe(false);
+}, 45_000);
 
 it("projects an external EditMode file and its isolated assembly into a nested snapshot, binding only declared inputs", async () => {
   const { repo, head } = repoFixture();

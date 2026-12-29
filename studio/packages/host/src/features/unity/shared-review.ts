@@ -32,7 +32,7 @@ import { isolateInterruptedLibrary } from "./library-recovery.js";
 import { consoleView, runMessage, summaryView } from "./console-view.js";
 import { UnitySelfCheck } from "./self-test.js";
 import { offlinePrecheck, publishStableAssemblies } from "./offline-precheck.js";
-import { isWorkingSnapshotValid, type WorkingSnapshot } from "./working-snapshot.js";
+import { compatibleSnapshotHead, isWorkingSnapshotValid, matchesWorkingSnapshot, type WorkingSnapshot } from "./working-snapshot.js";
 import { WorkingSnapshotLeases } from "./working-snapshot-leases.js";
 import { reclaimUnityStorage } from "./shared-retention.js";
 import { batchIdentity, editorStamp, evidenceIntact, requestStamp, reuseIdentity, testPlan, UnityReuseCache, type EvidenceFile } from "./shared-reuse.js";
@@ -55,16 +55,41 @@ const evidenceError = {
 };
 type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; waitingEditor?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number; releasedAt?: string; recoveredFrom?: string; finishedAt?: number; expired?: true;
   sharing?: string; criteriaHash?: string; identity?: string; reusedEvidence?: EvidenceFile[]; kitDigest?: string;
-  screeningAt?: number; screenedCommit?: string; waitingEditorAt?: number;
+  screeningAt?: number; screenedCommit?: string; packagingChecked?: true; waitingEditorAt?: number;
   requested?: UnityAcceptanceMode; routeRevision?: number; backgroundAt?: number; canceled?: boolean;
   snapshot?: WorkingSnapshot; checkNote?: string; noGraphics?: true; requestSource?: UnityAcceptanceSource; peakBytes?: number;
   resident?: boolean; instanceSince?: number; preparedPid?: number; importing?: true; warmupDirectory?: string;
   interrupted?: true; restoredTree?: string;
+  requestedAt?: number; finalizingAt?: number; cleanupMs?: number;
+  explicitRerun?: true;
+  invalidatedAt?: NonNullable<PlaneUnityRun["accounting"]>["invalidatedAt"];
   // Written before projecting any standalone files. Kept independently of the
   // queue state until recovery has confirmed the original or restored checkout.
   cleanup?: { from: string | null; retryAt?: number; liveSync?: true };
   recipe?: Pick<UnityRecipe, "kind" | "waitForCompletion"> };
 export type UnityReviewRun = Run;
+
+function sameSnapshotScope(row: Run, run: Run) {
+  return !!(row.snapshot && run.snapshot && row.executionSessionId === run.executionSessionId && own(run, row) &&
+    row.workspaceId === run.workspaceId && row.path === run.path && !relative(row.editor, run.editor) &&
+    row.key === run.key && row.mode === run.mode && row.method === run.method && row.buildTarget === run.buildTarget &&
+    row.noGraphics === run.noGraphics && row.unityTestSource === run.unityTestSource && row.criteriaHash === run.criteriaHash &&
+    row.framework?.required === run.framework?.required && row.seconds === run.seconds && row.expectedChecks === run.expectedChecks &&
+    batchIdentity(row.additionalTests) === batchIdentity(run.additionalTests) &&
+    row.snapshot.worktree === run.snapshot.worktree && JSON.stringify(row.snapshot.changedPaths) === JSON.stringify(run.snapshot.changedPaths));
+}
+
+function accounting(run: Run, previous: Run[]): PlaneUnityRun["accounting"] {
+  if (run.requestedAt === undefined || run.finishedAt === undefined || run.finishedAt < run.requestedAt) return;
+  const earlier = run.snapshot && run.started && previous.findLast(row => sameSnapshotScope(row, run));
+  return {
+    elapsedMs: run.finishedAt - run.requestedAt,
+    ...(run.finalizingAt !== undefined && { finalizeMs: Math.max(0, run.finishedAt - run.finalizingAt) }),
+    ...(run.cleanupMs !== undefined && { cleanupMs: run.cleanupMs }),
+    ...(run.invalidatedAt && !run.canceled && { invalidatedAt: run.invalidatedAt }),
+    ...(earlier && earlier.accounting?.invalidatedAt && { retryOf: earlier.id, previousElapsedMs: earlier.accounting.elapsedMs }),
+  };
+}
 function processReport(run: Run, status: UnityProcessState) {
   const report = status.report;
   if (!report) return run.report;
@@ -286,13 +311,6 @@ export class SharedUnityReviews {
     return this.background.activeRunId === row.id || this.attached(row) && this.canAdvance(row);
   }
   private visibleRuns(rows = this.runs()) { return rows.filter(row => !pending(row) || this.admitted(row)); }
-  // A repeated freeze produces a different Git object. Resolve only this caller's live copy before enqueue compares test parameters.
-  pendingSnapshot(candidate: UnityCandidate, frozen: WorkingSnapshot) {
-    return this.runs().findLast(row => pending(row) && !row.canceled && own(candidate, row) &&
-      row.executionSessionId === candidate.executionSessionId && row.workspaceId === candidate.workspaceId && row.path === candidate.path &&
-      row.snapshot?.head === frozen.head && row.snapshot.worktree === frozen.worktree &&
-      row.snapshot.tree === frozen.tree && row.snapshot.digest === frozen.digest)?.snapshot;
-  }
   snapshotFor(candidate: UnityCandidate, id: string) {
     const row = this.runs().find(run => run.id === id && own(candidate, run));
     if (!row?.snapshot) return;
@@ -321,16 +339,14 @@ export class SharedUnityReviews {
     }
     const test = batchTestName(method, mode);
     if (!test) throw new HostError("bad_request", "核对测试入口需要完整的 EditMode 或 PlayMode 测试方法。");
-    if (candidate.unityTestSource) {
-      try {
-        await preflightFrozenTest(layout.root, candidate.commit, layout.directory, test, candidate.unityTestSource, false, additionalTests, candidate.snapshot?.testSource?.assembly);
-        return { ...result, sourcePreflight: "checked", method: test, additionalTests, message: result.message + " 已在冻结源码核对方法声明，未启动 Unity。" };
-      } catch (e) {
-        const message = e instanceof Error ? e.message.slice(0, 900) : "无法核实冻结版本的测试源码。";
-        const status = e instanceof KitError && result.status !== "failed" ? "inconclusive" : "failed";
-        return { ...result, sourcePreflight: "unverified", method: test, status, diagnostics: [message, ...result.diagnostics],
-          message: message + " " + result.message };
-      }
+    try {
+      await preflightFrozenTest(layout.root, candidate.commit, layout.directory, test, candidate.unityTestSource, false, additionalTests, candidate.snapshot?.testSource?.assembly);
+      if (candidate.unityTestSource) return { ...result, sourcePreflight: "checked", method: test, additionalTests, message: result.message + " 已在冻结源码核对方法声明，未启动 Unity。" };
+    } catch (e) {
+      const message = e instanceof Error ? e.message.slice(0, 900) : "无法核实冻结版本的测试源码。";
+      const status = e instanceof KitError && result.status !== "failed" ? "inconclusive" : "failed";
+      return { ...result, sourcePreflight: "unverified", method: test, status, diagnostics: [message, ...result.diagnostics],
+        message: message + " " + result.message };
     }
     const message = "未声明对应的测试源码，无法离线核实方法。请提供 editModeFile 或 playModeFile。";
     return { ...result, sourcePreflight: "undeclared", method: test, status: result.status === "failed" ? "failed" : "inconclusive",
@@ -481,7 +497,10 @@ export class SharedUnityReviews {
       run = { ...run, state: "failed", failureStage: "environment", canceled: true, message: "本轮验收已取消，未计为通过。" };
       followup = undefined;
     }
-    if (run.state === "failed" || run.state === "ready") run = { ...run, finishedAt: run.finishedAt ?? Date.now() };
+    if (run.state === "failed" || run.state === "ready") {
+      run = { ...run, finishedAt: run.finishedAt ?? Date.now() };
+      run.accounting ??= accounting(run, i >= 0 ? runs.slice(0, i) : runs);
+    }
     if (i >= 0 && live(runs[i]!) && run.state === "ready") run = { ...run, releasedAt: new Date().toISOString() };
     if (run.state === "ready" && this.sameEditor(run)) {
       const stamp = requestStamp(run, this.directory(run));
@@ -579,12 +598,12 @@ export class SharedUnityReviews {
   private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
     const { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, failureStage, timings } = run;
     const message = runMessage(run);
-    if (run.expired) return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, failureStage, timings, ...(run.snapshot && { ephemeral: true }),
+    if (run.expired) return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, failureStage, timings, accounting: run.accounting, ...(run.snapshot && { ephemeral: true }),
       message: [message, "诊断文件已按保留期限清理。"].filter(Boolean).join(" ") };
     const evidenceFiles = includeEvidence && (state === "ready" || state === "failed") && method
       ? (Object.keys(EVIDENCE_FILES) as PlaneUnityEvidenceFile[]).filter((kind) => this.evidenceFile(run, EVIDENCE_FILES[kind]))
       : [];
-    return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, message, report: run.report, warmup: run.warmup,
+    return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, message, report: run.report, warmup: run.warmup, accounting: run.accounting,
       ...(run.snapshot && { ephemeral: true }),
       ...(state === "queued" && { waitReason: needsBackground(run) ? "foreground" as const : run.screeningAt !== undefined ? "preflight" as const :
         unityPaused(this.store) ? "paused" as const : run.waitingEditor ? "externalEditor" as const : "checkout" as const }),
@@ -659,21 +678,33 @@ export class SharedUnityReviews {
     const key = this.key(layout.root, layout.directory);
     if (candidate.executionSessionId) this.assertTaskWorktree(candidate);
     const buildTarget = requestedTarget ?? (automated ? sourceUnityBuildTarget(join(layout.root, layout.directory)) : undefined);
-    const rows = this.runs(), old = rows.findLast((run) => same(candidate, run));
+    const rows = this.runs(), frozen = candidate.snapshot;
+    // Compare against the latest matching scope only. A later failure must not
+    // silently fall through to an older pass. Never attach a new ref to old evidence.
+    const last = frozen ? rows.findLast(row => own(candidate, row) && row.snapshot &&
+      row.executionSessionId === candidate.executionSessionId && row.workspaceId === candidate.workspaceId && row.path === candidate.path &&
+      row.snapshot.worktree === frozen.worktree && row.snapshot.directory === frozen.directory &&
+      row.snapshot.digest === frozen.digest && row.snapshot.headOnly === frozen.headOnly)
+      : rows.findLast((run) => same(candidate, run));
+    const old = frozen && last?.snapshot && !(last.snapshot.head === frozen.head ? last.snapshot.tree === frozen.tree :
+      compatibleSnapshotHead(last.snapshot, frozen.head)) ? undefined : last;
     const resolvedEditor = realpathSync(editor);
     const sameTest = old && old.key === key && old.workspaceId === candidate.workspaceId && old.unityTestSource === candidate.unityTestSource &&
       old.framework?.id === framework?.id && old.framework?.required === framework?.required &&
       (old.mode ?? "visual") === (mode ?? "visual") && old.method === method && old.buildTarget === buildTarget && old.noGraphics === candidate.noGraphics &&
       old.sharing === plan.sharing && old.criteriaHash === plan.criteriaHash && batchIdentity(old.additionalTests) === batchIdentity(plan.additionalTests) &&
       old.seconds === seconds && !relative(old.editor, resolvedEditor) && !!old.automated === !!automated && old.expectedChecks === (automated ? expectedChecks : undefined);
-    if (old && (live(old) || old.state === "queued")) {
+    if (old && pending(old) && (!old.snapshot || !old.canceled)) {
+      if (old.snapshot && !isWorkingSnapshotValid(old.path, old.snapshot)) throw conflict("已有申请的冻结引用已失效，请核对原运行。");
       if (!sameTest) throw conflict("本任务这版已有另一项 Unity 验收在排队或运行，请等它结束后再启动。");
       return old.id;
     }
     const settings = unitySettings(this.store);
     const requestSource = candidate.executionSessionId ? unityRoute(this.store, candidate.taskId).source : "team";
     const requested = settings[requestSource];
-    if (!rerun && requested === "background" && old?.state === "ready" && !old.snapshot && sameTest && !old.expired && this.completedRequests.has(old.id) &&
+    if (!rerun && requested === "background" && old?.state === "ready" && sameTest && !old.expired && this.completedRequests.has(old.id) &&
+        (!old.snapshot || !old.cleanup && old.requested === "background" && old.commit === old.snapshot.commit &&
+          old.resultId === "snapshot:" + old.snapshot.snapshotId && commitTree(old.path, old.commit) === old.snapshot.tree) &&
         (!old.framework || kitMatches(this.root(), old.kitDigest)) &&
         this.completedRequests.get(old.id) === requestStamp(old, this.directory(old)) &&
         (!old.reusedFrom || evidenceIntact(this.directory(old), old.reusedEvidence))) return old.id;
@@ -688,7 +719,8 @@ export class SharedUnityReviews {
       (live(row) || row.state === "queued" && !needsBackground(row) && row.screeningAt === undefined) && this.admitted(row));
     const screen = !foreground && automated && (!this.startProcess || (candidate.unityTestSource || framework?.required) && batchTestName(method, mode));
     claimReviewCheckoutRoot(this.store);
-    this.save({ ...candidate, ...plan, framework, ...(tree ? { tree } : {}), unityDirectory: layout.directory, key, editor: resolvedEditor, buildTarget, mode, method, seconds, id,
+    this.save({ ...candidate, ...plan, framework, ...(tree ? { tree } : {}), unityDirectory: layout.directory, key, editor: resolvedEditor, buildTarget, mode, method, seconds, id, requestedAt: queuedAt,
+      ...(rerun && { explicitRerun: true as const }),
       requested, requestSource, routeRevision: settings.revision, ...(foreground && { message: "已选择前台。当前申请需要隔离树核对冻结版本或专用测试证据，无法直接在原工程执行。请在 Unity 验收插件中选择本次改用后台或取消。" }),
       state: busy || screen ? "queued" : "preparing", ...(screen ? { screeningAt: queuedAt, message: "正在预检冻结提交，尚未占用共享验收树。" }
         : { queuedAt, ...(!busy && { preparingAt: queuedAt }) }),
@@ -923,7 +955,7 @@ export class SharedUnityReviews {
     const start = Date.now();
     let error: unknown;
     try {
-      const method = batchTestName(run.method, run.mode);
+      const method = batchTestName(run.method, run.mode) ?? run.method;
       if (method) await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", method, run.unityTestSource, run.framework?.required, run.additionalTests, run.snapshot?.testSource?.assembly);
       const result = await offlinePrecheck(this.checkInput(run));
       run.checkNote = result.message;
@@ -938,20 +970,24 @@ export class SharedUnityReviews {
     const now = Date.now(), timings = { ...run.timings, preflightWaitMs: Math.max(0, start - (run.screeningAt ?? start)), preflightMs: Math.max(0, now - start) };
     const next = { ...run, screeningAt: undefined, timings };
     if (!current) {
-      this.save({ ...next, state: "failed", failureStage: "environment", message: "预检期间候选或会话已变化，未进入验收队列。" });
+      this.save({ ...next, state: "failed", invalidatedAt: "preflight", failureStage: "environment", message: "预检期间候选或会话已变化，未进入验收队列。" });
     } else if (error) {
       this.save({ ...next, state: "failed", failureStage: error instanceof KitError ? "environment" : "candidate",
         message: error instanceof Error ? error.message.slice(0, 900) : "冻结入口预检失败。" });
     } else {
-      this.save({ ...next, queuedAt: now, screenedCommit: run.commit, message: undefined });
-      // A newer verified baseline in this same checkout can invalidate waiting snapshots.
-      // Never evict by age, commit difference alone or while another worktree is executing.
+      this.save({ ...next, queuedAt: now, screenedCommit: run.commit, packagingChecked: true, message: undefined });
+      // A newer request can supersede a pending input only after screening, in this
+      // same session and scope. Explicit reruns and started work keep their own results.
       if (run.snapshot) for (const older of this.runs()) {
+        if (older.id === run.id) break;
         if (!older.snapshot || older.key !== run.key || older.snapshot.worktree !== run.snapshot.worktree ||
-            older.snapshot.head === run.snapshot.head || older.state !== "queued" || older.screeningAt !== undefined ||
+            older.state !== "queued" || older.screeningAt !== undefined || older.started ||
             older.cleanup || older.canceled || needsBackground(older) || !this.attached(older) || !this.canAdvance(older)) continue;
-        if (!this.current(older)) this.save({ ...older, state: "failed", failureStage: "environment",
-          message: "排队期间任务候选或会话已变化，已移出队列，未启动 Unity。" });
+        const superseded = !older.explicitRerun && !run.explicitRerun && older.snapshot.digest !== run.snapshot.digest && sameSnapshotScope(older, run);
+        if (superseded || older.snapshot.head !== run.snapshot.head && !this.current(older)) this.save({ ...older, state: "failed", invalidatedAt: "queue", failureStage: "environment",
+          timings: { ...older.timings, queueMs: older.queuedAt === undefined ? undefined : Math.max(0, now - older.queuedAt) },
+          message: superseded ? "同一会话已提交相同范围的新输入，旧申请已移出队列，未启动 Unity。" :
+            "排队期间任务候选或会话已变化，已移出队列，未启动 Unity。" });
       }
     }
   }
@@ -1229,19 +1265,23 @@ export class SharedUnityReviews {
 
   private async finishRun(run: Run, followup?: Run) {
     if (run.cleanup && this.canAdvance(run)) {
+      const cleanupStart = Date.now();
       const retry = restoring(run) && !!run.cleanup.retryAt;
       try {
         await this.restoreStandalone(run);
         run.cleanup = undefined;
         if (retry) run.message = [run.message?.replace("独立测试待恢复，将重试清理。", ""), "隔离树已恢复，原失败结论保留。"].filter(Boolean).join("\n");
-        if (run.state === "ready" && !this.current(run)) throw conflict("清理期间任务候选已变化。");
+        if (run.state === "ready" && !this.current(run)) {
+          run.invalidatedAt = "cleanup";
+          throw conflict("清理期间任务候选已变化。");
+        }
       } catch (error) {
         if (run.cleanup) run.cleanup.retryAt = Date.now() + 10_000;
         run.state = "failed";
         run.failureStage = "environment";
         if (run.report) run.report.environment = "failed";
         if (!retry) run.message = [run.message, run.cleanup ? "独立测试待恢复，将重试清理。" : "", error instanceof Error ? error.message : ""].filter(Boolean).join("\n");
-      }
+      } finally { if (!retry) run.cleanupMs = Math.max(0, Date.now() - cleanupStart); }
     }
     this.save(run, followup);
   }
@@ -1267,20 +1307,28 @@ export class SharedUnityReviews {
       let checkoutStart: number | undefined;
       try {
         if (canceled()) return;
-        if (!this.current(run)) throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
+        if (!this.current(run)) {
+          run.invalidatedAt = run.state === "queued" ? "queue" : "preparing";
+          throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
+        }
         const recipe = await this.recipe(run);
         if (!this.canAdvance(run) || canceled()) return;
-        if (!this.current(run)) throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
+        if (!this.current(run)) {
+          run.invalidatedAt = "preparing";
+          throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
+        }
         if (run.state === "queued") {
           if (unityPaused(this.store) || needsBackground(run)) return;
           this.save({ ...run, state: "preparing", preparingAt, timings });
         }
         const test = batchTestName(run.method, run.mode);
-        if (test && run.screenedCommit !== run.commit && (run.unityTestSource || run.framework?.required)) {
+        // Older persisted queue entries can have a screened commit but no packaging check.
+        const entry = test ?? run.method;
+        if (entry && (run.screenedCommit !== run.commit || !run.packagingChecked)) {
           const start = Date.now();
           try {
-            await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", test, run.unityTestSource, run.framework?.required, run.additionalTests, run.snapshot?.testSource?.assembly);
-            run = { ...run, screenedCommit: run.commit };
+            await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", entry, run.unityTestSource, run.framework?.required, run.additionalTests, run.snapshot?.testSource?.assembly);
+            run = { ...run, screenedCommit: run.commit, packagingChecked: true };
           } catch (error) {
             if (error instanceof KitError) throw error;
             throw new UnityReviewFailure("candidate", error instanceof Error ? error.message : "冻结版本入口预检失败。");
@@ -1301,7 +1349,10 @@ export class SharedUnityReviews {
         timings.checkoutMs = Date.now() - checkoutStart;
         checkoutStart = undefined;
         if (!this.canAdvance(run) || canceled()) return;
-        if (!this.current(run)) throw conflict(run.executionSessionId ? "准备期间任务候选已变化，请核对当前提交后再排队。" : "准备期间工单已换版，请从最新交付重新排队。");
+        if (!this.current(run)) {
+          run.invalidatedAt = "preparing";
+          throw conflict(run.executionSessionId ? "准备期间任务候选已变化，请核对当前提交后再排队。" : "准备期间工单已换版，请从最新交付重新排队。");
+        }
         // A restarted Host can finish an in-flight run, but cannot vouch for its original Editor.
         const fingerprint = editorStamp(run.editor);
         if (fingerprint) this.startedEditors.set(run.id, fingerprint);
@@ -1338,7 +1389,10 @@ export class SharedUnityReviews {
         }
         const spec = await this.launchSpec(run, cwd, recipe, kit);
         if (!this.canAdvance(run) || canceled()) return;
-        if (!this.current(run)) throw conflict(run.executionSessionId ? "准备期间任务候选已变化，请核对当前提交后再排队。" : "准备期间工单已换版，请从最新交付重新排队。");
+        if (!this.current(run)) {
+          run.invalidatedAt = "preparing";
+          throw conflict(run.executionSessionId ? "准备期间任务候选已变化，请核对当前提交后再排队。" : "准备期间工单已换版，请从最新交付重新排队。");
+        }
         if (!this.background.owns(cwd)) lockEditor(cwd);
         const started = Date.now();
         this.save({ ...run, recipe: { kind: recipe.kind, waitForCompletion: recipe.waitForCompletion }, project: cwd,
@@ -1373,6 +1427,7 @@ export class SharedUnityReviews {
     }
     if (status?.state === "ready" || status?.state === "failed") {
       if (!this.startProcess && this.background.busy) return;
+      run.finalizingAt = Date.now();
       if (run.started) run.peakBytes = this.background.metrics.peakFor(run.id);
       run.report = processReport(run, status);
       if (this.background.status.runId === run.id) {
@@ -1446,7 +1501,15 @@ export class SharedUnityReviews {
             run.framework = { ...run.framework, loaded: true };
           }
           if (!this.canAdvance(run)) return;
-          if (!this.current(run)) throw conflict(run.executionSessionId ? "验收期间任务候选已变化，画面保留为历史。" : "验收期间工单已换版，画面保留为历史。");
+          if (!this.current(run)) {
+            run.invalidatedAt = "execution";
+            throw conflict(run.executionSessionId ? "验收期间候选或会话已变化，原快照结果仅保留为历史。" : "验收期间工单已换版，画面保留为历史。");
+          }
+          if (run.snapshot && reviewRef(run.snapshot.worktree) !== run.snapshot.head &&
+              (!await matchesWorkingSnapshot(run.snapshot.worktree, run.snapshot) || !this.current(run))) {
+            run.invalidatedAt = "execution";
+            throw conflict("基线变化后无法核实申报文件与原快照一致，请按当前版本重新验收。");
+          }
         } catch (error) {
           state = "failed";
           retainFailed = false;

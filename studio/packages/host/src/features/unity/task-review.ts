@@ -9,7 +9,7 @@ import { taskExecutionPermission } from "../../store/task-execution-permission.j
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 
 import { batchTestName } from "./shared-sequence.js";
-import { isWorkingSnapshotValid, matchesWorkingSnapshot, type WorkingSnapshot } from "./working-snapshot.js";
+import { compatibleSnapshotHead, isWorkingSnapshotValid, matchesWorkingSnapshot, type WorkingSnapshot } from "./working-snapshot.js";
 import { unityRoute } from "./acceptance-settings.js";
 import { withPluginWork } from "../../plugins/ports.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
@@ -101,12 +101,13 @@ export class UnityVerification {
     this.reviews = new SharedUnityReviews(() => store, run => {
       if (run.executionSessionId) {
         try {
-          const { candidate, changes, mayStart, root } = taskUnityCandidate(store, run.executionSessionId, run.snapshot ? "snapshot" : "workspace");
+          const { candidate, changes, mayStart, root, directory } = taskUnityCandidate(store, run.executionSessionId, run.snapshot ? "snapshot" : "workspace");
           if (run.snapshot) {
             const s = run.snapshot;
             return mayStart && candidate.jobId === run.jobId && candidate.path === run.path && candidate.workspaceId === run.workspaceId &&
               candidate.taskId === s.taskId && s.taskId === run.taskId && s.sessionId === run.executionSessionId && run.commit === s.commit &&
-              run.resultId === "snapshot:" + s.snapshotId && candidate.commit === s.head && !relative(root, s.worktree) && isWorkingSnapshotValid(run.path, s);
+              run.resultId === "snapshot:" + s.snapshotId && directory === s.directory && !relative(root, s.worktree) &&
+              isWorkingSnapshotValid(run.path, s) && compatibleSnapshotHead(s, candidate.commit);
           }
           return mayStart && !changes.length && candidate.jobId === run.jobId && candidate.taskId === run.taskId && candidate.path === run.path &&
             candidate.workspaceId === run.workspaceId && candidate.resultId === run.resultId && candidate.commit === run.commit;
@@ -181,6 +182,7 @@ export class UnityVerification {
         throw new HostError("bad_request", "请为指定方法提供匹配的 editModeFile 或 playModeFile。");
       return withPluginWork(this.store, "unity", async () => {
         let snapshot: WorkingSnapshot | undefined, accepted = false;
+        const freezeStart = Date.now();
         try {
           if (useSnapshot) {
             snapshot = await this.reviews.snapshots.freeze(current.workspaceId, { cwd: root, projectPath: current.path, head: current.commit,
@@ -189,14 +191,16 @@ export class UnityVerification {
             if (!after.mayStart || after.candidate.jobId !== current.jobId || after.candidate.commit !== current.commit ||
                 relative(root, after.root) || currentMessagePurpose(this.store, sessionId) === "inquiry") throw conflict("快照期间任务或版本已变化。");
           }
-          const selected = snapshot && input.action === "start" ? this.reviews.pendingSnapshot(current, snapshot) ?? snapshot : snapshot;
-          const candidate = selected ? snapshotCandidate(current, selected) : current;
-          if (input.action === "precheck") return { ...await this.reviews.precheck({ ...candidate, unityTestSource: selected?.testSource?.projectedFile ?? input.editModeFile ?? input.playModeFile },
+          const candidate = snapshot ? { ...snapshotCandidate(current, snapshot), freezeMs: Math.max(0, Date.now() - freezeStart) } : current;
+          if (input.action === "precheck") return { ...await this.reviews.precheck({ ...candidate, unityTestSource: snapshot?.testSource?.projectedFile ?? input.editModeFile ?? input.playModeFile },
             input), commit: candidate.commit,
             ...(snapshot ? snapshotScope(snapshot) : { ephemeral: false, source: "commit" }) };
           const result = this.start(candidate, input);
-          accepted = selected === snapshot;
-          return { ...result, ...(selected && snapshotScope(selected)) };
+          const original = snapshot && this.reviews.snapshotFor(current, result.runId);
+          accepted = !snapshot || snapshot.snapshotId === original?.snapshotId;
+          return { ...result, ...(original && { ...snapshotScope(original), currentHead: current.commit,
+            resultId: "snapshot:" + original.snapshotId, commit: original.commit }),
+            ...(!accepted && { existingRun: true }) };
         } finally {
           if (snapshot && !accepted) await this.reviews.snapshots.release(snapshot);
         }
@@ -216,12 +220,13 @@ export class UnityVerification {
     } else if (outcome?.video) {
       try { videoPath = this.reviews.media(candidate.taskId, outcome.id, "video").path; } catch { /* The run may have no saved recording to open. */ }
     }
-    const matches = snapshot && await matchesWorkingSnapshot(root, snapshot);
+    const matches = snapshot && await matchesWorkingSnapshot(root, snapshot, current.commit);
     return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "editmode", "test", "visual"], outcome, imagePath, videoPath,
       acceptance: unityRoute(this.store, current.taskId), ...(snapshot && { ...snapshotScope(snapshot), currentHead: current.commit, matchesWorkingTree: matches }),
       screenshotPaths: (imagePath || videoPath) && outcome ? outcome.screenshotPaths ?? this.reviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
       history: review?.history.slice(0, 20), ...(!snapshot && { dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)) }),
-      ...(snapshot ? { message: matches ? "申报范围与快照一致，未比较其他工作区改动。" : "申报文件或基线已变化，本轮仅保留为旧快照记录。" } :
+      ...(snapshot ? { message: matches ? snapshot.head === current.commit ? "申报范围与快照一致，未比较其他工作区改动。" :
+        "基线已前进，核对后未发现影响本次验收的输入变化。结果仍属于原快照。" : "申报文件或基线已变化，本轮仅保留为旧快照记录。" } :
         changes.length ? { message: "可用 businessSource=head 仅验收提交，或用 snapshotPaths 只冻结这次要验证的改动。独立 EditMode 用例请用 testSource 单独声明。" } : {}) };
   }
 

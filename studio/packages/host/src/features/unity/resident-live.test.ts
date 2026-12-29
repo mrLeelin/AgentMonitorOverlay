@@ -258,6 +258,13 @@ async function exerciseResident(scenario: "lifecycle" | "package" | "projection"
         await reviews.control({ action: "resume" });
       } else if (scenario === "projection") expect(requested.commit).not.toBe(commit);
       else expect(requested.commit).toBe(commit);
+      if (scenario === "projection" && reviews.consoleState().history.length) {
+        // Advance the shared branch while the immutable run is screening. The method and
+        // assertions stay in the external fixture, outside Unity's project inputs.
+        writeFileSync(join(repo, "README.md"), requested.runId);
+        git("add", "--", "README.md");
+        git("commit", "-qm", "unrelated documentation");
+      }
       const deadline = Date.now() + 180_000;
       while (Date.now() < deadline) {
         const state = reviews.consoleState();
@@ -293,7 +300,7 @@ async function exerciseResident(scenario: "lifecycle" | "package" | "projection"
           if (!snapshotPaths && scenario !== "projection") expect(git("status", "--porcelain")).toBe("");
           if (!revision) console.info("Unity live", method, state.pid, row.id, row.timings?.editorMs, row.state, row.report?.execution, row.timings?.warmupMs);
           return { pid: state.pid, log: readFileSync(join(row.evidenceDirectory, "editor.log"), "utf8"), dir: row.evidenceDirectory, report: row.report, xml,
-            runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs, timings: row.timings };
+            runId: row.id, project: row.project!, commit: row.commit, started: state.editorStartedAt, warmupMs: row.timings?.warmupMs, timings: row.timings, accounting: row.accounting };
         }
         if (state.state === "blocked") throw new Error(state.message ?? "后台 Unity 暂不可用。");
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -313,7 +320,14 @@ async function exerciseResident(scenario: "lifecycle" | "package" | "projection"
         expect(result.log).toContain("AMO_PROJECTION_" + value);
         expect(existsSync(join(result.project, layout.folder))).toBe(false);
         expect(existsSync(join(result.project, layout.folder + ".meta"))).toBe(false);
-        expect(host.reviewGit(result.project, ["rev-parse", "HEAD"]).trim()).toBe(git("rev-parse", "HEAD"));
+        const originalHead = git("rev-parse", rounds.length ? "HEAD^" : "HEAD");
+        expect(host.reviewGit(result.project, ["rev-parse", "HEAD"]).trim()).toBe(originalHead);
+        const currentHead = git("rev-parse", "HEAD");
+        const duplicate = await verification.verifyUnityForTask(session, { action: "start", mode: "editmode", method: "UnityTests.EditMode.Projected.Current",
+          commit: currentHead, buildTarget: "win64", businessSource: "head", noGraphics: true, testSource: { file: testFile, assemblyReferences: [] } });
+        expect(duplicate).toMatchObject({ existingRun: true, runId: result.runId, commit: result.commit, currentHead, head: originalHead });
+        expect(result.accounting?.cleanupMs).toBeGreaterThan(0);
+        console.info("Unity verified changed baseline", result.runId, result.accounting);
         rounds.push(result);
       }
       expect(rounds[1]!.pid).toEqual(rounds[0]!.pid);

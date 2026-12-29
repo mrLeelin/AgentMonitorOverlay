@@ -45,6 +45,7 @@ export type UnityControl =
 
 export type UnityConsoleRun = Pick<PlaneUnityRun, "id" | "item" | "commit" | "state" | "mode" | "method" | "editor" | "project" | "buildTarget" | "message" | "timings" | "failureStage" | "reusedFrom" | "image"> & {
   report?: PlaneUnityRun["report"];
+  accounting?: PlaneUnityRun["accounting"];
   warmup?: PlaneUnityRun["warmup"];
   warmupDirectory?: string;
   taskId: string;

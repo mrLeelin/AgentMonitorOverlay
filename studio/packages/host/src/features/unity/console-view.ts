@@ -56,7 +56,7 @@ export function consoleView(rows: Run[], runtime: BackgroundUnity, settings: Uni
     const path = directory(row);
     return { id, item, taskId, commit, state, method, mode, project, editor, buildTarget, timings, message: runMessage(row) || row.checkNote, failureStage, reusedFrom, image, canceled,
       requested: row.requested ?? "background", actual: row.started || row.backgroundAt || row.requested !== "foreground" ? "background" : undefined,
-      ephemeral: row.snapshot?.ephemeral, peakBytes: row.peakBytes, resident: row.resident, report: row.report, warmup: row.warmup,
+      ephemeral: row.snapshot?.ephemeral, peakBytes: row.peakBytes, resident: row.resident, report: row.report, warmup: row.warmup, accounting: row.accounting,
       warmupDirectory: row.warmupDirectory && !row.expired && existsSync(row.warmupDirectory) ? row.warmupDirectory : undefined,
       needsBackground: needsBackground(row), stage: stage(row), source: row.requestSource ?? (row.executionSessionId ? "personal" : "team"),
       queuedAt: row.queuedAt ?? row.screeningAt, startedAt: row.started ?? row.preparingAt, finishedAt: row.finishedAt,

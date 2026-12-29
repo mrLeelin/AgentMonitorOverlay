@@ -457,12 +457,36 @@ export function isWorkingSnapshotValid(projectPath: string, s: WorkingSnapshot):
   catch { return false; }
 }
 
-export async function matchesWorkingSnapshot(cwd: string, s: WorkingSnapshot): Promise<boolean> {
+// This is an input comparison for personal runs, never a replacement for the
+// frozen ref or a claim that a different commit passed team acceptance.
+export function compatibleSnapshotHead(s: WorkingSnapshot, head: string): boolean {
+  if (!recognized(s) || !isObjectId(head)) return false;
+  if (head === s.head) return true;
+  try {
+    const git = (...args: string[]) => reviewGit(s.worktree, args, environment());
+    if (git("merge-base", s.head, head).trim() !== s.head) return false;
+    // Inspect both sides of moves, including modes. Only known non-imported
+    // inputs may vary. Never infer independence from a different asset folder.
+    const delta = git("diff-tree", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv", "--raw", "-r", "-z", s.head, head, "--").split("\0");
+    if (delta.pop() !== "" || delta.length % 2) return false;
+    const selected = new Set([...s.changedPaths, s.testSource?.file ?? ""].map(file => file.toLowerCase()));
+    for (let i = 0; i < delta.length; i += 2) {
+      const file = delta[i + 1]!;
+      if (!/^:(?:100644|000000) (?:100644|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/.test(delta[i]!) ||
+          selected.has(file.toLowerCase()) || file.includes("\ufffd") || /[\\:\x00-\x1f]/.test(file)) return false;
+      if (!/^(?:(?:README|CHANGELOG|AGENTS|CONTRIBUTING)\.md|docs\/.+\.md|UnityTests\/EditMode\/.+\.cs)$/i.test(file)) return false;
+      if (s.directory && file.toLowerCase().startsWith(s.directory.toLowerCase() + "/")) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+export async function matchesWorkingSnapshot(cwd: string, s: WorkingSnapshot, expectedHead?: string): Promise<boolean> {
   try {
     if (!recognized(s)) return false;
     const repo = await identify(cwd);
     const source = s.testSource && { file: s.testSource.file, assemblyReferences: s.testSource.assemblyReferences, sha256: s.testSource.sha256 };
-    return repo.head === s.head && !relative(repo.root, s.worktree) && await scratch(async index =>
+    return (!expectedHead || repo.head === expectedHead) && !relative(repo.root, s.worktree) && compatibleSnapshotHead(s, repo.head) && await scratch(async index =>
       (await inspect(repo, index, s.directory, s.changedPaths, false, source)).digest === s.digest);
   } catch { return false; }
 }

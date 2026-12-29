@@ -41,6 +41,7 @@ type Ticket = QueueTicket & EditorState;
 type Action = "discover" | "begin" | "status" | "acquire" | "progress" | "result" | "retest" | "release" | "cancel" | "confirm" | "reuse";
 
 export const UNITY_EDITOR_GUIDANCE = [
+  "打包验证（Addressables、AssetBundle、播放器）只允许在前台进行，含测试或辅助方法间接调用。先核对前台权限、原工程版本和输出隔离，再用 unity_editor_slot 申请已有 EditMode 用例。无法满足时报告阻塞，不提交后台或改道重试。",
   "如有 team_unity_verification，可先用 action=plan 申明 checks。逻辑预检仅适用于可信、无副作用、无 Unity 依赖的 C# 静态方法。logic.sources 填相对源码，logic.cases 指定 method、args、expected。独立运行返回脚本后逐项核对，不能代替 EditMode 或正式验收。",
   "先用 team_unity_verification(action=plan) 或 status 核对本次验收方式。后台验收由 AMO 管理隔离树，不得占用原工程、绕过排队或自启 Unity。在后台验证本任务未提交文件时，用 snapshotPaths 只列本轮所需改动，资源迁移要列出新旧路径。其他文件沿用 HEAD，不为验收提交或纳入别人的文件。",
   "个人后台只验已提交业务可填 businessSource=head，与 snapshotPaths 二选一。缺少 EditMode 用例时可把单个独立测试写到 Git 根下 UnityTests/EditMode/，用 testSource={file,assemblyReferences} 单独声明，method 填 C# 完整方法名。不要把它放进 snapshotPaths 或原工程 Assets。预检后可带回 testSource.sha256 锁定源码。团队正式交付仍按原流程。",
@@ -174,7 +175,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
 
   constructor(host: QueueHost, private readonly readRoute: typeof unityRoute) {
     super(host, { provider: UNITY_PROVIDER,
-      guide: { version: 13, tool: "unity_editor_slot", text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
+      guide: { version: 14, tool: "unity_editor_slot", text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
         discovery: { applies: needsEditorDiscovery, text: discoveryHint, version: 1 } }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
       wakePrefix: "i-unity-editor-slot-", lifetime: "turn", legacyReceipts: true, resolve: editorProject,
       wake: name => `【编辑器排队】已轮到本会话，请在 2 分钟内重新调用 unity_editor_slot(action=acquire) 核实。多工程时请指定对应的 projectPath（${name}）。只有收到 acquired 后才可继续原授权范围的操作，结束恢复后 release。不再需要请 cancel。`,

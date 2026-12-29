@@ -257,17 +257,156 @@ function standalone() {
     commit: head, businessSource: "head" as const, testSource: { file: externalFile, assemblyReferences: ["Game.Runtime"] } };
 }
 
+it.runIf(process.platform === "win32")("refuses packaging in standalone tests before queueing or launching a background Editor", async () => {
+  const input = standalone();
+  for (const call of ["AddressableAssetSettings.BuildPlayerContent(out var result)", "BuildPipeline.BuildPlayer(options)", "ContentPipeline.BuildAssetBundles(args)"]) {
+    writeFileSync(join(repo, externalFile), externalBody.replace("Run() {}", "Run() { " + call + "; }"));
+    await expect(verification.verifyUnityForTask(session, input)).rejects.toThrow(/打包验证只允许在前台/);
+  }
+  expect(runs()).toHaveLength(0);
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+  expect(refs()).toBe("");
+}, 35_000);
+
+it.runIf(process.platform === "win32")("blocks a packaging test even on a one-off switch to background, before reserving the Editor", async () => {
+  await verification.reviews.control({ action: "configure", source: "personal", mode: "foreground", revision: 0 });
+  writeFileSync(join(repo, script), "namespace Game; class Panel { public void Verify() { AddressableAssetSettings.BuildPlayerContent(); } }");
+  const input = { action: "start" as const, mode: "editmode" as const, method: "UnityTests.EditMode.Game.Panel.Verify",
+    commit: head, snapshotPaths: [script], editModeFile: script };
+  const result = await verification.verifyUnityForTask(session, input);
+  if (!("runId" in result) || !result.runId) throw new Error("missing run");
+  await verification.reviews.control({ action: "background", runId: result.runId });
+  await vi.waitFor(() => expect(runs()[0]).toMatchObject({
+    state: "failed", failureStage: "candidate", message: expect.stringContaining("打包验证只允许在前台"),
+  }), { timeout: 15_000 });
+  expect(runs()[0]?.project).toBeUndefined();
+  expect(BackgroundUnity.prototype.reserve).not.toHaveBeenCalled();
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 35_000);
+
+it.runIf(process.platform === "win32")("keeps a personal freeze across unrelated commits and deduplicates active and completed requests", async () => {
+  const base = head, first = await start();
+  await vi.waitFor(() => expect(runs()[0]?.screenedCommit).toBe(first.commit), { timeout: 15_000 });
+  const advance = (file: string) => {
+    writeFileSync(join(repo, file), "notes");
+    git("add", file);
+    git("commit", "-qm", "independent change");
+    head = git("rev-parse", "HEAD");
+  };
+  advance("README.md");
+  expect(await verification.verifyUnityForTask(session, { action: "start", mode: "compile", method: "", commit: head, snapshotPaths: [script] }))
+    .toMatchObject({ runId: first.runId, commit: first.commit, head: base, currentHead: head, existingRun: true });
+  expect(refs()).toBe(first.commit);
+  const launch = vi.mocked(BackgroundUnity.prototype.start), publish = launch.getMockImplementation()!;
+  launch.mockImplementationOnce((...args) => {
+    mkdirSync(join(repo, "UnityTests/EditMode"), { recursive: true });
+    advance("UnityTests/EditMode/Other.cs");
+    return publish(...args);
+  });
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("ready"), { timeout: 30_000 });
+  await verification.reviews.snapshots.drain();
+  expect(refs()).toBe("");
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId: first.runId })).toMatchObject({
+    head: base, currentHead: head, matchesWorkingTree: true, commit: first.commit, outcome: { id: first.runId, state: "ready" },
+  });
+  const request = { action: "start" as const, mode: "compile" as const, method: "", commit: head, snapshotPaths: [script] };
+  expect(await verification.verifyUnityForTask(session, request)).toMatchObject({
+    runId: first.runId, currentHead: head, head: base, existingRun: true, commit: first.commit,
+  });
+  expect(launch).toHaveBeenCalledOnce();
+  expect(refs()).toBe("");
+  await verification.reviews.control({ action: "pause" });
+  await verification.verifyUnityForTask(session, { ...request, rerun: true });
+  expect(runs()).toHaveLength(2);
+  expect(runs()[1]!.id).not.toEqual(first.runId);
+  expect(runs()[1]!.snapshot?.head).toBe(head);
+  writeFileSync(join(repo, script), "class Panel { int number = 3; }\n");
+  expect(await verification.verifyUnityForTask(session, { action: "status", runId: first.runId })).toMatchObject({ matchesWorkingTree: false });
+  expect(await start()).not.toEqual(first);
+  expect(runs()).toHaveLength(3);
+  await vi.waitFor(() => expect(runs()[2]?.screenedCommit).toBe(runs()[2]?.commit), { timeout: 15_000 });
+  expect(runs()[1]?.state).toBe("queued");
+}, 100_000);
+
+it.runIf(process.platform === "win32")("never returns a previous EditMode pass after its NUnit receipt is removed", async () => {
+  const input = standalone();
+  vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
+  let xml = "";
+  vi.mocked(BackgroundUnity.prototype.start).mockImplementation((dir, _run, spec) => {
+    xml = join(dir, "tests.xml");
+    writeFileSync(xml, "<test-run/>");
+    writeFileSync(join(dir, "editor.log"), "fixture");
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "ready", verifiedAssembly: spec.testAssembly,
+      evidence: { nunitPassed: true, logVerified: true, completion: false, assertions: null } }));
+  });
+  await verification.verifyUnityForTask(session, input);
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("ready"), { timeout: 30_000 });
+  await verification.reviews.control({ action: "pause" });
+  await verification.reviews.snapshots.drain();
+  expect(await verification.verifyUnityForTask(session, input)).toMatchObject({ existingRun: true, runId: runs()[0]?.id });
+  writeFileSync(xml, "");
+  await verification.verifyUnityForTask(session, input);
+  expect(runs().map(row => row.state)).toEqual(["ready", "queued"]);
+}, 60_000);
+
+it.runIf(process.platform === "win32")("drops only obsolete requests in the same scope after new inputs pass screening", async () => {
+  const first = await start();
+  await vi.waitFor(() => expect(runs()[0]?.screenedCommit).toBe(first.commit), { timeout: 15_000 });
+  writeFileSync(join(repo, siblingScript), "class Hud { int score; }");
+  const sibling = await start(session, [siblingScript]);
+  await vi.waitFor(() => expect(runs()[1]?.screenedCommit).toBe(sibling.commit), { timeout: 15_000 });
+  writeFileSync(join(repo, script), "class Panel { int number = 4; }");
+  const last = await start();
+  await vi.waitFor(() => expect(runs()[0]?.accounting?.invalidatedAt).toBe("queue"), { timeout: 15_000 });
+  expect(runs().map(row => row.state)).toEqual(["failed", "queued", "queued"]);
+  expect(runs()[2]?.screenedCommit).toBe(last.commit);
+  await verification.reviews.snapshots.drain();
+  expect(refs().split(/\r?\n/).sort()).toEqual([sibling.commit, last.commit].sort());
+  expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
+}, 60_000);
+
 it.runIf(process.platform === "win32")("retires only an invalidated waiting snapshot when the next baseline passes screening", async () => {
   const old = await start();
   await vi.waitFor(() => expect(runs()[0]?.screenedCommit).toBe(old.commit), { timeout: 15_000 });
-  git("commit", "--allow-empty", "-qm", "advance baseline");
+  writeFileSync(join(repo, siblingScript), "class Hud { public int Health; }");
+  git("add", siblingScript);
+  git("commit", "-qm", "change another Unity input");
   head = git("rev-parse", "HEAD");
   await verification.verifyUnityForTask(localSession(), standalone());
   await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 15_000 });
   expect(runs()[0]?.message).toContain("移出队列");
+  expect(runs()[0]?.accounting?.invalidatedAt).toBe("queue");
+  expect(runs()[0]?.accounting?.elapsedMs).toBeGreaterThan(0);
   expect(runs()[1]).toMatchObject({ state: "queued", snapshot: { head } });
   expect(BackgroundUnity.prototype.start).not.toHaveBeenCalled();
 }, 45_000);
+
+it.runIf(process.platform === "win32")("reports invalidated execution and the subsequent attempt without counting a changed input as an identical request", async () => {
+  const launch = vi.mocked(BackgroundUnity.prototype.start), publish = launch.getMockImplementation()!;
+  launch.mockImplementationOnce((...args) => {
+    writeFileSync(join(repo, "README.md"), "notes");
+    git("add", "README.md");
+    git("commit", "-qm", "docs");
+    head = git("rev-parse", "HEAD");
+    writeFileSync(join(repo, script), "class Panel { public int Value; }");
+    return publish(...args);
+  });
+  const first = await start();
+  await verification.reviews.control({ action: "resume" });
+  await vi.waitFor(() => expect(runs()[0]?.state).toBe("failed"), { timeout: 30_000 });
+  const stale = runs()[0]!;
+  expect(stale.accounting?.invalidatedAt).toBe("execution");
+  expect(stale.timings?.freezeMs).toBeGreaterThan(0);
+  const second = await start();
+  await vi.waitFor(() => expect(runs()[1]?.state).toBe("ready"), { timeout: 30_000 });
+  const refreshed = runs()[1]!;
+  expect(refreshed.accounting).toMatchObject({ retryOf: first.runId, previousElapsedMs: stale.accounting!.elapsedMs });
+  expect(refreshed.accounting!.elapsedMs).toBeGreaterThanOrEqual(refreshed.accounting!.finalizeMs!);
+  expect(verification.reviews.consoleState().history.find(r => r.id === second.runId)?.accounting).toEqual(refreshed.accounting);
+  expect(launch).toHaveBeenCalledTimes(2);
+}, 75_000);
 
 it.runIf(process.platform === "win32")("screens a second frozen input while an installed standalone assembly still owns the checkout", async () => {
   vi.spyOn(ResidentUnity.prototype, "supports").mockReturnValue(false);
@@ -322,6 +461,8 @@ it.runIf(process.platform === "win32")("cycles two frozen tests through one resi
     const row = runs()[i]!;
     expect(row.state, row.message).toBe("ready");
     expect(row.cleanup).toBeUndefined();
+    expect(row.accounting?.cleanupMs).toBeGreaterThan(0);
+    expect(row.accounting!.finalizeMs).toBeGreaterThanOrEqual(row.accounting!.cleanupMs!);
     expect(row.report?.released).toBe(!!i);
     expect(row.restoredTree).toBe(git("rev-parse", "HEAD^{tree}"));
     expect(existsSync(join(row.project!, row.unityTestSource!))).toBe(false);
