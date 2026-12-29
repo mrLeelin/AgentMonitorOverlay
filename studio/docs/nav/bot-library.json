@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "topics": [{
+    "id": "studio.botLibrary",
+    "label": "团队项目协作、知识库和 AMO 技能库",
+    "aliases": ["知识库", "技能库", "自动记录项目决定", "默认项目", "跨群邀请", "本次参考", "资料冲突", "临时邀请", "直接交办", "发送并开工", "开工规则", "按这版做", "自动开工", "bot_library_read"],
+    "category": "host",
+    "purpose": "团队信息显示默认项目和开工规则。单一发送入口按用户原话选择讨论或交办。项目规则与方法独立保存，按项目、成员权限和生效版本在本机检索。",
+    "steps": ["工作方式从团队信息栏进入。切换时检查旧群消息队列和独立文本讨论。", "联调知识和技能时核对项目、版本、本人确认、分配及补读权限。原群或机器人删除后，资料保留。", "验证交办必须同时检查预览和提交。用隔离数据测试并发消息、权限变化、邀请撤销和改版。"],
+    "anchors": [
+      {"label":"群设置和临时邀请","path":"studio/packages/ui/src/bots/GroupPolicy.tsx","anchor":"export function GroupPolicyPanel"},
+      {"label":"消息意图、点名和最新方案绑定","path":"studio/packages/protocol/src/group-send.ts","anchor":"export function groupSendDecision"},
+      {"label":"自动开工时复核执行人和方案","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private checkAutoStart("},
+      {"label":"项目识别和分开发送","path":"studio/packages/ui/src/bots/BotGroupComposer.tsx","anchor":"function splitProjects"},
+      {"label":"资料编辑与分配","path":"studio/packages/ui/src/bots/BotLibrary.tsx","anchor":"export function LibraryDialog"},
+      {"label":"群消息授权","path":"studio/packages/host/src/features/bots/group-policy.ts","anchor":"export function groupScope"},
+      {"label":"索引、版本与引用","path":"studio/packages/host/src/features/bots/library.ts","anchor":"export function libraryMatches"},
+      {"label":"任务补读与权限复核","path":"studio/packages/host/src/features/bots/service.ts","anchor":"readLibrary(sessionId:"},
+      {"label":"群交办事务","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private plan(d:"}
+    ],
+    "related":["studio.groupWork","studio.bots"],
+    "next":["studio/plans/done/bot-collaboration-knowledge-skills.md","studio/packages/host/src/features/bots/library.test.ts","studio/e2e/studio/bot-library.spec.ts"]
+  }]
+}

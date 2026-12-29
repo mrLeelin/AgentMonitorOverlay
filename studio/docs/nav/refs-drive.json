@@ -2,24 +2,38 @@
   "schemaVersion": 1,
   "topics": [{
     "id": "studio.refsDrive",
-    "label": "ReFS 虚拟磁盘内部插件与开机挂载",
-    "aliases": ["虚拟磁盘", "VHDX", "Dev Drive", "开发驱动器", "NTFS", "开机挂载", "块克隆"],
+    "label": "ReFS 虚拟磁盘、存储分配与开机挂载",
+    "aliases": ["虚拟磁盘", "VHDX", "扩容", "Dev Drive", "开发驱动器", "NTFS", "开机挂载", "块克隆", "验收工程迁移", "迁回", "清理原工程备份"],
     "category": "host",
-    "purpose": "在 NTFS 上创建独立 ReFS 开发驱动器，由 Windows 负责开机挂载。",
+    "purpose": "管理可选 ReFS 卷，分别为所有项目的新建全量工作树、新建 Unity 后台验收工程分配存储。Windows 负责开机挂载。",
     "steps": [
       "启用后才显示设置。子进程只接收匿名容量，Host 校验本机操作和磁盘身份。",
       "创建只格式化本次专属 VHDX 上的新分区。开机和手动恢复都不带格式化逻辑。",
-      "维护需先核对会话和工作树占用，再锁定原卷。卸载和回收空间不带删除映像的代码，彻底释放单独确认。"
+      "启用和挂载都不授予新建权限。分配按用途保存，显式目录优先，按需检出不跨卷。停用后保留已有树和原盘登记。",
+      "迁移已有验收工程须由本机确认。核对原树、目标、备份和常驻选择，验证后原子切换。保留旧证据，备份清理单独确认。",
+      "维护需先核对会话和工作树占用，再锁定原卷。扩容、卸载和回收空间不带删除映像的代码，彻底释放单独确认。"
     ],
     "anchors": [
       { "label": "授权和参数校验", "path": "studio/packages/host/src/plugins/refs-drive.ts", "anchor": "export async function refsDrive" },
       { "label": "提权和启动脚本", "path": "studio/packages/host/src/plugins/refs-windows.ts", "anchor": "export const startupScript" },
-      { "label": "卸载、回收空间和彻底释放", "path": "studio/packages/host/src/plugins/refs-maintenance.ts", "anchor": "export function maintenanceScript" },
+      { "label": "扩容、卸载、回收空间和彻底释放", "path": "studio/packages/host/src/plugins/refs-maintenance.ts", "anchor": "export function maintenanceScript" },
       { "label": "工作树占用", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "async assertVolumeIdle" },
       { "label": "插件页面", "path": "studio/packages/ui/src/settings/RefsDrivePage.tsx", "anchor": "export default function RefsDrivePage" },
-      { "label": "已有工作树存储选择", "path": "studio/packages/host/src/features/checkout/refs-worktree.ts", "anchor": "export async function refsWorktreeStorage" }
+      { "label": "本机授权、分配与并发校验", "path": "studio/packages/host/src/plugins/refs-storage.ts", "anchor": "export async function refsStorage" },
+      { "label": "卷身份和宿主盘余量", "path": "studio/packages/host/src/plugins/refs-volumes.ts", "anchor": "export function describeVolume" },
+      { "label": "按用途分配界面", "path": "studio/packages/ui/src/settings/RefsStorageCard.tsx", "anchor": "export function RefsStorageCard" },
+      { "label": "全量 Git 工作树克隆和回退", "path": "studio/packages/host/src/features/checkout/git-checkout.ts", "anchor": "export async function createRefsCheckout" },
+      { "label": "通用 Git 基准和自动更新", "path": "studio/packages/host/src/features/checkout/git-baselines.ts", "anchor": "export async function populateFromBaseline" },
+      { "label": "永久保留的 Git 基准树和同步时间", "path": "studio/packages/host/src/features/checkout/git-baselines.ts", "anchor": "export async function gitBaselineTrees" },
+      { "label": "ReFS 块克隆和引用计数", "path": "studio/packages/host/src/features/checkout/refs-blocks.ts", "anchor": "export async function refsBlocks" },
+      { "label": "验收工程原位置优先", "path": "studio/packages/host/src/store/review-layout.ts", "anchor": "export function unityPlacement" },
+      { "label": "工程迁移与回退登记", "path": "studio/packages/host/src/features/unity/relocation.ts", "anchor": "export class UnityRelocations" },
+      { "label": "跨卷检出及 Library 复制", "path": "studio/packages/host/src/features/unity/relocation-files.ts", "anchor": "export async function prepareRelocation" },
+      { "label": "迁移和清理确认", "path": "studio/packages/ui/src/settings/unity/UnityRelocations.tsx", "anchor": "export function UnityRelocations" },
+      { "label": "停用后独立收尾和恢复", "path": "studio/packages/host/src/plugins/manager.ts", "anchor": "resumeDrain()" },
+      { "label": "新建全量工作树存储选择", "path": "studio/packages/host/src/features/checkout/refs-worktree.ts", "anchor": "export async function refsWorktreeStorage" }
     ],
     "related": ["studio.sparseWorktrees"],
-    "next": ["studio/plans/done/unity-refs-worktrees.md", "studio/packages/host/src/plugins/refs-drive.test.ts", "studio/e2e/studio/refs-drive.spec.ts"]
+    "next": ["studio/plans/done/unity-refs-worktrees.md", "studio/packages/host/src/plugins/refs-drive.test.ts", "studio/e2e/studio/refs-drive.spec.ts", "studio/e2e/studio/refs-allocation.spec.ts"]
   }]
 }

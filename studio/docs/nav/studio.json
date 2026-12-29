@@ -108,8 +108,8 @@
     },
     {
       "id": "studio.robotOffice",
-      "label": "3D 机器人办公室、群组房间与主工位",
-      "aliases": ["办公室", "robot-office", "群组工位", "跟拍", "漫游", "office.layout", "沙发", "休闲区", "乒乓球", "街机"],
+      "label": "3D 机器人办公室、团队房间与主工位",
+      "aliases": ["办公室", "robot-office", "团队工位", "跟拍", "漫游", "office.layout", "沙发", "休闲区", "乒乓球", "街机"],
       "category": "ui",
       "purpose": "设置 → 插件管理 → 内部插件，启用 3D 机器人办公室。从机器人团队总览进入，群成员可重叠，每人仅分配一个主工位。",
       "steps": [
@@ -119,7 +119,7 @@
       "anchors": [
         {"label":"工位分配与返回校验","path":"studio/packages/host/src/plugins/robot-office.ts","anchor":"function robotOfficeLayout"},
         {"label":"团队入口","path":"studio/packages/ui/src/bots/view.tsx","anchor":"const RobotOffice = lazy"},
-        {"label":"群组与工作","path":"studio/packages/ui/src/bots/office/RobotOffice.tsx","anchor":"function RobotOffice"},
+        {"label":"团队与工作","path":"studio/packages/ui/src/bots/office/RobotOffice.tsx","anchor":"function RobotOffice"},
         {"label":"分区和行走路线","path":"studio/packages/ui/src/bots/office/layout.ts","anchor":"function planTrips"},
         {"label":"工位岛与避障网格","path":"studio/packages/ui/src/bots/office/floor.ts","anchor":"function floorGrid"},
         {"label":"楼层与家具","path":"studio/packages/ui/src/bots/office/room.ts","anchor":"function furnish"},

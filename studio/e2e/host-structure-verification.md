@@ -88,7 +88,7 @@
 
 - `studio/settings-navigation.spec.ts` 核对默认 5 个展开分组，搜索“代理”命中 1 页、“模型”命中 8 页且包括执行清单，“猩球办公”命中固定入口“平台接入”。执行清单依次保存 off、required、smart，关闭重开后分别选中“不使用”“强制规划”“智能规划”。
 - 在同一个事件循环中关闭设置并跳到功能开关，旧窗口只取消 1 次。让旧平台连接结果在切页后才返回，新设置页保持打开。新连接成功只触发 1 次回调。
-- `studio/features.spec.ts` 验证重载后仍显示已启用的全景，停用后回到看板，后退跳过已停用视图。从机器人群组进入画布可原路返回，关闭 Bots 后改回看板。`studio/task-header-size.spec.ts` 从任务顶栏进入画布后返回同一任务。截图为 `canvas-back-after-bots-disabled.png`、`adaptive-task-960.png` 和 `adaptive-task-1440.png`。
+- `studio/features.spec.ts` 验证重载后仍显示已启用的全景，停用后回到看板，后退跳过已停用视图。从机器人团队进入画布可原路返回，关闭 Bots 后改回看板。`studio/task-header-size.spec.ts` 从任务顶栏进入画布后返回同一任务。截图为 `canvas-back-after-bots-disabled.png`、`adaptive-task-960.png` 和 `adaptive-task-1440.png`。
 - `studio/mcp-settings.spec.ts` 从模拟会话的工具菜单进入 MCP，关闭再打开后 MCP 仍选中，工具与自动化分组仍展开。`studio/bots.spec.ts` 的 DSH 模拟用例从机器人团队总览进入管理页，选中正确的机器人。
 
 ## 存储归属

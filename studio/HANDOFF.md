@@ -27,11 +27,11 @@
 
 ## 还开着的事
 
-- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群聊协作与接力](plans/done/group-coordination.md)已接入。待无活动会话时由人重启，试用真实项目的讨论汇总、确认派工、独立复验、讨论回传与经验复用。
+- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 实际群聊已完成按需选人和汇总。待无活动会话时由人重启，试用[单按钮确认方案和自动开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
 
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算，未加载的空闲历史按需接回。源码版已重启，仍待复测大型工程多会话延迟及普通编程的同题耗时。
 
-- [Unity 验收插件](plans/unity-isolated-verification.md)支持前后台分流、个人快照、首次导入与独立截图组。可在「活动实例」选择一直常驻，固定隔离工程或跟随最近一次后台验收，操作见[验收手册](docs/unity-acceptance.md)。已用真实 Editor 验证空队列预热、进程复用、意外退出恢复与服务重开。原物品格夹具的连续帧索引仍不合规，静态步骤须在新一轮直接声明截图清单。用户主工程同时试玩和全天资源占用仍待验证，跨卡跳过编译暂缓。
+- [Unity 验收插件](plans/unity-isolated-verification.md)支持前后台分流、个人快照、首次导入与独立截图组。可在「活动实例」选择一直常驻，固定隔离工程或跟随最近一次后台验收，操作见[验收手册](docs/unity-acceptance.md)。已用真实 Editor 验证空队列预热、进程复用、意外退出恢复与服务重开。32 个脚本换版、增量编译、空闲回收与排队耗时待新版 Host 实测。原物品格夹具的连续帧索引仍不合规，静态步骤须在新一轮直接声明截图清单。用户主工程同时试玩和全天资源占用仍待验证，跨卡跳过编译暂缓。[ReFS 插件](plans/done/unity-refs-worktrees.md)统一分配新建全量树和新建验收工程的位置，已有后台工程可在「Unity 验收 → 工程与存储」确认迁入或迁回，旧树单独清理。两个插件可分别停用，排队保留、在途收尾。待新版 Host 在真实 ReFS 和 Unity 工程上验证双向迁移、基准生成、恢复 Library 与导入耗时。
 
 - [Unity 验收插件公共测试框架](plans/unity-acceptance-plugin.md)待在已授权且具备已有加载入口的共享验收环境确认真实 Editor 加载、域重载、无焦点输入、正式包隔离与冷暖耗时。禁止向工程写入框架。独立 Mono 测试和历史录像重核不代表真实注入。
 
@@ -39,7 +39,7 @@
 
 - [主控与执行卡协作](plans/done/managed-execution.md)的通用资源排队与按需加载工具、任务树与机器人分项验收、混合仓库和验收专用目录隔离、原项目 EditMode 回执复用和中断核查、占用提醒及耗时统计、同卡只读助手、交付回报检查、[协作消息与交付证据按需读取](plans/done/message-context.md)、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及[使用者执行权限、主控验收与单次交付授权](plans/execution-permission-review.md)待空闲时由人重启后试用。EditMode 脚本仅做模拟验证，未启动游戏，尚未完成同条件提速对照。
 
-- [机器人作为长期 AI 员工](plans/bot-employee.md)的[机器人入口](plans/bot-module-review.md)已合并为聊天、工作和档案。任务只显示负责和协作，工作清单只列负责，Focus 合并提醒。可独立交办、授权验收后开工和给主控追加要求。[机器人主聊天](plans/done/task-delivery.md)按消息内容识别咨询、原卡追加、独立工作和带队需求，取消模式选择，首次开工和首次带队分别授权。普通委托直接完成，项目成果库可引用到草稿，总主控交付复用团队窗口。[桌面增强八期](plans/done/amo-bot-design.md)已实现。真实模型改稿、人工验收和长期协作仍待试用，跨主控排期留待后续。
+- [机器人作为长期 AI 员工](plans/bot-employee.md)的[机器人入口](plans/bot-module-review.md)已合并为聊天、工作和档案。任务只显示负责和协作，工作清单只列负责，Focus 合并提醒。可独立交办、授权验收后开工和给主控追加要求。[机器人主聊天](plans/done/task-delivery.md)按消息内容识别咨询、原卡追加、独立工作和带队需求，取消模式选择，首次开工和首次带队分别授权。普通委托直接完成，项目成果库可引用到草稿，总主控交付复用团队窗口。[桌面增强八期](plans/done/amo-bot-design.md)已实现。[团队项目协作与资料库](plans/done/bot-collaboration-knowledge-skills.md)按群启用，已用隔离项目验证。真实模型改稿、人工验收和长期协作仍待试用，跨主控排期留待后续。
 
 - 画布审阅的「就这条展开聊」有一个原有问题。总主控的讨论会话以专题为归属（`taskId: null`），但 `CanvasPage.tsx` 的 `discuss` 只打开有任务号的会话。需要补齐只读专题会话的展示与继续讨论，保留主控权限边界。`e2e/studio/review-canvas.spec.ts` 还沿用旧的来源卡和讨论归属断言。见 `packages/host/src/features/canvasreview/service.ts`。
 
@@ -51,7 +51,7 @@
 
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和猩球接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实猩球工单待验收。
 
-- Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、主聊天、群组、值守、独立资料和 Webhook 已接入。双方在「访问与技能」开启主动协作后，本机 Bot 可互相提问、交接和回报，群聊可主动提及成员，现任 Bot 主控可带交接说明转交同一工单。移动端、跨设备 Bot 和其余第三方连接器待补。见 `plans/studio-bots.md`。
+- Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、主聊天、团队、值守、独立资料和 Webhook 已接入。双方在「访问与技能」开启主动协作后，本机 Bot 可互相提问、交接和回报，群聊可主动提及成员，现任 Bot 主控可带交接说明转交同一工单。移动端、跨设备 Bot 和其余第三方连接器待补。见 `plans/studio-bots.md`。
 
 - 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。已有本地执行任务由根主会话调用 `task_set_lead` 升级。Codex 等原线程安定后复验只读权限和工具，保留同一对话。其他支持的渠道启动只读主控接手。机器人带队可从团队工单接单或从 Bot 单聊开本地工单发起，旧树从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。方案见 `plans/done/task-self-lead.md`、`plans/bot-topic-leads.md`。
 - 2026-12-10 真实猩球专用卡 #6、#7 由同一 Bot 自动接入，各自建立专题、工单聊天和主控会话。#6 两次交付回写，原单打回后经同一 Studio 工单反馈入口续工，原专题和主控会话复用。两卡均已在猩球通过，Studio 收到最终确认。原单打回自动转入 Studio 待补。卡片、会话和回写证据见 `plans/gorilla-board-team-tasks.md` 的「2026-12-10 专用工单实测」。

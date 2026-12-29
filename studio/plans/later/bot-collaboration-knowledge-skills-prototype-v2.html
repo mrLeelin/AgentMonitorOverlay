@@ -1,0 +1,3055 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AMO Studio · 团队协作工作台 · 原型 02</title>
+<style>
+/* ===== AMO Studio 视觉系统（复刻纸感编辑部浅色 & 深色工作台） ===== */
+:root {
+  --font-display: "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+  --font-ui: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font-code: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  --fs-xs: 11.5px;
+  --fs-cap: 12px;
+  --fs-sm: 13px;
+  --fs-body: 13.5px;
+  --fs-title: 15px;
+  --fs-h2: 17px;
+
+  --r-s: 3px;
+  --r-m: 5px;
+  --r-l: 8px;
+  --r-pill: 999px;
+
+  --topbar-h: 48px;
+  --nav-w: 224px;
+  --aside-w: 272px;
+
+  /* 浅色主题：纸感编辑部 */
+  --bg: #efede8;
+  --bg-header: #f8f7f3;
+  --bg-nav: #eceae4;
+  --panel: #fbfaf7;
+  --panel-raised: #f4f2ed;
+  --chip: #e7e3db;
+  --chip-hover: #ddd8ce;
+  --selected: #e6dece;
+  --border: #d9d3c7;
+  --border-strong: #bdb5a6;
+  --divider: #e4dfd5;
+  --text: #22201c;
+  --text-dim: #47423b;
+  --text-faint: #645e54;
+
+  --primary: #23436f;
+  --primary-hover: #182f50;
+  --on-primary: #fbfaf7;
+  --primary-soft: #e6edf6;
+  --primary-border: #b8cae2;
+
+  --attention: #93570a;
+  --attention-bg: #f6ead2;
+  --attention-border: #dcc08a;
+
+  --running: #2f6f44;
+  --running-bg: #e4f1e8;
+  --running-border: #b4d4be;
+
+  --error: #9e2a25;
+  --error-bg: #f5e1dd;
+  --error-border: #dfb3ab;
+
+  --tint: #efe8d8;
+  --code-bg: #f1eee7;
+  --menu-bg: #fbfaf7;
+  --shadow: 0 10px 28px rgba(34, 32, 28, 0.14);
+  --shadow-soft: 0 2px 8px rgba(34, 32, 28, 0.06);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #111316;
+  --bg-header: #15181b;
+  --bg-nav: #14171a;
+  --panel: #181b1f;
+  --panel-raised: #1e2227;
+  --chip: #21262c;
+  --chip-hover: #2a3038;
+  --selected: #232a33;
+  --border: #2b3036;
+  --border-strong: #3e4650;
+  --divider: #22262b;
+  --text: #e6e8eb;
+  --text-dim: #a9b1bc;
+  --text-faint: #8b94a0;
+
+  --primary: #7fb2ff;
+  --primary-hover: #a6c9ff;
+  --on-primary: #0b1626;
+  --primary-soft: #1a2738;
+  --primary-border: #2f496a;
+
+  --attention: #f2b544;
+  --attention-bg: #2a2416;
+  --attention-border: #5a4a22;
+
+  --running: #68d094;
+  --running-bg: #162920;
+  --running-border: #2b543f;
+
+  --error: #ff8a8a;
+  --error-bg: #2b1718;
+  --error-border: #5f2c2f;
+
+  --tint: #1d2633;
+  --code-bg: #0d0f12;
+  --menu-bg: #20252b;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.28);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%; width: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font-ui); font-size: var(--fs-body); line-height: 1.55;
+  overflow: hidden; -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.56; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 1px;
+}
+code, .mono { font-family: var(--font-code); font-size: 12px; }
+
+/* ===== 布局骨架 ===== */
+.app-shell { display: flex; flex-direction: column; height: 100vh; width: 100vw; overflow: hidden; }
+
+/* 顶栏 */
+.topbar {
+  height: var(--topbar-h); flex: none;
+  display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  background: var(--bg-header); border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+.brand { display: flex; align-items: center; gap: 8px; flex: none; }
+.brand-mark { width: 26px; height: 26px; color: var(--text); flex: none; }
+.brand-name { font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: 0.01em; }
+.demo-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: var(--r-pill);
+  background: var(--attention-bg); border: 1px solid var(--attention-border); color: var(--attention);
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.topbar-sep { width: 1px; height: 18px; background: var(--border); flex: none; }
+.topbar-crumb {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: var(--fs-sm); color: var(--text-dim); white-space: nowrap; overflow: hidden;
+}
+.topbar-crumb strong { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.spacer { flex: 1; min-width: 8px; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+
+/* 通用按钮 */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 29px; padding: 0 10px; border-radius: var(--r-m);
+  border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  font-size: var(--fs-cap); font-weight: 500; white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--chip); border-color: var(--border-strong); }
+.btn-primary {
+  background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+.btn-ghost:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.btn-soft { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary); }
+.btn-soft:hover:not(:disabled) { filter: brightness(0.96); }
+.btn-warn { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+.btn-danger-soft { background: var(--error-bg); border-color: var(--error-border); color: var(--error); }
+.btn-danger-soft:hover:not(:disabled) { filter: brightness(0.95); }
+.btn-xs { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.btn-icon { width: 29px; padding: 0; }
+.link-btn {
+  border: 0; background: transparent; padding: 0; color: var(--primary);
+  font-size: var(--fs-cap); font-weight: 500; display: inline-flex; align-items: center; gap: 3px;
+}
+.link-btn:hover:not(:disabled) { text-decoration: underline; }
+
+/* 主体 */
+.body-layout { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+
+/* 左导航 */
+.scope-nav {
+  width: var(--nav-w); flex: none; display: flex; flex-direction: column;
+  background: var(--bg-nav); border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+.nav-scroll { flex: 1; overflow-y: auto; padding: 10px 8px 12px; display: flex; flex-direction: column; gap: 14px; }
+.nav-section { display: flex; flex-direction: column; gap: 2px; }
+.nav-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 2px 8px 4px;
+  font-family: var(--font-display); font-size: 11.5px; font-weight: 600;
+  color: var(--text-faint); letter-spacing: 0.08em;
+}
+.nav-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-m);
+  background: transparent; color: var(--text-dim); text-align: left;
+  font-size: var(--fs-sm); transition: background-color 120ms ease, color 120ms ease;
+}
+.nav-item:hover { background: var(--chip); color: var(--text); }
+.nav-item.active {
+  background: var(--selected); border-color: var(--border); color: var(--text); font-weight: 600;
+}
+.nav-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-sub { display: block; font-size: 11px; font-weight: 400; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-badge {
+  flex: none; padding: 0 6px; height: 18px; line-height: 18px; border-radius: var(--r-pill);
+  font-size: 11px; font-weight: 600; background: var(--chip); color: var(--text-dim);
+}
+.nav-badge.warn { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+.nav-badge.accent { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+.nav-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.nav-dot.running { background: var(--running); }
+.nav-dot.warn { background: var(--attention); }
+.nav-footer {
+  flex: none; padding: 9px 10px; border-top: 1px solid var(--border);
+  font-size: 11.5px; color: var(--text-faint); display: flex; flex-direction: column; gap: 4px;
+}
+.nav-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+/* BotAvatar（复刻 AMO Studio 真实色相与线条脸） */
+.bot-avatar {
+  display: inline-grid; flex: none; place-items: center; overflow: hidden;
+  border-radius: 50%;
+  background: hsl(var(--avatar-hue) 42% 86%);
+  color: hsl(var(--avatar-hue) 52% 24%);
+  border: 1px solid hsl(var(--avatar-hue) 32% 72%);
+  vertical-align: middle; transition: transform 120ms ease, box-shadow 120ms ease;
+}
+:root[data-theme="dark"] .bot-avatar {
+  background: hsl(var(--avatar-hue) 36% 24%);
+  color: hsl(var(--avatar-hue) 70% 82%);
+  border-color: hsl(var(--avatar-hue) 34% 36%);
+}
+.bot-avatar.clickable { cursor: pointer; }
+.bot-avatar.clickable:hover { box-shadow: 0 0 0 2px var(--primary); }
+.bot-avatar svg { width: 76%; height: 76%; display: block; }
+.bot-group-faces { display: inline-flex; align-items: center; flex: none; }
+.bot-group-faces .bot-avatar + .bot-avatar { margin-left: -7px; box-shadow: 0 0 0 1.5px var(--bg-nav); }
+
+/* 主工作区 */
+.workspace-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); }
+
+/* 群聊页头部 */
+.group-header {
+  flex: none; padding: 9px 16px; border-bottom: 1px solid var(--border);
+  background: var(--bg-header); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.group-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.group-title-text h1 { margin: 0; font-size: var(--fs-title); font-weight: 700; line-height: 1.25; }
+.group-title-text small { display: block; font-size: 11.5px; color: var(--text-faint); }
+
+/* 输入栏的单次项目选择 */
+.policy-group {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 3px 2px 8px; border-radius: var(--r-m);
+  background: var(--panel); border: 1px solid var(--border);
+  font-size: var(--fs-cap);
+}
+.policy-label { color: var(--text-faint); font-size: 11.5px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.policy-select {
+  height: 24px; padding: 0 6px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--text); font-weight: 600; font-size: var(--fs-cap); cursor: pointer;
+}
+.policy-select:hover { background: var(--chip); }
+.perm-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: var(--r-s); font-size: 11.5px; font-weight: 600;
+}
+.perm-badge.writable { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+.perm-badge.readonly { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+.perm-badge.denied { background: var(--error-bg); color: var(--error); border: 1px solid var(--error-border); }
+
+.policy-alert {
+  flex: none; padding: 6px 16px; border-bottom: 1px solid var(--attention-border);
+  background: var(--attention-bg); color: var(--attention);
+  font-size: var(--fs-cap); display: flex; align-items: center; gap: 8px;
+}
+.policy-alert.error { background: var(--error-bg); border-bottom-color: var(--error-border); color: var(--error); }
+
+/* 群聊分栏 */
+.chat-split { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.chat-column { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.chat-timeline {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 18px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+/* 消息块 */
+.msg-group { display: flex; flex-direction: column; gap: 8px; max-width: 900px; }
+.msg-user-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.msg-user-bubble {
+  max-width: 82%; padding: 9px 13px; border-radius: 10px 10px 3px 10px;
+  background: var(--primary-soft); border: 1px solid var(--primary-border); color: var(--text);
+  font-size: var(--fs-body); line-height: 1.55;
+}
+.msg-meta-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--text-faint);
+}
+.project-tag {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px;
+  border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--panel-raised);
+  color: var(--text-dim); font-size: 11.5px; font-weight: 500;
+}
+.project-tag:hover { border-color: var(--primary); color: var(--primary); }
+.project-tag.warn { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+.project-tag.multi { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary); }
+
+/* 机器人回复卡片 */
+.msg-bot-card {
+  background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--r-l);
+  padding: 11px 14px; display: flex; flex-direction: column; gap: 9px;
+}
+.msg-bot-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.msg-bot-name { font-weight: 600; font-size: var(--fs-sm); color: var(--text); }
+.role-tag {
+  padding: 1px 6px; border-radius: var(--r-s); font-size: 11px;
+  background: var(--chip); color: var(--text-dim); border: 1px solid var(--divider);
+}
+.role-tag.guest { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-border); }
+.role-tag.revoked { background: var(--chip); color: var(--text-faint); text-decoration: line-through; }
+.msg-body { font-size: var(--fs-body); color: var(--text); line-height: 1.6; }
+.msg-body p { margin: 0 0 6px; }
+.msg-body p:last-child { margin-bottom: 0; }
+.msg-body ul { margin: 4px 0 0; padding-left: 18px; }
+.msg-body li { margin-bottom: 3px; }
+
+/* 行内追问项目卡 */
+.clarify-card {
+  background: var(--attention-bg); border: 1px solid var(--attention-border); border-radius: var(--r-l);
+  padding: 10px 13px; display: flex; flex-direction: column; gap: 8px;
+}
+.clarify-card-title { font-weight: 600; font-size: var(--fs-sm); color: var(--attention); display: flex; align-items: center; gap: 6px; }
+.clarify-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+/* 多项目分项目子卡 */
+.multi-project-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.subproject-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-m);
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+}
+.subproject-card.denied { background: var(--error-bg); border-color: var(--error-border); }
+.subproject-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; font-size: var(--fs-sm); }
+
+/* 折叠参考资料抽屉 */
+.refs-box {
+  border-top: 1px dashed var(--border); padding-top: 8px; margin-top: 2px;
+}
+.refs-toggle {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: var(--r-s);
+  border: 1px solid transparent; background: transparent; color: var(--text-dim); font-size: 12px;
+}
+.refs-toggle:hover { background: var(--chip); color: var(--text); }
+.refs-list {
+  margin-top: 7px; padding: 8px 10px; border-radius: var(--r-m);
+  background: var(--panel); border: 1px solid var(--divider);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.ref-row { display: flex; align-items: center; gap: 7px; font-size: 12px; flex-wrap: wrap; }
+.ref-state {
+  flex: none; padding: 1px 6px; border-radius: var(--r-s); font-size: 11px; font-weight: 600;
+}
+.ref-state.read { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+.ref-state.hit { background: var(--chip); color: var(--text-dim); border: 1px solid var(--border); }
+.ref-state.excluded { background: var(--error-bg); color: var(--error); border: 1px solid var(--error-border); }
+.ref-state.skill { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+.ref-note { font-size: 11.5px; color: var(--text-faint); padding-top: 4px; border-top: 1px solid var(--divider); }
+
+/* 跨群邀请协作区 */
+.invite-thread {
+  margin-left: 16px; padding-left: 12px; border-left: 2px solid var(--primary-border);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.invite-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; border-radius: var(--r-m);
+  background: var(--primary-soft); border: 1px solid var(--primary-border); font-size: 12px;
+}
+.invite-banner.revoked {
+  background: var(--chip); border-color: var(--border); color: var(--text-dim);
+}
+
+/* 内联方案卡（核心交互！） */
+.plan-card {
+  background: var(--panel); border: 1.5px solid var(--primary-border); border-radius: var(--r-l);
+  overflow: hidden; box-shadow: var(--shadow-soft);
+}
+.plan-card.invalidated { border-color: var(--attention-border); }
+.plan-card.executing, .plan-card.review, .plan-card.done { border-color: var(--running-border); }
+.plan-head {
+  padding: 9px 13px; background: var(--panel-raised); border-bottom: 1px solid var(--divider);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.plan-head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-ver {
+  padding: 1px 7px; border-radius: var(--r-s); font-family: var(--font-code);
+  font-size: 11.5px; font-weight: 700; background: var(--primary); color: var(--on-primary);
+}
+.plan-status {
+  padding: 2px 8px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600;
+  background: var(--chip); color: var(--text-dim);
+}
+.plan-status.ready { background: var(--primary-soft); color: var(--primary); }
+.plan-status.invalid { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+.plan-status.running { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+.plan-status.done { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+
+.plan-body { padding: 11px 13px; display: flex; flex-direction: column; gap: 9px; }
+.plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; font-size: var(--fs-sm); }
+.plan-field { display: flex; flex-direction: column; gap: 2px; }
+.plan-field-label { font-size: 11.5px; color: var(--text-faint); font-weight: 500; }
+.plan-field-val { color: var(--text); }
+.plan-notice {
+  padding: 7px 10px; border-radius: var(--r-m); font-size: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.plan-notice.warn { background: var(--attention-bg); border: 1px solid var(--attention-border); color: var(--attention); }
+.plan-notice.error { background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error); }
+.plan-notice.ok { background: var(--running-bg); border: 1px solid var(--running-border); color: var(--running); }
+.plan-override-row {
+  display: flex; align-items: center; gap: 7px; padding: 6px 9px;
+  border-radius: var(--r-m); background: var(--panel-raised); border: 1px solid var(--divider);
+  font-size: 12px; color: var(--text-dim);
+}
+.plan-footer {
+  padding: 9px 13px; background: var(--panel-raised); border-top: 1px solid var(--divider);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.plan-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.plan-gate-hint { font-size: 11.5px; color: var(--text-dim); display: flex; align-items: center; gap: 5px; }
+.plan-gate-hint.blocked { color: var(--error); font-weight: 500; }
+
+/* 执行与验收交付区 */
+.delivery-box {
+  margin-top: 2px; padding: 10px 12px; border-radius: var(--r-m);
+  background: var(--running-bg); border: 1px solid var(--running-border);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.delivery-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); font-weight: 600; color: var(--running); }
+.check-list { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text); }
+.check-item { display: flex; align-items: center; gap: 6px; }
+
+/* 自动记录决定提示条 */
+.decision-chip-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; border-radius: var(--r-m); font-size: 12px;
+  background: var(--tint); border: 1px solid var(--border); color: var(--text-dim);
+}
+
+/* 底部输入区 */
+.composer-area {
+  flex: none; padding: 9px 16px 11px; border-top: 1px solid var(--border);
+  background: var(--bg-header); display: flex; flex-direction: column; gap: 7px;
+}
+.composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.quick-chip {
+  height: 23px; padding: 0 8px; border-radius: var(--r-pill);
+  border: 1px solid var(--border); background: var(--panel); color: var(--text-dim);
+  font-size: 11.5px; transition: all 120ms ease;
+}
+.quick-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.composer-box {
+  display: flex; align-items: flex-end; gap: 8px;
+  padding: 6px 8px; border-radius: var(--r-l);
+  background: var(--panel); border: 1px solid var(--border-strong);
+}
+.composer-box:focus-within { border-color: var(--primary); }
+.composer-input {
+  flex: 1; min-width: 0; border: 0; background: transparent; resize: none;
+  min-height: 34px; max-height: 76px; padding: 4px 2px; line-height: 1.45; font-size: var(--fs-body);
+}
+.composer-input:focus { outline: none; }
+
+/* 右侧群信息抽屉 */
+.group-aside {
+  width: var(--aside-w); flex: none; border-left: 1px solid var(--border);
+  background: var(--bg-nav); overflow-y: auto; padding: 12px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.group-aside.hidden { display: none; }
+.group-aside > .aside-card { flex: none; }
+.group-aside .policy-bar { gap: 11px; padding-block: 12px; }
+.policy-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; row-gap: 4px;
+}
+.policy-field .policy-label { color: var(--text-dim); font-size: 12px; gap: 6px; }
+.policy-field .policy-select {
+  grid-column: 1 / -1; width: 100%; min-width: 0; height: 30px;
+  background: var(--bg-header); border: 1px solid var(--border);
+  border-radius: var(--r-m); padding-inline: 6px; font-size: 12.5px;
+}
+.policy-field .policy-select:hover { border-color: var(--border-strong); background: var(--panel-raised); }
+.policy-field .perm-badge { padding: 0 5px; font-size: 11px; }
+.aside-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-m);
+  padding: 10px 11px; display: flex; flex-direction: column; gap: 7px;
+}
+.aside-card h3 {
+  margin: 0; font-size: 12px; font-weight: 700; color: var(--text-dim);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.member-row {
+  display: flex; align-items: center; gap: 8px; padding: 4px 5px; border-radius: var(--r-s);
+  cursor: pointer; transition: background-color 120ms ease;
+}
+.member-row:hover { background: var(--chip); }
+.member-info { flex: 1; min-width: 0; }
+.member-info strong { display: block; font-size: 12.5px; line-height: 1.25; }
+.member-info small { display: block; font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== 资源页通用（知识库 / 技能库 / 机器人详情 / 项目直达） ===== */
+.page-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.page-head {
+  flex: none; padding: 13px 20px 11px; border-bottom: 1px solid var(--border);
+  background: var(--bg-header); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.page-head h1 { margin: 0; font-size: var(--fs-h2); font-weight: 700; font-family: var(--font-display); }
+.page-head p { margin: 2px 0 0; font-size: var(--fs-cap); color: var(--text-dim); }
+.page-toolbar {
+  flex: none; padding: 9px 20px; border-bottom: 1px solid var(--divider);
+  background: var(--panel-raised); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.seg-tabs {
+  display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-m);
+  background: var(--chip); border: 1px solid var(--border);
+}
+.seg-tab {
+  height: 25px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px;
+  background: transparent; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500;
+}
+.seg-tab.active { background: var(--panel); border-color: var(--border); color: var(--text); font-weight: 600; box-shadow: var(--shadow-soft); }
+.page-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+
+/* 冲突裁定卡 */
+.conflict-card {
+  background: var(--panel); border: 1.5px solid var(--attention-border); border-radius: var(--r-l);
+  overflow: hidden;
+}
+.conflict-head {
+  padding: 10px 14px; background: var(--attention-bg); border-bottom: 1px solid var(--attention-border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  color: var(--attention); font-size: var(--fs-sm); font-weight: 600;
+}
+.conflict-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 14px; }
+.conflict-side {
+  padding: 10px 12px; border-radius: var(--r-m); background: var(--panel-raised);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px;
+}
+.conflict-side.new-claim { border-color: var(--primary-border); background: var(--primary-soft); }
+.conflict-foot {
+  padding: 9px 14px; border-top: 1px solid var(--divider); background: var(--panel-raised);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+
+/* 列表条目卡 */
+.entry-list { display: flex; flex-direction: column; gap: 10px; }
+.entry-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.entry-card.unavailable { opacity: 0.82; border-style: dashed; }
+.entry-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.entry-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-weight: 600; font-size: var(--fs-body); }
+.entry-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-faint); }
+.entry-desc { margin: 0; font-size: var(--fs-sm); color: var(--text-dim); line-height: 1.55; }
+.entry-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;
+  border-radius: var(--r-s); font-size: 11px; font-weight: 600;
+  background: var(--chip); color: var(--text-dim); border: 1px solid var(--divider);
+}
+.tag.ok { background: var(--running-bg); color: var(--running); border-color: var(--running-border); }
+.tag.warn { background: var(--attention-bg); color: var(--attention); border-color: var(--attention-border); }
+.tag.err { background: var(--error-bg); color: var(--error); border-color: var(--error-border); }
+.tag.blue { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-border); }
+
+.code-block {
+  margin: 0; padding: 9px 11px; border-radius: var(--r-m);
+  background: var(--code-bg); border: 1px solid var(--divider);
+  font-family: var(--font-code); font-size: 12px; line-height: 1.5;
+  white-space: pre-wrap; color: var(--text); overflow-x: auto;
+}
+.diff-line-del { background: var(--error-bg); color: var(--error); display: block; padding: 0 4px; }
+.diff-line-add { background: var(--running-bg); color: var(--running); display: block; padding: 0 4px; }
+
+/* 机器人详情页 */
+.bot-profile-card {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px;
+  background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--r-l);
+}
+.access-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: var(--r-m); background: var(--panel); border: 1px solid var(--border);
+}
+
+/* 弹窗 */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(18, 17, 15, 0.46); display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.modal-box {
+  width: min(580px, 100%); max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--r-l);
+  box-shadow: var(--shadow); overflow: hidden;
+}
+.modal-head {
+  padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.modal-head h2 { margin: 0; font-size: var(--fs-title); font-weight: 700; }
+.modal-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.modal-foot {
+  padding: 10px 16px; border-top: 1px solid var(--border); background: var(--panel-raised);
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+}
+.form-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-cap); }
+.form-field label { font-weight: 600; color: var(--text-dim); }
+.field {
+  height: 31px; padding: 0 9px; border-radius: var(--r-m);
+  border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); font-size: var(--fs-sm);
+}
+textarea.field { height: auto; padding: 7px 9px; resize: vertical; }
+
+/* Toast 反馈（含撤销入口） */
+.toast-wrap {
+  position: fixed; right: 16px; bottom: 16px; z-index: 120;
+  display: flex; flex-direction: column; gap: 8px; max-width: 420px;
+}
+.toast {
+  padding: 9px 13px; border-radius: var(--r-m);
+  background: var(--menu-bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow);
+  font-size: var(--fs-sm); display: flex; align-items: center; gap: 10px;
+}
+.toast.warn { border-color: var(--attention-border); background: var(--attention-bg); color: var(--attention); }
+.toast.err { border-color: var(--error-border); background: var(--error-bg); color: var(--error); }
+
+/* 1280x800 紧凑优化 */
+@media (max-width: 1340px) {
+  :root { --nav-w: 206px; --aside-w: 248px; }
+  .chat-timeline { padding: 12px 14px; }
+  .group-aside { padding: 9px; gap: 9px; }
+  .group-aside .policy-bar { gap: 8px; padding-block: 9px; }
+  .page-head, .page-toolbar, .page-body { padding-left: 16px; padding-right: 16px; }
+}
+@media (max-width: 1099px) {
+  .chat-split { position: relative; }
+  .group-aside { position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: var(--shadow); }
+}
+@media (max-height: 820px) {
+  :root { --topbar-h: 44px; }
+  .group-header { padding: 7px 14px; }
+  .composer-area { padding: 7px 14px 9px; }
+  .chat-timeline { gap: 11px; }
+}
+/* 第二版：会话主区、深色导航与群设置 */
+:root {
+  --font-ui: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-display: var(--font-ui); --font-code: "Cascadia Mono", Consolas, monospace;
+  --fs-body:14px; --fs-sm:14px; --fs-cap:13px; --fs-h2:21px; --r-s:5px; --r-m:8px; --r-l:13px;
+  --nav-w:236px; --aside-w:288px; --topbar-h:68px;
+  --rail:#172632; --rail-over:#223747; --rail-hi:#22474c; --rail-muted:#afc1cd; --rail-text:#e4ecf3; --mint:#66e2ca;
+  --bg:#f6f8fa; --bg-header:#fff; --bg-nav:#fff; --panel:#fff; --panel-raised:#f6f8fa;
+  --chip:#edf2f5; --chip-hover:#e2eaef; --selected:#e1f5ef; --divider:#e4eaee; --border:#dbe3e8; --border-strong:#b3c3ce;
+  --text:#172b39; --text-dim:#415567; --text-faint:#586b7c;
+  --primary:#087668; --primary-hover:#055f55; --on-primary:#fff; --primary-soft:#e2f5ef; --primary-border:#a8dcd0;
+  --attention:#864608; --attention-bg:#fff5e4; --attention-border:#f5d49a;
+  --running:#106549; --running-bg:#e0f6ee; --running-border:#acdecb; --error:#a23636; --error-bg:#fff0ed; --error-border:#efc2ba;
+  --tint:#eff7f7; --code-bg:#f3f6f8; --menu-bg:#fff; --shadow-soft:0 3px 8px #152b3d08,0 1px 2px #152b3d05;
+  --shadow:0 14px 42px #13253526; accent-color:var(--primary);
+}
+:root[data-theme="dark"] {
+  --rail:#101b24; --rail-over:#20333e; --bg:#111c25; --bg-header:#182731; --bg-nav:#17252f; --panel:#1b2b36; --panel-raised:#213541;
+  --text:#edf6f8; --text-dim:#c3d1db; --text-faint:#a7bdc9; --primary:#65dfc8; --primary-hover:#87ebd8;
+  --primary-soft:#1c423f; --primary-border:#30665e; --on-primary:#0b2b27; --border:#344955; --border-strong:#4e6977;
+  --divider:#30434e; --chip:#2a404f; --selected:#1a423e; --code-bg:#14212d; --menu-bg:#203340;
+}
+.btn,.btn-xs,.seg-tab { min-height:32px; height:auto; padding:5px 11px; font-size:13px; line-height:1.4; }
+.btn:active:not(:disabled),button.nav-item:active { opacity:.76; }
+.btn:disabled { opacity:1; color:var(--text-faint); background:var(--chip); border-color:var(--divider); }
+.btn-ghost,.topbar-actions .btn { background:transparent; border:1px solid transparent; color:var(--text-dim); }
+svg { flex:none; }
+button:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.scope-nav button:focus-visible { outline-color:var(--mint); }
+.topbar { background:var(--bg-header); padding:0 22px 0 0; gap:20px; }
+.topbar-sep { display:none; }
+.topbar-crumb { font-size:14px; gap:9px; }
+.topbar-crumb strong { font-size:17px; }
+.brand { background:var(--rail); width:var(--nav-w); height:100%; padding:0 20px; gap:10px; }
+.brand-name { font-size:17px; white-space:nowrap; letter-spacing:-.45px; color:white; font-weight:650; }
+.brand { gap:8px; padding-inline:15px; box-shadow:0 1px var(--rail); }
+.topbar-crumb .group-title-text h1 {color:var(--text);}
+.topbar-crumb .group-title-wrap {overflow:hidden;}
+.topbar-crumb .group-title-text {min-width:0;}
+.group-title-text small,.group-title-text h1 {overflow:hidden;text-overflow:ellipsis;}
+.plan-grid summary:focus-visible {outline:2px solid var(--primary);border-radius:4px;}
+.rule-compare .btn-ghost {min-height:26px; padding:2px 6px; font-size:12px;}
+.brand-mark { width:31px; height:31px; color:var(--mint); }
+.demo-pill { margin-left:auto; font-size:11px; padding:1px 6px; background:var(--rail-over); border:1px solid #435865; color:var(--rail-muted); }
+.scope-nav { background:var(--rail); border:0; color:var(--rail-text); }
+.nav-scroll { padding:10px 12px 14px; gap:23px; }
+.nav-section { gap:4px; }
+.nav-heading { color:var(--rail-muted); padding:1px 11px 5px; font-size:12px; letter-spacing:.05em; font-weight:500; }
+.nav-item { padding:8px 11px; min-height:40px; color:var(--rail-text); gap:10px; border:0; }
+.nav-item:hover { color:#fff; background:var(--rail-over); }
+.nav-item.active { color:#fff; background:var(--rail-hi); box-shadow:inset 3px 0 var(--mint); }
+.nav-item.active .nav-sub { color:#b4e6db; }
+.nav-sub { margin-top:2px; font-size:12px; color:var(--rail-muted); }
+.nav-badge,.nav-badge.accent,.nav-badge.warn { background:var(--rail-over); color:var(--rail-muted); border:0; font-size:12px; height:21px; line-height:21px; }
+.nav-badge.warn { color:#ffcd84; background:#503e2e; }
+.nav-badge.accent { color:var(--mint); background:var(--rail-hi); }
+.nav-dot.warn { background:#f6bd72; } .nav-dot.running { background:var(--mint); }
+.nav-item>svg { width:18px; height:18px; margin:0 3px; color:var(--rail-muted); }
+.nav-item .bot-avatar { box-shadow:0 0 0 1.5px var(--rail); }
+.nav-footer { padding:16px 20px; border-color:#ffffff1c; color:var(--rail-muted); font-size:12px; }
+.nav-footer-row { justify-content:flex-start; gap:8px; }
+.nav-footer-row:before { content:""; width:7px;height:7px;border-radius:50%;background:var(--mint); }
+.group-title-text h1 { font-size:18px; letter-spacing:-.25px; }
+.group-title-text small { font-size:12px; margin-top:3px; }
+.topbar-actions { margin-left:auto; }
+.topbar-actions .btn-soft { color:var(--primary); background:var(--primary-soft); }
+.workspace-main { background:var(--bg); }
+.group-aside { padding:0 19px; gap:0; background:var(--bg-nav); }
+.group-aside .aside-card { padding:19px 0; border:0; background:none; border-bottom:1px solid var(--divider); border-radius:0; gap:9px; }
+.group-aside .aside-card:last-child { border:0; }
+.group-aside .policy-bar { gap:14px; }
+.aside-card h3 { font-size:14px; color:var(--text); letter-spacing:.01em; }
+.aside-card h3 span+span { padding:0 7px; color:var(--text-faint); font-size:12px; background:var(--chip); border-radius:20px; }
+.policy-field { row-gap:5px; }
+.policy-field .policy-label { font-size:13px; }
+.policy-field .policy-select { height:36px; font-size:13px; font-weight:500; padding:0 9px; background:var(--panel-raised); border-color:var(--divider); }
+.policy-field .perm-badge { font-size:12px; }
+.member-row { border:0; text-align:left; background:none; padding:3px 0; gap:10px; }
+.member-row .member-info strong { font-size:13px; } .member-row .member-info small { font-size:12px;margin-top:2px; }
+.member-row>svg { color:var(--text-faint); }
+.chat-column { background:var(--bg); }
+.chat-timeline { padding:22px clamp(16px,2vw,36px) 18px; gap:20px; }
+.msg-group { max-width:940px; width:100%; margin:0 auto; flex:none; gap:14px; }
+.msg-user-wrap { gap:4px; }
+.msg-user-bubble { background:var(--primary-soft); border:0; border-radius:15px 15px 4px 15px; font-size:15px; padding:10px 16px; overflow-wrap:anywhere; }
+.msg-meta-row,.project-tag { font-size:12px; }
+.project-tag { background:transparent; border-color:transparent; padding:0 2px; }
+.msg-bot-card { background:transparent; border:0; padding:0; gap:7px; }
+.msg-bot-head { gap:9px; }
+.msg-bot-name { font-size:15px; }
+.msg-body { line-height:1.75; font-size:15px; }
+.msg-body,.refs-box { margin-left:42px; }
+.role-tag,.ref-state,.tag { font-size:12px; }
+.role-tag { border:0; color:var(--text-faint); padding:2px 8px; border-radius:6px; }
+.refs-box { padding:0; border:0; margin-top:0; }
+.refs-toggle { padding:3px 0; color:var(--text-faint); font-size:13px; }
+.refs-toggle:hover { color:var(--primary); background:none; }
+.plan-card,.plan-card.invalidated { border:1px solid var(--border); box-shadow:var(--shadow-soft); border-radius:16px; }
+.plan-head { padding:16px 20px 0; border:0; background:none; }
+.plan-head-left strong { font-size:17px; letter-spacing:-.25px; }
+.plan-head-left .tag { font-size:12px; border:0; color:var(--text-faint); background:none; }
+.plan-ver { font-size:12px; font-family:var(--font-ui); font-weight:600; background:var(--primary-soft); color:var(--primary); }
+.plan-status,.plan-status.invalid { border:0; font-size:12px; padding:3px 9px; }
+.plan-body { padding:13px 20px 15px; gap:13px; }
+.plan-grid { grid-template-columns:1fr; gap:8px; }
+.plan-field { display:grid; grid-template-columns:78px minmax(0,1fr); align-items:baseline; gap:8px; }
+.plan-field-label { font-size:13px; }
+.plan-field-val { font-size:13px; overflow-wrap:anywhere; }
+.plan-field-val.mono { font-size:12px; line-height:1.6; color:var(--text-dim); }
+.plan-grid details summary { cursor:pointer; font-size:13px; color:var(--text-dim); width:fit-content; }
+.plan-grid details summary:hover { color:var(--primary); }
+.rule-compare { display:flex; align-items:center; gap:18px; flex-wrap:wrap; background:var(--panel-raised); border-radius:10px; padding:12px 16px; }
+.hour { display:flex; align-items:baseline; gap:9px; color:var(--text-faint); font-size:13px; }
+.hour strong { font-size:24px; font-variant-numeric:tabular-nums; letter-spacing:-.6px; line-height:1.25; }
+.hour.next strong { color:var(--primary); }
+.rule-compare>svg { color:var(--text-faint); }
+.rule-compare .link-btn { margin-left:auto; gap:5px; }
+.plan-footer { padding:12px 20px; background:var(--panel); }
+.plan-gate-hint,.plan-gate-hint.blocked { font-size:12px; color:var(--text-faint); font-weight:400; }
+.plan-actions { margin-left:auto; }
+.plan-actions button { min-height:34px; }
+.plan-actions .btn-primary { padding-inline:16px; }
+.plan-actions .btn-ghost { padding:4px; }
+.plan-notice,.delivery-box,.invite-banner { font-size:13px; }
+.composer-area { background:var(--bg); border:0; padding:4px clamp(16px,2vw,36px) 19px; gap:8px; }
+.composer-bar,.composer-box { margin:auto; width:100%; max-width:940px; }
+.composer-box { background:var(--panel); padding:10px 11px 10px 15px; border-radius:14px; box-shadow:var(--shadow-soft); border-color:var(--border-strong); align-items:center; }
+.composer-box:focus-within { box-shadow:0 0 0 3px var(--primary-soft); }
+.composer-input { font-size:14px; } .composer-input::placeholder { color:var(--text-faint); }
+.composer-box .btn { height:36px; padding-inline:15px; }
+.composer-bar .policy-group { border:0; background:transparent; padding-left:0; }
+.composer-bar .policy-label,.quick-chip { font-size:12px; }
+.quick-chip { background:var(--panel); height:28px; border-radius:8px; }
+.page-head { padding:21px 26px; } .page-body { padding:20px 26px; }
+.page-toolbar { padding:12px 26px; }
+.page-body>* { flex-shrink:0; }
+.modal-box { border-radius:16px; } .modal-body { padding:18px 20px; }
+.modal-head,.modal-foot { padding:15px 20px; flex-wrap:wrap; }
+.modal-foot .btn { height:auto; white-space:normal; }
+.toast-wrap { bottom:90px; }
+@media(max-width:1340px) {
+  :root { --nav-w:214px; --aside-w:258px; }
+  .group-aside { padding:0 15px; } .nav-scroll { padding-inline:9px; }
+  .brand { padding:0 11px; gap:6px; } .brand-name {font-size:16px;} .plan-head-left strong { font-size:16px; }
+  .rule-compare { gap:12px; } .hour strong { font-size:22px; }
+}
+@media(max-height:840px) {
+  :root { --topbar-h:60px; }
+  .chat-timeline { gap:14px; padding-block:14px; } .msg-group { gap:10px; }
+  .group-aside .aside-card { padding-block:13px; } .group-aside .policy-bar {gap:10px;}
+  .nav-scroll { gap:16px; } .nav-item { padding-block:6px; }
+  .plan-body { padding-block:10px; gap:10px; } .plan-grid { gap:5px; }
+  .plan-head { padding-top:12px; } .plan-footer { padding-block:9px; }
+  .composer-area { padding-bottom:12px; } .msg-body { font-size:14px; }
+}
+@media(max-width:1099px) {
+  .topbar { gap:12px; padding-right:12px; }
+  .group-title-wrap>.bot-group-faces,.topbar-actions .btn[data-action="reset-demo"] { font-size:0; gap:0; }
+  .group-title-wrap>.bot-group-faces { display:none; }
+  .group-aside { width:284px; }
+}
+@media(max-width:960px) {
+  .demo-pill,.nav-item-label,.nav-heading,.nav-sub,.nav-footer,.nav-item>.nav-badge,.nav-item>.nav-dot,.brand-name { display:none; }
+  :root { --nav-w:64px; }
+  .nav-item,.brand {justify-content:center;padding-inline:0; }
+  .nav-item { min-height:44px; }
+  .topbar-crumb .group-title-text h1 {font-size:14px;}
+  .group-title-text h1 {font-size:15px;}
+  .topbar-actions {gap:3px;}
+  .topbar-actions .btn {padding-inline:7px;}
+}
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important;animation:none!important;scroll-behavior:auto!important; } }
+</style>
+</head>
+<body>
+<div id="app" class="app-shell"></div>
+<div id="modal-root"></div>
+<div id="toast-root" class="toast-wrap" aria-live="polite"></div>
+<script>
+// ===== 统一矢量图标（无 Emoji，纯内联 SVG） =====
+const ICONS = {
+  brand: `<svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/><rect x="8" y="9" width="8" height="7" rx="2"/><path d="M10.5 12h.01m3 0h.01"/></svg>`,
+  botFace: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3v3M3 12v3m18-3v3"/><rect x="5" y="7" width="14" height="13" rx="4"/><path d="M9 12v1m6-1v1m-5 3q2 1.5 4 0"/></svg>`,
+  users: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  book: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
+  puzzle: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
+  folder: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+  shield: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>`,
+  lock: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+  sliders: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>`,
+  alert: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`,
+  chevron: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`,
+  chevronDown: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`,
+  userPlus: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>`,
+  send: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`,
+  rotateCcw: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
+  sun: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  panelRight: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>`,
+  x: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+  fileText: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8m8 4H8m8 4H8"/></svg>`,
+  spark: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
+  trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+  brain: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/></svg>`,
+  copy: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+};
+
+// ===== 工具函数 =====
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+function botAvatarHue(name) {
+  return [...String(name || "Bot").trim()].reduce((v, c) => (v * 31 + c.codePointAt(0)) % 360, 88);
+}
+function renderBotAvatar(bot, size = 24, clickable = true) {
+  const hue = botAvatarHue(bot.name);
+  const cls = clickable ? "bot-avatar clickable" : "bot-avatar";
+  const action = clickable ? `role="button" tabindex="0" aria-label="查看${esc(bot.name)}" data-action="open-bot" data-bot-id="${esc(bot.id)}" title="打开 ${esc(bot.name)} 的详情与记忆"` : `aria-hidden="true"`;
+  return `<span class="${cls}" style="width:${size}px;height:${size}px;--avatar-hue:${hue}" ${action}>${ICONS.botFace}</span>`;
+}
+function renderGroupAvatar(botList, size = 22) {
+  return `<span class="bot-group-faces">${botList.slice(0, 2).map((b) => renderBotAvatar(b, size, false)).join("")}</span>`;
+}
+
+const WORK_MODES = {
+  readonly: { label: "只分析和复核，不改代码", short: "只分析和复核", hint: "查资料、提方案、复核改动；同意方案仍保持只读。" },
+  plan: { label: "先给我看方案（默认）", short: "先给我看方案", hint: "先给出范围、负责人和验收方式，确认这一版后才开工。" },
+  direct: { label: "直接做完再给我看", short: "直接做完再给我看", hint: "明确任务后自动分工执行并汇总，遇歧义或无权限时停下。" },
+};
+
+const ACTUAL_PERMS = {
+  writable: { label: "工作区可写", cls: "writable", canWrite: true, reason: "当前会话具备工作区写入授权。" },
+  readonly: { label: "渠道仅只读", cls: "readonly", canWrite: false, reason: "当前模型渠道/会话为只读模式，系统禁止可写执行。" },
+  denied: { label: "无项目写权限", cls: "denied", canWrite: false, reason: "当前成员缺少该项目的代码写入授权，无法直接开工。" },
+};
+
+// ===== 初始内存演示数据 =====
+function createInitialState() {
+  return {
+    theme: "light",
+    route: { view: "group", id: "g-sc" }, // 主屏直接进入 SuperCards 研发群
+    asideOpen: window.innerWidth >= 1100,
+    kbFilter: "all",
+    kbSearch: "",
+    skillTab: "amo", // amo | external
+    skillScopeFilter: "all",
+    botTab: "memory", // memory | knowledge | skills
+    composerDrafts: { "g-sc": "", "g-qa": "" },
+    composerProjectOverride: { "g-sc": null, "g-qa": "" }, // null 表示沿用群默认
+    expandedRefs: {}, // 默认折叠本次参考，初屏突出方案操作
+    modal: null,
+    projects: [
+      { id: "supercards", name: "SuperCards", desc: "卡牌演示项目 · 抽卡、跨天重置与 UI 回归", autoRecord: true, userHasAccess: true },
+      { id: "gunbean", name: "GunBean", desc: "射击演示项目 · 每日体力、关卡波次与怪物贴图", autoRecord: false, userHasAccess: true },
+    ],
+    bots: [
+      { id: "b-plan", name: "策划小策", role: "需求梳理与规则影响分析", readableProjects: ["supercards", "gunbean"], privateOnlyNote: "偏好按玩家体验与数据埋点两列拆解影响。" },
+      { id: "b-code", name: "程序阿码", role: "客户端/服务端改动与单测", readableProjects: ["supercards"], privateOnlyNote: "记住 SuperCards 切日逻辑集中在 GachaResetService。" },
+      { id: "b-lead", name: "主控大明", role: "方案统筹、分工汇总与交付验收", readableProjects: ["supercards", "gunbean"], privateOnlyNote: "优先检查边界测试与回滚路径，不把群史全量塞入上下文。" },
+      { id: "b-qa", name: "测试阿测", role: "跨天边界回归与断线重连验收", readableProjects: ["supercards", "gunbean"], privateOnlyNote: "上次漏查凌晨切日时客户端缓存未刷新，此后每次优先核对断线重连。" },
+      { id: "b-arch", name: "架构顾问", role: "跨项目时区与状态机评审", readableProjects: ["supercards", "gunbean"], privateOnlyNote: "提醒团队将通用检查步骤与项目私有配置解耦。" },
+    ],
+    groups: [
+      {
+        id: "g-sc",
+        name: "SuperCards 研发群",
+        desc: "单项目研发群（演示）",
+        defaultProjectId: "supercards",
+        workMode: "plan",
+        actualPerm: "writable",
+        memberIds: ["b-lead", "b-plan", "b-code"],
+        messages: [
+          {
+            id: "m-1",
+            time: "14:12",
+            userText: "讨论一下，免费抽卡改到凌晨 5 点重置怎么样？",
+            projectId: "supercards",
+            kind: "discussion",
+            botId: "b-plan",
+            coBotIds: ["b-code"],
+            botHtml: `<p>建议改到 <strong>凌晨 5 点</strong>，晚睡的玩家就不容易错过免费抽卡。</p>
+              <p>要一起调整服务端重置时间和客户端倒计时，尤其要检查跨天后断线重连会不会重复发放。</p>`,
+            refs: {
+              readKbIds: ["kb-1"],
+              hitKbIds: ["kb-3"],
+              excludedConflictIds: ["kb-2"],
+              experiences: ["SuperCards 经验：跨天逻辑需同时核对 UTC+8 服务端切日与客户端本地缓存"],
+              skillIds: ["s-amo-1"],
+            },
+            invites: [],
+          },
+          {
+            id: "m-2",
+            time: "14:18",
+            userText: "就定每天 5 点重置，出个修改方案。",
+            projectId: "supercards",
+            kind: "plan",
+            botId: "b-lead",
+            autoDecision: {
+              id: "dec-1",
+              text: "SuperCards 免费抽卡改为每日 05:00（UTC+8）重置",
+              status: "conflict_pending", // recorded | undone | conflict_pending
+              kbId: "kb-2",
+            },
+            plan: {
+              version: 1,
+              title: "调整每日免费抽卡时间",
+              projectId: "supercards",
+              scope: "GachaResetService.cs、GachaCountdownPanel.tsx、gacha_config.json",
+              owners: ["b-code", "b-qa"],
+              leadId: "b-lead",
+              verify: "跨过 05:00 后，重连能刷新次数，重复领取不会多发。",
+              ruleSavedVersion: null,
+              confirmedVersion: null,
+              invalidatedFrom: null,
+              singleTurnWriteOverride: false,
+              execState: "idle", // idle | executing | review | done
+              skillExtractedId: null,
+            },
+          },
+        ],
+      },
+      {
+        id: "g-qa",
+        name: "跨项目测试专家组",
+        desc: "多项目专家群 · 默认项目留空（演示）",
+        defaultProjectId: "",
+        workMode: "readonly",
+        actualPerm: "readonly",
+        memberIds: ["b-qa", "b-arch"],
+        messages: [
+          {
+            id: "m-qa-1",
+            time: "13:40",
+            userText: "大家好，这个群负责多个项目的边界复核，默认不改代码。",
+            projectId: "",
+            kind: "general",
+            botId: "b-qa",
+            botHtml: `<p>收到。本群默认项目已留空、工作方式为<strong>「只分析和复核」</strong>且当前实际权限为<strong>「渠道仅只读」</strong>。直接讨论通用方法不会追问项目；若需查具体项目规则或跨项目对比，会在执行前确认项目范围。</p>`,
+            refs: null,
+            invites: [],
+          },
+        ],
+      },
+    ],
+    kbItems: [
+      {
+        id: "kb-1",
+        projectId: "supercards",
+        title: "免费抽卡与保底基础规则",
+        sourceType: "markdown_ref",
+        sourceRef: "SuperCards/docs/gacha.md（引用原文件，不重复维护正文）",
+        version: 1,
+        status: "active",
+        summary: "每日赠送 1 次免费单抽；保底计数跨天不清空；奖励发放须具备服务端幂等键。",
+        updatedBy: "用户确认 · 12-26",
+        history: [{ version: 1, summary: "每日赠送 1 次免费单抽；保底计数跨天不清空；奖励发放须具备服务端幂等键。", sourceRef: "SuperCards/docs/gacha.md（引用原文件，不重复维护正文）", reason: "项目初始化" }],
+      },
+      {
+        id: "kb-2",
+        projectId: "supercards",
+        title: "免费抽卡每日重置时间",
+        sourceType: "amo_entry",
+        sourceRef: "SuperCards/docs/gacha.md · v1 生效版本",
+        version: 1,
+        activeRuleKey: "00:00",
+        status: "conflict", // active | conflict
+        summary: "每日 00:00（UTC+8）刷新免费抽卡次数。",
+        conflict: {
+          proposedSummary: "每日 05:00（UTC+8）刷新免费抽卡次数。",
+          proposedSource: "SuperCards 研发群 · 消息「就定每天 5 点重置」",
+          oldSource: "SuperCards/docs/gacha.md · v1 生效版本",
+          resolvedAction: null,
+        },
+        updatedBy: "待用户裁定",
+        history: [{ version: 1, summary: "每日 00:00（UTC+8）刷新免费抽卡次数。", sourceRef: "SuperCards/docs/gacha.md · v1 生效版本", ruleKey: "00:00", reason: "初版设计文档确认" }],
+      },
+      {
+        id: "kb-3",
+        projectId: "supercards",
+        title: "跨天补发与异常补偿策略",
+        sourceType: "amo_entry",
+        sourceRef: "SuperCards 线上复盘 · 12-20",
+        version: 1,
+        status: "active",
+        summary: "调整每日重置点时，在旧重置点至新重置点区间登录的玩家不扣减当日额度。",
+        updatedBy: "用户确认 · 12-20",
+        history: [{ version: 1, summary: "调整每日重置点时，在旧重置点至新重置点区间登录的玩家不扣减当日额度。", sourceRef: "SuperCards 线上复盘 · 12-20", reason: "避免客诉" }],
+      },
+      {
+        id: "kb-4",
+        projectId: "gunbean",
+        title: "GunBean 每日体力与波次重置",
+        sourceType: "amo_entry",
+        sourceRef: "GunBean/docs/daily.md",
+        version: 1,
+        status: "active",
+        summary: "GunBean 每日体力于 04:00（UTC+8）重置，与 SuperCards 规则完全隔离。",
+        updatedBy: "用户确认 · 12-18",
+        history: [{ version: 1, summary: "GunBean 每日体力于 04:00（UTC+8）重置，与 SuperCards 规则完全隔离。", sourceRef: "GunBean/docs/daily.md", reason: "项目基线" }],
+      },
+    ],
+    amoSkills: [
+      {
+        id: "s-amo-1",
+        name: "跨天重置检查清单",
+        scope: "common",
+        status: "verified", // verified | draft
+        version: "v1.1",
+        origin: "AMO 自建（已脱敏，不含具体项目时间写死）",
+        summary: "按目标项目知识库读取当前时区与重置时间，核对跨点切换、断线重连、客户端倒计时与重复领取防重。",
+        assignedBotIds: ["b-qa", "b-code"],
+        versions: [
+          { ver: "v1.1", content: "# 跨天重置检查清单\n1. 从当前项目知识库读取生效时区与重置时刻（禁止硬编码 00:00 或 05:00）\n2. 验证重置前 1 分钟 → 重置后 1 分钟边界状态\n3. 验证切日瞬间断线重连，客户端缓存强制刷新\n4. 连续触发两次领取请求，核对服务端幂等防重" },
+          { ver: "v1.0", content: "# 跨天重置检查清单（旧版）\n1. 读取项目重置时间\n2. 验证跨点切换\n3. 验证重复领取" },
+        ],
+        importedFromExtId: null,
+      },
+      {
+        id: "s-amo-2",
+        name: "抽卡概率边界校验（草稿）",
+        scope: "supercards",
+        status: "draft",
+        version: "v0.1-draft",
+        origin: "由 测试阿测 提炼草稿（尚未验证，不可分配）",
+        summary: "对 10 连保底与免费抽卡计数交界场景生成离线边界用例。",
+        assignedBotIds: [],
+        versions: [
+          { ver: "v0.1-draft", content: "# 抽卡概率边界校验（草稿）\n适用：含保底机制的抽卡模块\n检查项：\n- 第 9 抽免费抽是否推进保底计数\n- 重置后首次免费抽是否保留旧保底进度" },
+        ],
+        importedFromExtId: null,
+      },
+    ],
+    externalSkills: [
+      {
+        id: "s-ext-1",
+        name: "unity-ui-check",
+        scope: "supercards",
+        path: "SuperCards/.agents/skills/unity-ui-check/SKILL.md",
+        available: true,
+        referencedByBotIds: ["b-code"],
+        importedAmoId: null,
+        summary: "检查 UGUI 倒计时文本截断、多分辨率安全区与 Canvas 重建开销。",
+        content: "# unity-ui-check（外部原件 v1）\n1. 核对 1280x800 与 1440x900 下倒计时文字无换行溢出\n2. 检查每秒刷新是否触发整棵 Canvas 重建",
+        externalUpdated: false,
+        updatedContent: "# unity-ui-check（外部原件 v2 · 已更新）\n1. 核对 1280x800 与 1440x900 下倒计时文字无换行溢出\n2. 检查每秒刷新是否触发整棵 Canvas 重建\n3. 新增：检查暗色与浅色皮肤下对比度不低于 4.5:1",
+      },
+      {
+        id: "s-ext-2",
+        name: "supercards-table-lint",
+        scope: "supercards",
+        path: "SuperCards/.agents/skills/supercards-table-lint/SKILL.md",
+        available: false,
+        unavailableReason: "外部原文件缺失（路径未找到 SKILL.md），当前不可用",
+        referencedByBotIds: [],
+        importedAmoId: null,
+        summary: "校验 JSON 配置表字段类型与时区格式。",
+        content: "",
+        externalUpdated: false,
+      },
+      {
+        id: "s-ext-3",
+        name: "release-notes-helper",
+        scope: "common",
+        path: "~/.agents/skills/release-notes-helper/SKILL.md",
+        available: true,
+        referencedByBotIds: ["b-lead"],
+        importedAmoId: null,
+        summary: "按任务验收结果整理简洁的中文更新说明，避免暴露内部路径。",
+        content: "# release-notes-helper\n1. 提取用户可见变化\n2. 去除内部文件绝对路径与测试数据",
+        externalUpdated: false,
+        updatedContent: "# release-notes-helper（外部更新）\n1. 提取用户可见变化\n2. 去除内部文件绝对路径与测试数据\n3. 新增：按模块分组输出",
+      },
+    ],
+    botMemories: {
+      "b-plan": [
+        { id: "mem-1", projectId: "supercards", title: "SuperCards 讨论输出偏好", content: "每次分析抽卡或活动改动，先给玩家体感，再给服务端与配置表联动点。", promotedKbId: null },
+        { id: "mem-2", projectId: "common", title: "跨群发言习惯", content: "先说结论再列依据，避免长篇铺垫。", promotedKbId: null },
+      ],
+      "b-code": [
+        { id: "mem-3", projectId: "supercards", title: "SuperCards 切日代码位置", content: "GachaResetService 依赖统一时钟接口，切日测试必须走 mock clock 而非系统时间。", promotedKbId: null },
+      ],
+      "b-qa": [
+        { id: "mem-4", projectId: "supercards", title: "上次漏查跨天重连的教训", content: "12-19 回归时未测「04:59 在线跨过 05:00 后断线重连」，导致客户端倒计时滞后。以后凡涉及跨天改动必须补测该项。", promotedKbId: null },
+        { id: "mem-5", projectId: "gunbean", title: "GunBean 贴图命名规律", content: "怪物使用 monster_ 前缀贴图，背景水波使用 water_ 前缀。", promotedKbId: null },
+      ],
+      "b-lead": [
+        { id: "mem-6", projectId: "supercards", title: "方案卡确认纪律", content: "方案范围或目标项目发生变化时，自动作废旧确认并重新请用户核对。", promotedKbId: null },
+      ],
+      "b-arch": [
+        { id: "mem-7", projectId: "common", title: "跨项目解耦原则", content: "通用方法写入技能库，各项目不同的时间点和数值留在各自知识库。", promotedKbId: null },
+      ],
+    },
+  };
+}
+
+let state = createInitialState();
+let undoStack = [];
+let toastTimer = null;
+
+function pushUndo(label) {
+  const snap = JSON.parse(JSON.stringify(state));
+  snap.modal = null;
+  undoStack.push({ label, snap });
+  if (undoStack.length > 20) undoStack.shift();
+}
+function undoLast() {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  const keepTheme = state.theme;
+  state = prev.snap;
+  state.theme = keepTheme;
+  document.documentElement.dataset.theme = state.theme;
+  render();
+  showToast(`已回退：${prev.label}`);
+}
+function showToast(text, opts = {}) {
+  const root = document.getElementById("toast-root");
+  const cls = opts.type ? `toast ${opts.type}` : "toast";
+  const undoBtn = opts.undo ? `<button type="button" class="btn btn-xs" data-action="undo-last">${ICONS.rotateCcw}撤销</button>` : "";
+  root.innerHTML = `<div class="${cls}"><span>${esc(text)}</span>${undoBtn}</div>`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { root.innerHTML = ""; }, opts.undo ? 5500 : 3200);
+}
+
+// ===== 辅助查询 =====
+const getProject = (id) => state.projects.find((p) => p.id === id);
+const getBot = (id) => state.bots.find((b) => b.id === id);
+const getGroup = (id) => state.groups.find((g) => g.id === id);
+const getKb = (id) => state.kbItems.find((k) => k.id === id);
+const hasProjectAccess = (projectId) => !projectId || projectId === "common" || !!getProject(projectId)?.userHasAccess;
+const countConflicts = (projectId = null) => state.kbItems.filter((k) => k.status === "conflict" && hasProjectAccess(k.projectId) && (!projectId || k.projectId === projectId)).length;
+const countVisibleKb = () => state.kbItems.filter((k) => hasProjectAccess(k.projectId)).length;
+const countDraftSkills = () => state.amoSkills.filter((s) => s.status === "draft").length;
+function projectName(id) { return id ? (getProject(id)?.name || id) : "未指定项目"; }
+function activeComposerProject(group) {
+  const ov = state.composerProjectOverride[group.id];
+  return ov === null || ov === undefined ? group.defaultProjectId : ov;
+}
+
+// ===== 顶栏渲染 =====
+function renderTopBar() {
+  let crumbHtml = "";
+  if (state.route.view === "group") {
+    const g = getGroup(state.route.id);
+    const people=g.memberIds.map(getBot).filter(Boolean);
+    crumbHtml = `<div class="group-title-wrap">${renderGroupAvatar(people,32)}
+      <div class="group-title-text"><h1>${esc(g.name)}</h1><small>${people.length} 位成员 · ${g.defaultProjectId ? '默认项目 '+esc(projectName(g.defaultProjectId)) : '按消息选择项目'}</small></div>
+    </div>`;
+  } else if (state.route.view === "kb") {
+    const scopeText = state.kbFilter === "all" ? "全部范围" : state.kbFilter === "common" ? "公共通用" : projectName(state.kbFilter);
+    crumbHtml = `<span>知识库</span>${ICONS.chevron}<strong>${esc(scopeText)}</strong>`;
+  } else if (state.route.view === "skills") {
+    crumbHtml = `<span>技能库</span>${ICONS.chevron}<strong>${state.skillTab === "amo" ? "AMO 自有技能" : "外部技能（扫描与导入）"}</strong>`;
+  } else if (state.route.view === "bot") {
+    const b = getBot(state.route.id);
+    crumbHtml = `<span>机器人详情</span>${ICONS.chevron}<strong>${esc(b.name)}</strong><span class="tag">${esc(b.role)}</span>`;
+  } else if (state.route.view === "project") {
+    const p = getProject(state.route.id);
+    crumbHtml = `<span>项目</span>${ICONS.chevron}<strong>${esc(p.name)}</strong>`;
+  }
+
+  return `<header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M3 25 13 6q3-5 6 0l10 19H21L16 15l-5 10Z" fill="currentColor"/><circle cx="16" cy="25" r="3" fill="white"/></svg>
+      <span class="brand-name">AMO Studio</span>
+      <span class="demo-pill" title="全部数据均为本地内存模拟，不会访问网络或修改本地文件">原型 02</span>
+    </div>
+    <span class="topbar-sep"></span>
+    <div class="topbar-crumb">${crumbHtml}</div>
+    <div class="spacer"></div>
+    <div class="topbar-actions">
+      ${state.route.view === "group" ? `<button type="button" class="btn btn-xs ${state.asideOpen ? "btn-soft" : ""}" data-action="toggle-aside" data-testid="btn-toggle-aside" aria-expanded="${state.asideOpen}" aria-controls="group-info">${ICONS.panelRight} 群信息</button>` : ""}
+      ${undoStack.length ? `<button type="button" class="btn btn-xs" data-action="undo-last" title="回退上一步演示操作">${ICONS.rotateCcw}撤销上一步</button>` : ""}
+      <button type="button" class="btn btn-xs" data-action="toggle-theme" data-testid="toggle-theme" title="切换浅色/深色主题">
+        ${state.theme === "light" ? ICONS.moon + "深色" : ICONS.sun + "浅色"}
+      </button>
+      <button type="button" class="btn btn-xs" data-action="reset-demo" data-testid="reset-demo" title="将全部演示数据恢复到初始状态">
+        ${ICONS.rotateCcw}重置演示
+      </button>
+    </div>
+  </header>`;
+}
+
+// ===== 左侧导航渲染（清晰区分群组、知识库、技能库、项目直达与机器人记忆入口） =====
+function renderSidebar() {
+  const conflicts = countConflicts();
+  const drafts = countDraftSkills();
+  return `<aside class="scope-nav" aria-label="主导航">
+    <div class="nav-scroll">
+      <section class="nav-section">
+        <div class="nav-heading"><span>协作群组</span></div>
+        ${state.groups.map((g) => {
+          const active = state.route.view === "group" && state.route.id === g.id;
+          const members = g.memberIds.map(getBot).filter(Boolean);
+          const sub = WORK_MODES[g.workMode].short;
+          return `<button type="button" class="nav-item ${active ? "active" : ""}" data-action="nav" data-view="group" data-id="${esc(g.id)}" data-testid="nav-group-${esc(g.id)}">
+            ${renderGroupAvatar(members, 23)}
+            <span class="nav-item-label">${esc(g.name)}<span class="nav-sub">${esc(sub)}</span></span>
+          </button>`;
+        }).join("")}
+      </section>
+
+      <section class="nav-section">
+        <div class="nav-heading"><span>共享资源</span></div>
+        <button type="button" class="nav-item ${state.route.view === "kb" ? "active" : ""}" data-action="nav" data-view="kb" data-id="all" data-testid="nav-kb">
+          ${ICONS.book}
+          <span class="nav-item-label">知识库</span>
+          ${conflicts ? `<span class="nav-badge warn" data-testid="nav-kb-conflict-badge">${conflicts} 冲突</span>` : `<span class="nav-badge">${countVisibleKb()}</span>`}
+        </button>
+        <button type="button" class="nav-item ${state.route.view === "skills" ? "active" : ""}" data-action="nav" data-view="skills" data-id="amo" data-testid="nav-skills">
+          ${ICONS.puzzle}
+          <span class="nav-item-label">技能库</span>
+          ${drafts ? `<span class="nav-badge accent">${drafts} 草稿</span>` : `<span class="nav-badge">${state.amoSkills.length}</span>`}
+        </button>
+      </section>
+
+      <section class="nav-section">
+        <div class="nav-heading"><span>项目</span></div>
+        ${state.projects.map((p) => {
+          const active = state.route.view === "project" && state.route.id === p.id;
+          const pConf = countConflicts(p.id);
+          return `<button type="button" class="nav-item ${active ? "active" : ""}" data-action="nav" data-view="project" data-id="${esc(p.id)}" data-testid="nav-project-${esc(p.id)}">
+            ${ICONS.folder}
+            <span class="nav-item-label">${esc(p.name)}</span>
+            ${!p.userHasAccess ? `<span class="nav-badge">无权</span>` : pConf ? `<span class="nav-dot warn" title="有待裁定知识冲突"></span>` : `<span class="nav-dot running" title="规则已生效"></span>`}
+          </button>`;
+        }).join("")}
+      </section>
+
+      <section class="nav-section">
+        <div class="nav-heading"><span>机器人记忆</span></div>
+        ${state.bots.slice(0, 4).map((b) => {
+          const active = state.route.view === "bot" && state.route.id === b.id;
+          const memCount = (state.botMemories[b.id] || []).length;
+          return `<button type="button" class="nav-item ${active ? "active" : ""}" data-action="open-bot" data-bot-id="${esc(b.id)}" data-testid="nav-bot-${esc(b.id)}">
+            ${renderBotAvatar(b, 26, false)}
+            <span class="nav-item-label">${esc(b.name)}</span>
+            <span class="nav-badge">${memCount}</span>
+          </button>`;
+        }).join("")}
+      </section>
+    </div>
+    <div class="nav-footer">
+      <div class="nav-footer-row"><span>离线演示 · 仅本地模拟</span></div>
+    </div>
+  </aside>`;
+}
+
+// ===== 群聊：参考资料折叠区（保留历史发言快照，不篡改已发消息依据） =====
+function renderRefsBox(msg) {
+  if (!msg.refs) return "";
+  const open = !!state.expandedRefs[msg.id];
+  const readItems = msg.refs.readKbIds.map(getKb).filter(Boolean);
+  const hitItems = msg.refs.hitKbIds.map(getKb).filter(Boolean);
+  const conflictIds = msg.refs.excludedConflictIds || [];
+  const conflictItems = conflictIds.map(getKb).filter(Boolean);
+  const skills = (msg.refs.skillIds || []).map((id) => state.amoSkills.find((s) => s.id === id)).filter(Boolean);
+  const stillUnresolved = conflictItems.filter((k) => k.status === "conflict");
+  const resolvedLater = conflictItems.filter((k) => k.status === "active");
+
+  return `<div class="refs-box">
+    <button type="button" class="refs-toggle" data-action="toggle-refs" data-msg-id="${esc(msg.id)}" data-testid="refs-toggle-${esc(msg.id)}" aria-expanded="${open}">
+      ${open ? ICONS.chevronDown : ICONS.chevron}
+      <span>本次参考　${readItems.length} 条已读知识 · ${skills.length} 项技能${conflictItems.length ? ` · ${conflictItems.length} 条冲突已排除` : ""}</span>
+    </button>
+    ${open ? `<div class="refs-list" data-testid="refs-list-${esc(msg.id)}">
+      ${readItems.map((k) => !hasProjectAccess(k.projectId)
+        ? `<div class="ref-row"><span class="ref-state excluded">无权访问</span><span>${esc(projectName(k.projectId))} 知识条目已隐藏</span></div>`
+        : `<div class="ref-row">
+        <span class="ref-state read">已读取</span>
+        <button type="button" class="link-btn" data-action="open-kb-item" data-project-id="${esc(k.projectId)}">${esc(k.title)}（v1 · 发言时生效）</button>
+        <span style="color:var(--text-faint)">${esc(k.sourceRef)}</span>
+      </div>`).join("")}
+      ${stillUnresolved.map((k) => !hasProjectAccess(k.projectId)
+        ? `<div class="ref-row"><span class="ref-state excluded">无权访问</span><span>${esc(projectName(k.projectId))} 冲突条目已隐藏</span></div>`
+        : `<div class="ref-row">
+        <span class="ref-state excluded">未决冲突 · 已排除</span>
+        <span>${esc(k.title)}（发言时未裁定，不作依据）</span>
+        <button type="button" class="link-btn" data-action="open-kb-item" data-project-id="${esc(k.projectId)}" data-testid="jump-resolve-conflict">去知识库裁定</button>
+      </div>`).join("")}
+      ${resolvedLater.map((k) => !hasProjectAccess(k.projectId)
+        ? `<div class="ref-row"><span class="ref-state excluded">无权访问</span><span>${esc(projectName(k.projectId))} 历史条目已隐藏</span></div>`
+        : `<div class="ref-row">
+        <span class="ref-state hit">历史标记 · 发言时排除</span>
+        <span>${esc(k.title)}（发言时未决未引用；后续已裁定为 v${k.version}，新消息将按现行版本引用）</span>
+        <button type="button" class="link-btn" data-action="open-kb-item" data-project-id="${esc(k.projectId)}">查看现行规则</button>
+      </div>`).join("")}
+      ${hitItems.map((k) => !hasProjectAccess(k.projectId)
+        ? `<div class="ref-row"><span class="ref-state excluded">无权访问</span><span>${esc(projectName(k.projectId))} 检索条目已隐藏</span></div>`
+        : `<div class="ref-row">
+        <span class="ref-state hit">检索到（未读全文）</span>
+        <button type="button" class="link-btn" data-action="open-kb-item" data-project-id="${esc(k.projectId)}">${esc(k.title)}（v${k.version}）</button>
+      </div>`).join("")}
+      ${(msg.refs.experiences || []).map((ex) => `<div class="ref-row">
+        <span class="ref-state read">允许显示的经验</span>
+        <span>${esc(ex)}</span>
+      </div>`).join("")}
+      ${skills.map((s) => `<div class="ref-row">
+        <span class="ref-state skill">已使用技能</span>
+        <button type="button" class="link-btn" data-action="nav" data-view="skills" data-id="amo">${esc(s.name)}（${esc(s.version)}）</button>
+      </div>`).join("")}
+      <div class="ref-note">按项目与权限过滤；私人记忆原文不在群内展示。</div>
+    </div>` : ""}
+  </div>`;
+}
+
+// ===== 群聊：跨群邀请协作区 =====
+function renderInvites(group, msg) {
+  if (!msg.invites || !msg.invites.length) return "";
+  return `<div class="invite-thread">
+    ${msg.invites.map((inv) => {
+      const lead = getBot(inv.leadBotId);
+      return `<div class="invite-banner ${inv.revoked ? "revoked" : ""}" data-testid="invite-banner-${esc(inv.id)}">
+        <div>
+          <strong>${inv.revoked ? "临时邀请已撤销" : "临时协作进行中"} · ${esc(inv.targetLabel)}</strong>
+          <span style="margin-left:6px;color:var(--text-dim)">项目：${esc(projectName(inv.projectId))} · 范围：${esc(inv.scopeNote)} · 操作：仅本次讨论（只读）</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          ${inv.revoked
+            ? `<button type="button" class="btn btn-xs" data-action="restore-invite" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-invite-id="${esc(inv.id)}">重新邀请</button>`
+            : `<button type="button" class="btn btn-xs btn-danger-soft" data-action="revoke-invite" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-invite-id="${esc(inv.id)}" data-testid="revoke-invite-btn">撤销临时邀请</button>`}
+        </div>
+      </div>
+      <div class="msg-bot-card" style="padding:9px 12px">
+        <div class="msg-bot-head">
+          ${renderBotAvatar(lead, 24)}
+          <span class="msg-bot-name">${esc(lead.name)}</span>
+          <span class="role-tag ${inv.revoked ? "revoked" : "guest"}">${inv.revoked ? "临时访问已收回 · 保留交付意见" : `受邀汇总 · ${esc(inv.targetLabel)}`}</span>
+        </div>
+        <div class="msg-body">${inv.replyHtml}</div>
+      </div>`;
+    }).join("")}
+  </div>`;
+}
+
+// ===== 群聊：内联方案卡（严格校验项目访问权、KB-02 冲突与生效口径、档位 vs 实际权限、改版失效） =====
+function evaluatePlanGate(group, msg) {
+  const plan = msg.plan;
+  const mode = group.workMode;
+  const perm = ACTUAL_PERMS[group.actualPerm];
+  const projectAccessOk = hasProjectAccess(plan.projectId);
+  const projectMismatch = msg.projectId !== plan.projectId;
+  const kb2 = plan.projectId === "supercards" ? getKb("kb-2") : null;
+  const ruleConflict = !!(kb2 && kb2.status === "conflict");
+  const ruleMismatch = !!(kb2 && kb2.status === "active" && kb2.activeRuleKey !== "05:00");
+  const invalidated = plan.invalidatedFrom !== null && plan.confirmedVersion !== plan.version;
+
+  let canStart = true;
+  let blockReason = "";
+  let blockLevel = "";
+
+  if (!projectAccessOk) {
+    canStart = false;
+    blockReason = `当前无权访问 ${projectName(plan.projectId)}，系统已拦截开工与规则写入。`;
+    blockLevel = "error";
+  } else if (projectMismatch) {
+    canStart = false;
+    blockReason = `消息项目已改为「${projectName(msg.projectId)}」，与方案目标「${projectName(plan.projectId)}」不符。`;
+    blockLevel = "error";
+  } else if (ruleConflict) {
+    canStart = false;
+    blockReason = "KB-02「免费抽卡每日重置时间」尚未裁定，须先采用 05:00 后才可确认开工。";
+    blockLevel = "warn";
+  } else if (ruleMismatch) {
+    canStart = false;
+    blockReason = "现行规则仍为 v1（00:00），与本 05:00 方案冲突，无法执行。请重新裁定为 05:00。";
+    blockLevel = "error";
+  } else if (!perm.canWrite) {
+    canStart = false;
+    blockReason = `${perm.reason}（切换群工作方式不会绕过实际权限）`;
+    blockLevel = "error";
+  } else if (mode === "readonly" && !plan.singleTurnWriteOverride) {
+    canStart = false;
+    blockReason = "群方式为「只分析和复核」，同意方案仍保持只读。";
+    blockLevel = "warn";
+  }
+
+  return { canStart, blockReason, blockLevel, projectAccessOk, projectMismatch, ruleConflict, ruleMismatch, invalidated, perm, mode };
+}
+
+function renderPlanCard(group, msg) {
+  const plan = msg.plan;
+  const gate = evaluatePlanGate(group, msg);
+  const lead = getBot(plan.leadId);
+  const owners = plan.owners.map(getBot).filter(Boolean);
+  const kb2 = getKb("kb-2");
+  const ruleIs05 = !!(kb2 && kb2.status === "active" && kb2.activeRuleKey === "05:00");
+
+  let statusText = "待用户确认";
+  let statusCls = "ready";
+  let cardCls = "";
+  if (plan.execState === "done") { statusText = `v${plan.version} 已验收`; statusCls = "done"; cardCls = "done"; }
+  else if (plan.execState === "review") { statusText = `v${plan.version} 待验收`; statusCls = "running"; cardCls = "review"; }
+  else if (plan.execState === "executing") { statusText = `v${plan.version} 执行中`; statusCls = "running"; cardCls = "executing"; }
+  else if (!gate.projectAccessOk || gate.ruleMismatch) { statusText = "规则或权限阻断"; statusCls = "invalid"; cardCls = "invalidated"; }
+  else if (gate.ruleConflict) { statusText = "等待确认时间"; statusCls = "invalid"; cardCls = "invalidated"; }
+  else if (gate.invalidated) { statusText = `v${plan.invalidatedFrom} 确认已失效 · 待重确 v${plan.version}`; statusCls = "invalid"; cardCls = "invalidated"; }
+
+  return `<div class="plan-card ${cardCls}" data-testid="inline-plan-card">
+    <div class="plan-head">
+      <div class="plan-head-left">
+        <span class="plan-ver" data-testid="plan-version">方案 v${plan.version}</span>
+        <strong>${esc(plan.title)}</strong>
+        <span class="tag blue">${ICONS.folder} ${esc(projectName(plan.projectId))}</span>
+      </div>
+      <span class="plan-status ${statusCls}" data-testid="plan-status">${esc(statusText)}</span>
+    </div>
+
+    <div class="plan-body">
+      ${!gate.projectAccessOk ? `<div class="plan-notice error" data-testid="plan-access-denied-banner">
+        <span>${ICONS.lock} 当前账号无权访问 ${esc(projectName(plan.projectId))}，已阻止规则裁定与代码开工。</span>
+        <button type="button" class="btn btn-xs" data-action="nav" data-view="project" data-id="${esc(plan.projectId)}">查看项目权限</button>
+      </div>` : ""}
+
+      ${gate.invalidated ? `<div class="plan-notice warn" data-testid="plan-invalidated-banner">
+        <span>${ICONS.alert} 方案已改版为 <strong>v${plan.version}</strong>，旧版 v${plan.invalidatedFrom} 确认已失效，请重新确认。</span>
+      </div>` : ""}
+
+      ${gate.projectAccessOk && gate.ruleConflict ? `<div class="rule-compare" data-testid="plan-conflict-banner">
+        <div class="hour">现行 <strong>00:00</strong></div>
+        <svg width="32" height="16" viewBox="0 0 32 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 8H29M22 2l7 6-7 6"/></svg>
+        <div class="hour next">提议 <strong>05:00</strong></div>
+        <span style="font-size:12px;color:var(--text-faint)">UTC+8</span>
+        <button type="button" class="link-btn" data-action="open-kb-item" data-project-id="supercards">${ICONS.book} 对照原规则 ${ICONS.chevron}</button>
+        ${msg.autoDecision && msg.autoDecision.status !== "undone" ? `<button type="button" class="btn btn-ghost" data-action="undo-decision" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">撤销登记</button>` : ""}
+      </div>` : ""}
+
+      ${gate.projectAccessOk && gate.ruleMismatch ? `<div class="plan-notice error" data-testid="plan-rule-mismatch-banner">
+        <span>${ICONS.alert} <strong>阻断：</strong>现行规则已保留/回退为 v1（00:00），不能执行本 05:00 方案。</span>
+        <button type="button" class="btn btn-xs btn-warn" data-action="reopen-kb-conflict-and-go" data-kb-id="kb-2" data-testid="btn-reopen-rule-from-plan">重新裁定规则</button>
+      </div>` : ""}
+
+      <div class="plan-grid">
+
+        <div class="plan-field">
+          <span class="plan-field-label">负责人与分工</span>
+          <span class="plan-field-val" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="display:inline-flex;align-items:center;gap:4px">${renderBotAvatar(lead, 20)}<strong>${esc(lead.name)}</strong><small style="color:var(--text-faint)">(汇总)</small></span>
+            ${owners.map((b) => `<span style="display:inline-flex;align-items:center;gap:4px">${renderBotAvatar(b, 20)}${esc(b.name)}</span>`).join("")}
+          </span>
+        </div>
+        <div class="plan-field" style="grid-column: 1 / -1">
+          <span class="plan-field-label">验收标准</span>
+          <span class="plan-field-val">${esc(plan.verify)}</span>
+        </div>
+        <details><summary>改动范围</summary><div class="plan-field-val mono">${esc(plan.scope)}</div></details>
+      </div>
+
+      ${ruleIs05 && plan.ruleSavedVersion === plan.version && plan.execState === "idle" ? `<div class="plan-notice ok" data-testid="rule-saved-banner">
+        <span>${ICONS.check} 已裁定并仅保存 05:00 规则（v${kb2.version} 生效），未触发开工。</span>
+        <button type="button" class="btn btn-xs" data-action="undo-save-rule" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">撤回裁定</button>
+      </div>` : ""}
+
+      ${group.workMode === "readonly" && plan.execState === "idle" ? `<label class="plan-override-row" data-testid="readonly-override-box">
+        <input type="checkbox" data-action="toggle-single-override" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" ${plan.singleTurnWriteOverride ? "checked" : ""} />
+        <span><strong>单次例外：</strong>本次由机器人改代码（仍须核对模拟权限：${esc(gate.perm.label)}）</span>
+      </label>` : ""}
+
+      ${plan.execState === "executing" ? `<div class="delivery-box" data-testid="plan-executing-box">
+        <div class="delivery-head">
+          <span>按已确认方案 v${plan.version} 执行中（演示）</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-xs btn-primary" data-action="advance-exec" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-advance-review">模拟完成并提交验收</button>
+            <button type="button" class="btn btn-xs" data-action="cancel-exec" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">中止并退回</button>
+          </div>
+        </div>
+        <div class="check-list">
+          <div class="check-item">${renderBotAvatar(getBot("b-code"), 18)} <span>程序阿码：已更新 GachaResetService 切日逻辑与倒计时</span></div>
+          <div class="check-item">${renderBotAvatar(getBot("b-qa"), 18)} <span>测试阿测：正在运行跨点边界、断线重连与防重回归…</span></div>
+        </div>
+      </div>` : ""}
+
+      ${(plan.execState === "review" || plan.execState === "done") ? `<div class="delivery-box" data-testid="plan-delivery-box">
+        <div class="delivery-head">
+          <span>${ICONS.check} ${plan.execState === "done" ? `已验收通过 · 方案 v${plan.version}` : `主控大明已汇总结果与验证证据，等你验收`}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${plan.execState === "review" ? `
+              <button type="button" class="btn btn-xs btn-primary" data-action="accept-delivery" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-accept-delivery">验收通过</button>
+              <button type="button" class="btn btn-xs" data-action="reject-delivery" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">退回修改</button>
+            ` : `
+              <button type="button" class="btn btn-xs" data-action="reopen-delivery" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">撤回验收</button>
+            `}
+            ${plan.skillExtractedId
+              ? `<button type="button" class="btn btn-xs btn-soft" data-action="nav" data-view="skills" data-id="amo" data-testid="btn-goto-extracted-skill">已提炼草稿 · 去技能库验证</button>`
+              : `<button type="button" class="btn btn-xs btn-soft" data-action="extract-skill-draft" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-extract-skill">${ICONS.spark} 提炼为复用技能草稿</button>`}
+          </div>
+        </div>
+        <div class="check-list">
+          <div class="check-item">${ICONS.check} <span>04:59 → 05:01 跨点切换与服务端幂等防重通过（演示证据）</span></div>
+          <div class="check-item">${ICONS.check} <span>断线重连后倒计时与剩余免费次数刷新通过</span></div>
+        </div>
+      </div>` : ""}
+    </div>
+
+    <div class="plan-footer">
+      <div class="plan-gate-hint ${!gate.canStart && plan.execState === "idle" ? "blocked" : ""}" data-testid="plan-gate-hint">
+        ${plan.execState !== "idle"
+          ? `${ICONS.lock} 已锁定确认版本 v${plan.version}`
+          : !gate.canStart
+            ? `${ICONS.lock} ${gate.ruleConflict && gate.projectAccessOk && !gate.projectMismatch ? "先确认规则，再决定是否开工" : esc(gate.blockReason)}`
+            : `${ICONS.shield} 规则 v${kb2.version}（05:00）已生效 · ${esc(WORK_MODES[group.workMode].short)} · ${esc(gate.perm.label)}`}
+      </div>
+      <div class="plan-actions">
+        <button type="button" class="btn btn-xs" data-action="revise-plan" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-revise-plan" ${gate.projectAccessOk ? "" : "disabled"}>
+          调整范围
+        </button>
+        ${!ruleIs05 && plan.execState === "idle" ? `<button type="button" class="btn btn-xs ${gate.ruleConflict ? "btn-primary" : ""}" data-action="save-rule-only" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-save-rule-only" ${!gate.projectAccessOk || ruleIs05 ? "disabled" : ""}>
+          ${ruleIs05 ? `规则 v${kb2.version} 已生效` : gate.ruleMismatch ? "重新裁定规则（不开工）" : "仅确认规则"}
+        </button>` : ""}
+        ${plan.execState === "idle" ? `<button type="button" class="btn btn-xs btn-primary" data-action="confirm-start-plan" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-confirm-start" ${gate.canStart ? "" : "disabled"}>
+          确认 v${plan.version} 并开工
+        </button>` : ""}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ===== 视图 1：群聊协作主屏 =====
+function renderGroupView(group) {
+  const members = group.memberIds.map(getBot).filter(Boolean);
+  const perm = ACTUAL_PERMS[group.actualPerm];
+  const compProject = activeComposerProject(group);
+  const allInvites = group.messages.flatMap((m) => (m.invites || []).map((inv) => ({ msgId: m.id, ...inv })));
+  const activeInvites = allInvites.filter((i) => !i.revoked);
+
+  return `
+    ${group.defaultProjectId && !hasProjectAccess(group.defaultProjectId) ? `<div class="policy-alert error" data-testid="project-access-block-banner">
+      ${ICONS.lock} <span><strong>无权访问 ${esc(projectName(group.defaultProjectId))}：</strong>已拦截该项目知识检索、规则裁定与开工操作。</span>
+    </div>` : !perm.canWrite ? `<div class="policy-alert error" data-testid="perm-block-banner">
+      ${ICONS.lock} <span><strong>模拟权限限制：</strong>${esc(perm.reason)} 仅可讨论或定规则，开工已拦截。</span>
+    </div>` : group.workMode === "readonly" ? `<div class="policy-alert" data-testid="mode-readonly-banner">
+      ${ICONS.shield} <span><strong>只分析和复核：</strong>同意方案仍不改代码，需勾选单次例外并核对可写权限。</span>
+    </div>` : ""}
+
+    <div class="chat-split">
+      <div class="chat-column">
+        <div class="chat-timeline" id="chat-timeline">
+          ${group.messages.map((msg) => renderMessageBlock(group, msg)).join("")}
+        </div>
+
+        <div class="composer-area">
+          <div class="composer-bar">
+            <div class="policy-group" style="height:25px">
+              <span class="policy-label">${ICONS.folder} 本次项目</span>
+              <select class="policy-select" data-action="change-composer-project" data-group-id="${esc(group.id)}" data-testid="select-composer-project" aria-label="本次消息项目">
+                <option value="" ${!compProject ? "selected" : ""}>未指定（自动判断）</option>
+                ${state.projects.map((p) => `<option value="${esc(p.id)}" ${compProject === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+              </select>
+            </div>
+            <span style="font-size:11.5px;color:var(--text-faint)"></span>
+            <button type="button" class="quick-chip" data-action="quick-send" data-group-id="${esc(group.id)}" data-preset="ask-uncertain" data-testid="quick-uncertain">项目待定</button>
+            <button type="button" class="quick-chip" data-action="quick-send" data-group-id="${esc(group.id)}" data-preset="multi-project" data-testid="quick-multi">跨项目对比</button>
+            <button type="button" class="quick-chip" data-action="quick-send" data-group-id="${esc(group.id)}" data-preset="say-do-it" data-testid="quick-do-it">按方案做</button>
+          </div>
+          <form class="composer-box" data-action="send-message" data-group-id="${esc(group.id)}">
+            <textarea class="composer-input" rows="1" id="composer-input" data-testid="composer-input" aria-label="群消息" placeholder="输入消息或交代任务，Shift + Enter 换行">${esc(state.composerDrafts[group.id] || "")}</textarea>
+            <button type="submit" class="btn btn-primary" data-testid="btn-send-msg">${ICONS.send} 发送</button>
+          </form>
+        </div>
+      </div>
+
+      <aside id="group-info" class="group-aside ${state.asideOpen ? "" : "hidden"}" aria-label="群信息与协作状态">
+        <div class="aside-card policy-bar" role="group" aria-label="群组设置" data-testid="policy-bar">
+          <h3>群设置</h3>
+          <div class="policy-field" title="专用群选一次，专家群通常留空">
+            <span class="policy-label">${ICONS.folder} 默认项目</span>
+            <select class="policy-select" data-action="change-group-project" data-group-id="${esc(group.id)}" data-testid="select-default-project" aria-label="群默认项目">
+              <option value="" ${!group.defaultProjectId ? "selected" : ""}>留空（按消息判断）</option>
+              ${state.projects.map((p) => `<option value="${esc(p.id)}" ${group.defaultProjectId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+            </select>
+          </div>
+
+          <div class="policy-field" title="选择交办后何时需要确认，仍受执行权限限制">
+            <span class="policy-label">${ICONS.sliders} 我交代任务后</span>
+            <select class="policy-select" data-action="change-work-mode" data-group-id="${esc(group.id)}" data-testid="select-work-mode" aria-label="群工作方式">
+              ${Object.entries(WORK_MODES).map(([k, v]) => `<option value="${k}" ${group.workMode === k ? "selected" : ""}>${esc(v.label)}</option>`).join("")}
+            </select>
+          </div>
+
+          <div class="policy-field" title="模拟当前会话/渠道实际权限，与工作方式分开校验">
+            <span class="policy-label">${ICONS.shield} 模拟权限</span>
+            <span class="perm-badge ${perm.cls}" data-testid="actual-perm-badge">${perm.canWrite ? ICONS.check : ICONS.lock} ${perm.canWrite ? "可写" : "只读锁定"}</span>
+            <select class="policy-select" data-action="change-actual-perm" data-group-id="${esc(group.id)}" data-testid="select-actual-perm" aria-label="模拟权限">
+              ${Object.entries(ACTUAL_PERMS).map(([k, v]) => `<option value="${k}" ${group.actualPerm === k ? "selected" : ""}>${esc(v.label)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="aside-card">
+          <h3><span>群成员</span><span>${members.length}</span></h3>
+          ${members.map((b) => `<button type="button" class="member-row" data-action="open-bot" data-bot-id="${esc(b.id)}">
+            ${renderBotAvatar(b, 32, false)}
+            <div class="member-info"><strong>${esc(b.name)}</strong><small>${esc(b.role)}</small></div>
+            ${ICONS.chevron}
+          </button>`).join("")}
+        </div>
+
+        <div class="aside-card">
+          <h3><span>临时协作</span><span>${activeInvites.length}</span></h3>
+          ${activeInvites.length ? activeInvites.map((inv) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px">
+            <span><strong>${esc(inv.targetLabel)}</strong><small style="display:block;color:var(--text-faint)">仅本次摘要 · 只读</small></span>
+            <button type="button" class="btn btn-xs btn-danger-soft" data-action="revoke-invite" data-group-id="${esc(group.id)}" data-msg-id="${esc(inv.msgId)}" data-invite-id="${esc(inv.id)}">撤销</button>
+          </div>`).join("") : `<div style="font-size:12px;color:var(--text-faint)">可从讨论消息邀请专家或团队。</div>`}
+        </div>
+
+        <div class="aside-card">
+          <h3><span>项目知识</span></h3>
+          ${group.defaultProjectId ? (() => {
+            const proj = getProject(group.defaultProjectId);
+            return `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;cursor:pointer">
+              <span>${esc(proj.name)} 自动记录已确认的决定</span>
+              <input type="checkbox" data-action="toggle-project-autorecord" data-project-id="${esc(proj.id)}" ${proj.autoRecord ? "checked" : ""} />
+            </label>
+            <div style="font-size:11.5px;color:var(--text-faint)">遇到冲突时，等你确认再更新。</div>`;
+          })() : `<div style="font-size:12px;color:var(--text-faint)">当前群未绑定默认项目，记录规则时按具体项目配置执行。</div>`}
+        </div>
+        <div class="aside-card"><button type="button" class="btn btn-ghost" data-action="open-dissolve-modal" data-group-id="${esc(group.id)}" data-testid="btn-dissolve-preview">${ICONS.trash} 查看解散群组的影响</button></div>
+      </aside>
+    </div>
+  `;
+}
+
+function renderMessageBlock(group, msg) {
+  const projBadge = msg.kind === "multi"
+    ? `<span class="project-tag multi">${ICONS.folder} 涉及多项目：SuperCards / GunBean</span>`
+    : msg.kind === "clarify_pending"
+      ? `<span class="project-tag warn">${ICONS.alert} 待确认项目</span>`
+      : `<button type="button" class="project-tag" data-action="cycle-msg-project" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="msg-project-tag-${esc(msg.id)}" title="点击切换/纠偏此消息归属项目">
+          ${ICONS.folder} 用于 ${esc(projectName(msg.projectId))} ${ICONS.chevronDown}
+        </button>`;
+
+  let replySection = "";
+
+  if (msg.kind === "clarify_pending") {
+    replySection = `<div class="clarify-card" data-testid="clarify-project-card">
+      <div class="clarify-card-title">${ICONS.alert} 这次是哪个项目？（无法唯一确定，不猜测、不查错库）</div>
+      <div style="font-size:12.5px;color:var(--text-dim)">选择后将沿用于本条后续讨论与方案，也可作为不绑定项目的通用讨论。</div>
+      <div class="clarify-actions">
+        ${state.projects.map((p) => `<button type="button" class="btn btn-xs btn-primary" data-action="resolve-msg-project" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-project-id="${esc(p.id)}" data-testid="pick-project-${esc(p.id)}">用于 ${esc(p.name)}</button>`).join("")}
+        <button type="button" class="btn btn-xs" data-action="resolve-msg-project" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-project-id="" data-testid="pick-project-general">通用讨论（不查项目库）</button>
+      </div>
+    </div>`;
+  } else if (msg.kind === "multi") {
+    const sc = getProject("supercards");
+    const gb = getProject("gunbean");
+    const kb2 = getKb("kb-2");
+    const scRule = kb2.status === "conflict" ? "生效 v1：00:00（存在 05:00 未决冲突，已排除）" : `生效 v${kb2.version}：${kb2.summary}`;
+    replySection = `<div class="msg-bot-card" data-testid="multi-project-card">
+      <div class="msg-bot-head">
+        ${renderBotAvatar(getBot(msg.botId), 24)}
+        <span class="msg-bot-name">${esc(getBot(msg.botId).name)}</span>
+        <span class="role-tag">多项目分别呈现 · 关联回原消息</span>
+      </div>
+      <div class="multi-project-grid">
+        <div class="subproject-card ${sc.userHasAccess ? "" : "denied"}">
+          <div class="subproject-head"><span>${ICONS.folder} SuperCards</span><span class="tag ${sc.userHasAccess ? "ok" : "err"}">${sc.userHasAccess ? "有权限" : "无权访问"}</span></div>
+          <div style="font-size:12.5px">${sc.userHasAccess ? esc(scRule) : "当前无权访问 SuperCards 资料，已拦截读取。"}</div>
+        </div>
+        <div class="subproject-card ${gb.userHasAccess ? "" : "denied"}">
+          <div class="subproject-head"><span>${ICONS.folder} GunBean</span><span class="tag ${gb.userHasAccess ? "ok" : "err"}">${gb.userHasAccess ? "有权限" : "无权访问"}</span></div>
+          <div style="font-size:12.5px">${gb.userHasAccess ? esc(getKb("kb-4").summary) : "当前无权访问 GunBean，已隐藏该项目内容（可在项目直达页恢复演示权限）。"}</div>
+        </div>
+      </div>
+    </div>`;
+  } else if (msg.kind === "plan") {
+    const dec = msg.autoDecision;
+    const decBanner = dec?.status === "undone" && hasProjectAccess(msg.projectId) ? `<div class="decision-chip-bar" data-testid="auto-decision-bar">
+      <span>已撤销自动登记，原规则仍然生效。</span><button type="button" class="btn btn-xs" data-action="redo-decision" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}">重新登记</button>
+    </div>` : "";
+    replySection = `${decBanner}${renderPlanCard(group, msg)}`;
+  } else {
+    const bot = getBot(msg.botId);
+    const coBots = (msg.coBotIds || []).map(getBot).filter(Boolean);
+    replySection = `<div class="msg-bot-card">
+      <div class="msg-bot-head">
+        ${renderBotAvatar(bot, 32)}
+        <span class="msg-bot-name">${esc(bot.name)}</span>
+        ${coBots.map((cb) => `<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-dim)">+ ${renderBotAvatar(cb, 20)} ${esc(cb.name)}</span>`).join("")}
+        <span class="role-tag">${msg.kind === "system_block" ? "系统拦截" : "讨论中"}</span>
+        <div class="spacer"></div>
+        ${msg.kind === "discussion" ? `<button type="button" class="btn btn-xs btn-soft" data-action="open-invite-modal" data-group-id="${esc(group.id)}" data-msg-id="${esc(msg.id)}" data-testid="btn-invite-collab">${ICONS.userPlus} 邀请协作</button>` : ""}
+      </div>
+      <div class="msg-body">${msg.botHtml}</div>
+      ${renderRefsBox(msg)}
+    </div>
+    ${renderInvites(group, msg)}`;
+  }
+
+  return `<article class="msg-group" data-msg-id="${esc(msg.id)}">
+    <div class="msg-user-wrap">
+      <div class="msg-user-bubble">${esc(msg.userText)}</div>
+      <div class="msg-meta-row">
+        <span>你 · ${esc(msg.time)}</span>
+        ${projBadge}
+      </div>
+    </div>
+    ${replySection}
+  </article>`;
+}
+
+// ===== 视图 2：知识库（严格校验项目访问权限、冲突并列裁定与版本回退） =====
+function renderKnowledgeView() {
+  const filter = state.kbFilter;
+  const q = state.kbSearch.trim().toLowerCase();
+  const deniedProjects = state.projects.filter((p) => !p.userHasAccess && (filter === "all" || filter === p.id));
+  const accessibleAll = state.kbItems.filter((k) => hasProjectAccess(k.projectId));
+  const items = accessibleAll.filter((k) => {
+    const scopeOk = filter === "all" || k.projectId === filter;
+    const textOk = !q || `${k.title} ${k.summary} ${k.sourceRef}`.toLowerCase().includes(q);
+    return scopeOk && textOk;
+  });
+  const conflicts = items.filter((k) => k.status === "conflict");
+  const normals = items.filter((k) => k.status !== "conflict");
+
+  return `<div class="page-shell">
+    <div class="page-head">
+      <div>
+        <h1>知识库</h1>
+        <p>共享规则、引用文档与生效版本；群组解散后仍独立保留。</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn btn-xs" data-action="nav" data-view="group" data-id="g-sc">返回 SuperCards 研发群</button>
+      </div>
+    </div>
+
+    <div class="page-toolbar">
+      <div class="seg-tabs" role="tablist" aria-label="知识库项目筛选">
+        <button type="button" class="seg-tab ${filter === "all" ? "active" : ""}" data-action="kb-filter" data-val="all">全部 (${accessibleAll.length})</button>
+        ${state.projects.map((p) => `<button type="button" class="seg-tab ${filter === p.id ? "active" : ""}" data-action="kb-filter" data-val="${esc(p.id)}">${esc(p.name)}${p.userHasAccess ? "" : "（无权）"}</button>`).join("")}
+        <button type="button" class="seg-tab ${filter === "common" ? "active" : ""}" data-action="kb-filter" data-val="common">公共通用</button>
+      </div>
+      <input type="search" class="field" style="height:28px;width:220px" placeholder="搜索规则标题、摘要或出处" value="${esc(state.kbSearch)}" data-action="kb-search" />
+      <div class="spacer"></div>
+      ${hasProjectAccess("supercards") && state.kbItems.some((k) => k.conflict && k.status === "active") ? `<button type="button" class="btn btn-xs" data-action="reopen-kb-conflict" data-kb-id="kb-2" data-testid="btn-reopen-conflict">${ICONS.rotateCcw} 恢复冲突演示</button>` : ""}
+    </div>
+
+    <div class="page-body">
+      ${deniedProjects.length ? `<div class="plan-notice error" data-testid="kb-access-denied-banner">
+        <span>${ICONS.lock} 无权访问 ${deniedProjects.map((p) => esc(p.name)).join("、")}，已隐藏其全部知识条目与冲突明文。</span>
+        <button type="button" class="btn btn-xs" data-action="nav" data-view="project" data-id="${esc(deniedProjects[0].id)}">去项目页恢复演示权限</button>
+      </div>` : ""}
+
+      ${conflicts.map((k) => `<section class="conflict-card" data-testid="kb-conflict-card">
+        <div class="conflict-head">
+          <span>${ICONS.alert} 待裁定冲突：${esc(k.title)}（${esc(projectName(k.projectId))}）</span>
+          <span class="tag err">未决冲突 · 检索已排除，不作依据</span>
+        </div>
+        <div class="conflict-cols">
+          <div class="conflict-side">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>现行版本 v${k.version}（默认保留）</strong>
+              <span class="tag">旧规则</span>
+            </div>
+            <div style="font-size:13px">${esc(k.summary)}</div>
+            <div style="font-size:11.5px;color:var(--text-faint)">出处：${esc(k.conflict.oldSource)}</div>
+          </div>
+          <div class="conflict-side new-claim">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>新说法（群聊明确决定）</strong>
+              <span class="tag blue">待升为 v${k.version + 1}</span>
+            </div>
+            <div style="font-size:13px">${esc(k.conflict.proposedSummary)}</div>
+            <div style="font-size:11.5px;color:var(--text-faint)">出处：${esc(k.conflict.proposedSource)}</div>
+          </div>
+        </div>
+        <div class="conflict-foot">
+          <span style="font-size:12px;color:var(--text-dim)">保留历史版本，裁定后检索仅用生效版本。</span>
+          <div style="display:flex;gap:7px">
+            <button type="button" class="btn btn-xs" data-action="resolve-kb-conflict" data-kb-id="${esc(k.id)}" data-choice="keep" data-testid="btn-kb-keep-old">保留 v${k.version}（驳回新说法）</button>
+            <button type="button" class="btn btn-xs btn-primary" data-action="resolve-kb-conflict" data-kb-id="${esc(k.id)}" data-choice="adopt" data-testid="btn-kb-adopt-new">采用新说法（升为 v${k.version + 1} 生效）</button>
+          </div>
+        </div>
+      </section>`).join("")}
+
+      <div class="entry-list">
+        ${normals.map((k) => {
+          const prevVer = k.history.length > 1 ? k.history[1].version : null;
+          return `<article class="entry-card" data-testid="kb-item-${esc(k.id)}">
+          <div class="entry-top">
+            <div class="entry-title">
+              <span>${esc(k.title)}</span>
+              <span class="tag ok">v${k.version} · 生效中</span>
+              <span class="tag blue">${esc(k.projectId === "common" ? "公共通用" : projectName(k.projectId))}</span>
+              ${k.sourceType === "markdown_ref" ? `<span class="tag">引用原 Markdown 文件</span>` : `<span class="tag">AMO 条目</span>`}
+            </div>
+            <div class="entry-actions">
+              ${prevVer !== null ? `<button type="button" class="btn btn-xs" data-action="rollback-kb" data-kb-id="${esc(k.id)}" data-testid="btn-kb-rollback-${esc(k.id)}">${ICONS.rotateCcw} 回退到 v${prevVer}</button>` : ""}
+            </div>
+          </div>
+          <p class="entry-desc">${esc(k.summary)}</p>
+          <div class="entry-meta">
+            <span>来源：${esc(k.sourceRef)}</span>
+            <span>·</span>
+            <span>${esc(k.updatedBy)}</span>
+            <span>·</span>
+            <span>共 ${k.history.length} 个历史版本</span>
+          </div>
+        </article>`;
+        }).join("")}
+        ${!items.length && !deniedProjects.length ? `<div style="color:var(--text-faint);font-size:13px">当前筛选条件下暂无知识条目。</div>` : ""}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ===== 视图 3：技能库（AMO 自有技能 vs 外部技能、草稿验证、导入独立副本与差异比较） =====
+function renderSkillsView() {
+  const tab = state.skillTab;
+  const scope = state.skillScopeFilter;
+  const filterByScope = (list) => list.filter((s) => scope === "all" || s.scope === scope);
+
+  return `<div class="page-shell">
+    <div class="page-head">
+      <div>
+        <h1>技能库</h1>
+        <p>AMO 自有技能与外部技能分列管理；分配技能不授予文件或写入权限。</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-xs" data-action="nav" data-view="group" data-id="g-sc">返回 SuperCards 研发群</button>
+      </div>
+    </div>
+
+    <div class="page-toolbar">
+      <div class="seg-tabs" role="tablist" aria-label="技能库来源分区">
+        <button type="button" class="seg-tab ${tab === "amo" ? "active" : ""}" data-action="skill-tab" data-val="amo" data-testid="tab-amo-skills">AMO 技能（${state.amoSkills.length}）</button>
+        <button type="button" class="seg-tab ${tab === "external" ? "active" : ""}" data-action="skill-tab" data-val="external" data-testid="tab-ext-skills">外部技能（${state.externalSkills.length}）</button>
+      </div>
+      <div class="seg-tabs">
+        <button type="button" class="seg-tab ${scope === "all" ? "active" : ""}" data-action="skill-scope" data-val="all">全部范围</button>
+        <button type="button" class="seg-tab ${scope === "common" ? "active" : ""}" data-action="skill-scope" data-val="common">通用</button>
+        <button type="button" class="seg-tab ${scope === "supercards" ? "active" : ""}" data-action="skill-scope" data-val="supercards">SuperCards</button>
+      </div>
+    </div>
+
+    <div class="page-body">
+      ${tab === "amo" ? `<div class="entry-list">
+        ${filterByScope(state.amoSkills).map((s) => {
+          const usedBots = s.assignedBotIds.map(getBot).filter(Boolean);
+          const isDraft = s.status === "draft";
+          const currentDoc = s.versions[0];
+          const canRollback = s.versions.length > 1;
+          const extSource = s.importedFromExtId ? state.externalSkills.find((e) => e.id === s.importedFromExtId) : null;
+          return `<article class="entry-card" data-testid="amo-skill-${esc(s.id)}">
+            <div class="entry-top">
+              <div class="entry-title">
+                <span>${esc(s.name)}</span>
+                <span class="tag ${isDraft ? "warn" : "ok"}">${isDraft ? "草稿 · 待验证（不可分配）" : `${esc(s.version)} · 已验证`}</span>
+                <span class="tag blue">${s.scope === "common" ? "通用技能" : projectName(s.scope)}</span>
+                ${extSource ? `<span class="tag">独立导入副本（外部更新不自动覆盖）</span>` : ""}
+              </div>
+              <div class="entry-actions">
+                ${isDraft ? `<button type="button" class="btn btn-xs btn-primary" data-action="verify-skill-draft" data-skill-id="${esc(s.id)}" data-testid="btn-verify-skill-${esc(s.id)}">${ICONS.check} 验证并发布为可分配技能</button>` : ""}
+                ${canRollback ? `<button type="button" class="btn btn-xs" data-action="rollback-skill" data-skill-id="${esc(s.id)}" data-testid="btn-rollback-skill-${esc(s.id)}">${ICONS.rotateCcw} 回滚到 ${esc(s.versions[1].ver)}</button>` : ""}
+                ${!isDraft ? `<button type="button" class="btn btn-xs" data-action="open-assign-skill" data-skill-id="${esc(s.id)}">分配机器人 (${usedBots.length})</button>` : ""}
+                ${extSource ? `<button type="button" class="btn btn-xs btn-soft" data-action="open-ext-diff" data-ext-id="${esc(extSource.id)}" data-amo-id="${esc(s.id)}" data-testid="btn-compare-ext-diff">比较外部差异</button>` : ""}
+                <button type="button" class="btn btn-xs btn-danger-soft" data-action="open-delete-skill" data-skill-id="${esc(s.id)}">删除</button>
+              </div>
+            </div>
+            <p class="entry-desc">${esc(s.summary)}</p>
+            <pre class="code-block">${esc(currentDoc.content)}</pre>
+            <div class="entry-meta">
+              <span>来源：${esc(s.origin)}</span>
+              <span>·</span>
+              <span style="display:inline-flex;align-items:center;gap:5px">正在使用：${usedBots.length ? usedBots.map((b) => `<span style="display:inline-flex;align-items:center;gap:3px">${renderBotAvatar(b, 18)}${esc(b.name)}</span>`).join("") : "暂无分配"}</span>
+            </div>
+          </article>`;
+        }).join("")}
+      </div>` : `<div class="entry-list">
+        <div class="plan-notice warn" style="margin-bottom:2px">
+          <span>${ICONS.shield} <strong>安全边界：</strong>直接引用外部原件会沿用外部更新（缺失时显示不可用）；导入为 AMO 技能会创建独立副本并比较差异，导入过程不运行任何脚本。</span>
+        </div>
+        ${filterByScope(state.externalSkills).map((e) => {
+          const refBots = e.referencedByBotIds.map(getBot).filter(Boolean);
+          const importedAmo = e.importedAmoId ? state.amoSkills.find((s) => s.id === e.importedAmoId) : null;
+          return `<article class="entry-card ${e.available ? "" : "unavailable"}" data-testid="ext-skill-${esc(e.id)}">
+            <div class="entry-top">
+              <div class="entry-title">
+                <span>${esc(e.name)}</span>
+                <span class="tag ${e.available ? "ok" : "err"}">${e.available ? "外部原件可用" : "不可用 · 原件缺失"}</span>
+                <span class="tag blue">${e.scope === "common" ? "通用" : projectName(e.scope)}</span>
+                ${importedAmo ? `<span class="tag ok">已导入独立副本</span>` : ""}
+              </div>
+              <div class="entry-actions">
+                ${e.available ? `
+                  <button type="button" class="btn btn-xs" data-action="toggle-ext-ref" data-ext-id="${esc(e.id)}" data-testid="btn-ref-ext-${esc(e.id)}">
+                    ${e.referencedByBotIds.includes("b-qa") ? "取消测试阿测引用" : "直接引用给测试阿测"}
+                  </button>
+                  ${importedAmo
+                    ? `<button type="button" class="btn btn-xs btn-soft" data-action="open-ext-diff" data-ext-id="${esc(e.id)}" data-amo-id="${esc(importedAmo.id)}" data-testid="btn-ext-diff-${esc(e.id)}">模拟外部更新并比对差异</button>`
+                    : `<button type="button" class="btn btn-xs btn-primary" data-action="import-ext-skill" data-ext-id="${esc(e.id)}" data-testid="btn-import-ext-${esc(e.id)}">${ICONS.copy} 导入为 AMO 独立副本</button>`}
+                ` : `<button type="button" class="btn btn-xs" disabled>原文件缺失，无法导入</button>`}
+              </div>
+            </div>
+            <p class="entry-desc">${esc(e.available ? e.summary : e.unavailableReason)}</p>
+            <div class="entry-meta">
+              <span class="mono">${esc(e.path)}</span>
+              <span>·</span>
+              <span>直接引用中：${refBots.length ? refBots.map((b) => esc(b.name)).join("、") : "无"}</span>
+            </div>
+          </article>`;
+        }).join("")}
+      </div>`}
+    </div>
+  </div>`;
+}
+
+// ===== 视图 4：机器人详情（私有记忆 / 知识库访问关系 / 技能分配，不展示具体模型） =====
+function renderBotDetailView(bot) {
+  const tab = state.botTab;
+  const mems = state.botMemories[bot.id] || [];
+  const verifiedSkills = state.amoSkills.filter((s) => s.status === "verified");
+
+  return `<div class="page-shell">
+    <div class="page-head">
+      <div style="display:flex;align-items:center;gap:12px">
+        ${renderBotAvatar(bot, 42, false)}
+        <div>
+          <h1>${esc(bot.name)}</h1>
+          <p>${esc(bot.role)} · 私有记忆默认按项目隔离，不在群内展示原文</p>
+        </div>
+      </div>
+      <button type="button" class="btn btn-xs" data-action="nav" data-view="group" data-id="g-sc">返回 SuperCards 研发群</button>
+    </div>
+
+    <div class="page-toolbar">
+      <div class="seg-tabs">
+        <button type="button" class="seg-tab ${tab === "memory" ? "active" : ""}" data-action="bot-tab" data-val="memory" data-testid="bot-tab-memory">私有记忆 (${mems.length})</button>
+        <button type="button" class="seg-tab ${tab === "knowledge" ? "active" : ""}" data-action="bot-tab" data-val="knowledge" data-testid="bot-tab-knowledge">知识库访问关系</button>
+        <button type="button" class="seg-tab ${tab === "skills" ? "active" : ""}" data-action="bot-tab" data-val="skills" data-testid="bot-tab-skills">已分配技能</button>
+      </div>
+    </div>
+
+    <div class="page-body">
+      ${tab === "memory" ? `
+        <div class="entry-list">
+          ${mems.map((m) => {
+            const allowed = hasProjectAccess(m.projectId);
+            if (!allowed) {
+              return `<article class="entry-card unavailable" data-testid="bot-mem-locked-${esc(m.id)}">
+                <div class="entry-top">
+                  <div class="entry-title">
+                    <span>${ICONS.lock} 已隐藏（无权访问 ${esc(projectName(m.projectId))}）</span>
+                    <span class="tag err">项目隔离 · 无访问权限</span>
+                  </div>
+                  <button type="button" class="btn btn-xs" data-action="nav" data-view="project" data-id="${esc(m.projectId)}">查看项目权限</button>
+                </div>
+                <p class="entry-desc">当前账号已关闭 ${esc(projectName(m.projectId))} 访问权限，相关项目记忆已隐藏。</p>
+              </article>`;
+            }
+            return `<article class="entry-card" data-testid="bot-mem-${esc(m.id)}">
+            <div class="entry-top">
+              <div class="entry-title">
+                <span>${esc(m.title)}</span>
+                <span class="tag">默认私有 · 群内隐藏原文</span>
+                <span class="tag blue">${m.projectId === "common" ? "通用习惯" : `项目隔离：${projectName(m.projectId)}`}</span>
+              </div>
+              <div class="entry-actions">
+                ${m.promotedKbId
+                  ? `<button type="button" class="btn btn-xs btn-soft" data-action="open-kb-item" data-project-id="${esc(m.projectId)}">已转为公共知识 · 查看</button>`
+                  : `<button type="button" class="btn btn-xs" data-action="promote-memory" data-bot-id="${esc(bot.id)}" data-mem-id="${esc(m.id)}" data-testid="btn-promote-mem-${esc(m.id)}">转为公共知识候选</button>`}
+              </div>
+            </div>
+            <p class="entry-desc">${esc(m.content)}</p>
+          </article>`;
+          }).join("")}
+        </div>
+      ` : tab === "knowledge" ? `
+        <div class="access-grid">
+          ${state.projects.map((p) => {
+            const canRead = bot.readableProjects.includes(p.id);
+            return `<div class="switch-row">
+              <div>
+                <strong>${esc(p.name)} 知识库</strong>
+                <div style="font-size:11.5px;color:var(--text-faint)">${!p.userHasAccess ? "当前用户无权访问此项目" : canRead ? "可检索生效版本与引用摘要" : "未授权读取"}</div>
+              </div>
+              <button type="button" class="btn btn-xs ${canRead && p.userHasAccess ? "btn-soft" : ""}" data-action="toggle-bot-project-read" data-bot-id="${esc(bot.id)}" data-project-id="${esc(p.id)}" ${p.userHasAccess ? "" : "disabled"}>
+                ${!p.userHasAccess ? "项目无权限" : canRead ? "已授权可读" : "未授权（点击开启）"}
+              </button>
+            </div>`;
+          }).join("")}
+        </div>
+      ` : `
+        <p style="margin:0;font-size:13px;color:var(--text-dim)">可勾选分配已验证的 AMO 技能。分配技能不会授予文件、网络或执行权限。</p>
+        <div class="entry-list">
+          ${verifiedSkills.map((s) => {
+            const assigned = s.assignedBotIds.includes(bot.id);
+            return `<div class="switch-row">
+              <div>
+                <strong>${esc(s.name)}</strong> <span class="tag ok">${esc(s.version)}</span>
+                <div style="font-size:12px;color:var(--text-dim)">${esc(s.summary)}</div>
+              </div>
+              <button type="button" class="btn btn-xs ${assigned ? "btn-soft" : ""}" data-action="toggle-bot-skill" data-bot-id="${esc(bot.id)}" data-skill-id="${esc(s.id)}">
+                ${assigned ? "已分配（点击取消）" : "分配给此机器人"}
+              </button>
+            </div>`;
+          }).join("")}
+        </div>
+      `}
+    </div>
+  </div>`;
+}
+
+// ===== 视图 5：项目直达页（遵守访问权限控制） =====
+function renderProjectView(project) {
+  const allowed = project.userHasAccess;
+  const kbs = allowed ? state.kbItems.filter((k) => k.projectId === project.id) : [];
+  const confCount = allowed ? countConflicts(project.id) : 0;
+  return `<div class="page-shell">
+    <div class="page-head">
+      <div>
+        <h1>项目 · ${esc(project.name)}</h1>
+        <p>${esc(project.desc)}</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-xs btn-primary" data-action="open-kb-item" data-project-id="${esc(project.id)}" data-testid="btn-project-to-kb" ${allowed ? "" : "disabled"}>${ICONS.book} ${allowed ? `直达本项目知识库 (${kbs.length})` : "无权访问知识库"}</button>
+        <button type="button" class="btn btn-xs" data-action="nav" data-view="group" data-id="g-sc">前往 SuperCards 研发群</button>
+      </div>
+    </div>
+    <div class="page-body">
+      <div class="access-grid">
+        <div class="switch-row">
+          <div>
+            <strong>自动记录明确决定</strong>
+            <div style="font-size:12px;color:var(--text-faint)">仅自动记录无冲突决定并提供撤销。</div>
+          </div>
+          <button type="button" class="btn btn-xs ${project.autoRecord ? "btn-soft" : ""}" data-action="toggle-project-autorecord" data-project-id="${esc(project.id)}" ${allowed ? "" : "disabled"}>
+            ${project.autoRecord ? "已开启" : "已关闭"}
+          </button>
+        </div>
+        <div class="switch-row">
+          <div>
+            <strong>模拟权限：当前用户项目访问权</strong>
+            <div style="font-size:12px;color:var(--text-faint)">关闭后同步拦截群聊、知识库、私有记忆与开工。</div>
+          </div>
+          <button type="button" class="btn btn-xs ${allowed ? "btn-soft" : "btn-danger-soft"}" data-action="toggle-project-access" data-project-id="${esc(project.id)}" data-testid="toggle-access-${esc(project.id)}">
+            ${allowed ? "有权访问" : "已模拟无权限"}
+          </button>
+        </div>
+      </div>
+
+      ${!allowed ? `<div class="plan-notice error" data-testid="project-locked-banner">
+        <span>${ICONS.lock} 当前账号无权访问 ${esc(project.name)}，已隐藏全部知识条目与冲突明细。点击上方按钮可恢复演示权限。</span>
+      </div>` : `${confCount ? `<div class="plan-notice warn">
+          <span>${ICONS.alert} 本项目有 ${confCount} 条待裁定规则冲突，裁定前不作依据。</span>
+          <button type="button" class="btn btn-xs btn-warn" data-action="open-kb-item" data-project-id="${esc(project.id)}">立即裁定</button>
+        </div>` : ""}
+
+        <div class="entry-list">
+          ${kbs.map((k) => `<article class="entry-card">
+            <div class="entry-top">
+              <div class="entry-title"><span>${esc(k.title)}</span><span class="tag ${k.status === "conflict" ? "warn" : "ok"}">${k.status === "conflict" ? "未决冲突" : `v${k.version} 生效`}</span></div>
+              <button type="button" class="btn btn-xs" data-action="open-kb-item" data-project-id="${esc(project.id)}">在知识库打开</button>
+            </div>
+            <p class="entry-desc">${esc(k.summary)}</p>
+          </article>`).join("")}
+        </div>`}
+    </div>
+  </div>`;
+}
+
+// ===== 弹窗渲染 =====
+let returnFocus=null;
+function renderModal() {
+  const root = document.getElementById("modal-root");
+  const m = state.modal;
+  const app = document.getElementById('app');
+  if (m && !returnFocus && app.contains(document.activeElement)) returnFocus = document.activeElement;
+  app.inert = !!m;
+  if (!m) {
+    root.innerHTML = "";
+    if (returnFocus) { const target=returnFocus.isConnected ? returnFocus : returnFocus.dataset.testid && app.querySelector('[data-testid="'+CSS.escape(returnFocus.dataset.testid)+'"]'); if(target)target.focus({preventScroll:true}); returnFocus=null; }
+    return;
+  }
+
+  let title = "";
+  let body = "";
+  let foot = "";
+
+  if (m.type === "invite") {
+    const group = getGroup(m.groupId);
+    const msg = group.messages.find((x) => x.id === m.msgId);
+    const target = m.target || "team-qa";
+    const candidates = [
+      { id: "team-qa", label: "测试专家组（团队）", leadId: "b-qa", desc: "由测试阿测汇总跨天与断线重连风险" },
+      { id: "bot-qa", label: "测试阿测（单个机器人）", leadId: "b-qa", desc: "定向复核跨点边界用例" },
+      { id: "expert-arch", label: "架构顾问（专家）", leadId: "b-arch", desc: "复核时区与通用技能解耦建议" },
+    ];
+    title = "邀请跨群协作（临时授权）";
+    body = `
+      <div class="form-field">
+        <label>选择邀请对象（专家 / 单个机器人 / 团队）</label>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${candidates.map((c) => {
+            const b = getBot(c.leadId);
+            return `<label class="switch-row" style="cursor:pointer;${target === c.id ? "border-color:var(--primary);background:var(--primary-soft)" : ""}">
+              <span style="display:flex;align-items:center;gap:8px">
+                <input type="radio" name="inviteTarget" value="${c.id}" data-action="modal-invite-target" ${target === c.id ? "checked" : ""} />
+                ${renderBotAvatar(b, 24, false)}
+                <span><strong>${esc(c.label)}</strong><small style="display:block;color:var(--text-faint)">${esc(c.desc)}</small></span>
+              </span>
+            </label>`;
+          }).join("")}
+        </div>
+      </div>
+      <div class="aside-card" style="background:var(--panel-raised)">
+        <h3><span>临时授权与可见范围预览（系统强制隔离）</span><span class="tag ok">仅本次有效</span></h3>
+        <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px">
+          <div><strong>所属项目：</strong>${esc(projectName(msg.projectId))}</div>
+          <div><strong>仅分享可见摘要：</strong>问题背景「免费抽卡改至 05:00 重置」+ 生效规则 KB-01 摘要（共 2 条短摘要）。</div>
+          <div><strong>明确不开放：</strong>完整群聊历史、成员私聊记忆、其他项目（如 GunBean）资料。</div>
+          <div><strong>允许操作：</strong>仅参与本次讨论并由负责人汇总回原消息下（<strong>只读，不具备代码写入权</strong>）。撤销后立即收回临时访问，保留已交付意见。</div>
+        </div>
+      </div>`;
+    foot = `<button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn btn-primary" data-action="confirm-invite" data-group-id="${esc(m.groupId)}" data-msg-id="${esc(m.msgId)}" data-testid="btn-confirm-invite">确认邀请并传递摘要</button>`;
+  } else if (m.type === "dissolve") {
+    const group = getGroup(m.groupId);
+    const pendingConf = state.kbItems.filter((k) => k.status === "conflict" && hasProjectAccess(k.projectId));
+    const savedKbs = state.kbItems.filter((k) => k.status === "active" && hasProjectAccess(k.projectId) && (!group.defaultProjectId || k.projectId === group.defaultProjectId));
+    title = `群组解散影响预览 · ${group.name}`;
+    body = `
+      <div class="plan-notice warn"><span>${ICONS.alert} 解散群组前会完整核对以下三类资产；本弹窗为演示预览，不会删除真实数据。</span></div>
+      <div class="aside-card">
+        <h3><span>1. 将被删除的群内记录</span><span class="tag err">随群清理</span></h3>
+        <div style="font-size:12.5px;color:var(--text-dim)">本群 ${group.messages.length} 条聊天讨论过程、临时分工和未转存草稿（原文不可访问后会清晰标记，不借摘要泄露私聊）。</div>
+      </div>
+      <div class="aside-card">
+        <h3><span>2. 已独立保留的资产（不受解散影响）</span><span class="tag ok">长期可用</span></h3>
+        <div style="font-size:12.5px;color:var(--text-dim)">知识库 ${savedKbs.length} 条生效规则（含结论、原因与来源摘要）、技能库 ${state.amoSkills.length} 项 AMO 技能，换一组人仍可继续使用。</div>
+      </div>
+      <div class="aside-card">
+        <h3><span>3. 仍待确认的结论</span><span class="tag warn">${pendingConf.length} 项</span></h3>
+        ${pendingConf.length ? pendingConf.map((k) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px">
+          <span>${esc(k.title)}（存在未决冲突）</span>
+          <button type="button" class="btn btn-xs btn-warn" data-action="open-kb-item" data-project-id="${esc(k.projectId)}">去知识库先裁定</button>
+        </div>`).join("") : `<div style="font-size:12.5px;color:var(--running)">没有遗留的待确认结论，可安全清理。</div>`}
+      </div>`;
+    foot = `<button type="button" class="btn btn-primary" data-action="close-modal">关闭预览</button>`;
+  } else if (m.type === "assign_skill") {
+    const skill = state.amoSkills.find((s) => s.id === m.skillId);
+    title = `分配技能 · ${skill.name}`;
+    body = `
+      <div style="font-size:12.5px;color:var(--text-dim)">分配技能仅向机器人提供 <code>SKILL.md</code> 方法与步骤，不会授予文件读写、网络或执行权限。</div>
+      <div style="display:flex;flex-direction:column;gap:7px">
+        ${state.bots.map((b) => {
+          const checked = skill.assignedBotIds.includes(b.id);
+          return `<label class="switch-row" style="cursor:pointer">
+            <span style="display:flex;align-items:center;gap:8px">
+              ${renderBotAvatar(b, 24, false)}
+              <span><strong>${esc(b.name)}</strong><small style="display:block;color:var(--text-faint)">${esc(b.role)}</small></span>
+            </span>
+            <input type="checkbox" data-action="toggle-skill-bot-modal" data-skill-id="${esc(skill.id)}" data-bot-id="${esc(b.id)}" ${checked ? "checked" : ""} />
+          </label>`;
+        }).join("")}
+      </div>`;
+    foot = `<button type="button" class="btn btn-primary" data-action="close-modal">完成</button>`;
+  } else if (m.type === "delete_skill") {
+    const skill = state.amoSkills.find((s) => s.id === m.skillId);
+    const used = skill.assignedBotIds.map(getBot).filter(Boolean);
+    title = `删除前确认影响范围 · ${skill.name}`;
+    body = `
+      <div class="plan-notice error"><span>${ICONS.alert} ${used.length ? `当前有 ${used.length} 位机器人正在使用此技能：${used.map((b) => esc(b.name)).join("、")}。删除后它们将不再加载该技能。` : "当前没有机器人引用此技能，可直接删除。"}</span></div>
+      <div style="font-size:12.5px;color:var(--text-dim)">删除为演示操作，点击确认后仍可通过顶栏「撤销上一步」恢复。</div>`;
+    foot = `<button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn btn-danger-soft" data-action="confirm-delete-skill" data-skill-id="${esc(skill.id)}">确认删除</button>`;
+  } else if (m.type === "ext_diff") {
+    const ext = state.externalSkills.find((e) => e.id === m.extId);
+    const amo = state.amoSkills.find((s) => s.id === m.amoId);
+    const currentText = amo.versions[0].content;
+    const extNext = ext.updatedContent || ext.content;
+    const alreadySynced = currentText.trim() === extNext.trim();
+    title = `外部原件差异对比 · ${ext.name}`;
+    body = `
+      <div class="plan-notice ok" style="background:var(--primary-soft);border-color:var(--primary-border);color:var(--primary)">
+        <span>${ICONS.shield} <strong>独立副本保护：</strong>外部原件更新时，AMO 独立副本<strong>不会自动覆盖</strong>。你可以在对比差异后自主决定是否合并。</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim)">原始路径：<code class="mono">${esc(ext.path)}</code></div>
+      <pre class="code-block">${alreadySynced
+        ? esc(currentText) + "\n\n（当前 AMO 独立副本已与外部最新内容一致）"
+        : `<span class="diff-line-del">- [AMO 独立副本 ${esc(amo.version)}] 保留原有 2 条检查项</span><span class="diff-line-add">+ [外部原件新版本] 新增第 3 条：检查暗色与浅色皮肤下对比度不低于 4.5:1</span>\n\n${esc(extNext)}`}</pre>`;
+    foot = `<button type="button" class="btn" data-action="close-modal">保持独立副本不变</button>
+      ${!alreadySynced ? `<button type="button" class="btn btn-primary" data-action="merge-ext-diff" data-ext-id="${esc(ext.id)}" data-amo-id="${esc(amo.id)}" data-testid="btn-merge-ext-diff">手动合并新版本（不执行脚本）</button>` : ""}`;
+  } else if (m.type === "adjudicate_rule") {
+    const kb = getKb("kb-2");
+    title = "确认免费抽卡重置时间";
+    body = `
+      <div class="plan-notice warn"><span>${ICONS.alert} 当前方案和知识库中的重置时间不同，请核对后再更新。</span></div>
+      <div class="conflict-cols" style="padding:0">
+        <div class="conflict-side">
+          <strong>现行规则 v1</strong>
+          <div style="font-size:13px">每日 00:00（UTC+8）刷新免费抽卡次数。</div>
+          <div style="font-size:11.5px;color:var(--text-faint)">出处：${esc(kb.conflict.oldSource)}</div>
+        </div>
+        <div class="conflict-side new-claim">
+          <strong>新规则（待生效 v2）</strong>
+          <div style="font-size:13px">${esc(kb.conflict.proposedSummary)}</div>
+          <div style="font-size:11.5px;color:var(--text-faint)">出处：${esc(kb.conflict.proposedSource)}</div>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim)">这次只更新 SuperCards 知识库。<strong>修改代码需要单独确认。</strong></div>`;
+    foot = `<button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn" data-action="open-kb-item" data-project-id="supercards" data-testid="btn-modal-goto-kb">去知识库裁定</button>
+      <button type="button" class="btn btn-primary" data-action="modal-adopt-rule-only" data-group-id="${esc(m.groupId)}" data-msg-id="${esc(m.msgId)}" data-testid="btn-modal-adopt-rule-only">确认采用 05:00</button>`;
+  }
+
+  document.getElementById("toast-root").replaceChildren();
+  root.innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal-head">
+        <h2>${esc(title)}</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="关闭">${ICONS.x}</button>
+      </div>
+      <div class="modal-body">${body}</div>
+      <div class="modal-foot">${foot}</div>
+    </div>
+  </div>`;
+  root.querySelector('.modal-head button').focus({preventScroll:true});
+}
+
+// ===== 主渲染 =====
+function render() {
+  document.documentElement.dataset.theme = state.theme;
+  const app = document.getElementById("app");
+  let mainHtml = "";
+  if (state.route.view === "group") {
+    mainHtml = renderGroupView(getGroup(state.route.id) || state.groups[0]);
+  } else if (state.route.view === "kb") {
+    mainHtml = renderKnowledgeView();
+  } else if (state.route.view === "skills") {
+    mainHtml = renderSkillsView();
+  } else if (state.route.view === "bot") {
+    mainHtml = renderBotDetailView(getBot(state.route.id) || state.bots[0]);
+  } else if (state.route.view === "project") {
+    mainHtml = renderProjectView(getProject(state.route.id) || state.projects[0]);
+  }
+
+  app.innerHTML = `
+    ${renderTopBar()}
+    <div class="body-layout">
+      ${renderSidebar()}
+      <main class="workspace-main">${mainHtml}</main>
+    </div>`;
+  app.querySelectorAll('.nav-item').forEach(item=>{
+    item.title=item.querySelector('.nav-item-label').firstChild.textContent.trim();
+    item.setAttribute('aria-label',item.title);
+  });
+  renderModal();
+}
+
+function scrollTimelineBottom() {
+  requestAnimationFrame(() => {
+    const el = document.getElementById("chat-timeline");
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+}
+
+// ===== 消息发送逻辑（支持不确定项目追问、多项目拆分、自然语言开工门禁） =====
+function sendGroupMessage(groupId, rawText, forceProject = undefined) {
+  const text = rawText.trim();
+  if (!text) return;
+  const group = getGroup(groupId);
+  pushUndo("发送群消息");
+  const now = new Date();
+  const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const msgId = `m-${Date.now()}`;
+  const selectedProj = forceProject !== undefined ? forceProject : activeComposerProject(group);
+  state.composerDrafts[groupId] = "";
+
+  // 场景 1：同时提及 SuperCards 和 GunBean -> 多项目分卡呈现
+  if (/supercards/i.test(text) && /gunbean/i.test(text)) {
+    group.messages.push({
+      id: msgId, time, userText: text, projectId: "multi", kind: "multi", botId: group.memberIds[0] || "b-lead", invites: [],
+    });
+    render(); scrollTimelineBottom();
+    showToast("已按项目分别呈现范围与权限校验结果", { undo: true });
+    return;
+  }
+
+  // 场景 2：说「按这个方案做」-> 严格检查三档方式、实际权限、方案版本是否已失效
+  if (/按这个方案做|就按这个做|开始执行/.test(text)) {
+    const planMsg = [...group.messages].reverse().find((m) => m.kind === "plan");
+    if (!planMsg) {
+      group.messages.push({
+        id: msgId, time, userText: text, projectId: selectedProj, kind: "system_block", botId: group.memberIds[0] || "b-lead",
+        botHtml: `<p>当前群聊中没有待确认的方案卡。请先提出需求，由机器人生成明确范围和验收方式的方案卡后再确认。</p>`, invites: [],
+      });
+    } else {
+      const gate = evaluatePlanGate(group, planMsg);
+      if (!gate.canStart) {
+        group.messages.push({
+          id: msgId, time, userText: text, projectId: planMsg.projectId, kind: "system_block", botId: planMsg.plan.leadId,
+          botHtml: `<p><strong>系统已拦截开工：</strong>${esc(gate.blockReason)}</p><p>未满足前置门禁前，自然语言「按这个方案做」不会触发代码改动。请在上方方案卡核对工作方式与实际权限。</p>`,
+          invites: [],
+        });
+        showToast("已拦截：当前权限或工作方式不允许直接开工", { type: "err", undo: true });
+      } else if (planMsg.plan.execState !== "idle") {
+        group.messages.push({
+          id: msgId, time, userText: text, projectId: planMsg.projectId, kind: "discussion", botId: planMsg.plan.leadId,
+          botHtml: `<p>方案 <strong>v${planMsg.plan.version}</strong> 当前已处于「${planMsg.plan.execState === "done" ? "已完成" : "推进中"}」状态，无需重复开工。</p>`, invites: [],
+        });
+      } else {
+        planMsg.plan.confirmedVersion = planMsg.plan.version;
+        planMsg.plan.invalidatedFrom = null;
+        planMsg.plan.execState = "executing";
+        group.messages.push({
+          id: msgId, time, userText: text, projectId: planMsg.projectId, kind: "discussion", botId: planMsg.plan.leadId,
+          botHtml: `<p>已核对方案 <strong>v${planMsg.plan.version}</strong>、项目归属（${esc(projectName(planMsg.projectId))}）与可写权限，已按确认范围开工（详见上方方案卡执行进度）。</p>`, invites: [],
+        });
+        showToast(`已确认方案 v${planMsg.plan.version} 并开始执行（演示）`, { undo: true });
+      }
+    }
+    render(); scrollTimelineBottom();
+    return;
+  }
+
+  // 场景 3：项目不确定且需要查项目资料 -> 行内追问「这次是哪个项目？」
+  const mentionsSC = /supercards/i.test(text);
+  const mentionsGB = /gunbean/i.test(text);
+  const resolvedProj = mentionsSC ? "supercards" : mentionsGB ? "gunbean" : selectedProj;
+  const needsProject = /重置|抽卡|规则|修改|改一下|方案|检查|bug|报错|代码/.test(text);
+
+  if (!resolvedProj && needsProject) {
+    group.messages.push({
+      id: msgId, time, userText: text, projectId: "", kind: "clarify_pending", invites: [],
+    });
+    render(); scrollTimelineBottom();
+    showToast("项目未唯一确定：请先在消息下方确认本次项目", { type: "warn", undo: true });
+    return;
+  }
+
+  // 场景 4：普通讨论回复（不自动开工）
+  const proj = resolvedProj ? getProject(resolvedProj) : null;
+  const botId = group.memberIds[0] || "b-plan";
+  if (proj && !proj.userHasAccess) {
+    group.messages.push({
+      id: msgId, time, userText: text, projectId: resolvedProj, kind: "system_block", botId,
+      botHtml: `<p><strong>无权访问 ${esc(proj.name)}：</strong>当前账号/会话缺少该项目的读取权限，已拦截知识库查询与派工（可在左侧「项目直达 → ${esc(proj.name)}」恢复权限演示）。</p>`,
+      invites: [],
+    });
+    showToast(`无权访问 ${proj.name}，已拦截`, { type: "err", undo: true });
+  } else {
+    const kb2 = getKb("kb-2");
+    const readIds = resolvedProj === "supercards" ? (kb2.status === "active" ? ["kb-1", "kb-2"] : ["kb-1"]) : resolvedProj === "gunbean" ? ["kb-4"] : [];
+    const excluded = resolvedProj === "supercards" && kb2.status === "conflict" ? ["kb-2"] : [];
+    group.messages.push({
+      id: msgId, time, userText: text, projectId: resolvedProj, kind: "discussion", botId,
+      botHtml: resolvedProj
+        ? `<p>已按 <strong>${esc(projectName(resolvedProj))}</strong> 范围回复（仅讨论，不开工）：已检索本项目现行生效规则，可展开下方「本次参考」核对。</p>`
+        : `<p>已作为<strong>通用讨论</strong>回复（跳过项目知识检索）。如需落实到特定项目，可点击上方项目标签纠偏。</p>`,
+      refs: readIds.length || excluded.length ? { readKbIds: readIds, hitKbIds: [], excludedConflictIds: excluded, experiences: [], skillIds: ["s-amo-1"] } : null,
+      invites: [],
+    });
+  }
+  render(); scrollTimelineBottom();
+}
+
+// ===== 统一事件代理 =====
+document.addEventListener("click", (ev) => {
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const act = el.dataset.action;
+  if (!state.modal && el.closest("#app") && (act.includes("modal") || ["save-rule-only","compare-ext-diff","assign-skill","delete-skill","promote-memory"].includes(act))) returnFocus = el;
+
+  if (act === "modal-backdrop" && ev.target === el) { state.modal = null; renderModal(); return; }
+  if (act === "close-modal") { state.modal = null; renderModal(); return; }
+  if (act === "toggle-theme") { state.theme = state.theme === "light" ? "dark" : "light"; render(); return; }
+  if (act === "undo-last") { undoLast(); return; }
+  if (act === "reset-demo") {
+    const keepTheme = state.theme;
+    state = createInitialState();
+    state.theme = keepTheme;
+    undoStack = [];
+    render();
+    showToast("演示原型已重置为初始 SuperCards 场景");
+    return;
+  }
+  if (act === "nav") {
+    const view = el.dataset.view;
+    const id = el.dataset.id;
+    if (view === "kb") state.kbFilter = id || "all";
+    if (view === "skills") state.skillTab = id || "amo";
+    state.route = { view, id };
+    state.modal = null;
+    render();
+    return;
+  }
+  if (act === "open-bot") {
+    state.route = { view: "bot", id: el.dataset.botId };
+    state.modal = null;
+    render();
+    return;
+  }
+  if (act === "open-kb-item") {
+    state.kbFilter = el.dataset.projectId || "all";
+    state.route = { view: "kb", id: state.kbFilter };
+    state.modal = null;
+    render();
+    return;
+  }
+  if (act === "toggle-aside") { state.asideOpen = !state.asideOpen; render(); return; }
+  if (act === "toggle-refs") {
+    const id = el.dataset.msgId;
+    state.expandedRefs[id] = !state.expandedRefs[id];
+    render();
+    return;
+  }
+
+  // 消息项目标签点击纠偏
+  if (act === "cycle-msg-project") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("纠偏消息归属项目");
+    const order = ["supercards", "gunbean", ""];
+    const next = order[(order.indexOf(m.projectId) + 1) % order.length];
+    m.projectId = next;
+    render();
+    showToast(`已将该消息项目切换为「${projectName(next)}」（开工前可随时纠正）`, { undo: true });
+    return;
+  }
+
+  // 行内追问项目卡选择（遵守项目访问权限）
+  if (act === "resolve-msg-project") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const pid = el.dataset.projectId;
+    pushUndo("确认消息项目归属");
+    m.projectId = pid;
+    m.botId = g.memberIds[0] || "b-qa";
+    if (pid && !hasProjectAccess(pid)) {
+      m.kind = "system_block";
+      m.botHtml = `<p><strong>无权访问 ${esc(projectName(pid))}：</strong>当前账号已关闭该项目访问权，已拦截知识检索与方案执行。</p>`;
+      m.refs = null;
+      render();
+      showToast(`无权访问 ${projectName(pid)}，已拦截`, { type: "err", undo: true });
+      return;
+    }
+    m.kind = "discussion";
+    if (pid === "supercards") {
+      const kb2 = getKb("kb-2");
+      m.botHtml = kb2.status === "conflict"
+        ? `<p>已确定为 <strong>SuperCards</strong>：KB-02 存在未决冲突已排除，仅引用生效规则。</p>`
+        : `<p>已确定为 <strong>SuperCards</strong>：已读取现行生效规则（KB-02 v${kb2.version} · ${esc(kb2.activeRuleKey)}）。</p>`;
+      m.refs = { readKbIds: kb2.status === "active" ? ["kb-1", "kb-2"] : ["kb-1"], hitKbIds: ["kb-3"], excludedConflictIds: kb2.status === "conflict" ? ["kb-2"] : [], experiences: [], skillIds: ["s-amo-1"] };
+    } else if (pid === "gunbean") {
+      m.botHtml = `<p>已确定为 <strong>GunBean</strong>：已读取 GunBean 独立知识库（每日 04:00 体力重置）。</p>`;
+      m.refs = { readKbIds: ["kb-4"], hitKbIds: [], excludedConflictIds: [], experiences: [], skillIds: [] };
+    } else {
+      m.botHtml = `<p>已设为<strong>通用讨论</strong>：跳过项目知识检索。</p>`;
+      m.refs = null;
+    }
+    render();
+    showToast(`已绑定为「${projectName(pid)}」`, { undo: true });
+    return;
+  }
+
+  // 快捷演练消息
+  if (act === "quick-send") {
+    const gid = el.dataset.groupId;
+    const preset = el.dataset.preset;
+    if (preset === "ask-uncertain") sendGroupMessage(gid, "把重置时间边界再检查一下，需要改配置吗？", "");
+    else if (preset === "multi-project") sendGroupMessage(gid, "同时对比一下 SuperCards 和 GunBean 的每日重置规则。");
+    else if (preset === "say-do-it") sendGroupMessage(gid, "按这个方案做。");
+    return;
+  }
+
+  // 跨群邀请与撤销
+  if (act === "open-invite-modal") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    if (m?.projectId && !hasProjectAccess(m.projectId)) {
+      showToast(`无权访问 ${projectName(m.projectId)}，已拦截跨群邀请`, { type: "err" });
+      return;
+    }
+    state.modal = { type: "invite", groupId: el.dataset.groupId, msgId: el.dataset.msgId, target: "team-qa" };
+    renderModal();
+    return;
+  }
+  if (act === "confirm-invite") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const t = state.modal?.target || "team-qa";
+    const meta = {
+      "team-qa": { label: "测试专家组（团队）", leadId: "b-qa", reply: "<p>已仅基于分享的 2 条摘要复核跨天问题（未访问本群其他历史）：</p><ul><li>建议把「04:59→05:01 跨点」「断线重连缓存刷新」「重复领取幂等」三项列入验收必测。</li><li>通用检查步骤可抽成技能，避免各项目重复写死时间。</li></ul>" },
+      "bot-qa": { label: "测试阿测（单个机器人）", leadId: "b-qa", reply: "<p>补充边界用例：需重点验证 00:00–05:00 区间内老玩家首次登录是否不扣减免费抽次数。</p>" },
+      "expert-arch": { label: "架构顾问（专家）", leadId: "b-arch", reply: "<p>架构建议：将重置时刻放进 SuperCards 知识库与配置表，测试技能只读配置不写死 05:00。</p>" },
+    }[t];
+    pushUndo(`邀请 ${meta.label} 协作`);
+    m.invites = m.invites || [];
+    m.invites.push({
+      id: `inv-${Date.now()}`,
+      targetLabel: meta.label,
+      leadBotId: meta.leadId,
+      projectId: m.projectId || "supercards",
+      scopeNote: "仅问题摘要 + KB-01（不开放群史与私聊）",
+      replyHtml: meta.reply,
+      revoked: false,
+    });
+    state.modal = null;
+    render();
+    showToast(`已邀请 ${meta.label} 参与本次只读讨论，汇总已回到原消息下`, { undo: true });
+    return;
+  }
+  if (act === "revoke-invite" || act === "restore-invite") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const inv = m.invites.find((x) => x.id === el.dataset.inviteId);
+    const revoking = act === "revoke-invite";
+    pushUndo(revoking ? "撤销临时邀请" : "恢复临时邀请");
+    inv.revoked = revoking;
+    render();
+    showToast(revoking ? `已收回「${inv.targetLabel}」临时访问权限，已交付意见与出处保留` : `已重新开启「${inv.targetLabel}」本次只读协作`, { undo: true });
+    return;
+  }
+
+  // 自动记录决定撤销/恢复
+  if (act === "undo-decision" || act === "redo-decision") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo(act === "undo-decision" ? "撤销自动记录决定" : "重新登记决定");
+    m.autoDecision.status = act === "undo-decision" ? "undone" : "conflict_pending";
+    render();
+    showToast(act === "undo-decision" ? "已撤销该条决定的自动登记" : "已重新登记为待裁定决定", { undo: true });
+    return;
+  }
+
+  // 内联方案卡：仅定规则（引导真实裁定 KB-02，不开工）/ 撤回 / 确认开工 / 改版失效
+  if (act === "save-rule-only") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    if (!hasProjectAccess(m.plan.projectId)) {
+      showToast(`无权访问 ${projectName(m.plan.projectId)}，无法裁定规则`, { type: "err" });
+      return;
+    }
+    state.modal = { type: "adjudicate_rule", groupId: g.id, msgId: m.id };
+    renderModal();
+    return;
+  }
+  if (act === "modal-adopt-rule-only") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const kb = getKb("kb-2");
+    if (!hasProjectAccess(kb.projectId)) {
+      showToast(`无权访问 ${projectName(kb.projectId)}`, { type: "err" });
+      return;
+    }
+    pushUndo("仅定规则：采用 05:00（升为 v2，不开工）");
+    kb.version = 2;
+    kb.activeRuleKey = "05:00";
+    kb.summary = kb.conflict.proposedSummary;
+    kb.sourceRef = kb.conflict.proposedSource;
+    kb.status = "active";
+    kb.updatedBy = "用户裁定采用（仅定规则） · 刚刚";
+    kb.conflict.resolvedAction = "adopted";
+    kb.history = [
+      { version: 2, summary: kb.summary, sourceRef: kb.sourceRef, ruleKey: "05:00", reason: "仅定规则裁定采用（不开工）" },
+      { version: 1, summary: "每日 00:00（UTC+8）刷新免费抽卡次数。", sourceRef: kb.conflict.oldSource, ruleKey: "00:00", reason: "初版设计文档确认" },
+    ];
+    m.plan.ruleSavedVersion = m.plan.version;
+    state.modal = null;
+    render();
+    showToast("已将 KB-02 裁定为 v2（05:00 生效），未触发开工", { undo: true });
+    return;
+  }
+  if (act === "undo-save-rule") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const kb = getKb("kb-2");
+    pushUndo("撤回规则裁定");
+    kb.version = 1;
+    kb.activeRuleKey = "00:00";
+    kb.summary = "每日 00:00（UTC+8）刷新免费抽卡次数。";
+    kb.sourceRef = kb.conflict.oldSource;
+    kb.status = "conflict";
+    kb.updatedBy = "待用户裁定";
+    kb.conflict.resolvedAction = null;
+    kb.history = [{ version: 1, summary: kb.summary, sourceRef: kb.sourceRef, ruleKey: "00:00", reason: "初版设计文档确认" }];
+    m.plan.ruleSavedVersion = null;
+    render();
+    showToast("已撤回裁定，KB-02 恢复待裁定状态", { undo: true });
+    return;
+  }
+  if (act === "revise-plan") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    if (!hasProjectAccess(m.plan.projectId)) { showToast("无权修改该项目方案", { type: "err" }); return; }
+    pushUndo("调整方案范围并升版");
+    const prevVer = m.plan.version;
+    m.plan.version += 1;
+    m.plan.scope = m.plan.version === 2
+      ? "GachaResetService.cs、GachaCountdownPanel.tsx、gacha_config.json、GachaResetTests.cs（补齐跨点单测）"
+      : `GachaResetService.cs 等（v${m.plan.version} 修订范围）`;
+    m.plan.invalidatedFrom = prevVer;
+    m.plan.confirmedVersion = null;
+    m.plan.execState = "idle";
+    render();
+    showToast(`方案已升为 v${m.plan.version}，此前对 v${prevVer} 的确认已自动失效`, { type: "warn", undo: true });
+    return;
+  }
+  if (act === "confirm-start-plan") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    const gate = evaluatePlanGate(g, m);
+    if (!gate.canStart) { showToast(gate.blockReason, { type: "err" }); return; }
+    pushUndo(`确认方案 v${m.plan.version} 并开工`);
+    m.plan.confirmedVersion = m.plan.version;
+    m.plan.invalidatedFrom = null;
+    m.plan.execState = "executing";
+    render();
+    showToast(`已锁定方案 v${m.plan.version} 并模拟开工`, { undo: true });
+    return;
+  }
+  if (act === "advance-exec") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("推进至待验收");
+    m.plan.execState = "review";
+    render();
+    showToast("主控大明已汇总结果与验收证据，等你验收", { undo: true });
+    return;
+  }
+  if (act === "cancel-exec" || act === "reject-delivery") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("退回待确认");
+    m.plan.execState = "idle";
+    m.plan.confirmedVersion = null;
+    render();
+    showToast("已退回方案待确认状态", { undo: true });
+    return;
+  }
+  if (act === "accept-delivery") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("验收通过");
+    m.plan.execState = "done";
+    render();
+    showToast("验收通过！现在可将该跨天检查方法提炼为通用技能草稿", { undo: true });
+    return;
+  }
+  if (act === "reopen-delivery") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("撤回验收通过");
+    m.plan.execState = "review";
+    render();
+    showToast("已撤回验收，回到待验收状态", { undo: true });
+    return;
+  }
+  if (act === "extract-skill-draft") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("提炼复用技能草稿");
+    const newId = `s-amo-extract-${Date.now()}`;
+    state.amoSkills.unshift({
+      id: newId,
+      name: "跨天重置与断线重连通用验收（草稿）",
+      scope: "common",
+      status: "draft",
+      version: "v0.1-draft",
+      origin: "从 SuperCards 验收提炼（已去除 05:00 写死与私有路径）",
+      summary: "供其他项目复用的跨天验收步骤：读取目标项目知识库生效重置时刻，验证跨点、重连与防重。",
+      assignedBotIds: [],
+      versions: [{ ver: "v0.1-draft", content: "# 跨天重置与断线重连通用验收（草稿）\n适用：任意含每日重置机制的游戏/应用项目\n步骤：\n1. 从当前项目知识库读取生效时区与重置时间\n2. 模拟重置前 1 分钟跨点并验证断线重连刷新\n3. 验证重复领取防重与过渡期额度保护" }],
+      importedFromExtId: null,
+    });
+    m.plan.skillExtractedId = newId;
+    render();
+    showToast("已提炼脱敏技能草稿至技能库（须验证后才可分配）", { undo: true });
+    return;
+  }
+
+  // 解散预览弹窗
+  if (act === "open-dissolve-modal") {
+    state.modal = { type: "dissolve", groupId: el.dataset.groupId };
+    renderModal();
+    return;
+  }
+
+  // 知识库操作
+  if (act === "kb-filter") { state.kbFilter = el.dataset.val; render(); return; }
+  if (act === "resolve-kb-conflict") {
+    const kb = getKb(el.dataset.kbId);
+    if (!hasProjectAccess(kb.projectId)) { showToast("无权裁定该项目规则", { type: "err" }); return; }
+    const adopt = el.dataset.choice === "adopt";
+    pushUndo(adopt ? "采用新规则并升版" : "保留旧规则驳回新说法");
+    if (adopt) {
+      kb.version += 1;
+      kb.activeRuleKey = "05:00";
+      kb.summary = kb.conflict.proposedSummary;
+      kb.sourceRef = kb.conflict.proposedSource;
+      kb.updatedBy = "用户裁定采用 · 刚刚";
+      kb.history.unshift({ version: kb.version, summary: kb.summary, sourceRef: kb.sourceRef, ruleKey: "05:00", reason: "群聊明确决定并经冲突裁定" });
+    } else {
+      kb.activeRuleKey = "00:00";
+      kb.sourceRef = kb.conflict.oldSource;
+      kb.updatedBy = "用户裁定保留旧版 · 刚刚";
+      // 保留 00:00 时，如群内 05:00 方案未验收，退回待确认避免按旧口径执行
+      const scPlan = getGroup("g-sc")?.messages.find((x) => x.kind === "plan")?.plan;
+      if (scPlan && scPlan.execState !== "done") { scPlan.execState = "idle"; scPlan.confirmedVersion = null; scPlan.ruleSavedVersion = null; }
+    }
+    kb.status = "active";
+    kb.conflict.resolvedAction = adopt ? "adopted" : "kept";
+    render();
+    showToast(adopt ? `已采用新说法（v${kb.version} · 05:00 生效），群内方案可确认开工` : `已保留 v${kb.version}（00:00），群内 05:00 方案已自动阻断`, { undo: true });
+    return;
+  }
+  if (act === "reopen-kb-conflict" || act === "reopen-kb-conflict-and-go") {
+    const kb = getKb(el.dataset.kbId);
+    if (!hasProjectAccess(kb.projectId)) { showToast("无权访问该项目知识库", { type: "err" }); return; }
+    pushUndo("重新开启规则冲突裁定");
+    kb.version = 1;
+    kb.activeRuleKey = "00:00";
+    kb.summary = "每日 00:00（UTC+8）刷新免费抽卡次数。";
+    kb.sourceRef = kb.conflict.oldSource;
+    kb.status = "conflict";
+    kb.updatedBy = "待用户裁定";
+    kb.conflict.resolvedAction = null;
+    kb.history = [{ version: 1, summary: kb.summary, sourceRef: kb.sourceRef, ruleKey: "00:00", reason: "初版设计文档确认" }];
+    const scPlan = getGroup("g-sc")?.messages.find((x) => x.kind === "plan")?.plan;
+    if (scPlan && scPlan.execState !== "done") { scPlan.execState = "idle"; scPlan.confirmedVersion = null; scPlan.ruleSavedVersion = null; }
+    if (act === "reopen-kb-conflict-and-go") {
+      state.kbFilter = kb.projectId;
+      state.route = { view: "kb", id: kb.projectId };
+    }
+    render();
+    showToast("已重新打开 KB-02 冲突裁定", { undo: true });
+    return;
+  }
+  if (act === "rollback-kb") {
+    const kb = getKb(el.dataset.kbId);
+    if (!hasProjectAccess(kb.projectId) || kb.history.length < 2) return;
+    pushUndo("回退知识条目版本");
+    kb.history.shift();
+    const target = kb.history[0];
+    kb.version = target.version;
+    kb.summary = target.summary;
+    kb.sourceRef = target.sourceRef;
+    if (target.ruleKey) kb.activeRuleKey = target.ruleKey;
+    kb.updatedBy = `已回退至 v${target.version} · 刚刚`;
+    if (kb.id === "kb-2" && kb.activeRuleKey !== "05:00") {
+      const scPlan = getGroup("g-sc")?.messages.find((x) => x.kind === "plan")?.plan;
+      if (scPlan && scPlan.execState !== "done") { scPlan.execState = "idle"; scPlan.confirmedVersion = null; scPlan.ruleSavedVersion = null; }
+    }
+    render();
+    showToast(`已回退到 v${target.version}，出处同步恢复为「${target.sourceRef}」`, { undo: true });
+    return;
+  }
+
+  // 技能库操作
+  if (act === "skill-tab") { state.skillTab = el.dataset.val; render(); return; }
+  if (act === "skill-scope") { state.skillScopeFilter = el.dataset.val; render(); return; }
+  if (act === "verify-skill-draft") {
+    const s = state.amoSkills.find((x) => x.id === el.dataset.skillId);
+    pushUndo(`验证发布技能「${s.name}」`);
+    s.status = "verified";
+    s.version = "v1.0";
+    s.name = s.name.replace(/（草稿）$/, "");
+    s.versions[0].ver = "v1.0";
+    s.origin = s.origin.replace(/（尚未验证，不可分配）/, "（已验证可分配）");
+    render();
+    showToast(`技能「${s.name}」已验证发布为 v1.0，现在可分配给机器人`, { undo: true });
+    return;
+  }
+  if (act === "rollback-skill") {
+    const s = state.amoSkills.find((x) => x.id === el.dataset.skillId);
+    if (s.versions.length < 2) return;
+    pushUndo(`回滚技能「${s.name}」`);
+    const prev = s.versions.splice(1, 1)[0];
+    s.versions.unshift(prev);
+    s.version = prev.ver;
+    render();
+    showToast(`已将「${s.name}」回滚至 ${prev.ver}`, { undo: true });
+    return;
+  }
+  if (act === "open-assign-skill") { state.modal = { type: "assign_skill", skillId: el.dataset.skillId }; renderModal(); return; }
+  if (act === "open-delete-skill") { state.modal = { type: "delete_skill", skillId: el.dataset.skillId }; renderModal(); return; }
+  if (act === "confirm-delete-skill") {
+    const id = el.dataset.skillId;
+    const s = state.amoSkills.find((x) => x.id === id);
+    pushUndo(`删除技能「${s.name}」`);
+    state.amoSkills = state.amoSkills.filter((x) => x.id !== id);
+    state.externalSkills.forEach((e) => { if (e.importedAmoId === id) e.importedAmoId = null; });
+    state.modal = null;
+    render();
+    showToast(`已删除「${s.name}」`, { undo: true });
+    return;
+  }
+  if (act === "toggle-ext-ref") {
+    const e = state.externalSkills.find((x) => x.id === el.dataset.extId);
+    pushUndo("切换外部技能直接引用");
+    if (e.referencedByBotIds.includes("b-qa")) e.referencedByBotIds = e.referencedByBotIds.filter((x) => x !== "b-qa");
+    else e.referencedByBotIds.push("b-qa");
+    render();
+    showToast(`已更新外部技能「${e.name}」的直接引用关系（沿用外部原件更新）`, { undo: true });
+    return;
+  }
+  if (act === "import-ext-skill") {
+    const e = state.externalSkills.find((x) => x.id === el.dataset.extId);
+    pushUndo(`导入外部技能「${e.name}」为 AMO 独立副本`);
+    const newId = `s-amo-imp-${Date.now()}`;
+    state.amoSkills.unshift({
+      id: newId,
+      name: `${e.name}（AMO 副本）`,
+      scope: e.scope,
+      status: "verified",
+      version: "v1.0",
+      origin: `从外部技能导入：${e.path}（导入未运行任何脚本）`,
+      summary: e.summary,
+      assignedBotIds: [],
+      versions: [{ ver: "v1.0", content: e.content }],
+      importedFromExtId: e.id,
+    });
+    e.importedAmoId = newId;
+    state.skillTab = "amo";
+    render();
+    showToast(`已导入独立副本「${e.name}」至 AMO 技能，外部改动不会自动覆盖`, { undo: true });
+    return;
+  }
+  if (act === "open-ext-diff") {
+    state.modal = { type: "ext_diff", extId: el.dataset.extId, amoId: el.dataset.amoId };
+    renderModal();
+    return;
+  }
+  if (act === "merge-ext-diff") {
+    const ext = state.externalSkills.find((x) => x.id === el.dataset.extId);
+    const amo = state.amoSkills.find((x) => x.id === el.dataset.amoId);
+    pushUndo("合并外部技能差异到独立副本");
+    amo.version = "v1.1";
+    amo.versions.unshift({ ver: "v1.1", content: ext.updatedContent });
+    state.modal = null;
+    render();
+    showToast(`已手动合并外部更新至 ${amo.name}（v1.1），保留旧版可回滚`, { undo: true });
+    return;
+  }
+
+  // 机器人详情操作
+  if (act === "bot-tab") { state.botTab = el.dataset.val; render(); return; }
+  if (act === "promote-memory") {
+    const bot = getBot(el.dataset.botId);
+    const mem = (state.botMemories[bot.id] || []).find((m) => m.id === el.dataset.memId);
+    if (!hasProjectAccess(mem.projectId)) { showToast("无权访问该项目记忆", { type: "err" }); return; }
+    pushUndo("将私有记忆转为公共知识");
+    const kbId = `kb-mem-${Date.now()}`;
+    state.kbItems.push({
+      id: kbId,
+      projectId: mem.projectId || "common",
+      title: mem.title,
+      sourceType: "amo_entry",
+      sourceRef: `由 ${bot.name} 私有记忆经用户确认转入`,
+      version: 1,
+      status: "active",
+      summary: mem.content,
+      updatedBy: "用户确认转入 · 刚刚",
+      history: [{ version: 1, summary: mem.content, reason: "私有经验脱敏转公共知识" }],
+    });
+    mem.promotedKbId = kbId;
+    render();
+    showToast(`已将「${mem.title}」确认转为知识库共享条目`, { undo: true });
+    return;
+  }
+  if (act === "toggle-bot-project-read") {
+    const bot = getBot(el.dataset.botId);
+    const pid = el.dataset.projectId;
+    pushUndo("调整机器人知识库可读权限");
+    if (bot.readableProjects.includes(pid)) bot.readableProjects = bot.readableProjects.filter((x) => x !== pid);
+    else bot.readableProjects.push(pid);
+    render();
+    showToast(`已更新 ${bot.name} 对 ${projectName(pid)} 知识库的访问关系`, { undo: true });
+    return;
+  }
+  if (act === "toggle-bot-skill") {
+    const skill = state.amoSkills.find((s) => s.id === el.dataset.skillId);
+    const bid = el.dataset.botId;
+    pushUndo("调整机器人技能分配");
+    if (skill.assignedBotIds.includes(bid)) skill.assignedBotIds = skill.assignedBotIds.filter((x) => x !== bid);
+    else skill.assignedBotIds.push(bid);
+    render();
+    showToast(`已更新「${skill.name}」的分配状态（不改变写入权限）`, { undo: true });
+    return;
+  }
+
+  // 项目页开关
+  if (act === "toggle-project-autorecord") {
+    const p = getProject(el.dataset.projectId);
+    pushUndo("切换项目自动记录开关");
+    p.autoRecord = !p.autoRecord;
+    render();
+    showToast(`${p.name} 自动记录明确决定已${p.autoRecord ? "开启" : "关闭"}`, { undo: true });
+    return;
+  }
+  if (act === "toggle-project-access") {
+    const p = getProject(el.dataset.projectId);
+    pushUndo("切换项目演示访问权限");
+    p.userHasAccess = !p.userHasAccess;
+    render();
+    showToast(`已将 ${p.name} 演示访问权限设为「${p.userHasAccess ? "有权访问" : "无权访问"}」`, { undo: true });
+    return;
+  }
+});
+
+document.addEventListener("change", (ev) => {
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const act = el.dataset.action;
+
+  if (act === "change-group-project") {
+    const g = getGroup(el.dataset.groupId);
+    pushUndo("修改群默认项目");
+    g.defaultProjectId = el.value;
+    state.composerProjectOverride[g.id] = null;
+    render();
+    showToast(`群默认项目已设为「${g.defaultProjectId ? projectName(g.defaultProjectId) : "留空（按消息判断）"}」`, { undo: true });
+  } else if (act === "change-work-mode") {
+    const g = getGroup(el.dataset.groupId);
+    pushUndo("切换群工作方式");
+    g.workMode = el.value;
+    render();
+    showToast(`群工作方式已切为「${WORK_MODES[g.workMode].short}」（不影响下方实际权限）`, { undo: true });
+  } else if (act === "change-actual-perm") {
+    const g = getGroup(el.dataset.groupId);
+    pushUndo("切换演示实际执行权限");
+    g.actualPerm = el.value;
+    render();
+    showToast(`实际执行权限已切为「${ACTUAL_PERMS[g.actualPerm].label}」`, { type: ACTUAL_PERMS[g.actualPerm].canWrite ? "" : "warn", undo: true });
+  } else if (act === "change-composer-project") {
+    state.composerProjectOverride[el.dataset.groupId] = el.value;
+    render();
+  } else if (act === "toggle-single-override") {
+    const g = getGroup(el.dataset.groupId);
+    const m = g.messages.find((x) => x.id === el.dataset.msgId);
+    pushUndo("切换单次改代码例外授权");
+    m.plan.singleTurnWriteOverride = el.checked;
+    render();
+  } else if (act === "modal-invite-target") {
+    if (state.modal) { state.modal.target = el.value; renderModal(); }
+  } else if (act === "toggle-skill-bot-modal") {
+    const skill = state.amoSkills.find((s) => s.id === el.dataset.skillId);
+    const bid = el.dataset.botId;
+    pushUndo("调整技能分配");
+    if (el.checked && !skill.assignedBotIds.includes(bid)) skill.assignedBotIds.push(bid);
+    if (!el.checked) skill.assignedBotIds = skill.assignedBotIds.filter((x) => x !== bid);
+    render();
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.id === "composer-input" && state.route.view === "group") {
+    state.composerDrafts[state.route.id] = el.value;
+  } else if (el.dataset.action === "kb-search") {
+    state.kbSearch = el.value;
+    const pos = el.selectionStart;
+    render();
+    const nextInput = document.querySelector('[data-action="kb-search"]');
+    if (nextInput) { nextInput.focus(); nextInput.setSelectionRange(pos, pos); }
+  }
+});
+
+document.addEventListener("submit", (ev) => {
+  const form = ev.target.closest('[data-action="send-message"]');
+  if (!form) return;
+  ev.preventDefault();
+  const input = form.querySelector("#composer-input");
+  sendGroupMessage(form.dataset.groupId, input ? input.value : "");
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.isComposing) return;
+  if (state.modal && ev.key === "Tab") {
+    const els = document.querySelectorAll(".modal-box :is(button, input, select, textarea):not(:disabled)");
+    const first=els[0], last=els[els.length-1];
+    if (ev.shiftKey && ev.target === first) { ev.preventDefault();last.focus(); }
+    if (!ev.shiftKey && ev.target === last) { ev.preventDefault();first.focus(); }
+  }
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches(".bot-avatar.clickable")) { ev.preventDefault(); ev.target.click(); return; }
+  if (ev.key === "Escape" && !state.modal && state.asideOpen && state.route.view === "group" && window.innerWidth < 1100) { document.querySelector('[data-action="toggle-aside"]').click(); return; }
+  if (ev.key === "Escape" && state.modal) { state.modal = null; renderModal(); return; }
+  if (!ev.isComposing && ev.key === "Enter" && !ev.shiftKey && document.activeElement?.id === "composer-input") {
+    ev.preventDefault();
+    const form = document.activeElement.closest("form");
+    if (form) sendGroupMessage(form.dataset.groupId, document.activeElement.value);
+  }
+});
+
+render();
+</script>
+</body>
+</html>

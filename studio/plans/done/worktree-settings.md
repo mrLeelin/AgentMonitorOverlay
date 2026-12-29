@@ -14,7 +14,7 @@
 
 - 存储于 Host `kv` 表键 `settings:worktrees`（JSON），通过 `GET /api/settings` 的 `worktrees` 字段下发、`PUT /api/settings` 的 `worktrees` 字段更新。
 - 全局配置项：
-  - `location`: 自定义工作树根目录（空串表示沿用项目同级目录，Unity 工程继续优先 ReFS 卷）。现有工作树不搬迁。
+  - `location`: 自定义工作树根目录（非空时优先使用。留空时，新建全量树可以使用 ReFS 插件已分配的位置，否则沿用项目同级目录）。现有工作树不搬迁。
   - `startFromRemote`: 默认 `true`。未固定 commit 时，优先从基准分支跟踪的远程分支最新提交切出；未跟踪远程分支时尝试 `origin/<branch>`；均不存在时退回本地分支。
   - `submodules`: `"none" | "shallow" | "recursive"`（默认 `"none"`）。仅在工作树存在 `.gitmodules` 时执行对应初始化。
   - `branchNaming`: `"prefix" | "bare" | "detached"`（默认 `"prefix"`）。
@@ -35,7 +35,7 @@
 2026-12-07，普通任务在「分支与工作树」开启独立工作树时默认稀疏检出，可切换为完整检出。稀疏模式下，Host 在首次检出前设置范围，包含项目说明和首句引用的项目内文件。会话可以用 Git 搜索整个提交，再追加需要的路径。Unity 资源修改适合在稀疏树进行，需要 Editor 验证时使用包含本次修改的完整工程和已有的 Library 缓存。
 
 - 统一在 `createForkWorktree` 中接收解析后的项目工作树配置与首句/标题文本 `promptHint`：
-  - 路径解析：`location` 非空时展开 `~` 并校验为绝对路径，在 `<location>/<repo>-amo-<suffix>/worktree` 创建；`location` 为空时沿用原项目同级目录及 ReFS CoW 逻辑。
+  - 路径解析：`location` 非空时展开 `~` 并校验为绝对路径，在 `<location>/<repo>-amo-<suffix>/worktree` 创建；`location` 为空时按[可选 ReFS 分配](unity-refs-worktrees.md)决定位置。
   - 远程起点：轻量 `git fetch --no-tags`（8 秒超时，失败静默退回本地已有远端跟踪引用或本地分支）。
   - 分支创建：根据 `promptHint` 生成合法 kebab-case slug（兼容中文与重名冲突自动追加序号），以 `git worktree add -b <branch>` 创建；`detached` 模式保持 `--detach`。
   - 子模块初始化：按 `submodules` 执行 `git submodule update --init [--recursive]`。
