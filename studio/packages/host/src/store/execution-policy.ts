@@ -146,7 +146,24 @@ function botMode(store: Store, id: Id): ExecutionMode | undefined {
   return sessionExecutionMode({ permission: bot.permission });
 }
 
-function initialRule(store: Store, task: Task) {
+/** A migrated project default belongs to the old task. Only the current, explicitly
+ * authorized Bot home can use its own full grant instead, never its forks or old chats. */
+function hasFullHomeGrant(store: Store, task: Task, session: Session) {
+  if (!task.botId || task.lead || task.managerTaskId || task.holderBot || task.remote || task.archivedAt ||
+      session.taskId !== task.id || session.kind !== "main" || session.parentId || session.startedBy || session.botLeadTerm ||
+      session.archivedAt || session.pendingHandoff || session.writer !== "workbench" || session.runtime === "remote" ||
+      taskExecutionPermission(store, task.id) || isWorkOrderTask(store, task.id) || !readExecutionPolicy(store).ownerBased) return false;
+  const permission = executionPermissionId("full", session.runtime);
+  if (!permission || session.options.permission !== permission) return false;
+  const owner = store.db.prepare("SELECT data FROM studio_bots WHERE id = ? AND task_id = ? AND home_session_id = ?")
+    .get(task.botId, task.id, session.id) as { data: string } | undefined;
+  if (!owner) return false;
+  const bot = JSON.parse(owner.data);
+  return bot.enabled === true && !bot.deletedAt && bot.profileId === session.profileId &&
+    bot.executionMode === "full" && bot.permission === permission;
+}
+
+function initialRule(store: Store, task: Task, session?: Session) {
   const saved = store.getKv(initialKey(task.id))?.value;
   if (!saved) return projectExecutionRule(store, task.workspaceId);
   // A chat reloads its own native profile after checking the thread. Do not apply a new
@@ -157,6 +174,7 @@ function initialRule(store: Store, task: Task) {
     return { mode: narrowerExecutionMode(initial, botMode(store, task.holderBot.id)), source: "default" as const };
   }
   if (saved === "coordinator" || saved === "session" || saved === "legacy") return;
+  if (saved === "standard" && session && hasFullHomeGrant(store, task, session)) return;
   return { mode: isExecutionMode(saved) ? saved : "read-only" as const, source: "default" as const };
 }
 
@@ -273,10 +291,10 @@ export function readTaskExecutionRecord(store: Store, taskId: Id | null): TaskEx
 
 /** Single source of truth for a task's effective execution permission (2026-12-28).
  * Ancestor read-only locks all descendants; writable exceptions cover only the project default and auto-expire on scope change or re-tightening. */
-function localTaskExecution(store: Store, taskId: Id | null): EffectiveTaskExecution {
+function localTaskExecution(store: Store, taskId: Id | null, session?: Session): EffectiveTaskExecution {
   const task = taskId ? store.getTask(taskId) : undefined;
   if (!task) return { choice: "inherit", isException: false, needsReconfirm: false, includeChildren: false };
-  const proj = initialRule(store, task);
+  const proj = initialRule(store, task, session);
   const epoch = currentTightenEpoch(store, task.workspaceId);
   const own = readTaskExecutionRecord(store, task.id);
 
@@ -467,8 +485,8 @@ function sourceCeiling(store: Store, task: Task): { mode?: ExecutionMode; lock?:
   return { mode };
 }
 
-export function effectiveTaskExecution(store: Store, taskId: Id | null): EffectiveTaskExecution {
-  const base = localTaskExecution(store, taskId);
+export function effectiveTaskExecution(store: Store, taskId: Id | null, session?: Session): EffectiveTaskExecution {
+  const base = localTaskExecution(store, taskId, session);
   const task = taskId && store.getTask(taskId);
   if (!task || base.lockedByAncestor) return base;
   const { mode, lock } = sourceCeiling(store, task);

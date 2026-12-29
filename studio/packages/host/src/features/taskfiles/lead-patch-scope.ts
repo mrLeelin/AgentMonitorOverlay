@@ -87,7 +87,7 @@ export function leadFileStatus(service: LeadPatchHost, sessionId: string): Sessi
   const { store } = service;
   const s = store.getSession(sessionId);
   if (!s || !s.taskId) return { automatic: false, reserved: false };
-  const eff = effectiveTaskExecution(store, s.taskId);
+  const eff = effectiveTaskExecution(store, s.taskId, s.runtime === "codex" ? s : undefined);
   const tight = taskTighteningStatus(store, s.taskId);
   const task = store.getTask(s.taskId);
   const managed = !!taskExecutionPermission(store, s.taskId) || isManagedPeer(store, s);

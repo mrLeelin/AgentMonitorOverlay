@@ -2193,9 +2193,9 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
   }
 
-  private permissionOf(options: SessionOptions, taskId: Id | null) {
+  private permissionOf(options: SessionOptions, taskId: Id | null, workSession?: Session) {
     if (this.leadTask(taskId)) return limitPermission(codexPermission("read-only"), "read-only");
-    const limit = codexLimit(this.store, taskId, options);
+    const limit = codexLimit(this.store, taskId, options, workSession);
     if (limit === "read-only") return limitPermission(codexPermission("read-only"), limit);
     return limitPermission(this.nativePermission(options, taskId), limit);
   }
@@ -2288,7 +2288,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       executionMode: workPermission === "full-auto" ? "full" : workPermission === "workspace-write" ? "standard" : "read-only" } : options;
     const { approvalPolicy, sandbox, reviewer } = taskReadOnly || inquiry || this.leadTask(taskId)
       ? { approvalPolicy: "never", sandbox: "read-only", reviewer: "user" } as const
-      : this.permissionOf(selected, taskId);
+      : this.permissionOf(selected, taskId, purpose === "work" || purpose === "reopen" ? session : undefined);
     const selfTest = !!isolatedOrderOwner(this.store, taskId);
     // A separately authorized network grant applies only to the working turn. Restore,
     // inquiry, lead and review sandboxes remain offline even with the same thread id.

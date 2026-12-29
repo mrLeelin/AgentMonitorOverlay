@@ -1,14 +1,14 @@
-import { narrowerExecutionMode, type ExecutionMode, type Id, type MessagePurpose, type SessionOptions, type TurnRequest, type codex } from "@amo-studio/protocol";
+import { narrowerExecutionMode, type ExecutionMode, type Id, type MessagePurpose, type Session, type SessionOptions, type TurnRequest, type codex } from "@amo-studio/protocol";
 import { effectiveTaskExecution, executionGrant, isExecutionMode } from "../../store/execution-policy.js";
 import type { Store } from "../../store/store.js";
 import type { CodexPermission } from "../choices.js";
 
 /** Old native choices have independent filesystem and approval settings. Neither is evidence of a new grant. */
-export function codexLimit(store: Store, taskId: Id | null, options: SessionOptions): ExecutionMode | undefined {
+export function codexLimit(store: Store, taskId: Id | null, options: SessionOptions, session?: Session): ExecutionMode | undefined {
   if (options.permission === "read-only") return "read-only";
   if ([options.executionMode, options.executionPin].some(value => value !== undefined && !isExecutionMode(value))) return "read-only";
   if (options.permission !== undefined && !["ask", "on-request", "auto-review", "workspace-write", "full-auto"].includes(options.permission)) return "read-only";
-  const effective = effectiveTaskExecution(store, taskId);
+  const effective = effectiveTaskExecution(store, taskId, session);
   // A confirmed individual card or batch grant can override the project default.
   // executionGrant rejects a suspended card and applies the relay ceiling first.
   const task = effective.mode === "read-only" ? effective.mode : executionGrant(store, taskId)?.mode ?? effective.mode;
