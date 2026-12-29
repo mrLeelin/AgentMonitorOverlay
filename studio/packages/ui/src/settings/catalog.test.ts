@@ -28,7 +28,7 @@ describe("settings catalog", () => {
     expect(settingsPages(["猩球办公", "配对码"]).map(page => page.id)).toEqual(["gorilla"]);
     expect(matchedKeyword(pageMeta("gorilla"), ["配对码"])).toBe("配对码");
     expect(matchedKeyword(pageMeta("gorilla"), ["平台"])).toBeNull();
-    expect(settingsPages([])).toEqual(PAGES.filter(page => page.id !== "unity-verification"));
+    expect(settingsPages([])).toEqual(PAGES.filter(page => page.id !== "unity-verification" && page.id !== "refs-drive"));
   });
 });
 

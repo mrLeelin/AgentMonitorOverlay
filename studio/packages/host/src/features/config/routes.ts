@@ -4,6 +4,7 @@ import { checkNetwork, testNetwork } from "../../runtime/network.js";
 import { HostError } from "../../core/shared.js";
 import { desktopPlan } from "../../plugins/desktop.js";
 import { robotOfficeLayout } from "../../plugins/robot-office.js";
+import { refsDrive } from "../../plugins/refs-drive.js";
 import { policyChangePlan, previewExecutionPolicyChange, saveExecutionPolicy } from "../../store/execution-policy.js";
 import { expireLeadPatches } from "../../store/lead-patches.js";
 
@@ -38,6 +39,8 @@ export function configRoutes(service: HostService): Route[] {
     }),
     route("POST /api/desktop-assistant/plan", ({ body }) => desktopPlan(service.internalPlugins, body)),
     route("POST /api/internal-plugins/robot-office/layout", ({ body }) => robotOfficeLayout(service.internalPlugins, body)),
+    route("POST /api/internal-plugins/refs-drive", ({ body }) => refsDrive(service.internalPlugins, body,
+      (letter, release, id) => service.worktrees.assertVolumeIdle(letter, release, id))),
     route("POST /api/external-plugins/preview", ({ body }) => service.externalPlugins.preview(body)),
     route("PUT /api/external-plugins/:id", async ({ params, body }) => {
       await service.externalPlugins.change(params.id!, body);

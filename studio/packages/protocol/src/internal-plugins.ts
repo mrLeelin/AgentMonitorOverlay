@@ -4,7 +4,7 @@ import type { StudioModuleId } from "./studio-modules.js";
 export const INTERNAL_PLUGIN_API = 1;
 export type InternalPluginPermission = "usage.read" | "session.usage" | "usage.events"
   | "delivery.read" | "automation.patrol" | "automation.checks" | "memory.organize"
-  | "remote.control" | "desktop.assistant" | "office.layout"
+  | "remote.control" | "desktop.assistant" | "office.layout" | "refs.plan"
   | "unity.verify" | "gorilla.board" | "orders.manage" | "chat.messaging";
 
 /** Packaging and runtime must agree. Omitted entries are available in every Studio distribution. */
@@ -45,6 +45,24 @@ export interface RobotOfficeRequest {
 }
 export interface RobotOfficeLayout {
   seats: { id: string; group: string }[];
+}
+export type RefsDriveRequest =
+  | { action: "inspect" }
+  | { action: "create"; host: string; volume: string; letter: string; sizeGiB: number; auto: boolean }
+  | { action: "mount" | "enable" | "disable" | "cleanup"; disk: string }
+  | { action: "detach" | "compact"; disk: string; letter: string }
+  | { action: "release"; disk: string; letter: string; confirmation: string };
+export interface RefsDriveStatus {
+  hosts: { host: string; volume: string; freeGiB: number; occupied: boolean }[];
+  letters: string[];
+  suggestion: { index: number; sizeGiB: number } | null;
+  drive: {
+    host: string; volume: string; disk: string; letter: string; sizeGiB: number; auto: boolean;
+    state: "mounted" | "offline" | "missing" | "conflict" | "cleanup";
+    freeGiB: number | null;
+    fileBytes: number | null;
+    volumeId: string;
+  } | null;
 }
 export interface DesktopAssistantRequest {
   action: "open" | "drop" | "point" | "region" | "region-hidden" | "media";

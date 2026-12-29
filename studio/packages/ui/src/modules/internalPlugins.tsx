@@ -5,6 +5,7 @@ import type { ModuleSettingsContext } from "./registry.js";
 
 const StatsPage = lazy(() => import("../settings/StatsPage.js").then(m => ({ default: m.StatsPage })));
 const UnityPage = lazy(() => import("../settings/unity/UnityPage.js"));
+const RefsDrivePage = lazy(() => import("../settings/RefsDrivePage.js"));
 
 function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render, ...meta }: {
   id: Id;
@@ -37,6 +38,13 @@ function pluginSettingsPage<const Id extends string>({ pluginId, legacy, render,
 
 /** The Host selects compiled entries. Only an installed, enabled owner can contribute its declared page. */
 export const internalPluginPages = [
+  pluginSettingsPage({
+    id: "refs-drive", group: "maintenance", layout: "form", label: "ReFS 虚拟磁盘", keywords: "NTFS VHDX 开发驱动器 工作树 自动挂载 开机",
+    pluginId: "refs-drive", permission: "refs.plan",
+    render({ link }) {
+      return <Suspense fallback={<p className="settings-hint" role="status">正在加载磁盘设置…</p>}><RefsDrivePage link={link} /></Suspense>;
+    },
+  }),
   pluginSettingsPage({
     id: "unity-verification", group: "tools", layout: "wide", label: "Unity 验收", keywords: "Unity 插件 后台验收 前台验收 内存 进程 存储 验收树 测试",
     pluginId: "unity", permission: "unity.verify",

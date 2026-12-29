@@ -28,6 +28,7 @@ const PERMISSIONS: Readonly<Record<string, string>> = {
   "remote.control": "判断设备连接条件和远程操作所需权限，配对密钥由工作台保管",
   "desktop.assistant": "根据操作和截图授权决定取景方式、等待时间和媒体大小上限",
   "office.layout": "根据机器人与群组的临时编号分配主工位",
+  "refs.plan": "根据可用空间推荐保存位置和容量。创建、挂载与开机设置由本机后台申请管理员授权。",
   "session.usage": "仅读取当前会话用量",
   "usage.events": "接收用量变更通知",
   "unity.verify": "运行 Unity 验收",
@@ -60,6 +61,10 @@ const PLUGIN_VISUALS: Readonly<Record<string, { tone: SettingIconTone; group: st
   desktop: {
     tone: "green", group: "本机工具",
     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="15" rx="2"/><path d="M12 18v3m-4 0h8M6 11h2l3-5 2 9 3-5h2"/></svg>,
+  },
+  "refs-drive": {
+    tone: "cyan", group: "本机工具",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 14 6 5h12l3 9M6 17h1m3 0h1"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>,
   },
   "robot-office": {
     tone: "cyan", group: "本机工具",

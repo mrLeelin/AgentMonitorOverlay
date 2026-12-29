@@ -121,9 +121,9 @@ if (!process.argv[3]) {
         return body;
       };
       const settings = await get("/api/settings");
-      const plugins = ["usage", "automation", "memory", "remote", "desktop", "robot-office", ...(selected.unity ? ["unity"] : []), ...(selected.teamPlatform ? ["gorilla", "orders", "chat"] : [])];
+      const plugins = ["usage", "automation", "memory", "remote", "desktop", "robot-office", "refs-drive", ...(selected.unity ? ["unity"] : []), ...(selected.teamPlatform ? ["gorilla", "orders", "chat"] : [])];
       assert.deepEqual(settings.internalPlugins.map(entry => entry.id), plugins);
-      assert.ok(settings.internalPlugins.every(entry => entry.installed && entry.enabled === (entry.id !== "robot-office")));
+      assert.ok(settings.internalPlugins.every(entry => entry.installed && entry.enabled === !["robot-office", "refs-drive"].includes(entry.id)));
       for (const action of ["install", "uninstall"]) await assert.rejects(service.internalPlugins.change("robot-office", { action }), /不支持安装或卸载/);
       await service.internalPlugins.change("robot-office", { action: "enable" });
       assert.equal(settings.internalPlugins.find(plugin => plugin.id === "usage")?.state, "ready");

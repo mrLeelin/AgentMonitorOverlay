@@ -288,6 +288,42 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     return null;
   }
 
+  /** Also check physical paths behind junctions. A missing Git row does not release a registered checkout. */
+  async assertVolumeIdle(letter: string, release: boolean, volumeId: string) {
+    const root = letter + ":\\";
+    const onVolume = async (path: string) => contains(root, path) || contains(root, await realpath(path).catch(() => path));
+    const busy = (what: string) => new HostError("conflict", root + " 仍有占用或登记，请先核对「" + what + "」。");
+    for (const session of this.store.listSessions()) {
+      if (session.cwd && session.runtime !== "remote" && sessionUsesWorktree(this.store, session) && await onVolume(session.cwd)) throw busy(session.title || session.cwd);
+    }
+    if (release) {
+      for (const project of this.store.listWorkspaces()) if (await onVolume(project.path)) throw busy(project.name || project.path);
+    }
+    const trees = await this.list();
+    const listed = new Set<string>();
+    for (const tree of trees) {
+      if (!await onVolume(tree.path)) continue;
+      if (release || tree.removal || tree.occupants.length || tree.state === "using" || tree.state === "blocked") throw busy(tree.name || tree.path);
+      listed.add(worktreePathKey(tree.path));
+    }
+    const entries = [
+      ...recordedWorktrees(this.store).map(({ record }) => record),
+      ...this.f.taskPlans.worktrees.managedCheckouts(),
+      ...(this.reviewCheckouts?.() ?? reviewCheckouts(this.store)),
+    ];
+    for (const entry of entries) {
+      const path = "storage" in entry && entry.storage ? join(entry.storage.directory, "worktree") : "checkout" in entry ? entry.checkout : entry.cwd;
+      const onDisk = await onVolume(path);
+      // Managed cleanup retains its target for a future restore. Only ignore an absent, idle tree.
+      if ("ready" in entry && entry.ready === false && !entry.busy && !entry.sparse?.pending && missingPath(path)) continue;
+      if ("storage" in entry && entry.storage && (entry.storage.volumeId.toLowerCase() === volumeId.toLowerCase()) !== onDisk) throw busy(path);
+      if (!onDisk) continue;
+      if ("busy" in entry && entry.busy) throw busy(path);
+      if ("releasedAt" in entry && entry.releasedAt && missingPath(path)) continue;
+      if (release || !listed.has(worktreePathKey(await realpath(path).catch(() => path)))) throw busy(path);
+    }
+  }
+
   async list(workspaceId?: Id): Promise<StudioWorktreeEntry[]> {
     const entries = new Map((await this.inspect({ workspaceId })).map(({ entry }) => [entry.id, entry]));
     for (const { target, error } of this.jobs()) {

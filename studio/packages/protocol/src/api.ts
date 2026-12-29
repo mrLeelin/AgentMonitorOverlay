@@ -821,6 +821,7 @@ export interface HostRoutes
   "GET /api/stats/deliveries": { req: void; res: DeliveryStats };
   "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
   "POST /api/internal-plugins/robot-office/layout": { req: import("./internal-plugins.js").RobotOfficeRequest; res: import("./internal-plugins.js").RobotOfficeLayout };
+  "POST /api/internal-plugins/refs-drive": { req: import("./internal-plugins.js").RefsDriveRequest; res: import("./internal-plugins.js").RefsDriveStatus };
   "GET /api/unity/summary": { req: void; res: import("./unity-console.js").UnitySummary };
   "GET /api/unity/console": { req: void; res: import("./unity-console.js").UnityConsole };
   "GET /api/unity/tasks/:taskId/runs": { req: void; res: import("./unity-console.js").UnityConsoleRun[] };
