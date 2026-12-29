@@ -16,7 +16,7 @@ import type { Id, UnityConsoleRun } from "@amo-studio/protocol";
 import type { unityRoute } from "../acceptance-settings.js";
 import { foregroundRuns, type ForegroundRoute } from "../foreground.js";
 import { HostError } from "../../../core/shared.js";
-import { pluginEnabled } from "../../../plugins/ports.js";
+import { pluginAccepting, pluginEnabled } from "../../../plugins/ports.js";
 import type { Store } from "../../../store/store.js";
 import { checkAdvice, DIAGNOSIS_MS, holdAdvice, HOLD_REPORT_MS, HOLD_WARNING_MS, STAGE_LABEL, type EditorCheck, type EditorProgress, type EditorStage, type TestOutcome } from "./policy.js";
 import { editModeCommands } from "./unity-editmode.js";
@@ -199,7 +199,10 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     return foregroundRuns(this.host.store, this.entries(), this.storedTickets());
   }
 
+  hasAcquiredTickets() { return this.storedTickets().some(ticket => ticket.acquired && !ticket.failure); }
+
   override retry(failureId: string): void {
+    if (!pluginAccepting(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收已停止接单。");
     const session = this.entries().find(entry => entry.failure?.id === failureId)?.sessionId;
     if (session && this.routeFor(session)?.mode === "background") throw new HostError("conflict", backgroundOnly);
     super.retry(failureId);
@@ -253,10 +256,12 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   protected readyReminder(ticket: Ticket, seconds: number) {
+    if (!pluginAccepting(this.host.store, "unity")) return;
     if (ticket.checkIdle) return `【编辑器可重新申请】本回合优先保留 ${seconds} 秒，请立即用 unity_editor_slot(action=acquire) 重新核实。只有返回 acquired 后才可以继续。无需使用时请 cancel。`;
   }
 
   protected deferred(ticket: Ticket) {
+    if (!pluginAccepting(this.host.store, "unity")) return { note: "Unity 验收已停止接单。" };
     if (!ticket.checkIdle || !ticket.acceptance && ticket.purpose === "inspect" || !ticket.attemptId) return;
     const { project, sessionId, attemptId: id } = ticket;
     const key = this.probeKey(sessionId, project), last = this.probes.get(key);
@@ -306,7 +311,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   async acquireWhenIdle(sessionId: Id, projectPath: string | undefined, options: Options) {
-    if (!pluginEnabled(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用。");
+    if (!pluginAccepting(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用或正在收尾。");
     this.checkNewInputs(sessionId, options);
     const turn = () => this.host.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id;
     const originalTurn = turn();
@@ -440,6 +445,8 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   }
 
   request(sessionId: Id, action: Action, projectPath?: string, options: Options = {}) {
+    if ((action === "acquire" || action === "reuse") && !pluginAccepting(this.host.store, "unity"))
+      throw new HostError("read_only", "Unity 验收插件已停用或正在收尾。");
     if (!pluginEnabled(this.host.store, "unity")) throw new HostError("read_only", "Unity 验收插件已停用。");
     if (action === "acquire" && options.purpose && (options.changes || options.newTest || options.injection || options.plannedSamples || options.reuseScope || options.preferReuse))
       throw new HostError("bad_request", "单独检查或编译不接收改动和测试计划。已有测试请移除 purpose 并提供 testMethod。");

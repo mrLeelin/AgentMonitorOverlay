@@ -3,11 +3,18 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { ready, text, type ResidentContext } from "./resident-context.js";
 import type { ProjectionChange } from "./external-editmode.js";
+import { confirmCompile, observeCompile } from "./resident-compile.js";
 
 type Asset = { path: string; hash: string; guid: string; meta: string; dependency: string; assembly: string; loaded: string };
 
-export function eligibleChanges(paths: readonly string[]) {
-  return paths.length > 0 && paths.length <= 8 && new Set(paths.map(p => p.toLowerCase())).size === paths.length &&
+export const maxScripts = 32;
+export function eligibleChanges(paths: readonly string[], projection?: ProjectionChange) {
+  if (projection && paths.at(-1) !== projection.projectedFile) return false;
+  // The five generated files are checked as one complete projection in liveChanges.
+  // Larger batches are for ordinary, tracked scripts only. Prefab and package limits stay unchanged.
+  const count = paths.length - (projection ? 1 : 0);
+  const scriptsOnly = paths.every(p => p.startsWith("Assets/") && p.endsWith(".cs"));
+  return paths.length > 0 && (scriptsOnly ? count <= maxScripts : paths.length <= 8) && new Set(paths.map(p => p.toLowerCase())).size === paths.length &&
     paths.every(path => path.length <= 220 && (path.startsWith("Assets/") && /\.(cs|prefab)$/.test(path) ||
       paths.length === 1 && /^Packages\/[a-z0-9]+(?:[.-][a-z0-9]+)+\/Tests\/.+\.cs$/.test(path)) &&
       path.split("/").every(part => part.length && !part.startsWith(".") && !/[ .]$|[\0-\x1f<>:"\\|?*]/.test(part)));
@@ -45,7 +52,8 @@ async function sameProjectPath(cwd: string, project: string, expected: string, v
 }
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-const pathsArray = (paths: readonly string[]) => 'new [] { ' + paths.map(text).join(", ") + ' }';
+// Encode once so a long list of non-ASCII paths does not duplicate CLI boilerplate.
+const pathsArray = (paths: readonly string[]) => paths.length > 8 ? text(paths.join("\n")) + ".Split('\\n')" : 'new [] { ' + paths.map(text).join(", ") + ' }';
 
 // A new file on disk is insufficient. Verify that Unity has imported that file, and that the loaded
 // managed module (or serialized prefab) has also changed. An unsupported asset forces a clean launch.
@@ -110,8 +118,13 @@ async function readAssets(cwd: string, ctx: ResidentContext, paths: readonly str
     if (!guid || !guid.replaceAll("0", "")) throw new Error("换版资源缺少 GUID。");
     expected.push({ path, hash: hash(bytes), guid, meta: hash(meta) });
   }
-  const observed = await send(observe(ctx, paths));
-  if (!Array.isArray(observed) || observed.length !== paths.length) throw new Error("无法确认已加载的换版资源。");
+  const observed: Record<string, unknown>[] = [];
+  for (let i = 0; i < paths.length; i += 8) {
+    const part = paths.slice(i, i + 8);
+    const values = await send(observe(ctx, part));
+    if (!Array.isArray(values) || values.length !== part.length || values.some(v => !v || typeof v !== "object")) throw new Error("无法确认已加载的换版资源。");
+    observed.push(...values);
+  }
   if (paths[0]!.startsWith("Packages/")) {
     const test = await embeddedTestAssembly(cwd, paths[0]!);
     const actual = observed[0];
@@ -148,14 +161,17 @@ async function checkProjection(cwd: string, ctx: ResidentContext, p: ProjectionC
 }
 
 export async function transitionAssets(cwd: string, ctx: ResidentContext, paths: readonly string[], nonce: string, send: Send,
-  sync: () => Promise<void>, waitForReload: () => Promise<void>, projection?: ProjectionChange) {
-  if (!eligibleChanges(paths)) throw new Error("不支持常驻换版的资源清单。");
+  sync: () => Promise<void>, waitForReload: () => Promise<void>, projection?: ProjectionChange, compile = false) {
+  if (compile && (projection || paths.some(p => !p.startsWith("Assets/") || !p.endsWith(".cs"))))
+    throw new Error("增量编译只支持已跟踪的普通脚本。");
   if (projection && paths.at(-1) !== projection.projectedFile) throw new Error("独立测试换版清单不一致。");
+  if (!eligibleChanges(paths, projection)) throw new Error("不支持常驻换版的资源清单。");
   const business = projection ? paths.slice(0, -1) : paths;
   if (projection) await checkProjection(cwd, ctx, projection, projection.remove, send);
   const before = business.length ? await readAssets(cwd, ctx, business, send) : [];
   const pause = [
     ready(ctx),
+    ...(compile ? observeCompile(nonce, before.map(asset => asset.assembly)) : []),
     'EditorApplication.LockReloadAssemblies();',
     'AssetDatabase.DisallowAutoRefresh();',
     'AssetDatabase.StartAssetEditing();',
@@ -193,4 +209,5 @@ export async function transitionAssets(cwd: string, ctx: ResidentContext, paths:
     return asset.guid !== old.guid || asset.meta !== old.meta || asset.hash === old.hash || asset.dependency === old.dependency ||
       asset.assembly !== old.assembly || asset.loaded === old.loaded;
   })) throw new Error("不能证明后台 Editor 已加载本轮资源。");
+  if (compile && await send(confirmCompile(ctx, nonce)) !== "compiled") throw new Error("未取得本轮全部程序集的编译回执。");
 }

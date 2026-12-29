@@ -3,6 +3,8 @@ import type { ModuleFactoryHost, ModuleLifecycle } from "../module-ports.js";
 import { UnityVerification } from "../features/unity/task-review.js";
 import { UnityEditorSlots } from "../features/unity/editmode/unity-editor-slot.js";
 import { unitySnapshotInputs } from "../features/unity/project.js";
+import { registerCheckoutAccelerator } from "../features/checkout/accelerate.js";
+import { finishUnityClone, unityProjects } from "../features/checkout/unity-worktree.js";
 import { testTreeSnapshot } from "../features/checkout/snapshot.js";
 import { unityRoutes } from "../features/unity/routes.js";
 import { unityRoute } from "../features/unity/acceptance-settings.js";
@@ -24,14 +26,19 @@ export function create(host: ModuleFactoryHost<"unity">) {
   const reviews = verification.reviews;
   const active = () => pluginEnabled(host.queue.store, "unity");
   let queue: ReturnType<typeof host.registerQueue>;
-  let started = false;
+  let started = false, draining = false;
   return {
     verification, editor, snapshotInputs: unitySnapshotInputs,
     keepsHostAlive: () => active() && reviews.hasActiveWork(),
     snapshotWorker: new URL("../../dist/features/unity/editmode/snapshot-worker.js", import.meta.url),
     plugins: {
       unity: {
-        busy: () => editor.hasLiveTickets() || reviews.pluginBusy(),
+        drain() {
+          draining = true;
+          stopUnityStorage(host.queue.store);
+          reviews.beginDrain();
+        },
+        busy: () => (draining ? editor.hasAcquiredTickets() : editor.hasLiveTickets()) || reviews.pluginBusy(),
         async pause() {
           editor.pause();
           queue.detach();
@@ -40,6 +47,8 @@ export function create(host: ModuleFactoryHost<"unity">) {
           await reviews.releaseBackground();
         },
         resume() {
+          draining = false;
+          reviews.endDrain();
           queue.attach();
           if (started) reviews.resume();
           host.queue.publish({ type: "resource-queues.changed" });
@@ -47,6 +56,14 @@ export function create(host: ModuleFactoryHost<"unity">) {
       },
     },
     register() {
+      registerCheckoutAccelerator(host.queue.store, {
+        plugin: "unity",
+        async checkout(root, projectDir, target, commit) {
+          const projects = await unityProjects(root, projectDir, commit);
+          await finishUnityClone(root, target, commit, projects);
+          return true;
+        },
+      });
       host.setCheckouts(() => reviews.worktreeCheckouts());
       editor.version = path => testTreeSnapshot(path, unitySnapshotInputs, [], false)?.version;
       editor.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files, false)?.version;

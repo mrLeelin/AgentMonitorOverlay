@@ -74,6 +74,23 @@ const prepared = { testMethod: "Example.EditMode.Check" };
 const scoped = { ...prepared, reuseScope: { entry: "Panel.Bind", sampleVersion: "cases-v1", environment: "Editor A, Windows" } };
 const samples = [{ input: "a", expected: "A", display: "A" }, { input: "b", expected: "B", display: "B" }];
 
+it("freezes queued Editor requests while allowing the current holder to return the original project", async () => {
+  const first = worker(), waiting = worker(), third = worker(), slots = host.editorSlots;
+  const acquire = (id: string) => slots.request(id, "acquire", undefined, prepared);
+  expect(acquire(first.id).state).toBe("acquired");
+  expect(acquire(waiting.id).state).toBe("queued");
+  await host.internalPlugins.change("unity", { action: "disable" });
+  expect(host.internalPlugins.accepting("unity")).toBe(false);
+  expect(() => acquire(third.id)).toThrow(/收尾/);
+  slots.request(first.id, "release");
+  await vi.waitFor(() => expect(host.internalPlugins.list().find(p => p.id === "unity")?.enabled).toBe(false), { timeout: 3000 });
+  expect(JSON.parse(store.getKv("unity-editor-slots")!.value)).toMatchObject([{ sessionId: waiting.id, acquired: false }]);
+  await host.internalPlugins.change("unity", { action: "enable" });
+  expect(acquire(waiting.id).state).toBe("acquired");
+  slots.request(waiting.id, "release");
+  await host.internalPlugins.change("unity", { action: "disable" });
+});
+
 it("rejects every stale Unity Editor request after disabling the plugin", async () => {
   const session = worker(), slots = host.editorSlots;
   const request = slots.request.bind(slots);

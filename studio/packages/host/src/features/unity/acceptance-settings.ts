@@ -1,19 +1,27 @@
 import { z } from "zod";
 import type { UnityAcceptanceSettings, UnityAcceptanceSource, UnityControl, UnityStandbyPreference } from "@amo-studio/protocol";
+import { assignedVolume } from "../../plugins/refs-storage.js";
 import { HostError } from "../../core/shared.js";
 import { UnityRecordError } from "../../store/review-checkouts.js";
+import { REVIEW_SETTINGS_KEY as settingsKey } from "../../store/review-layout.js";
 import type { Store } from "../../store/store.js";
 import { isOrderOwnedTask } from "../../store/work-order-identity.js";
 
-const settingsKey = "unity.acceptance.settings";
 const pausedKey = "unity.acceptance.paused";
 const standbyKey = "unity.acceptance.standby";
 const mode = z.enum(["background", "foreground"]);
 const revision = z.number().int().nonnegative();
-const preferences = z.strictObject({ team: mode, personal: mode, revision });
+const volume = z.string().regex(/^[a-f0-9]{64}$/);
+const preferences = z.strictObject({ team: mode, personal: mode, revision, autoBaseline: z.literal(true).optional(),
+  refs: z.strictObject({ drive: z.string().regex(/^[A-Z]$/), id: volume, serial: z.string().regex(/^[0-9]{1,20}$/) }).optional() })
+  .refine(value => !value.autoBaseline || !!value.refs);
 const standby = z.strictObject({ enabled: z.boolean(), projectKey: z.string().regex(/^[0-9a-f]{24}$/).optional(), revision });
 export const selfTestScenario = z.enum(["startup", "repeat", "visual", "failure", "long", "full"]);
 export const unityControlSchema = z.union([
+  z.strictObject({ action: z.literal("relocate"), key: z.string().regex(/^[a-f0-9]{24}$/), revision, volume: volume.optional() }),
+  z.strictObject({ action: z.literal("remove-backup"), key: z.string().regex(/^[a-f0-9]{24}$/), revision, backupKey: z.string().regex(/^[a-f0-9]{24}$/) }),
+  z.strictObject({ action: z.literal("auto-baseline"), enabled: z.boolean(), revision, volume }),
+  z.strictObject({ action: z.literal("rebuild-baseline"), key: z.string().regex(/^[a-f0-9]{24}$/), revision, volume }),
   standby.extend({ action: z.literal("standby") }),
   z.strictObject({ action: z.literal("retry-standby"), revision }),
   z.strictObject({ action: z.literal("self-test"), scenario: selfTestScenario, previousId: z.string().uuid().optional() }),
@@ -48,20 +56,41 @@ export function configureStandby(store: Store, input: Extract<UnityControl, { ac
   return next;
 }
 
-export function unitySettings(store: Store): UnityAcceptanceSettings {
+function savedSettings(store: Store): UnityAcceptanceSettings {
   const record = store.getKv(settingsKey);
   if (!record) return { team: "background", personal: "background", revision: 0 };
   try { return preferences.parse(JSON.parse(record.value)); }
   catch { throw new UnityRecordError("Unity 验收设置损坏，已停止接收新申请。"); }
 }
 
+// Legacy refs describe the scope of an existing snapshot preference. They never authorize a new location.
+export function unitySettings(store: Store): UnityAcceptanceSettings {
+  const { refs: original, autoBaseline, ...settings } = savedSettings(store);
+  try {
+    const refs = assignedVolume(store, "acceptance");
+    return refs ? { ...settings, refs, ...(autoBaseline && refs.id === original?.id && { autoBaseline }) } : settings;
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    // Keep already registered checkouts and their evidence available. Only new placements are blocked.
+    return { ...settings, storageError: error.message };
+  }
+}
+
 export function configureUnity(store: Store, control: Extract<UnityControl, { action: "configure" }>): UnityAcceptanceSettings {
-  const before = unitySettings(store);
+  const before = savedSettings(store);
   if (control.revision !== before.revision) throw new HostError("conflict", "其他窗口已修改 Unity 验收设置，请刷新后重试。");
-  if (before[control.source] === control.mode) return before;
+  if (before[control.source] === control.mode) return unitySettings(store);
   const next = { ...before, [control.source]: control.mode, revision: before.revision + 1 };
   store.setKv(settingsKey, JSON.stringify(next));
-  return next;
+  return unitySettings(store);
+}
+
+export function setAutoBaseline(store: Store, expected: number, enabled: boolean, expectedVolume: string) {
+  const before = unitySettings(store);
+  if (expected !== before.revision) throw new HostError("conflict", "其他窗口已修改存储设置，请刷新后重试。");
+  if (!before.refs || before.refs.id !== expectedVolume) throw new HostError("conflict", "ReFS 分配已变化，请在磁盘插件中核对后刷新。");
+  if (!!before.autoBaseline === enabled) return;
+  store.setKv(settingsKey, JSON.stringify({ ...before, autoBaseline: enabled || undefined, revision: expected + 1 }));
 }
 
 export function unityRoute(store: Store, taskId: string) {

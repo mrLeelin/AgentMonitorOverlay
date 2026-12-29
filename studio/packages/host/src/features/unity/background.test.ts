@@ -173,6 +173,8 @@ describe("BackgroundUnity", () => {
   });
 
   it("ignores a brief memory dip and cancels only after sustained critical pressure", async () => {
+    const record = vi.fn();
+    service = new BackgroundUnity(undefined, record);
     fake.operation.mockImplementation(async (_, { signal }) => {
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
     });
@@ -187,6 +189,8 @@ describe("BackgroundUnity", () => {
     sample(20100, gib / 2);
     expect(signal.aborted).toBe(true);
     expect(service.reason).toContain("持续 10 秒");
+    fake.operation.mock.calls[0]![1].record?.({ event: "exit", pid: target.pid, cause: "canceled" });
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ event: "exit", cause: "pressure" }));
     await service.stop();
   });
 
@@ -218,6 +222,51 @@ describe("BackgroundUnity", () => {
     expect(EditorLease.prototype.release).toHaveBeenCalledOnce();
     expect(fake.update).toHaveBeenLastCalledWith();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps one Editor through a short low sample without allowing a launch until admission recovers", async () => {
+    const record = vi.fn();
+    service = new BackgroundUnity(undefined, record);
+    fake.snapshot.mockReturnValue({ sampledAt: Date.now(), availableBytes: 3.3 * gib });
+    service.idle();
+    await vi.advanceTimersByTimeAsync(10_000);
+    fake.capacity.mockResolvedValueOnce({ availableBytes: 3 * gib });
+    expect(await service.reserve("waiting")).toContain("内存");
+    expect(EditorLease.prototype.acquire).not.toHaveBeenCalled();
+    fake.capacity.mockResolvedValueOnce({ availableBytes: 5 * gib, commitAvailableBytes: 3 * gib });
+    expect(await service.reserve("waiting")).toBeUndefined();
+    expect(fake.release).not.toHaveBeenCalled();
+    expect(record.mock.calls.map(([e]) => e.event)).toEqual(["idle-low", "capacity-wait", "recovered"]);
+    expect(record.mock.calls[1]![0]).toMatchObject({ pid: 127, runId: "waiting", availableBytes: 3 * gib });
+    await service.stop();
+  });
+
+  it("counts fresh samples per generation, never repeated polls, and retires after sustained idle pressure", async () => {
+    const first = Date.now();
+    fake.snapshot.mockReturnValue({ sampledAt: first, commitAvailableBytes: gib });
+    service.idle();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.release).not.toHaveBeenCalled();
+    fake.status.started++;
+    fake.snapshot.mockImplementation(() => ({ sampledAt: Date.now(), commitAvailableBytes: gib }));
+    service.idle();
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(fake.release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.release).toHaveBeenCalledExactlyOnceWith("idle-capacity");
+  });
+
+  it("does not delay critical idle pressure or bypass admission after a persistent shortage", async () => {
+    fake.capacity.mockResolvedValue({ availableBytes: 3 * gib });
+    expect(await service.reserve()).toContain("内存");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await service.reserve()).toContain("内存");
+    expect(fake.release).toHaveBeenCalledWith("admission-capacity");
+    fake.snapshot.mockReturnValue({ sampledAt: Date.now(), availableBytes: gib / 2 });
+    service.idle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.release).toHaveBeenLastCalledWith("idle-capacity");
+    expect(EditorLease.prototype.acquire).not.toHaveBeenCalled();
   });
 
   it("drains a running request before releasing, cancels only its own ID and preserves the reason", async () => {

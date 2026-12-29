@@ -4,7 +4,7 @@ import { PLANE_UNITY_BUILD_TARGETS, type UnityConsole, type UnityMetrics, type U
 import { bytes, dateTime, duration, percent, rate, time } from "./format.js";
 
 const roles: Record<UnityProcessUsage["role"], string> = {
-  editor: "Editor", compiler: "编译", import: "导入", encoder: "编码",
+  editor: "Editor", compiler: "编译", import: "导入", encoder: "编码", packages: "包管理器",
 };
 const counters = { privateWorkingSetBytes: "专用工作集", cpuPercent: "CPU", gpuPercent: "GPU" };
 

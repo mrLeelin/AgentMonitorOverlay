@@ -77,7 +77,7 @@ function fixture(paths: string[], reject?: "freeze" | "reply-lost" | "disk" | "m
       return "importing";
     }
     phases.push(before ? "before" : "after");
-    return paths.map(path => {
+    return paths.filter(path => script.includes(Buffer.from(path).toString("base64"))).map(path => {
       const bytes = readFileSync(join(cwd, path));
       const value = before || reject === "mvid" ? "1" : "2";
       const loaded = path.endsWith(".cs") ? value.repeat(8) + "-3429-4439-a8de-4144d33b0258" : value.repeat(64);
@@ -110,9 +110,36 @@ it("rejects out-of-scope files, aliases, duplicates and oversized batches", () =
   for (const paths of [[], ["../x.cs"], ["Assets/sub/../y.cs"], ["Assets/a\\b.cs"], ["Assets/.x.cs"], ["Assets/a.cs.meta"],
     ["Assets/sub:/x.cs"], ["Assets/S.cs", "Assets/s.cs"], ["Packages/a.cs"], [packageRoot + "/Runtime/App.cs"], [packageRoot + "/Tests/Widget.prefab"],
     ["Packages/com.example@1.0/Tests/Test.cs"], [packageScript, scriptPath], [packageScript, packageRoot + "/Tests/Another.cs"],
-    [packageRoot + "/Tests/../Runtime/Other.cs"], Array.from({ length: 9 }, (_, i) => "Assets/" + i + ".cs")])
+    [packageRoot + "/Tests/../Runtime/Other.cs"], Array.from({ length: 33 }, (_, i) => "Assets/" + i + ".cs")])
     expect(eligibleChanges(paths)).toBe(false);
   expect(eligibleChanges(["Assets/测试/奖励.prefab", "Assets/A B.cs"])).toBe(true);
+});
+
+it("budgets 32 business scripts independently of a single owned projection", () => {
+  const projection = { ...editModeLayout("", "UnityTests/EditMode/Entry.cs"), remove: false };
+  const paths = Array.from({ length: 32 }, (_, i) => "Assets/Tests/Ref" + i + ".cs");
+  expect(eligibleChanges(paths)).toBe(true);
+  expect(eligibleChanges([...paths, projection.projectedFile])).toBe(false);
+  expect(eligibleChanges([...paths, projection.projectedFile], projection)).toBe(true);
+  expect(eligibleChanges([...paths, scriptPath, projection.projectedFile], projection)).toBe(false);
+  expect(eligibleChanges([...paths.slice(0, 8), prefabPath])).toBe(false);
+  expect(eligibleChanges([...paths.slice(0, 7), prefabPath])).toBe(true);
+  expect(eligibleChanges(["Assets/" + "x".repeat(211) + ".cs"])).toBe(false);
+});
+
+it.each([9, 10, 32])("verifies all %i scripts in bounded replies with a single sync and reload", async count => {
+  const paths = Array.from({ length: count }, (_, i) => "Assets/Tests/脚本" + i + ".cs");
+  for (const path of paths) {
+    writeFileSync(join(cwd, path), "v1");
+    writeFileSync(join(cwd, path + ".meta"), metadata);
+  }
+  const { phases, run, sync, send } = fixture(paths);
+  await run();
+  expect(sync).toHaveBeenCalledOnce();
+  expect(phases.filter(p => p === "reload")).toHaveLength(1);
+  expect(phases.filter(p => p === "before")).toHaveLength(Math.ceil(count / 8));
+  expect(phases.filter(p => p === "after")).toHaveLength(Math.ceil(count / 8));
+  expect(send.mock.calls.find(([s]) => s.includes("StopAssetEditing"))![0]).toContain(Buffer.from(paths.join("\n")).toString("base64"));
 });
 
 it("requires an embedded package and the same resolved test assembly before and after the reload", async () => {

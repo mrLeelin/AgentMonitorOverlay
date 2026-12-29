@@ -4,9 +4,10 @@ import { join, relative } from "node:path";
 import type { UnityMetrics } from "@amo-studio/protocol";
 import { queryUnityCapacity, UnityProcessMetrics } from "./process-metrics.js";
 import { EditorOwner, type EditorLaunch } from "./editor-owner.js";
-import { ResidentUnity, type ResidentTarget } from "./resident-unity.js";
+import { ResidentUnity, type ResidentTarget, type WarmProgress } from "./resident-unity.js";
 import { runUnityReviewProcess, type UnityLaunch } from "./shared-process.js";
 import type { UnityReviewRun } from "./shared-review.js";
+import type { EditorRecorder, ReleaseCause } from "./editor-events.js";
 
 // A multi-install desktop may have several independent Hosts and data directories.
 // Never accept commands on the lease pipe. Windows releases it when its owner exits.
@@ -66,6 +67,10 @@ export function capacityWarning(availableBytes?: number, commitAvailableBytes?: 
   }
 }
 
+type Capacity = Pick<UnityMetrics, "availableBytes" | "commitAvailableBytes">;
+const critical = (s: Capacity) => (s.availableBytes ?? Infinity) < 1024 ** 3 || (s.commitAvailableBytes ?? Infinity) < 512 * 1024 ** 2;
+const counters = (s: Capacity) => ({ availableBytes: s.availableBytes, commitAvailableBytes: s.commitAvailableBytes });
+
 /** The lease spans idle periods too. Only the child handle or the bound resident adapter may stop Unity. */
 export class BackgroundUnity {
   private readonly lease = new EditorLease();
@@ -81,17 +86,35 @@ export class BackgroundUnity {
   private capacityBlocked = false;
   get waitingForMemory() { return this.capacityBlocked; }
   private footprint?: { pid: number; started: number; physical: number; commit: number; runId: string; sampledAt: number; high: number };
-  constructor(private readonly pauseUnsafe?: () => void) {
+  private low?: { pid: number; started: number; since: number; last: number };
+  private interrupted?: { pid: number; cause: "pressure" | "visible" };
+  private readonly processEvent: EditorRecorder = event => {
+    // A safety abort also cancels the underlying command. Preserve its original cause
+    // in the exit summary instead of attributing it to a cancellation by the user.
+    if (event.event === "start") this.interrupted = undefined;
+    if (this.interrupted && event.pid === this.interrupted.pid && (event.event === "release" || event.event === "exit")) {
+      event = { ...event, cause: this.interrupted.cause };
+      if (event.event === "exit") this.interrupted = undefined;
+    }
+    this.record?.(event);
+  };
+  constructor(private readonly pauseUnsafe?: () => void, private readonly record?: EditorRecorder, private readonly released?: () => void) {
+    this.resident.onEvent = this.processEvent;
     this.metrics.onSample = (sample, target) => {
       if (target.pid !== this.pid) return;
-      const low = (sample.availableBytes ?? Infinity) < 1024 ** 3 || (sample.commitAvailableBytes ?? Infinity) < 512 * 1024 ** 2;
+      const low = critical(sample);
       this.pressureSince = low ? this.pressureSince ?? sample.sampledAt : undefined;
       if (!sample.visibleEditor && (this.pressureSince === undefined || sample.sampledAt - this.pressureSince < 10_000)) return;
       this.reason = sample.visibleEditor ? "后台 Editor 出现可见窗口，已停止并暂停接单。请检查工程启动项。" :
         "可用内存不足 1 GB 或剩余提交额度不足 512 MB 已持续 10 秒，后台验收已让出资源。";
+      const cause = sample.visibleEditor ? "visible" : "pressure";
+      if (this.interrupted?.pid === target.pid) return;
+      this.interrupted = { pid: target.pid, cause };
+      this.record?.({ event: "protection", cause, pid: target.pid, runId: this.active?.id ?? this.status.runId, started: this.startedAt,
+        sampledAt: sample.sampledAt, ...counters(sample) });
       if (sample.visibleEditor) this.pauseUnsafe?.();
       if (this.active) this.active.abort.abort(new Error(this.reason));
-      else void this.release().catch(() => {});
+      else void this.release(cause).catch(() => {});
     };
   }
 
@@ -105,7 +128,29 @@ export class BackgroundUnity {
   owns(project?: string) {
     return !!project && !!this.status.cwd && this.status.state !== "closed" && !relative(project, this.status.cwd);
   }
-  async reserve(): Promise<string | undefined> {
+  // The launch floor still blocks dispatch. Give the same healthy idle process two polling
+  // intervals to recover from temporary demand, never counting the same sample twice.
+  private holdIdle(capacity: Capacity, at: number) {
+    const { pid, started, state, runId } = this.status;
+    if (!pid || !started || state !== "idle" || critical(capacity)) return false;
+    const prior = this.low;
+    if (!prior || prior.pid !== pid || prior.started !== started || at - prior.last > 30_000) {
+      this.low = { pid, started, since: at, last: at };
+      this.record?.({ event: "idle-low", pid, started, runId, sampledAt: at, ...counters(capacity) });
+    } else if (at > prior.last) {
+      prior.last = at;
+      if (at - prior.since >= 20_000) return false;
+    }
+    return true;
+  }
+
+  private recovered(at: number) {
+    if (!this.low || at < this.low.last) return;
+    this.record?.({ event: "recovered", pid: this.low.pid, started: this.low.started, sampledAt: at });
+    this.low = undefined;
+  }
+
+  async reserve(runId?: string): Promise<string | undefined> {
     this.capacityBlocked = false;
     if (this.retiring) await this.retiring;
     if (this.active) return "上一轮正在退出，释放后继续。";
@@ -113,7 +158,14 @@ export class BackgroundUnity {
     const capacity = await queryUnityCapacity();
     if (this.generation !== generation) return "后台 Unity 正在退出。";
     const wait = capacityWarning(capacity.availableBytes, capacity.commitAvailableBytes);
-    if (wait) { this.capacityBlocked = true; await this.release(); return wait; }
+    if (wait) {
+      this.capacityBlocked = true;
+      const sampledAt = Date.now();
+      this.record?.({ event: "capacity-wait", pid: this.pid, started: this.startedAt, runId, sampledAt, ...counters(capacity) });
+      if (!this.holdIdle(capacity, sampledAt)) { this.reason = wait; await this.release("admission-capacity"); }
+      return wait;
+    }
+    this.recovered(Date.now());
     return this.claimCheckout(generation);
   }
   // Restoring files never starts an Editor. It still needs the cross-Host lease,
@@ -130,11 +182,11 @@ export class BackgroundUnity {
     this.idleTimer = undefined;
   }
 
-  async warm(directory: string, target: ResidentTarget, signal: AbortSignal) {
+  async warm(directory: string, target: ResidentTarget, signal: AbortSignal, progress?: WarmProgress) {
     this.reason = undefined;
     this.launchError = undefined;
     await this.bootstrap("standby", target.cwd, undefined, (cancel, started) =>
-      this.resident.warm(directory, target, AbortSignal.any([signal, cancel]), pid => started(pid, target.editor)));
+      this.resident.warm(directory, target, AbortSignal.any([signal, cancel]), pid => started(pid, target.editor), progress));
   }
 
   async bootstrap<T>(id: string, project: string, logPath: string | undefined, work: (signal: AbortSignal, started: (pid: number, editor: string) => Promise<void>) => Promise<T>) {
@@ -167,6 +219,7 @@ export class BackgroundUnity {
     const priorPid = this.status.pid;
     const done = runUnityReviewProcess(dir, {
       signal: abort.signal,
+      record: this.processEvent,
       spec,
       execution: pid => this.status.pid === pid ? { execution: priorPid === pid ? "reused" : "resident" } :
         { execution: "batch", reason: this.reason },
@@ -174,6 +227,8 @@ export class BackgroundUnity {
         if (!this.active || this.active.id !== run.id) throw new Error("后台验收的申请已失效。");
         const editor = this.status;
         const startedAt = editor.started ?? Date.now();
+        this.record?.({ event: "dispatch", runId: run.id, pid, started: startedAt,
+          execution: editor.pid === pid ? priorPid === pid ? "reused" : "resident" : "batch" });
         const target = { editor: spec.editor, project: spec.cwd, startedAt, logPath: editor.logPath ?? join(dir, "editor.log") };
         await this.lease.noteEditor(pid, target);
         abort.signal.throwIfAborted();
@@ -189,13 +244,13 @@ export class BackgroundUnity {
             const result = await this.resident.run(dir, input, started, abort.signal, requireResident, executing);
             if (result === "completed") { this.reason = undefined; return result; }
           } catch (error) {
-            await this.resident.release();
+            await this.resident.release("failure");
             this.reason = this.status.reason;
             throw error;
           }
         }
         if (requireResident) throw new Error(this.reason ?? this.status.reason ?? "连续自检的后台实例已退出，未启动替代进程。");
-        await this.resident.release();
+        await this.resident.release("incompatible");
         this.reason = this.status.reason ?? "本轮未满足常驻复用条件，使用单次后台批处理。";
         return "unsupported";
       },
@@ -251,33 +306,45 @@ export class BackgroundUnity {
       if (!pid || !cwd || !editor || !started) { void this.release().catch(() => {}); return; }
       this.metrics.update({ pid, project: cwd, editor, startedAt: started, logPath, runId, idle: true });
       const sample = this.metrics.snapshot();
-      const warning = sample && !sample.stale && capacityWarning(sample.availableBytes, sample.commitAvailableBytes) ||
-        state === "idle" && this.growthWarning(pid, started, runId, sample);
-      if (warning) { this.reason = warning; void this.release().catch(() => {}); }
+      if (state !== "idle") return;
+      const growth = this.growthWarning(pid, started, runId, sample);
+      if (growth) { this.reason = growth; void this.release("growth").catch(() => {}); return; }
+      if (!sample || sample.stale) return;
+      const warning = capacityWarning(sample.availableBytes, sample.commitAvailableBytes);
+      const at = sample.sampledAt ?? Date.now();
+      if (!warning) { this.recovered(at); return; }
+      if (this.holdIdle(sample, at)) return;
+      this.reason = warning;
+      this.record?.({ event: "protection", pid, started, runId, cause: "idle-capacity", sampledAt: at, ...counters(sample) });
+      void this.release("idle-capacity").catch(() => {});
     };
     this.idleTimer ??= setInterval(check, 10_000);
     this.idleTimer.unref();
     check();
   }
 
-  release() {
+  release(cause: ReleaseCause = "release") {
     this.generation++;
     if (this.retiring) return this.retiring;
     this.retiring = (async () => {
       clearInterval(this.idleTimer);
       this.idleTimer = undefined;
       this.footprint = undefined;
+      this.low = undefined;
       await this.active?.done;
-      await this.resident.release();
+      await this.resident.release(cause);
       this.lease.release();
       this.metrics.update();
-    })().finally(() => { this.retiring = undefined; });
+    })().finally(() => {
+      this.retiring = undefined;
+      if (cause !== "shutdown" && !this.pid) this.released?.();
+    });
     return this.retiring;
   }
 
   async stop() {
     this.active?.abort.abort(new Error("工作台退出，本轮后台 Unity 验收已停止。"));
-    try { await this.release(); }
+    try { await this.release("shutdown"); }
     finally { this.metrics.close(); }
   }
 }

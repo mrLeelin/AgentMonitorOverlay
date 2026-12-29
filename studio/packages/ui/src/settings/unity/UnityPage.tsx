@@ -35,7 +35,7 @@ import { UnityDrawer } from "./UnityDrawer.js";
 import { Metrics } from "./UnityMetrics.js";
 import { UnityRunModal } from "./UnityRunPanel.js";
 import { History, RunRow, UnityProjectNames, UnityTasks, runTone, useRunConfirmation } from "./UnityRuns.js";
-import { UnityStoragePanel, summarizeStorage, useUnityStorage, type UnityStorageState } from "./UnityStorage.js";
+import { UnityStorageChoice, UnityStoragePanel, summarizeStorage, useUnityStorage, type UnityStorageState } from "./UnityStorage.js";
 import { SelfTestLauncher, SelfTestResult, selfTestOccupied } from "./UnitySelfTest.js";
 import { useUnityConsole } from "./useUnityConsole.js";
 import "./unity.css";
@@ -376,7 +376,9 @@ function PendingDecisionBanner({ runs, disabled, change, onInspectRun }: {
   </>;
 }
 
-export function UnityPanel({ link, data, version, disabled, submitting = false, change, storage, initialPanel = "instances" }: {
+export function UnityPanel({ link, data, version, disabled, submitting = false, change, storage, refsEnabled, reload, initialPanel = "instances" }: {
+  refsEnabled?: boolean;
+  reload?: () => void;
   link: HostLink;
   data: UnityConsole;
   version: string;
@@ -472,7 +474,7 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
       tone: panel === "storage" ? "cyan-solid" : "purple",
       value: storageValue,
       unit: storageUnit,
-      label: storageLabel,
+      label: data.relocations?.find(project => project.phase)?.phase ?? storageLabel,
     },
     {
       id: "history",
@@ -540,7 +542,7 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
           change={change}
           onInspectRun={run => setDrawer({ kind: "run", runId: run.id })}
         />
-        <StandbySettings data={data} disabled={disabled} change={change} />
+        <StandbySettings data={data} disabled={disabled || !!data.stoppingPlugin} change={change} />
         <BackgroundInstanceSection
           data={data}
           disabled={disabled}
@@ -555,7 +557,7 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
           now={data.sampledAt}
           onInspectRun={run => setDrawer({ kind: "run", runId: run.id })}
         />
-        <AcceptanceModes settings={data.settings} disabled={disabled} change={change} />
+        <AcceptanceModes settings={data.settings} disabled={disabled || !!data.stoppingPlugin} change={change} />
       </>}
 
       {panel === "queue" && <>
@@ -588,7 +590,11 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
         )}
       </>}
 
-      {panel === "storage" && <UnityStoragePanel link={link} version={version} storage={storage} />}
+      {panel === "storage" && <>
+        <UnityStorageChoice link={link} refsEnabled={refsEnabled} reload={reload} settings={data.settings} baselines={data.baselines}
+          monitor={data} storage={storage?.data} disabled={disabled || !!data.stoppingPlugin} change={change} />
+        <UnityStoragePanel link={link} version={version} storage={storage} />
+      </>}
 
       {panel === "history" && <History link={link} data={data} onInspect={run => setDrawer({ kind: "run", runId: run.id })} />}
     </div>
@@ -619,14 +625,17 @@ export function UnityPanel({ link, data, version, disabled, submitting = false, 
   </UnityProjectNames.Provider>;
 }
 
-export default function UnityPage({ link, version, tasks, onOpenTask }: {
+export default function UnityPage({ link, version, tasks, onOpenTask, refsEnabled }: {
+  refsEnabled?: boolean;
   link: HostLink;
   version: string;
   tasks: readonly Task[];
   onOpenTask?(id: string): void;
 }) {
   const { detail, busy, reload, control, error, controlError } = useUnityConsole(link, true);
-  const storage = useUnityStorage(link, !!detail, detail?.current?.project ?? detail?.instance?.project);
+  const relocating = detail?.relocations?.some(project => project.phase);
+  const storage = useUnityStorage(link, !!detail, JSON.stringify([detail?.current?.project ?? detail?.instance?.project,
+    detail?.relocations?.map(project => [project.key, project.backupKey])]));
   const navigation = useMemo(() => ({ ids: new Set(tasks.filter(task => !task.archivedAt && !task.remote).map(task => task.id)), open: onOpenTask }), [tasks, onOpenTask]);
   const issue = error || controlError;
   const warning = issue !== "Failed to fetch" ? issue : error
@@ -636,11 +645,12 @@ export default function UnityPage({ link, version, tasks, onOpenTask }: {
   return <div className="uv" data-testid="unity-console">
     <SettingsPageActions>
       {detail && <span className="uv-updated">{error ? "状态已过期" : time(detail.sampledAt) + " 更新"}</span>}
-      {detail && (
+      {detail?.stoppingPlugin && <span className="settings-pill warn" role="status">正在停用 · 已保留排队申请</span>}
+      {detail && !detail.stoppingPlugin && (
         <button
           type="button"
           className={detail.paused ? "btn-primary small uv-head-btn" : "btn-ghost small uv-head-btn"}
-          disabled={busy || !!error}
+          disabled={busy || !!error || relocating}
           title={detail.paused ? "允许新的后台验收开始" : "等待本轮完成，保留进程"}
           onClick={() => control({ action: detail.paused ? "resume" : "pause" })}
         >
@@ -662,7 +672,7 @@ export default function UnityPage({ link, version, tasks, onOpenTask }: {
     {warning && <div className="uv-alert" role="alert"><CircleAlert size={16} />{warning}</div>}
     {detail ? (
       <UnityTasks.Provider value={navigation}>
-      <UnityPanel link={link} data={detail} version={version} change={control} disabled={busy || !!error} submitting={busy} storage={storage}
+      <UnityPanel link={link} refsEnabled={refsEnabled} reload={reload} data={detail} version={version} change={control} disabled={busy || !!error || !!relocating} submitting={busy} storage={storage}
         initialPanel={detail.state === "off" && detail.history.length && !detail.selfTest && !detail.standby?.enabled ? "history" : "instances"} />
       </UnityTasks.Provider>
     ) : !error && <span className="settings-hint" role="status">正在读取后台状态…</span>}

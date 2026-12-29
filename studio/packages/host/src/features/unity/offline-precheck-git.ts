@@ -13,6 +13,7 @@ export type PrecheckTarget = {
   editor?: string;
   buildTarget?: string;
   cacheRoot: string;
+  checkout?: string;
 };
 
 export class PrecheckLimit extends Error {}
@@ -61,6 +62,11 @@ export class FrozenInputs {
     if (!base || !objectId.test(base) || base === this.target.commit) throw new PrecheckLimit("未取得与候选不同的有效比较基线。");
     return this.names(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", "-z",
       base, this.target.commit, "--", ...["Assets", "Packages", "ProjectSettings"].map(s => this.prefix + s)]);
+  }
+
+  async projectFiles() {
+    return this.names(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", this.target.commit, "--",
+      this.prefix + "Assets", this.prefix + "Packages"]);
   }
 
   async guidMatches(guids: string[], assemblyOnly = false, includePackages = false) {

@@ -2,7 +2,9 @@ import { lstat, opendir, realpath, statfs } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { UnityStorage, UnityStorageEntry } from "@amo-studio/protocol";
-import { readReviewRuns, reviewCheckoutRoot } from "../../store/review-checkouts.js";
+import { checkoutInventory, readReviewRuns, reviewCheckoutRoot, reviewProjectDirectory } from "../../store/review-checkouts.js";
+import { checkUnityVolume } from "./refs-storage.js";
+import { baselineInventory } from "./auto-baseline.js";
 import type { Store } from "../../store/store.js";
 import type { UnityReviewRun } from "./shared-review.js";
 
@@ -21,18 +23,29 @@ function inventory(store: Store, root: string): UnityStorageEntry[] {
     { kind: "framework", path: join(root, "test-framework") },
   ];
   const runs = readReviewRuns<UnityReviewRun>(store);
+  const baseline = baselineInventory(store);
   // Build from Host registrations only. A checkout's own manifest cannot grant access to another directory.
-  for (const [key, run] of new Map(runs.filter(r => /^[a-f0-9]{24}$/.test(r.key)).map(r => [r.key, r]))) {
-    const checkout = join(root, key, "worktree");
+  const inventory = checkoutInventory(store, runs, root);
+  for (const [key, run] of inventory.entries) {
+    if (!/^[a-f0-9]{24}$/.test(key)) continue;
+    const directory = reviewProjectDirectory(root, key, run.refs);
+    const checkout = join(directory, "worktree");
     const project = run.unityDirectory !== undefined ? resolve(checkout, run.unityDirectory) : run.project ?? checkout;
     if (!inside(checkout, project)) continue;
-    const info = { projectKey: key, projectName: basename(relative(checkout, project) || run.path) };
+    const info = { projectKey: key, projectName: basename(relative(checkout, project) || run.path) + (run.refs ? " · " + run.refs.drive + ": ReFS" : "") + (inventory.backups.has(key) ? " · 迁移备份" : "") };
+    let message: string | undefined;
+    if (run.refs) {
+      try { checkUnityVolume(directory, run.refs); }
+      catch { message = "原 ReFS 卷不可用，已跳过"; }
+      const path = baseline(directory, key, run.refs.id);
+      if (path) entries.push({ ...info, message, kind: "baseline", path });
+    }
     if (run.editor && local(run.editor) && basename(run.editor).toLowerCase() === "unity.exe")
       entries.push({ ...info, kind: "editor", path: run.editor });
-    entries.push({ ...info, kind: "checkout", path: checkout }, { ...info, kind: "project", path: project },
-      { ...info, kind: "library", path: join(project, "Library") }, { ...info, kind: "evidence", path: join(root, key, "runs") },
+    entries.push({ ...info, message, kind: "checkout", path: checkout }, { ...info, message, kind: "project", path: project },
+      { ...info, message, kind: "library", path: join(project, "Library") }, { ...info, kind: "evidence", path: join(root, key, "runs") },
       { ...info, kind: "assemblies", path: join(root, key, "assemblies-stable") },
-      { ...info, kind: "recovery", path: join(root, key, "interrupted-library") });
+      { ...info, message, kind: "recovery", path: join(directory, "interrupted-library") });
   }
   return entries;
 }
@@ -67,7 +80,7 @@ async function measure(store: Store, scan: Scan, entries: UnityStorageEntry[]) {
   let remaining = 1_000_000;
   try {
     for (const { kind, directory } of entries) {
-      if (!directory || !["project", "library", "evidence", "framework", "assemblies", "recovery"].includes(kind)) continue;
+      if (!directory || !["project", "library", "evidence", "framework", "assemblies", "recovery", "baseline"].includes(kind)) continue;
       const size = { bytes: 0, partial: true };
       scan.sizes.set(directory, size);
       let complete = true;
@@ -103,7 +116,7 @@ export async function getUnityStorage(store: Store, refresh = false): Promise<Un
   const root = reviewCheckoutRoot(store);
   const entries = [];
   for (const entry of inventory(store, root)) {
-    await inspect(entry);
+    if (!entry.message) await inspect(entry);
     if (entry.kind !== "assemblies" && entry.kind !== "recovery" || entry.directory) entries.push(entry);
   }
   const fs = await statfs(store.path === ":memory:" ? root : dirname(store.path)).catch(() => undefined);

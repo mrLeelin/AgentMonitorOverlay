@@ -1,11 +1,10 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { REVIEW_ROOT_KEY, REVIEW_RUNS_KEY, unityStorageRoot } from "../packages/host/src/store/review-layout.ts";
+import { PLACEMENTS_KEY, REVIEW_ROOT_KEY, REVIEW_RUNS_KEY, refsProjectDirectory, unityPlacement, unityStorageRoot } from "../packages/host/src/store/review-layout.ts";
 
 const exec = promisify(execFile);
 const GUID_LINE = /^guid:[ \t]*([a-f0-9]{32})[ \t]*\r?$/mi;
@@ -68,13 +67,16 @@ function findGitRepoRootSync(startDir) {
 async function sharedUnityRoot() {
   const data = resolve(process.env.AMO_STUDIO_DATA_DIR ?? join(import.meta.dirname, "..", ".data"));
   const path = join(data, "studio.db");
-  if (!existsSync(path)) return unityStorageRoot(data);
+  if (!existsSync(path)) return { root: unityStorageRoot(data) };
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const layout = db.prepare("SELECT value FROM kv WHERE key = ?").get(REVIEW_ROOT_KEY)?.value;
-    const old = !layout && db.prepare("SELECT 1 FROM kv WHERE key = ? AND value <> '[]'").get(REVIEW_RUNS_KEY);
-    return unityStorageRoot(data, layout, !!old);
+    const saved = db.prepare("SELECT value FROM kv WHERE key = ?").get(REVIEW_RUNS_KEY)?.value;
+    const rows = saved ? JSON.parse(saved) : [];
+    if (!Array.isArray(rows)) throw new Error("Unity 验收登记不可读。");
+    const bindings = db.prepare("SELECT value FROM kv WHERE key = ?").get(PLACEMENTS_KEY)?.value;
+    return { root: unityStorageRoot(data, layout, rows.length > 0), rows, bindings: bindings ? JSON.parse(bindings) : [] };
   } finally { db.close(); }
 }
 
@@ -97,10 +99,16 @@ async function discoverFullUnityProject(asmdefDir, explicit) {
       const studioData = await sharedUnityRoot().catch(() => undefined);
       for (const proj of candidates) {
         if (!studioData) break;
-        const key = createHash("sha256").update(process.platform === "win32" ? proj.toLowerCase() : proj).digest("hex").slice(0, 24);
+        const { root, rows = [] } = studioData;
+        const { key, refs } = unityPlacement(proj, root, rows, undefined, studioData.bindings);
         const rel = relative(repoRoot, proj);
-        const shared = join(studioData, key, "worktree", rel);
-        if (existsSync(join(shared, "Library", "ScriptAssemblies"))) return shared;
+        const directory = refs ? refsProjectDirectory(key, refs) : join(root, key);
+        const shared = join(directory, "worktree", rel);
+        const assemblies = join(shared, "Library", "ScriptAssemblies");
+        if (!existsSync(assemblies)) continue;
+        if (refs && (process.platform !== "win32" || String(statSync(assemblies, { bigint: true }).dev) !== refs.serial ||
+            relative(assemblies, realpathSync.native(assemblies)) || relative(repoRoot, findGitRepoRootSync(shared)))) continue;
+        return shared;
       }
       for (const proj of candidates) {
         if (existsSync(join(proj, "Library", "ScriptAssemblies"))) return proj;

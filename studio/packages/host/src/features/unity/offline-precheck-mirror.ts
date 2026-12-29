@@ -159,7 +159,7 @@ export async function stableMirror(target: PrecheckTarget) {
 /** The caller still owns the checkout and has verified a successful Unity exit. No live Editor data is read by preflight. */
 export async function publishStableAssemblies(target: PrecheckTarget, project: string): Promise<void> {
   if (!target.buildTarget || !target.editor) return;
-  const expected = join(target.cacheRoot, "worktree", gitDirectory(target.directory));
+  const expected = join(target.checkout ?? join(target.cacheRoot, "worktree"), gitDirectory(target.directory));
   if (relative(expected, project)) throw new PrecheckLimit("程序集镜像只能由已登记的隔离工程发布。");
   async function requireIdle() {
     const lock = await lstat(join(project, "Temp", "UnityLockfile")).catch((error: NodeJS.ErrnoException) => {

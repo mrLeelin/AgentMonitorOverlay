@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -201,8 +202,18 @@ it("only inspects the restored scene after the owning Test Runner has finished c
 });
 
 windows("prewarms with no synthetic test and dispatches to the same Editor after a verified reload", async () => {
-  const started = vi.fn(async () => {});
-  await resident.warm(root, launch("a"), new AbortController().signal, started);
+  const started = vi.fn(async () => {
+    writeFileSync(log, "Application.AssetDatabase Initial Refresh Start\nStart importing Assets/Private.asset\nApplication.AssetDatabase Initial Refresh End\n");
+  });
+  const stages: string[] = [];
+  const events: unknown[] = [];
+  await resident.warm(root, launch("a"), new AbortController().signal, started, (stage, detail) => {
+    stages.push(stage);
+    if (detail) events.push(detail);
+  });
+  expect(stages).toEqual(["started", "refresh", "refreshed", "activity", "connected", "ready"]);
+  expect(events).toMatchObject([{ pid: 43, deadlineAt: expect.any(Number) }, { pid: 43, imports: 1, activity: "首次资源刷新完成", logUpdatedAt: expect.any(Number) }]);
+  expect(JSON.stringify(events)).not.toContain("Private.asset");
   expect(started).toHaveBeenCalledWith(43);
   expect(resident.status).toMatchObject({ state: "idle", pid: 43, buildTarget: "win64", runId: undefined });
   expect(existsSync(join(root, "runs"))).toBe(false);
@@ -336,6 +347,84 @@ windows("rejects whitespace-prefixed trailing markers even when the report reade
   extra = "  AMO_UNITY_RUN_COMPLETE\n";
   await expect(execute("a")).rejects.toThrow("其他轮次");
   expect(resident.status.state).toBe("closed");
+});
+
+windows.each(["verified", "missing", "stale", "log", "wrong-run", "mixed"] as const)("requires a new, single-use assembly and log receipt for incremental compilation: %s", async fault => {
+  const record = vi.fn();
+  resident.onEvent = record;
+  await execute("a");
+  const spec: UnityLaunch = { ...launch("b"), mode: "compile", noGraphics: undefined, method: undefined, commit: "b".repeat(40),
+    recipe: { kind: "compile", args: ["-batchmode", "-projectPath", "$project", "-logFile", "$log", "-buildTarget", "$target", "-quit"], waitForCompletion: false } };
+  expect(resident.supports(spec)).toBe(false);
+  // Use the graphics-enabled resident in this fixture. A no-graphics test must never
+  // silently become the compiler for another graphics configuration.
+  await resident.release("incompatible");
+  activeDir = runs("graphics");
+  mkdirSync(activeDir);
+  await resident.run(activeDir, { ...launch("graphics"), noGraphics: undefined }, async () => {});
+  const path = "Assets/Editor/Example.cs", guid = "e".repeat(32);
+  mkdirSync(join(cwd, "Assets/Editor"), { recursive: true });
+  writeFileSync(join(cwd, path), "before");
+  writeFileSync(join(cwd, path + ".meta"), "guid: " + guid + "\n");
+  const sync = vi.fn(async () => { writeFileSync(join(cwd, path), "after"); });
+  const current = io.command.getMockImplementation()!;
+  let ticket = "";
+  io.command.mockImplementation(async (cli: string, args: string[]) => {
+    const op = args.at(-1)!;
+    if (op.includes("GetAssetDependencyHash")) {
+      const bytes = readFileSync(join(cwd, path));
+      const value = bytes.toString() === "before" ? "1" : "2";
+      return { stdout: JSON.stringify([{ path, guid, hash: createHash("sha256").update(bytes).digest("hex"),
+        dependency: value.repeat(32), assembly: "Game.Core", loaded: (fault === "stale" ? "1" : value).repeat(8) + "-3429-4439-a8de-4144d33b0258" }]) };
+    }
+    if (op.includes("StartAssetEditing")) {
+      expect(op).toContain("assemblyCompilationFinished");
+      expect(op).toContain("CompilerMessageType.Error");
+      expect(op).toContain("pending.Count == 0");
+      ticket = Buffer.from(/var ticket = .*FromBase64String\("([\w+/=]+)"/.exec(op)![1]!, "base64").toString("utf8");
+      appendFileSync(log, "AMO_RESIDENT_BEGIN " + ticket + "\nAMO_RESIDENT_STARTED " + ticket + "\n");
+      return { stdout: '"frozen"' };
+    }
+    if (op.includes("StopAssetEditing")) return { stdout: '"importing"' };
+    if (op.includes('return "compiled"')) {
+      expect(op).toContain("SessionState.EraseString(stamp)");
+      if (fault === "missing") return { stdout: '"incomplete"' };
+      if (fault !== "log") appendFileSync(log, "AMO_RESIDENT_END " + ticket + "\n");
+      return { stdout: '"compiled"' };
+    }
+    return current(cli, args);
+  });
+  const moved = await resident.transition({ ...spec, id: "b" }, launch("a").commit, fault === "mixed" ? [path, "Assets/C.prefab"] : [path], sync);
+  if (fault === "mixed") {
+    expect(sync).not.toHaveBeenCalled();
+    expect(moved).toBe(false);
+    return;
+  }
+  expect(sync).toHaveBeenCalledOnce();
+  if (fault === "missing" || fault === "stale") {
+    expect(moved).toBe(false);
+    expect(resident.status.state).toBe("closed");
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ event: "exit", cause: "transition" }));
+    return;
+  }
+  expect(moved).toBe(true);
+  expect(resident.supports({ ...spec, runId: "other" })).toBe(false);
+  expect(resident.supports({ ...spec, noGraphics: true })).toBe(false);
+  if (fault === "wrong-run") {
+    expect(await resident.run(runs("other"), { ...spec, runId: "other" }, async () => {})).toBe("unsupported");
+    return;
+  }
+  mkdirSync(runs("b"));
+  const result = resident.run(runs("b"), spec, async pid => { expect(pid).toBe(43); });
+  if (fault === "log") await expect(result).rejects.toThrow("缺少本轮");
+  else {
+    expect(await result).toBe("completed");
+    expect(readFileSync(join(runs("b"), "editor.log"), "utf8")).not.toContain("startup");
+    expect(existsSync(join(runs("b"), "tests.xml"))).toBe(false);
+    expect(resident.status).toMatchObject({ pid: 43, runId: "b", state: "idle" });
+  }
+  expect(resident.supports(spec)).toBe(false);
+  expect(io.spawn).toHaveBeenCalledTimes(2);
 });
 
 windows("discards the process on an interrupted Git handoff and cannot use the previous assembly", async () => {

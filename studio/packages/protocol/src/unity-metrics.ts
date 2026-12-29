@@ -16,7 +16,7 @@ export interface UnityProcessUsage extends UnityUsage {
   pid: number;
   startedAt: number;
   name: string;
-  role: "editor" | "import" | "compiler" | "encoder";
+  role: "editor" | "import" | "compiler" | "encoder" | "packages";
 }
 
 export interface UnityUsagePoint extends UnityUsage {

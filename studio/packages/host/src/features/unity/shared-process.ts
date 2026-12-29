@@ -10,7 +10,7 @@ import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
-export type UnityLaunch = { testAssembly?: string; recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
+export type UnityLaunch = { archive?: string; testAssembly?: string; recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
 export type UnityProcessState = { verifiedAssembly?: string; state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; onlyOversizeChecks?: true; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
@@ -99,6 +99,7 @@ export function readyLog(path: string, expected = UNITY_READY): () => Promise<bo
 }
 
 export interface ManagedUnityRun {
+  record?: import("./editor-events.js").EditorRecorder;
   signal: AbortSignal;
   spec: UnityLaunch;
   started?(pid: number): Promise<void>;
@@ -178,7 +179,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
         testReadyMs = Date.now() - started;
         return write({ state: "playing", editorPid: report.pid, report, message: testing });
       }) === "completed";
-      if (!resident) await runSequenceEditor(dir, spec, test, onStart, managed?.signal);
+      if (!resident) await runSequenceEditor(dir, spec, test, onStart, managed?.signal, managed?.record);
       else report.environment = "passed";
       managed?.signal.throwIfAborted();
     } finally { if (sequenceStarted) editorMs = Date.now() - started; }
@@ -258,7 +259,8 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   // The Host validates a live tree without changing files. Only normalize output after the Editor exits.
   if (!resident && sequenceStarted) {
     try {
-      await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir);
+      // Generated directories are renamed atomically on the checkout volume. Evidence stays in AMO data.
+      await archiveSequenceEditorOutput(spec.cwd, spec.commit, spec.archive ?? dir);
       await restoreTrackedEditorModifications(spec.cwd, spec.commit, join(dir, "editor-modified"));
     }
     catch (error) {

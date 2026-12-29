@@ -124,7 +124,7 @@ function Read-Children($rows, $owned) {
   foreach ($entry in $rows['ID Process'].Values) {
     $key = $entry.InstanceName
     $name = $key -replace '#\d+$','' -replace '\.exe$',''
-    if ($entry.RawValue -eq $root -or $name -notmatch '^(Unity|UnityShaderCompiler|bee_backend|dotnet|csc|il2cpp|Unity\.ILPP\.Runner|ffmpeg)$') { continue }
+    if ($entry.RawValue -eq $root -or $name -notmatch '^(Unity|UnityPackageManager|UnityShaderCompiler|bee_backend|dotnet|csc|il2cpp|Unity\.ILPP\.Runner|ffmpeg)$') { continue }
     $pending[[int]$entry.RawValue] = @{ key = $key; parent = [int]$rows['Creating Process ID'][$key].RawValue; name = $name }
   }
   do {
@@ -152,6 +152,9 @@ function Read-Children($rows, $owned) {
         }
         if ([Math]::Abs([long]$workers[$id] - $ticks) -ge 10) { continue }
         $role = 'import'
+      } elseif ($row.name -eq 'UnityPackageManager') {
+        if ($row.parent -ne $root) { continue }
+        $role = 'packages'
       } elseif ($row.name -eq 'ffmpeg') { $role = 'encoder' }
       $owned[$id] = Read-Counters $rows $row.key $role ($row.name + '.exe')
       $added = $true

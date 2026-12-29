@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import { Copy, FolderOpen, HardDrive, RefreshCw } from "lucide-react";
-import type { UnityStorage, UnityStorageEntry } from "@amo-studio/protocol";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Copy, FolderOpen, HardDrive, Layers, RefreshCw } from "lucide-react";
+import type { UnityAcceptanceSettings, UnityBaselineStatus, UnityConsole, UnityControl, UnityStorage, UnityStorageEntry } from "@amo-studio/protocol";
 import { call, copyText, type HostLink } from "../../host/client.js";
 import { revealInExplorer } from "../../lib/openin.js";
 import { showToast } from "../../lib/toast.js";
-import { SettingCard } from "../SettingField.js";
+import { RefsStorageCard } from "../RefsStorageCard.js";
+import { SettingCard, SettingField, SettingSwitch } from "../SettingField.js";
 import { bytes, dateTime, splitPath } from "./format.js";
 import { message } from "./useUnityConsole.js";
+import { UnityRelocations } from "./UnityRelocations.js";
 
 const labels: Record<UnityStorageEntry["kind"], string> = {
   plugin: "验收插件", runner: "后台运行器", root: "插件数据", framework: "公共框架", editor: "Unity Editor",
-  checkout: "验收工作树", project: "Unity 工程", library: "Library 缓存", evidence: "验收证据", assemblies: "程序集镜像", recovery: "中断缓存备份",
+  checkout: "验收工作树", project: "Unity 工程", library: "Library 缓存", evidence: "验收证据", assemblies: "程序集镜像", recovery: "中断缓存备份", baseline: "自动基准快照",
 };
 
-const countedKinds = new Set<UnityStorageEntry["kind"]>(["project", "library", "evidence", "assemblies", "recovery"]);
+const countedKinds = new Set<UnityStorageEntry["kind"]>(["project", "library", "evidence", "assemblies", "recovery", "baseline"]);
 
 export interface UnityStorageProjectSummary {
   key: string;
@@ -176,8 +178,67 @@ export function StorageList({ link, version, data }: { link: HostLink; version: 
       </SettingCard>
     )}
 
-    <div className="uv-hint">合计包含工程、缓存、程序集镜像及证据，不含 Unity 安装。停用插件会保留验收数据。</div>
+    <div className="uv-hint">合计包含工程、缓存、程序集镜像及证据，不含 Unity 安装。{data.entries.some(row => row.kind === "baseline") && "快照按文件大小计入，共享存储块时实际占用会更小。"}停用插件会保留验收数据。</div>
   </>;
+}
+
+const baselineLabels = { waiting: "等待生成", building: "生成中", ready: "已就绪", failed: "更新失败", invalid: "已失效" };
+
+export function BaselineRows({ rows, disabled, rebuild }: {
+  rows: UnityBaselineStatus[]; disabled: boolean; rebuild: (key: string) => void;
+}) {
+  if (!rows.length) return <div className="settings-card-footer uv-hint" role="status">等待首次符合条件的后台验收。个人临时快照和失败记录不会用于生成基准。</div>;
+  return <div className="settings-card-footer uv-baselines" aria-live="polite">{rows.map(row => (
+    <div className="uv-file" key={row.key} data-testid="unity-baseline-row">
+      <div className="uv-file-info">
+        <div className="uv-file-head">
+          <strong title={row.key}>{row.name}</strong>
+          <span className={"settings-pill " + (row.phase === "ready" ? "ok" : row.phase === "failed" || row.phase === "invalid" ? "warn" : "brand")}>
+            {baselineLabels[row.phase]}
+          </span>
+        </div>
+        {row.commit && <div className="uv-hint" title={row.commit}>{row.phase !== "ready" && "上次登记 · "}Unity {row.version} · {row.commit.slice(0, 8)} · {dateTime(row.createdAt)}</div>}
+        <div className="uv-hint">{row.message}</div>
+      </div>
+      {row.canRebuild && <button type="button" className="btn-ghost small" disabled={disabled || rows.some(other => other.phase === "building")}
+        onClick={() => rebuild(row.key)}><RefreshCw size={13} />重新生成</button>}
+    </div>
+  ))}</div>;
+}
+
+export function UnityStorageChoice({ link, settings, baselines, disabled, change, refsEnabled, reload, monitor, storage }: {
+  refsEnabled?: boolean; reload?: () => void;
+  baselines?: UnityBaselineStatus[];
+  monitor: UnityConsole; storage?: UnityStorage;
+  link: HostLink; settings: UnityAcceptanceSettings; disabled: boolean; change: (input: UnityControl) => void;
+}) {
+  const { refs, revision, autoBaseline } = settings;
+  // The selector and console refresh independently. Never offer an action for the previous destination.
+  function content(field: ReactNode, synced: boolean, available: boolean) {
+    return <>
+      <SettingCard ariaLabel="后台验收存储" testId="unity-storage-choice">
+        {field}
+        {refs && synced && <>
+          <SettingField label="自动维护基准快照" htmlFor="uv-baseline" icon={<Layers size={16} />} iconTone={autoBaseline ? "green" : "neutral"}
+            hint="队列空闲、Editor 退出后，用通过验收的干净提交更新快照。重建工程或缺少 Library 时优先复用。">
+            <SettingSwitch id="uv-baseline" checked={!!autoBaseline} disabled={disabled || !available && !autoBaseline}
+              onChange={enabled => change({ action: "auto-baseline", enabled, revision, volume: refs.id })} />
+          </SettingField>
+          {autoBaseline && available && <BaselineRows rows={baselines ?? []} disabled={disabled}
+            rebuild={key => change({ action: "rebuild-baseline", key, revision, volume: refs.id })} />}
+        </>}
+        {settings.storageError && <div className="settings-card-footer uv-drive-warning" role="alert">{settings.storageError}</div>}
+      </SettingCard>
+      {!!monitor.relocations?.length && <UnityRelocations projects={monitor.relocations} monitor={monitor} storage={storage} synced={synced} disabled={disabled} change={change} />}
+    </>;
+  }
+  if (!refsEnabled) return content(<SettingField label="新建后台验收工程" icon={<HardDrive size={16} />}
+    hint="启用「ReFS 虚拟磁盘」插件后，可在这里选择其他保存位置。">
+    <strong>{settings.storageError ? "待核对" : "AMO 数据目录"}</strong>
+  </SettingField>, !settings.storageError && !refs, false);
+  return <RefsStorageCard link={link} usage="acceptance" disabled={disabled} onSaved={reload}>
+    {(field, selection) => content(field, selection.settled && selection.savedId === refs?.id && !settings.storageError, selection.available)}
+  </RefsStorageCard>;
 }
 
 export function UnityStoragePanel({ link, version, storage }: { link: HostLink; version: string; storage?: UnityStorageState }) {

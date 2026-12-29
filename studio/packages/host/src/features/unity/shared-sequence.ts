@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import type { EditorRecorder } from "./editor-events.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { constants as osConstants, setPriority } from "node:os";
@@ -57,10 +58,10 @@ export async function ensureUnityShortPath(target: string, aliasBase?: string): 
   return alias;
 }
 
-export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
+export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal, record?: EditorRecorder): Promise<void> {
   if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或图片产物，请重新排队。");
   const cwd = await ensureUnityShortPath(spec.cwd);
-  await runEditor(dir, spec, cwd, test, started, signal);
+  await runEditor(dir, spec, cwd, test, started, signal, record);
 }
 
 /** Standard read-only launch environment injected into shared Unity acceptance runs. */
@@ -106,7 +107,7 @@ export function sequenceEditorArgs(dir: string, spec: UnityLaunch, cwd: string, 
   return args;
 }
 
-async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
+async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string | undefined, started: (pid: number) => Promise<void>, signal?: AbortSignal, record?: EditorRecorder): Promise<void> {
   const compile = spec.recipe.kind === "compile";
   const operation = compile ? "编译" : spec.mode === "editmode" ? "EditMode 测试" : "PlayMode 测试";
   const args = sequenceEditorArgs(dir, spec, cwd, test);
@@ -116,6 +117,8 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   const editor = spawn(spec.editor, [...args, "-silent-crashes", "-noAudio", "-job-worker-count", "2", "-desiredWorkerCount", "2",
     ...((spec.mode === "editmode" || spec.mode === "test") && spec.noGraphics ? ["-nographics"] : [])],
     { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
+  const instance = { pid: editor.pid, started: Date.now(), runId: spec.runId, execution: "batch" as const };
+  if (editor.pid) record?.({ event: "start", ...instance });
   const cancel = () => { if (editor.exitCode === null && editor.signalCode === null) editor.kill(); };
   signal?.addEventListener("abort", cancel, { once: true });
   let failure: UnityBuildFailure | undefined, checking: Promise<void> | undefined;
@@ -130,9 +133,11 @@ async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: stri
   const timeout = setTimeout(() => { expired = true; editor.kill(); }, 45 * 60_000);
   const exit = new Promise<void>((accept, reject) => {
     editor.once("error", reject);
-    editor.once("exit", (code, signal) => {
+    editor.once("exit", (code, exitSignal) => {
+      record?.({ event: "exit", ...instance, code, signal: exitSignal, forced: editor.killed,
+        cause: signal?.aborted ? "canceled" : expired || failure || code !== 0 ? "failure" : undefined });
       if (expired) reject(new Error(`Unity ${operation}超时。`));
-      else if (code !== 0) reject(new Error(`Unity ${operation}退出码为 ${code ?? signal}，请查看${compile ? "" : " tests.xml 和"} Editor 日志。`));
+      else if (code !== 0) reject(new Error(`Unity ${operation}退出码为 ${code ?? exitSignal}，请查看${compile ? "" : " tests.xml 和"} Editor 日志。`));
       else accept();
     });
   });

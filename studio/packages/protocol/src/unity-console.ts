@@ -3,10 +3,24 @@ import type { UnityMetrics } from "./unity-metrics.js";
 
 export type UnityAcceptanceSource = "team" | "personal";
 export type UnityAcceptanceMode = "background" | "foreground";
+export type UnityRefsVolume = import("./internal-plugins.js").RefsVolume;
 export interface UnityAcceptanceSettings {
+  refs?: UnityRefsVolume;
+  storageError?: string;
+  autoBaseline?: true;
   team: UnityAcceptanceMode;
   personal: UnityAcceptanceMode;
   revision: number;
+}
+export interface UnityBaselineStatus {
+  canRebuild?: boolean;
+  key: string;
+  name: string;
+  phase: "waiting" | "building" | "ready" | "failed" | "invalid";
+  message: string;
+  commit?: string;
+  version?: string;
+  createdAt?: number;
 }
 /** Local desktop preference. A missing projectKey follows the latest managed checkout. */
 export interface UnityStandbyPreference {
@@ -33,7 +47,41 @@ export interface UnitySelfTest {
   directory: string;
   steps: { name: string; state: "running" | "passed" | "failed" | "canceled"; pid?: number; elapsedMs?: number; message?: string; imagePath?: string; imageDataUrl?: string }[];
 }
+export interface UnityMoveEditor {
+  pid: number;
+  deadlineAt: number;
+  logUpdatedAt?: number;
+  activity?: string;
+  activityAt?: number;
+  imports?: number;
+}
+export interface UnityRelocation {
+  key: string;
+  name: string;
+  source: string;
+  current: string;
+  target?: string;
+  volume?: string;
+  backup?: string;
+  backupKey?: string;
+  revision: number;
+  blocked?: string;
+  phase?: string;
+  /** Approximate stage weights. Only copiedBytes / totalBytes measure actual data transfer. */
+  progress?: {
+    percent: number; phaseStartedAt?: number; copiedBytes?: number; totalBytes?: number;
+    steps?: { label: string; startedAt: number }[];
+    finishedAt?: number;
+    editor?: UnityMoveEditor;
+  };
+  message?: string;
+  failed?: boolean;
+}
 export type UnityControl =
+  | { action: "relocate"; key: string; revision: number; volume?: string }
+  | { action: "remove-backup"; key: string; revision: number; backupKey: string }
+  | { action: "auto-baseline"; enabled: boolean; revision: number; volume: string }
+  | { action: "rebuild-baseline"; key: string; revision: number; volume: string }
   | ({ action: "standby" } & UnityStandbyPreference)
   | { action: "retry-standby"; revision: number }
   | { action: "self-test"; scenario: UnitySelfTestScenario; previousId?: string }
@@ -73,6 +121,7 @@ export interface UnityRunDetail {
   files: ("nunit" | "log" | "frame-index")[];
 }
 export interface UnitySummary {
+  stoppingPlugin?: true;
   state: "off" | "idle" | "starting" | "busy" | "paused" | "stopping" | "blocked" | "error";
   paused: boolean;
   waiting: number;
@@ -83,6 +132,8 @@ export interface UnitySummary {
 }
 /** Local desktop only. Timestamps are Unix milliseconds. */
 export interface UnityConsole extends UnitySummary {
+  relocations?: UnityRelocation[];
+  baselines?: UnityBaselineStatus[];
   standby?: UnityStandbyStatus;
   selfTest?: UnitySelfTest;
   settings: UnityAcceptanceSettings;

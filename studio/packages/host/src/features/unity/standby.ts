@@ -80,7 +80,7 @@ export class UnityStandby {
   async yieldToSelfTest() {
     this.reset();
     this.phase = { phase: "waiting", message: "自检结束后恢复常驻。" };
-    await this.background.release();
+    await this.background.release("standby");
     this.departed("已为插件自检释放后台实例。");
   }
 
@@ -107,7 +107,7 @@ export class UnityStandby {
     let keep = false;
     try {
       if (this.background.pid || this.background.stopping || this.seen) {
-        await this.background.release();
+        await this.background.release("standby");
         this.departed(reason);
       }
       if (!row) { this.phase = { phase: "off" }; return; }
@@ -130,7 +130,7 @@ export class UnityStandby {
         this.retry(message, this.background.waitingForMemory ? 15_000 : undefined);
       }
     } finally {
-      if (!keep && row) await this.background.release();
+      if (!keep && row) await this.background.release("standby");
     }
   }
   private launch(row: Run | undefined, reason: string) {

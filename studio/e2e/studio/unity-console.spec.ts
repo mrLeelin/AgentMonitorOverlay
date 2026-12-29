@@ -62,6 +62,159 @@ async function launchRecoveryStudio(root?: string) {
   }
 }
 
+test("Unity ReFS 验收存储 · 跟随分配、关闭重开、掉盘和停用后恢复默认", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-unity-refs-"));
+  const drive = { drive: "R", id: "a".repeat(64), serial: "1" };
+  // Only the offscreen Host sees this assignment. No disk is created, mounted or written.
+  const initial = await launchRecoveryStudio(root);
+  try {
+    await management(initial);
+    const { card, view } = consoleControls(initial);
+    await card.getByRole("button", { name: "打开验收管理" }).click();
+    await view.getByRole("tab", { name: "工程与存储" }).click();
+    const choice = view.getByTestId("unity-storage-choice");
+    await expect(choice).toContainText("AMO 数据目录");
+    await expect(choice.getByRole("combobox")).toHaveCount(0);
+    await expect(choice.getByRole("switch")).toHaveCount(0);
+    await screenshot(initial.app, "studio", "refs-provider-default", initial.page);
+    await initial.api("PUT", "/api/internal-plugins/refs-drive", { action: "enable" });
+  } finally { await initial.close({ keepData: true }); }
+  const db = new DatabaseSync(join(root, "data", "studio.db"));
+  try {
+    db.prepare("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)").run("refs.storage.allocation",
+      JSON.stringify({ revision: 1, acceptance: drive }), new Date().toISOString());
+  } finally { db.close(); }
+  const studio = await launchRecoveryStudio(root);
+  const { page, app } = studio;
+  const { view, card, dialog, state, actions } = consoleControls(studio);
+  try {
+    let online = true;
+    await page.route("**/api/internal-plugins/refs-storage", async route => {
+      expect(route.request().postDataJSON()).toEqual({ action: "inspect" });
+      await route.fulfill({ json: { allocation: { revision: 1, acceptance: drive }, acceptanceEnabled: true,
+        volumes: online ? [{ ...drive, freeBytes: 48.5 * 1024 ** 3 }] : [] } });
+    });
+    await management(studio);
+    const open = async () => {
+      await card.getByRole("button", { name: "打开验收管理" }).click();
+      await view.getByRole("tab", { name: "工程与存储" }).click();
+    };
+    await open();
+    const field = view.getByTestId("unity-storage-choice"), select = field.getByRole("combobox");
+    await expect(select).toHaveValue(drive.id);
+    await expect(field).toContainText("R: ReFS · 可用 48.5 GiB");
+    await expect(field).toContainText("R:\\AMO\\UnityAcceptance");
+    expect((await state()).settings.refs).toEqual(drive);
+    expect(actions).toEqual([]);
+    await layout(dialog);
+    await screenshot(app, "studio", "refs-provider-selected", page);
+    const auto = field.getByRole("switch", { name: "自动维护基准快照" });
+    await expect(auto).not.toBeChecked();
+    await auto.click();
+    await expect(auto).toBeChecked();
+    await expect(field).toContainText("等待首次符合条件的后台验收");
+    await expect.poll(async () => (await state()).settings.autoBaseline).toBe(true);
+    await screenshot(app, "studio", "refs-provider-automatic", page);
+    await dialog.getByRole("button", { name: "返回插件管理", exact: false }).click();
+    await open();
+    await expect(select).toHaveValue(drive.id);
+    await expect(field).toContainText("R: ReFS · 可用 48.5 GiB");
+    await expect(auto).toBeChecked();
+    const panel = field.getByTestId("unity-baseline-row");
+    const saved = await state();
+    const row = { key: "a".repeat(24), name: "示例工程", phase: "ready", canRebuild: true, message: "已校验，可用于重建验收工程和恢复缺失的 Library。",
+      version: "6000.3.6f1", createdAt: new Date(2026, 11, 29, 10, 45).getTime(), commit: "1234abcd".repeat(5) };
+    const inventory = "**/api/unity/storage?refresh=1";
+    const mockPath = () => drive.drive + ":\\AMO\\UnityAcceptance\\" + row.key + "\\baseline-" + row.commit.slice(0, 8);
+    await page.route(inventory, route => route.fulfill({ json: { root: "fixture", legacy: false, checkedAt: row.createdAt, entries: [
+      { kind: "baseline", projectKey: row.key, projectName: row.name, path: mockPath(), directory: mockPath(),
+        bytes: (row.phase === "ready" ? 4 : 2) * 1024 ** 3 },
+    ] } }));
+    const reloadStorage = view.getByRole("button", { name: "刷新占用" });
+    const checkSize = async (size: string) => {
+      const entry = view.locator(".uv-file").filter({ hasText: "自动基准快照" });
+      await reloadStorage.click();
+      await expect(entry.locator("code.uv-path")).toHaveAttribute("title", mockPath());
+      await expect(view.getByText(row.name + " 本机目录", { exact: true })).toBeVisible();
+      await expect(entry.locator(".uv-file-size")).toHaveText(size);
+      await expect(view.getByRole("button", { name: "打开自动基准快照所在目录" })).toBeEnabled();
+      await expect(view.getByText("自动基准快照", { exact: true })).toBeVisible();
+      await expect(view).toContainText("合计 " + size);
+      await expect(view).toContainText("共享存储块");
+    };
+    await page.route("**/api/unity/console", route => route.fulfill({ json: { ...saved, baselines: [row] } }));
+    const refresh = dialog.getByRole("button", { name: "刷新验收状态" });
+    await refresh.click();
+    await expect(panel).toContainText("示例工程");
+    await expect(panel).toContainText("已就绪");
+    await expect(panel).toContainText("Unity 6000.3.6f1 · 1234abcd · 2026/12/29 10:45:00");
+    await expect(panel).toContainText(row.message);
+    await checkSize("4.0 GB");
+    await layout(dialog);
+    await screenshot(app, "studio", "refs-provider-baseline-ready", page);
+    await page.route("**/api/unity/control", route => {
+      if (route.request().postDataJSON().action !== "rebuild-baseline") return route.continue();
+      Object.assign(row, { phase: "building", message: "正在核对验收工程并生成快照。" });
+      return route.fulfill({ json: { ...saved, baselines: [row] } });
+    });
+    await panel.getByRole("button", { name: "重新生成" }).click();
+    expect(actions.at(-1)).toEqual({ action: "rebuild-baseline", key: row.key, revision: 1, volume: drive.id });
+    await expect(panel).toContainText("生成中");
+    await expect(panel.getByRole("button", { name: "重新生成" })).toBeDisabled();
+    await screenshot(app, "studio", "refs-provider-baseline-building", page);
+    Object.assign(row, { name: "界面测试工程", phase: "failed", version: "6000.0.30f1", commit: "8765dcba".repeat(5),
+      createdAt: new Date(2026, 11, 28, 9, 12).getTime(), message: "生成基准快照失败，请检查 Editor 占用、块克隆支持和磁盘空间。" });
+    await refresh.click();
+    await expect(panel).toContainText("界面测试工程");
+    await expect(panel).toContainText("更新失败");
+    await expect(panel).toContainText("上次登记 · Unity 6000.0.30f1 · 8765dcba · 2026/12/28 09:12:00");
+    await expect(panel).toContainText(row.message);
+    await expect(panel.getByRole("button", { name: "重新生成" })).toBeEnabled();
+    await expect(panel).not.toContainText("1234abcd");
+    await checkSize("2.0 GB");
+    await screenshot(app, "studio", "refs-provider-baseline-failed", page);
+    await view.getByText(/共享存储块时/).scrollIntoViewIfNeeded();
+    await expect(view.locator("code.uv-path")).toBeInViewport({ ratio: 1 });
+    await screenshot(app, "studio", "refs-provider-baseline-size", page);
+    await page.unroute(inventory);
+    await reloadStorage.click();
+    await expect(view.getByText("自动基准快照", { exact: true })).toHaveCount(0);
+    Object.assign(row, { phase: "invalid", canRebuild: false, message: "快照缺失、已损坏或版本与平台不匹配，已跳过。下一次合格验收后更新。" });
+    await refresh.click();
+    await expect(panel).toContainText("已失效");
+    await expect(panel).toContainText(row.message);
+    await expect(panel.getByRole("button", { name: "重新生成" })).toHaveCount(0);
+    Object.assign(row, { phase: "waiting", message: "等待后台 Editor 正常退出，现有实例可继续使用。" });
+    await refresh.click();
+    await expect(panel).toContainText("等待生成");
+    await expect(panel).toContainText(row.message);
+    await expect(panel.getByRole("button", { name: "重新生成" })).toHaveCount(0);
+    await page.unroute("**/api/unity/console");
+    await page.unroute("**/api/unity/control");
+    await auto.click();
+    await expect(auto).not.toBeChecked();
+    await expect(panel).toHaveCount(0);
+    online = false;
+    await field.getByRole("button", { name: "重新检测磁盘" }).click();
+    await expect(field).toContainText("R: ReFS · 不可用");
+    await expect(field).toContainText("原卷不可用");
+    await screenshot(app, "studio", "refs-provider-offline", page);
+    await expect(auto).toBeDisabled();
+    await studio.api("PUT", "/api/internal-plugins/refs-drive", { action: "disable" });
+    await refresh.click();
+    await expect(field).toContainText("AMO 数据目录");
+    await expect(auto).toHaveCount(0);
+    expect((await state()).settings).toEqual({ team: "background", personal: "background", revision: 2 });
+    expect(actions.at(-1)).toEqual({ action: "auto-baseline", volume: drive.id, enabled: false, revision: 1 });
+    await studio.api("PUT", "/api/internal-plugins/refs-drive", { action: "enable" });
+    await refresh.click();
+    await expect(field).toContainText("原卷不可用");
+    expect((await state()).settings.refs).toEqual(drive);
+    await layout(dialog);
+    expect((await state()).pid).toBeUndefined();
+  } finally { await studio.close(); }
+});
+
 test("Unity 验收状态恢复 · 真实测试窗口重开、停用、卸载重装保留两类偏好与人工暂停", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-unity-recovery-"));
   let studio: Studio | undefined;
@@ -209,6 +362,58 @@ test("Unity 一直常驻 · 选择隔离工程、重开、关闭和过期偏好�
       settings: { team: "background", personal: "background", revision: 0 } });
     expect(saved.pid).toBeUndefined();
     await restored.checkOffscreen();
+  } finally {
+    if (studio) await studio.close();
+    else removeTempDir(root);
+  }
+});
+
+test("Unity ReFS 插件独立停用 · 保留异常登记、重试收尾和重开恢复", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-unity-stop-"));
+  const path = join(root, "data", "studio.db"), key = "plane-unity.runs", broken = '[{"id":"test-only"';
+  let studio: Studio | undefined;
+  try {
+    studio = await launchRecoveryStudio(root);
+    await studio.close({ keepData: true });
+    studio = undefined;
+    // Only this stopped sandbox is seeded. A partial record must block destructive cleanup.
+    const seed = new DatabaseSync(path);
+    try { seed.prepare("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)").run(key, broken, new Date().toISOString()); }
+    finally { seed.close(); }
+    studio = await launchRecoveryStudio(root);
+    const { card, dialog } = await management(studio);
+    const search = dialog.getByLabel("搜索内部插件");
+    await search.fill("Unity");
+    await card.getByRole("button", { name: "停用", exact: true }).click();
+    await expect(card.getByTestId("internal-plugin-state")).toHaveText("收尾失败");
+    const totals = dialog.getByTestId("internal-plugins-kpi");
+    await expect(totals).toContainText("异常或未启用（1 故障）");
+    await dialog.getByRole("button", { name: "未启用 / 异常", exact: true }).click();
+    await expect(card).toBeVisible();
+    await dialog.getByRole("group", { name: "按状态筛选插件" }).getByRole("button", { name: "全部", exact: true }).click();
+    await expect(card.getByRole("alert")).toContainText("验收记录损坏");
+    const retry = card.getByRole("button", { name: "重试收尾" });
+    await retry.click();
+    await expect(retry).toBeEnabled();
+    await expect(card.getByRole("alert")).toContainText("保留原数据");
+    await screenshot(studio.app, "studio", "refs-provider-stop-error", studio.page);
+    await search.fill("ReFS");
+    const refs = dialog.getByTestId("internal-plugin-refs-drive");
+    await refs.getByRole("button", { name: "启用", exact: true }).click();
+    await expect(refs.getByRole("button", { name: "停用", exact: true })).toBeEnabled();
+    await studio.close({ keepData: true });
+    studio = undefined;
+    const repair = new DatabaseSync(path);
+    try { expect(repair.prepare("DELETE FROM kv WHERE key = ? AND value = ?").run(key, broken).changes).toBe(1); }
+    finally { repair.close(); }
+    studio = await launchRecoveryStudio(root);
+    const restored = await management(studio);
+    await expect(restored.card.getByTestId("internal-plugin-state")).toHaveText("已停用");
+    await expect(restored.dialog.getByTestId("internal-plugin-refs-drive").getByRole("button", { name: "停用", exact: true })).toBeEnabled();
+    await restored.dialog.getByLabel("搜索内部插件").fill("Unity");
+    await expect(restored.card.getByRole("button", { name: "打开验收管理" })).toHaveCount(0);
+    await expect(studio.api("GET", "/api/unity/console")).rejects.toThrow();
+    await screenshot(studio.app, "studio", "refs-provider-stopped", studio.page);
   } finally {
     if (studio) await studio.close();
     else removeTempDir(root);

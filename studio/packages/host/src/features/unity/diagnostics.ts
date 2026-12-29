@@ -9,16 +9,31 @@ import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-
 export class UnityBuildFailure extends Error {}
 
 // The shared Library survives runs. Only consult a fresh Bee log after this Editor reports a broken build.
-export function watchUnityBuild(dir: string, project: string, started: number, path = join(dir, "editor.log"), offset = 0) {
-  let pending = "", broken = false, blocked = false;
+export function watchUnityBuild(dir: string, project: string, started: number, path = join(dir, "editor.log"), offset = 0,
+  onRefresh?: (stage: "refresh" | "refreshed") => void, onActivity?: (updated: number, activity: string | undefined, imports: number) => void) {
+  let pending = "", broken = false, blocked = false, imports = 0;
   return async (): Promise<UnityBuildFailure | undefined> => {
-    const size = (await stat(path)).size;
+    const { size, mtimeMs } = await stat(path);
     if (size <= offset) return;
+    let activity: string | undefined;
     const stream = createReadStream(path, { start: offset, end: size - 1, encoding: "utf8" });
     for await (const chunk of stream) {
       const lines = (pending + chunk).split(/\r?\n/);
       pending = lines.pop()!.slice(-512);
       for (const line of lines) {
+        if (onRefresh && line === "Application.AssetDatabase Initial Refresh Start") onRefresh("refresh");
+        if (onRefresh && line === "Application.AssetDatabase Initial Refresh End") onRefresh("refreshed");
+        // Only send known event names and counts to the UI. Editor output can contain private paths and arguments.
+        if (onActivity) {
+          if (line === "Application.AssetDatabase Initial Refresh Start") activity = "开始首次资源刷新";
+          else if (line === "Application.AssetDatabase Initial Refresh End") activity = "首次资源刷新完成";
+          else if (line.startsWith("Start importing ")) { imports++; activity = "开始导入资源"; }
+          else if (line.startsWith("[ScriptCompilation] Requested script compilation")) activity = "请求编译脚本";
+          else if (line.startsWith("AssetDatabase: script compilation time:")) activity = "脚本编译结束";
+          else if (line.startsWith("Asset Pipeline Refresh ") && line.includes("Total:")) activity = "一轮资源刷新结束";
+          else if (line.startsWith("Begin MonoManager ReloadAssembly")) activity = "开始重载程序集";
+          else if (line.startsWith("Initializing Unity extensions:")) activity = "初始化 Unity 扩展";
+        }
         // Bee has already refused this invocation. Never try to kill the PID printed in the log.
         if (/^bee_backend: error: More than one copy of bee_backend running in .+ -- PID \d+ waiting\s*$/.test(line))
           return new UnityBuildFailure("Unity 编译工具 Bee 报告同一工程有多个实例，编译未启动。已停止本轮，请等上轮编译退出后重试。");
@@ -27,6 +42,7 @@ export function watchUnityBuild(dir: string, project: string, started: number, p
       }
     }
     offset = size;
+    onActivity?.(Math.floor(mtimeMs), activity, imports);
     if (!blocked) return;
     const bee = join(project, "Library", "Bee", "tundra.log.json");
     const info = await stat(bee).catch(() => undefined);

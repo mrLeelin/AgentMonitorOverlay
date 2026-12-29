@@ -31,7 +31,7 @@ export function createUnityFeed(link: HostLink) {
     clearTimeout(timer);
     if (!listeners.size || document.hidden) return;
     const summary = value.summary;
-    const active = summary?.state === "busy" || summary?.state === "starting" || summary?.state === "stopping" || summary?.waiting;
+    const active = summary?.state === "busy" || summary?.state === "starting" || summary?.state === "stopping" || summary?.waiting || value.detail?.relocations?.some(project => project.phase);
     timer = setTimeout(refresh, active && !value.error ? 2_000 : 10_000);
   }
   async function refresh() {

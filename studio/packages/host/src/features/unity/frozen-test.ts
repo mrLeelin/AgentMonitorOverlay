@@ -4,11 +4,17 @@ import { testDeclarations, withoutComments } from "../../core/unity-declaration.
 import { gitConfig, gitEnv } from "../repository/review-repository.js";
 import { KitError } from "./acceptance-kit.js";
 import { checkBackgroundSource, packagingMethods } from "./packaging.js";
+import type { FrozenEditModeSource } from "./external-editmode.js";
+import { FrozenInputs } from "./offline-precheck-git.js";
+import { checkJsonDependency } from "./standalone-dependencies.js";
 
 const exec = promisify(execFile);
 
 // Probe only the frozen tree. The workspace, Library and the last run can all be on different revisions.
-export async function preflightFrozenTest(root: string, commit: string, directory: string, method: string, file?: string, required = false, extra: string[] = [], assembly?: string) {
+export async function preflightFrozenTest(root: string, commit: string, directory: string, method: string, file?: string, required = false, extra: string[] = [],
+  standalone?: string | { source: FrozenEditModeSource; head: string; missingJson: () => boolean }) {
+  const dependencies = typeof standalone === "string" ? undefined : standalone;
+  const assembly = typeof standalone === "string" ? standalone : dependencies?.source.assembly;
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error("缺少冻结提交。");
   const prefix = directory ? directory.replaceAll("\\", "/") + "/" : "";
   const run = async (...args: string[]) => (await exec("git", [...gitConfig, ...args], {
@@ -111,13 +117,21 @@ export async function preflightFrozenTest(root: string, commit: string, director
     if (!nearest) continue;
     if (matches[1]?.lastIndexOf("/") === nearest.lastIndexOf("/")) throw new Error("同一目录有多个程序集定义或引用 " + nearest);
     const raw = await read(nearest);
+    let references: unknown;
     try {
       const definition = JSON.parse(raw.replace(/^\uFEFF/, ""));
+      references = definition.references;
       const name = nearest.toLowerCase().endsWith(".asmref") ? definition.reference : definition.name;
       if (typeof name !== "string" || !name.trim()) throw new Error();
       if (assembly && (name !== assembly || !nearest.endsWith(".asmdef"))) throw new Error();
     } catch {
       throw new Error("冻结版本的程序集定义或引用无效 " + nearest);
+    }
+    if (dependencies) {
+      if (path !== dependencies.source.projectedFile || JSON.stringify(references) !== JSON.stringify(dependencies.source.assemblyReferences ?? []))
+        throw new Error("冻结独立测试的程序集引用与申报不一致。");
+      const input = new FrozenInputs({ root, directory, commit, base: dependencies.head, cacheRoot: "" });
+      return checkJsonDependency(input, dependencies.source, source, dependencies.missingJson);
     }
   }
 }

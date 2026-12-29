@@ -215,6 +215,14 @@ it("keeps legacy paths readable, partial totals explicit, unverified folders clo
   expect(html).not.toContain("4.0 GB");
   expect(html).toContain('aria-label="打开后台运行器所在目录" disabled=""');
   expect(html).toContain("复制Library 缓存路径");
+  const saved: UnityStorage = { ...single, entries: [...single.entries, {
+    kind: "baseline", path: "/data/key/baseline-a", projectKey: "key", directory: "/data/key/baseline-a", bytes: 2 * oneGB,
+  }] };
+  const withBaseline = renderToStaticMarkup(createElement(StorageList, { link, version: "2.0", data: saved }));
+  expect(withBaseline).toContain("复制自动基准快照路径");
+  expect(withBaseline).toContain("至少 5.0 GB");
+  expect(withBaseline).toContain("共享存储块");
+  expect(html).not.toContain("自动基准快照");
 
   const multi: UnityStorage = {
     ...single,
@@ -230,6 +238,38 @@ it("keeps legacy paths readable, partial totals explicit, unverified folders clo
   const multiHtml = renderToStaticMarkup(createElement(StorageList, { link, version: "2.0", data: multi }));
   expect(multiHtml).toContain("切换验收工程");
   expect(multiHtml).toContain("GunBeanUnity");
+});
+
+it("keeps each migration bound to its registered source and never offers to delete an unregistered backup", () => {
+  const project = { key: "1".repeat(24), name: "示例工程", source: "D:\\示例工程", current: "E:\\Studio\\current",
+    target: "R:\\AMO\\UnityAcceptance\\example", volume: "a".repeat(64), revision: 0 };
+  const local = render({ relocations: [{ ...project, target: undefined, volume: undefined, backup: "D:\\unverified" }] }, "storage");
+  expect(local.replaceAll("<wbr/>", "")).toContain(project.current);
+  expect(local).not.toMatch(/迁移到 ReFS|迁回 AMO 数据目录|清理原工程备份/);
+  const same = render({ relocations: [{ ...project, target: undefined, volume: undefined,
+    message: "选择 ReFS 盘并保存位置后，可以迁移已有工程。", blocked: "请等待验收队列完成。" }] }, "storage");
+  expect(same.replaceAll("<wbr/>", "")).toContain(project.current);
+  expect(same).not.toMatch(/目标目录|可以迁移已有工程|请等待验收队列|迁移到 ReFS/);
+  const blocked = render({ relocations: [{ ...project, blocked: "等待结束当前验收" }] }, "storage");
+  expect(blocked).toContain("等待结束当前验收");
+  expect(blocked).toMatch(/<button [^>]*disabled=""[^>]*>(?:(?!<\/button>).)*迁移到 ReFS/);
+  const failed = render({ relocations: [{ ...project, failed: true, message: "目标磁盘已离线" }] }, "storage");
+  expect(failed).toMatch(/role="alert"[^>]*>目标磁盘已离线/);
+  expect(failed.replaceAll("<wbr/>", "")).toContain(project.target);
+  const copying = render({ relocations: [{ ...project, phase: "正在复制 Library",
+    progress: { percent: 47, copiedBytes: 4 * 1024 ** 3, totalBytes: 8 * 1024 ** 3 } }] }, "storage");
+  expect(copying).toContain('aria-valuenow="47"');
+  expect(copying).toContain("已复制 4.0 GB / 8.0 GB");
+  const legacy = render({ relocations: [{ ...project, phase: "正在用 Unity 验证目标工程" }] }, "storage");
+  expect(legacy).toContain('aria-valuenow="70"');
+  expect(legacy).toContain("总进度按阶段估算");
+  const stale = render({ relocations: [{ ...project, phase: "正在等待 Unity 完成首次资源刷新", progress: {
+    percent: 80, phaseStartedAt: 70_000, editor: { pid: 71, deadlineAt: 95_000, logUpdatedAt: 75_000 },
+  } }] }, "storage");
+  expect(stale).toContain("后台状态未更新");
+  expect(stale).toContain("暂无最新资源采样");
+  expect(stale).toContain("已到就绪检查时限");
+  expect(stale).not.toContain("包管理器仍有写入");
 });
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });

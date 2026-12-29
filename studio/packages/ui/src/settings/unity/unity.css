@@ -3,6 +3,13 @@
 .uv { --uv-pad: 16px; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.55; }
 .uv h3 { margin: 0; font-size: 12.5px; font-weight: 650; color: var(--text-dim); }
 .uv .uv-standby-target { width: min(235px, 100%); min-width: 0; text-overflow: ellipsis; }
+.uv .uv-drive-warning { color: var(--attention); }
+.uv-drive-picker { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.uv .uv-drive-picker strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.uv-baselines { display: grid; gap: 6px; }
+.uv-baselines .uv-file { width: 100%; padding: 4px 0; }
+.uv-baselines .uv-file-info { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.uv-baselines .uv-file-head { flex-wrap: wrap; }
 .uv-standby-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
 .uv-standby-note > div { flex: 1 1 220px; min-width: 0; }
 .uv .btn-ghost, .uv .btn-primary, .uv-drawer-panel .btn-ghost, .uv-drawer-panel .btn-primary, .uv-head-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
@@ -199,6 +206,30 @@
 .uv-filters .field { height: 32px; font-size: 12px; }
 
 /* 工程与存储：多工程切换卡 + 路径列表 */
+.uv-move { display: grid; gap: 8px; min-width: 0; padding: 13px var(--uv-pad); overflow-wrap: anywhere; }
+.uv-move + .uv-move { border-top: 1px solid var(--settings-divider); }
+.uv-move-progress { display: grid; gap: 6px; margin: 3px 0; }
+.uv-move-live { display: grid; gap: 5px; padding: 9px 12px; border-radius: var(--r-btn); background: var(--settings-well); font-size: 12px; }
+.uv-move-heartbeat { display: inline-flex; align-items: center; gap: 6px; }
+.uv-move-heartbeat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+.uv-move-counters { display: flex; flex-wrap: wrap; gap: 2px 16px; font-variant-numeric: tabular-nums; }
+.uv-move-counters span { white-space: nowrap; }
+.uv-move-quiet, .uv-move-steps { color: var(--text-dim); font-size: 12px; }
+.uv-move-steps summary { cursor: pointer; width: fit-content; }
+.uv-move-steps .uv-move-caption { padding: 4px 0; border-bottom: 1px solid var(--settings-divider); }
+.uv-move-steps .uv-move-caption:last-child { border: 0; }
+.uv-move-caption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.uv-move-caption strong { color: var(--primary); font-size: 14px; font-variant-numeric: tabular-nums; }
+.uv-move-track { height: 7px; border-radius: 8px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.uv-move-track span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.uv-move-track:not([aria-valuenow]) span { background: repeating-linear-gradient(110deg, var(--primary) 0 5px, transparent 5px 10px); opacity: .45; }
+@media (prefers-reduced-motion: no-preference) {
+  .uv-move-track span { transition: width .3s ease-out; }
+}
+.uv-move-paths { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; font-size: 12px; }
+.uv-move-paths dt { color: var(--text-dim); }
+.uv-move-paths dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-code); user-select: text; }
+.confirm-modal .uv-move-paths { padding: 12px; border-radius: var(--r-btn); background: var(--settings-well); }
 .uv-storage-summary { font-size: 12px; gap: 6px 16px; color: var(--text-dim); padding-inline: 2px; }
 .uv-storage-summary > span { display: inline-flex; align-items: center; gap: 6px; }
 .uv-storage-summary > span:last-child { margin-left: auto; }

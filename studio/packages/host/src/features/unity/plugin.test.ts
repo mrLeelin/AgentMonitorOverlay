@@ -45,6 +45,64 @@ it("uses the sandboxed Unity plugin to plan local and order launch arguments and
   }
 });
 
+it("stops admissions, freezes pending requests and records the in-flight result before releasing the adapter", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "amo-unity-plugin-"));
+  const store = new Store(join(directory, "host.db"));
+  const plugin = bindUnityTestPlugin(store);
+  const launch = vi.fn();
+  const reviews = new SharedUnityReviews(() => store, () => true, vi.fn(), () => true, launch);
+  const run: UnityReviewRun = { id: "running", key: "fixture", jobId: "job", taskId: "task", item: "one", resultId: "result",
+    path: directory, commit: "fixture", seconds: 20, editor: "fixture", state: "opening", executionSessionId: "local",
+    recipe: { kind: "compile", waitForCompletion: false } };
+  const queued = { ...run, id: "waiting", state: "queued", queuedAt: 123 };
+  store.setKv(REVIEW_RUNS_KEY, JSON.stringify([run, queued]));
+  const output = join(reviewCheckoutRoot(store), run.key, "runs", run.id);
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, "status.json"), JSON.stringify({ state: "ready", evidence: {
+    video: false, logVerified: false, completion: false, nunitPassed: false, assertions: null,
+  } }));
+  try {
+    plugin.manager.attach("unity", { drain: () => reviews.beginDrain(), busy: () => reviews.pluginBusy(),
+      pause: () => reviews.releaseBackground(), resume: () => reviews.endDrain() });
+    await plugin.manager.change("unity", { action: "disable" });
+    expect(plugin.manager.accepting("unity")).toBe(false);
+    await expect(reviews.control({ action: "resume" })).rejects.toThrow(/停用/);
+    await vi.waitFor(() => expect(plugin.manager.list().find(p => p.id === "unity")?.enabled).toBe(false), { timeout: 6000 });
+    const rows = JSON.parse(store.getKv(REVIEW_RUNS_KEY)!.value);
+    expect(rows[0]).toMatchObject({ id: run.id, state: "failed" });
+    expect(rows[1]).toEqual(queued);
+    expect(store.getKv("unity.acceptance.paused")).toBeUndefined();
+    expect(launch).not.toHaveBeenCalled();
+  } finally { await reviews.stop(); await plugin.stop(); store.close(); removeTempDir(directory); }
+});
+
+it("retries a failed queued cleanup immediately without unfreezing the request or launching Unity", async () => {
+  const store = new Store(":memory:");
+  const plugin = bindUnityTestPlugin(store);
+  const launch = vi.fn(), reviews = new SharedUnityReviews(() => store, () => true, vi.fn(), () => true, launch);
+  const run: UnityReviewRun = { id: "queued", key: "fixture", jobId: "local", taskId: "task", item: "fixture", resultId: "result",
+    path: "fixture", commit: "frozen", seconds: 20, editor: "fixture", state: "queued", executionSessionId: "local", cleanup: { from: null } };
+  store.setKv(REVIEW_RUNS_KEY, JSON.stringify([run]));
+  const restore = vi.spyOn(reviews as unknown as { restoreStandalone(row: UnityReviewRun): Promise<void> }, "restoreStandalone")
+    .mockRejectedValueOnce(new Error("fixture lock")).mockResolvedValueOnce(undefined);
+  const state = () => plugin.manager.list().find(p => p.id === "unity")!;
+  try {
+    plugin.manager.attach("unity", { drain: () => reviews.beginDrain(), busy: () => reviews.pluginBusy(), pause: () => reviews.releaseBackground() });
+    await plugin.manager.change("unity", { action: "disable" });
+    await vi.waitFor(() => expect(state().stopError).toContain("fixture lock"), { timeout: 3500 });
+    const failed = JSON.parse(store.getKv(REVIEW_RUNS_KEY)!.value)[0];
+    expect(failed).toMatchObject({ state: "queued", id: run.id, commit: run.commit });
+    expect(failed.cleanup.retryAt).toBeGreaterThan(Date.now());
+    await plugin.manager.change("unity", { action: "disable" });
+    await vi.waitFor(() => expect(state().enabled).toBe(false), { timeout: 3500 });
+    expect(restore).toHaveBeenCalledTimes(2);
+    const frozen = JSON.parse(store.getKv(REVIEW_RUNS_KEY)!.value)[0];
+    expect(frozen).toMatchObject({ id: run.id, state: "queued", commit: run.commit });
+    expect(frozen.cleanup).toBeUndefined();
+    expect(launch).not.toHaveBeenCalled();
+  } finally { restore.mockRestore(); await reviews.stop(); await plugin.stop(); store.close(); }
+});
+
 it("leaves pending Unity rows untouched without an enabled plugin, then resumes and rejects incomplete evidence", async () => {
   const directory = mkdtempSync(join(tmpdir(), "amo-unity-plugin-"));
   const store = new Store(join(directory, "host.db"));

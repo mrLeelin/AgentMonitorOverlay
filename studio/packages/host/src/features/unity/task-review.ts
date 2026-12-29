@@ -11,7 +11,7 @@ import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repositor
 import { batchTestName } from "./shared-sequence.js";
 import { compatibleSnapshotHead, isWorkingSnapshotValid, matchesWorkingSnapshot, type WorkingSnapshot } from "./working-snapshot.js";
 import { unityRoute } from "./acceptance-settings.js";
-import { withPluginWork } from "../../plugins/ports.js";
+import { pluginAccepting, withPluginWork } from "../../plugins/ports.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { SharedUnityReviews } from "./shared-review.js";
 import type { OrderReview, OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../verification/order-contract.js";
@@ -173,6 +173,7 @@ export class UnityVerification {
     const { candidate: current, changes, root, mayStart } = taskUnityCandidate(this.store, sessionId, explicit ? "snapshot" : "workspace");
     if (input.action === "log") return this.reviews.readRunLog(current, input);
     if (input.action === "start" || input.action === "precheck") {
+      if (!pluginAccepting(this.store, "unity")) throw conflict("Unity 验收已停止接单。");
       if (!mayStart || currentMessagePurpose(this.store, sessionId) === "inquiry") throw new HostError("read_only", "只读会话或只读询问不能启动 Unity 验收。");
       if ((input.action === "start" || input.commit) && input.commit !== current.commit)
         throw conflict("候选提交与本会话的当前 Git 提交不一致。请用 status 核对完整提交号，不能把预检的临时快照提交号当成当前 HEAD。");
