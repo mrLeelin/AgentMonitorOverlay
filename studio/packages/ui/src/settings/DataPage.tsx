@@ -96,7 +96,7 @@ export function DataPage({ link }: { link: HostLink }) {
     try {
       const settings = await call(link, "PUT /api/data/retention", {}, { taskRetentionDays: days });
       setRetentionDays(settings.taskRetentionDays);
-      setMessage({ text: days === null ? "已关闭归档任务自动删除" : `已设置归档任务 ${days} 天后自动删除` });
+      setMessage({ text: days === null ? "已关闭归档任务和临时聊天自动删除" : `已设置归档任务和临时聊天 ${days} 天后自动删除` });
     } catch (err) {
       fail(err);
     } finally {
@@ -223,9 +223,9 @@ export function DataPage({ link }: { link: HostLink }) {
 
   return (
     <section className="settings-section" aria-label="数据管理">
-      <SettingField label="归档任务自动删除" htmlFor="data-retention" hint="从任务归档时开始计时。到期后彻底删除任务及所属的已归档会话；提前恢复任务可取消自动删除。已接入的 猩球工单专题保留验收记录。">
+      <SettingField label="归档任务和临时聊天自动删除" htmlFor="data-retention" hint="任务和机器人临时聊天（含巡视）分别从归档时计时，到期后彻底删除。提前恢复可取消删除。长期保留的聊天不单独清理。关闭自动删除后，闲置的临时聊天仍会归档。猩球工单专题保留验收记录。">
         <div className="settings-row">
-          <select id="data-retention" className="field" aria-label="归档任务自动删除" value={retentionDays ?? "never"} disabled={!retentionLoaded || retentionSaving} onChange={(e) => void saveRetention(e.target.value)}>
+          <select id="data-retention" className="field" aria-label="归档任务和临时聊天自动删除" value={retentionDays ?? "never"} disabled={!retentionLoaded || retentionSaving} onChange={(e) => void saveRetention(e.target.value)}>
             {[1, 3, 5, 7].map((days) => <option key={days} value={days}>{days} 天后自动删除</option>)}
             <option value="never">不自动删除</option>
           </select>

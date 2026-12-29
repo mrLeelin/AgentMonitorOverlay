@@ -189,6 +189,12 @@
 .bot-workspace-chat-tools > button { display: inline-flex; flex: none; align-items: center; gap: 3px; padding-inline: 8px; white-space: nowrap; }
 .bot-workspace-chat-tools > button svg { width: 13px; height: 13px; }
 .bot-workspace-chat-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.bot-chat-entry { display: flex; align-items: center; min-width: 0; gap: 3px; }
+.bot-chat-entry > .bot-workspace-chat-row { flex: 1; }
+.bot-chat-archive { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; padding: 0; width: 0; height: 28px; overflow: hidden; white-space: nowrap; border: none; border-radius: 7px; color: var(--text-dim); background: var(--chip); font: inherit; font-size: 11px; cursor: pointer; }
+.bot-chat-entry:is(:hover, :focus-within) > .bot-chat-archive { width: 54px; }
+.bot-chat-archive:hover { color: var(--text); }
+.bot-chat-archive svg { width: 13px; height: 13px; flex: none; }
 .bot-workspace-chat-row { min-height: 32px; padding: 4px 7px; }
 .bot-workspace-chat-row[aria-current="true"] { background: var(--chip); border-color: var(--border); }
 .bot-workspace-chat-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }

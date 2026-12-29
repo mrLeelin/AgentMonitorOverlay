@@ -17,6 +17,7 @@
 .bot-chat-empty h3 { margin: 14px 0 0; color: var(--text); font-size: 18px; font-weight: 650; line-height: 1.45; text-wrap: balance; }
 .bot-chat-summary { margin: 8px auto 0; max-width: 34em; color: var(--text-dim); font-size: 14px; line-height: 1.7; text-wrap: balance; }
 .bot-chat-summary:has(+ .bot-chat-purpose-toggle) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bot-chat-summary + .bot-chat-summary, .bot-chat-purpose-toggle + .bot-chat-summary { margin-top: 16px; font-size: 12px; max-width: 30em; text-wrap: balance; }
 .bot-chat-purpose-toggle { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; min-height: 32px; padding: 4px 10px; border: none; border-radius: var(--r-m); background: transparent; color: var(--primary); font: inherit; font-size: 13px; cursor: pointer; }
 .bot-chat-purpose-toggle:hover { background: var(--tint); }
 .bot-chat-purpose-toggle svg { width: 14px; height: 14px; }

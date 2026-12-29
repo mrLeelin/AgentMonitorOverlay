@@ -38,6 +38,7 @@ import { BotWork } from "./work.js";
 import { appendLines, BotLessons, lessonConflicts, lessonKey, lessonLines, localDay, noteKeys, reviseNote } from "../botdata/lessons.js";
 import { BotDeliveryStats, deliveryMembers, deliveryTotals } from "./stats.js";
 import { BotTopicProposals } from "./proposals.js";
+import { ChatRetention } from "./chat-retention.js";
 import type { BotDeliveryStat, BotLeadTerm, BotProjectNote, BotSkillRef, BotWorkStart, Workspace } from "@amo-studio/protocol";
 
 interface BotRow {
@@ -137,7 +138,8 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
 }
 
-export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | "duty"> {
+export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | "duty" | "data"> {
+  readonly chatRetention = new ChatRetention(this.host, this);
   currentWorkAccepted: (task: Task, result: TaskResult, tasks: Task[]) => boolean = () => false;
   readonly work = new BotWork(this, {
     workflow: this.host,
@@ -408,7 +410,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     ) AS preview FROM sessions s
       WHERE s.task_id = ? AND s.kind = 'main' AND s.parent_id IS NULL ORDER BY s.updated_at DESC LIMIT 100`).all(taskId) as { id: Id; preview: string | null }[];
     const chatPreviews = Object.fromEntries(chats.flatMap(({ id, preview }) => preview ? [[id, preview.replace(/\s+/gu, " ").trim()]] : []));
-    return { previews, workers, chatPreviews, suggestions, workUpdates, patrols };
+    return { previews, workers, chatPreviews, suggestions, workUpdates, patrols, chatRetention: this.chatRetention.list(botId) };
   }
 
   bot(id: Id): StudioBot {

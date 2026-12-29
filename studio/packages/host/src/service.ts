@@ -203,7 +203,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   }
 
   startMaintenance(): void {
-    this.lifecycle.start("data", () => this.data.start(), () => this.data.stop());
+    this.lifecycle.start("data", () => this.data.start(() => this.bots.chatRetention.sweep()), () => this.data.stop());
     for (const module of this.hooks) module.maintain?.(this.lifecycle);
     this.lifecycle.start("retention", () => this.retention.start());
   }

@@ -136,7 +136,14 @@ export interface BotSuggestionSummary {
   latestTitle: string;
 }
 
+export interface BotChatRetention {
+  kept: boolean;
+  archiveAt?: number;
+  deleteAt?: number;
+}
+
 export interface BotSidebarData {
+  chatRetention?: Record<Id, BotChatRetention>;
   work?: Record<Id, import("./bot-work.js").BotWorkBrief[]>;
   workUpdates?: Record<Id, number>;
   watchedTaskIds?: Id[];
@@ -450,6 +457,7 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "PATCH /api/bots/:id": { req: Partial<Pick<BotInput, "name" | "enabled">>; res: StudioBot };
   "DELETE /api/bots/:id": { req: void; res: { ok: true } };
   "GET /api/bots/:id/chats": { req: void; res: Session[] };
+  "PUT /api/bots/:id/chats/:sessionId/keep": { req: { keep: boolean }; res: BotChatRetention };
   "GET /api/bots/:id/files": { req: void; res: BotFiles };
   "GET /api/bots/:id/notes/:name": { req: void; res: { text: string } };
   "PUT /api/bots/:id/notes/:name": { req: { text: string; expected: string | null }; res: BotFiles };

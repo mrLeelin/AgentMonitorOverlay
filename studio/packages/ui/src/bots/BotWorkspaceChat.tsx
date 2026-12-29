@@ -43,7 +43,7 @@ function readPicks(key: string): ReadonlyMap<string, MentionPick> {
   return picks;
 }
 
-export function BotChatEmpty({ bot }: { bot: StudioBot }) {
+export function BotChatEmpty({ bot, temporary = false }: { bot: StudioBot; temporary?: boolean }) {
   const work = useContext(WorkThread);
   const [expanded, setExpanded] = useState(false);
   const purpose = bot.purpose.trim();
@@ -57,7 +57,8 @@ export function BotChatEmpty({ bot }: { bot: StudioBot }) {
       {expanded ? "收起职责" : "查看完整职责"}<IconChevronDown />
     </button>}
     {showFull && <section className="bot-chat-purpose" aria-label="完整职责说明"><Markdown source={purpose} /></section>}
-    {work?.enabled && work.projects && work.sessionId === bot.homeSessionId && <section className="bot-welcome-work" aria-label="主聊天工作入口">
+    {temporary && <p className="bot-chat-summary">临时聊天闲置 7 天后自动归档，归档后按「数据管理」设置清理。右键聊天可设为长期保留。</p>}
+    {!temporary && work?.enabled && work.projects && work.sessionId === bot.homeSessionId && <section className="bot-welcome-work" aria-label="主聊天工作入口">
       {work.projects.length ? <>
         <p>直接说想问什么，或把工作交给我。继续之前的工作时，可以提到原任务的名字。</p>
         <div>
@@ -214,7 +215,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   }
 
   return <section className="bot-chat-start" aria-label={`${bot.name}的新聊天`}>
-    <div className="bot-chat-start-content"><BotChatEmpty bot={bot} /></div>
+    <div className="bot-chat-start-content"><BotChatEmpty bot={bot} temporary /></div>
     <form className="composer-dock bot-chat-start-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className={`composer-card bot-chat-start-composer${dragging && !disabled ? " dropping" : ""}`}

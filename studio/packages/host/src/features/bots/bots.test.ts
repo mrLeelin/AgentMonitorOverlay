@@ -141,6 +141,64 @@ it("preserves a Bot's Plane execution limit when an older client saves its prefe
   expect(save({ ...legacySettings, planeConcurrency: 1 }).preferences?.planeConcurrency).toBe(1);
 });
 
+it("archives only idle temporary chats, honours keep, restores the clock and shares the archived task retention", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  const chat = await host.bots.newChat(bot.id, { id: "idle-chat", text: "讨论备选方案" });
+  const retention = host.bots.chatRetention;
+  const day = 86400000;
+  await vi.waitFor(() => expect(store.findItems(chat.id, "turn")).toMatchObject([{ state: "completed" }]));
+  const startAt = Date.now() + 60_000;
+  retention.sweep(startAt);
+  expect(retention.list(bot.id)[chat.id]?.archiveAt).toBe(startAt + 7 * day);
+  expect(() => retention.keep(bot.id, home.id, true)).toThrow("临时聊天");
+  expect(() => retention.keep("wrong", chat.id, true)).toThrow("临时聊天");
+  retention.sweep(startAt + 7 * day - 1);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  retention.keep(bot.id, chat.id, true);
+  retention.sweep(startAt + 7 * day);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  retention.keep(bot.id, chat.id, false);
+  store.updateSession(chat.id, { status: "awaiting-answer" });
+  retention.sweep(startAt + 7 * day);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  store.updateSession(chat.id, { status: "completed" });
+  retention.sweep(startAt + 7 * day);
+  expect(store.getSession(chat.id)?.archivedAt).toBeTruthy();
+  host.data.setRetention(null);
+  retention.sweep(startAt + 100 * day);
+  expect(store.getSession(chat.id)).toBeTruthy();
+  await host.sessions.unarchive(chat.id);
+  host.data.setRetention(3);
+  retention.sweep(startAt + 3 * day);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  await host.sessions.archive(chat.id);
+  retention.sweep(startAt + 3 * day - 1);
+  expect(store.getSession(chat.id)).toBeTruthy();
+  retention.sweep(startAt + 3 * day);
+  expect(store.getSession(chat.id)).toBeUndefined();
+  expect(store.getSession(home.id)?.archivedAt).toBeNull();
+  expect(store.getKv("bots.chatRetention:" + chat.id)).toBeUndefined();
+});
+
+it("archives a settled patrol on the next sweep, keeps a restored patrol and skips unrelated chats", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const retention = host.bots.chatRetention;
+  retention.sweep(Date.now() - 1000);
+  const patrol = await host.bots.request(bot.id, { id: "auto-patrol", destination: "new", text: "看看项目" }, false, undefined, undefined, false, undefined, true);
+  const other = await host.bots.request(bot.id, { id: "other", destination: "new", text: "看看项目" });
+  await vi.waitFor(() => expect(host.bots.requests(null).filter(r => r.status === "completed")).toHaveLength(2));
+  retention.sweep(Date.now() + 1000);
+  expect(store.getSession(patrol.sessionId!)?.archivedAt).toBeTruthy();
+  await host.sessions.unarchive(patrol.sessionId!);
+  retention.sweep(Date.now() + 2000);
+  expect(store.getSession(patrol.sessionId!)?.archivedAt).toBeNull();
+  retention.sweep(Date.now() + 10 * 86400000);
+  expect(store.getSession(other.sessionId!)?.archivedAt).toBeNull();
+});
+
 it("retries a Bot chat's first direct message in the same session and keeps the home chat", async () => {
   const { host, store } = start();
   const bot = host.bots.save(input);

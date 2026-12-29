@@ -41,14 +41,16 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
   setRetention(value: unknown): ArchiveRetention {
     if (value !== null && value !== 1 && value !== 3 && value !== 5 && value !== 7) throw new HostError("bad_request", "自动删除天数只能为 1、3、5、7 或不自动删除");
     this.store.setKv(RETENTION_KEY, JSON.stringify(value));
+    this.publish({ type: "bots.changed" });
     return this.retention();
   }
 
-  start(): void {
+  start(cleanupChats?: () => void): void {
     if (this.cleanupTimer) return;
     const sweep = () => {
       try {
         this.cleanupExpiredTasks();
+        cleanupChats?.();
         const pending = this.pending();
         if (pending.length) void this.cleanLater(pending).catch(err => this.log(`Attachment cleanup failed: ${String(err)}`));
       }

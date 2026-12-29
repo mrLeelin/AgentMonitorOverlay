@@ -96,6 +96,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("PATCH /api/bots/:id", ({ params, body }) => host.bots.patch(params.id!, obj(body))),
     route("DELETE /api/bots/:id", ({ params }) => host.bots.remove(params.id!)),
     route("GET /api/bots/:id/chats", ({ params }) => host.bots.chats(params.id!)),
+    route("PUT /api/bots/:id/chats/:sessionId/keep", ({ params, body }) => host.bots.chatRetention.keep(params.id!, params.sessionId!, obj(body).keep)),
     route("GET /api/bots/:id/files", ({ params }) => host.bots.files(params.id!)),
     route("GET /api/bots/:id/notes/:name", ({ params }) => host.bots.note(params.id!, params.name!)),
     route("PUT /api/bots/:id/notes/:name", ({ params, body }) => host.bots.saveNote(params.id!, params.name!, obj(body))),

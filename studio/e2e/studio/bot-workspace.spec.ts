@@ -298,7 +298,16 @@ test("archives and restores a regular Bot chat from its context menu", async () 
     const mainRow = list.getByRole("button", { name: /^主聊天/ });
     const menu = page.getByRole("menu", { name: "聊天操作" });
     await expect(chatRow).toBeVisible();
-    await expect(list.getByRole("button", { name: "归档聊天", exact: true })).toHaveCount(0);
+    const quickArchive = list.getByRole("button", { name: /^归档聊天 · / });
+    await chatRow.hover();
+    await expect(quickArchive).toBeVisible();
+    await screenshot(app, "studio", "bot-chat-quick-archive", page);
+    await chatRow.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "长期保留", exact: true }).click();
+    await expect(chatRow).toContainText("长期保留");
+    await chatRow.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "取消长期保留" }).click();
+    await expect(chatRow).not.toContainText("长期保留");
     await mainRow.click({ button: "right" });
     await expect(menu).toHaveCount(0);
     await chatRow.click();
@@ -328,6 +337,7 @@ test("archives and restores a regular Bot chat from its context menu", async () 
     await expect(mainRow).toBeVisible();
     await list.locator("summary").filter({ hasText: "已归档" }).click();
     await expect(chatRow).toBeVisible();
+    await expect(chatRow).toContainText("7 天后删除");
     await chatRow.press("Shift+F10");
     const restore = menu.getByRole("menuitem", { name: "恢复", exact: true });
     await expect(restore).toBeFocused();
@@ -338,6 +348,13 @@ test("archives and restores a regular Bot chat from its context menu", async () 
     await expect(chatRow).toHaveAttribute("aria-current", "true");
     await expect(reply).toBeVisible();
     await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+    await chatRow.hover();
+    await quickArchive.click();
+    await list.locator("details:not([open]) summary").click();
+    await expect(chatRow).toContainText("7 天后删除");
+    await chatRow.hover();
+    await list.getByRole("button", { name: /^恢复聊天 · / }).click();
+    await expect.poll(async () => (await chats()).find(row => row.id === chat.id)?.archivedAt).toBeNull();
   } finally {
     await studio.close();
   }
@@ -547,14 +564,14 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     await tabs.getByRole("button", { name: "聊天", exact: true }).click();
     const chatList = panel.getByRole("region", { name: "Bot 聊天列表" });
     await expect(chatList.getByRole("button", { name: /^主聊天/ })).toHaveAttribute("aria-current", "true");
-    await chatList.getByRole("button", { name: "新建聊天" }).click();
+    await chatList.getByRole("button", { name: "新建临时聊天" }).click();
     await expect(page.getByText("开始与 审核员 聊天")).toBeVisible();
     expect(await chats()).toHaveLength(1);
     await screenshot(app, "studio", "bot-workspace-new-chat-dark", page);
     await chatList.getByRole("button", { name: /^主聊天/ }).click();
     await expect(chatList.getByRole("button", { name: /^主聊天/ })).toHaveAttribute("aria-current", "true");
     expect(await chats()).toHaveLength(1);
-    await chatList.getByRole("button", { name: "新建聊天" }).click();
+    await chatList.getByRole("button", { name: "新建临时聊天" }).click();
     await page.getByRole("textbox", { name: "聊天消息" }).fill("检查项目的回归用例");
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     await expect.poll(async () => (await chats()).length).toBe(2);
