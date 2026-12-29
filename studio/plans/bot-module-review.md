@@ -63,7 +63,7 @@
 | 待办、问题与建议 | 待办事项、待决定、建议、请求记录、团队工单可能同时出现 | 原任务已有问题就直接定位。独立备忘留在聊天或待办里，保留回答、取消和关联，不能自动当成要执行的任务。建议默认折叠，「采纳」改成「发到新聊天」，请求记录放历史。 | [BotItems.tsx 41](../packages/ui/src/bots/BotItems.tsx#L41)、[BotSuggestions.tsx 364](../packages/ui/src/bots/BotSuggestions.tsx#L364) |
 | 档案与经验 | 职责与记忆、资料目录、资料收集、待确认经验、经验档案、工程笔记 | 档案中先看职责、经验、技能。经验标明项目、通用或个人偏好，保留来源、更正、停用、回退。资料收集仍是暂存，写入记忆、替换规则和跨项目复用要能预览。 | [PracticeArchive.tsx 39](../packages/ui/src/bots/PracticeArchive.tsx#L39)、[BotLessons.tsx 55](../packages/ui/src/bots/BotLessons.tsx#L55) |
 | 技能与成长 | 专用技能、共有技能、星盘装备、孵化、拜师、家谱 | 档案里统一查看已生效技能及来源，区分所有机器人共有和仅此机器人可用。星盘可作另一种视图。孵化、拜师、家谱放在按需打开的「成长」里，涉及复制记忆先预览。 | [BotSkills.tsx 165](../packages/ui/src/bots/BotSkills.tsx#L165)、[BotGrowth.tsx 18](../packages/ui/src/bots/BotGrowth.tsx#L18) |
-| 团队与群聊 | 团队总览、建群、邀请协作、固定小组、主控派工组 | 团队总览看成员和工作量，点名字打开同一个机器人页面。聊天里建群讨论，可指定谁回复。固定小组放主控下复用分工。派工组放主控配置里按需选模型或机器人。 | [BotGroupChat.tsx 91](../packages/ui/src/bots/BotGroupChat.tsx#L91)、[Team.tsx 61](../packages/ui/src/bots/Team.tsx#L61) |
+| 团队与群聊 | 团队总览、建群、邀请协作、主控派工组 | 团队总览看成员和工作量，点名字打开同一个机器人页面。聊天里建群讨论，可指定谁回复。派工组放主控配置里按需选模型或机器人。 | [BotGroupChat.tsx 91](../packages/ui/src/bots/BotGroupChat.tsx#L91)、[群组交办](../packages/ui/src/bots/GroupWork.tsx) |
 
 ### 第三步 · 需要时再展开
 

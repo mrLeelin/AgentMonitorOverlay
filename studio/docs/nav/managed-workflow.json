@@ -39,7 +39,7 @@
       { "label": "按交付 ID 固定派工历史", "path": "studio/packages/host/src/store/task-dispatch-route.ts", "anchor": "export function closeDispatchRound" },
       { "label": "确认所见版本与未通过的条件", "path": "studio/packages/ui/src/task/rootDeliveryReviewState.ts", "anchor": "export function rootAcceptanceBlockers" },
       { "label": "总交付未验证与下辖风险汇总", "path": "studio/packages/ui/src/task/DeliveryGaps.tsx", "anchor": "export function deliveryGaps" },
-      { "label": "固定小组一次授权及原卡复验", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private startRechecks" },
+      { "label": "旧任务一次授权及原卡复验", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private startRechecks" },
       { "label": "本地主控统一验收与旧独立委托兼容", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "deliveryMode(task: Task" },
       { "label": "旧独立委托手动完成兼容", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "completeManually(taskId:" },
       { "label": "看板、任务页和画布的移动操作", "path": "studio/packages/ui/src/task/moveTask.ts", "anchor": "export function moveTask" },

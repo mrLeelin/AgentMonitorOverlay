@@ -74,7 +74,7 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守）",
-      "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "固定小组", "固定机器人小组", "小组模板", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
+      "aliases": ["自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "原卡与验收记录", "旧卡复验", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与群组。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。机器人团队总览铺满工作区，左侧头像列表和侧栏共用状态，支持按名称、职责、模型或群组搜索。点击成员直接切换右侧工位，保留所在分区。每张任务最多由一个机器人负责，也可直接用模型。添加协作可借用多位机器人的职责、项目经验和技能，保持当前模型，不发消息，不单独开工。点 @ 名字发消息，点右侧添加协作。",
       "steps": [
@@ -101,8 +101,8 @@
         { "label": "产出的权限、来源和版本", "path": "studio/packages/host/src/features/bots/outcome-library.ts", "anchor": "export class OutcomeLibrary" },
         { "label": "产出草稿清空、迁移、发送和断线重试", "path": "studio/packages/ui/src/bots/outcomeDraftPins.ts", "anchor": "export function savedOutcomeDraft" },
         { "label": "快照引用的保留和释放", "path": "studio/packages/host/src/features/bots/outcomes.ts", "anchor": "finishDraftVersion(raw: Input)" },
-        { "label": "小组模板、分工预览和原卡复验", "path": "studio/packages/host/src/features/bots/team.ts", "anchor": "export async function team" },
-        { "label": "总主控页的固定小组", "path": "studio/packages/ui/src/bots/Team.tsx", "anchor": "export function Team" },
+        { "label": "原卡验收记录、退回及复验", "path": "studio/packages/host/src/features/bots/team.ts", "anchor": "export async function team" },
+        { "label": "总主控「交付与验收」里的原卡记录", "path": "studio/packages/ui/src/bots/TaskReviewHistory.tsx", "anchor": "export function TaskReviewHistory" },
         { "label": "检查发现偏差后退回对应前置版本", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "returnTeamBasis(" },
         { "label": "团队总览、待处理和成员动态", "path": "studio/packages/ui/src/bots/TeamDashboard.tsx", "anchor": "export function TeamDashboard" },
         { "label": "主聊天按来源消息展示工作卡", "path": "studio/packages/ui/src/bots/WorkThread.tsx", "anchor": "export function TurnWork" },

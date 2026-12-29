@@ -109,7 +109,7 @@
     {
       "id": "studio.robotOffice",
       "label": "3D 机器人办公室、群组房间与主工位",
-      "aliases": ["办公室", "robot-office", "群组工位", "跟拍", "漫游", "office.layout"],
+      "aliases": ["办公室", "robot-office", "群组工位", "跟拍", "漫游", "office.layout", "沙发", "休闲区", "乒乓球", "街机"],
       "category": "ui",
       "purpose": "设置 → 插件管理 → 内部插件，安装并启用 3D 机器人办公室。从机器人团队总览进入，群成员可重叠，每人仅分配一个主工位。",
       "steps": [
@@ -121,6 +121,11 @@
         {"label":"团队入口","path":"studio/packages/ui/src/bots/view.tsx","anchor":"const RobotOffice = lazy"},
         {"label":"群组与工作","path":"studio/packages/ui/src/bots/office/RobotOffice.tsx","anchor":"function RobotOffice"},
         {"label":"分区和行走路线","path":"studio/packages/ui/src/bots/office/layout.ts","anchor":"function planTrips"},
+        {"label":"工位岛与避障网格","path":"studio/packages/ui/src/bots/office/floor.ts","anchor":"function floorGrid"},
+        {"label":"楼层与家具","path":"studio/packages/ui/src/bots/office/room.ts","anchor":"function furnish"},
+        {"label":"沙发聊天、乒乓球与街机动画","path":"studio/packages/ui/src/bots/office/leisure.ts","anchor":"function furnishLeisure"},
+        {"label":"机器人模型与表情","path":"studio/packages/ui/src/bots/office/robot.ts","anchor":"function robotFactory"},
+        {"label":"原型镜头、平移与缓动","path":"studio/packages/ui/src/bots/office/orbit.ts","anchor":"class OfficeOrbit"},
         {"label":"渲染与释放","path":"studio/packages/ui/src/bots/office/scene.ts","anchor":"function mountScene"},
         {"label":"交付依据","path":"studio/packages/ui/src/bots/office/evidence.ts","anchor":"function useOfficeEvidence"}
       ],
@@ -540,7 +545,7 @@
         { "label": "启动时选择的模块", "path": "studio/packages/protocol/src/studio-modules.ts", "anchor": "export type StudioModules" },
         { "label": "打开设置、平台跳转与关闭回调", "path": "studio/packages/ui/src/settings/useSettingsWindow.ts", "anchor": "export function useSettingsWindow" },
         { "label": "跨页打开设置", "path": "studio/packages/ui/src/settings/navigation.ts", "anchor": "export function openSettingsPage" },
-        { "label": "模型与会话 → 执行清单（不使用、智能规划、强制规划）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "export function ExecutionPlanPage" },
+        { "label": "使用偏好 → 对话与快捷键 → 执行清单（不使用、智能规划、强制规划）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "export function ExecutionPlanPage" },
         { "label": "全局 executionPlanMode 读写和各渠道指引", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function readExecutionPlanMode" },
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
         { "label": "页头说明", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const INTROS" },

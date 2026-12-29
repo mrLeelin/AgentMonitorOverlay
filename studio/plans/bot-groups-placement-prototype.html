@@ -1,0 +1,1607 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AMO Studio · 机器人群组（群聊）落点原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg: #0c0e14;
+    --panel: #131620;
+    --panel-raised: #1a1e2b;
+    --panel-hover: rgba(255, 255, 255, 0.055);
+    --panel-active: rgba(91, 146, 255, 0.14);
+    --border: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --text: #eef1f7;
+    --text-muted: #8e98ad;
+    --text-faint: #5e677a;
+    --primary: #5b92ff;
+    --primary-soft: rgba(91, 146, 255, 0.16);
+    --green: #38c976;
+    --amber: #f5a623;
+    --red: #ff5d6c;
+    --purple: #a78bfa;
+    --cyan: #38bdf8;
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  [data-theme="light"] {
+    --bg: #edf0f5;
+    --panel: #f7f8fb;
+    --panel-raised: #ffffff;
+    --panel-hover: rgba(15, 23, 42, 0.048);
+    --panel-active: rgba(37, 99, 235, 0.11);
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --text: #111827;
+    --text-muted: #526075;
+    --text-faint: #8a95a8;
+    --primary: #2563eb;
+    --primary-soft: rgba(37, 99, 235, 0.11);
+    --green: #16a34a;
+    --amber: #d97706;
+    --red: #e11d48;
+    --purple: #7c3aed;
+    --cyan: #0284c7;
+    --shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* 顶部原型控制台 */
+  .proto-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+    background: var(--panel-raised);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    z-index: 30;
+  }
+  .proto-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .proto-title strong {
+    font-size: 13.5px;
+    letter-spacing: -0.01em;
+  }
+  .proto-badge {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg-btn {
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 120ms, color 120ms;
+  }
+  .seg-btn:hover { color: var(--text); background: var(--panel-hover); }
+  .seg-btn[aria-pressed="true"] {
+    background: var(--primary);
+    color: #fff;
+  }
+  .seg-btn .rec-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .seg-btn[aria-pressed="false"] .rec-tag {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+  .proto-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ctrl-btn {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 12px;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctrl-btn:hover { border-color: var(--border-strong); background: var(--panel-hover); }
+
+  /* 方案说明条 */
+  .plan-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 18px;
+    background: color-mix(in srgb, var(--primary) 7%, var(--panel));
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .plan-strip strong { color: var(--text); margin-right: 6px; }
+  .plan-strip .diff-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .diff-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel-raised);
+    color: var(--text-muted);
+  }
+  .diff-pill.good { border-color: color-mix(in srgb, var(--green) 40%, var(--border)); color: var(--green); }
+  .diff-pill.warn { border-color: color-mix(in srgb, var(--amber) 40%, var(--border)); color: var(--amber); }
+
+  /* Studio 主窗口仿真 */
+  .studio-frame {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    margin: 14px 18px 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  /* Studio 顶栏 */
+  .studio-topbar {
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    background: var(--panel-raised);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tb-left, .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tb-brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 700;
+    font-size: 12.5px;
+    margin-right: 8px;
+  }
+  .tb-dot {
+    width: 18px; height: 18px; border-radius: 5px;
+    background: linear-gradient(135deg, #5b92ff, #8b5cf6);
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 10px; font-weight: 700;
+  }
+  .tb-tab {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .tb-tab:hover { background: var(--panel-hover); color: var(--text); }
+  .tb-tab[aria-current="page"] { background: var(--panel-active); color: var(--primary); font-weight: 600; }
+  .tb-capsule {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 9px;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    background: var(--panel);
+  }
+  .tb-capsule .c-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+
+  /* Studio 主体：左栏 + 右区 */
+  .studio-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* 展开左栏 */
+  .sidebar {
+    width: 244px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transition: width 160ms ease;
+    position: relative;
+  }
+  .sidebar.is-rail {
+    width: 52px;
+    align-items: center;
+  }
+  .sidebar-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sidebar.is-rail .sidebar-scroll {
+    padding: 8px 0;
+    align-items: center;
+    gap: 6px;
+    overflow-x: visible;
+  }
+
+  .nav-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 6px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .nav-sec-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+  }
+  .nav-sec-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .icon-btn {
+    width: 22px; height: 22px;
+    border-radius: 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text-muted);
+    position: relative;
+  }
+  .icon-btn:hover { background: var(--panel-hover); color: var(--text); }
+  .icon-btn.has-dot::after {
+    content: "";
+    position: absolute;
+    top: 3px; right: 3px;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--red);
+  }
+
+  .nav-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    text-align: left;
+    color: var(--text);
+    transition: background 100ms;
+    position: relative;
+  }
+  .nav-row:hover { background: var(--panel-hover); }
+  .nav-row[aria-current="true"] { background: var(--panel-active); }
+  .nav-row .row-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+  }
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  }
+  .status-dot.doing { background: var(--green); }
+  .status-dot.review { background: var(--amber); }
+
+  /* 机器人区轻分段（群聊 vs 成员） */
+  .sub-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px 2px;
+    font-size: 11px;
+    color: var(--text-faint);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .sub-section-head button {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--text-faint);
+    font-size: 11px; font-weight: 600;
+  }
+  .sub-section-head button:hover { color: var(--text-muted); }
+
+  /* 群聊行 */
+  .group-row {
+    padding: 6px 8px;
+    align-items: center;
+  }
+  .group-avatar-stack {
+    width: 26px; height: 26px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--primary) 14%, var(--panel-raised));
+    border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1.5px;
+    padding: 2.5px;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .group-avatar-stack.is-pill {
+    border-radius: 999px 999px 999px 4px;
+  }
+  .mini-av {
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 7px; font-weight: 700; color: #fff;
+  }
+  .group-copy, .bot-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .group-title-line, .bot-title-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .group-title-line strong, .bot-title-line strong {
+    font-size: 12.5px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .group-count {
+    font-size: 10.5px;
+    color: var(--text-faint);
+    flex-shrink: 0;
+  }
+  .row-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .unread-badge {
+    min-width: 16px; height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .unread-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--primary);
+    flex-shrink: 0;
+  }
+
+  /* 机器人头像与状态环 */
+  .bot-av-wrap {
+    position: relative;
+    width: 26px; height: 26px;
+    flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .bot-av {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .bot-ring {
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+  }
+  .bot-ring.working { border-color: var(--green); }
+  .bot-ring.help { border-color: var(--amber); }
+  .bot-ring.unread { border-color: var(--primary); }
+  .bot-state-text {
+    font-size: 10.5px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .bot-state-text.working { color: var(--green); }
+  .bot-state-text.help { color: var(--amber); }
+  .bot-state-text.idle { color: var(--text-faint); }
+
+  /* 文件夹（展开态） */
+  .folder-block {
+    margin-top: 2px;
+  }
+  .folder-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .folder-head:hover { background: var(--panel-hover); color: var(--text); }
+  .folder-dot {
+    width: 8px; height: 8px; border-radius: 2.5px; flex-shrink: 0;
+  }
+  .folder-body {
+    padding-left: 12px;
+    margin-left: 10px;
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  /* 折叠窄条（48px rail） */
+  .rail-btn {
+    width: 34px; height: 34px;
+    border-radius: 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text-muted);
+    position: relative;
+    transition: background 120ms, transform 120ms, border-color 120ms;
+  }
+  .rail-btn:hover { background: var(--panel-hover); color: var(--text); transform: scale(1.06); }
+  .rail-btn[aria-current="true"] { background: var(--panel-active); color: var(--primary); }
+  .rail-sep {
+    width: 22px; height: 1px; background: var(--border); margin: 2px 0; flex-shrink: 0;
+  }
+  .rail-folder-btn {
+    width: 34px; height: 34px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--folder-color) 40%, var(--border));
+    background: color-mix(in srgb, var(--folder-color) 14%, var(--panel-raised));
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 2px;
+    padding: 4px;
+    position: relative;
+    transition: transform 120ms, border-color 120ms;
+  }
+  .rail-folder-btn:hover, .rail-folder-btn[data-open="true"] {
+    transform: scale(1.07);
+    border-color: var(--folder-color);
+  }
+  .rail-group-btn {
+    width: 34px; height: 34px;
+    border-radius: 12px 12px 12px 4px;
+    border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border));
+    background: color-mix(in srgb, var(--primary) 13%, var(--panel-raised));
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--primary);
+    position: relative;
+    transition: transform 120ms, border-color 120ms, background 120ms;
+  }
+  .rail-group-btn:hover, .rail-group-btn[data-open="true"] {
+    transform: scale(1.07);
+    background: color-mix(in srgb, var(--primary) 22%, var(--panel-raised));
+    border-color: var(--primary);
+  }
+  .rail-badge-num {
+    position: absolute;
+    top: -3px; right: -3px;
+    min-width: 15px; height: 15px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--red);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1.5px solid var(--panel);
+  }
+  .rail-missing-note {
+    font-size: 9.5px;
+    color: var(--amber);
+    text-align: center;
+    line-height: 1.25;
+    padding: 4px 2px;
+    border: 1px dashed color-mix(in srgb, var(--amber) 50%, transparent);
+    border-radius: 7px;
+    width: 40px;
+  }
+
+  /* 窄条浮层（群聊浮层 & 文件夹轨道模拟） */
+  .rail-popover {
+    position: absolute;
+    left: 58px;
+    z-index: 40;
+    width: 248px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 8px;
+    animation: popIn 120ms ease-out;
+  }
+  @keyframes popIn {
+    from { opacity: 0; transform: translateX(-6px) scale(0.98); }
+    to { opacity: 1; transform: translateX(0) scale(1); }
+  }
+  .pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 6px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .pop-hint {
+    font-size: 10.5px;
+    color: var(--text-faint);
+    padding: 4px 6px 2px;
+  }
+
+  /* + 新建菜单 */
+  .plus-menu {
+    position: absolute;
+    left: 168px;
+    top: 235px;
+    z-index: 45;
+    width: 196px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 6px;
+  }
+  .plus-menu-title {
+    font-size: 10.5px;
+    color: var(--text-faint);
+    padding: 4px 8px 2px;
+    font-weight: 600;
+  }
+  .plus-menu-item {
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text);
+  }
+  .plus-menu-item:hover { background: var(--panel-hover); }
+  .plus-menu-item small { color: var(--text-faint); font-size: 10.5px; }
+  .plus-menu hr { border: none; border-top: 1px solid var(--border); margin: 5px 4px; }
+
+  /* 左栏底坞 */
+  .sidebar-footer {
+    border-top: 1px solid var(--border);
+    padding: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-muted);
+    font-size: 11.5px;
+  }
+  .sidebar.is-rail .sidebar-footer {
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0;
+  }
+
+  /* 右侧工作区 */
+  .workspace {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+
+  /* 群聊视图 */
+  .chat-head {
+    padding: 12px 20px;
+    background: var(--panel-raised);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .chat-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .chat-head-title h2 {
+    margin: 0;
+    font-size: 14.5px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .chat-head-title p {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .member-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .member-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px 3px 4px;
+    border-radius: 999px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .chat-stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .msg {
+    display: flex;
+    gap: 10px;
+    max-width: 740px;
+  }
+  .msg.is-user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg-bubble {
+    padding: 10px 13px;
+    border-radius: 11px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+    line-height: 1.55;
+    font-size: 12.8px;
+  }
+  .msg.is-user .msg-bubble {
+    background: var(--primary-soft);
+    border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
+  }
+  .msg-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mention {
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .chat-composer {
+    padding: 12px 20px;
+    background: var(--panel-raised);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .composer-box {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .btn-primary {
+    padding: 7px 13px;
+    border-radius: 8px;
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .btn-ghost {
+    padding: 7px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 12px;
+  }
+  .btn-ghost:hover { background: var(--panel-hover); }
+
+  /* 团队总览视图 */
+  .team-view {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .team-subrail {
+    width: 230px;
+    border-right: 1px solid var(--border);
+    background: var(--panel-raised);
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .team-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    background: var(--panel);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .team-tab {
+    flex: 1;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-align: center;
+  }
+  .team-tab[aria-selected="true"] {
+    background: var(--primary);
+    color: #fff;
+  }
+  .team-main {
+    flex: 1;
+    padding: 20px 24px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .team-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 12px;
+  }
+  .group-card {
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+    transition: border-color 120ms, transform 120ms;
+  }
+  .group-card:hover {
+    border-color: var(--primary);
+    transform: translateY(-1px);
+  }
+  .group-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .group-card-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .group-card-title strong { font-size: 13.5px; display: block; }
+  .group-card-title small { font-size: 11px; color: var(--text-muted); }
+  .group-card-preview {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+  .group-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .callout-box {
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px dashed color-mix(in srgb, var(--amber) 55%, var(--border));
+    background: color-mix(in srgb, var(--amber) 9%, transparent);
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+  .callout-box strong { color: var(--amber); }
+
+  .muted-heading {
+    font-size: 11px;
+    color: var(--text-faint);
+    font-weight: 600;
+    margin: 4px 0 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 顶部原型切换栏 -->
+  <header class="proto-bar">
+    <div class="proto-title">
+      <strong>机器人群组（群聊）落点原型</strong>
+      <span class="proto-badge">群聊 ≠ 文件夹</span>
+    </div>
+
+    <div class="seg-group" role="group" aria-label="落点方案">
+      <button type="button" class="seg-btn" data-plan="plan1" aria-pressed="true">
+        方案 1 · 左栏「群聊」轻分段 + 窄条入口 <span class="rec-tag">推荐</span>
+      </button>
+      <button type="button" class="seg-btn" data-plan="plan2" aria-pressed="false">
+        方案 2 · 退出左栏，收进团队总览
+      </button>
+      <button type="button" class="seg-btn" data-plan="plan3" aria-pressed="false">
+        方案 3 · 左栏独立一级「群聊」区
+      </button>
+      <button type="button" class="seg-btn" data-plan="current" aria-pressed="false">
+        现状对照
+      </button>
+    </div>
+
+    <div class="proto-controls">
+      <button type="button" class="ctrl-btn" id="toggleRail">切换：折叠窄条 (48px)</button>
+      <button type="button" class="ctrl-btn" id="toggleTheme">浅色主题</button>
+    </div>
+  </header>
+
+  <!-- 方案要点条 -->
+  <div class="plan-strip" id="planStrip"></div>
+
+  <!-- Studio 工作台仿真窗口 -->
+  <main class="studio-frame">
+    <div class="studio-topbar">
+      <div class="tb-left">
+        <div class="tb-brand"><span class="tb-dot">A</span>AMO Studio</div>
+        <button type="button" class="tb-tab" id="tabBoard">看板</button>
+        <button type="button" class="tb-tab" id="tabCanvas">画布</button>
+        <button type="button" class="tb-tab" id="tabTeam">机器人团队</button>
+      </div>
+      <div class="tb-right">
+        <span class="tb-capsule">
+          <span><i class="c-dot" style="background:var(--amber)"></i>待处理 2</span>
+          <span style="opacity:.3">|</span>
+          <span><i class="c-dot" style="background:var(--green)"></i>进行中 3</span>
+        </span>
+      </div>
+    </div>
+
+    <div class="studio-body">
+      <aside class="sidebar" id="sidebar"></aside>
+      <section class="workspace" id="workspace"></section>
+    </div>
+  </main>
+</div>
+
+<script>
+const BOTS = [
+  { id: "b1", name: "架构师", abbr: "架", color: "#5b92ff", state: "working", stateText: "进行中", preview: "正在核对主控派工边界", folder: null },
+  { id: "b2", name: "UI 设计师", abbr: "设", color: "#a78bfa", state: "help", stateText: "等你确认", preview: "群组落点原型请确认", folder: null },
+  { id: "b3", name: "Unity 验收", abbr: "U", color: "#38c976", state: "working", stateText: "进行中", preview: "PlayMode 序列帧回放中", folder: "f1" },
+  { id: "b4", name: "前端开发", abbr: "前", color: "#38bdf8", state: "idle", stateText: "空闲", preview: "已完成侧栏样式微调", folder: "f1" },
+  { id: "b5", name: "后端开发", abbr: "后", color: "#f59e0b", state: "idle", stateText: "空闲", preview: "等待下一张工单", folder: "f1" },
+  { id: "b6", name: "文案校对", abbr: "文", color: "#ec4899", state: "idle", stateText: "空闲", preview: "已整理 CHANGELOG 草稿", folder: "f2" },
+  { id: "b7", name: "发布值守", abbr: "发", color: "#14b8a6", state: "idle", stateText: "空闲", preview: "0.9.48 待发布校验", folder: "f2" },
+];
+
+const FOLDERS = [
+  { id: "f1", name: "研发小组（文件夹）", short: "研发", color: "#38bdf8", botIds: ["b3", "b4", "b5"] },
+  { id: "f2", name: "发布与文档（文件夹）", short: "发布", color: "#ec4899", botIds: ["b6", "b7"] },
+];
+
+const GROUPS = [
+  {
+    id: "g1",
+    name: "UI 评审群",
+    memberIds: ["b1", "b2", "b4"],
+    unread: 2,
+    preview: "UI 设计师：群聊和文件夹图标已分开",
+    messages: [
+      { from: "user", time: "11:52", text: "@UI 设计师 @前端开发 群组和文件夹在左栏里容易混，大家觉得怎么分最顺手？" },
+      { from: "b2", time: "11:53", text: "文件夹是「收纳人的抽屉」，用方角+色点；群聊是「多人聊天室」，用气泡角标和轻分段，一眼就能区分。" },
+      { from: "b4", time: "11:54", text: "折叠到 48px 窄条时，也补一个独立的群聊浮层入口，不和文件夹轨道抢位置。我可以按这版先出改动。" },
+    ],
+  },
+  {
+    id: "g2",
+    name: "发版联动群",
+    memberIds: ["b1", "b3", "b7"],
+    unread: 0,
+    preview: "发布值守：Unity 验收通过后可打包",
+    messages: [
+      { from: "b7", time: "10:15", text: "0.9.48 打包清单已就绪，等 @Unity 验收 跑完 PlayMode 回归就提发布确认。" },
+      { from: "b3", time: "10:18", text: "收到，目前 3/4 场景已通过，预计 5 分钟内回传截图。" },
+    ],
+  },
+  {
+    id: "g3",
+    name: "架构讨论群",
+    memberIds: ["b1", "b5"],
+    unread: 0,
+    preview: "架构师：已沉淀为项目经验",
+    messages: [
+      { from: "b1", time: "昨天", text: "共享工作树和只读主控的边界已经对齐，可以把结论带回专题任务了。" },
+    ],
+  },
+];
+
+const PLAN_META = {
+  plan1: {
+    name: "方案 1 · 左栏「群聊」轻分段 + 窄条入口",
+    desc: "群聊留在「机器人」区内但单独成段（带气泡图标、可折叠），与下方的机器人和文件夹彻底区分；折叠到 48px 窄条时底部保留独立群聊浮层入口。",
+    pills: [
+      { text: "展开/窄条都能一键进群", cls: "good" },
+      { text: "群聊 ≠ 文件夹 视觉明确", cls: "good" },
+    ],
+  },
+  plan2: {
+    name: "方案 2 · 退出左栏，收进机器人团队总览",
+    desc: "左栏只保留「单个机器人 + 文件夹」保持极致清爽；群聊统一移到「机器人团队」顶部分页，有未读群消息时团队图标亮红点。",
+    pills: [
+      { text: "左栏最干净，绝不和文件夹混", cls: "good" },
+      { text: "进群聊多点 1 次", cls: "warn" },
+    ],
+  },
+  plan3: {
+    name: "方案 3 · 左栏独立一级「群聊」区",
+    desc: "把「群聊」提升为与专题、项目、机器人平级的一级区块；窄条也给独立位置。",
+    pills: [
+      { text: "群聊地位最高，一眼直达", cls: "good" },
+      { text: "左栏区块偏多，群少时显得空", cls: "warn" },
+    ],
+  },
+  current: {
+    name: "现状对照（当前代码）",
+    desc: "展开态群组直接混排在机器人列表顶部，+ 菜单里与文件夹并列；切换到 48px 折叠窄条后群组入口完全消失；团队总览里被压在成员列表最底部。",
+    pills: [
+      { text: "窄条里找不到群组", cls: "warn" },
+      { text: "易与文件夹混淆", cls: "warn" },
+    ],
+  },
+};
+
+const state = {
+  plan: "plan1",
+  rail: false,
+  theme: "dark",
+  view: { kind: "group", id: "g1" }, // group | bot | team
+  teamTab: "groups", // overview | members | groups
+  foldedFolders: new Set(["f2"]),
+  groupsSubFolded: false,
+  groupsSecFolded: false,
+  railPopover: null, // null | "groups" | folderId
+  plusOpen: false,
+};
+
+const byId = (arr, id) => arr.find((x) => x.id === id);
+
+function svg(path, size = 14) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
+const ICONS = {
+  chevDown: svg('<path d="M4 6l4 4 4-4"/>', 12),
+  chevRight: svg('<path d="M6 4l4 4-4 4"/>', 12),
+  plus: svg('<path d="M8 3.2v9.6M3.2 8h9.6"/>', 13),
+  people: svg('<circle cx="6" cy="5.5" r="2.2"/><path d="M2.2 13c.4-2.1 1.9-3.3 3.8-3.3s3.4 1.2 3.8 3.3"/><circle cx="11.2" cy="6.2" r="1.7"/><path d="M10.5 9.8c1.4.2 2.6 1.2 3 2.9"/>', 14),
+  chatGroup: svg('<path d="M2.5 4.2A1.7 1.7 0 0 1 4.2 2.5h5.6a1.7 1.7 0 0 1 1.7 1.7v3.6a1.7 1.7 0 0 1-1.7 1.7H6.2l-2.4 2v-2H4.2a1.7 1.7 0 0 1-1.7-1.7V4.2Z"/><path d="M11.5 5.5h.8a1.5 1.5 0 0 1 1.5 1.5v3.2a1.5 1.5 0 0 1-1.5 1.5h-.3v1.8l-2-1.8H7.2"/>', 14),
+  folder: svg('<path d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.3h5a1.3 1.3 0 0 1 1.3 1.3v5.7a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5Z"/>', 13),
+  board: svg('<rect x="2.2" y="2.5" width="3.2" height="11" rx="0.8"/><rect x="6.4" y="2.5" width="3.2" height="7.5" rx="0.8"/><rect x="10.6" y="2.5" width="3.2" height="9.2" rx="0.8"/>', 14),
+  topic: svg('<circle cx="8" cy="8" r="5.2"/><path d="M8 5.2v5.6M5.2 8h5.6"/>', 13),
+  project: svg('<path d="M2.5 5l5.5-2.8L13.5 5v6L8 13.8 2.5 11V5Z"/>', 13),
+  collapse: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.8"/><path d="M6 2.5v11"/>', 14),
+};
+
+function renderGroupAvatar(group, pill = true) {
+  const members = group.memberIds.map((id) => byId(BOTS, id)).filter(Boolean).slice(0, 4);
+  return `<span class="group-avatar-stack${pill ? " is-pill" : ""}">
+    ${members.map((m) => `<span class="mini-av" style="background:${m.color}">${m.abbr}</span>`).join("")}
+  </span>`;
+}
+
+function renderBotRow(bot) {
+  const active = state.view.kind === "bot" && state.view.id === bot.id;
+  return `<button type="button" class="nav-row" aria-current="${active}" data-open-bot="${bot.id}">
+    <span class="bot-av-wrap">
+      ${bot.state !== "idle" ? `<span class="bot-ring ${bot.state}"></span>` : ""}
+      <span class="bot-av" style="background:${bot.color}">${bot.abbr}</span>
+    </span>
+    <span class="bot-copy">
+      <span class="bot-title-line">
+        <strong>${bot.name}</strong>
+        <span class="bot-state-text ${bot.state}">${bot.stateText}</span>
+      </span>
+      <span class="row-sub">${bot.preview}</span>
+    </span>
+  </button>`;
+}
+
+function renderGroupRow(group, pillStyle = true) {
+  const active = state.view.kind === "group" && state.view.id === group.id;
+  return `<button type="button" class="nav-row group-row" aria-current="${active}" data-open-group="${group.id}">
+    ${renderGroupAvatar(group, pillStyle)}
+    <span class="group-copy">
+      <span class="group-title-line">
+        <strong>${group.name}</strong>
+        <span class="group-count">${group.memberIds.length}人</span>
+      </span>
+      <span class="row-sub">${group.preview}</span>
+    </span>
+    ${group.unread ? `<span class="unread-badge">${group.unread}</span>` : ""}
+  </button>`;
+}
+
+function renderFoldersAndBots() {
+  const loose = BOTS.filter((b) => !b.folder);
+  const folderHtml = FOLDERS.map((f) => {
+    const folded = state.foldedFolders.has(f.id);
+    const members = f.botIds.map((id) => byId(BOTS, id)).filter(Boolean);
+    return `<div class="folder-block">
+      <button type="button" class="folder-head" data-toggle-folder="${f.id}">
+        ${folded ? ICONS.chevRight : ICONS.chevDown}
+        <span class="folder-dot" style="background:${f.color}"></span>
+        <span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span>
+        <span style="font-size:11px;color:var(--text-faint)">${members.length}</span>
+      </button>
+      ${folded ? "" : `<div class="folder-body">${members.map(renderBotRow).join("")}</div>`}
+    </div>`;
+  }).join("");
+  return loose.map(renderBotRow).join("") + folderHtml;
+}
+
+function renderSidebarExpanded() {
+  const totalGroupUnread = GROUPS.reduce((s, g) => s + g.unread, 0);
+  const plan = state.plan;
+
+  const topNav = `
+    <div>
+      <button type="button" class="nav-row" data-open-board><span style="color:var(--text-muted)">${ICONS.board}</span><span class="row-name">全部任务</span></button>
+      <div class="nav-sec-head" style="margin-top:6px"><span class="nav-sec-left">${ICONS.chevDown}专题</span></div>
+      <button type="button" class="nav-row" data-open-board><span style="color:var(--text-muted)">${ICONS.topic}</span><span class="row-name">机器人体验优化</span><span class="status-dot doing"></span></button>
+      <div class="nav-sec-head" style="margin-top:6px"><span class="nav-sec-left">${ICONS.chevDown}项目</span></div>
+      <button type="button" class="nav-row" data-open-board><span style="color:var(--text-muted)">${ICONS.project}</span><span class="row-name">AmoStudio</span><span class="status-dot doing"></span><span class="status-dot review"></span></button>
+    </div>
+  `;
+
+  // 方案 3：独立一级「群聊」区
+  const standaloneGroupsSection = plan === "plan3" ? `
+    <div>
+      <div class="nav-sec-head">
+        <button type="button" class="nav-sec-left" data-toggle-groups-sec>
+          ${state.groupsSecFolded ? ICONS.chevRight : ICONS.chevDown}
+          <span>群聊</span>
+          ${state.groupsSecFolded && totalGroupUnread ? `<span class="unread-dot"></span>` : ""}
+        </button>
+        <div class="nav-sec-tools">
+          <button type="button" class="icon-btn" title="新建群聊">${ICONS.plus}</button>
+        </div>
+      </div>
+      ${state.groupsSecFolded ? "" : GROUPS.map((g) => renderGroupRow(g, true)).join("")}
+    </div>
+  ` : "";
+
+  // 机器人区内部内容按方案区分
+  let botsInner = "";
+  if (plan === "plan1") {
+    botsInner = `
+      <div class="sub-section-head">
+        <button type="button" data-toggle-groups-sub>
+          ${state.groupsSubFolded ? ICONS.chevRight : ICONS.chevDown}
+          <span>群聊 · ${GROUPS.length}</span>
+          ${state.groupsSubFolded && totalGroupUnread ? `<span class="unread-dot"></span>` : ""}
+        </button>
+        <button type="button" title="新建群聊" style="color:var(--text-faint)">${ICONS.plus}</button>
+      </div>
+      ${state.groupsSubFolded ? "" : GROUPS.map((g) => renderGroupRow(g, true)).join("")}
+      <div class="sub-section-head" style="margin-top:6px">
+        <span>成员与文件夹 · ${BOTS.length}</span>
+      </div>
+      ${renderFoldersAndBots()}
+    `;
+  } else if (plan === "plan2") {
+    botsInner = renderFoldersAndBots();
+  } else if (plan === "plan3") {
+    botsInner = renderFoldersAndBots();
+  } else {
+    // current: 直接混排在顶部，没有分段
+    botsInner = GROUPS.map((g) => renderGroupRow(g, false)).join("") + renderFoldersAndBots();
+  }
+
+  const plusMenu = state.plusOpen ? `
+    <div class="plus-menu" role="menu">
+      <div class="plus-menu-title">${plan === "plan1" ? "新建" : "新建机器人或群组"}</div>
+      <button type="button" class="plus-menu-item"><span>新建机器人</span></button>
+      <button type="button" class="plus-menu-item"><span>浏览模板</span></button>
+      <hr/>
+      ${plan !== "plan2" ? `<button type="button" class="plus-menu-item"><span>${plan === "current" ? "新建群组" : "新建群聊"}</span><small>${plan === "current" ? "" : "多人讨论"}</small></button>` : ""}
+      <button type="button" class="plus-menu-item"><span>新建文件夹</span><small>${plan === "current" ? "" : "收纳整理"}</small></button>
+    </div>
+  ` : "";
+
+  return `
+    <div class="sidebar-scroll">
+      ${topNav}
+      ${standaloneGroupsSection}
+      <div>
+        <div class="nav-sec-head">
+          <span class="nav-sec-left">${ICONS.chevDown}机器人</span>
+          <div class="nav-sec-tools">
+            <button type="button" class="icon-btn${plan === "plan2" && totalGroupUnread ? " has-dot" : ""}" data-open-team title="${plan === "plan2" ? "机器人团队与群聊（有未读群消息）" : "机器人团队总览"}">${ICONS.people}</button>
+            <button type="button" class="icon-btn" data-toggle-plus title="新建">${ICONS.plus}</button>
+          </div>
+        </div>
+        ${botsInner}
+      </div>
+    </div>
+    ${plusMenu}
+    <div class="sidebar-footer">
+      <span>Host 正常 · 额度 82%</span>
+      <button type="button" class="icon-btn" data-toggle-rail title="折叠为窄条">${ICONS.collapse}</button>
+    </div>
+  `;
+}
+
+function renderSidebarRail() {
+  const totalGroupUnread = GROUPS.reduce((s, g) => s + g.unread, 0);
+  const plan = state.plan;
+  const loose = BOTS.filter((b) => !b.folder);
+
+  const botBtns = loose.map((bot) => {
+    const active = state.view.kind === "bot" && state.view.id === bot.id;
+    return `<button type="button" class="rail-btn" aria-current="${active}" data-open-bot="${bot.id}" title="${bot.name} · ${bot.stateText}">
+      <span class="bot-av-wrap">
+        ${bot.state !== "idle" ? `<span class="bot-ring ${bot.state}"></span>` : ""}
+        <span class="bot-av" style="background:${bot.color};width:22px;height:22px;font-size:10px;">${bot.abbr}</span>
+      </span>
+    </button>`;
+  }).join("");
+
+  const folderBtns = FOLDERS.map((f) => {
+    const members = f.botIds.map((id) => byId(BOTS, id)).filter(Boolean).slice(0, 4);
+    const open = state.railPopover === f.id;
+    return `<button type="button" class="rail-folder-btn" style="--folder-color:${f.color}" data-open="${open}" data-rail-folder="${f.id}" title="文件夹：${f.name}（点击查看成员）">
+      ${members.map((m) => `<span class="mini-av" style="background:${m.color}">${m.abbr}</span>`).join("")}
+    </button>`;
+  }).join("");
+
+  let groupSlot = "";
+  if (plan === "plan1" || plan === "plan3") {
+    const open = state.railPopover === "groups";
+    groupSlot = `
+      <div class="rail-sep"></div>
+      <button type="button" class="rail-group-btn" data-open="${open}" data-rail-groups title="机器人群聊（${GROUPS.length} 个群）">
+        ${ICONS.chatGroup}
+        ${totalGroupUnread ? `<span class="rail-badge-num">${totalGroupUnread}</span>` : ""}
+      </button>
+    `;
+  } else if (plan === "plan2") {
+    groupSlot = `
+      <div class="rail-sep"></div>
+      <button type="button" class="rail-btn" data-open-team title="机器人团队与群聊">
+        ${ICONS.people}
+        ${totalGroupUnread ? `<span class="rail-badge-num">${totalGroupUnread}</span>` : ""}
+      </button>
+    `;
+  } else {
+    groupSlot = `
+      <div class="rail-sep"></div>
+      <div class="rail-missing-note" title="现状：折叠窄条里没有群组入口">无群组入口</div>
+    `;
+  }
+
+  let popover = "";
+  if (state.railPopover === "groups") {
+    popover = `
+      <div class="rail-popover" style="top:${plan === "plan3" ? "96px" : "220px"}">
+        <div class="pop-head">
+          <span>机器人群聊 (${GROUPS.length})</span>
+          <button type="button" class="icon-btn" title="新建群聊">${ICONS.plus}</button>
+        </div>
+        ${GROUPS.map((g) => renderGroupRow(g, true)).join("")}
+        <div class="pop-hint">群聊是多人聊天室，和上方「文件夹」分开管理</div>
+      </div>
+    `;
+  } else if (state.railPopover) {
+    const f = byId(FOLDERS, state.railPopover);
+    if (f) {
+      const members = f.botIds.map((id) => byId(BOTS, id)).filter(Boolean);
+      popover = `
+        <div class="rail-popover" style="top:160px">
+          <div class="pop-head">
+            <span style="display:inline-flex;align-items:center;gap:6px"><span class="folder-dot" style="background:${f.color}"></span>${f.name}</span>
+            <span>${members.length} 人</span>
+          </div>
+          ${members.map(renderBotRow).join("")}
+          <div class="pop-hint">文件夹只用于收纳机器人，点成员进单聊</div>
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <div class="sidebar-scroll">
+      <button type="button" class="rail-btn" data-open-board title="看板">${ICONS.board}</button>
+      <button type="button" class="rail-btn" data-open-board title="专题">${ICONS.topic}</button>
+      <button type="button" class="rail-btn" data-open-board title="项目">${ICONS.project}</button>
+      ${plan === "plan3" ? groupSlot : ""}
+      <div class="rail-sep"></div>
+      ${botBtns}
+      ${folderBtns}
+      ${plan !== "plan3" ? groupSlot : ""}
+    </div>
+    ${popover}
+    <div class="sidebar-footer">
+      <button type="button" class="rail-btn" data-toggle-rail title="展开左栏">${ICONS.collapse}</button>
+    </div>
+  `;
+}
+
+function renderWorkspace() {
+  if (state.view.kind === "group") {
+    const g = byId(GROUPS, state.view.id) || GROUPS[0];
+    const members = g.memberIds.map((id) => byId(BOTS, id)).filter(Boolean);
+    return `
+      <header class="chat-head">
+        <div class="chat-head-left">
+          ${renderGroupAvatar(g, true)}
+          <div class="chat-head-title">
+            <h2>${g.name} <span class="proto-badge">群聊</span></h2>
+            <p>多人讨论 · 可 @成员 或 @everyone，讨论后可直接交办任务或带回原卡</p>
+          </div>
+        </div>
+        <div class="member-chips">
+          ${members.map((m) => `<span class="member-chip"><span class="mini-av" style="width:16px;height:16px;font-size:9px;background:${m.color}">${m.abbr}</span>${m.name}</span>`).join("")}
+        </div>
+      </header>
+      <div class="chat-stream">
+        ${g.messages.map((m) => {
+          const isUser = m.from === "user";
+          const bot = isUser ? null : byId(BOTS, m.from);
+          const textHtml = m.text.replace(/(@[\u4e00-\u9fa5A-Za-z0-9 ]+)(?=\s|$)/g, '<span class="mention">$1</span>');
+          return `<div class="msg${isUser ? " is-user" : ""}">
+            ${isUser ? "" : `<span class="bot-av" style="background:${bot.color};width:28px;height:28px;flex-shrink:0">${bot.abbr}</span>`}
+            <div>
+              <div class="msg-meta" style="${isUser ? "justify-content:flex-end" : ""}">
+                <strong>${isUser ? "你" : bot.name}</strong><span>${m.time}</span>
+              </div>
+              <div class="msg-bubble">${textHtml}</div>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="chat-composer">
+        <div class="composer-box">在「${g.name}」发消息，输入 @ 指定回复成员或 @everyone…</div>
+        <button type="button" class="btn-ghost">带回原任务</button>
+        <button type="button" class="btn-primary">交办任务</button>
+      </div>
+    `;
+  }
+
+  if (state.view.kind === "bot") {
+    const bot = byId(BOTS, state.view.id) || BOTS[0];
+    const folder = bot.folder ? byId(FOLDERS, bot.folder) : null;
+    return `
+      <header class="chat-head">
+        <div class="chat-head-left">
+          <span class="bot-av" style="background:${bot.color};width:32px;height:32px;font-size:13px;">${bot.abbr}</span>
+          <div class="chat-head-title">
+            <h2>${bot.name} <span class="proto-badge">${bot.stateText}</span></h2>
+            <p>${folder ? `所在文件夹：${folder.name}（仅左栏整理，不影响聊天）` : "主聊天 · 单人对话与任务交办"}</p>
+          </div>
+        </div>
+        <button type="button" class="btn-ghost" data-open-team>查看团队总览</button>
+      </header>
+      <div class="chat-stream">
+        <div class="msg">
+          <span class="bot-av" style="background:${bot.color};width:28px;height:28px;flex-shrink:0">${bot.abbr}</span>
+          <div>
+            <div class="msg-meta"><strong>${bot.name}</strong><span>刚刚</span></div>
+            <div class="msg-bubble">${bot.preview}。需要的话可以直接在下面继续聊，或者点「交办任务」正式建卡。</div>
+          </div>
+        </div>
+      </div>
+      <div class="chat-composer">
+        <div class="composer-box">给 ${bot.name} 发消息…</div>
+        <button type="button" class="btn-primary">发送</button>
+      </div>
+    `;
+  }
+
+  // 团队总览视图
+  const isCurrent = state.plan === "current";
+  const showGroupsMain = !isCurrent && state.teamTab === "groups";
+  return `
+    <div class="team-view">
+      <aside class="team-subrail">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <strong style="font-size:13.5px">机器人团队</strong>
+          <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:11px;">+ 新建群聊</button>
+        </div>
+        ${isCurrent ? `
+          <div class="callout-box"><strong>现状：</strong>成员列表在前，「协作群组」被挤在最底下，成员一多需要往下滚动才能找到。</div>
+          <div class="muted-heading"><span>成员 (${BOTS.length})</span></div>
+          ${BOTS.map(renderBotRow).join("")}
+          <div class="muted-heading" style="margin-top:8px"><span>协作群组 (${GROUPS.length}) ← 沉底</span></div>
+          ${GROUPS.map((g) => renderGroupRow(g, false)).join("")}
+        ` : `
+          <div class="team-tabs" role="tablist">
+            <button type="button" class="team-tab" role="tab" aria-selected="${state.teamTab === "members"}" data-team-tab="members">成员 (${BOTS.length})</button>
+            <button type="button" class="team-tab" role="tab" aria-selected="${state.teamTab === "groups"}" data-team-tab="groups">群聊 (${GROUPS.length})</button>
+          </div>
+          ${state.teamTab === "groups"
+            ? GROUPS.map((g) => renderGroupRow(g, true)).join("")
+            : BOTS.map(renderBotRow).join("")}
+        `}
+      </aside>
+      <div class="team-main">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <h2 style="margin:0;font-size:16px">${showGroupsMain ? "团队群聊" : "团队总览"}</h2>
+            <p style="margin:4px 0 0;color:var(--text-muted);font-size:12px">
+              ${showGroupsMain
+                ? "所有多人讨论群集中展示在这里，点击卡片直接进入群聊。"
+                : "查看成员忙闲与负责任务；切到左侧「群聊」标签可直接进入多人讨论。"}
+            </p>
+          </div>
+          <button type="button" class="btn-primary">+ 新建群聊</button>
+        </div>
+        <div class="team-cards-grid">
+          ${GROUPS.map((g) => {
+            const members = g.memberIds.map((id) => byId(BOTS, id)).filter(Boolean);
+            return `<button type="button" class="group-card" data-open-group="${g.id}">
+              <div class="group-card-head">
+                <div class="group-card-title">
+                  ${renderGroupAvatar(g, true)}
+                  <div>
+                    <strong>${g.name}</strong>
+                    <small>${members.map((m) => m.name).join("、")}</small>
+                  </div>
+                </div>
+                ${g.unread ? `<span class="unread-badge">${g.unread}</span>` : ""}
+              </div>
+              <div class="group-card-preview">${g.preview}</div>
+              <div class="group-card-foot">
+                <span>${members.length} 位成员</span>
+                <span>进入群聊 →</span>
+              </div>
+            </button>`;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  document.querySelectorAll("[data-plan]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.plan === state.plan));
+  });
+
+  const meta = PLAN_META[state.plan];
+  document.getElementById("planStrip").innerHTML = `
+    <div><strong>${meta.name}：</strong>${meta.desc}</div>
+    <div class="diff-pills">
+      ${meta.pills.map((p) => `<span class="diff-pill ${p.cls}">${p.text}</span>`).join("")}
+    </div>
+  `;
+
+  document.getElementById("toggleRail").textContent = state.rail ? "切换：展开左栏 (244px)" : "切换：折叠窄条 (48px)";
+  document.getElementById("toggleTheme").textContent = state.theme === "dark" ? "浅色主题" : "深色主题";
+
+  document.getElementById("tabBoard").setAttribute("aria-current", "false");
+  document.getElementById("tabCanvas").setAttribute("aria-current", "false");
+  document.getElementById("tabTeam").setAttribute("aria-current", state.view.kind === "team" ? "page" : "false");
+
+  const sidebar = document.getElementById("sidebar");
+  sidebar.classList.toggle("is-rail", state.rail);
+  sidebar.innerHTML = state.rail ? renderSidebarRail() : renderSidebarExpanded();
+
+  document.getElementById("workspace").innerHTML = renderWorkspace();
+  bindEvents();
+}
+
+function bindEvents() {
+  document.querySelectorAll("[data-open-group]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const g = byId(GROUPS, el.dataset.openGroup);
+      if (g) g.unread = 0;
+      state.view = { kind: "group", id: el.dataset.openGroup };
+      state.railPopover = null;
+      state.plusOpen = false;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-open-bot]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.view = { kind: "bot", id: el.dataset.openBot };
+      state.railPopover = null;
+      state.plusOpen = false;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-open-team]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.view = { kind: "team" };
+      state.teamTab = "groups";
+      state.railPopover = null;
+      state.plusOpen = false;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-toggle-folder]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const id = el.dataset.toggleFolder;
+      if (state.foldedFolders.has(id)) state.foldedFolders.delete(id);
+      else state.foldedFolders.add(id);
+      render();
+    });
+  });
+  document.querySelectorAll("[data-toggle-groups-sub]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.groupsSubFolded = !state.groupsSubFolded;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-toggle-groups-sec]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.groupsSecFolded = !state.groupsSecFolded;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-rail-groups]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.railPopover = state.railPopover === "groups" ? null : "groups";
+      render();
+    });
+  });
+  document.querySelectorAll("[data-rail-folder]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const id = el.dataset.railFolder;
+      state.railPopover = state.railPopover === id ? null : id;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-toggle-plus]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.plusOpen = !state.plusOpen;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-toggle-rail]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.rail = !state.rail;
+      state.railPopover = null;
+      state.plusOpen = false;
+      render();
+    });
+  });
+  document.querySelectorAll("[data-team-tab]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.teamTab = el.dataset.teamTab;
+      render();
+    });
+  });
+}
+
+document.querySelectorAll("[data-plan]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.plan = btn.dataset.plan;
+    state.railPopover = null;
+    state.plusOpen = false;
+    if (state.plan === "plan2" && state.view.kind === "group") {
+      state.view = { kind: "team" };
+      state.teamTab = "groups";
+    }
+    render();
+  });
+});
+document.getElementById("toggleRail").addEventListener("click", () => {
+  state.rail = !state.rail;
+  state.railPopover = null;
+  state.plusOpen = false;
+  render();
+});
+document.getElementById("toggleTheme").addEventListener("click", () => {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  render();
+});
+document.getElementById("tabTeam").addEventListener("click", () => {
+  state.view = { kind: "team" };
+  state.teamTab = "groups";
+  render();
+});
+
+render();
+</script>
+</body>
+</html>
