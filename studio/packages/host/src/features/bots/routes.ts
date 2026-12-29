@@ -112,6 +112,10 @@ export function botsRoutes(host: HostService): Route[] {
     route("DELETE /api/bot-groups/:id", ({ params }) => host.bots.removeGroup(params.id!)),
     route("GET /api/bot-groups/:id/posts", ({ params }) => host.bots.posts(params.id!)),
     route("POST /api/bot-groups/:id/posts", ({ params, body }) => host.bots.post(params.id!, obj(body))),
+    route("POST /api/bot-groups/:id/posts/:postId/stop-coordination", async ({ params }) => {
+      await host.bots.stopCoordination(params.id!, params.postId!);
+      return { ok: true as const };
+    }),
     route("POST /api/bot-groups/:id/posts/:postId/replies/:botId/stop", ({ params }) => host.bots.stopGroupReply(params.id!, params.postId!, params.botId!)),
   ];
 }

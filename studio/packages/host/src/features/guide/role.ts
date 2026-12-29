@@ -11,6 +11,7 @@ import { workOrder } from "../../store/work-order.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
+import { groupGrant } from "../orchestration/group-recheck.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { executionGrant, isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { verificationGuides } from "../../core/verification-guides.js";
@@ -208,6 +209,15 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   }
   if (f.role === "lead") {
     lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
+    const collaboration = f.task && groupGrant(service.store, f.task.id);
+    if (collaboration) {
+      lines.push(collaboration.mode === "relay"
+        ? "- 群聊接力：按本人指定的人选和步骤排序，同批用 dependsOn 串成单链，前一步验收后才启动下一步。上一批未验收完不得另开并行批次。"
+        : "- 群聊协作：按职责自动分工，优先从本群选择合适人选，独立工作可并行。");
+      lines.push("- 用 task_bots 核对人选与权限。需要改动时用 task_plan_propose 同批派两张直属卡，分别指定不同的 holderBotId。执行卡用 impl 或 prod-fix、workspace-write 和明确的 ownedPaths。独立检查卡用 review、read-only，dependsOn 只指向对应执行卡。检查员通过 task_submit_result 如实报告，未通过的条件填 failed。缺人或权限不足时请求本人决定。");
+      lines.push(collaboration.autoCorrection ? "- 已使用唯一一次自动退回，不再自动重试。核对原卡修复和复验，复验再失败等本人决定。" :
+        "- 符合条件的独立检查失败会自动退回一次，主控用 task_review_result 核实并接受修复后系统通知原检查员复验。不得代替本人验收总交付。");
+    }
     if (routingGroup) {
       const scope = f.task ? workOrder(service.store, f.task.id) : undefined;
       const eligible = f.task && routingGroup.botRoutes?.length ? new Set(service.botLeads.holderCandidates(f.task.id).map(b=>b.id)) : undefined;

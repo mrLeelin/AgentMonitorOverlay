@@ -1,5 +1,6 @@
 import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
 import { assertAutoMember, collaborators } from "../botdata/team-choice.js";
+import { groupGrant } from "../orchestration/group-recheck.js";
 import { bindPractices, plannedPractices } from "../botdata/experience.js";
 import { createHash } from "node:crypto";
 import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-studio/protocol";
@@ -601,6 +602,17 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       }
       verifyTeam?.();
       checkDispatch?.();
+      if (manager && groupGrant(this.store, manager.id)?.mode === "relay") {
+        // Recheck under the creation transaction so two proposals cannot both start a first step.
+        if (this.store.listTasks().some(t => t.managerTaskId === manager.id && !t.archivedAt && t.column !== "done"))
+          throw new HostError("conflict", "接力还有未验收的步骤，请先处理原卡再派下一批。");
+        const pending = new Set(kept.map(t => t.key));
+        while (pending.size) {
+          const ready = kept.filter(t => pending.has(t.key) && !t.dependsOn.some(d => pending.has(d)));
+          if (ready.length !== 1) throw new HostError("bad_request", "接力需要明确的先后顺序。请用 dependsOn 串联每一步，前一步验收后再交接。");
+          pending.delete(ready[0]!.key);
+        }
+      }
       this.checkOwnership(manager ?? null, topicId, plane, kept);
       if (manager) {
         if (returnedToCaller) this.assertLead(plan.fromSessionId, manager.id, term ?? undefined);

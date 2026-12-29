@@ -19,6 +19,7 @@ import { saveAssignment } from "../../store/task-dispatch-route.js";
 import { saveTaskExecutor } from "../botdata/data.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership } from "../../store/task-ownership.js";
+import { GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
 import { requiredDeliveryTools } from "../../runtime/delivery-tools.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
@@ -627,6 +628,53 @@ function recheckFixture() {
   const sent = () => put.mock.calls.filter(call=>call[0]===check.s.id && call[1].includes("原卡只读复验"));
   return {api, check, build, lead, manager, report, authorize, repair, latest, sent, checks, first};
 }
+
+function groupRecheckFixture(mode?: "collaborate" | "relay") {
+  const fixture = recheckFixture();
+  const { lead, build, check } = fixture;
+  if (mode) store.setKv(GROUP_COLLABORATION_PREFIX + lead.id, JSON.stringify({ mode, groupId: "group", postId: "post" }));
+  const ownedPaths = ["Layout.cs"];
+  setTaskOwnership(store, build.owner.id, { phase: "impl", ownedPaths });
+  setTaskOwnership(store, check.owner.id, { phase: "review" });
+  store.putTaskPlan({ ...store.getTaskPlan("plan")!, team: undefined, tasks: [
+    { key:"r0", title:"实现", workspaceId, phase:"impl", executionPermission:"workspace-write", ownedPaths, holderBotId:build.bot.id, dependsOn:[] },
+    { key:"r1", title:"检查", workspaceId, phase:"review", executionPermission:"read-only", holderBotId:check.bot.id, dependsOn:["r0"] },
+  ] });
+  return fixture;
+}
+
+describe("group collaboration recheck", () => {
+  it.each(["collaborate","relay"] as const)("returns once on %s, waits for manager approval and escalates a repeated failure", async mode => {
+    const { api, lead, manager, check, build, first, report, latest, repair, sent } = groupRecheckFixture(mode);
+    await vi.waitFor(() => expect(latest().recheck?.sourceResultId).toBe(first.id));
+    expect(vi.mocked(service.sessions.inbox.put).mock.calls.filter(c => c[0] === build.s.id && c[1].includes("群聊协作自动退回一次"))).toHaveLength(1);
+    expect(api.results(build.owner.id).at(-1)).toMatchObject({state:"returned",correction:{checkId:report.id}});
+    expect(() => api.review(manager.id,report.id,false,"重复退回")).toThrow(/已自动退回/);
+    const fix = repair();
+    expect(sent()).toHaveLength(0);
+    api.review(manager.id,fix.id,true,"接受修复");
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    const failure = api.submit(check.s.id,"复验仍失败","72",{acceptanceChecks:[{criterion:"底部",status:"failed",detail:"仍为72"}]});
+    const retry = api.submit(check.s.id,"复验仍失败","72",{acceptanceChecks:[{criterion:"底部",status:"failed",detail:"仍为72"}]});
+    expect(retry.id).toBe(failure.id);
+    const decisions = store.listDecisions({state:"open"});
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({taskId:lead.id,sessionId:manager.id,audience:"local",detail:expect.stringContaining("仍为72")});
+    expect(() => api.review(manager.id,failure.id,false,"再试")).toThrow(/等待本人决定/);
+    expect(api.results(build.owner.id).at(-1)?.state).toBe("accepted");
+    expect(api.results(lead.id)).toHaveLength(0);
+  });
+
+  it.each(["ordinary","permission","dependency","revoked"] as const)("does not automatically return when %s", async reason => {
+    const { api, build, check, latest, manager } = groupRecheckFixture(reason === "ordinary" ? undefined : "relay");
+    if (reason === "permission") setTaskExecutionPermission(store, check.owner.id, "workspace-write");
+    if (reason === "dependency") store.putCanvas({...store.getCanvas(topicId)!, edges:[]});
+    if (reason === "revoked") service.bots.save({changes:{enabled:false}},build.bot.id);
+    await vi.waitFor(() => expect(vi.mocked(service.sessions.inbox.put).mock.calls.some(c => c[0] === manager.id)).toBe(true));
+    expect(api.results(build.owner.id).at(-1)?.state).toBe("accepted");
+    expect(latest().recheck).toBeUndefined();
+  });
+});
 
 describe("fixed-team recheck", () => {
   it("waits for acceptance, ignores duplicates and blocks missing conditions and stale results", async () => {

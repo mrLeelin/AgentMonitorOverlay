@@ -19,10 +19,11 @@ test("Bot 新聊天收起长职责，首条消息支持提及、搜索文件和�
     await main.click();
     const sidebar = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
     await sidebar.getByRole("button", { name: "聊天", exact: true }).click();
-    const newChat = sidebar.getByRole("button", { name: "新建聊天", exact: true });
+    const newChat = sidebar.getByRole("button", { name: "新建临时聊天", exact: true });
     await newChat.click();
     const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
     const welcome = page.getByTestId("bot-chat-empty");
+    await expect(welcome).toContainText("临时聊天闲置 7 天后自动归档");
     await expect(welcome).not.toContainText("##");
     await expect(welcome).toContainText("跟进工单从接收到交付的全过程");
     await expect(welcome).not.toContainText("复查改动");
@@ -92,7 +93,7 @@ test("Bot 新聊天输入 @ 可直接选择另一位 Bot 的目标聊天，不�
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const sidebar = page.getByRole("complementary", { name: "项目助理 的 Bot 侧栏" });
     await sidebar.getByRole("button", { name: "聊天", exact: true }).click();
-    await sidebar.getByRole("button", { name: "新建聊天", exact: true }).click();
+    await sidebar.getByRole("button", { name: "新建临时聊天", exact: true }).click();
     const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
     await input.pressSequentially("@");
     await expect(page.getByRole("option", { name: /界面审核员/ })).toBeVisible();
@@ -103,7 +104,7 @@ test("Bot 新聊天输入 @ 可直接选择另一位 Bot 的目标聊天，不�
     await page.getByLabel("目标聊天").selectOption("new");
     await page.keyboard.press("Escape");
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
-    await sidebar.getByRole("button", { name: "新建聊天", exact: true }).click();
+    await sidebar.getByRole("button", { name: "新建临时聊天", exact: true }).click();
     await input.getByRole("button", { name: "界面审核员，发送设置" }).click();
     await expect(page.getByLabel("目标聊天")).toHaveValue("new");
     await page.keyboard.press("Escape");
@@ -130,7 +131,7 @@ test("Bot 新聊天识别网址并把添加的图片随首条消息发送", asyn
     await main.click();
     const sidebar = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
     await sidebar.getByRole("button", { name: "聊天", exact: true }).click();
-    const newChat = sidebar.getByRole("button", { name: "新建聊天", exact: true });
+    const newChat = sidebar.getByRole("button", { name: "新建临时聊天", exact: true });
     await newChat.click();
     const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
     const add = page.getByRole("button", { name: "添加", exact: true });

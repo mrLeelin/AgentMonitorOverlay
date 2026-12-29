@@ -11,6 +11,8 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
+import { GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
+import { roleCard } from "../guide/role.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
 import { GroupWork } from "./group-work.js";
 import { discussion, returnDiscussion, sendDiscussion } from "../bots/discussion.js";
@@ -56,6 +58,39 @@ const apply = (d: GroupWorkDraft, revision = preview(d).revision) => group().dis
 const supplement = (taskId: string, id: string): GroupWorkDraft => ({
   ...draft(id), sources: [], text: "增加过热 " + id, target: { action: "append", taskId },
 });
+
+it.each(["collaborate", "relay"] as const)("binds %s to one confirmed summary and enforces the chosen order", async mode => {
+  vi.spyOn(host.runtime, "replyOnly").mockResolvedValue("先检查界面，再复核布局。");
+  const initial = await host.bots.post(groupId, { id: "discussion", targetIds: [first.id,lead.id], text: "先讨论",
+    coordination: { mode, hostId: first.id } });
+  await vi.waitFor(() => expect(host.bots.posts(groupId).find(p => p.coordination?.stage === "summary")?.replies[0]).toMatchObject({
+    botId: first.id, status: "completed", result: "先检查界面，再复核布局。",
+  }));
+  const summary = host.bots.posts(groupId).find(p => p.coordination?.stage === "summary")!;
+  const d = { ...draft("summary"), coordination: mode, sources: [{ postId: summary.id, replyId: summary.replies[0]!.id }] };
+  expect(() => preview({ ...d, sources: [{ postId: initial.id, replyId: initial.replies[0]!.id }] })).toThrow(/讨论汇总/);
+  expect(() => preview({ ...d, sources: [{ postId: summary.id }] })).toThrow(/讨论汇总/);
+  const plan = preview(d);
+  expect(board().cards).toHaveLength(0);
+  await expect(group().submit({ ...d, coordination: mode === "relay" ? "collaborate" : "relay", revision: plan.revision })).rejects.toThrow(/预览/);
+  const { taskId } = await group().submit({ ...d, revision: plan.revision });
+  const key = GROUP_COLLABORATION_PREFIX + taskId;
+  expect(JSON.parse(store.getKv(key)!.value)).toMatchObject({ mode, groupId, postId: summary.id });
+  await vi.waitFor(() => expect(board().cards[0]?.receipt.state).toBe("delivered"), { timeout: 8000 });
+  const manager = board().cards[0]!.sessionId!;
+  await vi.waitFor(() => expect(store.getSession(manager)?.status).toBe("idle"), { timeout: 8000 });
+  expect(roleCard(host, manager)).toContain(mode === "relay" ? "群聊接力" : "群聊协作");
+  const tasks = ["检查", "复核"].map((title,i) => ({ key: "step" + i, title, firstMessage: title + "界面" }));
+  const propose = () => host.taskPlans.propose(manager, { operationKey: "batch", summary: "界面检查", tasks });
+  if (mode === "relay") {
+    await expect(propose()).rejects.toThrow(/串联/);
+    const ordered = await host.taskPlans.propose(manager, { operationKey: "series", summary: "界面接力", tasks: [tasks[0]!, { ...tasks[1]!, dependsOn:["step0"] }] });
+    expect(ordered.created).toHaveLength(2);
+    expect(store.listSessions({ taskId: ordered.created![1]!.taskId })).toHaveLength(0);
+    await expect(propose()).rejects.toThrow(/未验收/);
+  } else expect((await propose()).created).toHaveLength(2);
+  expect((await group().submit({ ...d, revision: plan.revision })).taskId).toBe(taskId);
+}, 20000);
 
 function checkoutFixture() {
   const path = join(root, "tracked");
@@ -273,6 +308,38 @@ it("commits one root for concurrent confirmation, recovers the receipt, and keep
   await host.bots.removeGroup(groupId);
   expect(store.getTask(r.taskId)?.lead).toBe(true);
   expect(() => board()).toThrow("找不到");
+});
+
+it("keeps child progress local to its live group card and controls only the current appointed lead", async () => {
+  const { taskId } = apply(await note("progress"));
+  await vi.waitFor(() => expect(board().cards[0]?.receipt.state).toBe("delivered"), { timeout: 5000 });
+  const term = host.botLeads.currentTerm(taskId)!;
+  await vi.waitFor(() => expect(store.getSession(term.sessionId!)?.status).toBe("idle"));
+  const expectedTerm = { termId: term.termId, generation: term.generation };
+  expect(board().cards[0]?.leadControl).toEqual({ ...expectedTerm, paused: false });
+  const context = { workspaceId: project.id, managerTaskId: taskId, topicId: store.getTask(taskId)!.topicId };
+  const worker = store.createTask({ ...context, title: "制作界面", column: "doing" });
+  const checker = store.createTask({ ...context, title: "核对界面", column: "review" });
+  const hidden = store.createTask({ ...context, title: "已移除的检查" });
+  store.updateTask(hidden.id, { archivedAt: new Date().toISOString() });
+  store.createTask({ ...context, title: "其他任务", managerTaskId: null });
+  const result = { managerTaskId: taskId, summary: "内部报告", verification: "未公开的核对记录", updatedAt: worker.updatedAt };
+  store.setKv("task-results:" + worker.id, JSON.stringify([{ ...result, id: "fix", taskId: worker.id, state: "returned" }]));
+  store.setKv("task-results:" + checker.id, JSON.stringify([{ ...result, id: "inspection", taskId: checker.id, state: "submitted",
+    sessionId: "checker", recheck: { sourceTaskId: worker.id, sourceResultId: "fix" } }]));
+  const steps = board().cards[0]!.steps!;
+  expect(steps).toHaveLength(2);
+  expect(steps).toContainEqual(expect.objectContaining({ taskId: worker.id, activity: "returned" }));
+  expect(steps).toContainEqual(expect.objectContaining({ taskId: checker.id, recheck: "等待修复通过后复验" }));
+  expect(JSON.stringify(steps)).not.toMatch(/内部报告|未公开的核对记录/);
+  expect(JSON.stringify(host.bots.posts(groupId))).not.toContain("制作界面");
+  host.botLeads.control(taskId, { operationId: "pause-progress", action: "pause", expectedTerm });
+  expect(board().cards[0]?.leadControl).toEqual({ ...expectedTerm, paused: true });
+  expect(board().cards[0]?.blocked).toBeTruthy();
+  await vi.waitFor(() => expect(host.sessions.isInterrupting(term.sessionId!)).toBe(false));
+  host.botLeads.control(taskId, { operationId: "resume-progress", action: "resume", expectedTerm });
+  expect(board().cards[0]?.leadControl).toEqual({ ...expectedTerm, paused: false });
+  expect(store.getTask(worker.id)?.column).toBe("doing");
 });
 
 it("appends to the existing local lead once, even with more than 100 posts, and never silently reopens it", async () => {

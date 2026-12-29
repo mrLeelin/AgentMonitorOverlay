@@ -20,7 +20,7 @@ test("普通本机会话和机器人新聊天带图提及时，发送先预览�
       if (fresh) {
         await page.getByTestId("bots-nav").getByRole("button", { name: author.name, exact: true }).click();
         await page.getByTestId("bot-tab-chats").click();
-        await page.getByRole("button", { name: "新建聊天", exact: true }).click();
+        await page.getByRole("button", { name: "新建临时聊天", exact: true }).click();
       }
       const input = page.getByRole("textbox", { name: fresh ? "聊天消息" : "输入消息", exact: true });
       await input.pressSequentially("@");

@@ -5,6 +5,8 @@ import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-
 import { Markdown, renderPlainFilePaths } from "../lib/markdown.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { Discuss } from "../bots/GroupDiscussion.js";
+import { MessagesSquare } from "lucide-react";
+import { ReplyMenu, type ReplyContextMenu } from "./ReplyMenu.js";
 import { copyText } from "../host/client.js";
 import type { EarlierItems } from "../host/useSessionItems.js";
 import { IconBranch, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
@@ -280,6 +282,7 @@ const TurnView = memo(function TurnView({
   // Bot 开专题提案 (2026-12-11): a Bot chat shows the cards filed in this turn under its reply.
   const { turnAction, collaborations } = useContext(BotConversation);
   const work = useContext(WorkThread);
+  const replyMenu = useRef<ReplyContextMenu>(null);
   const canFold = foldable(seg) && view !== "verbose";
   const folded = canFold && !unfolded;
   const finished = !seg.running;
@@ -346,7 +349,7 @@ const TurnView = memo(function TurnView({
             <HandoffRow key={row.key} item={row.item} />
           ) : null,
         )}
-      {seg.answer && <AgentReply item={seg.answer} highlights={highlights(seg.answer.id)} />}
+      {seg.answer && <AgentReply item={seg.answer} highlights={highlights(seg.answer.id)} onContextMenu={event => replyMenu.current?.(event)} />}
       {finished && <TurnChanges items={segmentMembers(seg)} />}
       {seg.tail.filter((item) => item.type !== "handoff").map((item) => (
         <RowBoundary key={item.id}>
@@ -355,6 +358,7 @@ const TurnView = memo(function TurnView({
       ))}
       {finished && seg.answer && !seg.answer.streaming && (
         <TurnFooter
+          replyMenu={replyMenu}
           turnItemId={seg.turn?.state === "completed" ? seg.turn.id : undefined}
           answer={seg.answer}
           turn={seg.turn ?? undefined}
@@ -366,8 +370,6 @@ const TurnView = memo(function TurnView({
         />
       )}
       {turnAction?.(seg.turn?.id, latest)}
-      {work?.enabled && seg.answer && !seg.answer.streaming && finished && work.sessionId === seg.answer.sessionId &&
-        <Discuss link={work.link} source={{kind:"chat",sessionId:work.sessionId,itemId:seg.answer.id}} text={seg.answer.markdown}/>}
       {work && <TurnWork inputs={seg.interleaved ? [...seg.inputs, ...segmentMembers(seg)] : seg.inputs} />}
       {seg.tail.filter((item) => item.type === "handoff").map((item) => (
         <RowBoundary key={item.id}>
@@ -633,13 +635,13 @@ function DeliveryLine({ item, report = false }: { item: Extract<SessionItem, { t
 /** The 「生成中」 caret: made once, so Markdown's memo sees the same node and skips drawing again. */
 const STREAM_CARET = <span className="stream-caret" aria-label="生成中" />;
 
-function AgentReply({ item, highlights }: { item: AgentItem; highlights: readonly Annotation[] }) {
+function AgentReply({ item, highlights, onContextMenu }: { item: AgentItem; highlights: readonly Annotation[]; onContextMenu?: ReplyContextMenu }) {
   const files = useFileLinks();
   const surface = useMemo(() => !item.streaming && item.markdown ? replySurface(item.id, item.markdown, !files?.remote) : {},
     [item.id, item.streaming, item.markdown, files?.remote]);
   return (
     <div className="msg-agent" data-testid="msg-agent" data-item-id={item.id} data-item-type="agent" data-streaming={item.streaming || undefined}
-      {...surface}>
+      {...surface} onContextMenu={onContextMenu}>
       {item.markdown ? <Markdown source={item.markdown} highlights={highlights} {...(item.streaming ? { trailing: STREAM_CARET } : {})} /> : null}
       {item.streaming && !item.markdown ? STREAM_CARET : null}
     </div>
@@ -718,13 +720,20 @@ function formatCharge({ amount, unit }: TurnCharge): string {
 
 export const ForkFromReply = createContext<((turnItemId: string, answer: string) => void) | null>(null);
 
-function TurnFooter({ turnItemId, answer, turn, charge, subs, endedAt, model, always }: { turnItemId: string | undefined; answer: AgentItem; turn?: TurnItem; charge?: TurnCharge; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
+function TurnFooter({ turnItemId, answer, turn, charge, subs, endedAt, model, always, replyMenu }: { turnItemId: string | undefined; answer: AgentItem; turn?: TurnItem; charge?: TurnCharge; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean; replyMenu: React.Ref<ReplyContextMenu> }) {
   const fork = useContext(ForkFromReply);
+  const work = useContext(WorkThread);
+  const branch = fork && turnItemId ? () => fork(turnItemId, answer.markdown) : undefined;
   const speed = outputSpeed(turn);
   return (
     <div className="turn-foot" data-reveal={always ? "always" : "hover"} data-testid="turn-foot">
       <CopyMessageButton copy={() => copyText(answer.markdown)} label="复制回复" />
-      {fork && turnItemId && <button type="button" className="icon-btn" aria-label="从这条回复创建分支" title="从这条回复创建分支" onClick={() => fork(turnItemId, answer.markdown)}><IconBranch /></button>}
+      {branch && <button type="button" className="icon-btn" aria-label="从这条回复创建分支" title="从这条回复创建分支" onClick={branch}><IconBranch /></button>}
+      {work?.enabled && work.sessionId === answer.sessionId &&
+        <Discuss link={work.link} source={{kind:"chat",sessionId:work.sessionId,itemId:answer.id}} text={answer.markdown}
+          trigger={open => <ReplyMenu contextMenu={replyMenu} className="icon-btn" text={answer.markdown}
+            secondary={branch && { label: "从这里分支", icon: <IconBranch/>, run: branch }}
+            action={{ label: "发到群里讨论", icon: <MessagesSquare size={15}/>, run: open }}/>} />}
       <span className="turn-foot-time">{clock(endedAt ?? answer.createdAt)}</span>
       {turn?.usage && <UsageButton turn={turn} usage={turn.usage} speed={speed} subs={subs} model={model} />}
       {speed !== null && (

@@ -43,7 +43,7 @@ test("普通任务纯文本不转交，切换后恢复草稿绑定，机器人�
     await expect(input.locator(".bot-mention-chip")).toHaveCount(1);
     await screenshot(app,"studio","release-home",page);
     await page.getByTestId("bot-tab-chats").click();
-    await page.getByRole("button",{name:"新建聊天",exact:true}).click();
+    await page.getByRole("button",{name:"新建临时聊天",exact:true}).click();
     const chat=page.getByRole("textbox",{name:"聊天消息",exact:true});
     await chat.fill("@修复员 核对新聊天");
     await expect(bind).toBeVisible();

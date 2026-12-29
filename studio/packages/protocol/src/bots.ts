@@ -213,7 +213,15 @@ export interface BotGroup {
   ownerId?: Id;
 }
 
+export type GroupCoordinationMode = "discuss" | "collaborate" | "relay";
+export interface GroupCoordinationInput { mode: GroupCoordinationMode; hostId: Id; automatic?: boolean }
+export interface GroupPostInput {
+  id: Id; text: string; targetIds: Id[];
+  coordination?: GroupCoordinationInput;
+}
+
 export interface BotGroupPost {
+  coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   id: Id;
   text: string;
@@ -471,7 +479,8 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "PATCH /api/bot-groups/:id": { req: Partial<Omit<BotGroup, "id" | "ownerId">> & { ownerId?: Id | null }; res: BotGroup };
   "DELETE /api/bot-groups/:id": { req: void; res: { ok: true } };
   "GET /api/bot-groups/:id/posts": { req: void; res: BotGroupPost[] };
-  "POST /api/bot-groups/:id/posts": { req: Pick<BotGroupPost, "id" | "text" | "targetIds">; res: BotGroupPost };
+  "POST /api/bot-groups/:id/posts": { req: GroupPostInput; res: BotGroupPost };
+  "POST /api/bot-groups/:id/posts/:postId/stop-coordination": { req: void; res: { ok: true } };
   "POST /api/bot-groups/:id/posts/:postId/replies/:botId/stop": { req: void; res: { ok: true } };
   "POST /api/bot-requests/:id/worker": { req: void | { operationId: Id }; res: { task: Task; session: Session | null; receipt?: Extract<BotLeadOperationReceipt, { action: "worker" }> } };
 }

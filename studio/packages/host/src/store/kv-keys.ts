@@ -17,6 +17,7 @@ export const SESSION_ROUTING_PREFIX = "sessions.routing-group:";
 export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
 export const COLLABORATION_NOTICE_PREFIX = "bots.collaboration-notice:";
+export const GROUP_COLLABORATION_PREFIX = "group-collaboration:";
 
 export const KV_KEYS: readonly KvKey[] = [
   { key: "external.plugin:", scope: "module", owner: "plugins/external/manager.ts", what: "外部插件本机安装、授权、设置、工作区数据和上一版快照" },
@@ -30,7 +31,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "visual.task:", scope: "task", owner: "features/gitreview/visual.ts", what: "任务选稿、区域批注和复验状态" },
   { key: "bot.checks:", scope: "task", owner: "features/bots/checks.ts", what: "主动检查规则、交付依据、处理记录和开工回执" },
   { key: "bots.daily:", scope: "bot", owner: "features/bots/checks.ts", what: "每日检查摘要开关" },
-  { key: "bot.team.templates", scope: "global", owner: "features/bots/team.ts", what: "旧版分工模板，保留历史数据，已停止读写" },
+  // 旧版 bot.team.templates 已停读写，不迁移或清除历史模板。
+  { key: "execution.initial:", scope: "task", owner: "store/execution-policy.ts", what: "任务创建或旧权限迁移时记录的执行权限来源" },
   { key: "bots.practices:", scope: "bot", owner: "features/botdata/lessons.ts", what: "各项目经验历史和本机个人偏好" },
   { key: "outcomes:", scope: "task", owner: "features/bots/outcomes.ts", what: "本机交付文件、选用决定及继续修改回执" },
   { key: "lead-digest:", scope: "session", owner: "features/orchestration/service.ts", what: "上次用户向主控发送消息时的下辖任务状态" },
@@ -159,6 +161,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.lessonHistory:", scope: "bot", owner: "features/botdata/lessons.ts", what: "经验冲突处理前的规则、来源和选择，随机器人删除" },
   { key: "bots.work:", scope: "bot", owner: "features/bots/work.ts", what: "按机器人记录跟进条件、通知和独立工作来源，任务进度读取原卡" },
   { key: "bots.groupWork:", scope: "bot", owner: "features/botleads/group-work.ts", what: "按群组记录本人选定的来源和交办回执，删群时清除关联，任务保留" },
+  { key: GROUP_COLLABORATION_PREFIX, scope: "task", owner: "features/botleads/group-work.ts", what: "从群聊方案确认的新主控的协作方式和有限复验授权" },
   { key: "bots.commission:", scope: "task", owner: "features/bots/work.ts", what: "机器人独立交办。1 为正式验收，chat 为仅在对话中交付" },
   { key: "bots.topicProposals:", scope: "bot", owner: "features/bots/proposals.ts", what: "Bot 用 bot_topic_propose 提的开专题方案：等用户同意或拒绝，处理过的留 30 天，最多留 50 条，随 Bot 删除" },
   { key: "bots.sessionPrompt:", scope: "session", owner: "features/botdata/data.ts", what: "Bot 聊天启动时解析的技能引用" },

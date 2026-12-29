@@ -14,8 +14,10 @@ import { BotAvatar } from "./BotAvatar.js";
 import { RootDeliveryReviewDialog, useRootDelivery } from "../task/RootDeliveryReview.js";
 import { WorkProgress } from "./WorkThread.js";
 import "./groupWork.css";
+import { GroupLeadControl, GroupProgress } from "./GroupProgress.js";
 
-export type GroupSelection = GroupWorkSource & { text: string; botId?: string; botName?: string; nominated?: string };
+export type GroupSelection = GroupWorkSource & { text: string; botId?: string; botName?: string; nominated?: string;
+  fromSummary?: boolean; coordination?: GroupWorkDraft["coordination"]; request?: string };
 const failText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const short = (text: string, n: number) => text.replace(/\s+/gu, " ").trim().slice(0, n);
 const sourceId = (s: GroupWorkSource) => s.replyId ?? s.postId;
@@ -34,7 +36,7 @@ export function useGroupWork(link: HostLink, id: string, picker: boolean) {
       const cards = resource.board?.cards;
       if (!picker && !cards?.length) return false;
       if (e.type === "item.updated" || e.type === "item.appended") return e.item.type === "user" && !!cards?.some(c => c.sessionId === e.item.sessionId);
-      if (e.type === "session.upserted") return !!e.session.taskId && !!(cards?.some(c => c.taskId === e.session.taskId) ||
+      if (e.type === "session.upserted") return !!e.session.taskId && !!(cards?.some(c => c.taskId === e.session.taskId || c.steps?.some(s => s.taskId === e.session.taskId)) ||
         resource.board?.targets.some(t => t.taskId === e.session.taskId));
       return e.type === "task.upserted" || e.type === "bot-lead.changed" ||
         e.type === "topic.upserted" || e.type === "decision.upserted" || e.type === "task.note.added" || e.type === "checklist.upserted";
@@ -62,11 +64,13 @@ export function GroupReview({ link, task, tasks, profiles, project, onOpen, onCl
     profiles={profiles} onOpenTask={onOpen} onClose={onClose}/>;
 }
 
-export function GroupCard({ card, bots, onOpen, onAppend, onReview, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean;
+export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, onReview, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean; link: HostLink; onReload(): void;
   onOpen(id: string, session?: string): void; onReview(taskId: string): void; onAppend?(card: GroupWorkCard): void }) {
   const { work, receipt } = card;
   const detail = work.decision?.question || work.evidence?.summary || work.plan?.current || work.latestNote?.text;
   const needsReview = work.activity === "review" && work.evidence?.state === "submitted";
+  const localHint = onAppend && !card.ownerId && work.column === "doing" && card.sessionId
+    ? "本地主控可在原任务停止当前回合，发消息继续。已派出的任务会继续运行。" : undefined;
   return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={work.activity}>
     <header>
       <span className="gw-card-icon" aria-hidden="true"><BriefcaseBusiness size={14}/></span>
@@ -77,16 +81,19 @@ export function GroupCard({ card, bots, onOpen, onAppend, onReview, composing }:
       <div className="gw-meta">
         <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{work.project}</span>
         <Person bots={bots} id={card.ownerId} name={card.owner}/>
-        <WorkProgress card={work}/>
+        {!card.steps?.length && <WorkProgress card={work}/>}
       </div>
       {detail && <p>{detail}</p>}
+      {card.steps?.length ? <GroupProgress steps={card.steps} bots={bots} onOpen={onOpen} hint={localHint}/> : null}
     </div>
     <footer>
       <small className="gw-receipt-line" data-state={receipt.state}>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>
       <div className="gw-card-actions">
+        {onAppend && card.leadControl && <GroupLeadControl key={JSON.stringify(card.leadControl)} taskId={card.taskId} link={link}
+          control={card.leadControl} onReload={onReload} disabled={composing}/>}
         {onAppend && !card.blocked && <button type="button" className="btn-ghost small" disabled={composing} onClick={() => onAppend(card)}><Plus size={13}/>追加要求</button>}
         {needsReview && <button type="button" className="btn-primary small" onClick={() => onReview(card.taskId)}>去验收</button>}
-        <button type="button" title={card.blocked} className="btn-ghost small gw-open-task" onClick={() => onOpen(card.taskId, card.sessionId)}>
+        <button type="button" title={card.blocked ?? localHint} className="btn-ghost small gw-open-task" onClick={() => onOpen(card.taskId, card.sessionId)}>
           查看任务<ChevronRight size={14}/></button>
       </div>
     </footer>
@@ -153,7 +160,7 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
 function Materials({ sources, posts, bots, onChange }: { sources: GroupSelection[]; posts: BotGroupPost[]; bots: readonly StudioBot[];
   onChange(next: GroupSelection[]): void }) {
   const [more, show] = useState(false);
-  const choices = posts.filter(p=>!p.discussion).flatMap(p => p.replies.flatMap(r => r.status === "completed" && r.result?.trim() && bots.some(b => b.id === r.botId) ?
+  const choices = posts.filter(p=>!p.discussion && !p.coordination).flatMap(p => p.replies.flatMap(r => r.status === "completed" && r.result?.trim() && bots.some(b => b.id === r.botId) ?
     [{ postId: p.id, replyId: r.id, botId: r.botId, botName: r.botName, text: r.result }] : []));
   const others = choices.filter(r => !sources.some(s => sourceId(s) === r.replyId));
   const picked = sources.filter(s => s.replyId);
@@ -194,6 +201,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const [query, filter] = useState("");
   const [title, rename] = useState("");
   const [text, write] = useState(source.replyId ? "" : source.text.slice(0, 6000));
+  const [coordination, setCoordination] = useState(source.coordination);
   const [tree, checkout] = useState(true);
   const [review, confirm] = useState<{ draft: GroupWorkDraft; plan: GroupWorkPreview }>();
   const [busy, block] = useState(false), locked = useRef(false);
@@ -222,7 +230,8 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           kind === "local" ? { action:"local", title:taskTitle, profileId:profileId!, useWorktree:tree } :
           kind === "execute" ? { action:"execute", title:taskTitle, botId:botId! } :
           { action:"lead", title:taskTitle, botId:botId!, useWorktree:tree };
-        const draft = { operationId, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})) };
+        const draft = { operationId, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
+          coordination: creating && kind !== "execute" ? coordination : undefined };
         const plan = await preview(ctx, draft);
         if (plan.receipt) ctx.onSent(plan.receipt);
         else confirm({ draft, plan });
@@ -250,6 +259,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
         <div className="gw-review-pills">
           <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{review.plan.project}</span>
           <span className="gw-meta-chip">{!creating ? "追加到原任务" : kind === "execute" ? "成员独立做" : kind === "local" ? "本地主控" : "成员带队"}</span>
+          {review.draft.coordination && <span className="gw-meta-chip">{review.draft.coordination === "relay" ? "顺序接力" : "协作分工"} · 最多自动退回一次</span>}
           {creating && <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{kind === "execute" || !tree ? "原项目目录" : "独立工作树"}</span>}
         </div>
         <strong className="gw-review-title">{review.plan.title}</strong>
@@ -273,6 +283,16 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           <span>任务名称</span>
           <input className="field" value={title} maxLength={100} placeholder={short(text, 40) || "输入任务标题，留空则取要求前 40 字"} onChange={e => rename(e.target.value)}/>
         </label>}
+        {source.fromSummary && creating && kind !== "execute" && <div className="gc-notice">
+          <label>主控分工方式 <select className="gc-method" value={coordination ?? "manual"} onChange={e => setCoordination(e.target.value === "relay" ? "relay" : e.target.value === "collaborate" ? "collaborate" : undefined)}>
+            <option value="manual">主控自行安排</option><option value="collaborate">协作分工</option><option value="relay">顺序接力</option>
+          </select></label>
+          {coordination && <div>{coordination === "relay" ? "请在本次要求里写明人选和先后顺序。" : "主控可并行安排独立工作。"}独立检查未通过时，符合条件的原卡最多自动退回一次，修复经主控验收后由原检查员复验。最终由你验收。</div>}
+        </div>}
+        {source.request && <div className="gc-notice">
+          <details><summary>查看原讨论要求</summary>{source.request}</details>
+          {!text.trim() && source.request.length <= 6000 && <button type="button" className="link-btn" onClick={() => write(source.request!)}>用我的原话填写要求</button>}
+        </div>}
         <label className="gw-label gw-req-field">
           <span>本次要求</span>
           <textarea className="field" rows={5} maxLength={6000} value={text} autoFocus

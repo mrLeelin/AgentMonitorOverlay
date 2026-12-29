@@ -28,6 +28,8 @@ export interface DiscussionDraft {
 export interface GroupWorkSource { postId: Id; replyId?: Id }
 
 export interface GroupWorkDraft {
+  /** Explicitly confirmed at preview. Applies only to a new lead from a completed group summary. */
+  coordination?: "collaborate" | "relay";
   operationId: Id;
   workspaceId: Id;
   sources: GroupWorkSource[];
@@ -56,10 +58,17 @@ export interface GroupWorkReceipt {
   state: "carded" | "queued" | "delivered" | "failed" | "unknown";
 }
 
+/** Local task status only. Never forward child reports, notes or conversations into a group message. */
+export type GroupWorkStep = Pick<BotWorkCard, "taskId" | "title" | "ownerId" | "owner" | "activity" | "status"> & {
+  recheck?: string;
+};
+
 export interface GroupWorkCard extends GroupWorkTarget {
   sources: GroupWorkSource[];
   receipt: GroupWorkReceipt;
   work: BotWorkCard;
+  steps?: GroupWorkStep[];
+  leadControl?: import("./bot-leads.js").BotLeadTermRef & { paused: boolean };
 }
 
 export interface GroupWorkBoard {

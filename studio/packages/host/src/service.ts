@@ -352,6 +352,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       return this.worktrees.shutdown();
     });
     this.lifecycle.onStop(() => this.pendingWorkflows.drain());
+    this.lifecycle.onStop(() => this.bots.stopCoordinations());
     this.lifecycle.onStop(() => this.sessions.inbox.stop());
     this.lifecycle.onStop(() => this.sessions.peerWaits.stop());
     this.lifecycle.onStop(() => router.beginShutdown());

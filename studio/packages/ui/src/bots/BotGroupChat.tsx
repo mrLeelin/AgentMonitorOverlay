@@ -1,8 +1,10 @@
 import { acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BotGroup, BotGroupPost, BotRequest, GroupWorkCard, GroupWorkReceipt, ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
+import type { BotGroup, BotGroupPost, BotRequest, GroupPostInput, GroupWorkCard, GroupWorkReceipt, ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
 import { mentionSpans } from "../attach/mentions.js";
 import { IconOpenWindow, IconPeople, IconReply, IconStop, IconX } from "../chat/icons.js";
+import { ListChecks } from "lucide-react";
+import { ReplyMenu, type ReplyContextMenu } from "../chat/ReplyMenu.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
@@ -10,6 +12,7 @@ import { GroupCard, GroupFollowUp, GroupReview, GroupWorkDialog, useGroupWork, t
 import { showError, showToast } from "../lib/toast.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupComposer, type BotGroupComposerHandle } from "./BotGroupComposer.js";
+import { GroupCoordination } from "./GroupCoordination.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
 import { BringBack } from "./GroupDiscussion.js";
 import { attachmentUrl } from "../lib/attachments.js";
@@ -79,7 +82,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
     showToast({ text: message });
   };
   const common = { link, groupId: group.id, bots: members, onSent, onClose: closeWork };
-  const cardView = (card: GroupWorkCard) => <GroupCard key={card.taskId} card={card} bots={members} composing={!!follow} onOpen={onOpen} onReview={review} onAppend={!workEnabled ? undefined : task => {
+  const cardView = (card: GroupWorkCard) => <GroupCard link={link} onReload={work.reload} key={card.taskId} card={card} bots={bots} composing={!!follow} onOpen={onOpen} onReview={review} onAppend={!workEnabled ? undefined : task => {
     if (window.matchMedia("(max-width: 860px)").matches) setOverview(false);
     setFollow(task);
   }}/>;
@@ -109,7 +112,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
     if (area && stickToBottom.current) area.scrollTop = area.scrollHeight;
   }, [posts, overview, work.board]);
 
-  async function send(payload: { id: string; text: string; targetIds: string[] }) {
+  async function send(payload: GroupPostInput) {
     const post = await call(link, "POST /api/bot-groups/:id/posts", { id: group.id }, payload);
     stickToBottom.current = true;
     setPosts((current) => current?.some((item) => item.id === post.id) ? current : [post, ...(current ?? [])]);
@@ -139,6 +142,22 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
           </div>}
           {!!posts?.length && <div className="bot-group-timeline" aria-label="群组聊天记录">
             {[...posts].reverse().map((post) => {
+              if (post.coordination) {
+                const rootId = post.coordination.rootId;
+                const stages = posts.filter(p => p.coordination?.rootId === rootId).reverse();
+                if (post !== stages[0]) return null;
+                const root = stages.find(p => p.id === rootId);
+                const summary = stages.find(p => p.coordination?.stage === "summary");
+                const linked = cards.filter(card => card.sources.some(s => s.postId === summary?.id));
+                return <article key={rootId} className="bot-group-message" data-testid="bot-group-post">
+                  {root && <div className="bot-group-user"><div className="bot-group-bubble">{root.text}</div>
+                    <time dateTime={root.createdAt}>{hours.format(new Date(root.createdAt))}</time></div>}
+                  <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={members} stages={stages} reload={reload}
+                    onAdopt={root && !linked.length && workEnabled && !follow ? select : undefined}
+                    onContinue={root && workEnabled && !follow ? (text, ids) => composer.current?.continueDiscussion(text, ids) : undefined}/>
+                  {linked.filter(c => c.sources.find(s => posts.some(p => p.id === s.postId))?.postId === summary?.id).map(cardView)}
+                </article>;
+              }
               const mentions = groupMentionNames(post.text, members);
               const byBot = new Map(post.replies.map((reply) => [reply.botId, reply]));
               const author = post.author;
@@ -184,7 +203,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
           </div>}
         </div>
         {follow ? <GroupFollowUp key={follow.taskId} {...common} card={follow} current={cards.find(c => c.taskId === follow.taskId)}/> :
-          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} ownerId={owner?.id} onSend={send} />}
+          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} ownerId={owner?.id} onSend={send} profiles={profiles} workEnabled={workEnabled} />}
       </div>
       {overview && <aside className="bot-group-overview" aria-label="群组信息">
         <header><h3>群组成员</h3><button className="bot-icon-button" type="button" aria-label="关闭群组信息" onClick={() => setOverview(false)}><IconX /></button></header>
@@ -217,6 +236,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
 
 function GroupReply({ reply, bot, onOpen, onReply, onWork, onStop }: { reply: BotRequest; bot?: StudioBot; onOpen: OpenChat; onReply?: () => void; onWork?: () => void; onStop(): Promise<void> }) {
   const [stopping, setStopping] = useState(false);
+  const replyMenu = useRef<ReplyContextMenu>(null);
   const name = reply.botName;
   const pending = stillWorking(reply);
   async function stop() {
@@ -234,9 +254,11 @@ function GroupReply({ reply, bot, onOpen, onReply, onWork, onStop }: { reply: Bo
         {pending && <button type="button" className="bot-icon-button" aria-label={`停止 ${name} 的回复`} title="停止此回复" disabled={stopping} onClick={() => void stop()}><IconStop /></button>}
         {onReply && <button type="button" className="bot-icon-button" aria-label={`回复 ${name}`} title={`回复 ${name}`} onClick={onReply}><IconReply /></button>}
         {reply.taskId && reply.sessionId && <button type="button" className="bot-icon-button" aria-label={`打开 ${name} 的会话`} title="打开 Bot 会话" onClick={() => onOpen(reply.taskId!, reply.sessionId!)}><IconOpenWindow /></button>}
+        {onWork && reply.result && <ReplyMenu contextMenu={replyMenu} className="bot-icon-button" text={reply.result} alignEnd
+          secondary={onReply && { label: "回复", icon: <IconReply/>, run: onReply }}
+          action={{ label: "按这个方案开工", icon: <ListChecks size={15}/>, run: onWork }}/>}
       </div>
     </header>
-    {reply.result && <div className="bot-group-reply-body"><Markdown source={reply.result} /></div>}
-    {onWork && <button type="button" className="link-btn gw-adopt" onClick={onWork}>按这个方案开工</button>}
+    {reply.result && <div className="bot-group-reply-body" onContextMenu={event => replyMenu.current?.(event)}><Markdown source={reply.result} /></div>}
   </section>;
 }

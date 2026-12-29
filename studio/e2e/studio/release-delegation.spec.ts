@@ -306,7 +306,7 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await expect(card).toHaveAttribute("data-tone","stopped");
     await page.getByTestId("bots-nav").getByRole("button",{name:"协调员",exact:true}).click();
     await page.getByTestId("bot-tab-chats").click();
-    await page.getByRole("button",{name:"新建聊天",exact:true}).click();
+    await page.getByRole("button",{name:"新建临时聊天",exact:true}).click();
     const chat=page.getByRole("textbox",{name:"聊天消息",exact:true});
     await chat.fill(text);
     await chat.press("Enter");

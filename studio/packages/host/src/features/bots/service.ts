@@ -10,6 +10,7 @@ import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPage, textPreview } from "../../core/shared.js";
 import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { botExcerpt, groupHistory, type GroupContext } from "./message-context.js";
+import { groupAskId, GroupCoordinations, parseCoordination } from "./group-coordination.js";
 import { recordReferenceRead } from "../../store/communication.js";
 import { assignmentContext, businessPreview, communicationEpoch, type CommunicationSpec } from "../../core/communication.js";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
@@ -83,9 +84,8 @@ function botAvatar(value: unknown): string | null {
   throw new HostError("bad_request", "头像格式无效，请重新选择图片。");
 }
 type DiscussionOrigin = import("./discussion.js").DiscussionOrigin;
-type SavedPost = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "author" | "rootPostId" | "mentionFromPostId"> & { peer?: BotPeerRequest; sourceSessionId?: Id; automaticMention?: true; origin?: DiscussionOrigin };
+type SavedPost = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "author" | "rootPostId" | "mentionFromPostId" | "coordination"> & { peer?: BotPeerRequest; sourceSessionId?: Id; automaticMention?: true; origin?: DiscussionOrigin; coordinationPending?: true };
 type PostRow = { group_id: Id; data: string; dispatched: number };
-const groupAskId = (group: Id, post: Id, bot: Id) => createHash("sha256").update(JSON.stringify([group, post, bot])).digest("hex");
 const activeBot = "json_extract(data, '$.deletedAt') IS NULL";
 
 function botName(value: unknown): string {
@@ -139,6 +139,7 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
 }
 
 export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | "duty" | "data"> {
+  private readonly coordinations = new GroupCoordinations(this.host, this);
   readonly chatRetention = new ChatRetention(this.host, this);
   currentWorkAccepted: (task: Task, result: TaskResult, tasks: Task[]) => boolean = () => false;
   readonly work = new BotWork(this, {
@@ -1101,6 +1102,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
 
   removeGroup(id: Id): Promise<{ ok: true }> {
     return this.serial(`group:${id}`, async () => {
+      if (this.coordinations.busy(id)) throw new HostError("conflict", "请先停止正在进行的群聊讨论。");
       const chats = this.store.db.prepare("SELECT session_id FROM studio_bot_group_chats WHERE group_id = ?").all(id) as { session_id: Id | null }[];
       if (chats.some(({ session_id }) => {
         const session = session_id ? this.store.getSession(session_id) : undefined;
@@ -1127,7 +1129,17 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
   posts(groupId: Id): BotGroupPost[] {
     this.group(groupId);
     const rows = this.store.db.prepare("SELECT data, dispatched FROM studio_bot_group_posts WHERE group_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100").all(groupId) as unknown as PostRow[];
-    return rows.map(({ data, dispatched }) => this.readPost(groupId, JSON.parse(data) as SavedPost, !!dispatched));
+    const posts = rows.map(({ data, dispatched }) => this.readPost(groupId, JSON.parse(data) as SavedPost, !!dispatched));
+    // The timeline renders each discussion as one item. A page boundary must not separate a summary from its user request.
+    const visible = new Set(posts.map(post => post.id));
+    const missing = posts.flatMap(post => post.coordination && !visible.has(post.coordination.rootId) ? [post.coordination.rootId] : []);
+    if (missing.length) {
+      const earlier = this.store.db.prepare(`SELECT id, data FROM studio_bot_group_posts WHERE group_id = ?
+        AND json_extract(data, '$.coordination.rootId') IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC, rowid DESC`)
+        .all(groupId, JSON.stringify(missing)) as unknown as { id: Id; data: string }[];
+      for (const row of earlier) if (!visible.has(row.id)) posts.push(this.readPost(groupId, JSON.parse(row.data) as SavedPost, true));
+    }
+    return posts;
   }
 
   workSource(groupId: Id, postId: Id): BotGroupPost {
@@ -1141,7 +1153,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const request = this.getRequest(groupAskId(groupId, post.id, id));
       return request ? [this.status(request)] : [];
     });
-    const { peer, sourceSessionId: _source, automaticMention, origin, ...display } = post;
+    const { peer, sourceSessionId: _source, automaticMention, origin, coordinationPending: _pending, ...display } = post;
     return { ...display, ...(peer ? { kind: automaticMention ? "mention" : peer.kind } : {}), replies, dispatchComplete,
       ...(origin ? { discussion:{kind:origin.kind, version:origin.version, image:origin.image} } : {}) };
   }
@@ -1157,11 +1169,21 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const targetIds = this.botIds(raw.targetIds, 0).sort();
       const old = this.store.db.prepare("SELECT group_id, data, dispatched FROM studio_bot_group_posts WHERE id = ?").get(id) as PostRow | undefined;
       const previous = old ? JSON.parse(old.data) as SavedPost : undefined;
+      const coordination = parseCoordination(raw.coordination, id, targetIds);
+      if (coordination && source) throw new HostError("bad_request", "请从普通群消息发起协作讨论。");
+      if (previous && (previous.coordination?.mode !== coordination?.mode || previous.coordination?.hostId !== coordination?.hostId || previous.coordination?.automatic !== coordination?.automatic ||
+        (previous.coordination && previous.coordination.stage !== "input"))) throw new HostError("conflict", "这条群消息的协作方式或汇总成员已变化。");
       const origin = source?.();
       if (previous && previous.origin?.fingerprint !== origin?.fingerprint) throw new HostError("conflict","群消息的来源或版本已变化。");
       if (previous && (previous.author || old?.group_id !== groupId || previous.text !== text || JSON.stringify(previous.targetIds) !== JSON.stringify(targetIds))) throw new HostError("conflict", "消息编号已用于另一条群消息。");
       if (previous && old?.dispatched) return this.readPost(groupId, previous, true);
       const record = previous ?? { id, text, targetIds, createdAt: new Date().toISOString(), origin };
+      if (coordination) {
+        if (previous) throw new HostError("conflict", "已有讨论未完成派发。");
+        const root = { ...record, coordination };
+        this.coordinations.start(groupId, root);
+        return this.readPost(groupId, root, true);
+      }
       if (!previous) {
         assertBotsEnabled(this.store);
         if (targetIds.some((target) => !group.memberIds.includes(target) || !acceptsBotMessages(this.findBot(target)))) throw new HostError("bad_request", "请选择已启用的群组成员。");
@@ -1305,6 +1327,14 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     this.publish({ type: "bot-group-posts.changed", groupId: group.id });
   }
 
+  stopCoordination(groupId: Id, postId: Id) {
+    const post = this.groupPost(groupId, postId);
+    if (!post?.coordination) throw new HostError("not_found", "找不到这次协作讨论。");
+    this.coordinations.stop(groupId, post.coordination.rootId);
+  }
+
+  stopCoordinations() { this.coordinations.shutdown(); }
+
   stopGroupReply(groupId: Id, postId: Id, botId: Id): Promise<{ ok: true }> {
     return this.serial(botId, async () => {
       const post = this.store.db.prepare("SELECT data FROM studio_bot_group_posts WHERE group_id = ? AND id = ?").get(groupId, postId) as { data: string } | undefined;
@@ -1313,6 +1343,10 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if (!request || request.botId !== botId || !(JSON.parse(post.data) as SavedPost).targetIds.includes(botId)) throw new HostError("not_found", "这条 Bot 回复还没有开始。");
       const reply = this.status(request);
       if (reply.status !== "queued" && reply.status !== "running" && reply.status !== "waiting") return { ok: true };
+      if ((JSON.parse(post.data) as SavedPost).coordination) {
+        this.stopCoordination(groupId, postId);
+        return { ok: true };
+      }
       const item = this.store.getItem(inboxId(reply.id));
       if (item?.type === "user" && item.sessionId === reply.sessionId) {
         const turnId = item.raw?.itemId ? item.raw.turnId : undefined;
@@ -1810,6 +1844,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
   }
 
   recover(): void {
+    this.coordinations.recover();
     this.work.recover();
     for (const row of this.botRows()) {
       try {
@@ -1820,6 +1855,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       catch (error) { this.log(`Bot data folder migration failed for ${row.id}: ${String(error)}`); }
     }
     this.host.observe((event) => {
+      if (event.type === "bots.changed" || event.type === "bot-groups.changed" || event.type === "settings.updated") this.coordinations.checkMembers();
       if (event.type === "task.upserted") this.work.onTask(event.task.id, event.task.managerTaskId);
       else if (event.type === "task.note.added") this.work.onTask(event.note.taskId);
       else if (event.type === "checklist.upserted") this.work.onTask(event.item.taskId);

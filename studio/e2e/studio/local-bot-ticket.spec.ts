@@ -157,7 +157,7 @@ test("a new Bot chat draft can file a local ticket before its first chat message
   await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
   await sidebar.getByRole("button", { name: "聊天", exact: true }).click();
-  await sidebar.getByRole("button", { name: "新建聊天", exact: true }).click();
+  await sidebar.getByRole("button", { name: "新建临时聊天", exact: true }).click();
   const chat = page.getByRole("textbox", { name: "聊天消息", exact: true });
   await chat.fill("/");
   await expect(page.getByRole("button", { name: /^(交办任务|让它带队)$/ })).toHaveCount(0);

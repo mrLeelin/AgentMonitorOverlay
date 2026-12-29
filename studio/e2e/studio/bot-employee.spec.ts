@@ -150,7 +150,7 @@ test("a new chat blocks unassigned messages and can create a project task withou
     const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "小蓝", purpose: "检查项目", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true });
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     await page.getByTestId("bot-tab-chats").click();
-    await page.getByRole("button", { name: "新建聊天", exact: true }).click();
+    await page.getByRole("button", { name: "新建临时聊天", exact: true }).click();
     const chat = page.getByRole("textbox", { name: "聊天消息", exact: true });
     await chat.fill("/");
     await page.getByText("/创建任务", { exact: true }).click();

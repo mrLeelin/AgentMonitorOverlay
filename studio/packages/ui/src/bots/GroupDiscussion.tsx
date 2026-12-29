@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { MessagesSquare, X } from "lucide-react";
 import { acceptsBotMessages, type BotGroupPost, type BotRequest, type DiscussionInput, type DiscussionPreview, type DiscussionSource } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -11,12 +11,12 @@ import { useBotGroups, useBots } from "./roster.js";
 import { appendOutcomeDraft } from "./outcomeDraft.js";
 import "./groupWork.css";
 
-export function Discuss({ link, source, text, image }: {link: HostLink; source: DiscussionSource; text: string; image?:string}) {
+export function Discuss({ link, source, text, image, trigger }: {link: HostLink; source: DiscussionSource; text: string; image?:string; trigger?(open: () => void): ReactNode}) {
   const [open, set] = useState(false);
   const settings = useSettings(link);
   if (!settings || !settings.botsEnabled || settings.disabledFeatures.includes("botGroupWork")) return null;
   return <>
-    <button type="button" className="btn-ghost small gw-discuss" onClick={()=>set(true)}><MessagesSquare size={14}/>发到群里讨论</button>
+    {trigger ? trigger(() => set(true)) : <button type="button" className="btn-ghost small gw-discuss" onClick={()=>set(true)}><MessagesSquare size={14}/>发到群里讨论</button>}
     {open && <DiscussionDialog link={link} origin={source} original={text} image={image} close={()=>set(false)}/>}
   </>;
 }

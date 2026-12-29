@@ -149,6 +149,18 @@ export class BotWork {
     throw new HostError("conflict", "工作记录无法读取，请先恢复记录。");
   }
 
+  protectedChats(id: Id): Set<Id> {
+    // Include tasks outside today's visible projects. A scope change must not discard their source chats.
+    const data = this.read(id);
+    const protectedIds = new Set<Id>();
+    for (const row of [...data.starts, ...(data.homeReceipts ?? []), ...data.follows.filter(f => f.state !== "stopped")]) {
+      if (!row.sessionId) continue;
+      const task = this.store.getTask(row.taskId);
+      if (task && !task.archivedAt) protectedIds.add(row.sessionId);
+    }
+    return protectedIds;
+  }
+
   private index(id: Id, data: Saved) {
     const tasks = new Set(data.follows.filter(f => f.state === "watching" || f.delivery && f.state === "notified").map(f => f.taskId));
     if (data.follows.some(f => f.state === "notified" && !f.seen && !f.invalid && !f.delivery)) this.unreadReminders.add(id);

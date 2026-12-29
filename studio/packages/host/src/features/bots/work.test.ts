@@ -42,6 +42,29 @@ function fixture() {
   return { store, bot, host, project, task, topic, work, move, submit, formal, servers, root, profiles };
 }
 
+it("protects temporary chats while an item or an unarchived assignment still needs its source", async () => {
+  const { bot, store, host, project, work } = fixture();
+  const retention = host.bots.chatRetention;
+  retention.sweep();
+  const chat = await host.bots.newChat(bot.id, { id: "source-chat", text: "讨论任务" });
+  await vi.waitFor(() => expect(store.findItems(chat.id, "turn")).toMatchObject([{ state: "completed" }]));
+  const later = Date.now() + 10 * 86400000;
+  const item = host.bots.items.add(bot.id, chat.id, { title: "讨论事项" });
+  retention.sweep(later);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  host.bots.items.set(bot.id, { item: item.id, status: "done" });
+  const { taskId } = await work.start(bot.id, { workspaceId: project.id, sessionId: chat.id, title: "检查邮件", text: "检查邮件附件", operationId: "from-chat" });
+  retention.sweep(later);
+  expect(store.getSession(chat.id)?.archivedAt).toBeNull();
+  await host.sessions.archive(chat.id);
+  retention.sweep(later);
+  expect(store.getSession(chat.id)).toBeTruthy();
+  store.updateTask(taskId, { archivedAt: new Date().toISOString() });
+  retention.sweep(later);
+  expect(store.getSession(chat.id)).toBeUndefined();
+  expect(store.getTask(taskId)).toBeTruthy();
+});
+
 it("limits inherited Codex access to opted-in projects and never widens a read-only review", async () => {
   const { host, bot, project, root } = fixture();
   mkdirSync(join(root, "other"));

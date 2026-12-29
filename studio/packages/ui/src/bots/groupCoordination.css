@@ -1,0 +1,17 @@
+.gc-method { flex: none; color: var(--text); background: var(--chip); border: 0; padding: 3px 6px; min-height: 26px; font-size: 12px; border-radius: var(--r-m); cursor: pointer; }
+.gc-method option { color: var(--text); background: var(--panel); }
+.gc-intent, .gc-intent > span, .gc-line, .gc-person, .gc-panel header, .gc-panel footer, .gc-panel details > summary { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.gc-intent { padding: 8px 12px 2px; color: var(--text-dim); font-size: 11px; }
+.gc-intent strong, .gc-panel header > svg { color: var(--primary); }
+.gc-panel { margin-top: 12px; padding: 12px 15px; background: var(--chip); border-radius: var(--r-l); border: 1px solid var(--divider); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.gc-panel header > span, .gc-line small, .gc-panel details > summary, .gc-notice { font-size: 12px; color: var(--text-dim); }
+.gc-panel header .link-btn { margin-left: auto; font-size: 12px; }
+.gc-panel details { padding: 6px 0; }
+.gc-panel details > summary { cursor: pointer; list-style: none; width: fit-content; }
+.gc-panel details[open] > summary svg { transform: rotate(90deg); }
+.gc-stage { margin: 8px 0 4px 5px; padding-left: 14px; border-left: 2px solid var(--divider); }
+.gc-stage > strong { font-size: 12px; color: var(--text-dim); }
+.gc-line { margin: 8px 0 4px; }
+.gc-person { font-size: 12px; font-weight: 600; }
+.gc-panel footer:not(:empty) { margin-top: 12px; }
+.gc-notice { line-height: 1.6; }
