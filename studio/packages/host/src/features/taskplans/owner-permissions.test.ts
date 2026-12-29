@@ -10,7 +10,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { bindRelayExecution, effectiveTaskExecution, initializeOwnerPolicy, readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { bindRelayExecution, effectiveTaskExecution, initializeOwnerPolicy, readExecutionPolicy, relayExecutionLimit, saveExecutionPolicy } from "../../store/execution-policy.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { queueMessagePurpose } from "../../runtime/message-purpose.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
@@ -161,13 +161,18 @@ it("applies an optional single-card choice to real turn parameters without chang
   expect(access.view(lead.id).future).toBeUndefined();
 });
 
-it("keeps Bot and inherited restrictions during a manual card change", async () => {
+it("lets the person override the Bot approval default on one card but keeps upstream restrictions", async () => {
   const bot = host.bots.save({ profileId: "local", name: "程序员", enabled: true, purpose: "开发", memory: "", workspaceId: ws.id, executionMode: "standard" });
   const { s } = await dispatch("按机器人派工", { holderBotId: bot.id, holderReason: "开发" });
   const control = () => host.taskFiles.status(s.id).cardControl!;
-  expect(control().modes).toEqual(["read-only", "standard"]);
+  expect(control().modes).toEqual(["read-only", "standard", "full"]);
   const access = host.taskPlans.execution;
-  expect(() => access.setCardMode(s, { mode: "full", revision: control().revision })).toThrow();
+  access.setCardMode(s, { mode: "full", revision: control().revision });
+  await host.sessions.sendMessage(s.id, "单卡工作", [], [], { fromPerson: true, desktopInput: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" });
+  expect(host.bots.bot(bot.id).executionMode).toBe("standard");
+  expect(relayExecutionLimit(store, s.taskId!)).toBe("standard");
   access.setCardMode(s, { mode: "read-only", revision: control().revision });
   await host.sessions.sendMessage(s.id, "核对改动", [], [], { fromPerson: true, desktopInput: true });
   await wait(s.id);
@@ -182,6 +187,52 @@ it("keeps Bot and inherited restrictions during a manual card change", async () 
   expect(control()).toBeUndefined();
   expect(() => access.setCardMode(s, { mode: "standard", revision: before })).toThrow();
 });
+
+it("defers a personal Bot card override through approval without deciding the command or changing its receipt", async () => {
+  const bot = host.bots.save({ profileId: "local", name: "开发员", enabled: true, purpose: "开发", memory: "", workspaceId: ws.id, executionMode: "standard" });
+  const { s } = await dispatch("开发界面", { holderBotId: bot.id, holderReason: "开发" });
+  const status = () => host.taskFiles.status(s.id);
+  const change = (mode: ExecutionMode, revision = status().cardControl!.revision) => host.taskPlans.execution.setCardMode(s, { mode, revision });
+  await host.sessions.sendMessage(s.id, "[[shell: echo reviewed]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("awaiting-approval"));
+  const item = store.listItems(s.id).find(i => i.type === "approval")!;
+  const stale = status().cardControl!.revision;
+  change("read-only");
+  expect(() => change("full", stale)).toThrow();
+  change("standard");
+  expect(status().cardControl?.pending).toBeUndefined();
+  change("full");
+  expect(status()).toMatchObject({ currentMode: "standard", workMode: "standard", cardControl: { deferred: true, pending: "full" } });
+  expect(store.getSession(s.id)?.options.permission).toBe("workspace-write");
+  expect(store.getItem(item.id)).toMatchObject({ state: "pending" });
+  await host.sessions.respondApproval(s.id, item.approvalId, "accept");
+  await wait(s.id);
+  await vi.waitFor(() => expect(status().workMode).toBe("full"));
+  expect(status().cardControl?.pending).toBeUndefined();
+  expect(store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0]).toMatchObject({ request: { execution: { mode: "standard" } } });
+  await host.sessions.sendMessage(s.id, "继续", [], [], { fromPerson: true, desktopInput: true });
+  await wait(s.id);
+  expect(turns().at(-1)?.params).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+});
+
+it("queues read-only during a running card and drops a pending increase if the parent withdraws write access", async () => {
+  const { s, taskId } = await dispatch("运行中调整");
+  const status = () => host.taskFiles.status(s.id);
+  const change = (mode: ExecutionMode) => host.taskPlans.execution.setCardMode(s, { mode, revision: status().cardControl!.revision });
+  await host.sessions.sendMessage(s.id, "[[slow]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("running"));
+  change("read-only");
+  expect(status().cardControl?.pending).toBe("read-only");
+  expect(store.getSession(s.id)?.status).toBe("running");
+  await vi.waitFor(() => expect(status().workMode).toBe("read-only"), { timeout: 6000 });
+  await host.sessions.sendMessage(s.id, "[[slow]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("running"));
+  expect(turns().at(-1)?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  change("full");
+  await setTaskSetting(lead.id, { choice: "read-only" });
+  await vi.waitFor(() => expect(store.getKv("execution.next-card:" + taskId)).toBeFalsy());
+  expect(status().workMode).toBe("read-only");
+}, 15000);
 
 async function propose(input: Record<string, unknown>) {
   queueMessagePurpose(store, main.id, "work", false);

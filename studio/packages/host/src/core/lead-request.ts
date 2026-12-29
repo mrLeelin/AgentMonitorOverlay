@@ -4,11 +4,17 @@ import { HostError } from "./shared.js";
 export const LEAD_REQUEST_GUIDANCE = "由你根据上下文判断本人最新消息是否要求当前任务转为主控。「你开一个主控吧」可以带背景和后续工作，无需单独发送。明确要求时由根主会话调用 task_set_lead，evidence 逐字摘录本人原句。仅升级对象或意图有歧义时加 confirm: true，等待本人点选。提问、举例、引用、否定、另建主控或只要求分工时不要调用。";
 export const LEAD_REQUEST_INSTRUCTIONS = "Judge intent in context. Use task_set_lead for the person's latest direct request to turn THIS task into a lead, even with other instructions. Quote the exact authorizing clause in evidence. Set confirm: true if the target or intent is ambiguous. Do not call for questions, negation, examples, quotes, a separate lead or delegation alone. A confirming result requires the person's click. End the turn without retrying.";
 
-export function leadRequestMessage(store: Store, sessionId: string): { id: string; text: string } {
+export function latestPersonMessage(store: Store, sessionId: string): { id: string; text: string } | undefined {
   const item = store.findItems(sessionId, "user", {}, { newest: true, limit: 1 })[0];
   if (item?.type !== "user" || !item.fromPerson || item.delivery || item.queueCancelled || item.relayFromSessionId || item.delegationReport || item.botLetter || item.answersDecisionId || item.messagePurpose === "inquiry" || item.messagePurpose === "notification") {
-    throw new HostError("bad_request", "只能根据本人最新送达的消息申请主控升级。");
+    return;
   }
+  return item;
+}
+
+export function leadRequestMessage(store: Store, sessionId: string): { id: string; text: string } {
+  const item = latestPersonMessage(store, sessionId);
+  if (!item) throw new HostError("bad_request", "只能根据本人最新送达的消息申请主控升级。");
   return item;
 }
 

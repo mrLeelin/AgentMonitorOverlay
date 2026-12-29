@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { defaultScript } from "@amo-studio/testkit";
 import { firstSession, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import type { StudioSettings, Workspace, Session, Topic, Task } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
@@ -133,7 +134,14 @@ test("the workstation and model settings share one permission, without a chat si
 });
 
 test("lead dispatches automatically, only a development card offers direct execution controls", async () => {
-  const studio = await launchStudio();
+  const studio = await launchStudio({ mockScript: req => {
+    if (req.afterToolOutput || !req.lastUserText.includes("[[card-check]]")) return defaultScript(req);
+    const exec = req.tools.includes("exec_command");
+    const command = "cmd /c echo card-check";
+    return { kind: "function_call", name: exec ? "exec_command" : "shell_command", arguments: {
+      ...(exec ? { cmd: command } : { command }), sandbox_permissions: "require_escalated", justification: "验证本卡审批",
+    } };
+  } });
   try {
     const { page } = studio;
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Team") });
@@ -172,6 +180,23 @@ test("lead dispatches automatically, only a development card offers direct execu
     await worker.click();
     await picker.getByRole("radio", { name: "需要审批" }).click();
     await expect(worker).toContainText("需要审批");
+    const child = (await snapshot(studio)).tasks.find(t => t.managerTaskId === task.id && t.title === "修复登录按钮")!;
+    const session = await firstSession(studio, child.id);
+    await submitMessage(studio, session.id, "[[card-check]]");
+    const approval = page.getByTestId("approval");
+    await expect(approval).toHaveAttribute("data-state", "pending", { timeout: 25000 });
+    await worker.click();
+    await expect(page.locator(".permission-hint")).toContainText("下轮生效");
+    await screenshot(studio.app, "studio/permission-segments", "worker-active", page);
+    await picker.getByRole("radio", { name: "完全访问" }).click();
+    await expect(page.getByTestId("session-execution-difference")).toHaveText("下轮 · 完全访问");
+    await expect(worker).toContainText("本轮 · 需要审批");
+    await expect(approval).toHaveAttribute("data-state", "pending");
+    await screenshot(studio.app, "studio/permission-segments", "worker-next", page);
+    await approval.getByRole("button", { name: "拒绝" }).click();
+    await expect(approval).toHaveAttribute("data-state", "declined");
+    await expect(worker).toHaveText("完全访问", { timeout: 15000 });
+    await expect(page.getByTestId("session-execution-difference")).toHaveCount(0);
     const review = await open("独立复核");
     await expect(review).toContainText("只读");
     await expect(review).toHaveJSProperty("tagName", "SPAN");

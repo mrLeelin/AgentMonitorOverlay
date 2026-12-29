@@ -33,8 +33,8 @@ export function PermissionSegments({ label, value, disabled, available, onChange
 }
 
 // Use the same top-layer positioning as the effort picker, including inside a new-session popover.
-export function ComposerPermission({ text, title, testId, trigger, onOpen, risky, ...props }: Props & {
-  text: string; title?: string; testId: string; trigger?: Ref<HTMLButtonElement>; onOpen?(): void; risky?: boolean;
+export function ComposerPermission({ text, title, testId, trigger, onOpen, risky, hint, ...props }: Props & {
+  text: string; title?: string; testId: string; trigger?: Ref<HTMLButtonElement>; onOpen?(): void; risky?: boolean; hint?: string;
 }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -62,6 +62,7 @@ export function ComposerPermission({ text, title, testId, trigger, onOpen, risky
             root.querySelector<HTMLButtonElement>("button:enabled"))?.focus({ preventScroll: true });
         }
       }}>
+      {hint && <div className="permission-hint">{hint}</div>}
       <PermissionSegments {...props} onChange={mode => {
         panel.current?.hidePopover();
         if (props.value !== mode) props.onChange(mode);

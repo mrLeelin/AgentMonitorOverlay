@@ -162,6 +162,9 @@ export interface ExecutionCard {
 export interface CardModeControl {
   revision: string;
   modes: TaskExecutionMode[];
+  /** A desktop choice awaiting the end of the current turn and its commands. */
+  pending?: TaskExecutionMode;
+  deferred?: boolean;
 }
 
 export interface SessionExecutionStatus {

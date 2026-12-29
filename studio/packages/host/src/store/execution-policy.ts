@@ -29,6 +29,7 @@ export const leadFixedKey = (sessionId: Id) => `execution.lead-fixed:${sessionId
 export type WriteMode = Exclude<ExecutionMode, "read-only">;
 export type ExecutionSource = "project" | "default" | "tree" | "person" | "batch";
 export interface ExecutionGrant {
+  overrideBotDefault?: true;
   runtime?: SessionRuntime;
   scope: string;
   mode: WriteMode;
@@ -181,7 +182,15 @@ function initialRule(store: Store, task: Task, session?: Session, workItemId?: I
   if (task.holderBot && !task.lead) {
     const raw = store.getKv(TASK_EXECUTOR_PREFIX + task.id)?.value;
     const initial = raw ? sessionExecutionMode(JSON.parse(raw).options ?? {}) : undefined;
-    return { mode: narrowerExecutionMode(initial, botMode(store, task.holderBot.id)), source: "default" as const };
+    const current = botMode(store, task.holderBot.id);
+    // Only a scoped, personal card choice may replace the Bot's approval default.
+    // A revoked, transferred or read-only assignment never inherits this exception.
+    if (initial === "standard" && current === "standard" && !store.getKv(holdKey(task.id))) {
+      const grant = rawExecutionGrant(store, task.id);
+      if (grant?.overrideBotDefault && grant.source === "person" && grant.mode === "full" &&
+          (grant.tightenEpoch ?? 0) >= currentTightenEpoch(store, task.workspaceId)) return { mode: "full" as const, source: "default" as const };
+    }
+    return { mode: narrowerExecutionMode(initial, current), source: "default" as const };
   }
   if (saved === "coordinator" || saved === "session" || saved === "legacy") return;
   if (saved === "standard" && session && hasFullBotGrant(store, task, session, workItemId)) return;
@@ -440,7 +449,7 @@ export function relayExecutionLimit(store: Store, sourceId: Id): ExecutionMode |
   if (task.botId) return narrowerExecutionMode(eff.mode, botMode(store, task.botId));
   if (task.lead) return dispatchExecutionRule(store, task, task.workspaceId)?.mode;
   const card = executionGrant(store, sourceId);
-  if (card) return card.mode;
+  if (card) return card.overrideBotDefault ? narrowerExecutionMode(card.mode, "standard") : card.mode;
   if (taskExecutionPermission(store, sourceId) === "workspace-write") return narrowerExecutionMode(eff.mode, "limited");
   // A single-card exception cannot silently become an exception for the new team.
   return narrowerExecutionMode(eff.mode, eff.projectMode);
@@ -487,7 +496,8 @@ function sourceCeiling(store: Store, task: Task): { mode?: ExecutionMode; lock?:
     const grant = rawExecutionGrant(store, origin.id, !!origin.lead);
     const stale = grant && (grant.tightenEpoch ?? 0) < currentTightenEpoch(store, origin.workspaceId);
     const restricted = base.mode === "read-only" || taskExecutionPermission(store, origin.id) === "read-only" || !!store.getKv(holdKey(origin.id)) || stale;
-    const active = restricted ? "read-only" : grant?.mode ?? narrowerExecutionMode(base.mode, base.projectMode);
+    const active = restricted ? "read-only" : grant?.overrideBotDefault ? narrowerExecutionMode(grant.mode, "standard")
+      : grant?.mode ?? narrowerExecutionMode(base.mode, base.projectMode);
     mode = narrowerExecutionMode(mode, narrowerExecutionMode(binding.mode, active));
     if (mode === "read-only") return { mode, lock: origin };
     pending.push(origin);
@@ -560,7 +570,9 @@ export function cardModeCeiling(store: Store, task: Task): ExecutionMode {
   if (task.lead || taskExecutionPermission(store, task.id) !== "workspace-write" ||
       local.lockedByAncestor || local.needsReconfirm || local.mode === "read-only" ||
       (held && held !== "manual" && !canReauthorizeCard(store, task))) return "read-only";
-  const limit = local.source === "task" || local.source === "ancestor" || task.holderBot ? local.mode : undefined;
+  const personalChoice = task.holderBot && local.source === "default" && local.mode === "standard" &&
+    botMode(store, task.holderBot.id) === "standard" && readExecutionPolicy(store).ownerBased;
+  const limit = local.source === "task" || local.source === "ancestor" || task.holderBot && !personalChoice ? local.mode : undefined;
   return narrowerExecutionMode(limit, sourceCeiling(store, task).mode) ?? "full";
 }
 

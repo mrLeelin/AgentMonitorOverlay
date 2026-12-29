@@ -551,11 +551,11 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               )}
               {localLead && (botsEnabled && preferredGroups.length > 0 || !!draft.preferredBotGroupId) && (
                 <label className="draft-pill" title="只有匹配工作且有资格的成员才会被优先推荐，不发群消息">
-                  <select aria-label="优先从群里找人" disabled={busy} className="draft-bot-roster" value={draft.preferredBotGroupId ?? ""}
+                  <select aria-label="优先从团队找人" disabled={busy} className="draft-bot-roster" value={draft.preferredBotGroupId ?? ""}
                     onChange={e => update({ preferredBotGroupId: e.target.value || undefined })}>
-                    <option value="">优先从群里找人（可选）</option>
+                    <option value="">优先从团队找人（可选）</option>
                     {draft.preferredBotGroupId && (!botsEnabled || !preferredGroups.some(g=>g.id===draft.preferredBotGroupId)) &&
-                      <option value={draft.preferredBotGroupId} disabled>原群组不可用，请重新选择</option>}
+                      <option value={draft.preferredBotGroupId} disabled>原团队不可用，请重新选择</option>}
                     {botsEnabled && preferredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                   </select>
                 </label>

@@ -42,7 +42,6 @@
 .rg-group-field { display: flex; align-items: center; gap: 10px; width: min(280px, 100%); color: var(--text-dim); font-size: 12px; }
 .rg-group-field > span { flex: none; }
 .rg-group-field .field { flex: 1; width: 0; font-weight: 600; }
-.settings-page-content[data-layout="wide"] > .settings-page-inner:has(.rg-page) { max-width: none; }
 .settings-modal:has(.rg-page[data-expanded="true"]) {
   width: 100% !important; height: 100% !important;
   .settings-body { grid-template-columns: minmax(0, 1fr); }

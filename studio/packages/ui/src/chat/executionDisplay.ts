@@ -45,6 +45,7 @@ export function executionDisplay(session: Pick<Session, "status" | "options">, a
     : sessionExecutionMode({ permission: id, executionMode: access.workPermission ? undefined : session.options.executionMode });
   const work = access.unavailable ? undefined : access.taskReadOnly || access.needsReconfirm ? "read-only" : access.workMode ?? legacyMode;
   const current = running ? (access.currentVerified === true ? access.currentMode : undefined) : work;
+  const pending = access.cardControl?.pending;
   const different = running && current && work && current !== work && !access.tightening;
   if (lead) return { work, current, label: "主控 · 协调与验收", exception: false, difference: undefined };
   const shown = current;
@@ -55,5 +56,6 @@ export function executionDisplay(session: Pick<Session, "status" | "options">, a
   const exception = access.isException && !access.needsReconfirm && !access.taskReadOnly;
   const suffix = access.needsReconfirm ? " · 待重确认" : !exception || access.tightening || different ? ""
     : shown === "read-only" || !current ? " · 任务例外可写" : " · 例外可写";
-  return { work, current, label: (different ? "本轮 · " : "") + label + suffix, exception, difference: different ? "下次工作使用" + EXECUTION_LABELS[work] : undefined };
+  return { work, current, label: (different || pending && running && current ? "本轮 · " : "") + label + suffix, exception,
+    difference: pending ? "下轮 · " + EXECUTION_LABELS[pending] : different ? "下次工作使用" + EXECUTION_LABELS[work] : undefined };
 }

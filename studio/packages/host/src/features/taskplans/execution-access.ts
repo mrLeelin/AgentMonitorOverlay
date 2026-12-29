@@ -1,7 +1,7 @@
-import { EXECUTION_LABELS, executionModeRank, executionPermissionId, managementRoot, type CardModeControl, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { EXECUTION_LABELS, executionModeRank, executionPermissionId, inTurn, managementRoot, type CardModeControl, type ExecutionBatch, type ExecutionCard, type ExecutionChange, type Id, type Session, type Task, type TaskExecutionMode } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
-import { cardModeCeiling, restrictCardWrites, taskExecutionView, canReauthorizeCard, futureRevoked, rawExecutionGrant, currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
+import { cardModeCeiling, restrictCardWrites, taskExecutionView, canReauthorizeCard, futureRevoked, rawExecutionGrant, currentTightenEpoch, effectiveTaskExecution, executionDigest, executionGrant, executionScope, isExecutionMode, isTaskEffectivelyReadOnly, pendingExecutionCommand, projectExecutionRule, relayExecutionStamp, saveExecutionGrant, type ExecutionGrant, type WriteMode } from "../../store/execution-policy.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { assertProjectAssignment, assignmentPermission, taskExecutor } from "../botdata/data.js";
 
@@ -13,6 +13,8 @@ type Batch = { pending?: Change; last?: Receipt; notice?: string; history?: Exec
 type Target = { card: ExecutionCard; task: Task; sessions: Session[]; profileId?: string; scope?: string; grant?: ExecutionGrant };
 type View = { root: Task; targets: Target[]; store: Batch; tree?: ExecutionGrant; revision: string };
 const batchKey = (id: Id) => `execution.batch:${id}`;
+const nextCardPrefix = "execution.next-card:";
+type NextCard = { sessionId: Id; mode: TaskExecutionMode; scope: string };
 export const executionWaitKey = (id: Id) => "execution.wait:" + id;
 const conflict = (message: string) => new HostError("conflict", message);
 const invalid = (message: string) => new HostError("bad_request", message);
@@ -22,6 +24,8 @@ const scopeChanged = "任务归属、会话或授权已变化，未调整权限�
 /** A change concerns the whole selected set, never a partially applied list. The desktop
  * receives a revision, not a reusable grant. No agent tool can submit these changes. */
 export class ExecutionAccess {
+  private readonly nextCards = new Set<Id>();
+  private checkingCards = false;
   private readonly waiting = new Set<Id>();
   private scheduled?: NodeJS.Immediate;
   constructor(private readonly host: Host, private readonly queue: {
@@ -30,24 +34,26 @@ export class ExecutionAccess {
     update(id: Id, permission: string): void;
   }) {}
 
-  // Only the live main session can request an override. Recheck the exact card and all
-  // other threads on save, so a handoff, an approval or a background job cannot race it.
   cardControl(s: Session): CardModeControl | undefined {
+    return this.cardChoice(s)?.control;
+  }
+
+  private cardChoice(s: Session) {
     const { store, tasks, runtime } = this.host;
     if (!s.taskId || s.kind !== "main" || s.parentId || s.startedBy || s.holderRetired || s.archivedAt ||
-        s.status !== "idle" || s.writer !== "workbench" || s.pendingHandoff || s.runtime === "remote") return;
+        s.status === "completed" || s.writer !== "workbench" || s.pendingHandoff || s.runtime === "remote") return;
     const task = store.getTask(s.taskId);
+    const owner = task && executionScope(store, task);
     if (!task || task.lead || !task.managerTaskId || task.holderSwitch || task.column === "done" ||
         task.workspaceId !== s.workspaceId || taskExecutionPermission(store, task.id) !== "workspace-write" ||
-        !executionScope(store, task) || tasks.hasStartingSession(task.id) || this.queue.starting(task.id) ||
+        !owner || tasks.hasStartingSession(task.id) || this.queue.starting(task.id) ||
         store.getKv(executionWaitKey(task.id))) return;
     const ceiling = cardModeCeiling(store, task);
     if (ceiling === "read-only") return;
     const holder = taskExecutor(store, task.id);
     if (holder && (holder.profileId !== s.profileId || holder.assignment?.mode !== "project")) return;
     const sessions = store.listSessions({ taskId: task.id }).filter(x => !x.archivedAt && !x.holderRetired);
-    if (sessions.some(x => sessionMoving(x) || pendingExecutionCommand(store, x.id) || runtime.hasPendingDispatch?.(x.id) ||
-        x.writer !== "workbench" || x.pendingHandoff || x.goal?.status === "active" || x.wake?.loop || x.wake?.limit ||
+    if (sessions.some(x => x.writer !== "workbench" || x.pendingHandoff || x.goal?.status === "active" || x.wake?.loop || x.wake?.limit ||
         (!x.startedBy && x.kind !== "sub" && (x.runtime !== s.runtime || x.profileId !== s.profileId || x.workspaceId !== task.workspaceId)))) return;
     if (holder) {
       try { assignmentPermission(store, task.id); } catch { return; }
@@ -56,26 +62,51 @@ export class ExecutionAccess {
       executionModeRank(mode) <= executionModeRank(ceiling) && !!executionPermissionId(mode, s.runtime));
     if (modes.length < 2) return;
     const view = taskExecutionView(store, task.id);
-    if (view.tightening || !view.revision || view.inFlight.length) return;
-    return { modes, revision: executionDigest([s.id, view.revision, modes]) };
+    if (view.tightening || !view.revision || view.inFlight.some(x => x.taskId !== task.id)) return;
+    const deferred = sessions.some(x => (inTurn(x.status) && !runtime.betweenTurns?.(x.id)) || pendingExecutionCommand(store, x.id) || runtime.hasPendingDispatch?.(x.id));
+    // The turn, approval and background command ids change while waiting. Bind the
+    // choice to the actual authorization and participating threads instead.
+    const scope = executionDigest([owner, relayExecutionStamp(store, task.id), s.id, modes, holder?.assignment,
+      sessions.map(x => [x.id, x.runtimeRef, x.profileId, x.runtime, x.cwd, x.options.permission, x.options.executionMode, x.options.executionPin])]);
+    const saved = store.getKv(nextCardPrefix + task.id)?.value;
+    const next: NextCard | undefined = saved && JSON.parse(saved);
+    const pending = next?.scope === scope ? next.mode : undefined;
+    const control: CardModeControl = { modes, revision: executionDigest([scope, view.revision, saved]), deferred, pending };
+    return { control, scope };
   }
 
   setCardMode(s: Session, input: { mode?: unknown; revision?: unknown }) {
     const { store } = this.host;
     this.host.transaction(() => {
       const live = store.getSession(s.id);
-      const control = live && this.cardControl(live);
-      if (!live?.taskId || !control || control.revision !== input.revision) throw conflict(scopeChanged);
+      const choice = live && this.cardChoice(live);
+      if (!live?.taskId || !choice || choice.control.revision !== input.revision) throw conflict(scopeChanged);
+      const { control, scope } = choice;
       const mode = control.modes.find(m => m === input.mode);
       if (!mode) throw invalid("当前渠道或执行者不允许此权限。");
       const task = this.host.requireTask(live.taskId);
+      if (control.deferred) {
+        // Batch waits also block approval replies. Keep a single-card choice separate
+        // so that the current turn can finish under exactly its original grant.
+        const active = isTaskEffectivelyReadOnly(store, task.id) ? "read-only" : executionGrant(store, task.id)?.mode;
+        if (active === mode) {
+          store.deleteKv(nextCardPrefix + task.id);
+          this.nextCards.delete(task.id);
+        } else {
+          store.setKv(nextCardPrefix + task.id, JSON.stringify({ sessionId: live.id, mode, scope } satisfies NextCard));
+          this.nextCards.add(task.id);
+        }
+        this.host.publish({ type: "task.upserted", task: store.updateTask(task.id, {}) });
+        return;
+      }
       if (mode === "read-only") {
         restrictCardWrites(store, task);
       } else {
         const permission = executionPermissionId(mode, live.runtime)!;
         const holder = taskExecutor(store, task.id);
-        if (holder) assertProjectAssignment(holder, mode);
-        saveExecutionGrant(store, task, { source: "person", runtime: live.runtime, profileId: live.profileId, mode });
+        const override = holder?.options.executionMode === "standard" && mode === "full";
+        if (holder) assertProjectAssignment(holder, override ? "standard" : mode);
+        saveExecutionGrant(store, task, { source: "person", runtime: live.runtime, profileId: live.profileId, mode, ...(override ? { overrideBotDefault: true } : {}) });
         if (holder) assignmentPermission(store, task.id);
         this.queue.update(task.id, permission);
         for (const thread of store.listSessions({ taskId: task.id })) {
@@ -85,7 +116,49 @@ export class ExecutionAccess {
           this.host.publish({ type: "session.upserted", session: store.updateSession(thread.id, { options }) });
         }
       }
+      store.deleteKv(nextCardPrefix + task.id);
+      this.nextCards.delete(task.id);
       this.host.publish({ type: "task.upserted", task: store.updateTask(task.id, {}) });
+    });
+  }
+
+  private applyNextCard(id: Id) {
+    const { store } = this.host;
+    const saved = store.getKv(nextCardPrefix + id)?.value;
+    if (!saved) { this.nextCards.delete(id); return; }
+    const next = JSON.parse(saved) as NextCard;
+    const session = store.getSession(next.sessionId);
+    const choice = session?.taskId === id && this.cardChoice(session);
+    if (session && choice && choice.scope === next.scope && choice.control.modes.includes(next.mode)) {
+      if (choice.control.deferred) return;
+      try {
+        this.setCardMode(session, { mode: next.mode, revision: choice.control.revision });
+        return;
+      } catch (error) {
+        if (!(error instanceof HostError)) throw error;
+      }
+    }
+    this.nextCards.delete(id);
+    store.deleteKv(nextCardPrefix + id);
+    const task = store.getTask(id);
+    if (task) this.host.publish({ type: "task.upserted", task });
+  }
+
+  checkNextCard(id: Id, sessionId?: Id) {
+    if (!this.nextCards.has(id)) return;
+    const session = sessionId && this.host.store.getSession(sessionId);
+    if (session && inTurn(session.status) && !this.host.runtime.betweenTurns?.(session.id)) return;
+    this.applyNextCard(id);
+    if (this.nextCards.has(id)) throw conflict("本卡权限将在当前回合和后台命令结束后生效，请稍后再开始。");
+  }
+
+  private scheduleCards() {
+    if (this.checkingCards || !this.nextCards.size) return;
+    this.checkingCards = true;
+    queueMicrotask(() => {
+      this.checkingCards = false;
+      if (this.host.stopping || !this.host.store.db.isOpen) return;
+      for (const id of this.nextCards) this.applyNextCard(id);
     });
   }
 
@@ -298,8 +371,13 @@ export class ExecutionAccess {
   }
 
   watch() {
+    for (const row of this.host.store.listKv(nextCardPrefix)) this.nextCards.add(row.key.slice(nextCardPrefix.length));
+    this.scheduleCards();
     for (const row of this.host.store.listKv("execution.wait:")) this.waiting.add(row.value);
     this.host.observe(e => {
+      if (e.type === "session.upserted" && e.session.taskId && this.nextCards.has(e.session.taskId) ||
+          e.type === "task.upserted" || e.type === "settings.updated" || e.type === "bots.changed" ||
+          e.type === "item.updated" && e.item.type === "background") this.scheduleCards();
       if (e.type === "settings.updated" || e.type === "task.upserted" || e.type === "session.upserted" || (e.type === "item.updated" && e.item.type === "background")) this.schedule();
     });
     this.schedule();

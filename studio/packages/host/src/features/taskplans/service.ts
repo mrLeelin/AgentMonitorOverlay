@@ -1217,6 +1217,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   }
 
   assertDependencyExecution(taskId: Id, purpose: MessagePurpose, sessionId?: Id, confirmedEarly?: readonly Id[]): void {
+    this.execution.checkNextCard(taskId, sessionId);
     if (this.store.getKv(executionWaitKey(taskId))) throw new HostError("conflict", "这张卡正在等待整批执行权限生效，请等待本轮结束或取消待生效修改。");
     if (keepsAcceptance(purpose)) return;
     if (this.waitingOnLead(taskId)) throw new HostError("conflict", "同一工作树的主控写入尚未结束，请等本轮及后台命令结束。");

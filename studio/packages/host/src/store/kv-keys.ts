@@ -77,6 +77,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "execution.epoch:", scope: "task", owner: "store/store.ts", what: "任务归属变化时令旧授权失效" },
   { key: "execution.batch:", scope: "task", owner: "features/taskplans/execution-access.ts", what: "执行权限调整预览、等待与撤销回执" },
   { key: "execution.wait:", scope: "task", owner: "features/taskplans/execution-access.ts", what: "等待运行中卡片退出本轮后再应用整批授权" },
+  { key: "execution.next-card:", scope: "task", owner: "features/taskplans/execution-access.ts", what: "本人为单卡下一轮选择的权限及原授权范围" },
   { key: "execution.stopping:", scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "原生回合未确认退出时禁止切换执行授权" },
   { key: "execution.lead-fixed:", scope: "session", owner: "store/execution-policy.ts", what: "主控会话固定只读" },
   { key: "codex-lead-turn:", scope: "session", owner: "store/lead-turn.ts", what: "主控当前写入回合的工作树占用记录" },

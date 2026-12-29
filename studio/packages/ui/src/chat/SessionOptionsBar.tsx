@@ -186,7 +186,7 @@ export function SessionOptionsBar({
   const setPermission = (id: string) => void apply({ ...session.options, permission: id }, "已更新会话权限", undefined, true);
   const cardControl = managed && !session.startedBy && !lead && dispatched ? leadAccess.cardControl : undefined;
   async function selectSessionPermission(permission: string, mode: TaskExecutionMode) {
-    if (!session.taskId || busy || session.status !== "idle") return;
+    if (!session.taskId || busy || (!cardControl && session.status !== "idle")) return;
     setBusy(true);
     try {
       if (managed) {
@@ -475,7 +475,8 @@ export function SessionOptionsBar({
         )}
         </>}
         {(!botChat || managed || lead) && (canChoose ? <ComposerPermission testId="switch-permission" trigger={permissionTrigger} text={permissionLabel}
-          label={managed ? "本卡执行权限" : "本会话执行权限"} value={display.work} disabled={disabled || busy || !choices || session.status !== "idle" || !!leadAccess.tightening}
+          label={managed ? "本卡执行权限" : "本会话执行权限"} value={cardControl?.pending ?? display.work} disabled={disabled || busy || !choices || (!cardControl && session.status !== "idle") || !!leadAccess.tightening}
+          hint={cardControl?.deferred ? "仅改本卡，下轮生效。待审批命令仍需单独处理。" : undefined}
           title={leadAccess.tightening ? leadAccess.tighteningReasons?.join("，") || "正在收紧" : leadAccess.unavailable ?? (effectiveSourceLabel ? `执行权限（${effectiveSourceLabel}）` : "选择执行权限（Alt P）")}
           risky={!!(display.exception || display.current === "full" || !display.current && permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS))}
           onOpen={() => setModelOpen(false)} available={mode => !!supported(mode)}

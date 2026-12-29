@@ -132,10 +132,29 @@ describe("主控文件只读、分配工作与管理任务画布", () => {
     expect(roleCard(service, sessionId)).toContain("task_review_result");
   });
 
+  it("keeps archive tools out of delegated sessions and rechecks cached tools after assignment", async () => {
+    const main = store.getSession(sessionId)!;
+    const delegated = store.createSession({ ...main, id: undefined, startedBy: main.id });
+    const pi = store.createSession({ ...main, id: undefined, runtime: "pi" });
+    const names = ["task_archive", "topic_archive"];
+    for (const session of [delegated, pi]) {
+      expect(amoToolsFor(service, { sessionId: session.id }).filter(t => names.includes(t.name))).toEqual([]);
+    }
+    const cached = amoToolsFor(service, { sessionId }).filter(t => names.includes(t.name));
+    expect(cached).toHaveLength(2);
+    const lead = store.createTask({ title: "管理", workspaceId: main.workspaceId, topicId: store.getTask(taskId)!.topicId, lead: true });
+    store.updateTask(taskId, { managerTaskId: lead.id });
+    for (const tool of cached) {
+      expect(tool.autoApprove).toBe(false);
+      expect((await tool.run({ taskId: lead.id, topicId: lead.topicId })).content[0]?.text).toContain("独立主会话");
+    }
+    expect(store.getTask(lead.id)?.archivedAt).toBeNull();
+  });
+
   it("refuses cached write tools immediately after the task becomes a lead", async () => {
     const cached = amoToolsFor(service, { sessionId });
     store.updateTask(taskId, { lead: true });
-    for (const name of ["session_start", "session_send", "session_archive", "prompt_template_save", "duty_save", "bot_create", "mcp_server_save"]) {
+    for (const name of ["session_start", "session_send", "session_archive", "task_archive", "topic_archive", "prompt_template_save", "duty_save", "bot_create", "bot_folder_create", "bot_folder_move", "mcp_server_save"]) {
       const result = await cached.find((t) => t.name === name)!.run({});
       expect(result.isError, name).toBe(true);
       expect(result.content[0]?.text, name).toContain("待绑定机器人");
