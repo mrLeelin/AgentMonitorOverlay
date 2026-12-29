@@ -207,7 +207,7 @@ it("allows personal work with external messages off but never commissions advice
   expect(host.bots.peerEnabled(host.bots.bot(bot.id))).toBe(false);
   const peer = host.bots.save({ name: "搭档", purpose: "协作", workspaceId: project.id, enabled: true, profileId: bot.profileId, memory: "" });
   const group = host.bots.saveGroup({ name: "协作组", memberIds: [bot.id, peer.id] });
-  await expect(host.bots.post(group.id, { id: "blocked-post", text: "external", targetIds: [bot.id] })).rejects.toThrow("群组成员");
+  await expect(host.bots.post(group.id, { id: "blocked-post", text: "external", targetIds: [bot.id] })).rejects.toThrow("团队成员");
   host.bots.save({ changes: { enabled: false } }, bot.id);
   expect(() => work.homePreview(bot.id, draft)).toThrow("恢复机器人");
 });
@@ -661,6 +661,27 @@ it("reuses the operation and protects the original execution against duplicate r
   expect(store.listSessions({ taskId: one.taskId })[0]?.options.permission).toBe("read-only");
   expect(work.board(bot.id).cards.map(c => c.roles)).toEqual([["execute"]]);
   expect(work.board(bot.id).cards[0]?.executionSessionId).toBe(store.listSessions({ taskId: one.taskId })[0]?.id);
+});
+
+it("projects only current-turn tool metadata onto a local group card", () => {
+  const { bot, store, project, work, task } = fixture();
+  const session = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", profileId: bot.profileId,
+    runtime: "codex", runtimeRef: null, workspaceId: project.id, title: "主会话", status: "running", writer: "workbench", options: {} });
+  const snapshot = () => work.groupCards([task], [task], new Map([[project.id, project.name]]))[0]!.live;
+  const base = { sessionId: session.id, createdAt: session.createdAt };
+  const turn = (id: string) => store.appendItem({ ...base, type: "turn", id, turnId: id, state: "running", startedAt: session.createdAt });
+  turn("live-turn");
+  store.appendItem({ ...base, id: "edit-live", type: "tool", name: "edit", kind: "edit", status: "completed",
+    input: "private input", summary: "private summary", detail: "private output",
+    files: [{ path: "C:\\private\\MainMenu.tsx", change: "update", added: 5, removed: 2, diff: "private diff" }] });
+  expect(snapshot()).toEqual({ sessionId: session.id, startedAt: session.createdAt,
+    tool: { kind: "edit", status: "completed", file: "MainMenu.tsx", changes: { files: 1, added: 5, removed: 2 } } });
+  store.appendItem({ ...base, id: "shell-live", type: "tool", name: "shell", kind: "command", status: "running", summary: "private command" });
+  expect(snapshot()?.tool).toEqual({ kind: "command", status: "running" });
+  turn("following-turn");
+  expect(snapshot()?.tool).toBeUndefined();
+  store.updateSession(session.id, { status: "idle" });
+  expect(snapshot()).toBeUndefined();
 });
 
 it("projects the current Codex plan on the active execution without treating it as delivery progress", async () => {

@@ -20,8 +20,8 @@ test("group discussion carries the selected reply into one managed task and foll
     const url = "/api/bot-groups/" + group.id;
     const board = () => studio.api<GroupWorkBoard>("GET", url + "/work");
     await page.getByTestId("bot-groups-nav").getByRole("button", { name: group.name, exact: true }).click();
-    const room = page.getByRole("region", { name: "Bot 群组" });
-    const input = room.getByRole("textbox", { name: "群组消息" });
+    const room = page.getByRole("region", { name: "Bot 团队" });
+    const input = room.getByRole("textbox", { name: "团队消息" });
     await input.fill("@阿青 先聊聊近防炮的手感，先别开工。");
     await input.press("Enter");
     await expect(room.getByText(idea, { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -57,7 +57,9 @@ test("group discussion carries the selected reply into one managed task and foll
     const original = await firstSession(studio,root.taskId);
     await expect(card.getByRole("button", { name: "追加要求" })).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === original.id)?.status).toBe("idle");
-    await card.getByRole("button", {name:"暂停主控", exact:true}).click();
+    await expect(card.getByText("开工要求 · 已送达")).toHaveCount(0);
+    await card.getByRole("button", {name:"更多任务操作"}).click();
+    await page.getByRole("menuitem", {name:"暂停主控", exact:true}).click();
     await expect(card).toContainText("已派出的子任务会继续运行");
     await card.getByRole("button", {name:"确认暂停主控"}).click();
     await expect(card.getByRole("button", {name:"恢复主控",exact:true})).toBeVisible();
@@ -121,6 +123,7 @@ test("group discussion carries the selected reply into one managed task and foll
     }
     const progress = localCard.locator(".gw-progress");
     await expect(progress.locator("summary")).toContainText("已验收 0/2");
+    await expect(progress.locator("summary")).toContainText("执行进度");
     await expect(progress.getByText("检查机枪反馈")).toBeHidden();
     await progress.locator("summary").click();
     await expect(progress.getByText("检查机枪反馈")).toBeVisible();
@@ -196,8 +199,8 @@ test("two distinct selected replies can start independent work and a model-led t
     const second=await createBot(studio,w,"环境设计");
     const group=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"设计小组",memberIds:[first.id,second.id]});
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
-    const room=page.getByRole("region",{name:"Bot 群组"});
-    const input=room.getByRole("textbox",{name:"群组消息"});
+    const room=page.getByRole("region",{name:"Bot 团队"});
+    const input=room.getByRole("textbox",{name:"团队消息"});
     await input.fill("@everyone 分别提个建议");
     await input.press("Enter");
     const options=room.getByRole("button",{name:"更多回复操作"});
@@ -213,7 +216,10 @@ test("two distinct selected replies can start independent work and a model-led t
       await dialog.getByRole("button",{name:"预览交办"}).click();
       await confirm.getByRole("button",{name:kind==="本地主控"?"确认新建主控":"确认独立执行"}).click();
       const card=room.locator(".bot-group-timeline").getByRole("region",{name:"群内任务 · "+title});
-      await expect(card).toContainText("已送达",{timeout:30_000});
+      await expect(card).toBeVisible({timeout:30_000});
+      await expect.poll(async () => (await studio.api<GroupWorkBoard>("GET", "/api/bot-groups/" + group.id + "/work"))
+        .cards.find(c => c.title === title)?.receipt.state, { timeout: 30_000 }).toBe("delivered");
+      await expect(card.locator(".gw-receipt-line")).toHaveCount(0);
     }
     const tasks=(await snapshot(studio)).tasks;
     expect(tasks.find(t=>t.title==="整理角色检查项")).toMatchObject({holderBot:{id:first.id}});
@@ -221,6 +227,53 @@ test("two distinct selected replies can start independent work and a model-led t
     await expect(page.locator(".toast-close")).toHaveCount(0,{timeout:12000});
     await screenshot(app,"studio","bot-group-work-dual",page);
   } finally {await studio.close();}
+});
+
+test("group cards distinguish one active owner from a team and respect reduced motion", async () => {
+  const studio = await launchStudio();
+  const { page, app } = studio;
+  try {
+    const w = await project(studio, "SuperCards");
+    const lead = await createBot(studio, w, "小码");
+    const reviewer = await createBot(studio, w, "小测");
+    const group = await studio.api<BotGroup>("POST", "/api/bot-groups", { name: "界面设计", memberIds: [lead.id, reviewer.id] });
+    const url = "**/api/bot-groups/" + group.id;
+    const startedAt = new Date(Date.now() - 195000).toISOString();
+    const post: BotGroupPost = { id: "ui", text: "重新设计游戏 UI，先调整主菜单布局。", createdAt: startedAt, targetIds: [], replies: [] };
+    const card: GroupWorkBoard["cards"][number] = {
+      taskId: "menu", title: "重新设计游戏 UI", workspaceId: w.id, ownerId: lead.id, recipientKey: "menu", sources: [{ postId: post.id }],
+      leadControl: { termId: "t", generation: 1, paused: false }, receipt: { taskId: "menu", action: "lead", state: "delivered" },
+      work: { taskId: "menu", title: "重新设计游戏 UI", workspaceId: w.id, project: w.name, column: "doing", formalReview: true,
+        roles: [], activity: "waiting", status: "等待进展", updatedAt: startedAt },
+      steps: [{ taskId: "layout", title: "调整主菜单按钮间距", ownerId: lead.id, activity: "running", status: "执行中",
+        live: { sessionId: "live", startedAt, tool: { kind: "edit", status: "completed", file: "MainMenu.tsx", changes: { files: 1, added: 18, removed: 5 } } } }],
+    };
+    const team = { ...card, taskId: "team", title: "适配窄屏", work: { ...card.work, taskId: "team", title: "适配窄屏" },
+      steps: [{ taskId: "css", title: "调整窄屏布局", ownerId: lead.id, activity: "accepted", status: "验收通过" },
+        { taskId: "test", title: "检查不同分辨率", ownerId: reviewer.id, activity: "running", status: "执行中",
+          live: { sessionId: "verify", startedAt, tool: { kind: "read", status: "running", file: "MainMenu.test.tsx" } } }] } satisfies typeof card;
+    await page.route(url + "/posts", r => r.fulfill({ json: [post] }));
+    await page.route(url + "/work*", r => r.fulfill({ json: { cards: [card, team], targets: [], projects: [] } }));
+    await page.getByTestId("bot-groups-nav").getByRole("button", { name: group.name, exact: true }).click();
+    const timeline = page.locator(".bot-group-timeline");
+    const single = timeline.getByRole("region", { name: "群内任务 · 重新设计游戏 UI" });
+    await expect(single.getByRole("status")).toHaveText("执行中");
+    await expect(single.locator(".gw-progress")).toHaveCount(0);
+    await expect(single.locator(".gw-single-step")).toContainText("调整主菜单按钮间距");
+    await expect(single.locator(".work-live-file")).toContainText("MainMenu.tsx+18 −5");
+    const shared = timeline.getByRole("region", { name: "群内任务 · 适配窄屏" });
+    await expect(shared.getByRole("status")).toHaveText("协作中");
+    await expect(shared.locator("summary")).toContainText("协作进度已验收 1/2");
+    await expect(shared.locator(".work-live")).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const animation = () => single.locator(".work-levels i").first().evaluate(el => getComputedStyle(el).animationName);
+    await expect.poll(animation).toBe("work-level");
+    await screenshot(app, "studio", "bot-group-work-live", page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(animation).toBe("none");
+    await shared.locator("summary").click();
+    await expect(shared.locator(".work-live")).toBeHidden();
+  } finally { await studio.close(); }
 });
 
 test("a named lead is preselected only on an explicit request and the preview retains chosen materials", async () => {
@@ -233,8 +286,8 @@ test("a named lead is preselected only on an explicit request and the preview re
     const second = await createBot(studio,w,"小游");
     const group = await studio.api<BotGroup>("POST","/api/bot-groups",{name:"原型讨论", memberIds:[first.id, second.id]});
     await page.getByTestId("bot-groups-nav").getByRole("button",{ name:group.name, exact:true }).click();
-    const room = page.getByRole("region",{ name:"Bot 群组" });
-    const input = room.getByRole("textbox",{name:"群组消息"});
+    const room = page.getByRole("region",{ name:"Bot 团队" });
+    const input = room.getByRole("textbox",{name:"团队消息"});
     await input.fill("@everyone 先讨论方案，先别开工。");
     await input.press("Enter");
     const adopt = room.getByRole("button",{ name:"更多回复操作" });

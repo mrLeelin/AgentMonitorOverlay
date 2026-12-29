@@ -1549,7 +1549,7 @@ it("shares only this group's history and routes a turn-bound peer question once"
   await host.bots.stopGroupReply(group.id, question.id, beta.id);
   await host.bots.stopGroupReply(group.id, working.id, alpha.id);
   await vi.waitFor(() => expect(host.bots.posts(group.id).find((post) => post.id === working.id)?.replies[0]?.status).toBe("stopped"));
-  await expect(ask(beta.id)).rejects.toThrow("当前群组消息");
+  await expect(ask(beta.id)).rejects.toThrow("当前团队消息");
 });
 
 it("stops only the group reply requested, including a message held behind a different turn", async () => {
@@ -1581,6 +1581,40 @@ it("stops only the group reply requested, including a message held behind a diff
   expect(turns).toHaveLength(2);
 }, 20_000);
 
+it("assigns a group owner by join order and keeps manual choices across old-client updates and reordering", () => {
+  const { host } = start();
+  const a = host.bots.save(input), b = host.bots.save({ ...input, name: "策划" });
+  const group = host.bots.saveGroup({ name: "双人组", memberIds: [a.id, b.id] });
+  expect(group.ownerId).toBe(a.id);
+  expect(host.bots.patchGroup(group.id, { ownerId: b.id }).ownerId).toBe(b.id);
+  for (const ownerId of [null, ""]) expect(host.bots.patchGroup(group.id, { ownerId }).ownerId).toBe(b.id);
+  expect(host.bots.saveGroup({ name: group.name, memberIds: [b.id, a.id] }, group.id).ownerId).toBe(b.id);
+  expect(host.bots.saveGroup({ name: group.name, memberIds: [a.id, b.id] }, group.id).ownerId).toBe(b.id);
+  expect(() => host.bots.patchGroup(group.id, { ownerId: "outsider" })).toThrow("群主必须是团队成员");
+  expect(host.bots.group(group.id).ownerId).toBe(b.id);
+  expect(host.bots.patchGroup(group.id, { memberIds: [a.id] }).ownerId).toBe(a.id);
+});
+
+it("resolves absent and stale group owners on read without rewriting legacy rows, and elects replacements on deletion", async () => {
+  const { host, store } = start();
+  const a = host.bots.save(input), b = host.bots.save({ ...input, name: "策划" });
+  const group = host.bots.saveGroup({ name: "历史团队", memberIds: [a.id, b.id] });
+  for (const ownerId of [undefined, "departed"]) {
+    const data = JSON.stringify({ ...group, ownerId });
+    store.db.prepare("UPDATE studio_bot_groups SET data=? WHERE id=?").run(data, group.id);
+    expect(host.bots.group(group.id).ownerId).toBe(a.id);
+    expect(host.bots.groups()).toEqual([{ ...group, ownerId: a.id }]);
+    expect(store.db.prepare("SELECT data FROM studio_bot_groups WHERE id=?").get(group.id)?.data).toBe(data);
+  }
+  await host.bots.remove(a.id);
+  expect(host.bots.group(group.id)).toMatchObject({ memberIds: [b.id], ownerId: b.id });
+  expect(store.db.prepare("SELECT json_extract(data,'$.ownerId') AS owner FROM studio_bot_groups WHERE id=?").get(group.id)?.owner).toBe(b.id);
+  await host.bots.remove(b.id);
+  expect(host.bots.group(group.id)).toEqual({ id: group.id, name: group.name, memberIds: [] });
+  const c = host.bots.save({ ...input, name: "美术" });
+  expect(host.bots.patchGroup(group.id, { memberIds: [c.id] }).ownerId).toBe(c.id);
+});
+
 it("keeps group identity and rejects member changes together with a conflicting rename", () => {
   const { host } = start();
   const alpha = host.bots.save(input);
@@ -1589,10 +1623,10 @@ it("keeps group identity and rejects member changes together with a conflicting 
   const group = host.bots.saveGroup({ name: "界面设计", memberIds: [alpha.id, beta.id] });
   host.bots.saveGroup({ name: "验收组", memberIds: [alpha.id, gamma.id] });
   const memberIds = [beta.id, gamma.id];
-  expect(() => host.bots.patchGroup(group.id, { name: "验收组", memberIds })).toThrow("已有同名群组");
+  expect(() => host.bots.patchGroup(group.id, { name: "验收组", memberIds })).toThrow("已有同名团队");
   expect(host.bots.groups()).toContainEqual(group);
-  expect(host.bots.patchGroup(group.id, { name: "交互设计", memberIds })).toEqual({ id: group.id, name: "交互设计", memberIds });
-  expect(host.bots.patchGroup(group.id, { name: "体验设计" })).toEqual({ id: group.id, name: "体验设计", memberIds });
+  expect(host.bots.patchGroup(group.id, { name: "交互设计", memberIds })).toEqual({ id: group.id, name: "交互设计", memberIds, ownerId: beta.id });
+  expect(host.bots.patchGroup(group.id, { name: "体验设计" })).toEqual({ id: group.id, name: "体验设计", memberIds, ownerId: beta.id });
 });
 
 it("preserves ordinary group messages, update fields independently and retain historical replies when deleting members", async () => {
@@ -1605,7 +1639,7 @@ it("preserves ordinary group messages, update fields independently and retain hi
   expect(await host.bots.post(group.id, none)).toMatchObject({ ...none, replies: [], dispatchComplete: true });
   expect(await host.bots.post(group.id, none)).toMatchObject({ ...none, replies: [] });
   await expect(host.bots.post(group.id, { ...none, text: "另一个内容" })).rejects.toThrow("编号已用于");
-  await expect(host.bots.post(group.id, { id: "non-member", text: "发给外部", targetIds: [gamma.id] })).rejects.toThrow("已启用的群组成员");
+  await expect(host.bots.post(group.id, { id: "non-member", text: "发给外部", targetIds: [gamma.id] })).rejects.toThrow("已启用的团队成员");
   const { replies: [reply] } = await host.bots.post(group.id, { id: "historic", text: "确认结果", targetIds: [alpha.id] });
   await vi.waitFor(() => expect(host.bots.posts(group.id)[0]?.replies[0]?.status).toBe("completed"));
   expect(host.bots.patch(alpha.id, { name: "首席审核员" })).toMatchObject({ name: "首席审核员", purpose: input.purpose, memory: input.memory });

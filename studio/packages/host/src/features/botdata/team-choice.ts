@@ -15,7 +15,7 @@ function group(store: Store, id: Id): BotGroup | undefined {
 // Only identities are shared. New arrivals do not silently join an existing recommendation.
 export function rememberGroup(store: Store, task: Task, id: Id) {
   const roster = group(store, id);
-  if (!roster || !task.lead || task.managerTaskId) throw new HostError("conflict", "群组已变更或目标不是总主控，请重新选择。");
+  if (!roster || !task.lead || task.managerTaskId) throw new HostError("conflict", "团队已变更或目标不是总主控，请重新选择。");
   store.setKv(preferenceKey(task.id), JSON.stringify({ id, memberIds: roster.memberIds }));
 }
 

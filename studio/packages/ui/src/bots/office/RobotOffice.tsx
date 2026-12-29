@@ -243,7 +243,7 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
           <button aria-pressed={light==="sunset"} aria-label="黄昏灯光" title="下班黄昏" onClick={()=>setLight("sunset")}><Sunset/></button>
           <button aria-pressed={night} aria-label="夜间灯光" title="加班暖夜" onClick={()=>setLight("night")}><Moon/></button>
         </div>}
-        <button aria-label="群组与工位" title="群组与工位" disabled={!connected} onClick={()=>list()}><Users/><span>群组与工位</span><b>{bots.length}</b></button>
+        <button aria-label="团队与工位" title="团队与工位" disabled={!connected} onClick={()=>list()}><Users/><span>团队与工位</span><b>{bots.length}</b></button>
         {available&&<button aria-label="回工位" title="让休息中的员工回工位" onClick={()=>setRest(undefined)}><Monitor/><span>回工位</span></button>}
       </div>
     </header>
@@ -260,7 +260,7 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
       <div className="ro-info">
         {zone>=0?<button onClick={()=>navigate("全景")}><ArrowLeft/>{visible[zone]?.name}</button>:mode==="跟拍"&&focus?
           <button onClick={()=>select(focus.id)}>{face(directory.get(focus.id)!.bot)}{directory.get(focus.id)!.bot.name} · {focus.caption}</button>:
-          <strong>{bots.length} 位机器人 · {groups.length} 个群组</strong>}
+          <strong>{bots.length} 位机器人 · {groups.length} 个团队</strong>}
         {unresolved.length>0&&<div>{(["help","review"] as const).map(s=>{
           const count=unresolved.filter(r=>r.status===s).length;
           return count?<button key={s} data-status={s} onClick={()=>list(s)}>{statusLabels[s]} {count}</button>:null;
@@ -274,8 +274,8 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
       </div>
     </>}
     {(person||drawer)&&<><div className="ro-mask" onClick={close}/>
-      <aside className="ro-panel" role="dialog" aria-label={person?"机器人工位":"群组与工位"}>
-        <div className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"群组与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
+      <aside className="ro-panel" role="dialog" aria-label={person?"机器人工位":"团队与工位"}>
+        <div className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"团队与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
         {person?<><h2>{face(person,38)}{person.name}<small>{statusLabels[directory.get(person.id)!.status]}</small></h2>
           <p>{person.purpose||"暂无职责说明"}</p>
           <TaskModelPill model={modelBadge({profileId:person.profileId,options:{model:person.model??undefined,effort:person.effort??undefined,fast:person.fast??undefined}},state.profiles)}/>
@@ -299,11 +299,11 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
             <button onClick={()=>openStation(person.id,"待办与任务")}>全部工作</button>
             <button disabled={!person.enabled} onClick={()=>setView({kind:"bots",botId:person.id,chat:"empty-home"})}>聊天</button>
           </div>
-          <button className="ro-wide" onClick={()=>list()}>查看群组与工位</button>
+          <button className="ro-wide" onClick={()=>list()}>查看团队与工位</button>
         </>:<>
           {!filter&&<>
-            <p>每位机器人只有一个主工位，可加入多个群组。未入群的成员在公共办公区。走动与休息为动画，工作状态以名牌为准。</p>
-            <button className="ro-wide" onClick={()=>edit("new")}><Plus/>新建群组</button>
+            <p>每位机器人只有一个主工位，可加入多个团队。未加入团队的机器人在公共办公区。走动与休息为动画，工作状态以名牌为准。</p>
+            <button className="ro-wide" onClick={()=>edit("new")}><Plus/>新建团队</button>
             {groups.map(g=><div className="ro-group" key={g.id}>
               <button onClick={()=>setView({kind:"bots",groupId:g.id})}>{g.name} · {g.memberIds.length} 人<ArrowUpRight/></button>
               <button onClick={()=>edit(g.id)}>管理成员</button></div>)}

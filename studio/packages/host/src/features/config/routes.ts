@@ -5,6 +5,7 @@ import { HostError } from "../../core/shared.js";
 import { desktopPlan } from "../../plugins/desktop.js";
 import { robotOfficeLayout } from "../../plugins/robot-office.js";
 import { refsDrive } from "../../plugins/refs-drive.js";
+import { refsStorage } from "../../plugins/refs-storage.js";
 import { policyChangePlan, previewExecutionPolicyChange, saveExecutionPolicy } from "../../store/execution-policy.js";
 import { expireLeadPatches } from "../../store/lead-patches.js";
 
@@ -39,6 +40,7 @@ export function configRoutes(service: HostService): Route[] {
     }),
     route("POST /api/desktop-assistant/plan", ({ body }) => desktopPlan(service.internalPlugins, body)),
     route("POST /api/internal-plugins/robot-office/layout", ({ body }) => robotOfficeLayout(service.internalPlugins, body)),
+    route("POST /api/internal-plugins/refs-storage", ({ body }) => refsStorage(service.internalPlugins, service.store, body)),
     route("POST /api/internal-plugins/refs-drive", ({ body }) => refsDrive(service.internalPlugins, body,
       (letter, release, id) => service.worktrees.assertVolumeIdle(letter, release, id))),
     route("POST /api/external-plugins/preview", ({ body }) => service.externalPlugins.preview(body)),

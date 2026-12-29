@@ -1070,6 +1070,8 @@ export type HostEvent = { seq: number } & (
   | { type: "plane.bot.changed"; itemId: Id; taskId: Id | null; rootTaskId?: Id | null }
   | { type: "bot-files.changed"; botId: Id }
   | { type: "bot.notification"; botId: Id; botName: string; notice: "approval" | "completed" | "failed" }
+  | { type: "bot-folders.changed" }
+  | { type: "bot-library.changed" }
   | { type: "bot-groups.changed" }
   | { type: "bot-group-posts.changed"; groupId: Id }
   | { type: "workspace.upserted"; workspace: Workspace }

@@ -483,4 +483,39 @@ export const MIGRATIONS: readonly Migration[] = [
   `,
   // 67: Freeze the development checkout at intake, independently of Unity verification.
   teamSchema[67],
+  // Shared entries outlive their contributors and source groups. Project deletion cascades only its own rows.
+  `
+  CREATE TABLE IF NOT EXISTS studio_library (
+    id TEXT PRIMARY KEY, workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, title TEXT NOT NULL, title_key TEXT NOT NULL, state TEXT NOT NULL,
+    version INTEGER NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL,
+    candidate TEXT, summary TEXT NOT NULL, source TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS library_title ON studio_library(kind,ifnull(workspace_id,''),title_key);
+  CREATE INDEX IF NOT EXISTS library_scope ON studio_library(workspace_id,kind,updated_at);
+  CREATE TABLE IF NOT EXISTS studio_library_versions (
+    entry TEXT NOT NULL REFERENCES studio_library(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(entry,version)
+  );
+  CREATE TABLE IF NOT EXISTS studio_library_members (
+    entry TEXT NOT NULL REFERENCES studio_library(id) ON DELETE CASCADE,
+    bot TEXT NOT NULL REFERENCES studio_bots(id) ON DELETE CASCADE, PRIMARY KEY(entry,bot)
+  );
+  CREATE TABLE IF NOT EXISTS studio_library_terms (
+    term TEXT NOT NULL, entry TEXT NOT NULL REFERENCES studio_library(id) ON DELETE CASCADE,
+    weight INTEGER NOT NULL, PRIMARY KEY(term,entry)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS library_terms_entry ON studio_library_terms(entry);
+  CREATE TABLE IF NOT EXISTS studio_library_recording (workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE);
+  `,
+  // Kept separate for workspaces that already created the first library tables.
+  `
+  CREATE TABLE IF NOT EXISTS studio_library_origins (
+    entry TEXT NOT NULL REFERENCES studio_library(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL, post_id TEXT NOT NULL,
+    PRIMARY KEY(group_id,post_id,entry)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS library_origins_entry ON studio_library_origins(entry);
+  CREATE INDEX IF NOT EXISTS library_conflicts ON studio_library(workspace_id,title_key) WHERE state='conflict' AND kind='knowledge';
+  `,
 ];

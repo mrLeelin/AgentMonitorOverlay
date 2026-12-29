@@ -165,7 +165,7 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
       </header>
       <div className="bot-team-tools">
         <label className="bot-team-search"><Search aria-hidden="true" />
-          <input type="search" aria-label="搜索机器人和群组" placeholder="搜索机器人或群组" title="搜索名称、职责、模型或群组" value={search} onChange={event => setSearch(event.target.value)} />
+          <input type="search" aria-label="搜索机器人和团队" placeholder="搜索机器人或团队" title="搜索名称、职责、模型或团队" value={search} onChange={event => setSearch(event.target.value)} />
           {search && <button type="button" className="bot-icon-button" aria-label="清空搜索" onClick={() => setSearch("")}><X /></button>}
         </label>
       </div>
@@ -195,13 +195,13 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
               </span>
             </button>)}
           {!shown.length && <div className="bot-team-empty">
-            {noMatches ? "没有匹配的机器人或群组" : !bots.length ? "还没有机器人" : "当前筛选下没有机器人"}
+            {noMatches ? "没有匹配的机器人或团队" : !bots.length ? "还没有机器人" : "当前筛选下没有机器人"}
             {(term || filter !== "全部") && <button type="button" className="link-btn" onClick={() => { setSearch(""); setFilter("全部"); }}>清除筛选</button>}
           </div>}
         </section>
-        <section className="bot-team-groups" aria-label="协作群组">
-          <header><h3>协作群组 <span>{matchingTeams.length}</span></h3>
-            <button className="bot-icon-button" type="button" title="新建群组" aria-label="新建群组" disabled={online === false} onClick={() => setEditing("new")}><Plus /></button>
+        <section className="bot-team-groups" aria-label="协作团队">
+          <header><h3>协作团队 <span>{matchingTeams.length}</span></h3>
+            <button className="bot-icon-button" type="button" title="新建团队" aria-label="新建团队" disabled={online === false} onClick={() => setEditing("new")}><Plus /></button>
           </header>
           {matchingTeams.map(({group, members}) => {
             const names = members.map(bot => bot.name).join("、");
@@ -213,7 +213,7 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
               <button type="button" className="bot-icon-button" disabled={online === false} title="管理成员" aria-label={`管理成员 ${group.name}`} onClick={() => setEditing(group)}><Users /></button>
             </div>;
           })}
-          {!matchingTeams.length && <div className="bot-team-empty">{term ? "没有匹配的群组" : "暂无群组"}</div>}
+          {!matchingTeams.length && <div className="bot-team-empty">{term ? "没有匹配的团队" : "暂无团队"}</div>}
         </section>
       </div>
     </aside>

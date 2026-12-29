@@ -14,15 +14,17 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
   onAdopt?: (selection: GroupSelection) => void; onContinue?: (text: string, ids: string[]) => void; reload(): void;
 }) {
   const [stopping, setStopping] = useState(false);
-  const { stopped, issue } = root.coordination!;
+  const { stopped, issue, organized, acting, directReply, hostId } = root.coordination!;
   const summary = stages.find(p => p.coordination?.stage === "summary");
   const result = summary?.replies.find(r => r.status === "completed" && r.result?.trim());
   const answer = result?.result;
   const mode = suggestedMode(root.coordination!, answer);
   const review = stages.find(p => p.coordination?.stage === "review");
   const active = !stopped && !issue && !answer;
-  const status = issue ? "未完成" : stopped ? "已停止" : answer ? "方案已汇总" : summary ? "汇总中" : review ? "交叉补充中" : "收集意见中";
-  const details = stages.filter(p => p !== summary);
+  const solo = organized && root.targetIds.length === 1;
+  const status = issue ? "未完成" : stopped ? "已停止" : answer ? solo ? "已回复" : "方案已汇总" :
+    solo ? directReply ? "回复中" : "正在分析" : summary ? "汇总中" : review ? "交叉补充中" : "收集意见中";
+  const details = stages.filter(p => p !== summary && (!organized || p.replies.length > 0));
   const count = details.flatMap(p => p.replies).filter(r => r.status === "completed").length;
   async function stop() {
     setStopping(true);
@@ -39,13 +41,16 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
   }
   return <section className="gc-panel" aria-label="群聊协作进度">
     <header><MessagesSquare size={16}/><strong>{coordinationLabels[mode]}</strong><span role="status">{status}</span>
+      {organized && <span>{acting ? "临时代管" : directReply ? "点名回复" : "自动组织"}</span>}
+      {organized && active && identity(hostId)}
       {active && <button type="button" className="link-btn" disabled={stopping} onClick={() => void stop()}>{stopping ? "正在停止…" : "停止讨论"}</button>}
     </header>
     {details.length > 0 && <details>
       <summary><ChevronRight size={14}/>讨论过程 · {count} 条意见</summary>
       {details.map(p => <div key={p.id} className="gc-stage">
         <strong>{p.coordination?.stage === "review" ? "交叉补充" : "成员意见"}</strong>
-        {p.targetIds.map(id => {
+        {organized && p.coordination?.stage === "review" && <p>{p.text}</p>}
+        {(organized ? p.replies.map(r => r.botId) : p.targetIds).map(id => {
           const reply = p.replies.find(r => r.botId === id);
           return <div key={id}>
             <div className="gc-line">{identity(id, reply?.botName)}<small>{reply ? BOT_REQUEST_STATUS[reply.status] : active ? "等待中" : "未执行"}</small></div>
@@ -56,7 +61,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     </details>}
     {issue && <p className="form-error" role="alert">{issue}</p>}
     {summary && result && answer && <>
-      <div className="gc-line">{identity(result.botId, result.botName)}<small>汇总</small></div>
+      <div className="gc-line">{identity(result.botId, result.botName)}<small>{solo ? "回复" : "汇总"}</small></div>
       <Markdown source={answer}/>
       {!stopped && !issue && <footer>
         {onAdopt && members.some(b => b.id === result.botId) && <button type="button" className="btn-primary small" onClick={() => onAdopt({

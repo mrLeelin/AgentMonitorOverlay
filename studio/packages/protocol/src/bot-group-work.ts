@@ -28,6 +28,12 @@ export interface DiscussionDraft {
 export interface GroupWorkSource { postId: Id; replyId?: Id }
 
 export interface GroupWorkDraft {
+  /** One send from the composer. Bind the displayed rule, user message and any accepted summary. */
+  autoStart?: "direct" | "plan";
+  /** A deliberate one-click assignment from the group composer. */
+  direct?: boolean;
+  /** Explicitly authorize this one preview in a review-only group. */
+  once?: boolean;
   /** Explicitly confirmed at preview. Applies only to a new lead from a completed group summary. */
   coordination?: "collaborate" | "relay";
   operationId: Id;
@@ -59,7 +65,7 @@ export interface GroupWorkReceipt {
 }
 
 /** Local task status only. Never forward child reports, notes or conversations into a group message. */
-export type GroupWorkStep = Pick<BotWorkCard, "taskId" | "title" | "ownerId" | "owner" | "activity" | "status"> & {
+export type GroupWorkStep = Pick<BotWorkCard, "taskId" | "title" | "ownerId" | "owner" | "activity" | "status" | "live"> & {
   recheck?: string;
 };
 
@@ -74,7 +80,8 @@ export interface GroupWorkCard extends GroupWorkTarget {
 export interface GroupWorkBoard {
   cards: GroupWorkCard[];
   /** Sent only while choosing where to work. Not a list of projects shared with the group. */
-  projects: { id: Id; name: string; eligible: Id[]; workers: Id[] }[];
+  projects: { id: Id; name: string; eligible: Id[]; workers: Id[]; access?:Record<Id,import("./execution-permissions.js").ExecutionMode|"unavailable">;
+    autoLeads?: Id[] }[];
   targets: GroupWorkTarget[];
 }
 

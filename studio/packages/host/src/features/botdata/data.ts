@@ -169,6 +169,12 @@ export function assignmentPermission(store: Store, taskId: Id | null) {
   if (!grant && executor.runtime === "codex" && !order && executor.assignment.mode === "project" && taskExecutionPermission(store, taskId) === "workspace-write") {
     throw new HostError("conflict", "本卡执行授权已失效，不能沿用机器人的项目权限。请在电脑端重新核对持卡人。");
   }
+  if (grant?.overrideBotDefault && grant.source === "person" && grant.mode === "full" &&
+      grant.profileId === executor.profileId && grant.runtime && grant.runtime === (executor.runtime ?? "codex") && current.executionMode === "standard" &&
+      live.options.executionMode === "standard" && live.assignment.mode === "project" && !order &&
+      effectiveTaskExecution(store, taskId).mode === "full") {
+    return executionPermissionId("full", grant.runtime);
+  }
   if (grant) assertProjectAssignment(live, grant.mode);
   if (order && executor.runtime === "codex") return "workspace-write";
   const limit = effectiveTaskExecution(store, taskId).mode;

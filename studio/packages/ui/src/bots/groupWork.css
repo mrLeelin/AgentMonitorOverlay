@@ -149,18 +149,74 @@
 .gw-card-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .gw-card button { gap: 4px; flex: none; font-size: 12px; cursor: pointer; }
 .gw-open-task { color: var(--primary); }
+.gw-card-body { grid-template-columns: minmax(0, 1fr); }
+.gw-team-count { margin-left: auto; }
+.gw-card .gw-single-step { background: none; border: none; padding: 2px 0; min-width: 0; color: var(--text-dim); text-align: left; overflow-wrap: anywhere; }
+.gw-single-step > svg { flex: none; }
+.gw-single-step:hover { color: var(--primary); }
+.gw-card .gw-open-task { background: color-mix(in srgb, var(--primary) 9%, var(--panel)); border-color: color-mix(in srgb, var(--primary) 30%, var(--border)); }
 
 /* 侧栏「关联任务」紧凑卡 */
-.gw-related { border-top: 1px solid var(--divider); padding-top: 14px; margin-top: 16px; }
-.gw-related .gw-card { margin: 9px 0 0; border-radius: 10px; box-shadow: none; }
-.gw-related .gw-card > header { padding: 8px 10px; gap: 6px; }
+.gw-related { border-top: 1px solid var(--divider); padding-top: 16px; margin-top: 0; }
+.gw-related-list { display: flex; flex-direction: column; gap: 10px; }
+.gw-related .gw-card {
+  margin: 0; border-radius: 10px; box-shadow: none;
+  background: var(--panel-raised); border: 1px solid var(--border);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.gw-related .gw-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+.gw-related .gw-card > header {
+  padding: 11px 12px 6px; gap: 8px; align-items: flex-start;
+  background: transparent; border-bottom: 0;
+}
+.gw-related .gw-card[data-activity="review"] > header,
+.gw-related .gw-card[data-activity="error"] > header { background: transparent; }
 .gw-related .gw-card-icon, .gw-related .gw-card p, .gw-related .gw-receipt-line { display: none; }
-.gw-related .gw-card > header > strong { font-size: 12.5px; }
-.gw-related .gw-card-status { padding: 2px 6px; font-size: 10.5px; }
-.gw-related .gw-card-body { padding: 8px 10px; }
-.gw-related .gw-card > footer { padding: 7px 10px; }
-.gw-related .gw-card-actions { width: 100%; justify-content: space-between; margin-left: 0; }
-.gw-related .gw-meta { gap: 5px; font-size: 11px; }
+.gw-related .gw-card > header > strong {
+  font-size: 13px; font-weight: 600; line-height: 1.4;
+  white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.gw-related .gw-card-status {
+  padding: 2px 7px; font-size: 10.5px; line-height: 1.4; margin-top: 1px;
+}
+.gw-card[data-activity="running"] .gw-card-status {
+  color: var(--running-text, var(--running));
+  background: color-mix(in srgb, var(--running) 12%, transparent);
+  border-color: color-mix(in srgb, var(--running) 28%, transparent);
+}
+.gw-related .gw-card-body { padding: 2px 12px 10px; gap: 9px; }
+.gw-related .gw-meta { gap: 8px; font-size: 11.5px; align-items: center; }
+.gw-related .gw-project-chip {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-size: 11.5px; color: var(--text-dim); gap: 4px;
+}
+.gw-related .gw-project-chip > svg { color: var(--text-faint); }
+.gw-related .gw-person { gap: 5px; font-size: 11.5px; color: var(--text-dim); font-weight: 500; }
+.gw-related .gw-card > footer {
+  padding: 5px 8px; background: transparent; border-top: 1px solid var(--divider);
+}
+.gw-related .gw-card .gw-card-actions {
+  width: 100%; justify-content: flex-start; align-items: center; gap: 2px; margin-left: 0; flex-wrap: wrap;
+}
+.gw-related .gw-card .gw-card-actions .btn-ghost.small {
+  height: 26px; padding: 0 5px; gap: 3px; border-radius: 6px; font-size: 11px; font-weight: 500;
+  border-color: transparent; background: transparent; color: var(--text-dim); white-space: nowrap;
+}
+.gw-related .gw-card .gw-card-actions .btn-ghost.small:hover:not(:disabled) {
+  background: var(--chip); color: var(--text); border-color: transparent;
+}
+.gw-related .gw-card .gw-card-actions .gw-open-task {
+  margin-left: auto; color: var(--primary); font-weight: 550;
+}
+.gw-related .gw-card .gw-card-actions .gw-open-task:hover:not(:disabled) {
+  color: var(--primary-hover); background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.gw-related .gw-card .gw-card-actions .btn-primary.small {
+  height: 26px; padding: 0 8px; border-radius: 6px; font-size: 11px;
+}
 
 /* ── 给主控追加要求（悬浮定向指令卡） ── */
 .gw-follow {

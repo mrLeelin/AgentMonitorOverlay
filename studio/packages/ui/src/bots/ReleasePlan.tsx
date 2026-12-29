@@ -4,6 +4,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type Rea
 import { type ReleaseDelegationRoutes, type ReleaseProgress, type Session, type SessionItem } from "@amo-studio/protocol";
 import { call } from "../host/client.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { ActivityLine } from "./WorkActivity.js";
 import type { LeadDirectory } from "./LeadAppointment.js";
 import { pinScroll } from "../lib/scrollPin.js";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
@@ -104,7 +105,8 @@ export function useChatCollaboration(directory:LeadDirectory|undefined,session:S
   }
   const jumpBar=active && status && !visible && <div className="chat-collaboration collaboration-jump" data-tone={status.tone}>
     <button type="button" className="collaboration-pill" onClick={locate}>
-      <CornerUpLeft size={14} aria-hidden/>定位协作<span>{status.label}</span>已验收 {status.count}/{status.steps.length}
+      <CornerUpLeft size={14} aria-hidden/>{status.shared?"定位协作":"定位任务"}<span>{status.label}</span>
+      {status.steps.length>1 && <span>已验收 {status.count}/{status.steps.length}</span>}
     </button>
   </div>;
   return {send,command,busy,cards:session?cards:undefined,jumpBar};
@@ -117,7 +119,9 @@ function CollaborationProgress({row,directory,busy,act,session,track}:{session:S
   const {bots,tasks,topics,onTask,onCanvas}=directory;
   const {request:r,stopped}=row;
   const panelId=useId();
-  const {steps,current,count,complete,tone,label,error,canRetry}=collaborationStatus(row);
+  const {steps,current,count,complete,tone,label,error,canRetry,shared}=collaborationStatus(row);
+  const subject=shared?"协作":"执行";
+  const tally=steps.length>1 ? `已验收 ${count}/${steps.length}` : "";
   const {canvasTopicId,showManager}=collaborationLinks(row,session,tasks,topics);
   const [open,setOpen]=useState(!complete && !stopped);
   const [confirmStop,setConfirmStop]=useState(false);
@@ -130,18 +134,18 @@ function CollaborationProgress({row,directory,busy,act,session,track}:{session:S
     const name=bot?.name??"成员不可用";
     return <span className="bot-identity" title={name}><BotAvatar botId={bot?.id} name={name} avatar={bot?.avatar} size={size}/><span>{name}</span></span>;
   }
-  return <section ref={track} tabIndex={-1} className="chat-collaboration collaboration-card" aria-label="协作进度" data-tone={tone} data-operation={row.operation}>
+  return <section ref={track} tabIndex={-1} className="chat-collaboration collaboration-card" aria-label={subject+"进度"} data-tone={tone} data-operation={row.operation}>
     <button type="button" className="collaboration-trigger" aria-expanded={open} aria-controls={panelId}
-      aria-label={`${open?"收起":"展开"}协作详情 · ${label} · 已验收 ${count}/${steps.length}`} onClick={()=>{setOpen(!open);setConfirmStop(false);}}>
-      <strong>协作任务</strong>
-      <span className="collaboration-state" role="status"><Icon size={14} aria-hidden/>{tone!=="done" && label}
-        <span className="collaboration-count">已验收 {count}/{steps.length}</span>
+      aria-label={`${open?"收起":"展开"}${subject}详情 · ${label}${tally?" · "+tally:""}`} onClick={()=>{setOpen(!open);setConfirmStop(false);}}>
+      <strong>{shared?"协作任务":"任务进度"}</strong>
+      <span className="collaboration-state" role="status"><Icon size={14} aria-hidden/>{(tone!=="done" || !tally) && label}
+        {tally && <span className="collaboration-count">{tally}</span>}
       </span>
       <span className="collaboration-toggle">{open?"收起":"详情"}<ChevronDown size={14} aria-hidden/></span>
     </button>
     {!open && stopped && error && <p className="collaboration-stop-note">{error}</p>}
     {open && <div id={panelId}>
-      <div className="collaboration-meter">{steps.map(s=><span key={s.role} data-tone={s.tone}/>)}</div>
+      {tally && <div className="collaboration-meter">{steps.map(s=><span key={s.role} data-tone={s.tone}/>)}</div>}
       <div className="collaboration-body">
         {error && <p className="collaboration-reason" role={stopped?"status":"alert"}>{error}</p>}
         {steps.map(({role,stage,tone:state,label:status,detail},i)=>{
@@ -160,6 +164,7 @@ function CollaborationProgress({row,directory,busy,act,session,track}:{session:S
             {job ? <button type="button" className="collaboration-work" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><span>{title}</span></button> :
               <div className="collaboration-work">{title}</div>}
             {detail && detail!==error && <p className="collaboration-reason">{detail}</p>}
+            {state === "running" && !error && !stopped && stage?.live && <ActivityLine live={stage.live} clock/>}
             {stage?.evidence && <details><summary>验证证据</summary><pre>{stage.evidence}</pre></details>}
           </div>;
         })}

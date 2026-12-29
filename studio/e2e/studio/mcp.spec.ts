@@ -105,7 +105,7 @@ test("bot_create asks before saving and updates the live Bot list", async () => 
     const before = await bots();
     await api("POST", "/api/tasks", {
       title, workspaceId: ws.id,
-      firstSession: { profileId, text: `[[mcp: bot_create ${JSON.stringify({ name, purpose, currentProject: true })}]]` },
+      firstSession: { profileId, options: { permission: profileId === "codex-mock" ? "workspace-write" : "default" }, text: `[[mcp: bot_create ${JSON.stringify({ name, purpose, currentProject: true })}]]` },
     });
     const back = page.getByRole("button", { name: "返回看板" });
     if (await back.isVisible()) await back.click();
@@ -133,6 +133,53 @@ test("bot_create asks before saving and updates the live Bot list", async () => 
     expect(dropped).toBe(before.length ? 1 : 0);
     await screenshot(app, "studio", "bot-create-receipt-" + profileId, page);
   }
+});
+
+test("bot folders migrate once and follow approved MCP changes in the live sidebar", async () => {
+  studio = await launchStudio();
+  const { page, api, app } = studio;
+  const ws = await api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const project = await api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Deck") });
+  const bot = await api<{ id: string }>("POST", "/api/bots", {
+    name: "关卡策划", purpose: "检查关卡", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true,
+  });
+  await page.evaluate(id => localStorage.setItem("amo.bots.folders", JSON.stringify([
+    { id: "old", name: "关卡", color: "#123456", botIds: [id], collapsed: true },
+  ])), bot.id);
+  await page.reload();
+  const nav = page.getByTestId("bots-nav");
+  const old = nav.getByRole("button", { name: /关卡\s*1/ });
+  await expect(old).toHaveAttribute("aria-expanded", "false");
+  await old.click();
+  await expect(nav.getByRole("button", { name: "关卡策划", exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bot-folder-imported", page);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("amo.bots.folders"))).toBeNull();
+  for (const [tool, args, status] of [
+    ["bot_create", { name: "卡牌策划", purpose: "核对卡牌", project: project.name, workProjects: [project.id], permission: "read-only" }, "created"],
+    ["bot_folder_create", { name: "卡牌组" }, "created"],
+    ["bot_folder_move", { bot: "卡牌策划", folder: "卡牌组" }, "moved"],
+  ] as const) {
+    const title = "验证 " + tool;
+    await api("POST", "/api/tasks", { title, workspaceId: ws.id, firstSession: {
+      profileId: "codex-mock", options: { permission: "workspace-write" }, text: `[[mcp: ${tool} ${JSON.stringify(args)}]]`,
+    } });
+    const back = page.getByRole("button", { name: "返回看板" });
+    if (await back.isVisible()) await back.click();
+    await page.getByTestId("task-card").filter({ hasText: title }).click();
+    const card = page.getByTestId("approval").last();
+    await expect(card).toContainText(tool, { timeout: 20_000 });
+    await card.getByRole("button", { name: "批准" }).click();
+    await expect(page.getByTestId("msg-agent").last()).toContainText(status);
+  }
+  const group = nav.locator(".bot-nav-folder").filter({ hasText: "卡牌组" });
+  await expect(group.getByRole("button", { name: "卡牌策划", exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bot-folder-mcp", page);
+  await group.getByRole("button", { name: /卡牌组/ }).click();
+  await expect(group.getByRole("button", { name: "卡牌策划", exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(group.getByRole("button", { name: /卡牌组/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(old).toHaveAttribute("aria-expanded", "true");
+  await screenshot(app, "studio", "bot-folder-reopened", page);
 });
 
 test("canvas changes from Codex and Claude sessions wait for the person's approval", async () => {

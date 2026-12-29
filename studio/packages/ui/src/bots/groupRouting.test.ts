@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { DEFAULT_BOT_PREFERENCES, type StudioBot } from "@amo-studio/protocol";
-import { groupReplyTargets, inferCoordination, suggestedMode } from "./groupRouting.js";
+import { canDiscuss, groupReplyRoute, groupReplyTargets, inferCoordination, projectAllows, suggestedMode } from "./groupRouting.js";
 
 it("uses the summary recommendation only for automatic planning and never upgrades a discussion", () => {
   const recommendation = "建议方式：接力\n先处理，再检查。";
@@ -22,6 +22,53 @@ const bot = (id: string, name: string, enabled = true): StudioBot => ({
   id, name, enabled, profileId: "mock", workspaceId: null, taskId: null, homeSessionId: null, purpose: "", memory: "",
 });
 const members = [bot("a", "审核员"), bot("b", "审核员2"), bot("c", "Build Bot"), bot("d", "已暂停", false), { ...bot("e", "不收消息"), preferences: { ...DEFAULT_BOT_PREFERENCES, receiveMessages: false } }];
+
+const auto = { project: false, ownerId: "b", workEnabled: true, method: "auto", mode: "auto",
+  profiles: [{ id: "mock", label: "测试", runtime: "codex", provider: null, model: null }] } as const;
+
+it("delegates recipient selection even without a routing keyword and never broadcasts a suggestion", () => {
+  expect(groupReplyRoute("增加进入战斗的 Timeline，UI 不像游戏。", members, auto)).toMatchObject({ organize: "discuss", targets: [] });
+  expect(groupReplyRoute("大家一起讨论一下布局", members, auto)).toMatchObject({ organize: "discuss", choice: "auto", targets: [] });
+  expect(groupReplyRoute("讨论清楚再实现", members, auto)).toMatchObject({ organize: "collaborate", targets: [] });
+  expect(groupReplyRoute("谢谢", members, auto)).toMatchObject({ organize: "discuss", targets: [] });
+});
+
+it("isolates project discussions from previous manual settings and preserves exact mentions", () => {
+  const project = { ...auto, project: true, mode: "all", method: "relay" } as const;
+  expect(groupReplyRoute("当前进展？", members, project)).toMatchObject({ organize: "discuss", targets: [] });
+  expect(groupReplyRoute("@审核员2 看看界面", members, project)).toMatchObject({ organize: "discuss", targets: ["b"] });
+  expect(groupReplyRoute("@审核员 检查，然后 @Build Bot 验证", members, project)).toMatchObject({ organize: "relay", targets: ["a","c"] });
+  expect(groupReplyRoute("@everyone 一起看看", members, project)).toMatchObject({ organize: "discuss", targets: ["a","b","c"] });
+  expect(groupReplyRoute("@已暂停 看看", members, project).missing).toBe(true);
+  expect(groupReplyRoute("@审核员 @不收消息 看看", members, project).missing).toBe(true);
+});
+
+it("keeps a normal follow-up in its existing session without carrying tools into a project discussion", () => {
+  const thread={...auto,ordinaryThread:true};
+  expect(groupReplyRoute("你能看到另一位吗？",members,thread)).toMatchObject({organize:undefined,targets:["b"]});
+  expect(groupReplyRoute("大家一起讨论一下布局",members,thread)).toMatchObject({organize:"discuss",targets:[]});
+  expect(groupReplyRoute("你能看到另一位吗？",members,{...thread,project:true})).toMatchObject({organize:"discuss",targets:[]});
+});
+
+it("keeps manual routes and the ordinary owner fallback available outside project collaboration", () => {
+  expect(groupReplyRoute("看看", members, { ...auto, mode: "bot:c" })).toMatchObject({ organize: undefined, targets: ["c"] });
+  expect(groupReplyRoute("看看", members, { ...auto, mode: "mentions" })).toMatchObject({ organize: undefined, targets: [] });
+  expect(groupReplyRoute("看看", members, { ...auto, profiles: [] })).toMatchObject({ organize: undefined, targets: ["b"] });
+  expect(groupReplyRoute("看看", members, { ...auto, method: "plain" })).toMatchObject({ organize: undefined, targets: ["b"] });
+  expect(groupReplyRoute("大家一起讨论", members, { ...auto, workEnabled: false })).toMatchObject({ organize: undefined, targets: ["b"] });
+  expect(groupReplyRoute("@审核员 看看", members, auto)).toMatchObject({ organize: undefined, targets: ["a"] });
+});
+
+it("checks channel and project eligibility before sending a batch", () => {
+  const candidate = bot("b","审核员");
+  const project = {id:"p", name:"Demo", autoRecord:false, allowedBotIds:["b"]};
+  expect(projectAllows(candidate, project)).toBe(true);
+  expect(projectAllows(candidate, { ...project, allowedBotIds:["a"] })).toBe(false);
+  expect(projectAllows({ ...candidate, preferences:{...DEFAULT_BOT_PREFERENCES, workProjectIds:[]} }, project)).toBe(false);
+  expect(canDiscuss(candidate, auto.profiles)).toBe(true);
+  expect(canDiscuss(candidate, [{ ...auto.profiles[0], hidden:true }])).toBe(false);
+  expect(canDiscuss({ ...candidate, preferences:{...DEFAULT_BOT_PREFERENCES, allowPeerCollaboration:false} }, auto.profiles)).toBe(false);
+});
 
 it("uses the reply preference for plain messages", () => {
   expect(groupReplyTargets("请检查日志。", members, "bot:b")).toEqual(["b"]);

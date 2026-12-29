@@ -60,7 +60,7 @@ export function DesktopNav({ pc, hub, settings, edit }: { pc: Connection; hub: H
       {section("project","项目")}
       {section("topic","专题", personal && has(pc,"organize") ? () => edit("topic") : undefined)}
       {showBots && section("bot","机器人", createBots ? () => edit("bot") : undefined)}
-      {showBots && section("group","机器人群组", createBots ? () => edit("group") : undefined)}
+      {showBots && section("group","机器人团队", createBots ? () => edit("group") : undefined)}
     </div>
     <div className="pc-nav-bottom">
       <button type="button" className="nav-row" onClick={desk.manage}><MonitorCog size={16}/><span className="name">设备与授权</span></button>

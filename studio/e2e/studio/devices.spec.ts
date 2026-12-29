@@ -217,7 +217,7 @@ test("personal workbench: switch grant, navigate three projects, topic chats, bo
     await a.getByRole("button",{name:"我的设备",exact:true}).click();
     await expect(a.getByText("保存权限")).toBeDisabled();
     await a.getByLabel(/我确认这是我的设备/).check();
-    for(const name of ["机器人派工和群组消息","配置机器人和群组","管理任务、专题与事项","历史分支、操作与差异","交付验收与决策"])await a.getByLabel(name,{exact:true}).check();
+    for(const name of ["机器人派工和团队消息","配置机器人和团队","管理任务、专题与事项","历史分支、操作与差异","交付验收与决策"])await a.getByLabel(name,{exact:true}).check();
     await screenshot(host.app,"studio","devices-personal",host.page);
     await a.getByText("保存权限").click();
     await expect(b.getByText("PhoneQA",{exact:true})).toBeVisible({timeout:16000});
@@ -274,11 +274,11 @@ test("personal workbench: switch grant, navigate three projects, topic chats, bo
     await back();
     await host.api("POST","/api/bots",{name:"二号助手",profileId:"codex-mock",purpose:"测试",memory:"",workspaceId:demo.id,enabled:true});
     await expect(b.getByText("二号助手",{exact:true})).toBeVisible({timeout:12000});
-    await tap("创建机器人群组");
-    await b.getByLabel("群组名称").fill("验收组");
+    await tap("创建机器人团队");
+    await b.getByLabel("团队名称").fill("验收组");
     await b.getByLabel("二号助手",{exact:true}).check();
     await b.getByLabel("手机验收助手",{exact:true}).check();
-    await tap("保存群组");
+    await tap("保存团队");
     await expect(nav.getByText("验收组",{exact:true})).toBeVisible();
     await snap("bots");
     await open("验收组");

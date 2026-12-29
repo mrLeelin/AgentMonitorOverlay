@@ -21,10 +21,10 @@ test("lead picks a preferred group, refreshes an obsolete group, then delegates 
     await fillDraftTitle(page,"近防炮验证");
     await page.getByLabel("第一句话").fill("先整理一份手感检查清单");
     await page.getByTestId("draft-lead").check();
-    const picker=page.getByLabel("优先从群里找人");
+    const picker=page.getByLabel("优先从团队找人");
     await picker.selectOption(group.id);
     await studio.api("DELETE","/api/bot-groups/"+group.id);
-    await expect(picker).toContainText("原群组不可用");
+    await expect(picker).toContainText("原团队不可用");
     await picker.selectOption("");
     const next=await make();
     await picker.selectOption(next.id);

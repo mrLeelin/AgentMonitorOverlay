@@ -70,10 +70,10 @@ function DiscussionDialog({link,origin,original,image,close}:{link:HostLink;orig
       </div>
       <aside className="gw-studio-rail" aria-label="讨论对象">
         <label className="gw-label"><span>讨论群</span><select className="field" value={group?.id ?? ""} disabled={busy || !!ready} onChange={e=>{pick(e.target.value); choose([]);}}>
-          <option value="" disabled>选择群组</option>
+          <option value="" disabled>选择团队</option>
           {groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
         </select></label>
-        {!groups.length && <small>请先在机器人侧栏创建群组。</small>}
+        {!groups.length && <small>请先点击侧栏「机器人团队」旁的加号创建团队。</small>}
         {group && <div className="gw-rail-section gw-rail-grow"><span className="gw-rail-heading">邀请谁回复</span>
           <div className="gw-scroll gw-check-list">{members.map(b=><label key={b.id} className="gw-tree">
             <input type="checkbox" disabled={busy || !!ready} checked={ids.includes(b.id)} onChange={e=>choose(e.target.checked?[...ids,b.id]:ids.filter(id=>id!==b.id))}/>

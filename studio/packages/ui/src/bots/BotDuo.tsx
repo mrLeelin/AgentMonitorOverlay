@@ -31,15 +31,15 @@ export function BotDuo({ link, bots, groups, initialIds, onGroup, onBusy, onInvi
     if (busy || !ready || !groupName.trim() || nameTaken) return;
     setBusy(true); setError("");
     try {
-      const saved = await call(link, "POST /api/bot-groups", {}, { name: groupName.trim(), memberIds: ids });
+      const saved = await call(link, "POST /api/bot-groups", {}, { name: groupName.trim(), memberIds: ids, startWithPlan:true });
       if (mounted.current) onGroup(saved.id);
     } catch (err) { setError(failure(err)); }
     finally { setBusy(false); }
   }
   const existing = groups.filter(group => group.memberIds.includes(initialIds[0]!));
   return <div className="station-groups">
-    <section className="bot-duo orbit-pane"><h3><UserPlus/>创建群组</h3>
-    <div className="duo-roster" aria-label="小队成员" role="group">
+    <section className="bot-duo orbit-pane"><h3><UserPlus/>创建团队</h3>
+    <div className="duo-roster" aria-label="团队成员" role="group">
       {ids.map(id => {
         const bot = byId.get(id);
         const title = bot?.name ?? "机器人";
@@ -50,20 +50,20 @@ export function BotDuo({ link, bots, groups, initialIds, onGroup, onBusy, onInvi
         </div>;
       })}
     </div>
-    {ids.length < 30 && bots.some(bot => !ids.includes(bot.id)) && <select className="field" aria-label="添加小队成员" value="" disabled={busy} onChange={event => setIds([...ids, event.target.value])}>
+    {ids.length < 30 && bots.some(bot => !ids.includes(bot.id)) && <select className="field" aria-label="添加团队成员" value="" disabled={busy} onChange={event => setIds([...ids, event.target.value])}>
       <option value="" disabled>＋ 添加成员</option>
       {bots.filter(bot => !ids.includes(bot.id)).map(bot => <option key={bot.id} value={bot.id} disabled={!acceptsBotMessages(bot)}>{bot.name}{unavailable(bot) && ` · ${unavailable(bot)}`}</option>)}
     </select>}
     {!ready && <p className={ids.length < 2 ? "settings-hint" : "form-error"}>请选择 2 至 30 位可以接收消息的机器人。</p>}
-    <label>群组名称<input disabled={busy} className="field" value={groupName} maxLength={40} onChange={event => setName(event.target.value)} /></label>
-      {nameTaken && <p>已有同名群组，创建新小队请换个名称。</p>}
+    <label>团队名称<input disabled={busy} className="field" value={groupName} maxLength={40} onChange={event => setName(event.target.value)} /></label>
+      {nameTaken && <p>已有同名团队，请换个名称。</p>}
     {error && <div role="alert" className="form-error">{error}</div>}
     <div className="duo-row duo-footer">
       <button className="btn-primary" type="button" disabled={busy || !ready || !groupName.trim() || nameTaken}
         onClick={() => void createGroup()}>创建并打开群聊</button>
     </div>
     </section>
-    <section className="orbit-pane"><h3><Users/>群组 <small>{existing.length} 个</small></h3>
+    <section className="orbit-pane"><h3><Users/>团队 <small>{existing.length} 个</small></h3>
       {existing.map(group => <div key={group.id} className="station-group">
         <button type="button" className="station-row" aria-label={`打开 ${group.name}`} disabled={busy} onClick={() => onGroup(group.id)}>
           <span>{group.name}</span><small>{group.memberIds.length} 人 · 打开</small>
@@ -71,7 +71,7 @@ export function BotDuo({ link, bots, groups, initialIds, onGroup, onBusy, onInvi
         <p>{group.memberIds.map(id => byId.get(id)?.name ?? "已移除").join("、")}</p>
         {onInvite && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onInvite(group.memberIds)}>分别发消息</button>}
       </div>)}
-      {!existing.length && <p className="settings-hint">还没有群组。创建后，可以在这里打开群聊或分别发消息。</p>}
+      {!existing.length && <p className="settings-hint">还没有团队。创建后，可以在这里打开群聊或分别发消息。</p>}
     </section>
   </div>;
 }

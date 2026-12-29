@@ -80,9 +80,9 @@ test("avatars open the right station without opening the card, selecting a membe
     await nav.getByRole("button", { name: `打开${lead.name}的主聊天` }).click();
     await checkHome(lead);
     await fold.click();
-    await page.getByTestId("bot-groups-nav").getByRole("button", { name: "新建群聊", exact: true }).click();
-    const group = page.getByRole("dialog", { name: "新建群组" });
-    await group.getByLabel("群组名称").fill("复核小组");
+    await page.getByTestId("bot-groups-nav").getByRole("button", { name: "新建团队", exact: true }).click();
+    const group = page.getByRole("dialog", { name: "新建团队" });
+    await group.getByLabel("团队名称").fill("复核小组");
     for (const bot of [peer, lead]) {
       const avatar = face(group, bot);
       await portrait(avatar, bot);
@@ -93,7 +93,7 @@ test("avatars open the right station without opening the card, selecting a membe
       await expect(panel).toHaveCount(1);
       await close();
       await expect(group.getByRole("checkbox", { name: bot.name })).not.toBeChecked();
-      await expect(group.getByLabel("群组名称")).toHaveValue("复核小组");
+      await expect(group.getByLabel("团队名称")).toHaveValue("复核小组");
     }
     await group.getByRole("button", { name: "取消" }).click();
     await face(chat, lead).click();
@@ -105,7 +105,7 @@ test("avatars open the right station without opening the card, selecting a membe
     await desktop.locator(".robot-desktop-bar .bot-avatar").click();
     await check(lead);
     await panel.getByRole("button", { name: "群聊", exact: true }).click();
-    await panel.getByLabel("添加小队成员").selectOption(peer.id);
+    await panel.getByLabel("添加团队成员").selectOption(peer.id);
     await face(panel.locator(".duo-roster"), peer).click();
     await expect(panel).toHaveCount(2);
     await expect(panel.last().locator(".station-portrait strong")).toHaveText(peer.name);

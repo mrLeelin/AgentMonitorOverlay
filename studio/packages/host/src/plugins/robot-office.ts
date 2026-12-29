@@ -24,13 +24,13 @@ export const robotOfficeOperations = {
 
 export const robotOfficePlugin = {
   id: "robot-office", name: "3D 机器人办公室", version: "1.0.0", apiVersion: 1,
-  description: "在机器人团队总览中按群组查看工位和工作状态。停用后回到普通总览，机器人继续工作。",
+  description: "在机器人团队总览中按团队查看工位和工作状态。停用后回到普通总览，机器人继续工作。",
   permissions: ["office.layout"], operations: ["office.arrange"], tools: [], events: [],
 } as const satisfies PluginRegistration;
 
 export async function robotOfficeLayout(manager: InternalPluginManager, body: unknown): Promise<RobotOfficeLayout> {
   const parsed = request.safeParse(body);
-  if (!parsed.success) throw new HostError("bad_request", "请检查办公室成员和群组编号。");
+  if (!parsed.success) throw new HostError("bad_request", "请检查办公室成员和团队编号。");
   const { members } = parsed.data;
   const pending = new Map(members.map(member => [member.id, member]));
   if (pending.size !== members.length) throw new HostError("bad_request", "办公室成员编号重复。");
@@ -42,7 +42,7 @@ export async function robotOfficeLayout(manager: InternalPluginManager, body: un
     const member = pending.get(id);
     if (!member || (member.groups.length ? !member.groups.includes(group) : group !== "") ||
         member.previous && member.groups.includes(member.previous) && group !== member.previous)
-      throw new HostError("runtime_error", "办公室工位与群组成员不匹配。");
+      throw new HostError("runtime_error", "办公室工位与团队成员不匹配。");
     pending.delete(id);
   }
   if (pending.size) throw new HostError("runtime_error", "办公室工位缺少成员。");

@@ -38,6 +38,79 @@ function delayedReply() {
   return { promise, resolve };
 }
 
+const automatic = { id: "auto", text: "需要增加进入战斗的 Timeline，整套 UI 也不像游戏", organize: "discuss", targetIds: [] };
+
+it("lets only the chair select speakers, reuses the answer as the summary and never replays a retry", async () => {
+  const { host, runtime, group, input, a, b, posts } = setup();
+  const c = host.bots.save({ ...input, name: "客户端" });
+  const d = host.bots.save({ ...input, name: "未邀请" });
+  host.bots.patchGroup(group.id, { memberIds: [a.id,b.id,c.id,d.id] });
+  const model = vi.spyOn(runtime, "replyOnly").mockImplementation(async ({text}) => {
+    const { 候选成员, 成员, 已有意见 } = JSON.parse(text);
+    if (候选成员) return '{"invite":[1,2]}';
+    return 已有意见.length ? "最终方案" : 成员 + "独立建议";
+  });
+  await Promise.all([host.bots.post(group.id, automatic),host.bots.post(group.id, automatic)]);
+  await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("最终方案"));
+  expect(posts().map(p => p.coordination?.stage)).toEqual(["summary","input"]);
+  expect(posts()[1]?.replies.map(r => r.botId)).toEqual([b.id,c.id]);
+  expect((await host.bots.post(group.id, automatic)).targetIds).toEqual([a.id,b.id,c.id]);
+  expect(model.mock.calls.map(([args]) => JSON.parse(args.text).已有意见.length)).toEqual([0,0,0,2]);
+  expect(model.mock.calls.map(([args]) => JSON.parse(args.text).成员)).toEqual([a.name,b.name,c.name,a.name]);
+  expect(JSON.stringify(posts())).not.toContain("invite");
+  expect(model.mock.calls.map(([args]) => args.text).join("")).not.toContain("私人记忆");
+  await expect(host.bots.post(group.id, {...automatic, targetIds:[a.id]})).rejects.toThrow("消息编号");
+  await expect(host.bots.post(group.id, {...automatic, organize:undefined})).rejects.toThrow("消息编号");
+});
+
+it("addresses only one disagreement to one invited speaker and caps the discussion", async () => {
+  const { host, runtime, group, input, a, b, posts } = setup();
+  const c = host.bots.save({ ...input, name: "客户端" });
+  host.bots.patchGroup(group.id, { memberIds:[a.id,b.id,c.id] });
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"invite":[1,2]}')
+    .mockResolvedValueOnce("不允许跳过").mockResolvedValueOnce("应允许跳过")
+    .mockResolvedValueOnce('{"ask":2,"question":"跳过如何重置状态？"}').mockResolvedValueOnce("恢复镜头").mockResolvedValueOnce("最终方案");
+  await host.bots.post(group.id, automatic);
+  await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("最终方案"));
+  expect(model).toHaveBeenCalledTimes(6);
+  expect(posts()[1]).toMatchObject({ coordination:{stage:"review"}, targetIds:[c.id], text:expect.stringContaining("跳过如何重置状态") });
+  expect(posts()[0]?.replies[0]?.botId).toBe(a.id);
+});
+
+it("skips acknowledgements, routes names directly and falls back temporarily if the owner opts out", async () => {
+  const { host, runtime, group, input, a, b, posts } = setup();
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValue("直接回答");
+  await host.bots.post(group.id, {...automatic, text:"好的，谢谢！"});
+  expect(model).not.toHaveBeenCalled();
+  expect(posts()[0]?.targetIds).toEqual([]);
+  await host.bots.post(group.id, {...automatic,id:"one",text:"@测试 怎么测？",targetIds:[b.id]});
+  await host.bots.post(group.id, {...automatic,id:"two",text:"测试，这里怎么测？"});
+  await vi.waitFor(() => expect(posts().filter(p=>p.coordination?.stage==="summary" && p.replies[0]?.result)).toHaveLength(2));
+  host.bots.save({...input,enabled:false},a.id);
+  await host.bots.post(group.id, {...automatic,id:"three"});
+  await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("直接回答"));
+  expect(posts()[1]?.coordination).toMatchObject({acting:true,hostId:b.id});
+  expect(host.bots.group(group.id).ownerId).toBe(a.id);
+  await expect(host.bots.post(group.id, {...automatic,id:"disabled",text:"@设计 看看"})).rejects.toThrow("被提及");
+  expect(model.mock.calls.map(([args])=>JSON.parse(args.text).成员)).toEqual([b.name,b.name,b.name]);
+});
+
+it("rejects invalid invitations, a revoked candidate and late routing after stop without waking anyone else", async () => {
+  const { host, runtime, group, input, b, posts } = setup();
+  const waiting = delayedReply();
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"invite":[99]}').mockImplementation(()=>waiting.promise);
+  await host.bots.post(group.id, automatic);
+  await vi.waitFor(()=>expect(posts()[0]?.coordination?.stopped).toBe(true));
+  await host.bots.post(group.id, {...automatic,id:"stop"});
+  host.bots.stopCoordination(group.id,"stop");
+  await host.bots.post(group.id, {...automatic,id:"revoke"});
+  host.bots.save({...input,name:b.name,enabled:false},b.id);
+  waiting.resolve('{"invite":[1]}');
+  await vi.waitFor(()=>expect(posts().every(p=>p.coordination?.stopped)).toBe(true));
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(posts().flatMap(p=>p.replies)).toEqual([]);
+});
+
 it("runs an isolated round, one independent critique and a host summary exactly once, with reusable completed sources", async () => {
   const { host, runtime, group, post, posts, a, b } = setup();
   const reply = vi.spyOn(runtime, "replyOnly").mockImplementation(async ({ text }) => {

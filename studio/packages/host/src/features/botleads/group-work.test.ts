@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlin
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
-import type { GroupWorkDraft, ModelProfile, StudioBot, Workspace } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, groupSendDecision, type GroupWorkDraft, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -106,6 +106,106 @@ function checkoutFixture() {
   } });
   return { workspace, limit, git };
 }
+
+function autoTeam(mode: "plan" | "direct", workspace = project) {
+  for (const bot of [first, lead]) host.bots.save({ ...bot, executionMode: "full" }, bot.id);
+  const policy = { mode, workspaceId: workspace.id };
+  host.bots.patchGroup(groupId, { ownerId: lead.id, policy });
+  const candidates = () => board().projects.find(p => p.id === workspace.id)!.autoLeads;
+  const send = (operationId: string, text: string) => {
+    const result = groupSendDecision(text, policy, board().projects, [first, lead], host.bots.posts(groupId));
+    if (result.action !== "work") throw new Error("Expected an actionable user instruction");
+    return { operationId, autoStart: mode, workspaceId: result.workspaceId, text,
+      sources: [{ postId: operationId }, ...(result.source ? [result.source] : [])],
+      target: { action: "lead", botId: result.nominee ?? candidates()![0]!, title: result.title, useWorktree: true },
+    } satisfies GroupWorkDraft;
+  };
+  return { candidates, send };
+}
+
+it("starts one isolated lead for a clear instruction and replays the same send without posting twice", async () => {
+  const { workspace, limit } = checkoutFixture();
+  limit(8);
+  const { candidates, send } = autoTeam("direct", workspace);
+  expect(candidates()).toEqual([lead.id, first.id]);
+  const d = send("auto-direct", "请实现战斗入场动画");
+  const request = { ...d, revision: preview(d).revision };
+  expect(host.bots.posts(groupId)).toEqual([]);
+  const [one, two] = await Promise.all([group().submit(request), group().submit(request)]);
+  expect(two.taskId).toBe(one.taskId);
+  expect(readTaskCheckoutMode(store, one.taskId)).toBe("sparse");
+  expect(board().cards).toMatchObject([{ taskId: one.taskId, ownerId: lead.id, title: d.text, workspaceId: workspace.id }]);
+  expect(host.bots.posts(groupId)).toMatchObject([{ id: d.operationId, text: d.text, targetIds: [], scope: { workspaceId: workspace.id } }]);
+  await expect(group().submit({ ...request, text: "请实现另一个功能" })).rejects.toThrow();
+  expect(store.listTasks().filter(t => t.lead)).toHaveLength(1);
+}, 35_000);
+
+it("binds approval to the newest completed project summary and consumes it only once across windows", async () => {
+  const { workspace, limit } = checkoutFixture();
+  limit(8);
+  const { send } = autoTeam("plan", workspace);
+  vi.spyOn(host.runtime, "replyOnly").mockResolvedValue("入场时展示双方阵容。");
+  const discuss = async (id: string) => {
+    await host.bots.post(groupId, { id, targetIds: [lead.id], text: "先讨论战斗入场动画" });
+    await vi.waitFor(() => expect(host.bots.posts(groupId).find(p => p.rootPostId === id && p.coordination?.stage === "summary")?.replies[0]?.status).toBe("completed"));
+    return send("approve-" + id, "就按这个方案做");
+  };
+  const prior = await discuss("first");
+  const stale = preview(prior);
+  const current = await discuss("second");
+  await expect(group().submit({ ...prior, revision: stale.revision })).rejects.toThrow(/最新方案/);
+  const [anchor, summary] = current.sources;
+  expect(summary).toMatchObject({ replyId: expect.any(String) });
+  for (const sources of [[anchor!], [anchor!, { postId: summary!.postId }], [anchor!, { postId: "second", replyId: "forged" }]])
+    expect(() => preview({ ...current, sources })).toThrow(/最新方案/);
+  expect(() => preview({ ...current, workspaceId: project.id })).toThrow(/项目/);
+  expect(() => preview({ ...current, text: "实现战斗入场动画", sources: [anchor!] })).toThrow(/讨论/);
+  expect(board().cards).toHaveLength(0);
+  const approval = preview(current);
+  expect(approval.message).toContain("入场时展示双方阵容。");
+  const other = send("another-window", current.text);
+  const revision = preview(other).revision;
+  const receipt = await group().submit({ ...current, revision: approval.revision });
+  expect((await group().submit({ ...current, revision: approval.revision })).taskId).toBe(receipt.taskId);
+  store.updateTask(receipt.taskId, { title: "已更名的任务" });
+  await expect(group().submit({ ...other, revision })).rejects.toThrow();
+  expect(() => preview({ ...current, operationId: "manual", autoStart: undefined, sources: [summary!] })).toThrow(/已经交办/);
+  expect(board().cards).toHaveLength(1);
+  expect(host.bots.posts(groupId).filter(p => p.text === current.text).map(p => p.id)).toEqual([current.operationId]);
+}, 35_000);
+
+it("rechecks the automatic lead after permission and manual-only changes without posting a stale instruction", async () => {
+  const { candidates, send } = autoTeam("direct");
+  const d = send("recheck", "修复卡牌重复显示");
+  const revision = preview(d).revision;
+  host.bots.save({ ...lead, executionMode: "read-only" }, lead.id);
+  expect(candidates()).toEqual([first.id]);
+  await expect(group().submit({ ...d, revision })).rejects.toThrow(/执行权限/);
+  const fallback = send("fallback", d.text);
+  expect(preview(fallback).botId).toBe(first.id);
+  host.bots.save({ ...first, executionMode: "full", preferences: { ...DEFAULT_BOT_PREFERENCES, manualAssignmentOnly: true } }, first.id);
+  expect(candidates()).toEqual([]);
+  expect(() => preview(fallback)).toThrow(/带队成员/);
+  expect(host.bots.posts(groupId)).toEqual([]);
+  expect(board().cards).toEqual([]);
+});
+
+it("rejects fabricated auto-starts for discussion, changed group rules, forged anchors and different work targets", async () => {
+  const { send } = autoTeam("direct");
+  const d = send("guard", "实现战斗入场动画");
+  const revision = preview(d).revision;
+  for (const text of ["如果实现战斗入场动画呢？", "先讨论，别开工", "他说「实现战斗入场动画」", "就按这个方案做"])
+    expect(() => preview({ ...d, text, target: { ...d.target, title: text } })).toThrow(/讨论|方案/);
+  for (const change of [{ autoStart: "plan" }, { direct: true }, { sources: [{ postId: "foreign" }] },
+    { target: { ...d.target, useWorktree: false } }, { target: { ...d.target, title: "另一项任务" } },
+    { target: { ...d.target, botId: first.id } }] as const)
+    expect(() => group().preview({ ...d, ...change })).toThrow();
+  host.bots.patchGroup(groupId, { policy: { mode: "review", workspaceId: project.id } });
+  await expect(group().submit({ ...d, revision })).rejects.toThrow();
+  expect(() => preview({ ...d, once: true })).toThrow();
+  expect(host.bots.posts(groupId)).toEqual([]);
+  expect(store.listTasks().filter(t => t.lead)).toHaveLength(0);
+});
 
 it.each(["lead", "local"] as const)("preflights %s group worktrees and revalidates the preview before saving", async action => {
   const d = await note(action);

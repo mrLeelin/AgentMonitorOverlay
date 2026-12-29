@@ -64,7 +64,7 @@ export function when(time:string) {
   return d.toDateString()===now.toDateString()?"昨天":(d.getMonth()+1)+"月"+d.getDate()+"日";
 }
 
-export const permissions={send:"发送和回答",create:"新建任务与会话",stop:"停止会话",approve:"审批操作",files:"会话图片",details:"分支与操作明细",documents:"项目文件预览",manage:"管理会话与模型",organize:"任务和专题管理",dispatch:"机器人派工与群发",configureBots:"配置机器人与群组",reviewWork:"交付与决策",upload:"发送附件",source:"源码与 Git",board:"画布批注",screen:"窗口截图",reading:"阅读接力"};
+export const permissions={send:"发送和回答",create:"新建任务与会话",stop:"停止会话",approve:"审批操作",files:"会话图片",details:"分支与操作明细",documents:"项目文件预览",manage:"管理会话与模型",organize:"任务和专题管理",dispatch:"机器人派工与群发",configureBots:"配置机器人与团队",reviewWork:"交付与决策",upload:"发送附件",source:"源码与 Git",board:"画布批注",screen:"窗口截图",reading:"阅读接力"};
 export type Kind="task"|"project"|"topic"|"bot"|"group";
 export const boardLabels={todo:"待办",doing:"进行中",review:"待审阅",done:"完成"};
 export interface CardFields {

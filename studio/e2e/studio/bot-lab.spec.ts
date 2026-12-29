@@ -671,7 +671,7 @@ test("sends individual messages once and keeps the group view separate",async()=
     await shot("invite-sent");
     await btn("返回草稿").click();
     await btn("群聊").click();
-    await expect(panel.getByLabel("群组名称")).toBeVisible();
+    await expect(panel.getByLabel("团队名称")).toBeVisible();
     expect(await requests()).toHaveLength(1);
   } finally { await s.close(); }
 });

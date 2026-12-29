@@ -86,6 +86,17 @@ export type BotFollowWhen = keyof typeof BOT_FOLLOW_WHEN;
 
 export interface BotWorkProject { id: Id; name: string; description?: string }
 export interface BotWorkTopic { id: Id; title: string; workspaceIds: Id[] }
+/** Local display only. Never send tool inputs, output, diffs or directories to a collaboration card. */
+export interface WorkActivity {
+  sessionId: Id;
+  startedAt?: Timestamp;
+  tool?: {
+    kind: import("./entities.js").ToolKind;
+    status: import("./entities.js").ToolStatus;
+    file?: string;
+    changes?: { files: number; added: number; removed: number };
+  };
+}
 export interface BotWorkCard {
   taskId: Id;
   title: string;
@@ -107,6 +118,7 @@ export interface BotWorkCard {
   updatedAt: Timestamp;
   /** Only a live turn has a start time. A task's last edit is not its elapsed time. */
   runningSince?: Timestamp;
+  live?: WorkActivity;
   acceptedAt?: Timestamp;
   /** A single current independent execution, never a managed card or a follower. */
   executionSessionId?: Id;

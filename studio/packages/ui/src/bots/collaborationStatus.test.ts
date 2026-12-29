@@ -11,6 +11,15 @@ function row(...statuses:string[]):ReleaseProgress {
   };
 }
 
+it("uses assigned roles rather than unrelated member slots to identify collaboration",()=>{
+  const single=row("已验收");
+  single.request.jobs=undefined;
+  single.request.members={fix:"a",git:"b",publish:"c"};
+  single.stages[0]!.role="fix";
+  expect(collaborationStatus(single)).toMatchObject({shared:false,label:"任务已验收"});
+  expect(collaborationStatus(row("正在执行","待启动"))).toMatchObject({shared:true});
+});
+
 it("shows the active step and keeps upstream acceptance separate from running",()=>{
   expect(collaborationStatus({...row(),queued:true})).toMatchObject({label:"本轮结束后自动派卡",tone:"queued",current:-1,canRetry:false});
   const first=collaborationStatus(row("正在执行","等待上一步验收。"));

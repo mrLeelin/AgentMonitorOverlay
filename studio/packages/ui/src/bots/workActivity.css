@@ -1,0 +1,23 @@
+.work-live { display: grid; gap: 4px; min-width: 0; font-size: 13px; font-weight: 400; color: var(--text); line-height: 1.55; }
+.work-live-line, .work-live-file, .work-elapsed, .work-levels { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.work-live-line > span:nth-child(2), .work-live-file > span:first-of-type { overflow-wrap: anywhere; min-width: 0; }
+.work-live-line:has(time) { flex-wrap: wrap; }
+.work-live-file { margin-left: 24px; flex-wrap: wrap; color: var(--text-dim); font: 12px/1.5 var(--font-code); }
+.work-live-file svg { color: var(--primary); flex: none; }
+.work-live-diff { color: var(--running-text, var(--running)); white-space: nowrap; }
+.work-live-diff span { color: var(--error); }
+.work-elapsed { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; gap: 5px; }
+.work-live .work-elapsed { margin-left: auto; }
+.work-levels { height: 17px; width: 17px; flex: none; gap: 1.5px; color: var(--running-text, var(--running)); }
+.work-levels i { width: 2px; height: 16px; background: currentColor; border-radius: 2px; }
+.work-levels i:nth-child(odd) { height: 11px; }
+@media (prefers-reduced-motion: no-preference) {
+  .work-levels i { animation: work-level .9s ease-in-out infinite alternate; }
+  .work-levels i:nth-child(2) { animation-delay: -.38s; }
+  .work-levels i:nth-child(3) { animation-delay: -.76s; }
+  .work-levels i:nth-child(4) { animation-delay: -1.14s; }
+  .work-levels i:nth-child(5) { animation-delay: -1.52s; }
+  .gw-card[data-live=true] .gw-card-status::before { animation: work-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes work-level { from { transform: scaleY(.28); } to { transform: scaleY(1); } }
+@keyframes work-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 18%, transparent); } }

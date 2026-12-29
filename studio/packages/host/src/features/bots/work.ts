@@ -1,4 +1,5 @@
 import { captureOrigin, freezeBrief, repairChecks } from "../botdata/task-brief.js";
+import { workActivitySnapshot } from "./work-activity.js";
 import { parseTestScope, setTaskOwnership } from "../../store/task-ownership.js";
 import { createHash, randomUUID } from "node:crypto";
 import { TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
@@ -649,6 +650,11 @@ export class BotWork {
     const visible = new Map(tasks.filter(t => !t.archivedAt && !t.remote && !t.botId && projects.has(t.workspaceId)).map(t => [t.id, t]));
     const cards = roots.map(t => this.card(null, t, projects.get(t.workspaceId)!, { starts: [], follows: [] }, tasks, visible, groups.get(t.id) ?? []));
     this.addProgress(cards, groups);
+    for (const card of cards) {
+      if (card.activity !== "running") continue;
+      const running = groups.get(card.taskId)?.filter(s => s.status === "running");
+      if (running?.length === 1) card.live = workActivitySnapshot(this.store, running[0]!);
+    }
     return cards;
   }
 

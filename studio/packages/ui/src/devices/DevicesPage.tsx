@@ -5,7 +5,7 @@ import { ComputerList } from "./ComputerList.js";
 import "./devices.css";
 import { type Bridge, reason } from "./model.js";
 
-const rights = {send:"发送消息和回答问题", create:"新建并执行任务", approve:"审批操作", stop:"停止会话", files:"查看会话图片", details:"历史分支、操作与差异", documents:"预览引用的项目文件",manage:"管理会话与型号、强度",organize:"管理任务、专题与事项",dispatch:"机器人派工和群组消息",configureBots:"配置机器人和群组",reviewWork:"交付验收与决策",upload:"发送图片和文件",source:"浏览项目源码和 Git 差异",board:"浏览画布及添加批注",screen:"请求窗口截图（逐次确认）",reading:"跨设备同步阅读位置"};
+const rights = {send:"发送消息和回答问题", create:"新建并执行任务", approve:"审批操作", stop:"停止会话", files:"查看会话图片", details:"历史分支、操作与差异", documents:"预览引用的项目文件",manage:"管理会话与型号、强度",organize:"管理任务、专题与事项",dispatch:"机器人派工和团队消息",configureBots:"配置机器人和团队",reviewWork:"交付验收与决策",upload:"发送图片和文件",source:"浏览项目源码和 Git 差异",board:"浏览画布及添加批注",screen:"请求窗口截图（逐次确认）",reading:"跨设备同步阅读位置"};
 export function DevicesPage({ state }: {state:StateSnapshot}) {
   const desk = useDesk();
   const [remote,setRemote]=useState(desk.managePeers);

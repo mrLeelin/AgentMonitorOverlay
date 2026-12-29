@@ -1,3 +1,5 @@
+import type { BotLibraryRoutes, GroupPolicy, GroupScope } from "./bot-library.js";
+import type { BotFolder, BotFolderChange } from "./bot-folders.js";
 import { isLocalRuntime, supportsIsolatedReply, type LocalRuntime } from "./runtime-capabilities.js";
 import type { Id, Session, Task, Timestamp } from "./entities.js";
 import type { BotLeadOperationReceipt } from "./bot-leads.js";
@@ -206,22 +208,29 @@ export interface BotRouteInput {
 }
 
 export interface BotGroup {
+  policy?: GroupPolicy;
   id: Id;
   name: string;
   memberIds: Id[];
-  /** Optional group owner (must belong to memberIds); prioritized for default replies and lead handoff. */
+  /** Host supplies the first member when omitted. Only empty historical groups have no owner. */
   ownerId?: Id;
 }
 
 export type GroupCoordinationMode = "discuss" | "collaborate" | "relay";
 export interface GroupCoordinationInput { mode: GroupCoordinationMode; hostId: Id; automatic?: boolean }
 export interface GroupPostInput {
+  /** Empty targets let the chair invite specialists. Explicit recipients bound the discussion. */
+  organize?: GroupCoordinationMode;
+  scope?: Pick<GroupScope,"workspaceId" | "invite" | "batch">;
   id: Id; text: string; targetIds: Id[];
   coordination?: GroupCoordinationInput;
 }
 
 export interface BotGroupPost {
-  coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string };
+  acknowledgement?: true;
+  scope?: GroupScope;
+  coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string;
+    organized?: boolean; acting?: boolean; directReply?: boolean };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   id: Id;
   text: string;
@@ -421,7 +430,7 @@ export interface BotTopicProposal {
 }
 
 import type { ReleaseDelegationRoutes } from "./release-delegation.js";
-export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes, ExperienceRoutes {
+export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes, ExperienceRoutes, BotLibraryRoutes {
   /** Proposals filed in one Bot chat, newest first; open ones past their time read as expired. */
   "GET /api/sessions/:id/bot-topic-proposals": { req: void; res: BotTopicProposal[] };
   /** accept builds the topic and appoints the Bot as its root lead (same proposal: the same topic); decline sets it aside. */
@@ -473,10 +482,12 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "POST /api/bots/:id/chat": { req: Pick<BotRouteInput, "id" | "text"> & { attachments?: Id[] }; res: Session };
   "POST /api/bots/:id/requests": { req: BotRouteInput; res: BotRequest };
   "GET /api/bot-requests": { req: void; res: BotRequest[] };
+  "GET /api/bot-folders": { req: void; res: BotFolder[] };
+  "POST /api/bot-folders": { req: BotFolderChange; res: BotFolder[] };
   "GET /api/bot-groups": { req: void; res: BotGroup[] };
-  "POST /api/bot-groups": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null }; res: BotGroup };
+  "POST /api/bot-groups": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null; startWithPlan?: boolean }; res: BotGroup };
   "PUT /api/bot-groups/:id": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null }; res: BotGroup };
-  "PATCH /api/bot-groups/:id": { req: Partial<Omit<BotGroup, "id" | "ownerId">> & { ownerId?: Id | null }; res: BotGroup };
+  "PATCH /api/bot-groups/:id": { req: Partial<Omit<BotGroup, "id" | "ownerId" | "policy">> & { ownerId?: Id | null; policy?: GroupPolicy | null }; res: BotGroup };
   "DELETE /api/bot-groups/:id": { req: void; res: { ok: true } };
   "GET /api/bot-groups/:id/posts": { req: void; res: BotGroupPost[] };
   "POST /api/bot-groups/:id/posts": { req: GroupPostInput; res: BotGroupPost };

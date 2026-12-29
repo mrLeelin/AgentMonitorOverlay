@@ -44,14 +44,16 @@ export function collaborationStatus(row:ReleaseProgress) {
     return {role,stage,...stepState(status)};
   });
   const count=steps.filter(s=>s.tone==="done").length;
+  const shared=new Set(steps.map(s=>row.request.members[s.role]).filter(Boolean)).size>1;
+  const subject=shared?"协作":"任务";
   const complete=count===steps.length && count>0;
   const blocked=steps.findIndex(s=>s.tone==="blocked");
   const current=row.stopped || complete || !row.stages.length ? -1 : blocked>=0 ? blocked : steps.findIndex(s=>s.tone!=="done");
   const active=steps[current];
   const tone:StepTone=row.stopped?"stopped":row.error?"blocked":complete?"done":active?.tone??"queued";
-  const label=row.stopped?"后续工作已停止":row.error?"协作待核对":complete?"协作已验收":row.queued?"本轮结束后自动派卡":
-    active?.detail?"协作受阻":active?.label??"正在派卡";
+  const label=row.stopped?"后续工作已停止":row.error?subject+"待核对":complete?subject+"已验收":row.queued?"本轮结束后自动派卡":
+    active?.detail?subject+"受阻":active?.label??"正在派卡";
   const error=row.stopped ? row.error : row.error || active?.detail;
   const canRetry=!row.queued && !row.stopped && !complete && (!!row.error || active?.label==="回执待核对");
-  return {steps,current,count,complete,tone,label,error,canRetry};
+  return {steps,current,count,complete,tone,label,error,canRetry,shared};
 }

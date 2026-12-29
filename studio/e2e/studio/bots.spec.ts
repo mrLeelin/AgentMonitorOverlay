@@ -132,7 +132,7 @@ test("Bot sidebar keeps a finished reply unread until its chat is opened", async
   await screenshot(own.app, "studio", "bots-unread-reply", own.page);
   const fold = nav.getByRole("button", { name: "Bots", exact: true });
   await fold.click();
-  await expect(fold.getByTitle("有未读 Bot 或群组")).toBeVisible();
+  await expect(fold.getByTitle("有未读 Bot")).toBeVisible();
   await fold.click();
   await own.page.reload();
   await expect(row).toHaveAccessibleDescription("有新回复");
@@ -140,7 +140,7 @@ test("Bot sidebar keeps a finished reply unread until its chat is opened", async
   await expect(own.page.getByTestId("msg-agent").getByText("这条回复已完成。", { exact: true })).toBeVisible();
   await expect(row).toHaveAccessibleDescription("空闲");
   await fold.click();
-  await expect(fold.getByTitle("有未读 Bot 或群组")).toHaveCount(0);
+  await expect(fold.getByTitle("有未读 Bot")).toHaveCount(0);
 });
 
 test("Bot sidebar distinguishes active orders, human requests and submitted results", async () => {
@@ -1036,26 +1036,47 @@ test("group chat routes its default, explicit mentions and all-member replies in
   const base = { memory: "", profileId: "codex-mock", workspaceId: null, enabled: true };
   const code = await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "代码审核员", purpose: "检查实现和改动风险。" });
   const regression = await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "回归审核员", purpose: "检查回归用例和覆盖范围。" });
-  await page.getByTestId("bot-groups-nav").getByRole("button", { name: "新建群聊", exact: true }).click();
-  const create = page.getByRole("dialog", { name: "新建群组" });
-  const submit = create.getByRole("button", { name: "创建群组" });
-  await create.getByLabel("群组名称").fill("复核小组");
+  const teamNav = page.getByTestId("bot-groups-nav");
+  const teamHeader = teamNav.getByRole("button", { name: "机器人团队", exact: true });
+  await expect(teamHeader).toHaveText("机器人团队");
+  await teamHeader.click();
+  await expect(teamHeader).toHaveAttribute("aria-expanded", "false");
+  await teamHeader.click();
+  await expect(teamNav.getByRole("group", { name: "机器人团队列表" })).toBeVisible();
+  await teamNav.getByRole("button", { name: "新建团队", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "新建团队" });
+  const submit = create.getByRole("button", { name: "创建团队" });
+  await create.getByLabel("团队名称").fill("复核小组");
   await create.getByRole("checkbox", { name: "代码审核员" }).check();
   await expect(submit).toBeDisabled();
   await create.getByRole("checkbox", { name: "回归审核员" }).check();
   await screenshot(app, "studio", "bots-sidebar-new-group", page);
   await submit.click();
   await expect(page.getByTestId("bot-groups-nav").getByRole("button", { name: "复核小组" })).toBeVisible();
-  const group = page.getByRole("region", { name: "Bot 群组" });
-  const input = group.getByRole("textbox", { name: "群组消息" });
-  const send = group.getByRole("button", { name: "发送群组消息" });
+  const group = page.getByRole("region", { name: "Bot 团队" });
+  const input = group.getByRole("textbox", { name: "团队消息" });
+  const send = group.getByRole("button", { name: "发送团队消息" });
   const posts = group.getByTestId("bot-group-post");
   const reply = (name: string) => group.getByRole("button", { name: `回复对象：${name}` });
   const menu = page.getByRole("menu", { name: "谁来回复" });
   await expect(group.getByText("@everyone", { exact: true })).toBeVisible();
+  await expect(input).toHaveAttribute("aria-placeholder", "给团队发消息，输入 @ 可选成员");
+  await expect(group.getByRole("heading", { name: "团队成员" })).toBeVisible();
+  await group.getByRole("button", { name: "关闭团队信息" }).click();
+  await expect(group.getByRole("heading", { name: "团队成员" })).toBeHidden();
+  await group.getByRole("button", { name: "团队信息", exact: true }).click();
+  await expect(group.getByRole("heading", { name: "团队成员" })).toBeVisible();
   await screenshot(app, "studio", "bots-group-empty", page);
-  await reply(code.name).click();
-  await expect(menu.getByRole("menuitemradio", { name: code.name })).toHaveAttribute("aria-checked", "true");
+  const rules=group.getByRole("region",{name:"协作设置"});
+  await expect(rules).toContainText("先给我看方案");
+  await expect(group.getByLabel("本次协作方式")).toHaveCount(0);
+  // Switch explicitly to the old chat for the rest of this compatibility test.
+  await rules.getByRole("button",{name:"调整设置"}).click();
+  await rules.getByLabel("开工规则",{exact:true}).selectOption("plain");
+  await rules.getByRole("button",{name:"保存设置"}).click();
+  await expect(rules.locator("dd").last()).toHaveText("普通群聊");
+  await reply("自动组织").click();
+  await expect(menu.getByRole("menuitemradio", { name: "自动组织" })).toHaveAttribute("aria-checked", "true");
   await screenshot(app, "studio", "bots-group-reply-menu", page);
   await menu.getByRole("menuitemradio", { name: regression.name }).click();
   await input.fill("先检查回归用例。");
@@ -1111,12 +1132,14 @@ test("group chat routes its default, explicit mentions and all-member replies in
   await groupRow.getByText("复核小组", { exact: true }).click();
   await expect(group).toBeVisible();
   await screenshot(app, "studio", "bot-groups-sidebar-dark", page);
-  // 折叠窄条里应保留独立的群聊入口和浮层
+  // 折叠窄条里应保留独立的机器人团队入口和浮层
   await page.getByRole("button", { name: "收起左栏" }).click();
   const railGroupsBtn = page.getByTestId("nav-rail-groups");
-  await expect(railGroupsBtn).toBeVisible();
+  await expect(railGroupsBtn).toHaveAccessibleName("机器人团队");
+  await expect(railGroupsBtn).toHaveAttribute("title", "机器人团队（1 个）");
   await railGroupsBtn.click();
-  const railPopover = page.getByRole("dialog", { name: "机器人群聊" });
+  const railPopover = page.getByRole("dialog", { name: "机器人团队" });
+  await expect(railPopover.getByText("机器人团队 · 1", { exact: true })).toBeVisible();
   await expect(railPopover.getByRole("button", { name: "复核小组", exact: true })).toBeVisible();
   await screenshot(app, "studio", "bot-groups-rail-popover-dark", page);
   await page.keyboard.press("Escape");
@@ -1162,20 +1185,20 @@ test("group Bots see peer replies and ask another runtime to answer in the same 
   const { page, app } = studio;
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const base = { memory: "", workspaceId: null, enabled: true };
-  const reviewer = await studio.api<StudioBot>("POST", "/api/bots", { ...base, profileId: "codex-mock", name: "审核员", purpose: "审核并回答群组问题。" });
-  const peer = await studio.api<StudioBot>("POST", "/api/bots", { ...base, profileId: "claude-mock", name: "Claude", purpose: "复核并回答群组问题。" });
+  const reviewer = await studio.api<StudioBot>("POST", "/api/bots", { ...base, profileId: "codex-mock", name: "审核员", purpose: "审核并回答团队问题。" });
+  const peer = await studio.api<StudioBot>("POST", "/api/bots", { ...base, profileId: "claude-mock", name: "Claude", purpose: "复核并回答团队问题。" });
   peerId = peer.id;
   reviewerId = reviewer.id;
   const group = await studio.api<BotGroup>("POST", "/api/bot-groups", { name: "审核", memberIds: [reviewer.id, peer.id] });
   const url = `/api/bot-groups/${group.id}/posts`;
   const first = await studio.api<BotGroupPost>("POST", url, { id: "introduce", text: "请介绍一下你自己。", targetIds: [peer.id] });
-  await page.getByTestId("bots-nav").getByRole("button", { name: "审核", exact: true }).click();
-  const chat = page.getByRole("region", { name: "Bot 群组" });
+  await page.getByTestId("bot-groups-nav").getByRole("button", { name: "审核", exact: true }).click();
+  const chat = page.getByRole("region", { name: "Bot 团队" });
   await expect(chat.getByText(earlier, { exact: true })).toBeVisible({ timeout: 45_000 });
-  const input = chat.getByRole("textbox", { name: "群组消息" });
+  const input = chat.getByRole("textbox", { name: "团队消息" });
   for (const [text, reply] of [[peek, "能看到 Claude 刚才在群里发过消息。"], [asked, "已经问过 Claude，他会在群里回复。"]] as const) {
     await input.fill(text);
-    await chat.getByRole("button", { name: "发送群组消息" }).click();
+    await chat.getByRole("button", { name: "发送团队消息" }).click();
     await expect(chat.getByText(reply, { exact: true })).toBeVisible({ timeout: 45_000 });
   }
   const post = chat.getByTestId("bot-group-post").filter({ hasText: "审核员 向 Claude 提问" });
@@ -1240,8 +1263,8 @@ test("Bots allow peer collaboration by default, follow group mentions and receiv
 
   const posts = `/api/bot-groups/${group.id}/posts`;
   await own.api("POST", posts, { id: "peer-mentions", text: "请在群里分派", targetIds: [tester.id] });
-  await nav.getByRole("button", { name: group.name, exact: true }).click();
-  const chat = page.getByRole("region", { name: "Bot 群组" });
+  await page.getByTestId("bot-groups-nav").getByRole("button", { name: group.name, exact: true }).click();
+  const chat = page.getByRole("region", { name: "Bot 团队" });
   await expect(chat.getByRole("region", { name: "开发搭档的回复" }).getByText("@测试搭档 我已看过缺陷。", { exact: true })).toBeVisible();
   await expect(chat.getByRole("region", { name: "测试搭档的回复" }).getByText("收到 @开发搭档 的复核，已归档结果。", { exact: true })).toBeVisible();
   const records = await own.api<BotGroupPost[]>("GET", posts);
@@ -1262,22 +1285,23 @@ test("the group and Bot context menus apply their actions in the sidebar and set
   const group = await studio.api<BotGroup>("POST", "/api/bot-groups", { name: "审核", memberIds: [code.id, regression.id] });
   const nav = page.getByTestId("bots-nav");
   const row = (name: string) => nav.getByRole("button", { name, exact: true });
-  const groupActions = page.getByRole("menu", { name: "群组操作" });
+  const groupActions = page.getByRole("menu", { name: "团队操作" });
   const botActions = page.getByRole("menu", { name: "Bot 操作" });
+  const teamRow = (name: string) => page.getByTestId("bot-groups-nav").getByRole("button", { name, exact: true });
 
-  await row(group.name).click({ button: "right" });
+  await teamRow(group.name).click({ button: "right" });
   await screenshot(app, "studio", "bots-group-context", page);
   await groupActions.getByRole("menuitem", { name: "重命名" }).click();
-  const renameGroup = page.getByRole("dialog", { name: "重命名群组" });
-  await renameGroup.getByLabel("群组名称").fill("验收小组");
+  const renameGroup = page.getByRole("dialog", { name: "重命名团队" });
+  await renameGroup.getByLabel("团队名称").fill("验收小组");
   await renameGroup.getByRole("button", { name: "保存" }).click();
-  const renamedGroup = row("验收小组");
+  const renamedGroup = teamRow("验收小组");
   await renamedGroup.click({ button: "right" });
   await groupActions.getByRole("menuitem", { name: /管理成员/ }).click();
-  const members = page.getByRole("dialog", { name: "管理群组成员" });
+  const members = page.getByRole("dialog", { name: "管理团队成员" });
   await members.getByRole("checkbox", { name: build.name }).check();
   await members.getByRole("checkbox", { name: regression.name }).uncheck();
-  await members.getByRole("button", { name: "保存群组" }).click();
+  await members.getByRole("button", { name: "保存团队" }).click();
   await expect(renamedGroup).toContainText("代码审核员、构建审核员");
   await renamedGroup.click({ button: "right" });
   await groupActions.getByRole("menuitem", { name: "标记为未读" }).click();
@@ -1321,8 +1345,8 @@ test("the group and Bot context menus apply their actions in the sidebar and set
   expect((await studio.api<BotGroup[]>("GET", "/api/bot-groups"))[0]?.memberIds).toEqual([build.id]);
 
   await renamedGroup.click({ button: "right" });
-  await groupActions.getByRole("menuitem", { name: /删除群组/ }).click();
-  await page.getByRole("alertdialog", { name: "删除群组" }).getByRole("button", { name: "删除" }).click();
+  await groupActions.getByRole("menuitem", { name: /删除团队/ }).click();
+  await page.getByRole("alertdialog", { name: "删除团队" }).getByRole("button", { name: "删除" }).click();
   await expect(renamedGroup).toHaveCount(0);
   await page.getByRole("button", { name: "返回看板", exact: true }).click();
   await expect(row(build.name)).toBeVisible();

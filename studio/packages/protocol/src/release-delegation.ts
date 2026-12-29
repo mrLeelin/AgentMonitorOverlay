@@ -35,7 +35,7 @@ export interface ReleaseProgress {
   pushed?: string;
   stopped?: boolean;
   error?: string;
-  stages: { role: ReleaseRole; taskId: string; status: string; sessionId?: string; resultId?: string; evidence?: string }[];
+  stages: { role: ReleaseRole; taskId: string; status: string; sessionId?: string; resultId?: string; evidence?: string; live?: import("./bot-work.js").WorkActivity }[];
   publications: { product: string; status: string; url?: string }[];
   preview?: string;
   queued?: boolean;

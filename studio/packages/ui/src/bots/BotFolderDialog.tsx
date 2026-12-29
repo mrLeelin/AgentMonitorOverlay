@@ -46,7 +46,7 @@ export function BotFolderDialog({ state, bots, folders, onSave, onClose }: {
   return (
     <Modal portal label={title} className="bot-dialog bot-folder-dialog" backdropClassName="bot-backdrop" onClose={onClose} onSubmit={submit}>
       <BotDialogHeader title={title} onClose={onClose} />
-      <p className="bot-folder-hint">文件夹仅用于侧栏收纳和卫星轨道归类，与多人「群组」相互独立。</p>
+      <p className="bot-folder-hint">文件夹仅用于侧栏收纳和卫星轨道归类，不影响团队成员关系。</p>
       <label className="bot-form-field">
         文件夹名称
         <input className="field" autoFocus required maxLength={24} placeholder="例如：界面交互、核心研发"

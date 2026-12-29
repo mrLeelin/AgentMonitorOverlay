@@ -104,7 +104,7 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await capture("station");
     await page.keyboard.press("Escape");
     await button("全景").click();
-    await button("群组与工位").click();
+    await button("团队与工位").click();
     await capture("groups");
     await page.keyboard.press("Escape");
     await button("跟拍").click();
@@ -208,7 +208,7 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await expect(canvas).toHaveAttribute("data-engine", /three/i, { timeout: 20_000 });
     await expect(button("进入 视觉设计群")).toBeVisible();
     await expect(office.locator('button[aria-label="查看工位 晴天"]')).toHaveCount(1);
-    await button("群组与工位").click();
+    await button("团队与工位").click();
     await office.locator(".ro-member").filter({hasText:"晴天"}).click();
     const choice = office.locator(".ro-choices button[aria-pressed=false]");
     const changed = await choice.innerText();
@@ -233,7 +233,7 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await capture("upstairs");
     await button("上一层").click();
     await expect(office.locator("[data-room]")).toHaveCount(4);
-    await button("群组与工位").click();
+    await button("团队与工位").click();
     await button("停用办公室插件").click();
     await expect(entry).toHaveCount(0);
     await expect(dashboard).toBeVisible();

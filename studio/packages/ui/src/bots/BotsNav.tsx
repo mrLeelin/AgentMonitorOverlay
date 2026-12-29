@@ -81,21 +81,19 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
 }) {
   const bots = useBots(link);
   const groups = useBotGroups(link);
-  const botFolders = useBotFolders();
+  const botFolders = useBotFolders(link);
   function dropIntoFolder(draggedBotId: string, folderId: string) {
     const dragged = bots.find((b) => b.id === draggedBotId);
     const folder = botFolders.folders.find((f) => f.id === folderId);
     if (!dragged || !folder) return;
     if (folder.botIds.includes(draggedBotId)) return;
-    botFolders.moveBot(draggedBotId, folderId);
-    showToast({ text: `已将「${dragged.name}」加入「${folder.name}」` });
+    void botFolders.moveBot(draggedBotId, folderId, `已将「${dragged.name}」加入「${folder.name}」`);
   }
   function ejectFromFolder(draggedBotId: string) {
     const dragged = bots.find((b) => b.id === draggedBotId);
     const current = folderOfBot(botFolders.folders, draggedBotId);
     if (!dragged || !current) return;
-    botFolders.moveBot(draggedBotId, null);
-    showToast({ text: `已将「${dragged.name}」移出「${current.name}」` });
+    void botFolders.moveBot(draggedBotId, null, `已将「${dragged.name}」移出「${current.name}」`);
   }
   function dropOnBot(draggedBotId: string, targetBot: StudioBot) {
     if (draggedBotId === targetBot.id) return;
@@ -104,14 +102,12 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     const existing = folderOfBot(botFolders.folders, targetBot.id);
     if (existing) {
       if (existing.botIds.includes(draggedBotId)) return;
-      botFolders.moveBot(draggedBotId, existing.id);
-      showToast({ text: `已将「${dragged.name}」加入「${existing.name}」` });
+      void botFolders.moveBot(draggedBotId, existing.id, `已将「${dragged.name}」加入「${existing.name}」`);
       return;
     }
     const rawName = `${targetBot.name}·${dragged.name}`;
     const name = rawName.length > 14 ? `${targetBot.name}等` : rawName;
-    botFolders.create({ name, botIds: [targetBot.id, draggedBotId] });
-    showToast({ text: `已创建文件夹「${name}」（右键可重命名）` });
+    void botFolders.create({ name, botIds: [targetBot.id, draggedBotId] }, `已创建文件夹「${name}」（右键可重命名）`);
   }
   const partner = (bot: StudioBot) => botSurface(() => {
     const existing = folderOfBot(botFolders.folders, bot.id);
@@ -327,7 +323,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       if (unseen) { noteSeen([unseen]); markRead(key); }
       else unread.toggle(key);
     } };
-    const remove = { label: entity.kind === "group" ? "删除群组…" : "删除 Bot…", icon: <IconTrash />, disabled: !live, danger: true, run: () => setEdit({ action: "delete", entity }) };
+    const remove = { label: entity.kind === "group" ? "删除团队…" : "删除 Bot…", icon: <IconTrash />, disabled: !live, danger: true, run: () => setEdit({ action: "delete", entity }) };
     if (entity.kind === "group") {
       return [[rename, { label: "管理成员…", icon: <IconPeople />, disabled: !live, run: () => setEdit({ action: "members", entity }) }, mark], [remove]];
     }
@@ -340,16 +336,14 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         label: `移出「${currentFolder.name}」`,
         icon: <IconX />,
         run: () => {
-          botFolders.moveBot(bot.id, null);
-          showToast({ text: `已将「${bot.name}」移回顶层` });
+          void botFolders.moveBot(bot.id, null, `已将「${bot.name}」移回顶层`);
         },
       }] : []),
       ...otherFolders.slice(0, 4).map((folder) => ({
         label: currentFolder ? `移到「${folder.name}」` : `移入「${folder.name}」`,
         icon: <span className="bot-nav-folder-dot" style={{ background: folder.color }} />,
         run: () => {
-          botFolders.moveBot(bot.id, folder.id);
-          showToast({ text: `已将「${bot.name}」放入「${folder.name}」` });
+          void botFolders.moveBot(bot.id, folder.id, `已将「${bot.name}」放入「${folder.name}」`);
         },
       })),
       {
@@ -373,12 +367,11 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
 
   function folderMenuActions(folder: BotFolder): MenuAction[][] {
     return [[
-      { label: "用成员发起群聊…", icon: <IconPeople />, disabled: !live, run: () => setGroupDialog({ initialName: folder.name, initialMemberIds: folder.botIds }) },
+      { label: "用成员新建团队…", icon: <IconPeople />, disabled: !live, run: () => setGroupDialog({ initialName: folder.name, initialMemberIds: folder.botIds }) },
       { label: "编辑文件夹与成员…", icon: <IconEdit />, run: () => setFolderDialog({ mode: "edit", folder }) },
     ], [
       { label: "解散文件夹", icon: <IconTrash />, danger: true, run: () => {
-        botFolders.remove(folder.id);
-        showToast({ text: `已解散「${folder.name}」，成员已放回顶层` });
+        void botFolders.remove(folder.id, `已解散「${folder.name}」，成员已放回顶层`);
       } },
     ]];
   }
@@ -388,7 +381,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   }
 
   const entityOverlays = <>
-    {context && createPortal(<ActionMenu label={context.entity.kind === "group" ? "群组操作" : "Bot 操作"} at={context} groups={entityActions(context.entity)} focus onClose={closeContext} />, document.body)}
+    {context && createPortal(<ActionMenu label={context.entity.kind === "group" ? "团队操作" : "Bot 操作"} at={context} groups={entityActions(context.entity)} focus onClose={closeContext} />, document.body)}
     {folderContext && createPortal(<ActionMenu label="文件夹操作" at={folderContext} groups={folderMenuActions(folderContext.folder)} focus onClose={() => {
       if (document.activeElement?.closest(".action-menu")) folderContext.trigger.focus({ preventScroll: true });
       setFolderContext(undefined);
@@ -405,11 +398,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       onClose={() => setFolderDialog(undefined)}
       onSave={(data) => {
         if (folderDialog.mode === "create") {
-          botFolders.create(data);
-          showToast({ text: `已创建文件夹「${data.name}」` });
+          void botFolders.create(data, `已创建文件夹「${data.name}」`);
         } else {
-          botFolders.update(folderDialog.folder.id, data);
-          showToast({ text: `已更新文件夹「${data.name}」` });
+          void botFolders.update(folderDialog.folder, data, `已更新文件夹「${data.name}」`);
         }
       }}
     />}
@@ -430,14 +421,14 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
 
   const renderGroupRow = ({ group, members }: typeof allGroups[number], closePopover = false) => (
     <button key={group.id} type="button" className="nav-row bot-nav-group" aria-label={group.name}
-      {...botSurface(() => ({ kind: "group", key: group.id, title: group.name, text: "", hint: "松手与小队协作", memberIds: group.memberIds }))}
+      {...botSurface(() => ({ kind: "group", key: group.id, title: group.name, text: "", hint: "松手与团队协作", memberIds: group.memberIds }))}
       {...(members.length && { ...botSource({ id: group.id, name: group.name }), "data-bot-team": JSON.stringify(group.memberIds) })}
       aria-current={nav.groupId === group.id || undefined} onContextMenu={(event) => rightClick(event, { kind: "group", item: group })}
       onClick={() => { markRead(`group:${group.id}`); if (closePopover) setRailGroupsAnchor(null); nav.open({ groupId: group.id }); }}>
       <BotGroupAvatar members={members} size={19} onOpenHome={openHome} />
       <span className="bot-nav-copy">
         <span className="bot-nav-title"><strong>{group.name}</strong><span className="bot-group-count">{members.length}人</span></span>
-        <span className="bot-nav-preview" title={members.map((bot) => bot.name).join("、")}>{members.map((bot) => bot.name).join("、") || "群组暂无成员"}</span>
+        <span className="bot-nav-preview" title={members.map((bot) => bot.name).join("、")}>{members.map((bot) => bot.name).join("、") || "团队暂无成员"}</span>
       </span>
       {unread.has(`group:${group.id}`) && <span className="bot-unread-dot" role="img" aria-label="未读" />}
     </button>
@@ -450,31 +441,31 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         type="button"
         className="nav-rail-btn nav-rail-groups-btn"
         data-testid="nav-rail-groups"
-        aria-label="群聊"
+        aria-label="机器人团队"
         aria-haspopup="dialog"
         aria-expanded={!!railGroupsAnchor}
         aria-current={!!nav.groupId || undefined}
-        title={groups.length ? `群聊（${groups.length} 个）` : "群聊 · 点击新建或查看"}
+        title={groups.length ? `机器人团队（${groups.length} 个）` : "机器人团队 · 点击新建或查看"}
         onClick={toggleRailGroups}
       >
         <GroupChatIcon />
-        {unreadGroupCount > 0 && <span className="nav-rail-dot attention" aria-label={`${unreadGroupCount} 个未读群聊`} />}
+        {unreadGroupCount > 0 && <span className="nav-rail-dot attention" aria-label={`${unreadGroupCount} 个团队有未读消息`} />}
       </button>
       {railGroupsAnchor && createPortal(
         <div
           ref={railGroupsPopRef}
           className="nav-rail-groups-popover"
           role="dialog"
-          aria-label="机器人群聊"
+          aria-label="机器人团队"
           style={{ left: railGroupsAnchor.left, top: railGroupsAnchor.top }}
         >
           <header className="nav-rail-groups-head">
-            <span>群聊{groups.length > 0 ? ` · ${groups.length}` : ""}</span>
+            <span>机器人团队{groups.length > 0 ? ` · ${groups.length}` : ""}</span>
             <button
               type="button"
               className="bot-icon-button"
-              aria-label="新建群聊"
-              title="新建群聊"
+              aria-label="新建团队"
+              title="新建团队"
               disabled={!live}
               onClick={() => { setRailGroupsAnchor(null); setGroupDialog({}); }}
             >
@@ -484,9 +475,9 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
           <div className="nav-rail-groups-list">
             {allGroups.length ? allGroups.map((entry) => renderGroupRow(entry, true)) : (
               <div className="nav-rail-groups-empty">
-                <p>还没有群聊</p>
+                <p>还没有团队</p>
                 <button type="button" className="add-ws-toggle" disabled={!live} onClick={() => { setRailGroupsAnchor(null); setGroupDialog({}); }}>
-                  + 新建群聊
+                  + 新建团队
                 </button>
               </div>
             )}
@@ -676,24 +667,24 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const botUnread = rows.some(({ bot, unreadLabel }) => unread.has(`bot:${bot.id}`) || !!unreadLabel);
 
   return <>
-  {/* 2026-12-29 用户定：群聊作为独立一级区块放在「机器人」正上方，与机器人文件夹彻底分开。 */}
-  <section className="nav-section-box bot-groups-nav" aria-label="群聊" data-testid="bot-groups-nav" data-folded={groupsFolded || undefined}>
+  {/* 2026-12-29 用户定：机器人团队作为独立一级区块放在「机器人」正上方，与机器人文件夹彻底分开。 */}
+  <section className="nav-section-box bot-groups-nav" aria-label="机器人团队" data-testid="bot-groups-nav" data-folded={groupsFolded || undefined}>
     <header className="nav-head">
-      <button type="button" className="nav-fold" aria-label="群聊" aria-expanded={!groupsFolded} aria-controls="bot-groups-content" onClick={foldGroups}>
-        {groupsFolded ? <IconChevronRight /> : <IconChevronDown />}<span>群聊</span>
-        {groupsFolded && unreadGroupCount > 0 && <span className="bot-unread-dot" title="有未读群聊" />}
+      <button type="button" className="nav-fold" aria-label="机器人团队" aria-expanded={!groupsFolded} aria-controls="bot-groups-content" onClick={foldGroups}>
+        {groupsFolded ? <IconChevronRight /> : <IconChevronDown />}<span>机器人团队</span>
+        {groupsFolded && unreadGroupCount > 0 && <span className="bot-unread-dot" title="有未读团队消息" />}
       </button>
       {groupsFolded && groups.length > 0 && <span className="bot-groups-folded-count">{groups.length}</span>}
       <div className="bot-nav-tools">
-        <button type="button" className="nav-action" aria-label="新建群聊" title="新建群聊" disabled={!live} onClick={() => setGroupDialog({})}><IconPlus /></button>
+        <button type="button" className="nav-action" aria-label="新建团队" title="新建团队" disabled={!live} onClick={() => setGroupDialog({})}><IconPlus /></button>
       </div>
     </header>
     {!groupsFolded && <div className="bot-nav-content" id="bot-groups-content">
-      <div className="bot-nav-list" role="group" aria-label="群聊列表">
+      <div className="bot-nav-list" role="group" aria-label="机器人团队列表">
         {shownGroups.map((entry) => renderGroupRow(entry))}
-        {!shownGroups.length && (term ? <p className="bot-nav-empty">没有匹配的群聊</p> : (
+        {!shownGroups.length && (term ? <p className="bot-nav-empty">没有匹配的团队</p> : (
           <button type="button" className="add-ws-toggle" disabled={!live} onClick={() => setGroupDialog({})} data-testid="new-bot-group">
-            + 新建群聊
+            + 新建团队
           </button>
         ))}
       </div>

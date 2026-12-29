@@ -22,7 +22,7 @@ test("share a single reply or a task outcome and return just the selected advice
       await expect(modal.locator("pre")).not.toContainText("私人备注");
       await screenshot(app,"studio","bot-discussion-out-"+where,page);
       await modal.getByRole("button",{name:"确认发到群里"}).click();
-      const room=page.getByRole("region",{name:"Bot 群组"});
+      const room=page.getByRole("region",{name:"Bot 团队"});
       await expect(room).toBeVisible();
       const back=room.getByRole("button",{name:"带回"+where});
       await expect(back).toBeVisible({timeout:25000});

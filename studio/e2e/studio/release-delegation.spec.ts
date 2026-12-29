@@ -281,6 +281,7 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
 
 test("新任务与机器人新聊天的第一条接力指令只发到原会话",async()=>{
   const studio=await launchStudio({mockScript:req=>{
+    if (req.lastUserText.includes("只执行本步，交付后等待主控验收。")) return {kind:"text",text:"正在核对启动流程。".repeat(18),chunks:80,delayMs:180};
     if (req.afterToolOutput) return {kind:"text",text:"已核对分工。"};
     if (!req.lastUserText.includes("先分析再复核")) return defaultScript(req);
     const jobs=[{bot:"排查员",instruction:"分析启动问题"},{bot:"复核员",instruction:"复核原因"}];
@@ -289,6 +290,11 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
   const {page}=studio;
   try {
     const ws=await project(studio,"ChatFirst");
+    await page.evaluate(()=>{
+      localStorage.setItem("amo.notifyInApp","0");
+      localStorage.setItem("amo.notifySound","0");
+      window.dispatchEvent(new Event("amo:notifyPrefs"));
+    });
     for (const name of ["排查员","复核员","协调员"]) await studio.api("POST","/api/bots",{
       name,purpose:"测试对话接力",memory:"",profileId:"codex-mock",workspaceId:ws.id,enabled:true
     });
@@ -300,10 +306,14 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await expect(page.getByText(/发送后自动安排接力/)).toBeVisible();
     await page.getByTestId("draft-start").click();
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
+    await expect(card.locator(".work-live .work-elapsed")).toBeVisible({timeout:10000});
+    await expect(card.locator(".work-live .work-elapsed")).not.toHaveText("已运行 0:00");
+    await screenshot(studio.app,"studio","task-collaboration-live",page);
     await expect(card.getByText("确认协作")).toHaveCount(0);
     await card.getByText("停止后续工作",{exact:true}).click();
     await card.getByRole("button",{name:"确认停止"}).click();
     await expect(card).toHaveAttribute("data-tone","stopped");
+    await expect(card.locator(".work-live")).toHaveCount(0);
     await page.getByTestId("bots-nav").getByRole("button",{name:"协调员",exact:true}).click();
     await page.getByTestId("bot-tab-chats").click();
     await page.getByRole("button",{name:"新建临时聊天",exact:true}).click();
@@ -313,6 +323,8 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
     await expect(card.getByText("确认协作")).toHaveCount(0);
     await expect(card.locator(".collaboration-step")).toHaveCount(2);
+    await expect(card.locator(".work-live .work-elapsed")).toBeVisible({timeout:10000});
+    await screenshot(studio.app,"studio","bot-collaboration-live",page);
     await page.getByRole("textbox",{name:"输入消息"}).fill("取消协作");
     await page.getByRole("textbox",{name:"输入消息"}).press("Enter");
     await expect(card).toHaveAttribute("data-tone","stopped");

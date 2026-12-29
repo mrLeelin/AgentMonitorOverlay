@@ -33,7 +33,7 @@ export function Directory({hub,kind}:{hub:Hub;kind:DirectoryKind}){
       {connections.map(c=>c.error||!c.data?.directory?.personal||kind==="bot"&&!c.data.directory.botsEnabled?
         <div className="hub-tip" key={c.peer.id}><b>{c.peer.name}</b><p>{c.error||(!c.data?.directory?"升级电脑端到配套版本后可使用完整工作台。":!c.data.directory.personal?
           "当前仅限指定项目。在电脑「设备连接 → 调整权限」选择「我的设备」，确认后即可查看全部项目、专题和机器人。":"电脑端已关闭 Bots，请在电脑的功能开关中启用。")}</p></div>:null)}
-      {groups.length>0&&<><h3>机器人群组</h3>{groups.map(g=><Entry key={g.key} row={g} hub={hub} detail={(multi?g.connection.peer.name+" · ":"")+g.group!.memberIds.length+" 位成员"}/>)}</>}
+      {groups.length>0&&<><h3>机器人团队</h3>{groups.map(g=><Entry key={g.key} row={g} hub={hub} detail={(multi?g.connection.peer.name+" · ":"")+g.group!.memberIds.length+" 位成员"}/>)}</>}
       {kind==="bot"&&<h3>我的机器人</h3>}
       {filtered.map(row=>{
         const related=hub.cards.filter(t=>belongs(t,row)&&!t.task?.archived);
@@ -53,8 +53,8 @@ export function Directory({hub,kind}:{hub:Hub;kind:DirectoryKind}){
         </button>;
       })}
       {!list.length&&<Empty icon={Icon} title={query?"未找到匹配内容":"暂无"+names[kind]} hint={query?"更换关键词或电脑再试。":summary[kind]}/>}
-      {kind==="bot"&&grants.length>0&&<button className="rw-link" onClick={()=>compose("group")}><Plus size={17}/>创建机器人群组</button>}
-      {kind!=="project"&&available.length>0&&!grants.length&&<p className="rw-hint">需要电脑授权「{kind==="topic"?"管理任务、专题与事项":"配置机器人和群组"}」才能创建和编辑。</p>}
+      {kind==="bot"&&grants.length>0&&<button className="rw-link" onClick={()=>compose("group")}><Plus size={17}/>创建机器人团队</button>}
+      {kind!=="project"&&available.length>0&&!grants.length&&<p className="rw-hint">需要电脑授权「{kind==="topic"?"管理任务、专题与事项":"配置机器人和团队"}」才能创建和编辑。</p>}
     </div>
     {kind!=="project"&&grants.length>0&&<button className="rw-fab" onClick={()=>compose(kind)}><Plus size={19}/>新建{names[kind]}</button>}
     {create==="topic"&&<TopicEditor hub={hub} targets={grants} close={()=>compose(undefined)}/>}

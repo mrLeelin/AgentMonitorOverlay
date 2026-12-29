@@ -1,10 +1,13 @@
 import type { HostService } from "../../service.js";
 import { obj, route, type Route } from "../../http/route.js";
+import { changeFolders, readFolders } from "./folders.js";
 import { importOrcaBot } from "./import-link.js";
 import { workSearch } from "./work-search.js";
 import { team } from "./team.js";
 import { discussion, returnDiscussion, sendDiscussion } from "./discussion.js";
 import { Experiences } from "./experiences.js";
+import { BotLibrary } from "./library.js";
+import { open, realpath } from "node:fs/promises";
 import { HostError } from "../../core/shared.js";
 
 export function botsRoutes(host: HostService): Route[] {
@@ -14,7 +17,32 @@ export function botsRoutes(host: HostService): Route[] {
   };
   const source = (input:Record<string,unknown>) => host.outcomeLibrary.preview(input);
   const experience = new Experiences(host,source,raw=>host.outcomes.preview(raw));
+  const library = new BotLibrary(host,id=>host.bots.bot(id));
   return [
+    route("POST /api/bot-library/list",({body})=>library.list(body)),
+    route("GET /api/bot-library/projects",()=>library.projects()),
+    route("GET /api/bot-groups/:id/library-impact",({params})=>library.impact(params.id!)),
+    route("POST /api/bot-library/skill-file",async({body})=>{
+      const {workspaceId,path}=obj(body);
+      if(typeof path!=="string"||workspaceId!==undefined&&typeof workspaceId!=="string")throw new HostError("bad_request","请选择扫描到的技能。");
+      const catalog=await host.cli.skillCatalog(workspaceId??null);
+      const match=catalog.sources.flatMap(source=>source.skills).find(s=>s.path===path);
+      if(!match||await realpath(match.path)!==match.path)throw new HostError("bad_request","技能来源发生变化，请重新扫描。");
+      const handle=await open(match.path,"r");
+      try{
+        const stat=await handle.stat();
+        if(!stat.isFile()||stat.size>128000)throw new HostError("bad_request","仅可导入 32000 字以内的 SKILL.md。");
+        const bytes=Buffer.alloc(128001);
+        const {bytesRead}=await handle.read(bytes,0,bytes.length,0);
+        const text=bytes.subarray(0,bytesRead).toString("utf8");
+        if(!text.trim()||text.includes("\0")||text.length>32000||bytesRead!==stat.size)throw new HostError("bad_request","文件已变化或正文超限，请核对文件。");
+        return {text,name:match.name};
+      } finally{await handle.close();}
+    }),
+    route("GET /api/bot-library/:id",({params})=>library.detail(params.id!)),
+    route("POST /api/bot-groups/:id/posts/:postId/revoke",({params})=>host.bots.revokeGuest(params.id!,params.postId!)),
+    route("POST /api/bot-library/change",({body})=>library.change(body)),
+    route("PUT /api/bot-library/projects/:id",({params,body})=>library.recording(params.id!,obj(body).autoRecord)),
     route("POST /api/experiences/draft",({body})=>experience.draft(obj(body))),
     route("POST /api/experiences/save",({body})=>experience.save(obj(body))),
     route("POST /api/experiences/train",({body})=>experience.train(obj(body))),
@@ -105,6 +133,8 @@ export function botsRoutes(host: HostService): Route[] {
     route("POST /api/bots/:id/requests", ({ params, body }) => host.bots.request(params.id!, obj(body))),
     route("GET /api/bot-requests", ({ query }) => host.bots.requests(query.get("sourceSessionId"))),
     route("POST /api/bot-requests/:id/worker", ({ params, body }) => host.bots.worker(params.id!, undefined, obj(body).operationId)),
+    route("GET /api/bot-folders", () => readFolders(host).folders),
+    route("POST /api/bot-folders", ({ body }) => changeFolders(host, body)),
     route("GET /api/bot-groups", () => host.bots.groups()),
     route("POST /api/bot-groups", ({ body }) => host.bots.saveGroup(obj(body))),
     route("PUT /api/bot-groups/:id", ({ params, body }) => host.bots.saveGroup(obj(body), params.id!)),

@@ -202,26 +202,69 @@ export function BotRailOrbit({
     }, delay);
   }
 
+  function closeOrbitNow() {
+    cancelTimers();
+    setOpenFolderId(null);
+    setOrbitEntered(false);
+    setHoveredOrbitBotId(null);
+  }
+
   function scheduleCloseOrbit() {
     if (openTimerRef.current !== null) { window.clearTimeout(openTimerRef.current); openTimerRef.current = null; }
-    if (document.activeElement === orbitSearchRef.current) return;
-    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    if (orbitSearchRef.current && document.activeElement === orbitSearchRef.current) return;
+    // 已有待关闭计时器时不重置，避免鼠标连续划过侧栏上下图标时被反复续期
+    if (closeTimerRef.current !== null) return;
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       setOpenFolderId(null);
       setOrbitEntered(false);
       setHoveredOrbitBotId(null);
-    }, 220);
+    }, 140);
   }
 
   useEffect(() => () => cancelTimers(), []);
   useEffect(() => {
     if (hasOverlay) {
-      cancelTimers();
+      closeOrbitNow();
       setDockHover(null);
       setAltPeek(false);
     }
   }, [hasOverlay]);
+
+  // 兜底监听：轨道展开时，鼠标移出当前文件夹按钮与星轨浮层（例如移到上下侧栏图标）必定关闭；点击外部立即关闭
+  useEffect(() => {
+    if (!openFolderId) return;
+    const isInsideOrbitOrOpenFolder = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Node)) return false;
+      if (orbitShellRef.current?.contains(target)) return true;
+      const el = target instanceof Element ? target : target.parentElement;
+      const folderBtn = el?.closest<HTMLElement>("[data-folder-id]");
+      return !!folderBtn && railRef.current?.contains(folderBtn) === true && folderBtn.dataset.folderId === openFolderId;
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (draggingFromOrbit) return;
+      if (isInsideOrbitOrOpenFolder(event.target)) {
+        if (closeTimerRef.current !== null) {
+          window.clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
+        return;
+      }
+      scheduleCloseOrbit();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (draggingFromOrbit) return;
+      if (!isInsideOrbitOrOpenFolder(event.target)) closeOrbitNow();
+    };
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("blur", closeOrbitNow);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", closeOrbitNow);
+    };
+  }, [openFolderId, draggingFromOrbit]);
 
   useEffect(() => {
     if (openFolderId && !folders.some((f) => f.id === openFolderId)) {
@@ -553,7 +596,11 @@ export function BotRailOrbit({
                   setDockHover(null);
                   scheduleOpenOrbit(folder.id, event.currentTarget);
                 }}
-                onMouseLeave={() => setDockHover((cur) => (cur?.key === slotKey ? null : cur))}
+                onMouseLeave={() => {
+                  setDockHover((cur) => (cur?.key === slotKey ? null : cur));
+                  if (openFolderId === folder.id) scheduleCloseOrbit();
+                  else if (openTimerRef.current !== null) { window.clearTimeout(openTimerRef.current); openTimerRef.current = null; }
+                }}
                 onClick={(event) => {
                   cancelTimers();
                   if (isOpen) setOpenFolderId(null);

@@ -13,6 +13,9 @@ import { Modal } from "../lib/Modal.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { RootDeliveryReviewDialog, useRootDelivery } from "../task/RootDeliveryReview.js";
 import { WorkProgress } from "./WorkThread.js";
+import { progressOf } from "./workDisplay.js";
+import { ActivityLine, ActivityTime } from "./WorkActivity.js";
+import { groupCardStatus } from "./groupCardStatus.js";
 import "./groupWork.css";
 import { GroupLeadControl, GroupProgress } from "./GroupProgress.js";
 
@@ -32,10 +35,16 @@ export function useGroupWork(link: HostLink, id: string, picker: boolean) {
     },
     reloadOn: (e): boolean => {
       if (e.type === "bot-group-posts.changed") return e.groupId === id;
-      if (e.type === "bot-groups.changed" || e.type === "bots.changed" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged") return true;
+      if (e.type === "bot-groups.changed" || e.type === "bots.changed" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged" || e.type==="settings.updated") return true;
       const cards = resource.board?.cards;
       if (!picker && !cards?.length) return false;
-      if (e.type === "item.updated" || e.type === "item.appended") return e.item.type === "user" && !!cards?.some(c => c.sessionId === e.item.sessionId);
+      if (e.type === "item.updated" || e.type === "item.appended") {
+        const item = e.item;
+        if (item.type === "user") return !!cards?.some(c => c.sessionId === item.sessionId);
+        // Streamed command output doesn't change the card. Refresh at tool boundaries only.
+        if (item.type !== "turn" && (item.type !== "tool" || e.type === "item.updated" && item.status === "running")) return false;
+        return !!cards?.some(c => c.work.live?.sessionId === item.sessionId || c.steps?.some(s => s.live?.sessionId === item.sessionId));
+      }
       if (e.type === "session.upserted") return !!e.session.taskId && !!(cards?.some(c => c.taskId === e.session.taskId || c.steps?.some(s => s.taskId === e.session.taskId)) ||
         resource.board?.targets.some(t => t.taskId === e.session.taskId));
       return e.type === "task.upserted" || e.type === "bot-lead.changed" ||
@@ -45,7 +54,11 @@ export function useGroupWork(link: HostLink, id: string, picker: boolean) {
   return { ...resource, reload };
 }
 
-type Context = { link: HostLink; groupId: string; bots: readonly StudioBot[]; onSent(receipt: GroupWorkReceipt): void; onClose(): void };
+type Context = { link: HostLink; groupId: string; bots: readonly StudioBot[]; onSent(receipt: GroupWorkReceipt): void; onClose(): void;
+  policy?:import("@amo-studio/protocol").GroupPolicy;permissions?:import("@amo-studio/protocol").LibraryProject[] };
+function Once({checked,change}:{checked:boolean;change(flag:boolean):void}){
+  return <label className="gp-once"><input type="checkbox" checked={checked} onChange={e=>change(e.target.checked)}/>仅这次由机器人执行，仍受项目和执行卡权限限制</label>;
+}
 function Person({ id, name, bots, profiles }: { id?: string; name?: string; bots: readonly StudioBot[]; profiles?: readonly ModelProfile[] }) {
   if (!id) return <span className="gw-person">本地主控</span>;
   const bot = bots.find(b => b.id === id);
@@ -67,27 +80,35 @@ export function GroupReview({ link, task, tasks, profiles, project, onOpen, onCl
 export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, onReview, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean; link: HostLink; onReload(): void;
   onOpen(id: string, session?: string): void; onReview(taskId: string): void; onAppend?(card: GroupWorkCard): void }) {
   const { work, receipt } = card;
-  const detail = work.decision?.question || work.evidence?.summary || work.plan?.current || work.latestNote?.text;
+  const { activity, status, shared, count, single, live, since } = groupCardStatus(card);
+  const detail = work.decision?.question || work.evidence?.summary || (!live && (work.plan?.current || work.latestNote?.text));
+  const showReceipt = receipt.state !== "delivered" || receipt.action === "append";
   const needsReview = work.activity === "review" && work.evidence?.state === "submitted";
   const localHint = onAppend && !card.ownerId && work.column === "doing" && card.sessionId
     ? "本地主控可在原任务停止当前回合，发消息继续。已派出的任务会继续运行。" : undefined;
-  return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={work.activity}>
+  return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={activity} data-live={activity === "running" && !!(live || card.steps?.some(s => s.live))}>
     <header>
       <span className="gw-card-icon" aria-hidden="true"><BriefcaseBusiness size={14}/></span>
       <strong>{work.title}</strong>
-      <span className="gw-card-status">{work.status}</span>
+      <span className="gw-card-status" role="status">{status}</span>
     </header>
     <div className="gw-card-body">
       <div className="gw-meta">
         <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{work.project}</span>
         <Person bots={bots} id={card.ownerId} name={card.owner}/>
-        {!card.steps?.length && <WorkProgress card={work}/>}
+        {shared && <>{card.ownerId && <span className="gw-meta-chip">主控</span>}<span className="gw-team-count">共 {count} 个机器人</span></>}
+        {!card.steps?.length && (progressOf(work)?.total ?? 0) > 1 && <WorkProgress card={work}/>}
       </div>
       {detail && <p>{detail}</p>}
-      {card.steps?.length ? <GroupProgress steps={card.steps} bots={bots} onOpen={onOpen} hint={localHint}/> : null}
+      {live && <ActivityLine live={live} current={live === work.live ? work.plan?.current : undefined}/>}
+      {single ? <button className="gw-single-step" type="button" onClick={() => onOpen(single.taskId)}>
+        {!card.ownerId && single.ownerId && <Person bots={bots} id={single.ownerId} name={single.owner}/>}
+        <span>{single.title}{single.status !== status && " · " + single.status}{single.recheck && " · " + single.recheck}</span><ChevronRight size={13}/>
+      </button> : !!card.steps?.length && <GroupProgress steps={card.steps} bots={bots} onOpen={onOpen} hint={localHint} shared={shared} local={!card.ownerId}/>}
     </div>
     <footer>
-      <small className="gw-receipt-line" data-state={receipt.state}>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>
+      <ActivityTime since={since}/>
+      {showReceipt && <small className="gw-receipt-line" data-state={receipt.state}>{receipt.action === "append" ? "追加要求" : "开工要求"} · {delivery[receipt.state]}</small>}
       <div className="gw-card-actions">
         {onAppend && card.leadControl && <GroupLeadControl key={JSON.stringify(card.leadControl)} taskId={card.taskId} link={link}
           control={card.leadControl} onReload={onReload} disabled={composing}/>}
@@ -114,6 +135,10 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
   });
   const [card, retarget] = useState({...ctx.card,recipientKey:saved?.recipientKey ?? ctx.card.recipientKey});
   const [text, set] = useState(saved?.text ?? "");
+  const [once,allow]=useState(false);
+  const gated=ctx.policy?.mode==="review";
+  const readOnly=ctx.permissions?.find(p=>p.id===ctx.card.workspaceId)?.permission==="read-only";
+  const [plan,setPlan]=useState<GroupWorkPreview>();
   const [busy, block] = useState(false);
   const [error, fail] = useState("");
   const sending = useRef(false);
@@ -125,13 +150,14 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
   const changed = !!current && (current.recipientKey !== card.recipientKey || current.title !== card.title);
   const issue = !current ? "当前无法核对原任务，已保留输入。" : current.blocked || (changed ? "主控或任务已变化，尚未发送。" : undefined);
   async function send() {
-    if (!text.trim() || issue || sending.current) return;
+    if (!text.trim() || issue || sending.current || gated&&!once || readOnly) return;
     sending.current = true;
     block(true); fail("");
     try {
-      const d: GroupWorkDraft = { workspaceId: card.workspaceId, text, sources: [], target: { action: "append", taskId: card.taskId }, operationId };
+      const d: GroupWorkDraft = { workspaceId: card.workspaceId, text, sources: [], target: { action: "append", taskId: card.taskId }, operationId, once:gated&&once };
       const p = await preview(ctx, d);
       if (!p.receipt && (p.recipientKey !== card.recipientKey || p.title !== card.title)) throw new Error("目标已变化，请重新核对。");
+      if(!p.receipt&&ctx.policy&&ctx.policy.mode!=="direct"&&plan?.revision!==p.revision){setPlan(p);return;}
       const receipt = p.receipt ?? await dispatch(ctx,d,p.revision);
       remember("");
       ctx.onSent(receipt);
@@ -148,12 +174,15 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
     </header>
     <div className="gw-follow-input-wrap">
       <textarea autoFocus rows={2} className="field" aria-label="追加要求" maxLength={6000} value={text} disabled={busy}
-        placeholder="写下本次要补充的要求，将直接送达原任务主控…" onChange={e => { remember(e.target.value); set(e.target.value); fail(""); }}/>
+        placeholder="写下本次要补充的要求…" onChange={e => { remember(e.target.value); set(e.target.value); fail("");setPlan(undefined); }}/>
     </div>
+    {gated&&<Once checked={once} change={allow}/>}
+    {readOnly&&<p role="alert">项目为只读，不能交办。</p>}
+    {plan&&<div className="gc-notice">{plan.project} · {plan.message}</div>}
     <footer>{issue || error ? <span role="alert" className="form-error">{issue || error}</span> : <small className="gw-follow-privacy"><Lock size={12} aria-hidden="true"/>只发给原任务主控，群里不广播</small>}
       {changed && current && !current.blocked ? <button type="button" disabled={busy} className="btn-ghost small"
         onClick={() => { remember(text,current.recipientKey); retarget(current); fail(""); }}>确认当前接收方</button> :
-        <button className="btn-primary small" disabled={busy || !text.trim() || !!issue}>{busy ? "正在发送…" : "发送追加要求"}</button>}</footer>
+        <button className="btn-primary small" disabled={busy || !text.trim() || !!issue || gated&&!once || readOnly}>{busy ? "正在发送…" : plan?"确认追加":ctx.policy&&ctx.policy.mode!=="direct"?"预览追加":"发送追加要求"}</button>}</footer>
   </form>;
 }
 
@@ -187,7 +216,11 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const { source, ownerId, posts, groupId, link, bots, profiles } = ctx;
   const settings=useSettings(link);
   const { board, error: loadError, reload } = useGroupWork(link,groupId,true);
-  const [projectId, chooseProject] = useState<string>();
+  const post=posts.find(p=>p.id===source.postId);
+  const bound=(post?.coordination?posts.find(p=>p.id===post.coordination?.rootId):post)?.scope?.workspaceId;
+  const [projectId, chooseProject] = useState<string|undefined>(bound??ctx.policy?.workspaceId);
+  const gated=ctx.policy?.mode==="review";
+  const [once,allow]=useState(false);
   const [chosen, choose] = useState<string>();
   const [botId, nominate] = useState(source.nominated ?? ownerId);
   const [kind, assign] = useState<"lead" | "execute" | "local">("lead");
@@ -200,7 +233,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const [sources, select] = useState([source]);
   const [query, filter] = useState("");
   const [title, rename] = useState("");
-  const [text, write] = useState(source.replyId ? "" : source.text.slice(0, 6000));
+  const [text, write] = useState(source.replyId ? ctx.policy&&source.request&&source.request.length<=6000?source.request:"" : source.text.slice(0, 6000));
   const [coordination, setCoordination] = useState(source.coordination);
   const [tree, checkout] = useState(true);
   const [review, confirm] = useState<{ draft: GroupWorkDraft; plan: GroupWorkPreview }>();
@@ -215,7 +248,10 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const creating = mode === "new";
   const taskTitle = title.trim() || short(text, 40);
   const people = kind === "lead" ? project?.eligible : project?.workers;
-  const canStart = project && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
+  const denied=(id:string)=>project?.access?.[id]==="read-only"||project?.access?.[id]==="unavailable";
+  const readOnly=ctx.policy&&(ctx.permissions?.find(p=>p.id===project?.id)?.permission==="read-only"||
+    creating&&kind!=="local"&&botId&&denied(botId));
+  const canStart = project && !readOnly && (!gated||once) && (!bound||bound===project.id) && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
   const matches = roots.filter(t => t.title.toLowerCase().includes(query.toLowerCase()) || t.taskId.includes(query));
   const button = !review ? "预览交办" : ({ lead:"确认建卡并带队", append:"确认追加", execute:"确认独立执行", local:"确认新建主控" })[review.draft.target.action];
   function changeProject(id: string) { chooseProject(id); choose(undefined); filter(""); fail(""); confirm(undefined); }
@@ -230,7 +266,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           kind === "local" ? { action:"local", title:taskTitle, profileId:profileId!, useWorktree:tree } :
           kind === "execute" ? { action:"execute", title:taskTitle, botId:botId! } :
           { action:"lead", title:taskTitle, botId:botId!, useWorktree:tree };
-        const draft = { operationId, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
+        const draft = { operationId, once:gated&&once, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
           coordination: creating && kind !== "execute" ? coordination : undefined };
         const plan = await preview(ctx, draft);
         if (plan.receipt) ctx.onSent(plan.receipt);
@@ -332,8 +368,8 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
               <span className="gw-rail-heading">{kind === "local" ? "选择本地主控渠道" : kind === "lead" ? "指定带队成员" : "指定执行成员"}</span>
               {kind === "local" ? <div className="gw-scroll">{channels.map(p => <Pick key={p.id} active={profileId === p.id} onPick={() => pick(p.id)}>
                 <LocalProfile profile={p}/></Pick>)}{!channels.length && <small>没有可用的主控渠道。</small>}</div> :
-              <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} active={b.id === botId} onPick={() => nominate(b.id)}>
-                <Person id={b.id} bots={bots} profiles={profiles}/></Pick>)}</div>}
+              <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} disabled={denied(b.id)} active={b.id === botId} onPick={() => nominate(b.id)}>
+                <Person id={b.id} bots={bots} profiles={profiles}/>{denied(b.id)&&<small>只读或不可用</small>}</Pick>)}</div>}
               {kind !== "local" && !people?.length && <small>没有可用成员，请检查项目授权和模型渠道。</small>}
             </div>
             {kind !== "execute" && <label className="gw-tree-card">
@@ -353,7 +389,9 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
       </aside>
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <footer className="gw-studio-foot"><small>仅发送本次要求和选中内容，不含群内其他闲聊</small>
+    <footer className="gw-studio-foot">{readOnly?<small role="alert">项目或成员只读，或渠道不可用。请核对执行权限。</small>:
+      bound&&project?.id!==bound?<small role="alert">只能交办到原消息所属项目。请核对项目及成员权限。</small>:
+      gated&&!review?<Once checked={once} change={allow}/>:<small>仅发送本次要求和选中内容，不含群内其他闲聊</small>}
       <button type="button" className="btn-ghost" disabled={busy} onClick={() => { if (review) confirm(undefined); else ctx.onClose(); }}>{review ? "返回修改" : "取消"}</button>
       <button type="button" className="btn-primary" disabled={busy || !canStart} onClick={() => void submit()}>{busy ? "正在处理…" : button}</button>
     </footer>

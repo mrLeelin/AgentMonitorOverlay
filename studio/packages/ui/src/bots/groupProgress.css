@@ -1,24 +1,44 @@
 .gw-progress { min-width: 0; border-top: 1px solid var(--divider); padding-top: 8px; font-size: 12px; }
-.gw-progress summary, .gw-step-info, .gw-step-person, .gw-control {
+.gw-step-info, .gw-step-person, .gw-control {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;
 }
-.gw-progress summary { color: var(--text); cursor: pointer; list-style: none; padding: 3px 0; }
-.gw-progress[open] summary > svg { transform: rotate(90deg); }
-.gw-progress summary span { color: var(--text-dim); }
+.gw-progress summary {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 8px;
+  color: var(--text); cursor: pointer; list-style: none; padding: 2px 0;
+}
+.gw-progress summary::-webkit-details-marker { display: none; }
+.gw-progress-lead { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 550; color: var(--text); white-space: nowrap; }
+.gw-progress-lead > svg { color: var(--text-faint); transition: transform 140ms ease; flex: none; }
+.gw-progress[open] .gw-progress-lead > svg { transform: rotate(90deg); }
+.gw-progress-stats {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 3px 7px;
+  font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums;
+}
+.gw-progress-running { color: var(--running-text, var(--running)); }
+.gw-progress-bar {
+  grid-column: 1 / -1; display: block; height: 3px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden;
+}
+.gw-progress-bar > i {
+  display: block; height: 100%; border-radius: inherit;
+  background: var(--running); transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) { .gw-progress-bar > i { transition: transform 200ms ease; } }
 .gw-card .gw-step {
   display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 7px; width: 100%; text-align: left;
-  background: transparent; border: 0; border-radius: 6px; padding: 7px 4px; color: var(--text); line-height: 1.45;
+  background: transparent; border: 0; border-radius: 6px; padding: 6px 5px; margin-top: 3px; color: var(--text); line-height: 1.45;
 }
 .gw-step-info, .gw-step-person { overflow-wrap: anywhere; }
 .gw-step-person { font-weight: 550; }
 .gw-step small { grid-column: 1 / -1; }
+.gw-step > .work-live { grid-column: 1 / -1; padding-left: 12px; margin: 4px 0 2px 7px; border-left: 2px solid color-mix(in srgb, var(--primary) 40%, transparent); font-size: 12px; }
+.gw-step-info > svg { flex: none; color: var(--text-dim); }
+.gw-step[data-activity="running"] .gw-step-info > svg { color: var(--primary); }
+.gw-step[data-activity="accepted"] :is(.gw-step-info > svg, .gw-step-state) { color: var(--running-text, var(--running)); }
 .gw-step:hover { background: var(--menu-hover); }
 .gw-step-state, .gw-step > svg { color: var(--text-dim); }
 .gw-step[data-activity="running"] .gw-step-state { color: var(--running); }
 .gw-progress summary .gw-progress-alert, .gw-step:is([data-activity="error"], [data-activity="returned"]) .gw-step-state { color: var(--attention); }
 .gw-card .gw-card-actions { min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
-.gw-related .gw-card-actions { justify-content: space-between; gap: 4px; }
-.gw-related .gw-card-actions button { padding-inline: 5px; font-size: 11px; }
-.gw-related .gw-card-actions > .gw-open-task:last-child:nth-child(3) { flex: 1 0 100%; justify-content: center; }
-.gw-control { flex-basis: 100%; justify-content: flex-end; }
-.gw-control > small, .gw-control > [role="alert"] { width: 100%; }
+.gw-control { flex-basis: 100%; justify-content: flex-end; padding: 4px 2px 2px; }
+.gw-control > small, .gw-control > [role="alert"] { width: 100%; font-size: 11.5px; line-height: 1.5; }

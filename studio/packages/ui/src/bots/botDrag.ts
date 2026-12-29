@@ -377,7 +377,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       frame.show(target, blocked ? "blocked" : "message", drop, range);
       if (blocked) label(number, team && item.onDrop ? "请使用单个机器人" : "已暂停，无法协作", "blocked");
       else if (self) {
-        label(team ? "21" : "03", team ? "松手使用这支小队" : "松手打开工位");
+        label(team ? "21" : "03", team ? "松手使用这个团队" : "松手打开工位");
         if (drop) action(team ? "21" : "03", [], team ? ids : undefined);
       } else {
         label(number, item.hint);

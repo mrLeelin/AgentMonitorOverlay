@@ -1,4 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
+import { workActivitySnapshot } from "./work-activity.js";
 import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -305,7 +306,8 @@ export class ReleasePlans {
       if (status==="等待继续" && role==="publish" && run.releasedBasis) status="已回读发布，待交付";
       if (run.started===role && session?.status!=="running") status="回执待核对";
       try { this.upstream(run,role); } catch(e) { if(status!=="已验收" && status!=="已归档") status = reason(e); }
-      return [{role,taskId,status,sessionId:session?.id,resultId:result?.id,evidence:result?.verification}];
+      const live = !stopped && !error && status === "正在执行" && session ? workActivitySnapshot(this.store, session) : undefined;
+      return [{role,taskId,status,sessionId:session?.id,resultId:result?.id,evidence:result?.verification,live}];
     });
     // Place a recovered dispatch at the retry. The original message remains the authorization evidence.
     const messageId=run.retryId ?? run.messageId ?? "i-collaborate-"+request.operation;

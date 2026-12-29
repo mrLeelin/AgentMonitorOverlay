@@ -145,13 +145,13 @@ export function GroupEditor({targets,close,hub,card}:{targets:Connection[];close
   const [members,pick]=useState<string[]>(card?.group?.memberIds||[]);
   const c=targets.find(t=>t.peer.id===pc);
   const {run,busy,error}=useAction(hub);
-  return <Sheet title={card?"编辑群组":"创建机器人群组"} close={close}>
+  return <Sheet title={card?"编辑团队":"创建机器人团队"} close={close}>
     <div className="rw-form">
       {targets.length>1&&<SelectComputer targets={targets} value={pc!} choose={v=>{choose(v);pick([]);}}/>}
-      <label>群组名称<input value={name} onChange={e=>rename(e.target.value)} maxLength={40}/></label>
+      <label>团队名称<input value={name} onChange={e=>rename(e.target.value)} maxLength={40}/></label>
       <MList label="群成员" value={members} items={c?.data?.directory?.bots??[]} change={pick}/>
       {error&&<p className="rw-alert">{error}</p>}
-      <button className="rw-primary" disabled={!c||busy||!name.trim()||members.length<2} onClick={()=>void run(c!,{type:"saveGroup",id:card?.entityId,memberIds:members,name},close)}>保存群组</button>
+      <button className="rw-primary" disabled={!c||busy||!name.trim()||members.length<2} onClick={()=>void run(c!,{type:"saveGroup",id:card?.entityId,memberIds:members,name},close)}>保存团队</button>
     </div>
   </Sheet>;
 }
@@ -164,7 +164,7 @@ export function GroupPage({hub,card}:{hub:Hub;card:Card}){
   const targets=c.data?.directory?.bots.filter(b=>g.memberIds.includes(b.id)&&b.enabled)??[];
   return <div className="rw-layer">
     <Bar title={g.name} sub={c.peer.name+" · "+g.memberIds.length+" 位成员"} back={hub.back}>
-      {has(c,"configureBots")&&<IconButton name="编辑群组" icon={Pencil} onClick={()=>edit(true)}/>}
+      {has(c,"configureBots")&&<IconButton name="编辑团队" icon={Pencil} onClick={()=>edit(true)}/>}
     </Bar>
     <div className="rw-scroll rw-board">
       <div className="hub-tags">{hub.cards.filter(x=>x.connection.peer.id===c.peer.id&&x.bot&&g.memberIds.includes(x.entityId)).map(b=><button key={b.key} onClick={()=>hub.open(b)}><CardGlyph row={b} size={15}/>{b.title}</button>)}</div>
@@ -173,11 +173,11 @@ export function GroupPage({hub,card}:{hub:Hub;card:Card}){
         <small>{p.author||"你"} · {when(p.createdAt)}</small><p>{p.text}</p>
         {p.replies.map(r=><div key={r.botId}><b>{r.botName}</b><p>{r.result||({queued:"已排队",running:"正在回复",waiting:"等待处理",stopped:"已停止",failed:"回复失败",completed:"已完成"})[r.status]}</p>
         {has(c,"stop")&&["running","waiting","queued"].includes(r.status)&&<button disabled={busy} className="rw-link" onClick={()=>{if(confirm("停止此回复？"))void run(c,{type:"stopReply",id:g.id,postId:p.id,botId:r.botId},reload);}}>停止回复</button>}</div>)}
-      </section>):<p className="rw-hint">暂无群组消息</p>}
+      </section>):<p className="rw-hint">暂无团队消息</p>}
     </div>
     {has(c,"dispatch")&&has(c,"send")&&<button className="rw-fab" onClick={()=>compose(true)}><Send size={18}/>发群消息</button>}
     {editing&&<GroupEditor card={card} hub={hub} targets={[c]} close={()=>edit(false)}/>}
-    {sheet&&<Sheet title="发送到机器人群组" close={()=>compose(false)}><div className="rw-form">
+    {sheet&&<Sheet title="发送到机器人团队" close={()=>compose(false)}><div className="rw-form">
       <MList label="接收机器人" items={targets} value={members} change={pick}/>
       <textarea aria-label="群消息" maxLength={12000} value={message} onChange={e=>write(e.target.value)} rows={4}/>
       {error&&<p className="rw-alert">{error}</p>}

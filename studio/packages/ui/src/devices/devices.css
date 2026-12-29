@@ -1,7 +1,7 @@
-.device-shell { width:100%; max-width:820px; margin:auto; }
+.device-shell { width:100%; }
 .dc { --ink:var(--text,#eef3fa); --dim:var(--text-dim,#a2afc2); --panel:var(--settings-card,#18202c); --well:var(--settings-well,#101722); --line:var(--settings-border,#303a49); --blue:var(--primary,#94bbff); --fill:var(--action-fill,#8bb6ff); --on:var(--on-primary,#071b3c); --warn:#ffcc83; color:var(--ink); font:15px/1.55 system-ui,sans-serif; overflow-wrap:anywhere; caret-color:var(--blue); scrollbar-color:var(--line) transparent; }
 .dc *, .dc { box-sizing:border-box; }
-.dc-desktop { font-size:14px; width:100%; max-width:820px; margin:auto; --warn:var(--text); }
+.dc-desktop { font-size:14px; width:100%; --warn:var(--text); }
 .dc-rights { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:6px; }
 .dc-host,.dc-grant { display:flex; flex-direction:column; gap:14px; }
 .dc-host { padding:18px 0 26px; }

@@ -111,13 +111,13 @@ export function LabRelay({ bot, onManage, members, bots, profiles, link, onChat,
       </div>
     </> : <>
       <div className="station-invite">
-        <div><strong>分别发消息 <button type="button" className="link-btn" disabled={busy} onClick={onManage}>管理群组</button></strong>
-          {!!groups.length && <label>按群组选择收件人
+        <div><strong>分别发消息 <button type="button" className="link-btn" disabled={busy} onClick={onManage}>管理团队</button></strong>
+          {!!groups.length && <label>按团队选择收件人
             <select className="field" disabled={busy} value="" onChange={e => {
               const group = groups.find(g => g.id === e.target.value);
               if (group) select(group.memberIds.filter(id => id !== bot.id));
             }}>
-              <option value="">选择群组后可逐个调整</option>
+              <option value="">选择团队后可逐个调整</option>
               {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           </label>}

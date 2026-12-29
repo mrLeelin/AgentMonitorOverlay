@@ -47,6 +47,7 @@
 .collaboration-step { padding:6px 8px; background:var(--chip); border:1px solid transparent; border-radius:8px; }
 .collaboration-body > .collaboration-reason { padding:6px 9px; border-radius:7px; background:color-mix(in srgb,var(--state) 9%, transparent); }
 .collaboration-step + .collaboration-step { margin-top:6px; }
+.collaboration-step .work-live { margin: 7px 0 2px 25px; padding-left: 10px; border-left: 2px solid var(--state); font-size: 12px; }
 .collaboration-step[aria-current=step] { background:color-mix(in srgb,var(--state) 8%,transparent); border-color:color-mix(in srgb,var(--state) 30%,transparent); }
 .collaboration-line { display:flex; flex-wrap:wrap; gap:4px 7px; }
 .collaboration-index { display:grid; place-items:center; width:18px; height:18px; border-radius:50%; color:var(--state); background:color-mix(in srgb,var(--state) 14%,transparent); font-weight:600; }
