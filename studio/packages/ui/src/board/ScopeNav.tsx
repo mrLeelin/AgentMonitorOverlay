@@ -15,6 +15,7 @@ import { NavTaskRows } from "./NavTaskRows.js";
 import { navTasks, type NavTask } from "./navTasks.js";
 import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
+import { LibraryEntryPoint } from "../bots/BotLibrary.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { CreateProjectDialog, registerProject } from "./CreateProjectDialog.js";
@@ -191,7 +192,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
     const topic = kind === "topic" ? liveTopics.find(t => t.id === id) : undefined;
     const itemClass = ["nav-item", pinned ? "pinned" : "", expandable ? "has-expand" : ""].filter(Boolean).join(" ");
     return (
-      <div key={testId} className={itemClass} title={title}
+      <div key={id} className={itemClass} title={title}
         data-plane-drop={teamBoard?.open && target.kind !== "all" ? target.kind : undefined}
         data-plane-drop-id={teamBoard?.open && target.kind !== "all" ? target.id : undefined}
         data-dragging={dragging?.type === "item" && dragging.kind === kind && dragging.id === id || undefined}
@@ -572,6 +573,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
             <IconPeople />
           </button>
           <BotsNav rail link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />
+          <LibraryEntryPoint rail link={link} workspaceId={scope.kind==="workspace" && projects.some(w=>w.id===scope.id&&!w.builtin)?scope.id:undefined}/>
         </>}
         <span className="spacer" />
         <div className="nav-rail-foot">
@@ -668,6 +670,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         onDropCapture={dropFolders}
       >
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
+        {bots && <LibraryEntryPoint link={link} workspaceId={scope.kind==="workspace" && projects.some(w=>w.id===scope.id&&!w.builtin)?scope.id:undefined}/>}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
           {head("topic", "专题", liveTopics.length, () => setNewTopic(true), "新专题")}

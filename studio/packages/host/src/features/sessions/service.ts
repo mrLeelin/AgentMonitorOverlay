@@ -564,6 +564,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       if (!project || !projectDir) throw new HostError("conflict", "找不到会话的项目目录。");
       settings.recheck();
       const worktree = await createForkWorktree(s.cwd ?? projectDir, projectDir, target.branch, undefined, {
+        store: this.store,
         settings: resolveProjectWorktreeSettings(this.store, project.id),
         promptHint: s.title || (s.taskId ? this.store.getTask(s.taskId)?.title : undefined),
       });
@@ -1283,6 +1284,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
         if (tree) cwd = tree.cwd;
         else {
           const created = checkout = await createForkWorktree(workspace.path, workspace.path, request.branch, undefined, {
+            store: this.store,
             // The person named a local branch: start from it even when the project's settings start from the remote.
             settings: { ...resolveProjectWorktreeSettings(this.store, workspace.id), startFromRemote: false },
             checkout: request.checkout === "sparse" ? { kind: "sparse", referencedPaths: request.paths } : { kind: "full" },

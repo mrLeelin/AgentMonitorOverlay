@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { archiveTools } from "../../mcp/archive.js";
 import { managementRoot } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { LEAD_REQUEST_INSTRUCTIONS, leadEvidence } from "../../core/lead-request.js";
@@ -11,6 +12,7 @@ import { recordReferenceRead } from "../../store/communication.js";
 export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: ToolContext): AmoTool[] {
   return [
     ...service.taskFiles.tools(caller),
+    ...archiveTools(service, caller, "task"),
     {
       name: "task_set_lead", title: "将本任务升级为主控", description: LEAD_REQUEST_INSTRUCTIONS + " For subtasks, delegation or review use session_start. Include the objective, current evidence and work to coordinate. Optional routingGroup picks a configured lead routing group by name or id (defaults to the global default group when omitted). Finish the current turn after calling. Once the original work is settled, Codex keeps the original conversation after switching it to verified read-only permissions. Other supported runtimes start a read-only lead session on the same task using the caller's model profile.",
       inputSchema: { evidence: z.string().min(1).max(2000), confirm: z.boolean().optional(), summary: z.string().min(1).max(20_000), topicTitle: z.string().min(1).max(100).optional(), routingGroup: z.string().min(1).max(100).optional() }, readOnly: false, autoApprove: true,

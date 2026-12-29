@@ -24,7 +24,7 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   const prompted = new Set<string>(PROMPTED_WRITE_TOOLS);
   for (const t of amoToolsFor(service, caller, botOnly, discovery)) {
     if (dsh && prompted.has(t.name) && !(lead && t.autoApprove)) continue;
-    const annotations = { readOnlyHint: t.readOnly, destructiveHint: false, openWorldHint: t.name === "view_image" || t.name === "gorilla_people_find" || t.name === "gorilla_dm_send" || t.name === "gorilla_group_members" || t.name === "gorilla_group_send" || t.name === "gorilla_group_watch" };
+    const annotations = { readOnlyHint: t.readOnly, destructiveHint: t.name === "task_archive" || t.name === "topic_archive", openWorldHint: t.name === "view_image" || t.name === "gorilla_people_find" || t.name === "gorilla_dm_send" || t.name === "gorilla_group_members" || t.name === "gorilla_group_send" || t.name === "gorilla_group_watch" };
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>, extra) => timeSync(`MCP ${t.name}`, () => t.run(args, extra.signal)));
   }
   return server;

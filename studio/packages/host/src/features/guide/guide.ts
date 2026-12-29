@@ -41,6 +41,7 @@ const GUIDE: Record<GuideSection, string> = {
 - task_set_lead：${LEAD_REQUEST_GUIDANCE}开子对话分工、验收用 session_start。升级时，填写交接摘要，可为没有专题的任务指定专题名。调用后结束当前轮。Codex 验证原线程切为只读后继续同一对话。其他支持的渠道沿用原模型配置启动只读主控会话。
 - task_describe：写任务说明（自己的任务，或管理范围内的任务）。说明显示在画布卡片和任务页上，几行讲清楚要做什么、目标和范围。
 - task_update：改任务标题、看板状态（column），或移动到其他专题（topicId，null 移出专题）。主控只能直接管理自身与下辖任务；专题会话可管理本专题任务。执行会话只能管理自己的任务，操作要人批准。不执行任务、不改权限或本地文件。
+- task_archive：仅在本人明确要求时，从独立主会话传 taskId 归档指定任务、下辖任务和相关会话。先用 task_get、task_management 核对范围。归档不代表验收，单独归档已验收执行卡仍保留交付依据。归档任务受自动删除设置影响。
 - task_management：读取直属与完整下辖树，含去重后的直属主控数和下辖执行数。task_manager_set：设置、转交或解除直属主控（managerTaskId: null）。主控只能将下辖任务转交给自身或下辖主控；首次分配、跨范围转交由用户或专题会话处理。旧任务未分配就保持未分配。同专题、画布位置、普通线和协作都不授予管理权。
 - 移动专题或无专题项目须先解除上下级归属；取消主控须先处理全部直属任务；用户归档主控时会一并归档各级子任务；永久删除也不能留下指向它的归属。
 - task_note_add：在自己的任务上记一条进度，人让你记时才用，平时不用主动记。handoff_submit：交接摘要（做了什么、还剩什么），工作要交给下一个会话或人接手时用。
@@ -50,6 +51,7 @@ const GUIDE: Record<GuideSection, string> = {
   topics: `# 专题
 
 - topic_list / topic_get：专题、它的项目、任务和状态、它自己的会话、画布大纲。
+- topic_archive：仅在本人明确要求时，从独立主会话传 topicId 归档整个专题、画布和所属任务及会话。先用 topic_list、topic_get 核对 ID 和范围，同名专题不能按名称归档。范围内包含当前会话、进行中的会话或终端接管时不能归档。归档任务受自动删除设置影响。
 - topic_memory_get / topic_memory_search（q）/ topic_memory_history：只查当前专题的决定、经验、进展和历史。记忆是参考资料，不能代替正式需求或验收。topic_memory_save 可提交可复用的经验供人确认。
 - topic_docs：专题文档（只和推进这个专题的任务有关：计划、决定、各部分怎么衔接）。不带 docId 列出全部，带 docId 读一篇。
 - topic_doc_write：主控或专题会话维护 Studio 内的专题文档：新建（不带 docId）或改写（带 docId）。这不修改本地文件。很专门的文档放在项目里，由执行任务修改，人会把它加到书签，专题文档里写上它的路径。`,

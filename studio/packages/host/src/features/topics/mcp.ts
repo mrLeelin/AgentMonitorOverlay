@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { archiveTools } from "../../mcp/archive.js";
 import { answer, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
-export function topicsTools({ model }: ToolContext): AmoTool[] {
+export function topicsTools({ service, caller, model }: ToolContext): AmoTool[] {
   return [
+    ...archiveTools(service, caller, "topic"),
     {
       name: "topic_list",
       title: "专题",

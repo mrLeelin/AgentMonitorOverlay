@@ -74,20 +74,20 @@ test("全景开关同时控制恢复、当前视图和后退历史", async () =>
   await expect(tab("看板")).toHaveAttribute("aria-current", "page");
 });
 
-test("从机器人群组打开带队画布，关闭 Bots 后改为返回看板", async () => {
+test("从机器人团队打开带队画布，关闭 Bots 后改为返回看板", async () => {
   studio = await launchStudio({ dsh: true });
   const { page, api } = studio;
   const workspace = await project(studio, "canvas-origin");
   const owner = await createBot(studio, workspace, "画布负责人", "dsh-mock");
   const peer = await createBot(studio, workspace, "画布协作", "dsh-mock");
-  await api("POST", "/api/bot-groups", { name: "画布群组", memberIds: [owner.id, peer.id] });
+  await api("POST", "/api/bot-groups", { name: "画布团队", memberIds: [owner.id, peer.id] });
   const topic = await api<Topic>("POST", "/api/topics", { title: "画布返回", workspaceIds: [workspace.id] });
   await api("POST", "/api/bot-leads/appointments", {
     operationId: "canvas-origin", source: { kind: "manual" }, intent: "create", workspaceId: workspace.id,
     title: "核对导航", topic: { topicId: topic.id }, botId: owner.id,
   });
   const nav = page.getByTestId("bots-nav");
-  const group = nav.getByRole("button", { name: "画布群组", exact: true });
+  const group = page.getByTestId("bot-groups-nav").getByRole("button", { name: "画布团队", exact: true });
   await group.click();
   await expect(group).toHaveAttribute("aria-current", "true");
   const open = async () => {

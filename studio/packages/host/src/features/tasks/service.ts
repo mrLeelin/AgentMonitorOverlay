@@ -455,6 +455,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       const settings = resolveProjectWorktreeSettings(this.store, workspace.id);
       const sparse = input.worktree.sparse ?? settings.checkoutMode === "sparse";
       worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit, {
+        store: this.store,
         settings,
         checkout: !sparse ? { kind: "full" } : {
           kind: "sparse", referencedPaths: splitFileRefItems(input.firstSession.text?.trim() || input.description || "").refs.map((ref) => ref.path),
@@ -651,7 +652,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const task = this.host.transaction(() => {
       const created = create();
       if (input.preferredBotGroupId !== undefined) {
-        if (!localLead || typeof input.preferredBotGroupId !== "string") throw new HostError("bad_request", "仅本机总主控可指定推荐群组。");
+        if (!localLead || typeof input.preferredBotGroupId !== "string") throw new HostError("bad_request", "仅本机总主控可指定推荐团队。");
         rememberGroup(this.store, created, input.preferredBotGroupId);
       }
       if (input.capabilityBotIds?.length) {

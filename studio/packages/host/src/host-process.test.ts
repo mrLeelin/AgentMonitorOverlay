@@ -212,7 +212,7 @@ describe("Host process", () => {
     expect(service.listenerCount("event")).toBe(observers);
   }, 45000);
 
-  it("denies deactivation during admitted work and preserves disabled choices over a fresh Host", async () => {
+  it("drains admitted Unity operations independently and preserves disabled choices over a fresh Host", async () => {
     const host = await boot();
     const plugins = host.service.internalPlugins;
     const pause = (id: string) => plugins.change(id, { action: "disable" });
@@ -220,13 +220,16 @@ describe("Host process", () => {
     const pending = plugins.work(["orders", "unity"], () => new Promise<void>(resolve => { finish = resolve; }));
     try {
       await expect(pause("orders")).rejects.toThrow(/仍有任务/);
-      await expect(pause("unity")).rejects.toThrow(/仍有任务/);
+      await pause("unity");
+      expect(plugins.accepting("unity")).toBe(false);
+      expect(plugins.enabled("unity")).toBe(true);
+      expect(plugins.list().find(p => p.id === "unity")?.stopping).toBe(true);
     } finally { finish(); await pending; }
     const poller = host.service.teamTasks.poller;
     await pause("orders");
     expect(poller.running).toBe(false);
     await pause("chat");
-    await pause("unity");
+    await vi.waitFor(() => expect(plugins.list().find(p => p.id === "unity")?.enabled).toBe(false), { timeout: 3000 });
     await host.shutdown();
     const reopened = await boot();
     const { service } = reopened;

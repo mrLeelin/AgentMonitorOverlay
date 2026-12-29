@@ -107,6 +107,19 @@ afterEach(async () => {
   if (folder && !crashConfig) removeTempDir(folder);
 });
 
+it("keeps accepted evidence when an independent user session archives an execution card over MCP", async () => {
+  const result = await submit(source, "归档后仍可使用的交付");
+  await review(result);
+  const task = store.createTask({ title: "整理看板", workspaceId: source.workspaceId });
+  const requester = await service.tasks.addSession(task.id, { profileId: "test" });
+  const taskId = source.taskId!;
+  store.appendItem({ id: "archive-worker", sessionId: requester.id, createdAt: new Date().toISOString(), type: "user", fromPerson: true, text: `归档执行卡 ${taskId}` });
+  expect(await ok(requester, "task_archive", { taskId })).toMatchObject({ taskId, archived: true, taskIds: [taskId] });
+  expect(store.getTask(taskId)).toMatchObject({ completionArchived: true, column: "done" });
+  expect(await ok(manager, "task_read_result", { taskId, resultId: result.id })).toMatchObject({ acceptedCurrent: true });
+  expect(service.sharedContext.acceptedPrerequisiteCheck()(downstream.id, taskId)?.id).toBe(result.id);
+});
+
 it("leaves accepted cards for the user to archive and keeps their evidence usable downstream", async () => {
   const task = store.getTask(source.taskId!)!;
   const result = await submit(source, "可归档的前置交付");

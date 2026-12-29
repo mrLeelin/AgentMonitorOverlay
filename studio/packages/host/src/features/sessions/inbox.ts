@@ -317,7 +317,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     if (!itemId.startsWith("bot-request:") || item?.type !== "user" || item.sessionId !== sessionId || item.delivery !== "held" || this.dispatchingItems.has(itemId)) {
       throw new HostError("conflict", "这条消息正在发送，请稍后再试。");
     }
-    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, delivery: "expired", queueCancelled: true, deliveryReason: "已停止群组回复", deliveryEndedAt: new Date().toISOString() }) });
+    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, delivery: "expired", queueCancelled: true, deliveryReason: "已停止团队回复", deliveryEndedAt: new Date().toISOString() }) });
   }
 
   isDispatching(sessionId: Id): boolean {
