@@ -80,8 +80,7 @@ test("avatars open the right station without opening the card, selecting a membe
     await nav.getByRole("button", { name: `打开${lead.name}的主聊天` }).click();
     await checkHome(lead);
     await fold.click();
-    await page.getByRole("button", { name: "新建机器人或群组", exact: true }).click();
-    await page.getByRole("menuitem", { name: "新建群组" }).click();
+    await page.getByTestId("bot-groups-nav").getByRole("button", { name: "新建群聊", exact: true }).click();
     const group = page.getByRole("dialog", { name: "新建群组" });
     await group.getByLabel("群组名称").fill("复核小组");
     for (const bot of [peer, lead]) {

@@ -49,7 +49,11 @@ export function useBotGroup(link: HostLink, id: string): BotGroup | null | undef
 
 export function groupMembers(group: BotGroup, bots: readonly StudioBot[]): StudioBot[] {
   const byId = new Map(bots.map((bot) => [bot.id, bot]));
-  return group.memberIds.flatMap((id) => byId.get(id) ?? []);
+  const ordered = group.memberIds.flatMap((id) => byId.get(id) ?? []);
+  if (!group.ownerId) return ordered;
+  const idx = ordered.findIndex((bot) => bot.id === group.ownerId);
+  if (idx <= 0) return ordered;
+  return [ordered[idx]!, ...ordered.slice(0, idx), ...ordered.slice(idx + 1)];
 }
 
 export const botProfiles = (profiles: readonly ModelProfile[]) => profiles.filter((profile) => supportsBotRuntime(profile.runtime) && !profile.unavailable && !profile.hidden);

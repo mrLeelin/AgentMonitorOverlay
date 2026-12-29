@@ -176,13 +176,13 @@ function Pick({ active, disabled, onPick, children }: { active: boolean; disable
   </button>;
 }
 
-export function GroupWorkDialog(ctx: Context & { source: GroupSelection; posts: BotGroupPost[]; profiles: readonly ModelProfile[] }) {
-  const { source, posts, groupId, link, bots, profiles } = ctx;
+export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId?: string; posts: BotGroupPost[]; profiles: readonly ModelProfile[] }) {
+  const { source, ownerId, posts, groupId, link, bots, profiles } = ctx;
   const settings=useSettings(link);
   const { board, error: loadError, reload } = useGroupWork(link,groupId,true);
   const [projectId, chooseProject] = useState<string>();
   const [chosen, choose] = useState<string>();
-  const [botId, nominate] = useState(source.nominated);
+  const [botId, nominate] = useState(source.nominated ?? ownerId);
   const [kind, assign] = useState<"lead" | "execute" | "local">("lead");
   const [profileId, pick] = useState<string>();
   const channels = profiles.filter(p => !p.hidden && !p.unavailable && supportsLeadRuntime(p.runtime)).map(p=>{

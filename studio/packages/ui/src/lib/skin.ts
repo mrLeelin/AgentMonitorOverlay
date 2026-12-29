@@ -37,6 +37,8 @@ export const SPATIAL_BOT_DRAG_STYLES: ReadonlySet<SkinBotDragStyle> = new Set([
 export type SkinBotWheelStyle = "tactical" | "pills" | "orbs" | "airy-solid" | "aurora-jewel";
 /** 成长工坊星盘天赋树外观（2026-12-17 用户定，3 版精修：日食双轨 / 自由星座 / 琉璃天文馆）。 */
 export type SkinBotAstrolabeStyle = "eclipse" | "constellation" | "prism";
+/** 折叠侧栏机器人文件夹卫星轨道皮肤（2026-12-29 用户选定 7 版，默认 V11 游标卡尺弧）。 */
+export type SkinBotOrbitStyle = "vernier" | "hairline" | "bezier" | "band" | "constellation" | "double-rail" | "aperture";
 export type SkinCanvasPattern = "dots" | "grid" | "plain";
 export type SkinCanvasEdge = "solid" | "dashed" | "glow";
 export type SkinComposerStyle = "floating" | "flat" | "accent";
@@ -111,6 +113,7 @@ export interface SkinBotStatusConfig {
   dragStyle: SkinBotDragStyle;
   wheelStyle: SkinBotWheelStyle;
   astrolabeStyle: SkinBotAstrolabeStyle;
+  orbitStyle: SkinBotOrbitStyle;
   colors: SkinBotStatusColors;
 }
 
@@ -279,6 +282,16 @@ export const SKIN_BOT_ASTROLABE_STYLES: ReadonlyArray<{ id: SkinBotAstrolabeStyl
   { id: "prism", code: "A05", name: "琉璃天文馆", desc: "Carbon & Indigo × 72 分度精密表盘与光学折射玻璃星核，深浅双主题均克制耐看" },
 ];
 
+export const SKIN_BOT_ORBIT_STYLES: ReadonlyArray<{ id: SkinBotOrbitStyle; code: string; name: string; desc: string }> = [
+  { id: "vernier", code: "V11", name: "游标卡尺弧", desc: "无底盘单色刻度标尺弧 + 径向短引线，悬停亮出对应游标段（默认）" },
+  { id: "hairline", code: "V01", name: "极简单线星轨", desc: "无底板 1px 中性灰弧线，文件夹标题收在弧顶不挡卫星" },
+  { id: "bezier", code: "V04", name: "贝塞尔树枝连线", desc: "去掉圆弧，从文件夹长出平滑中性灰分支连线指向每个机器人" },
+  { id: "band", code: "V09", name: "镂空环形轨道带", desc: "中间完全镂空透出背景，仅保留一条暗灰环形轨道带承载卫星" },
+  { id: "constellation", code: "V12", name: "极简星座连线", desc: "无底盘无圆弧，节点间用极细低透明灰线连成星座折链，悬停点亮归属丝线" },
+  { id: "double-rail", code: "V13", name: "镂空双线轨道环", desc: "两条平行极细同心弧线夹住卫星头像，两端短封口线，100% 透出背景" },
+  { id: "aperture", code: "V15", name: "镜头对焦环", desc: "极淡断续主弧 + 每颗卫星自带四象限对焦细框，悬停微旋 45° 锁定" },
+];
+
 export const SKIN_TIMELINE_MOTIONS: ReadonlyArray<{ id: SkinTimelineMotion; code: string; name: string; desc: string }> = [
   { id: "ecg", code: "T1", name: "心跳示波器", desc: "竖线嵌入心电折线波，高亮荧光点沿尖峰波形实时描边游走" },
   { id: "monsoon", code: "T2", name: "气象微雨幕", desc: "三道错落速率的青蓝细雨丝滑落，当前节点泛起水洼涟漪" },
@@ -310,6 +323,7 @@ export const DEFAULT_BOT_STATUS: SkinBotStatusConfig = {
   dragStyle: "marching",
   wheelStyle: "airy-solid",
   astrolabeStyle: "eclipse",
+  orbitStyle: "vernier",
   colors: {
     help: "#f59e0b",
     review: "#a78bfa",
@@ -993,6 +1007,7 @@ function normalizeBotStatus(v: unknown): SkinBotStatusConfig {
     dragStyle: oneOf(b.dragStyle, SKIN_BOT_DRAG_STYLES.map((x) => x.id), DEFAULT_BOT_STATUS.dragStyle),
     wheelStyle: oneOf(b.wheelStyle, SKIN_BOT_WHEEL_STYLES.map((x) => x.id), DEFAULT_BOT_STATUS.wheelStyle),
     astrolabeStyle: oneOf(b.astrolabeStyle, SKIN_BOT_ASTROLABE_STYLES.map((x) => x.id), DEFAULT_BOT_STATUS.astrolabeStyle),
+    orbitStyle: oneOf(b.orbitStyle, SKIN_BOT_ORBIT_STYLES.map((x) => x.id), DEFAULT_BOT_STATUS.orbitStyle),
     colors: {
       help: hex(c.help, DEFAULT_BOT_STATUS.colors.help),
       review: hex(c.review, DEFAULT_BOT_STATUS.colors.review),

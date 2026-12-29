@@ -15,7 +15,7 @@ import { EVERYONE, groupReplyTargets, type GroupReplyChoice } from "./groupRouti
 type Attempt = { key: string; id: string };
 const NO_OPTIONS: readonly never[] = [];
 
-function ReplyMenu({ trigger, members, choice, onPick, onClose }: { trigger: HTMLButtonElement; members: readonly StudioBot[]; choice: GroupReplyChoice; onPick(choice: GroupReplyChoice): void; onClose(): void }) {
+function ReplyMenu({ trigger, members, ownerId, choice, onPick, onClose }: { trigger: HTMLButtonElement; members: readonly StudioBot[]; ownerId?: string; choice: GroupReplyChoice; onPick(choice: GroupReplyChoice): void; onClose(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   const bounds = trigger.getBoundingClientRect();
@@ -27,7 +27,7 @@ function ReplyMenu({ trigger, members, choice, onPick, onClose }: { trigger: HTM
   function item(value: GroupReplyChoice, label: string, member?: StudioBot) {
     return <button key={value} type="button" role="menuitemradio" aria-label={member?.name} aria-checked={choice === value} onClick={() => { onPick(value); onClose(); }}>
       {member ? <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={21} /> : <IconPeople />}
-      <span>{label}</span>{choice === value && <IconCheck />}
+      <span>{label}</span>{member && member.id === ownerId && <span className="bot-owner-badge">群主</span>}{choice === value && <IconCheck />}
     </button>;
   }
   return createPortal(<ContextMenu label="谁来回复" trigger={trigger} at={{ x: bounds.left, y: bounds.top - height - 6 }} className="bot-group-reply-menu" boxRef={box} onClose={onClose} onKeyDown={(event) => {
@@ -49,8 +49,8 @@ export interface BotGroupComposerHandle {
   replyTo(bot: StudioBot): void;
 }
 
-export function BotGroupComposer({ ref, link, groupId, members, onSend }: {
-  ref: Ref<BotGroupComposerHandle>; link: HostLink; groupId: string; members: readonly StudioBot[];
+export function BotGroupComposer({ ref, link, groupId, members, ownerId, onSend }: {
+  ref: Ref<BotGroupComposerHandle>; link: HostLink; groupId: string; members: readonly StudioBot[]; ownerId?: string;
   onSend(payload: { id: string; text: string; targetIds: string[] }): Promise<void>;
 }) {
   const draftKey = `amo.botGroup.draft.${groupId}`;
@@ -64,7 +64,8 @@ export function BotGroupComposer({ ref, link, groupId, members, onSend }: {
   const [error, setError] = useState("");
   const input = useRef<ResourceInputHandle>(null);
   const enabled = members.filter((bot) => acceptsBotMessages(bot));
-  const selected = enabled.find((bot) => mode ? mode === `bot:${bot.id}` : bot.id === enabled[0]?.id);
+  const defaultBot = (ownerId ? enabled.find((bot) => bot.id === ownerId) : undefined) ?? enabled[0];
+  const selected = enabled.find((bot) => mode ? mode === `bot:${bot.id}` : bot.id === defaultBot?.id);
   const choice: GroupReplyChoice = selected ? `bot:${selected.id}` : mode === "all" ? "all" : "mentions";
   const choiceLabel = selected?.name ?? (choice === "all" ? "所有 Bots" : "仅在被提及时");
   const [enterMode] = useEnterMode();
@@ -153,6 +154,6 @@ export function BotGroupComposer({ ref, link, groupId, members, onSend }: {
         <button type="submit" className="btn-primary bot-group-send" aria-label="发送群组消息" title="发送群组消息" disabled={sending || !text.trim()}><IconArrowUp /></button>
       </div>
     </div>
-    {menu && <ReplyMenu trigger={menu} members={enabled} choice={choice} onPick={(value) => { choose(value); requestAnimationFrame(() => input.current?.focus()); }} onClose={() => { setMenu(undefined); menu.focus({ preventScroll: true }); }} />}
+    {menu && <ReplyMenu trigger={menu} members={enabled} ownerId={ownerId} choice={choice} onPick={(value) => { choose(value); requestAnimationFrame(() => input.current?.focus()); }} onClose={() => { setMenu(undefined); menu.focus({ preventScroll: true }); }} />}
   </form>;
 }

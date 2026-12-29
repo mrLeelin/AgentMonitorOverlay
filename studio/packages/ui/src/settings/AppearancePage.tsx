@@ -6,7 +6,7 @@ import { BOT_STATUS_PRESETS, BOT_STATUS_STYLES } from "../bots/botStatusVisual.j
 import { floatPeriod, orbitPeriods } from "../bots/astrolabeMotion.js";
 import {
   activeSkin, applySkin, BUILTIN_SKINS, DEFAULT_LINK_COLORS, DEFAULT_SKIN_ID, deleteCustomSkin, isBuiltinSkin, newSkinId, normalizeSkin, saveCustomSkin, setActiveSkin,
-  setCustomCssPaused, SKIN_BASES, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_BRAND_PRESETS, SKIN_CODE_FONTS, SKIN_LINK_STYLES, SKIN_TIMELINE_MOTIONS, SKIN_UI_FONTS, useSkins,
+  setCustomCssPaused, SKIN_BASES, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_ORBIT_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_BRAND_PRESETS, SKIN_CODE_FONTS, SKIN_LINK_STYLES, SKIN_TIMELINE_MOTIONS, SKIN_UI_FONTS, useSkins,
   type SkinBotStatusColors, type SkinBotStatusConfig, type SkinConfig, type SkinLinkColors, type SkinLinkConfig, type SkinSurfaceOverrides,
 } from "../lib/skin.js";
 import "../bots/botDrag.css";
@@ -536,6 +536,18 @@ function BotsTab({
       </Row>
       <Row title="收起态名称提示" hint="左栏收起后识别同名或同头像机器人：悬停浮层抽屉（整列展开）或 Dock 药丸（悬停伸出，按住 Alt 全员亮牌）。">
         <Seg label="收起态名称提示" value={bs.railName} options={[["dock", "Dock 药丸 + Alt"], ["drawer", "悬停浮层抽屉"], ["none", "原生气泡"]]} onChange={(v) => patch({ railName: v })} />
+      </Row>
+      <Row title="折叠态文件夹卫星皮肤" hint="鼠标靠近左侧折叠栏文件夹时展开的卫星轨道视觉风格（默认 V11 游标卡尺弧）。">
+        <div className="skin-bot-presets" role="radiogroup" aria-label="折叠态文件夹卫星皮肤">
+          {SKIN_BOT_ORBIT_STYLES.map((s) => (
+            <button key={s.id} type="button" role="radio" className="skin-bot-preset" aria-checked={bs.orbitStyle === s.id}
+              style={bs.orbitStyle === s.id ? { borderColor: "var(--primary)", background: "var(--selected)" } : undefined}
+              onClick={() => patch({ orbitStyle: s.id })}>
+              <strong>{s.code} · {s.name}</strong>
+              <span>{s.desc}</span>
+            </button>
+          ))}
+        </div>
       </Row>
       <Row title="折叠态指示形态">
         <div className="skin-bot-styles" role="radiogroup" aria-label="折叠态指示形态">

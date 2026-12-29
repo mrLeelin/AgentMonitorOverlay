@@ -9,14 +9,14 @@ export type BotSort = keyof typeof BOT_SORTS;
 export type BotFilters = { hidePaused: boolean; hideIdleWorkers: boolean };
 export type BotMenuAnchor = { type: "options" | "create"; trigger: HTMLButtonElement; x: number; y: number };
 
-export function BotNavMenu({ anchor, sort, filters, onSort, onFilter, onCreate, onWorkbench, onSettings, onClose }: {
+export function BotNavMenu({ anchor, sort, filters, onSort, onFilter, onCreate, onCreateFolder, onWorkbench, onSettings, onClose }: {
   anchor: BotMenuAnchor; sort: BotSort; filters: BotFilters; onSort(sort: BotSort): void; onFilter(filter: keyof BotFilters): void;
-  onCreate(entry: BotCreationEntry): void; onWorkbench(): void; onSettings(): void; onClose(): void;
+  onCreate(entry: BotCreationEntry): void; onCreateFolder(): void; onWorkbench(): void; onSettings(): void; onClose(): void;
 }) {
   const [secondary, setSecondary] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const options = anchor.type === "options";
-  const label = options ? "Bot 选项" : "新建机器人或群组";
+  const label = options ? "Bot 选项" : "新建机器人";
   useLayoutEffect(() => {
     const panel = box.current?.querySelector(secondary ? ".bot-menu-subpanel" : ".bot-menu-panel");
     panel?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
@@ -76,7 +76,7 @@ export function BotNavMenu({ anchor, sort, filters, onSort, onFilter, onCreate, 
         {action("浏览模板", () => onCreate("templates"))}
         {action("导入机器人…", () => onCreate("import"))}
         <hr className="menu-rule" />
-        {action("新建群组", () => onCreate("group"))}
+        {action("新建文件夹", onCreateFolder)}
       </>}
     </div>
     {secondary && options && <div className="bot-menu-subpanel" role="menu" aria-label="排序方式">

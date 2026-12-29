@@ -48,6 +48,19 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
   const stickToBottom = useRef(true);
   const replySessions = useRef(new Set<string>());
   const members = groupMembers(group, bots);
+  const owner = group.ownerId ? members.find((member) => member.id === group.ownerId) : undefined;
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  async function setGroupOwner(nextOwnerId: string | null) {
+    if (ownerBusy) return;
+    setOwnerBusy(true);
+    try {
+      await call(link, "PATCH /api/bot-groups/:id", { id: group.id }, { ownerId: nextOwnerId });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOwnerBusy(false);
+    }
+  }
   const [selection, select] = useState<GroupSelection>();
   const [follow, setFollow] = useState<GroupWorkCard>();
   useEffect(() => { if (!workEnabled) { select(undefined); setFollow(undefined); } }, [workEnabled]);
@@ -106,7 +119,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
   return <section className="bot-group-page" aria-label="Bot 群组">
     <header className="bot-group-header">
       <BotGroupAvatar members={members} size={26} />
-      <div className="bot-group-title"><h2>{group.name}</h2><span>{members.length} 位成员</span></div>
+      <div className="bot-group-title"><h2>{group.name}</h2><span>{members.length} 位成员{owner ? ` · 群主：${owner.name}` : ""}</span></div>
       <button type="button" className="btn-ghost small bot-group-overview-button" aria-pressed={overview}
         onClick={() => setOverview(!overview)}><IconPeople />群组信息</button>
     </header>
@@ -171,21 +184,31 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
           </div>}
         </div>
         {follow ? <GroupFollowUp key={follow.taskId} {...common} card={follow} current={cards.find(c => c.taskId === follow.taskId)}/> :
-          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} onSend={send} />}
+          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} ownerId={owner?.id} onSend={send} />}
       </div>
       {overview && <aside className="bot-group-overview" aria-label="群组信息">
         <header><h3>群组成员</h3><button className="bot-icon-button" type="button" aria-label="关闭群组信息" onClick={() => setOverview(false)}><IconX /></button></header>
-        <ul>{members.map((member) => <li key={member.id}>
-          <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={29} /><span><strong>{member.name}</strong>
-            {(!acceptsBotMessages(member) || member.purpose) && <small>{!member.enabled ? "已暂停" : acceptsBotMessages(member) ? member.purpose : "消息已关闭"}</small>}</span>
-        </li>)}</ul>
+        <ul>{members.map((member) => {
+          const isOwner = owner?.id === member.id;
+          return <li key={member.id}>
+            <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={29} />
+            <span className="bot-group-member-copy">
+              <span className="bot-group-member-name">
+                <strong>{member.name}</strong>
+                {isOwner && <span className="bot-owner-badge">群主</span>}
+              </span>
+              {(!acceptsBotMessages(member) || member.purpose) && <small>{!member.enabled ? "已暂停" : acceptsBotMessages(member) ? member.purpose : "消息已关闭"}</small>}
+            </span>
+            {!isOwner && <button type="button" className="bot-owner-btn bot-owner-hover" disabled={ownerBusy} title={`将「${member.name}」设为群主`} onClick={() => void setGroupOwner(member.id)}>设为群主</button>}
+          </li>;
+        })}</ul>
         {!members.length && <p>群组还没有成员。</p>}
         <button type="button" className="btn-ghost small" onClick={() => setEditing(true)}>管理成员</button>
         {cards.length > 0 && <section className="gw-related" aria-label="关联任务"><h3>关联任务 · {cards.length}</h3>
           {cards.map(cardView)}</section>}
       </aside>}
     </div>
-    {selection && <GroupWorkDialog {...common} source={selection} posts={posts ?? []} profiles={profiles}/>}
+    {selection && <GroupWorkDialog {...common} ownerId={owner?.id} source={selection} posts={posts ?? []} profiles={profiles}/>}
     {reviewTask && reviewCard && <GroupReview key={reviewTask.id} link={link} task={reviewTask} tasks={tasks} profiles={profiles}
       project={reviewCard.work.project} onOpen={onOpen} onClose={() => { review(undefined); work.reload(); }}/>}
     {editing && <BotGroupDialog link={link} bots={bots} group={group} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}

@@ -5,11 +5,25 @@ import { Modal } from "../lib/Modal.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotDialogHeader } from "./BotDialogHeader.js";
 
-export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: HostLink; bots: readonly StudioBot[]; group?: BotGroup; onSaved(group: BotGroup): void; onClose(): void }) {
+export function BotGroupDialog({ link, bots, group, initialName, initialMemberIds, onSaved, onClose }: {
+  link: HostLink; bots: readonly StudioBot[]; group?: BotGroup; initialName?: string; initialMemberIds?: readonly string[];
+  onSaved(group: BotGroup): void; onClose(): void;
+}) {
   // Compare against the values at open so a change in another window isn't written back by an unrelated edit.
   const [initial] = useState(group);
-  const [name, setName] = useState(group?.name ?? "");
-  const [members, setMembers] = useState(group?.memberIds ?? []);
+  const [name, setName] = useState(group?.name ?? initialName ?? "");
+  const [members, setMembers] = useState<string[]>(() => {
+    if (group) return group.memberIds;
+    if (!initialMemberIds?.length) return [];
+    const enabledIds = new Set(bots.filter((bot) => bot.enabled).map((bot) => bot.id));
+    return [...new Set(initialMemberIds.filter((id) => enabledIds.has(id)))].slice(0, 30);
+  });
+  const [ownerId, setOwnerId] = useState<string | undefined>(() => {
+    if (group) return group.ownerId && group.memberIds.includes(group.ownerId) ? group.ownerId : undefined;
+    if (!initialMemberIds?.length) return undefined;
+    const enabledIds = new Set(bots.filter((bot) => bot.enabled).map((bot) => bot.id));
+    return initialMemberIds.find((id) => enabledIds.has(id));
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const visible = bots.filter((bot) => bot.enabled || group?.memberIds.includes(bot.id));
@@ -17,7 +31,21 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
   const title = group ? "管理群组成员" : "新建群组";
   const renamed = name.trim() !== initial?.name;
   const changedMembers = !initial || initial.memberIds.length !== members.length || initial.memberIds.some((id, index) => members[index] !== id);
-  const canSave = !busy && name.trim() && (renamed || changedMembers) && (!changedMembers || members.length >= minimum);
+  const effectiveOwnerId = ownerId && members.includes(ownerId) ? ownerId : undefined;
+  const changedOwner = effectiveOwnerId !== (initial?.ownerId && initial.memberIds.includes(initial.ownerId) ? initial.ownerId : undefined);
+  const canSave = !busy && name.trim() && (renamed || changedMembers || changedOwner) && (!changedMembers || members.length >= minimum);
+
+  function toggleMember(botId: string, checked: boolean) {
+    if (checked) {
+      const next = members.filter((id) => id !== botId);
+      setMembers(next);
+      if (ownerId === botId) setOwnerId(next[0]);
+    } else {
+      const next = [...members, botId];
+      setMembers(next);
+      if (!ownerId && !group) setOwnerId(botId);
+    }
+  }
 
   async function save() {
     if (!canSave) return;
@@ -26,9 +54,11 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
     try {
       const saved = group
         ? await call(link, "PATCH /api/bot-groups/:id", { id: group.id }, {
-          ...(renamed ? { name: name.trim() } : {}), ...(changedMembers ? { memberIds: members } : {}),
+          ...(renamed ? { name: name.trim() } : {}),
+          ...(changedMembers ? { memberIds: members } : {}),
+          ...(changedOwner ? { ownerId: effectiveOwnerId ?? null } : {}),
         })
-        : await call(link, "POST /api/bot-groups", {}, { name, memberIds: members });
+        : await call(link, "POST /api/bot-groups", {}, { name, memberIds: members, ...(effectiveOwnerId ? { ownerId: effectiveOwnerId } : {}) });
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -42,11 +72,27 @@ export function BotGroupDialog({ link, bots, group, onSaved, onClose }: { link: 
       <legend>成员</legend>
       {visible.map((bot) => {
         const checked = members.includes(bot.id);
-        return <label key={bot.id} className="bot-member">
-          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} />
-          <span><strong>{bot.name}</strong><small>{bot.enabled ? bot.purpose : "已停用"}</small></span>
-          <input type="checkbox" aria-label={bot.name} checked={checked} disabled={busy || (!checked && members.length >= 30)} onChange={() => setMembers(checked ? members.filter((id) => id !== bot.id) : [...members, bot.id])} />
-        </label>;
+        const isOwner = checked && effectiveOwnerId === bot.id;
+        return <div key={bot.id} className="bot-member" data-checked={checked || undefined}>
+          <label className="bot-member-pick">
+            <input type="checkbox" aria-label={bot.name} checked={checked} disabled={busy || (!checked && members.length >= 30)} onChange={() => toggleMember(bot.id, checked)} />
+            <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={30} />
+            <span><strong>{bot.name}</strong><small>{bot.enabled ? bot.purpose : "已停用"}</small></span>
+          </label>
+          {checked && (
+            <button
+              type="button"
+              className="bot-owner-btn"
+              data-owner={isOwner || undefined}
+              disabled={busy}
+              aria-pressed={isOwner}
+              title={isOwner ? "当前群主（点击取消群主）" : `将「${bot.name}」设为群主`}
+              onClick={() => setOwnerId(isOwner ? undefined : bot.id)}
+            >
+              {isOwner ? "群主" : "设为群主"}
+            </button>
+          )}
+        </div>;
       })}
       {!visible.length && <p className="settings-hint">先创建并启用群组成员。</p>}
     </fieldset>
