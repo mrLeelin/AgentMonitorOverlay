@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
+import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type BoardTarget, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
 import { GorillaDesktopReads } from "./desktop-reads.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };
@@ -302,6 +302,16 @@ export class TeamBoardHost {
     const link = this.link(linkedTaskId);
     if (!link) throw new HostError("not_found", "当前任务没有关联猩球原单。");
     return link;
+  }
+
+  checkTicketTarget(taskId: string, target: BoardTarget) {
+    const scope = planeManagedScope(this.host.store, taskId);
+    const link = this.link(scope?.root_task_id ?? taskId);
+    if (!scope && !link) return;
+    if (!link || link.ticket_id !== target.itemId || gorillaProjectFromSource(link.server) !== target.projectId ||
+      (link.account && link.account !== target.robotId)) {
+      throw new HostError("read_only", "已关联原单的任务只能访问对应工单，不能切换项目或接单机器人。");
+    }
   }
 
   private async localCard(link: Link) {

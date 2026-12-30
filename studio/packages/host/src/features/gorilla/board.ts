@@ -85,6 +85,8 @@ const taskListSchema = z.object({
 });
 
 export type GorillaCardDetail = z.infer<typeof cardResponseSchema>;
+export type BoardTarget = { projectId: string; itemId: string; robotId: string };
+export type BoardPost = { text: string; mentions?: string[] } | { media: () => Promise<{ name: string; body: Blob }> };
 
 // Keep task data, never the surrounding web session, download URLs or authentication fields.
 const taskFields = new Set(("id key kind type name title text content value status role priority projectId columnId columnName column columns number description " +
@@ -393,22 +395,66 @@ export class GorillaTeamBoard extends PlatformFeature {
     });
   }
 
-  async readCardForRobot(itemId: string, projectId: string, robotId: string): Promise<{ robot: { id: string; name: string }; detail: GorillaCardDetail }> {
+  private async lookupCard(ticket: string, expected?: BoardTarget) {
     return withPluginWork(this.store, PLUGIN_ID, async () => {
       const key = this.key();
       if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
       const [{ robot }, detail] = await Promise.all([
         this.agentRequest(key, "me", robotSchema),
-        this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}`, cardResponseSchema),
+        this.agentRequest(key, `tasks/${encodeURIComponent(ticket)}`, cardResponseSchema),
       ]);
       this.requirePlugin();
       if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
       this.cacheRobot(key, robot);
-      if (robot.id !== robotId) throw new HostError("conflict", "猩球办公机器人钥匙已变更，请使用发起接单时的机器人。");
-      if (detail.card.id !== itemId || detail.card.projectId !== projectId || detail.project.id !== projectId) {
+      if (expected && robot.id !== expected.robotId) throw new HostError("conflict", "猩球办公机器人钥匙已变更，请使用发起接单时的机器人。");
+      const { card, project } = detail;
+      if ((ticket.startsWith("#") ? card.key : card.id) !== ticket || card.projectId !== project.id ||
+        expected && (card.id !== expected.itemId || project.id !== expected.projectId)) {
         throw new HostError("not_found", "猩球项目里找不到这张工单。");
       }
       return { robot, detail };
+    });
+  }
+
+  readCardForRobot(itemId: string, projectId: string, robotId: string) {
+    return this.lookupCard(itemId, { itemId, projectId, robotId });
+  }
+
+  async inspectTicket(ticket: string, query: PlaneContextQuery, check: (target: BoardTarget) => void) {
+    const key = this.key();
+    const { robot, detail } = await this.lookupCard(ticket);
+    const target = { projectId: detail.project.id, itemId: detail.card.id, robotId: robot.id };
+    const current = () => { check(target); return this.key() === key; };
+    const page = await this.presentCard(detail, query, detail, current);
+    return { ...page, target, robot, assignedToRobot: detail.card.assignee?.id === robot.id };
+  }
+
+  async postToTicket(target: BoardTarget, post: BoardPost, check: () => void) {
+    return withPluginWork(this.store, PLUGIN_ID, async () => {
+      const key = this.key();
+      if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+      const { itemId, projectId, robotId } = target;
+      const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      check();
+      if (detail.card.archived) throw new HostError("read_only", "这张工单已归档。");
+      if ("media" in post && detail.card.assignee?.id !== robotId) throw new HostError("read_only", "只能给直接派给当前机器人的工单上传附件。");
+      const file = "media" in post ? await post.media() : undefined;
+      const path = `tasks/${encodeURIComponent(itemId)}/` + (file ? `files?name=${encodeURIComponent(file.name)}` : "comments");
+      // 评论与任务附件是两个独立写入。请求发出后即使回执丢失也不能自动重发。
+      check();
+      this.requirePlugin();
+      if (key !== this.key()) throw new HostError("conflict", "机器人钥匙已更换，请重新核对工单。");
+      try {
+        const response = await this.agentFetch(key, path, "application/json", "POST", file?.body ?? post);
+        const reply = await response.json().catch(() => null);
+        const id = z.object({ id: z.string() }).safeParse(reply);
+        return { target, number: detail.card.key, url: gorillaCardUrl(projectId, itemId), status: response.status,
+          ...(file ? { type: "attachment", name: file.name, size: file.body.size, mime: file.body.type } : { type: "comment" }),
+          ...(id.success ? { id: id.data.id } : {}) };
+      } catch (error) {
+        if (error instanceof HostError && error.code !== "runtime_error") throw error;
+        throw new HostError("runtime_error", "猩球工单写入结果未确认，请用 team_task_get 核对评论或附件，不要重复发送。");
+      }
     });
   }
 

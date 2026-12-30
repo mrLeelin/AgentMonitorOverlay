@@ -31,7 +31,7 @@ export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "rel
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
 // mcp_server_save (MCP 设置, 2026-11-04): a server is a command run on this computer — never without the person's yes
 // (and so never for DSH, which leaves these out).
-export const PROMPTED_WRITE_TOOLS = ["bot_create", "bot_folder_create", "bot_folder_move", "canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_archive", "topic_archive", "task_manager_set", "mcp_server_save", "session_switch_worktree", "gorilla_group_watch", "gorilla_group_send", "gorilla_dm_send"] as const;
+export const PROMPTED_WRITE_TOOLS = ["bot_create", "bot_folder_create", "bot_folder_move", "canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_archive", "topic_archive", "task_manager_set", "mcp_server_save", "session_switch_worktree", "gorilla_group_watch", "gorilla_group_send", "gorilla_dm_send", "team_task_comment", "team_task_upload"] as const;
 
 // 2026-11-07: 主控 manages Studio's tasks and canvas directly; local files remain read-only in each runtime.
 // Keep this explicit: session/terminal, settings and third-party command tools must not inherit management rights.
