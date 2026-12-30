@@ -244,13 +244,14 @@
     {
       "id": "studio.sessions",
       "label": "会话：发消息、收件箱、子会话",
-      "aliases": ["session", "SessionsFeature", "工具调用异常", "工具调用异常提醒", "重复调用", "连续失败", "重复分页", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
+      "aliases": ["session", "SessionsFeature", "工具调用异常", "工具调用异常提醒", "重复调用", "连续失败", "重复分页", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "子代理协作", "主动协作", "SubAgent", "只读助手", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
       "category": "host",
       "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（值守、传话）统一走会话收件箱；session_start 在同一任务内开子会话，用户点名模型时直接传 model，自动派工先用 session_routes 查询路线。普通本地 Codex 任务可用 session_switch_worktree 按用户指定的本地分支和检出类型（稀疏或全量）新建工作树，待本轮结束后在原线程切换目录。具体怎么跑交给 runtime。",
       "steps": [
         "新的「往会话里送一句话」的来源：走 SessionInbox，不要直接调 runtime 发送（人停下的会话要先压着，见 message-delivery 方案）。",
         "用户选择等本轮结束时，发消息传 afterTurn。RuntimeRouter 把忙碌会话的消息交给 SessionInbox 持久排队，每一条单独开一轮；立即发送可以提前送某一条。",
-        "普通会话和 AMO 子会话收到点名模型做审核、讨论、分析或执行的要求时，即使没说开子对话，也要用 session_start 填 model 和 report: true，跳过派工组，不传 route。启动失败要说明原因，禁止自行启动模型进程。自动派工按已送达消息里的 @派工组 或全局默认组选择 route，由组决定模型、强度和 Fast，无组时可自选模型。Bot 持卡路线仅用于主控执行卡，主控不能用此入口另开执行会话。",
+        "普通会话和 AMO 子会话收到点名模型做审核、讨论、分析或执行的要求时，即使没说开子对话，也要用 session_start 填 model 和 report: true，跳过派工组，不传 route。启动失败要说明原因，禁止自行启动模型进程。未点名按已送达消息里的 @派工组 或全局默认组选择 route，由组决定模型、强度和 Fast。用户要求分工且无组时可自选模型。Bot 持卡路线仅用于主控执行卡，主控不能用此入口另开执行会话。",
+        "主动调查和复核走 session_start 的 automatic: true，仅普通主会话的本人工作消息可触发。无组时沿用父会话渠道、型号和强度，不能指定其他渠道。每条请求总数与每个主会话的并发数共用 subagentLimit（1 到 10，默认 4），只读并自动回报。主会话停止时联动停止自动助手，手动委派不受影响。",
         "主对话里的子会话进度：用派工当轮记录、子会话状态和回传消息的投递状态生成正文与输入框上方汇总。"
       ],
       "anchors": [
@@ -270,6 +271,9 @@
         { "label": "普通任务首条派工前同时登记发起会话和回报对象", "path": "studio/packages/host/src/store/store.ts", "anchor": "setSessionStartedBy(id: Id, by: Id, report = false)" },
         { "label": "子会话派工组和路线", "path": "studio/packages/host/src/features/config/routing-resolve.ts", "anchor": "export function sessionRoutes" },
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },
+        { "label": "主动分工（automatic: true），按本人消息和主会话并发数限制只读助手、去重和联动停止", "path": "studio/packages/host/src/features/sessions/auto-assistants.ts", "anchor": "export class AutoAssistants" },
+        { "label": "主动协作角色范围", "path": "studio/packages/host/src/core/subagent-policy.ts", "anchor": "export function canAutoDelegate" },
+        { "label": "跨渠道子代理指引和手动点名的区别", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function subagentGuidance" },
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
         { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
         { "label": "执行过程和工具提醒共用的无匹配、查询退出码和失败判断", "path": "studio/packages/protocol/src/tool-outcome.ts", "anchor": "export function classifyToolOutcome" },
@@ -533,7 +537,7 @@
     {
       "id": "studio.config",
       "label": "设置、常用预设、功能开关",
-      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
+      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "子代理协作", "主动协作", "仅按要求", "subagentMode", "subagentLimit", "只读助手上限", "SubAgent", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
       "category": "host",
       "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，左下角固定插件管理、平台接入（按装配显示）和环境与维护。搜索匹配分组、页面和字段，清空恢复原页和展开状态。新增可定位字段时在 catalog.ts 的 fields 登记 SettingField 标签与别名。旧的内部和外部插件入口打开插件管理的对应筛选。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
       "anchors": [
@@ -551,6 +555,8 @@
         { "label": "跨页打开设置", "path": "studio/packages/ui/src/settings/navigation.ts", "anchor": "export function openSettingsPage" },
         { "label": "使用偏好 → 对话与快捷键 → 执行清单（不使用、智能规划、强制规划）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "export function ExecutionPlanPage" },
         { "label": "全局 executionPlanMode 读写和各渠道指引", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function readExecutionPlanMode" },
+        { "label": "对话与快捷键 → 子代理协作（仅按要求、主动协作）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "assistantChoices" },
+        { "label": "全局 subagentMode 和 subagentLimit，默认主动协作、最多 4 个助手", "path": "studio/packages/host/src/core/subagent-mode.ts", "anchor": "export function readSubagentMode" },
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
         { "label": "页头说明", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const INTROS" },
         { "label": "主控派工组和公用行为池设置", "path": "studio/packages/ui/src/settings/RoutingGroupsPage.tsx", "anchor": "export function RoutingGroupsPage" },

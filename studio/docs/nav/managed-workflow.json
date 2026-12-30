@@ -6,7 +6,7 @@
     "aliases": ["主控带队", "自动派工", "逐层回报", "主控汇总", "漏报", "阶段预览", "主动汇报", "验收", "退回", "原卡复验", "自动复验", "未验证", "执行卡归档", "task_submit_result", "task_review_result", "task_workflow", "task_read_result", "精简核对", "分页交付", "routedToTaskId", "bot_suggestion_status", "反复查库", "重复检索", "上版退回"],
     "category": "host",
     "purpose": "主控自动拆分和派工，支持二级负责人。交付与业务问题沿直属管理树逐层回报。本人从原始入口处理跨层审批或待决问题，见 studio.responsibility。",
-    "steps": ["受管任务由直属主控验收。总主控提交时固定 includedResultIds，新建本地根任务默认核对完成后标为 delivered。团队工单沿用工程接入与发单人流程。", "RootDeliveryReviewDialog 复用 PlaneBotReviewDialog 的看效果、查代码和诊断与日志。rootReviewGate 按本版列出障碍和已授权续办，提交时核对 continuationIds。", "重开、下级重新执行、转交或已引用版本变化会使旧交付失效。旧 manual 只保留记录，不补记验收。", "独立普通任务可直接完成，在新建任务或责任链中可指定本人验收。旧委托保留原验收要求。"],
+    "steps": ["受管任务由直属主控验收。总主控提交时固定 includedResultIds，新建本地根任务默认核对完成后标为 delivered。团队工单沿用工程接入与发单人流程。", "RootDeliveryReviewDialog 复用 PlaneBotReviewDialog 的看效果、查代码和诊断与日志。rootReviewGate 按本版列出障碍和已授权续办，提交时核对 continuationIds。", "重开、下级重新执行或已引用版本变化会使旧交付失效。旧 manual 只保留记录，不补记验收。", "新建任务可指定本人验收。责任链不再逐层设置验收方式。新建单聊独立任务正式交付，旧委托保留原约定。"],
     "anchors": [
       { "label": "总控顶栏胶囊弹窗与侧栏主控面板的下级进度、退回和已验收计数", "path": "studio/packages/ui/src/task/LeadProgress.tsx", "anchor": "export function leadProgressRows(" },
       { "label": "当前工作回合公开进展，模型限现任直属主控", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private runningProgress(" },
@@ -20,6 +20,9 @@
       { "label": "普通机器人实现和复核能否使用主控共享树", "path": "studio/packages/host/src/features/bots/release-plan.ts", "anchor": "function isolatedJobs(" },
       { "label": "保留未提交、稀疏或被索引隐藏的输入", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async cleanCollaborationBase(" },
       { "label": "实测指纹、工作区变化和原卡补验范围", "path": "studio/packages/host/src/features/checkout/test-preview.ts", "anchor": "export function testChangeSummary(" },
+      { "label": "本地 AI 验收的派工路径、实际改动、测试依赖和交付链接", "path": "studio/packages/host/src/features/orchestration/test-scope.ts", "anchor": "export function taskTestPaths(" },
+      { "label": "本卡文件、目录及暂存区的版本核对", "path": "studio/packages/host/src/features/checkout/snapshot.ts", "anchor": "export function taskFilePins(" },
+      { "label": "本人验收本地报告时跳过普通工作区指纹，保留工单和测试服务回执核对", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private *testReceipts(" },
       { "label": "git_history 的 status 操作限定当前会话和同目录直属交付", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "async testChanges(" },
       { "label": "按项目和编号只读核对机器人建议", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "suggestionStatus(sessionId:" },
       { "label": "重复查库、检索超时和 MCP 参数或连接失败", "path": "studio/packages/host/src/features/orchestration/worker-watch.ts", "anchor": "function obstacle(" },

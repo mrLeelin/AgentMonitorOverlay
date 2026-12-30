@@ -28,7 +28,7 @@
       { "label": "跨项目测试隔离和视觉验收只用截图或 GIF，不录屏", "path": "studio/packages/host/src/core/test-isolation.ts", "anchor": "export const TEST_DATA_GUIDANCE" },
       { "label": "派工测试范围", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "const testScope =" },
       { "label": "提交时校验隔离和动态绑定证据", "path": "studio/packages/host/src/features/orchestration/acceptance-checks.ts", "anchor": "export function parseAcceptanceChecks" },
-      { "label": "机器人和团队测试范围", "path": "studio/packages/ui/src/bots/TestScope.tsx", "anchor": "export function TestScope" },
+      { "label": "机器人单聊仅选择专题或项目，测试范围按任务处理", "path": "studio/packages/ui/src/bots/AssignWork.tsx", "anchor": "function Destination(" },
       { "label": "下级待正式验证项", "path": "studio/packages/host/src/features/orchestration/acceptance-checks.ts", "anchor": "export function carryPendingChecks" },
       { "label": "原项目交付版本与实测回执", "path": "studio/packages/host/src/features/checkout/snapshot.ts", "anchor": "export function testTreeSnapshot" },
       { "label": "写入交付前在后台计算测试快照", "path": "studio/packages/host/src/features/checkout/prepare-snapshot.ts", "anchor": "export function prepareSnapshot(" },

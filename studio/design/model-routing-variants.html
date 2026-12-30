@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>模型分工 · 三版交互原型 | AMO Studio</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme:dark;
+  --back:#0c0e11; --page:#141619; --panel:#1c1f23; --tile:#26292e; --raised:#30343a; --cut:#181a1e;
+  --line:#32353b; --edge:#40444c; --ink:#f3f5f9; --sub:#b4bac5; --muted:#a0a7b3; --faint:#838b99;
+  --accent:#66e2c0; --on:#092b25; --green:#64dfbe; --blue:#82b6ff; --purple:#c6a1ff; --amber:#ffc774; --danger:#ff928e;
+  --tint:color-mix(in srgb,var(--accent) 10%,transparent);
+  font: 14px/1.5 "Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+:root[data-view=B] { --accent:#a9acff; --on:#1b1a33; --page:#18191f; --panel:#1f212a; --tile:#2a2c36 }
+:root[data-view=C] { --back:#090b0f; --page:#14171d; --panel:#1c2028; --tile:#242934; --cut:#101319; --line:#2d333f; --accent:#98b8ff; --on:#101d3a }
+:root.light {
+  color-scheme:light;
+  --back:#e8ebf0; --page:#fff; --panel:#f7f8fa; --tile:#fff; --raised:#edf0f5; --cut:#f6f8fb;
+  --ink:#1b2232; --sub:#465168; --muted:#5d667a; --faint:#758095; --line:#e2e6ec; --edge:#cbd1dc;
+  --accent:#086c5d; --on:#fff; --green:#006957; --blue:#2255ac; --purple:#6839b0; --amber:#8c4c06; --danger:#b72e3c
+}
+:root.light[data-view=B] { --accent:#5554d9; --back:#eceef5; --line:#e4e6ee; --panel:#f8f9fd }
+:root.light[data-view=C] { --accent:#325ec3 }
+* {box-sizing:border-box}
+body,h1,h2,h3,p {margin:0}
+body {color:var(--ink); background:var(--back); padding:0 max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); font-variant-numeric:tabular-nums}
+button,input,select,textarea {font:inherit;color:inherit}
+button {display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;background:transparent;min-width:0;min-height:34px;border-radius:8px;font-size:13px;font-weight:500;padding:6px 11px;cursor:pointer;transition:background-color .14s,border-color .14s,color .14s,opacity .12s}
+button:hover:not(:disabled) {background-color:var(--raised);color:var(--ink)}
+button:active:not(:disabled) {opacity:.74}
+button:disabled {opacity:.42;cursor:default}
+:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+button,select {touch-action:manipulation}
+input,select,textarea {min-width:0;padding:9px 10px;background:var(--cut);border:1px solid var(--edge);border-radius:8px;width:100%}
+input::placeholder,textarea::placeholder {color:var(--muted)}
+select {cursor:pointer}
+textarea {resize:vertical;min-height:78px}
+svg {display:block;flex:none}
+.ico {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.fill {fill:currentColor}
+.i14 {width:14px;height:14px}
+.i20 {width:20px;height:20px}
+.row,.between,.cluster {display:flex;align-items:center;gap:8px;min-width:0}
+.cluster {flex-wrap:wrap}
+.between {justify-content:space-between}
+.push {margin-left:auto}
+.grow {flex:1;min-width:0}
+.nowrap {white-space:nowrap}
+.clip {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.stack {display:flex;flex-direction:column;gap:12px;min-width:0}
+small,.note {color:var(--muted);font-size:12px;font-weight:400;line-height:1.6}
+strong,b {font-weight:600}
+.accent {color:var(--accent)}
+.muted {color:var(--muted)}
+.icon {flex:none;width:34px;padding:0;color:var(--muted)}
+.outline {background:var(--tile);border-color:var(--edge)}
+.primary,.primary:hover:not(:disabled) {color:var(--on);background:var(--accent);font-weight:650}
+.primary:hover:not(:disabled) {filter:brightness(1.09)}
+.soft {color:var(--sub)}
+.danger,.danger:hover:not(:disabled) {color:var(--danger)}
+.star {color:var(--amber)}
+.split {width:1px;height:18px;background:var(--edge);margin:0 6px}
+.tint {color:var(--accent);background:var(--tint)}
+[data-tone=low] {--tone:var(--green)}
+[data-tone=mid] {--tone:var(--blue)}
+[data-tone=high] {--tone:var(--purple)}
+[data-tone=auto],[data-tone=bot] {--tone:var(--sub)}
+[data-tone=pool] {--tone:var(--amber)}
+/* 预览工具独立于设置窗口。 */
+.lab,#app {max-width:1220px;margin:auto}
+.lab {padding:14px 2px;gap:12px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.lab>div:last-child {justify-content:flex-end}
+.lab .note {display:flex;align-items:center;gap:8px}
+.lab .note strong {color:var(--sub);letter-spacing:.03em}
+.views {display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:11px;background:var(--page)}
+.views button {min-height:32px;gap:8px;color:var(--muted);padding:5px 14px}
+.views b {font:600 12px/1.4 "Segoe UI",sans-serif}
+.views button[aria-pressed=true] {background:var(--raised);color:var(--ink);box-shadow:0 1px 3px #0001}
+.views button[aria-pressed=true] b {color:var(--accent)}
+#app {background:var(--page);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 32px #0001;overflow:clip}
+.top {padding:0 26px;min-height:72px;border-bottom:1px solid var(--line);gap:10px}
+h1 {font-size:21px;line-height:1.35;font-weight:650;letter-spacing:.01em;white-space:nowrap}
+.emblem {width:24px;height:24px;stroke-width:1.85;color:var(--accent);margin-right:1px}
+.top .icon {margin-left:-5px}
+.top .primary,.top .outline {min-height:36px;padding:7px 14px}
+.top .outline .ico {color:var(--accent)}
+.group {min-width:0;gap:6px}
+.group>span:first-child {color:var(--muted);margin-right:6px;font-size:13px}
+.groupTitle {padding:3px 5px;gap:10px;font-size:15px;letter-spacing:.01em;font-weight:600;justify-content:flex-start}
+.groupTitle .ico {color:var(--sub)}
+.badge {display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border-radius:5px;font-size:12px;font-weight:500;padding:2px 7px}
+.group>.badge {margin-left:2px}
+.mark {width:24px;height:24px;flex:none;display:inline-grid;place-items:center;line-height:1;font:700 14px/1 "Segoe UI",sans-serif;color:#e0fff6;background:#22755f;border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff14}
+.mark.cl {background:#a94e30;color:#fff2ea}
+.modelName {display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;font-weight:620;line-height:1.45}
+.effort {display:inline-flex;align-items:center;gap:6px;color:var(--tone);font-size:13px;font-weight:600;white-space:nowrap}
+.bars {display:flex;align-items:flex-end;gap:2px;height:13px}
+.bars i {height:5px;background:currentColor;border-radius:1px;width:3px}
+.bars i:nth-child(2) {height:9px}
+.bars i:nth-child(3) {height:13px}
+[data-tone=low] .bars i:nth-child(n+2),[data-tone=mid] .bars i:nth-child(3),[data-tone=auto] .bars i {opacity:.28}
+.fallback {display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--amber);font-weight:500;white-space:nowrap}
+.fast {color:var(--amber)}
+/* A · 每行一个模型，左侧波纹只用于区分思考强度。 */
+.board {padding:0 26px 26px}
+.tools {min-height:72px;gap:10px}
+.tools .soft {padding-right:4px}
+.pool {min-height:65px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;gap:14px;margin-bottom:16px}
+.poolLabel {gap:8px;margin-right:3px;font-size:14px;white-space:nowrap}
+.poolLabel .ico {color:var(--amber)}
+.poolLabel b,.count {font:600 12px/1.5 "Segoe UI",sans-serif;border-radius:5px;padding:1px 6px;min-width:21px;text-align:center;background:var(--raised);color:var(--sub)}
+.poolLabel b {background:color-mix(in srgb,var(--amber) 12%,transparent);color:var(--amber)}
+.chip {border:1px solid var(--edge);background:var(--tile);padding:5px 10px 5px 7px;gap:6px;font-weight:500;text-align:left}
+.drag {color:var(--faint);width:15px;flex:none;cursor:grab}
+[data-task][draggable=true] {cursor:grab}
+.lanes {display:grid;gap:13px}
+.lane {position:relative;display:grid;grid-template-columns:clamp(230px,22vw,266px) 1fr;background:var(--panel);border:1px solid var(--line);border-radius:13px;min-width:0;min-height:132px}
+.modelA {isolation:isolate;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:8px;padding:16px 18px 21px 20px;background:linear-gradient(105deg,color-mix(in srgb,var(--tone) 11%,var(--panel)),color-mix(in srgb,var(--tone) 4%,var(--panel)));border-radius:12px 0 0 12px}
+.waves {position:absolute;bottom:0;left:0;width:100%;height:70px;z-index:-1;pointer-events:none;color:var(--tone)}
+.modelA .order {font-size:12px;color:var(--sub);gap:10px}
+.modelA .modelName {min-height:26px;padding:0;border:0;font-size:17px}
+.modelA .modelName .mark {width:26px;height:26px}
+.modelA .icon {position:absolute;right:9px;top:8px}
+.modelA .effort {min-height:26px;padding:0 3px;gap:7px}
+.modelA .effort .ico {width:13px}
+.speed {gap:4px;min-height:26px;font-size:12px;padding:0 4px;color:var(--sub)}
+.speed[aria-pressed=true] {color:var(--amber)}
+.tileGrid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:center;gap:10px;padding:16px;min-width:0}
+.taskA {display:flex;flex-direction:column;gap:7px;align-items:stretch;text-align:left;padding:13px 14px;min-height:78px;border-radius:9px;background:var(--tile);border:1px solid color-mix(in srgb,var(--edge) 60%,transparent)}
+.taskA:hover:not(:disabled) {border-color:color-mix(in srgb,var(--tone) 56%,var(--edge))}
+.taskA .taskIcon {color:var(--tone);width:17px;height:17px}
+.taskA b {font-size:14px;line-height:1.5}
+.taskA small {font-size:12.5px;color:var(--sub)}
+.addTask {color:var(--muted);align-self:center;justify-self:start;margin-left:4px}
+.addTask:hover:not(:disabled) {color:var(--tone)}
+.botA {min-height:74px;padding:16px 18px 16px 20px;gap:16px;border-radius:12px;border:1px dashed var(--edge)}
+.botA .ico.i20 {color:var(--sub)}
+.botA b {font-size:14px}
+.botA .addTask {margin-left:auto}
+.over {outline:2px solid var(--accent);outline-offset:-2px;background-color:var(--tint)!important}
+.dragging {opacity:.45}
+/* B · 用行看行为，用列看负责人。 */
+.matrix {padding:0 26px 10px}
+.matrix .tools {min-height:68px}
+.matrix .groupTitle {font-size:14px}
+.filters {gap:4px}
+.filters button {gap:6px;padding:5px 9px;color:var(--muted)}
+.filters button[aria-pressed=true] {background:var(--tint);color:var(--accent);font-weight:600}
+.filters b {font-size:12px}
+.sheet {overflow:auto;border:1px solid var(--line);border-radius:12px}
+table {border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;text-align:center}
+th,td {padding:0;font-weight:400;vertical-align:middle}
+th {background:var(--panel);color:var(--sub);font-size:13px;font-weight:550;height:86px}
+th+th,td+td {border-left:1px solid var(--line)}
+tbody td {border-top:1px solid var(--line)}
+thead th:first-child {text-align:left;padding-left:20px}
+thead th:first-child .between {padding-right:16px}
+thead th:first-child strong {color:var(--ink);font-size:14px}
+th button {width:100%;border:0;padding:8px 3px;flex-direction:column;border-radius:0;min-height:86px;gap:7px}
+th .modelName {color:var(--ink);font-size:13px;gap:6px}
+th .mark {width:19px;height:19px;font-size:11px}
+th .effort {font-size:12px}
+th .row {gap:6px}
+th .ico:not(.fill,.fast) {color:var(--muted)}
+th .plain {display:flex;flex-direction:column;gap:6px;align-items:center}
+.plain .row {color:var(--ink);font-size:13px;font-weight:550}
+th[data-tone=pool] .plain :is(.ico,small) {color:var(--amber)}
+.sheet tbody tr:hover {background:var(--panel)}
+.taskB {min-height:58px;display:flex;padding:8px 12px 8px 19px;gap:13px;width:100%;text-align:left;border-radius:0;justify-content:flex-start}
+.taskB b {font-size:14px;line-height:1.55}
+.taskB .tileIcon {display:grid;place-items:center;color:var(--sub);border:1px solid var(--line);background:var(--panel);border-radius:9px;width:32px;height:32px;flex:none}
+.taskB .ico.i14 {opacity:0}
+.taskB:is(:hover,:focus-visible) .ico.i14 {opacity:1}
+.assign {width:100%;min-height:58px;border-radius:0;padding:0;--dot:var(--accent)}
+.assign[aria-checked=true] {background:color-mix(in srgb,var(--dot) 5%,transparent)}
+.assign[aria-checked=true]:hover:not(:disabled),.assign:hover:not(:disabled) {background:color-mix(in srgb,var(--dot) 11%,transparent)}
+.assign[data-tone=pool] {--dot:var(--amber)}
+.radio {border-radius:50%;border:1.5px solid var(--faint);width:17px;height:17px;display:grid;place-items:center}
+.assign:hover .radio {border-color:var(--dot)}
+[aria-checked=true] .radio {background:var(--dot);border-color:transparent;width:21px;height:21px;color:var(--on);box-shadow:0 1px 2px #0001}
+.radio .ico {stroke-width:2.8}
+.sheet button:focus-visible {outline-offset:-3px}
+.sheet tr>:first-child {position:sticky;left:0;z-index:1}
+.sheet tbody td:first-child {background:var(--page)}
+.sheet tr:hover td:first-child {background:var(--panel)}
+.compact {display:none}
+.bfoot {min-height:56px}
+.bfoot button {padding-left:2px}
+.empty {padding:24px;text-align:center;color:var(--muted)}
+/* C · 线端跟随节点，用不同思考强度的颜色追踪分配。 */
+.graph {display:grid;grid-template-columns:212px 1fr;min-height:660px}
+.rail {background:var(--page);padding:24px 12px 18px;display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--line);min-width:0}
+.railTitle {padding:0 10px 9px;color:var(--muted);font-size:13px;font-weight:550}
+.rail button {justify-content:flex-start;text-align:left;min-height:42px;font-size:13.5px;gap:10px;padding:9px 10px;color:var(--sub)}
+.rail button .ico {color:var(--muted)}
+.rail .groupItem[aria-pressed=true] {color:var(--accent);background:var(--tint);font-weight:600}
+.rail .groupItem[aria-pressed=true] .ico:not(.star) {color:var(--accent)}
+.rail .groupItem .ico.star {width:13px;color:var(--amber)}
+.rail .groupItem .clip {white-space:normal;overflow-wrap:anywhere}
+.rail .groupItem {align-items:flex-start;gap:8px;font-size:13px}
+.rail .groupItem>.ico {margin-top:2px}
+.flow .group>span:first-child {display:none}
+.rail .subline {font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5;font-weight:400}
+.rail .new {border-top:1px solid var(--line);margin:8px 0 0;padding:14px 12px;border-radius:0}
+.flow {min-width:0;display:flex;flex-direction:column}
+.flow .tools {padding:0 23px;min-height:62px;border-bottom:1px solid var(--line)}
+.flow .groupTitle {padding-left:0;font-size:14px}
+.network {overflow:auto;background-color:var(--cut);background-image:radial-gradient(color-mix(in srgb,var(--faint) 22%,transparent) .85px,transparent .95px);background-size:19px 19px;flex:1;display:grid;align-items:center}
+.diagram {position:relative;display:grid;grid-template-columns:minmax(215px,35%) minmax(236px,35%);justify-content:space-between;gap:64px;min-width:600px;width:100%;padding:23px clamp(26px,4vw,60px) 32px}
+.connections {position:absolute;inset:0;overflow:visible;width:100%;height:100%;pointer-events:none}
+.connections path {fill:none;stroke:var(--tone);stroke-width:1.6;opacity:.76;transition:opacity .15s,stroke-width .15s}
+.connections path[data-tone=pool] {stroke-dasharray:5 5}
+.connections.focused path:not(.lit) {opacity:.13}
+.connections path.lit {opacity:1;stroke-width:2.75}
+.col {position:relative;min-width:0;display:flex;flex-direction:column;gap:10px}
+.colTitle {font-weight:550;min-height:32px;font-size:13px;color:var(--sub);margin:0 0 4px}
+.colTitle button {min-height:30px;padding:4px 1px 4px 8px;font-size:12px}
+.taskC,.node {position:relative;display:flex;align-items:center;background:var(--panel);border:1px solid var(--edge);border-radius:10px;box-shadow:0 3px 6px #00000008;flex:1}
+.taskC {justify-content:flex-start;min-height:46px;padding:9px 16px;gap:11px;text-align:left;font-weight:520;font-size:14px}
+.taskC>.ico:first-child {color:var(--tone);width:18px;height:18px}
+.taskC .drag {margin-right:4px}
+.port {position:absolute;display:block;border-radius:50%;width:10px;height:10px;background:var(--cut);border:2px solid var(--tone);top:50%;transform:translateY(-50%);box-shadow:0 0 0 3px var(--cut)}
+.taskC .port {right:-6px}
+.node .port {left:-6px;background:var(--tone);width:11px;height:11px}
+.node {align-items:stretch;flex-direction:column;gap:7px;padding:15px 18px;text-align:left;min-height:92px;background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 8%,var(--panel)),var(--panel) 80%);border-color:color-mix(in srgb,var(--tone) 36%,var(--line))}
+.node .modelName {font-size:15px}
+.node .row {gap:8px}
+.node .count {margin-left:auto;font-size:12px;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}
+.node .order {font-size:12px;color:var(--muted)}
+.node.slim {min-height:68px;flex:.64}
+.node.slim b {color:var(--tone);font-size:14px}
+.node[data-tone=bot] .count {color:var(--sub)}
+.taskC:hover:not(:disabled),.node:hover:not(:disabled),.node.lit,.taskC.lit {border-color:var(--tone)}
+.dest {gap:15px}
+.dest .colTitle {margin-bottom:-1px}
+.statusbar {min-height:50px;border-top:1px solid var(--line);padding:6px 22px}
+.key {display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--sub)}
+.key i {display:block;width:16px;border-top:2px solid var(--tone)}
+.key[data-tone=pool] i {border-top-style:dashed}
+.statusbar .cluster {gap:18px}
+.mobile {display:none}
+.sr {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+/* 三个原型共用的编辑弹窗。 */
+dialog {padding:0;width:min(470px,calc(100vw - 30px));max-height:88dvh;border-radius:15px;border:1px solid var(--edge);background:var(--page);color:var(--ink);box-shadow:0 20px 80px #0004}
+dialog::backdrop {background:#04081099;backdrop-filter:blur(3px)}
+.dialogHeader {padding:15px 16px 15px 23px;border-bottom:1px solid var(--line)}
+h2 {font-size:18px;font-weight:600}
+.dialogBody {padding:20px 23px 23px;gap:16px;overflow-wrap:anywhere}
+.dialogBody p {color:var(--sub);font-size:13px;line-height:1.8}
+.dialogBody label,.legend {display:flex;flex-direction:column;gap:7px;color:var(--sub);font-size:13px;font-weight:500}
+.dialogBody :is(input,select,textarea) {color:var(--ink)}
+.dialogBody .toggle {flex-direction:row;align-items:center;gap:8px;min-height:34px}
+.toggle input {accent-color:var(--accent);width:16px;height:16px}
+.choices {display:grid;gap:6px}
+.choice {justify-content:flex-start;text-align:left;gap:10px;padding:10px 12px;border:1px solid var(--line);min-height:45px;border-radius:9px;font-size:14px;overflow-wrap:anywhere}
+.choice .modelName {font-size:13px}
+.choice .effort {font-size:12px}
+.choice[aria-pressed=true] {border-color:var(--accent);background:var(--tint)}
+.choice .mark {width:20px;height:20px;font-size:12px}
+.choice .grow {overflow-wrap:anywhere}
+.choice small {display:block;margin-top:3px}
+.actions {padding-top:5px}
+.actions .primary {min-width:84px}
+#notice {pointer-events:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);max-width:92%;width:max-content;background:var(--raised);color:var(--ink);border:1px solid var(--edge);border-radius:10px;padding:10px 18px;box-shadow:0 6px 26px #0002;z-index:9;font-size:13px}
+#notice:empty {display:none}
+@media(min-width:1001px) and (max-height:850px) {
+  .lab {padding:8px 2px}.top {min-height:60px}.tools {min-height:60px}.pool {min-height:56px;padding-block:9px;margin-bottom:12px}
+  .lane {min-height:112px}.modelA {padding-block:12px 16px;gap:6px}.tileGrid {padding:12px}.taskA {min-height:70px;padding:10px 12px}
+  .board {padding-bottom:18px}.lanes {gap:11px}.botA {min-height:62px;padding-block:12px}
+  .taskB,.assign {min-height:52px}.taskB {padding-block:5px}th,th button {height:74px;min-height:74px}.matrix .tools {min-height:58px}.bfoot {min-height:46px}
+  .graph {min-height:0}.diagram {padding-block:16px 22px}.taskC {min-height:41px;padding-block:7px}.node {min-height:82px;padding-block:10px}.node.slim {min-height:62px}.flow .tools {min-height:54px}
+}
+@media(max-width:1050px) {
+  .lab .note span,.statusbar>.note {display:none}
+  .tileGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .graph {grid-template-columns:183px 1fr}
+  .top {padding:0 18px}.matrix,.board {padding-inline:18px}
+  .matrix .tools {flex-wrap:wrap;padding-block:12px}
+  .matrix .tools .group {flex:1}
+  .diagram {padding-inline:32px}
+  .taskA {padding:11px}
+  .groupTitle {font-size:14px}
+}
+@media(max-width:880px) {
+  .rail,.lab .note,.hide-small {display:none}
+  .lab {display:flex;justify-content:space-between}.lab>div:last-child {margin-left:auto}
+  .graph {grid-template-columns:minmax(0,1fr)}
+  .matrix .tools .group {flex-basis:100%}
+  .filters {margin-left:0}
+  .matrix .tools {gap:5px}
+  .lane {grid-template-columns:208px 1fr}
+  .modelA {padding-inline:14px}.modelA .modelName {font-size:15px}
+  .tools {flex-wrap:wrap;padding-block:10px;min-height:56px}
+  .board .tools>.soft {margin-left:auto}
+  .board .tools {gap:4px}
+  .taskA small {font-size:12px}
+  .taskA .drag {display:none}
+  .taskA b {font-size:13px}
+}
+@media(min-width:966px) and (max-width:1023px) {
+  .sheet table {min-width:var(--medium)!important}
+  .taskB .ico.i14 {display:none}
+  .sheet col:first-child {width:240px!important}
+  .sheet col:nth-last-child(2) {width:94px!important}
+  .sheet col:last-child {width:90px!important}
+}
+@media(max-width:965px) {
+  .sheet table {min-width:var(--narrow)!important}
+  .sheet col:first-child {width:clamp(100px,31vw,230px)!important}
+  .sheet col:last-child,.sheet col:nth-last-child(2) {width:clamp(44px,8vw,68px)!important}
+  .sheet tr>:first-child {box-shadow:1px 0 var(--line)}
+  .sheet .compact {display:inline-flex;font-size:12px;align-items:center;gap:3px}
+  .sheet :is(.plain,.tileIcon,.modelName,.taskB small,.taskB .ico,th button .row) {display:none}
+  .sheet th button .compact {color:var(--tone);flex-direction:column}
+  .sheet th,.sheet th button {height:64px;min-height:64px}
+  .sheet th:first-child {padding:0 8px}
+  .sheet th:first-child .between {padding:0}
+  .sheet th:first-child .icon {display:none}
+  .sheet th:first-child strong {font-size:13px}
+  .sheet th:first-child small {font-size:12px}
+  .sheet .taskB {padding:8px;min-height:52px}
+  .taskB b.clip {font-size:13px;overflow-wrap:anywhere;white-space:normal;text-wrap:balance}
+  .sheet .assign {min-height:52px}
+  .modelKey {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:5px;margin-bottom:14px}
+  .modelKey button {justify-content:flex-start;padding:7px 9px;gap:7px;background:var(--panel)}
+  .modelKey .modelName,.modelKey .effort {font-size:12px}
+  .modelKey .mark {width:19px;height:19px;font-size:11px}
+  .filters .compact {display:flex;margin-left:auto}
+  .matrix .tools {flex-wrap:wrap}
+  .matrix .tools .group,.filters {flex-basis:100%}
+}
+@media(max-width:700px) {
+  body {padding-inline:6px}
+  .views button {padding:5px 9px}
+  .lab {gap:3px}.lab>div:last-child {gap:1px}
+  .top {min-height:60px;padding:10px 12px;gap:5px}
+  h1 {font-size:18px}
+  .emblem {width:21px;height:21px}
+  .desktop {display:none!important}.mobile {display:inline-flex}
+  .top .outline,.top .primary {padding:6px 10px;gap:5px}
+  .board,.matrix {padding-inline:12px}
+  .group {width:100%}
+  .groupTitle {flex:1;min-width:0}
+  .groupTitle .clip {white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:13px}
+  .lane {grid-template-columns:minmax(0,1fr)}
+  .modelA {border-radius:12px 12px 0 0;gap:6px;padding:12px 14px;display:grid;grid-template-columns:1fr auto}
+  .modelA .order {grid-column:1 / -1;min-height:24px}.modelA .modelName {justify-content:flex-start}
+  .modelA .icon {top:6px}.modelA .speed,.modelA .split {display:none}
+  .waves {height:40px}
+  .tileGrid {gap:7px;padding:10px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+  .taskA {min-height:58px;gap:4px}
+  .pool {gap:8px;padding:12px;flex-wrap:wrap}
+  .pool .push,.botA .addTask {margin-left:0}
+  .pool .grow {flex:auto}
+  .botA {padding:14px;gap:10px}
+  .botA .muted {width:100%}
+  .flow .tools {padding:10px 13px;gap:3px}.statusbar {padding:10px}
+  .diagram {padding:16px;min-width:0;grid-template-columns:minmax(0,1fr);gap:14px}
+  .connections,.port,.taskC .drag {display:none}
+  .taskC {padding:10px;gap:7px;font-size:13px}
+  .taskC .mobile {color:var(--tone);margin-left:auto;font-size:12px;white-space:nowrap}
+  .dest {gap:10px}
+  .dialogBody {padding:15px}
+  .dialogBody .choice {padding:9px;column-gap:7px;flex-wrap:wrap;font-size:13px}
+  .dialogBody .modelName {font-size:13px}
+}
+@media(max-width:480px) {
+  .lab {flex-wrap:wrap;padding:9px 0}
+  .lab .views {width:100%}.views button {flex:1;padding-inline:3px;gap:5px;font-size:12px}
+  .lab>div:last-child {width:100%;justify-content:center}
+  .lab>div:last-child::before {content:'预览 · 示例数据';font-size:12px;color:var(--muted);margin-right:auto;padding-left:8px}
+  .top .icon {margin-left:0;width:28px}.top .primary,.top .outline {font-size:12px;padding:6px}
+  .top .emblem {display:none}
+  .modelA .modelName {font-size:14px}.modelA .modelName .mark {width:21px;height:21px}
+  .group>.badge {font-size:12px;padding:2px 5px}
+  .pool .grow {order:3;width:100%}.pool .push {margin-left:auto}
+  .taskC .mobile {max-width:46%;overflow:hidden;text-overflow:ellipsis;display:block}
+}
+@media(pointer:coarse) {
+  button,.icon,.colTitle button,.groupTitle,.views button,.modelA .modelName,.modelA .effort {min-height:44px}
+  .icon,.top .icon {width:44px}
+  .top {flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce) {*,*::before,*::after {transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<!-- ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ -->
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0"><defs>
+<symbol viewBox="0 0 24 24" id="iLayers3"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iWorkflow"><rect width="8" height="8" x="3" y="3" rx="2"></rect><path d="M7 11v4a2 2 0 0 0 2 2h4"></path><rect width="8" height="8" x="13" y="13" rx="2"></rect></symbol>
+<symbol viewBox="0 0 24 24" id="iCircleHelp"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iPlus"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iChevronDown"><path d="m6 9 6 6 6-6"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iChevronRight"><path d="m9 18 6-6-6-6"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iEllipsis"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></symbol>
+<symbol viewBox="0 0 24 24" id="iGripVertical"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></symbol>
+<symbol viewBox="0 0 24 24" id="iSparkles"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iZap"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iStar"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iBox"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iCodeXml"><path d="m18 16 4-4-4-4"></path><path d="m6 8-4 4 4 4"></path><path d="m14.5 4-5 16"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iFiles"><path d="M20 7h-3a2 2 0 0 1-2-2V2"></path><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"></path><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iGitPullRequest"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><line x1="6" x2="6" y1="9" y2="21"></line></symbol>
+<symbol viewBox="0 0 24 24" id="iArrowRight"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iBug"><path d="m8 2 1.88 1.88"></path><path d="M14.12 3.88 16 2"></path><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"></path><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"></path><path d="M12 20v-9"></path><path d="M6.53 9C4.6 8.8 3 7.1 3 5"></path><path d="M6 13H2"></path><path d="M3 21c0-2.1 1.7-3.9 3.8-4"></path><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"></path><path d="M22 13h-4"></path><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iBlocks"><rect width="7" height="7" x="14" y="3" rx="1"></rect><path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iPanelsTopLeft"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iFileSearch"><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M4.268 21a2 2 0 0 0 1.727 1H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3"></path><path d="m9 18-1.5-1.5"></path><circle cx="5" cy="14" r="3"></circle></symbol>
+<symbol viewBox="0 0 24 24" id="iLibraryBig"><rect width="8" height="18" x="3" y="3" rx="1"></rect><path d="M7 3v18"></path><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iBot"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iInbox"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iClipboardCheck"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iGauge"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iCheck"><path d="M20 6 9 17l-5-5"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iX"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iMoon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iSun"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iRotateCcw"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iSlidersHorizontal"><line x1="21" x2="14" y1="4" y2="4"></line><line x1="10" x2="3" y1="4" y2="4"></line><line x1="21" x2="12" y1="12" y2="12"></line><line x1="8" x2="3" y1="12" y2="12"></line><line x1="21" x2="16" y1="20" y2="20"></line><line x1="12" x2="3" y1="20" y2="20"></line><line x1="14" x2="14" y1="2" y2="6"></line><line x1="8" x2="8" y1="10" y2="14"></line><line x1="16" x2="16" y1="18" y2="22"></line></symbol>
+<symbol viewBox="0 0 24 24" id="iFolder"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iPencil"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></symbol>
+<symbol viewBox="0 0 24 24" id="iGrid2X2"><path d="M12 3v18"></path><path d="M3 12h18"></path><rect x="3" y="3" width="18" height="18" rx="2"></rect></symbol>
+</defs></svg>
+<div id="lab" class="lab"></div>
+<main id="app" aria-label="模型分工"></main>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<script>
+"use strict";
+// 纯前端示例。URL 中的 ?variant=A/B/C 和 ?theme=light/dark 可用于单独查看。
+const app=document.getElementById("app"), modal=document.getElementById("modal"), lab=document.getElementById("lab");
+const names={A:"分工看板",B:"分配矩阵",C:"派工连线"};
+const params=new URLSearchParams(location.search);
+let view=Object.hasOwn(names,params.get("variant"))?params.get("variant"):"A";
+let theme=params.get("theme");
+const levels={low:"低思考",mid:"中思考",high:"高思考",auto:"默认强度"};
+const models=["GPT-6.3-Astra","Claude Sonnet","Claude Opus"];
+const initialTasks=[
+  ["code","常规功能开发","实现明确需求，跑通测试","CodeXml"],
+  ["refactor","跨文件重构","批量调整代码并保持兼容","Files"],
+  ["review","代码审查与验收","检查边界条件与回归风险","GitPullRequest"],
+  ["plan","架构与方案拆解","设计模块接口与验收标准","Blocks"],
+  ["debug","疑难 Bug 排查","定位死锁、竞态与偶发问题","Bug"],
+  ["test","运行验收与复测","启动应用，复测关键流程","ClipboardCheck"],
+  ["ui","界面实现与视觉还原","对照设计稿还原界面与交互","PanelsTopLeft"],
+  ["perf","性能分析与优化","排查耗时与内存瓶颈","Gauge"],
+  ["quick","检索、文档与单测","查找代码，补充文档和测试","FileSearch"],
+];
+let tasks,groups,active,defaultGroup,pending=false,seq=0;
+const uid=()=> "id"+(++seq);
+const group=()=>groups.find(g=>g.id===active);
+const lane=id=>group().lanes.find(m=>m.id===id);
+const task=id=>tasks.find(t=>t.id===id);
+const route=t=>group().routes[t.id]||"pool";
+const assigned=id=>tasks.filter(t=>route(t)===id);
+const tone=id=>lane(id)?.level||id;
+const label=id=>id==="pool"?"未分配":id==="bot"?"交给 Bot":`顺位 ${group().lanes.indexOf(lane(id))+1} · ${models[lane(id).model]} · ${levels[tone(id)]}`;
+function exampleGroup(name,count,model=0) {
+  const lanes=Array.from({length:count},(_,i)=>({id:uid(),model:model<0?Number(i%2===1):model,level:["low","mid","high"][i%3],fast:false}));
+  const routes={};
+  tasks.forEach((t,i)=>{
+    if (i>=8) return;
+    const index=count===3?[0,1,1,2,2,2,2,2][i]:i%count;
+    routes[t.id]=lanes[index].id;
+  });
+  return {name,id:uid(),lanes,routes,fallback:lanes[Math.min(2,count-1)].id};
+}
+function reset(){
+  tasks=initialTasks.map(([id,name,desc,icon])=>({id,name,desc,icon}));
+  groups=[exampleGroup("省额度｜日常轻量，架构与疑难排错高推理",3),exampleGroup("Claude+Codex",6,-1),
+    exampleGroup("第三方 Codex",6),exampleGroup("第三方 Claude + Codex｜六类公共行为分工",6,-1),
+    exampleGroup("纯 Claude 分级思考组",5,1),exampleGroup("纯 Codex",6)];
+  active=defaultGroup=groups[0].id;
+  pending=false;
+}
+const esc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const icon=(id,cls="")=>`<svg aria-hidden="true" class="ico ${cls}"><use href="#i${id}"/></svg>`;
+const btn=(a,html,cls="",attr="")=>`<button type="button" class="${cls}" data-act="${a}" ${attr}>${html}</button>`;
+const ib=(a,svg,text)=>btn(a,icon(svg),"icon",`title="${text}" aria-label="${text}"`);
+const pressed=yes=>`aria-pressed="${!!yes}"`;
+const check=icon("Check","accent");
+const badge=()=>active===defaultGroup?'<span class="badge tint">全局默认</span>':"";
+const fallback=m=>m.id===group().fallback?`<span class="fallback" title="没有匹配行为时使用">${icon("Star","i14 fill")}兜底</span>`:"";
+const effort=level=>`<span class="effort" data-tone="${level}"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>${levels[level]}</span>`;
+const modelName=m=>`<span class="modelName"><span class="mark ${m.model?"cl":""}" aria-hidden="true">${m.model?"C":"G"}</span><span class="clip">${models[m.model]}</span></span>`;
+const modelOption=m=>`${modelName(m)} ${effort(m.level)} ${m.fast?icon("Zap","fast i14 fill"):""}`;
+const botLabel=()=>`${icon("Bot","i20")}<b>交给 Bot</b>`;
+const poolButton=()=>btn("pool",icon("LibraryBig")+"公用行为池"+`<span class="count">${tasks.length}</span>`,"soft nowrap");
+const groupButton=()=>`<div class="group row"><span class="hide-small">派工组</span>${btn("groups",`<span class="clip">${esc(group().name)}</span>`+icon("ChevronDown"),"groupTitle",`title="切换派工组 · ${esc(group().name)}" aria-haspopup="dialog"`)}${badge()}${ib("editGroup","Ellipsis","管理当前分组")}</div>`;
+const drop=id=>`data-target="${id}"`;
+const drag=t=>`draggable="true" data-task="${t.id}" title="${esc(t.name)} · ${esc(t.desc)}"`;
+const grip=icon("GripVertical","drag");
+const isLight=()=>theme==="light"||(!theme&&view==="B");
+function renderLab(){
+  lab.innerHTML=`<div class="note"><strong>AMO Studio</strong><span>原型预览 · 示例数据</span></div>
+    <nav class="views" aria-label="切换设计方案">${Object.entries(names).map(([v,n])=>btn("view:"+v,`<b>${v}</b>${n}`,"",pressed(view===v)+` title="按 ${v} 切换"`)).join("")}</nav>
+    <div class="row">${btn("reset",icon("RotateCcw","i14")+"重置","soft") }${ib("theme",isLight()?"Moon":"Sun","切换深浅色主题")}</div>`;
+}
+function header(){
+  return `<header class="top row">${icon(({A:"Layers3",B:"Grid2X2",C:"Workflow"})[view],"emblem")}<h1>模型分工</h1>${ib("help","CircleHelp","分工规则与操作说明")}
+    <div class="push"></div>${btn("preset",icon("Sparkles")+"<span>AI 生成<span class='desktop'>配置</span></span>","outline")}
+    ${btn("lane:new",icon("Plus")+"添加模型","primary")}</header>`;
+}
+// 三种曲线密度对应三个思考档。波纹下沉，避免和模型文字相交。
+function waves(m){
+  const n={low:10,mid:14,high:19,auto:8}[m.level],amp={low:16,mid:35,high:49,auto:10}[m.level];
+  const paths=Array.from({length:n},(_,i)=>{
+    const u=i/(n-1);
+    return `<path d="M-8 ${65+u*22} C75 ${30+u*45} 117 ${100-u*63} 183 ${60+u*5} S242 ${55-amp-u*40} 283 ${69-amp+u*56}"/>`;
+  }).join("");
+  return `<svg class="waves" viewBox="0 0 266 70" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="wave-${m.id}"><stop stop-color="currentColor" stop-opacity=".04"/><stop offset=".55" stop-color="currentColor" stop-opacity=".23"/><stop offset="1" stop-color="currentColor" stop-opacity=".58"/></linearGradient></defs><g fill="none" stroke="url(#wave-${m.id})" stroke-width=".85">${paths}</g></svg>`;
+}
+function titleA(m,i){
+  return `<div class="modelA">${waves(m)}
+    <div class="row order">顺位 ${i+1} ${fallback(m)}</div>
+    ${ib("lane:"+m.id,"Ellipsis","配置顺位 "+(i+1)+" 的模型")}
+    ${btn("lane:"+m.id,modelName(m),"modelName",`aria-label="编辑${label(m.id)}"`)}
+    <div class="row">${btn("level:"+m.id,effort(m.level)+icon("ChevronDown"),"effort",`aria-label="顺位 ${i+1}，${levels[m.level]}，调整思考强度"`)}
+    <span class="split"></span>${btn("fast:"+m.id,icon("Zap",m.fast?"i14 fill":"i14")+"Fast","speed",pressed(m.fast)+` title="Fast 已${m.fast?"开启":"关闭"}，点击切换"`)}</div></div>`;
+}
+const addTask=id=>btn("assign:"+id,icon("Plus","i14")+"添加行为","addTask nowrap",`aria-label="给${label(id)}添加行为"`);
+function tile(t){
+  return btn("task:"+t.id,`<span class="row">${icon(t.icon,"taskIcon")}<b class="clip">${esc(t.name)}</b><span class="push">${grip}</span></span><small class="clip">${esc(t.desc)||"点击补充使用条件"}</small>`,"taskA",drag(t));
+}
+const chip=t=>btn("task:"+t.id,grip+`<span class="clip">${esc(t.name)}</span>`,"chip",drag(t));
+function board(){
+  const pool=assigned("pool"),bots=assigned("bot");
+  return `<section class="board"><div class="tools between">${groupButton()}${poolButton()}</div>
+    <div class="pool row" ${drop("pool")}>
+      <span class="row poolLabel">${icon("Inbox","i20")}<strong>未分配</strong><b>${pool.length}</b></span>
+      <div class="cluster grow">${pool.length?pool.map(chip).join(""):'<small>所有行为都已分配，可拖回这里取消分配。</small>'}</div>
+      ${btn("newTask",icon("Plus","i14")+"新建行为","push soft nowrap")}
+    </div>
+    <div class="lanes">${group().lanes.map((m,i)=>`<article class="lane" data-tone="${m.level}" ${drop(m.id)} aria-label="${label(m.id)}">
+      ${titleA(m,i)}<div class="tileGrid">${assigned(m.id).map(tile).join("")}${addTask(m.id)}</div></article>`).join("")}
+      <div class="botA cluster" data-tone="bot" ${drop("bot")}><span class="row">${botLabel()}<span class="count">${bots.length}</span></span>
+      ${bots.length?bots.map(chip).join(""):'<span class="muted note">仅主控任务可用，由 Bot 使用自己的模型执行。</span>'}
+      ${addTask("bot")}</div>
+    </div></section>`;
+}
+function tableHead(m,i){
+  return `<th scope="col" data-tone="${m.level}">${btn("lane:"+m.id,`${modelName(m)}
+    <span class="row">${effort(m.level)}${m.fast?icon("Zap","fast fill i14"):""}${fallback(m)}${icon("ChevronDown","i14")}</span>
+    <span class="compact"><b>${i+1}</b>${m.level==="auto"?"默认":levels[m.level][0]}</span>`,"",`title="编辑${label(m.id)}" aria-label="编辑${label(m.id)}"`)}</th>`;
+}
+function tableRow(t,targets){
+  const head=btn("task:"+t.id,`<span class="tileIcon">${icon(t.icon)}</span><span class="grow"><b class="clip">${esc(t.name)}</b><small class="clip">${esc(t.desc)||"点击补充使用条件"}</small></span>${icon("Pencil","i14 muted")}`,"taskB",`title="编辑${esc(t.name)}"`);
+  return `<tr><td>${head}</td>${targets.map(id=>{
+    const active=route(t)===id;
+    return `<td>${btn("set:"+t.id+":"+id,`<span class="radio">${active?icon("Check","i14"):""}</span>`,"assign",`role="radio" aria-checked="${active}" data-tone="${tone(id)}" aria-label="${esc(t.name)}，${label(id)}" title="${esc(t.name)} → ${label(id)}" tabindex="${active?0:-1}"`)}</td>`;
+  }).join("")}</tr>`;
+}
+function matrix(){
+  const lanes=group().lanes,pool=assigned("pool"),rows=pending?pool:tasks;
+  const targets=[...lanes.map(m=>m.id),"bot","pool"];
+  return `<section class="matrix"><div class="tools between">${groupButton()}
+    <div class="row filters">${btn("filter:all","全部行为 <b>"+tasks.length+"</b>","",pressed(!pending))}${btn("filter:pool","未分配 <b>"+pool.length+"</b>","",pressed(pending))}<span class="compact">${ib("pool","SlidersHorizontal","管理公用行为池")}</span></div></div>
+    <div class="sheet"><table aria-label="行为分配矩阵" style="min-width:${508+lanes.length*150}px;--medium:${424+lanes.length*150}px;--narrow:calc(clamp(100px,31vw,230px) + 2 * clamp(44px,8vw,68px) + ${lanes.length*44}px)">
+      <colgroup><col style="width:clamp(240px,26vw,312px)">${lanes.map(()=>"<col>").join("")}<col style="width:108px"><col style="width:100px"></colgroup>
+      <thead><tr><th scope="col"><div class="between"><div><strong>公用行为</strong><br><small>已分配 ${tasks.length-pool.length} / ${tasks.length} 项</small></div>${ib("pool","SlidersHorizontal","管理公用行为池")}</div></th>
+      ${lanes.map(tableHead).join("")}
+      <th scope="col"><div class="plain"><span class="row">${icon("Bot")}交给 Bot</span><small>仅主控任务</small></div><span class="compact">Bot</span></th>
+      <th scope="col" data-tone="pool"><div class="plain"><span class="row">${icon("Inbox")}未分配</span><small>${pool.length} 项</small></div><span class="compact">未分配</span></th></tr></thead>
+      <tbody>${rows.map(t=>tableRow(t,targets)).join("")||`<tr><td class="empty" colspan="${targets.length+1}">${pending?"所有行为都已分配":"还没有公用行为"}</td></tr>`}</tbody>
+    </table></div>
+    <div class="between bfoot">${btn("newTask",icon("Plus")+"新建行为","accent")}<small>点击圆圈更改去向<span class="desktop">，每行只能选一项</span>。</small></div>
+    <div class="compact modelKey">${lanes.map((m,i)=>btn("lane:"+m.id,`<small>${i+1}</small>${modelOption(m)}${fallback(m)}`)).join("")}</div></section>`;
+}
+function rail(){
+  return `<aside class="rail" aria-label="派工组"><div class="railTitle between">派工组<span class="count">${groups.length}</span></div>
+    ${groups.map(g=>{
+      const [name,sub]=g.name.split("｜");
+      return btn("group:"+g.id,icon("Folder")+`<span class="grow"><span class="clip">${esc(name)}</span>${sub?`<span class="subline clip">${esc(sub)}</span>`:""}</span>`+(g.id===defaultGroup?icon("Star","star fill"):""),"groupItem",pressed(g.id===active)+` title="${esc(g.name)}"`);
+    }).join("")}
+    ${btn("newGroup",icon("Plus")+"新建分组","new")}</aside>`;
+}
+const port='<span class="port" aria-hidden="true"></span>';
+function sourceNode(t){
+  const id=route(t),m=lane(id);
+  return btn("task:"+t.id,icon(t.icon)+`<span class="clip">${esc(t.name)}</span><span class="push">${grip}</span>
+    <span class="mobile">${m?`顺位 ${group().lanes.indexOf(m)+1} · ${levels[m.level]}`:label(id)}</span>${port}`,"taskC",drag(t)+` data-tone="${tone(id)}" data-to="${id}" aria-label="${esc(t.name)}，${label(id)}"`);
+}
+function destNode(id,i){
+  const m=lane(id);
+  const count=`<span class="count">${assigned(id).length} 项</span>`;
+  const html=m?`<span class="row">${modelName(m)}${count}</span>
+    <span class="row">${effort(m.level)}${m.fast?icon("Zap","fast i14 fill"):""}<span class="order">顺位 ${i+1}</span>${fallback(m)}</span>`:
+    `<span class="row">${id==="bot"?botLabel():icon("Inbox","i20")+"<b>未分配</b>"}${count}</span>`;
+  return btn(m?"lane:"+id:id==="bot"?"assign:bot":"pool",port+html,m?"node":"node slim",drop(id)+` data-tone="${tone(id)}" aria-label="${label(id)}，${assigned(id).length} 项"`);
+}
+function flow(){
+  const targets=[...group().lanes.map(m=>m.id),"bot","pool"];
+  return `<section class="graph">${rail()}<div class="flow">
+    <div class="tools between">${groupButton()}${poolButton()}</div>
+    <div class="network"><div class="diagram"><svg class="connections" aria-hidden="true"></svg>
+      <div class="col src"><div class="colTitle between"><span class="row">公用行为 <span class="count">${tasks.length}</span></span>${btn("newTask",icon("Plus","i14")+"新建行为","soft")}</div>
+      ${tasks.map(sourceNode).join("")||'<div class="empty">暂无行为</div>'}</div>
+      <div class="col dest"><div class="colTitle between">派工去向 <small>${group().lanes.length} 个模型配置</small></div>${targets.map(destNode).join("")}</div>
+    </div></div>
+    <div class="between statusbar"><div class="cluster">${["low","mid","high","pool"].map(k=>`<span class="key" data-tone="${k}"><i></i>${levels[k]||"未分配"}</span>`).join("")}</div><span class="note">将行为拖到目标上，或点击行为更改去向。</span></div>
+  </div></section>`;
+}
+function drawLines(){
+  const svg=app.querySelector(".connections");
+  if(!svg||!svg.clientWidth)return;
+  const base=svg.getBoundingClientRect();
+  const position=node=>{
+    const box=node.querySelector(".port").getBoundingClientRect();
+    return [box.x+box.width/2-base.x,box.y+box.height/2-base.y];
+  };
+  const targets=Object.fromEntries([...app.querySelectorAll(".node")].map(n=>[n.dataset.target,position(n)]));
+  svg.innerHTML=[...app.querySelectorAll(".taskC")].map(n=>{
+    const id=n.dataset.to,[x,y]=position(n),[x2,y2]=targets[id],span=(x2-x)*.5;
+    return `<path data-tone="${tone(id)}" data-for="${n.dataset.task}" data-to="${id}" d="M${x},${y} C${x+span},${y} ${x2-span},${y2} ${x2},${y2}"/>`;
+  }).join("");
+}
+function highlight(n){
+  const svg=app.querySelector(".connections");
+  if(!svg)return;
+  svg.classList.toggle("focused",!!n);
+  const target=n?.dataset.target||n?.dataset.to;
+  app.querySelectorAll(".taskC,.node,.connections path").forEach(el=>{
+    const d=el.dataset;
+    el.classList.toggle("lit",!!n&&(d.target===target||d.to===target&&(!n.dataset.task||(d.task||d.for)===n.dataset.task)));
+  });
+}
+const resize=new ResizeObserver(drawLines);
+function render(){
+  document.documentElement.dataset.view=view;
+  document.documentElement.classList.toggle("light",isLight());
+  renderLab();
+  resize.disconnect();
+  app.innerHTML=header()+({A:board,B:matrix,C:flow})[view]();
+  if(view==="C"){resize.observe(app.querySelector(".diagram"));drawLines()}
+}
+let timer,submitForm,returnFocus;
+function notice(text){
+  const el=document.getElementById("notice");
+  el.textContent=text;
+  clearTimeout(timer);
+  timer=setTimeout(()=>el.textContent="",2200);
+}
+function focusAction(act){
+  if(!act)return;
+  const el=document.querySelector(`[data-act="${act}"]`);
+  el?.focus({preventScroll:true});
+}
+function show(title,body,submit=null){
+  if(!modal.open)returnFocus=document.activeElement?.dataset.act;
+  submitForm=submit;
+  modal.innerHTML=`<form><div class="dialogHeader between"><h2 id="modalTitle">${esc(title)}</h2>${ib("close","X","关闭")}</div>
+    <div class="stack dialogBody">${body}</div></form>`;
+  if(!modal.open)modal.showModal();
+  modal.scrollTop=0;
+  modal.querySelector("[autofocus],.dialogBody button[aria-pressed=true],.dialogBody input:not([type=checkbox])")?.focus();
+}
+function update(msg,focus){
+  const action=focus||(modal.open?returnFocus:document.activeElement?.dataset.act);
+  const scroll=app.querySelector(".sheet")?.scrollLeft;
+  modal.close();
+  render();
+  if(scroll&&view==="B")app.querySelector(".sheet").scrollLeft=scroll;
+  focusAction(action);
+  if(msg)notice(msg);
+}
+const cancel=btn("close","取消","soft");
+const save=(name="保存")=>`<button class="primary" type="submit">${name}</button>`;
+const field=(label,value)=>`<label>${label}<input name="name" required pattern=".*\\S.*" title="请输入名称" maxlength="60" value="${esc(value)}" autofocus></label>`;
+const toggle=(name,text,yes)=>`<label class="toggle"><input name="${name}" type="checkbox" ${yes?"checked":""}>${text}</label>`;
+const option=(value,text,selected)=>`<option value="${value}" ${selected?"selected":""}>${text}</option>`;
+const choices=html=>`<div class="choices">${html}</div>`;
+function chooseGroup(){
+  show("切换派工组",choices(groups.map(g=>btn("group:"+g.id,icon("Folder")+`<span class="grow">${esc(g.name)}<small>${g.lanes.length} 个模型配置 ${g.id===defaultGroup?" · 全局默认":""}</small></span>`+(g.id===active?check:""),"choice",pressed(g.id===active))).join(""))+btn("newGroup",icon("Plus")+"新建分组","outline"));
+}
+function editGroup(create){
+  const g=group();
+  show(create?"新建分组":"管理分组",field("分组名称",create?"":g.name)+
+    (create||g.id!==defaultGroup?toggle("default","设为全局默认组",false):"<p>当前为全局默认组。可以在其他分组中更改默认组。</p>")+
+    `<div class="actions cluster">${create?"":btn("deleteGroup","删除分组","danger",groups.length===1?"disabled":"")}<div class="push"></div>${cancel}${save(create?"新建":"保存")}</div>`,
+    data=>{
+      if(create){
+        const m={id:uid(),level:"auto",model:0,fast:false};
+        const next={id:uid(),name:data.name.trim(),lanes:[m],fallback:m.id,routes:{}};
+        groups.push(next);active=next.id;pending=false;
+      }else g.name=data.name.trim();
+      if(data.default)defaultGroup=active;
+      update(create?"已新建分组":"已更新分组");
+    });
+}
+function editLane(id){
+  const g=group(),create=id==="new";
+  const m=create?{id:uid(),model:0,fast:false,level:"auto"}:lane(id);
+  const index=create?g.lanes.length:g.lanes.indexOf(m);
+  show(create?"添加模型":"模型设置",`<div class="legend">模型</div>
+    ${choices(models.map((name,i)=>btn("model:"+i,modelOption({...m,model:i})+`<span class="push">${i===m.model?check:""}</span>`,"choice",pressed(i===m.model))).join(""))}
+    <input type="hidden" name="model" value="${m.model}">
+    <div class="row"><label class="grow">思考强度<select name="level">${Object.entries(levels).map(([id,n])=>option(id,n,id===m.level)).join("")}</select></label>
+    <label class="grow">备用顺位<select name="index">${Array.from({length:g.lanes.length+Number(create)},(_,i)=>option(i,i+1,i===index)).join("")}</select></label></div>
+    <div class="cluster">${toggle("fast","开启 Fast",m.fast)}<div class="push"></div>${g.fallback===m.id?fallback(m):toggle("fallback","设为兜底",false)}</div>
+    <p>没有行为匹配时使用兜底模型。如果兜底模型不可用，按顺位选择其他模型。</p>
+    <div class="actions cluster">${create?"":btn("deleteLane:"+m.id,"移除模型","danger",g.lanes.length===1?"disabled":"")}<div class="push"></div>${cancel}${save(create?"添加":"保存")}</div>`,
+    d=>{
+      Object.assign(m,{model:Number(d.model),level:d.level,fast:!!d.fast});
+      if(!create)g.lanes.splice(index,1);
+      g.lanes.splice(Number(d.index),0,m);
+      if(d.fallback)g.fallback=m.id;
+      update(create?"已添加模型":"已更新模型设置");
+    });
+}
+modal.addEventListener("change",e=>{
+  if(e.target.name==="level"){
+    modal.querySelectorAll("[data-act^='model:'] .effort").forEach(el=>el.outerHTML=effort(e.target.value));
+  }
+});
+function chooseLevel(id){
+  show("思考强度",choices(Object.keys(levels).map(k=>btn("effort:"+id+":"+k,effort(k)+`<span class="push">${k===tone(id)?check:""}</span>`,"choice",pressed(tone(id)===k))).join("")));
+}
+function targetChoice(t,id){
+  const m=lane(id);
+  const name=m?`<small>${group().lanes.indexOf(m)+1}</small>${modelOption(m)}${fallback(m)}`:id==="bot"?botLabel():icon("Inbox")+"退回行为池";
+  return btn("set:"+t.id+":"+id,name+`<span class="push">${route(t)===id?check:""}</span>`,"choice",pressed(id===route(t)));
+}
+function showTask(id){
+  const t=task(id);
+  show(t.name,`<p>${esc(t.desc)||"未填写适用范围"}</p><div class="legend">分配给</div>
+    ${choices([...group().lanes.map(m=>m.id),"bot","pool"].map(id=>targetChoice(t,id)).join(""))}
+    <p>只有主控任务会把行为交给 Bot。模型设置同时适用于主控任务和子会话。</p>
+    ${btn("editTask:"+id,icon("Pencil","i14")+"编辑公用行为","outline")}`);
+}
+function taskList(target){
+  const list=tasks.filter(t=>!target||route(t)!==target).sort((a,b)=>Number(route(a)!=="pool")-Number(route(b)!=="pool"));
+  const html=list.map(t=>{
+    const current=route(t),m=lane(current);
+    const meta=m?`顺位 ${group().lanes.indexOf(m)+1} · ${levels[m.level]}`:label(current);
+    return btn(target?"set:"+t.id+":"+target:"task:"+t.id,icon(t.icon)+`<span class="grow">${esc(t.name)}<small>${esc(t.desc)}</small></span><small>${meta}</small>`,"choice");
+  }).join("");
+  show(target?"添加行为":"公用行为池",`<p>${target?"选择一个行为，将它移到当前去向。":"所有分组共享名称和适用范围，分配结果仅在本组生效。"}</p>${choices(html)}${btn("newTask:"+(target||"pool"),icon("Plus")+"新建公用行为","outline")}`);
+}
+function editTask(id,target="pool"){
+  const t=task(id);
+  show(t?"编辑公用行为":"新建公用行为",field("行为名称",t?.name||"")+`<label>适用范围<textarea rows="3" maxlength="400" name="desc">${esc(t?.desc||"")}</textarea></label><p>行为名称与适用范围会同步到所有分组。</p>
+    <div class="actions cluster">${t?btn("deleteTask:"+t.id,"删除行为","danger"):""}<div class="push"></div>${cancel}${save(t?"保存":"新建")}</div>`,
+    d=>{
+      const values={name:d.name.trim(),desc:d.desc.trim()};
+      if(t)Object.assign(t,values);
+      else{
+        const id=uid();tasks.push({id,icon:"Box",...values});group().routes[id]=target;
+        if(target!=="pool")pending=false;
+      }
+      update(t?"已更新公用行为":"已新建公用行为");
+    });
+}
+function confirmEdit(title,body,text,apply){
+  show(title,`<p>${esc(body)}</p><div class="row actions"><div class="push"></div>${cancel}${save(text)}</div>`,apply);
+}
+function setTarget(id,target){
+  const current=route(task(id));
+  group().routes[id]=target;
+  const msg=target==="bot"?"已交给示例 Bot，仅用于主控任务":target==="pool"?"已退回公用行为池":"已分配到顺位 "+(group().lanes.indexOf(lane(target))+1);
+  update(current!==target?msg:null,view==="B"?"set:"+id+":"+target:"task:"+id);
+}
+function switchView(v){
+  view=v;pending=false;
+  try{const url=new URL(location.href);url.searchParams.set("variant",v);history.replaceState(null,"",url)}catch{}
+  render();focusAction("view:"+v);
+}
+function action(button){
+  const [a,id,value]=button.dataset.act.split(":");
+  const g=group();
+  switch(a){
+    case "view":switchView(id);break;
+    case "theme":theme=isLight()?"dark":"light";update();break;
+    case "reset":reset();update("已恢复示例数据");break;
+    case "close":modal.close();break;
+    case "help":show("分工规则",`<p>主控任务与子会话共用模型、思考强度和 Fast 设置。输入 @ 选择派工组，未指定时使用全局默认组。</p>
+      <p>每个行为在本组只有一个去向。没有匹配行为时使用兜底模型。只有主控任务能把行为交给 Bot。</p>
+      <p>${view==="B"?"点选每行的圆圈更改去向，方向键也能切换。点击表头调整模型与备用顺位。":"点击行为选择去向，也可以直接拖动。点击模型修改思考强度、备用顺位或兜底设置。"}</p>
+      <small>本页为离线交互原型。所有分组、模型和 Bot 均为示例，刷新后恢复初始数据。</small>`);break;
+    case "groups":chooseGroup();break;
+    case "group":active=id;pending=false;update();break;
+    case "newGroup":editGroup(true);break;
+    case "editGroup":editGroup(false);break;
+    case "deleteGroup":confirmEdit("删除分组",`确认删除「${g.name}」？公用行为会保留。`,"删除",()=>{
+      groups=groups.filter(x=>x!==g);
+      if(defaultGroup===active)defaultGroup=groups[0].id;
+      active=defaultGroup;pending=false;update("已删除分组");
+    });break;
+    case "lane":editLane(id);break;
+    case "model":
+      modal.querySelector('input[name="model"]').value=id;
+      modal.querySelectorAll("[data-act^='model:']").forEach((el,i)=>{
+        el.setAttribute("aria-pressed",i===Number(id));el.querySelector(".push").innerHTML=i===Number(id)?check:"";
+      });break;
+    case "deleteLane":confirmEdit("移除模型",`本列的 ${assigned(id).length} 项行为会退回公用行为池。${id===g.fallback?"顺位最靠前的剩余模型将负责兜底。":""}`,"移除",()=>{
+      for(const t of assigned(id))delete g.routes[t.id];
+      g.lanes=g.lanes.filter(m=>m.id!==id);
+      if(g.fallback===id)g.fallback=g.lanes[0].id;
+      update("已移除模型");
+    });break;
+    case "level":chooseLevel(id);break;
+    case "effort":lane(id).level=value;update("已调整思考强度");break;
+    case "fast":lane(id).fast=!lane(id).fast;update(lane(id).fast?"已开启 Fast":"已关闭 Fast");break;
+    case "task":showTask(id);break;
+    case "pool":taskList();break;
+    case "assign":taskList(id);break;
+    case "set":setTarget(id,value);break;
+    case "filter":pending=id==="pool";update();break;
+    case "newTask":editTask(null,id);break;
+    case "editTask":editTask(id);break;
+    case "deleteTask":confirmEdit("删除公用行为",`「${task(id).name}」将从全部 ${groups.length} 个分组中移除。`,"删除",()=>{
+      tasks=tasks.filter(t=>t.id!==id);
+      for(const x of groups)delete x.routes[id];
+      update("已删除公用行为");
+    });break;
+    case "preset":show("AI 生成配置",`<p>选择预设可以预览新分组。离线演示使用固定示例，不会调用模型或消耗额度。</p>${choices(["多模型均衡协作","优先节省额度","全员高思考"].map((name,i)=>btn("demo:"+i,icon("Sparkles","accent")+name+"<span class='push'></span>"+icon("ChevronRight"),"choice")).join(""))}`);break;
+    case "demo":{
+      const next=exampleGroup(button.textContent.trim(),3,id==="0"?-1:0);
+      if(id==="2")next.lanes.forEach(m=>m.level="high");
+      if(id==="1"){next.lanes[0].fast=true;next.fallback=next.lanes[0].id}
+      groups.push(next);active=next.id;pending=false;update("已新建示例分组");break;
+    }
+  }
+}
+modal.addEventListener("submit",event=>{
+  event.preventDefault();
+  submitForm?.(Object.fromEntries(new FormData(event.target)));
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button[data-act]");
+  if(b){action(b);return}
+  if(e.target===modal){
+    const box=modal.getBoundingClientRect();
+    if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)modal.close();
+  }
+});
+document.addEventListener("keydown",e=>{
+  if(modal.open||e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+  const key=e.key.toUpperCase();
+  if(Object.hasOwn(names,key)){switchView(key);return}
+  if(e.target.matches(".assign")&&["ArrowRight","ArrowLeft","ArrowUp","ArrowDown"].includes(e.key)){
+    e.preventDefault();
+    const row=[...e.target.closest("tr").querySelectorAll(".assign")];
+    const step=["ArrowRight","ArrowDown"].includes(e.key)?1:-1;
+    row[(row.indexOf(e.target)+step+row.length)%row.length].click();
+  }
+});
+let dragging;
+function clearDrag(){
+  dragging=null;
+  app.querySelectorAll(".dragging,.over").forEach(el=>el.classList.remove("dragging","over"));
+}
+app.addEventListener("dragstart",e=>{
+  const src=e.target.closest("[data-task]");
+  if(!src)return;
+  dragging=src.dataset.task;e.dataTransfer.setData("text/plain",dragging);e.dataTransfer.effectAllowed="move";
+  src.classList.add("dragging");
+});
+app.addEventListener("dragover",e=>{
+  if(!dragging)return;
+  const dest=e.target.closest("[data-target]");
+  app.querySelectorAll(".over").forEach(el=>{if(el!==dest)el.classList.remove("over")});
+  if(!dest)return;
+  e.preventDefault();e.dataTransfer.dropEffect="move";dest.classList.add("over");
+});
+app.addEventListener("drop",e=>{
+  const dest=e.target.closest("[data-target]");
+  if(!dest||!dragging)return;
+  e.preventDefault();
+  const id=dragging;clearDrag();setTarget(id,dest.dataset.target);
+});
+app.addEventListener("dragend",clearDrag);
+for(const type of ["pointerover","focusin"])app.addEventListener(type,e=>{
+  if(view==="C")highlight(e.target.closest(".node,.taskC"));
+});
+for(const type of ["pointerleave","focusout"])app.addEventListener(type,()=>{if(view==="C")highlight(null)});
+reset();render();
+</script>
+</body>
+</html>
