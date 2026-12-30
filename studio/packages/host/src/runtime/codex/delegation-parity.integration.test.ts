@@ -14,7 +14,11 @@ import { StaticCredentialReader } from "../credentials.js";
 import { CodexServerManager } from "./server-manager.js";
 
 // Compare what the real CLI offers on the wire. The scripted endpoint cannot measure a model's preferences.
-it("keeps native collaboration tools available on an ordinary AMO task with the same Codex settings", async () => {
+it.each([
+  { permission: "full-auto", mode: "full", sandbox: "danger-full-access", approvalPolicy: "never" },
+  { permission: "workspace-write", mode: "standard", sandbox: "read-only", approvalPolicy: "on-request" },
+  { permission: "read-only", mode: "read-only", sandbox: "read-only", approvalPolicy: "never" },
+] as const)("keeps native collaboration tools only for full access and exposes AMO delegation ($mode)", async ({ permission, mode, sandbox, approvalPolicy }) => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-delegation-parity-"));
   const cwd = join(root, "project");
   mkdirSync(cwd);
@@ -39,14 +43,15 @@ it("keeps native collaboration tools available on an ordinary AMO task with the 
   try {
     http = await startHostServer({ service, token: "test-host", mcpToken: "test-mcp", mcpIdentities: identities });
     const { client } = await manager.ensure("mock");
-    const { thread } = await client.request("thread/start", { cwd, model: "mock-model", approvalPolicy: "on-request", sandbox: "read-only", config: { "mcp_servers.amo.enabled": false } });
+    const { thread } = await client.request("thread/start", { cwd, model: "mock-model", approvalPolicy, sandbox, config: { "mcp_servers.amo.enabled": false } });
     await client.request("turn/start", { threadId: thread.id, effort: "medium", summary: "auto", input: [{ type: "text", text, text_elements: [] }] });
     await expect.poll(() => mock.requests.length, { timeout: 15000 }).toBe(1);
     const workspace = service.projects.addWorkspace({ path: cwd });
     const task = store.createTask({ title: "核对配置", workspaceId: workspace.id });
-    const session = await service.tasks.addSession(task.id, { profileId: "mock", text, options: { model: "mock-model", effort: "medium", permission: "read-only" } });
+    const session = await service.tasks.addSession(task.id, { profileId: "mock", text, options: { model: "mock-model", effort: "medium", permission } });
     await expect.poll(() => mock.requests.length, { timeout: 15000 }).toBe(2);
     await expect.poll(() => store.getSession(session.id)?.status, { timeout: 15000 }).toBe("idle");
+    expect(store.listItems(session.id).find(item => item.type === "turn")?.request?.execution).toMatchObject({ mode, approval: approvalPolicy, verified: true });
     const [direct, amo] = mock.requests;
     expect(direct!.lastUserText).toContain(text);
     expect(amo!.lastUserText).toContain(text);
@@ -54,8 +59,9 @@ it("keeps native collaboration tools available on an ordinary AMO task with the 
     expect(amo!.body.reasoning).toEqual(direct!.body.reasoning);
     const nativeTools = (names: string[]) => names.filter(name => name.startsWith("collaboration.")).sort();
     expect(nativeTools(direct!.tools)).toContain("collaboration.spawn_agent");
-    expect(nativeTools(amo!.tools)).toEqual(nativeTools(direct!.tools));
-    for (const tool of ["session_start", "session_wait"]) {
+    // Restricted threads disable native agents, but AMO can still enforce read-only delegation itself.
+    expect(nativeTools(amo!.tools)).toEqual(mode === "full" ? nativeTools(direct!.tools) : []);
+    for (const tool of ["session_routes", "session_start", "session_wait"]) {
       expect(direct!.tools.some(name => name.endsWith(tool))).toBe(false);
       expect(amo!.tools.some(name => name.endsWith(tool))).toBe(true);
     }

@@ -15,7 +15,8 @@ import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo
 import { PendingWork, StopOnce, stopInOrder } from "../core/lifecycle.js";
 import { recordCommunication } from "../store/communication.js";
 import { communicationEpoch } from "../core/communication.js";
-import { missingWorkGuidance, readExecutionPlanMode } from "../core/plan-guidance.js";
+import { readSubagentLimit } from "../core/subagent-mode.js";
+import { missingWorkGuidance, readExecutionPlanMode, subagentGuidance, subagentPolicy } from "../core/plan-guidance.js";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
 // belongs to. Codex and Claude implement the same operations; a few are runtime-specific (see the comments).
@@ -145,7 +146,7 @@ export interface SessionRuntimeApi {
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   moveWorktreeThread?(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; commitResume?: (write: (taskId: Id) => Session) => Session; firstMessagePurpose?: MessagePurpose; communication?: SendOptions["communication"]; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id; chatSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean; automatic?: boolean }; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; commitResume?: (write: (taskId: Id) => Session) => Session; firstMessagePurpose?: MessagePurpose; communication?: SendOptions["communication"]; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id; chatSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */
@@ -1064,11 +1065,12 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   /** Deliver work/checklist guidance once per live process, compaction epoch, or setting change. */
   protected liveWorkGuidance(session: Session, live: object, runtime: SessionRuntime, existing?: string | null) {
     const mode = readExecutionPlanMode(this.store);
-    const full = missingWorkGuidance(runtime, mode);
+    const collaboration = subagentGuidance(subagentPolicy(this.store, session), readSubagentLimit(this.store));
+    const full = missingWorkGuidance(runtime, mode, undefined, collaboration);
     if (!full) return;
     const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(full).digest("hex");
     if (this.liveGuidance.get(live) === version) return;
-    const text = missingWorkGuidance(runtime, mode, existing);
+    const text = missingWorkGuidance(runtime, mode, existing, collaboration);
     return { text: text || undefined, delivered: () => { this.liveGuidance.set(live, version); } };
   }
 

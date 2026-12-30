@@ -391,6 +391,133 @@ describe("session_start (开会话)", () => {
   };
   const marked = "请审查 @派工组·加速\n\n" + sessionRoutingRef("派工组·加速", "g2");
 
+  describe("automatic read-only assistants", () => {
+    const begin = async (text = "分模块核查") => {
+      await service.sessions.sendMessage(caller.id, text + " [[slow]]", [], [], { fromPerson: true });
+      await until(() => store.getSession(caller.id)?.status === "running");
+    };
+    const auto = (text: string) => service.sessions.startPeer(caller.id, { text, automatic: true });
+
+    it("requires a live personal work request, honors the preference and leaves named delegation available", async () => {
+      await expect(auto("调查")).rejects.toThrow(/本人发起/);
+      await begin();
+      service.config.updateSettings({ subagentMode: "manual" });
+      await expect(auto("调查")).rejects.toThrow(/不允许主动/);
+      const named = await service.sessions.startPeer(caller.id, { text: "按要求审核", model: "gpt" });
+      expect(named.profileId).toBe("p-gpt");
+      service.config.updateSettings({ subagentMode: "proactive" });
+      for (const extra of [{ permission: "full" }, { model: "gpt" }, { fast: true }, { forPerson: true }, { report: false }]) {
+        await expect(service.sessions.startPeer(caller.id, { text: "核查", automatic: true, ...extra })).rejects.toThrow(/只读助手/);
+      }
+      await service.sessions.interrupt(caller.id);
+      await expect(auto("停止后")).rejects.toThrow();
+    });
+
+    it("selects the routing group, locks the first turn and returns a report without enabling recursive delegation", async () => {
+      service.config.updateSettings({ routingConfig: routing });
+      await begin(marked);
+      await expect(auto("遗漏路线")).rejects.toThrow(/route/);
+      const tool = amoToolsFor(service, { sessionId: caller.id }).find(t => t.name === "session_start")!;
+      const result = await tool.run({ automatic: true, text: "独立复核", route: "review" });
+      expect(result.isError, result.content[0]!.text).not.toBe(true);
+      const receipt = JSON.parse(result.content[0]!.text);
+      expect(receipt).toMatchObject({ permission: "read-only", report: true, route: "review", effort: "low", fast: true });
+      const child = store.getSession(receipt.sessionId)!;
+      expect(child).toMatchObject({ profileId: "p-fast", startedBy: caller.id, reportTo: caller.id, options: { executionMode: "read-only" } });
+      expect(servers.fakes.get("p-fast")!.calls.find(c => c.method === "thread/start")!.params).toMatchObject({
+        sandbox: "read-only", developerInstructions: expect.stringContaining("自动只读助手"),
+      });
+      expect(amoToolsFor(service, { sessionId: child.id }).every(t => t.readOnly)).toBe(true);
+      await expect(service.sessions.startPeer(child.id, { text: "再次分工" })).rejects.toThrow(/不能再开/);
+      await expect(service.sessions.startPeer(child.id, { text: "再分工", automatic: true })).rejects.toThrow(/不允许主动/);
+      expect(() => service.sessions.updateSessionOptions(child.id, { permission: "full-auto" })).toThrow();
+      await until(() => store.listItems(caller.id).some(i => i.type === "user" && i.delegationReport?.childSessionId === child.id));
+      await service.sessions.interrupt(caller.id);
+    });
+
+    it.each([4, 10])("admits exactly %i automatic helpers under parallel dispatch", async limit => {
+      if (limit !== 4) service.config.updateSettings({ subagentLimit: limit });
+      await begin();
+      const results = await Promise.allSettled(Array.from({ length: limit + 1 }, (_, i) => auto(`核查模块 ${i} [[slow]]`)));
+      expect(results.filter(r => r.status === "fulfilled")).toHaveLength(limit);
+      expect(results[limit]).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining(`最多主动开启 ${limit} 个`) } });
+      await service.sessions.interrupt(caller.id);
+    });
+
+    it("counts completed helpers for the same request and uses the new limit on subsequent dispatches", async () => {
+      service.config.updateSettings({ subagentLimit: 1 });
+      await begin();
+      const first = await auto("查订单");
+      await until(() => store.latestWorkTurn(first.id)?.state === "completed");
+      await expect(auto("查库存")).rejects.toThrow("最多主动开启 1 个");
+      service.config.updateSettings({ subagentLimit: 3 });
+      const next = await auto("查库存 [[slow]]");
+      await until(() => store.getSession(next.id)?.status === "running");
+      service.config.updateSettings({ subagentLimit: 1 });
+      await expect(auto("查支付")).rejects.toThrow("最多主动开启 1 个");
+      expect(store.getSession(next.id)?.status).toBe("running");
+      await service.sessions.interrupt(caller.id);
+    });
+
+    it("applies the concurrent cap across personal messages and rechecks pending starts when lowered", async () => {
+      await begin();
+      const first = await auto("查库存 [[slow]]");
+      await until(() => store.getSession(first.id)?.status === "running");
+      const pending = auto("查订单 [[slow]]");
+      service.config.updateSettings({ subagentLimit: 1 });
+      await expect(pending).rejects.toThrow("最多主动开启 1 个");
+      await begin("再检查一下库存");
+      await expect(auto("查库存 [[slow]]")).rejects.toThrow("最多主动开启 1 个");
+      service.config.updateSettings({ subagentLimit: 2 });
+      const second = await auto("查库存 [[slow]]");
+      expect(second.id).not.toBe(first.id);
+      await service.sessions.interrupt(caller.id);
+    });
+
+    it("reserves before async lookup, deduplicates, and interrupts only the automatic children", async () => {
+      service.config.updateSettings({ subagentLimit: 2 });
+      await begin();
+      const manual = await service.sessions.startPeer(caller.id, { text: "独立安排 [[slow]]" });
+      const results = await Promise.allSettled([auto("查订单 [[slow]]"), auto("查订单   [[slow]]"), auto("查库存 [[slow]]"), auto("查支付")]);
+      expect(results.map(r => r.status)).toEqual(["fulfilled", "rejected", "fulfilled", "rejected"]);
+      const children = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
+      await until(() => children.every(s => store.getSession(s.id)?.status === "running"));
+      await expect(auto("另一个")).rejects.toThrow(/最多/);
+      await service.sessions.interrupt(caller.id);
+      await until(() => children.every(s => store.latestWorkTurn(s.id)?.state === "interrupted"));
+      expect(store.getSession(manual.id)?.status).toBe("running");
+      await service.sessions.interrupt(manual.id);
+    });
+
+    it("rechecks the preference during startup and releases the unused slot", async () => {
+      await begin();
+      const pending = auto("暂停派工 [[slow]]");
+      service.config.updateSettings({ subagentMode: "manual" });
+      await expect(pending).rejects.toThrow(/不允许主动/);
+      service.config.updateSettings({ subagentMode: "proactive" });
+      const child = await auto("暂停派工 [[slow]]");
+      expect(child.reportTo).toBe(caller.id);
+      await service.sessions.interrupt(caller.id);
+    });
+
+    it("does not delegate on notification turns, in a managed task or after a parent stop during model selection", async () => {
+      await service.sessions.sendMessage(caller.id, "已回传 [[slow]]", [], [], { purpose: "notification" });
+      await until(() => store.getSession(caller.id)?.status === "running");
+      await expect(auto("收到后再派")).rejects.toThrow(/不允许主动/);
+      await service.sessions.interrupt(caller.id);
+      await until(() => store.getSession(caller.id)?.status === "idle");
+      await begin();
+      const pending = auto("中途停止");
+      const stopped = service.sessions.interrupt(caller.id);
+      await expect(pending).rejects.toThrow(/不允许主动|已停止|本人发起/);
+      await stopped;
+      expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
+      const lead = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
+      store.updateTask(task.id, { managerTaskId: lead.id });
+      await expect(auto("受管任务")).rejects.toThrow(/不允许主动/);
+    });
+  });
+
   it("queries and starts on the delivered message's group, with full model, effort, Fast and permission checks", async () => {
     service.config.updateSettings({ routingConfig: routing });
     const { session, task: created } = await service.tasks.createTask({ workspaceId: alpha.id, firstSession: { profileId: "p-ds", text: marked } });

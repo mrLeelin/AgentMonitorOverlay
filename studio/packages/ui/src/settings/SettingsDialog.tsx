@@ -175,7 +175,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
     if (searching) requestAnimationFrame(() => {
       const row = field && content.current?.querySelector<HTMLElement>(`[data-setting-label="${CSS.escape(field)}"]`);
       if (row) {
-        const control = row.querySelector<HTMLElement>("button[aria-checked=true]") ?? row.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled");
+        const control = row.querySelector<HTMLElement>("button[aria-checked=true], input[type=radio]:enabled:checked") ?? row.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled");
         (control ?? content.current)?.focus({ preventScroll: true });
         row.scrollIntoView({ block: "center" });
       } else content.current?.focus();

@@ -25,6 +25,11 @@ describe("settings catalog", () => {
   it("searches across group names, titles and keywords including a pinned platform", () => {
     expect(settingsPages(["使用偏好", "智能规划"]).map(page => page.id)).toEqual(["chat"]);
     expect(matchingFields("chat", ["智能规划"])).toEqual(["执行清单"]);
+    for (const term of ["子代理", "subagent", "主动协作", "仅按要求"]) {
+      expect(settingsPages([term]).map(page => page.id)).toEqual(["chat"]);
+      expect(matchingFields("chat", [term])).toEqual(["子代理协作"]);
+    }
+    expect(settingsPages(["代理"]).map(page => page.id)).toEqual(["network"]);
     expect(settingsPages(["猩球办公", "配对码"]).map(page => page.id)).toEqual(["gorilla"]);
     expect(matchedKeyword(pageMeta("gorilla"), ["配对码"])).toBe("配对码");
     expect(matchedKeyword(pageMeta("gorilla"), ["平台"])).toBeNull();

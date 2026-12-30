@@ -12,6 +12,7 @@ export const messageBudgets = {
 export type CommunicationSpec = {
   kind: CommunicationKind;
   sender?: Id;
+  deliveryReturn?: CommunicationInput["deliveryReturn"];
   /** Known structured material only. A producer may also supply a small rendering with mandatory fields. */
   compact?: { summary: string; original?: string; read?: string };
   /** A producer already supplied its own access-controlled reader, e.g. a Bot letter. */
@@ -108,6 +109,7 @@ export function prepareCommunication(text: string, spec: CommunicationSpec, id: 
     }
   }
   const communication: CommunicationInput = { id, kind, ...(sender ? { sender } : {}), ...(original ? { original } : {}),
+    ...(kind === "revision" && spec.deliveryReturn ? { deliveryReturn: spec.deliveryReturn } : {}),
     digest: hash(spec.content ?? text), before: spec.originalChars ?? text.length, projected: projected.length, payload: spec.payloadChars ?? projected.length, budget };
   return { text: projected, communication };
 }

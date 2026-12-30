@@ -73,7 +73,7 @@ export function pageAvailable(page: SettingsTargetPage, settings: SettingsAvaila
 // Labels match SettingField, so results can focus the associated control after navigation.
 const fields: Partial<Record<SettingsPage, Record<string, string>>> = {
   ui: { 应用内通知: "消息 提醒", 提示音: "声音 铃声", "顶栏「进行中」与折叠栏动态": "顶栏 侧边栏 进行中 收件箱" },
-  chat: { 发送与开始快捷键: "输入 回车 Enter 换行", 后续消息处理方式: "排队 插话", 放进待办快捷键: "待办", 工作步骤展示: "简洁 详细", 发送后跳到最新: "滚动", 建议的下一句: "预测", 执行清单: "计划 规划 不使用 智能规划 强制规划 进度 多步任务 plan update_plan todo" },
+  chat: { 发送与开始快捷键: "输入 回车 Enter 换行", 后续消息处理方式: "排队 插话", 放进待办快捷键: "待办", 工作步骤展示: "简洁 详细", 发送后跳到最新: "滚动", 建议的下一句: "预测", 执行清单: "计划 规划 不使用 智能规划 强制规划 进度 多步任务 plan update_plan todo", 子代理协作: "仅按要求 主动协作 子会话 只读助手上限 助手数量 自动派工 并行 并发 分工 subagent sub-agent session_start" },
   safety: { 归档确认: "", 清理与删除确认: "" },
   appearance: { "HDR 显示（scRGB）": "亮度" },
   network: { 连接方式: "代理 proxy" },
@@ -85,6 +85,8 @@ export function matchingFields(id: SettingsPage, terms: readonly string[]) {
   const meta = pageMeta(id);
   const context = (GROUPS.find(g => g.id === meta.group)?.label + " " + meta.label).toLowerCase();
   return Object.entries(fields[id] ?? {}).filter(([label, aliases]) => {
+    // Keep the existing single-word shortcut to the network proxy.
+    if (label === "子代理协作" && terms.length === 1 && terms[0] === "代理") return false;
     const text = (label + " " + aliases).toLowerCase();
     return terms.some(t => text.includes(t)) && terms.every(t => text.includes(t) || context.includes(t));
   }).map(([label]) => label);

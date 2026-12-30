@@ -5,6 +5,48 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
+test("subagent collaboration preference is searchable and survives reopening settings", async () => {
+  studio = await launchStudio();
+  const { page, app, api } = studio;
+  const open = page.getByRole("button", { name: "设置", exact: true });
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const group = dialog.getByRole("radiogroup", { name: "子代理协作" });
+  await open.click();
+  const search = dialog.getByLabel("搜索设置");
+  await search.fill("SubAgent");
+  await search.press("Enter");
+  await expect(group.getByRole("radio", { name: "主动协作" })).toBeChecked();
+  await expect(group.getByRole("radio", { name: "主动协作" })).toBeFocused();
+  await expect(group).toBeInViewport();
+  const limit = dialog.getByRole("combobox", { name: "只读助手上限" });
+  const savedLimit = async () => (await api<{ subagentLimit: number }>("GET", "/api/settings")).subagentLimit;
+  await expect(limit).toHaveValue("4");
+  await expect(limit.locator("option")).toHaveText(Array.from({ length: 10 }, (_, i) => i === 3 ? "4 个（默认）" : `${i + 1} 个`));
+  await expect.poll(savedLimit).toBe(4);
+  await screenshot(app, "studio", "subagent-limit-default", page);
+  for (const value of [1, 10]) {
+    await limit.selectOption(String(value));
+    await expect.poll(savedLimit).toBe(value);
+    await expect(limit).toBeEnabled();
+    await expect(limit).toHaveValue(String(value));
+    await screenshot(app, "studio", "subagent-limit-" + value, page);
+  }
+  for (const [label, mode] of [["仅按要求", "manual"], ["主动协作", "proactive"]] as const) {
+    const radio = group.getByRole("radio", { name: label });
+    await radio.check();
+    await expect.poll(async () => (await api<{ subagentMode: string }>("GET", "/api/settings")).subagentMode).toBe(mode);
+    await dialog.getByRole("button", { name: "关闭设置" }).click();
+    await open.click();
+    await expect(radio).toBeChecked();
+    await expect(limit).toBeEnabled({ enabled: mode === "proactive" });
+    await expect(limit).toHaveValue("10");
+    await expect.poll(savedLimit).toBe(10);
+    await limit.scrollIntoViewIfNeeded();
+    await screenshot(app, "studio", "subagent-limit-reopen-" + mode, page);
+    await expect(dialog.getByRole("radio", { name: "智能规划" })).toBeChecked();
+  }
+});
+
 test("execution checklist mode applies across channels and survives reopening settings", async () => {
   studio = await launchStudio();
   const { page, app, api } = studio;

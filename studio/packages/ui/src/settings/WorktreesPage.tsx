@@ -70,6 +70,7 @@ function worktreeState(entry: StudioWorktreeEntry): Exclude<WorktreeFilter, "all
 }
 
 function formatWorktreeTitle(entry: StudioWorktreeEntry): { title: string; shortened: boolean } {
+  if (entry.kind === "unity") return { title: `${entry.workspace} · Unity 验收树`, shortened: true };
   const match = CHECKOUT_UUID_RE.exec(entry.name);
   if (!match) return { title: entry.name, shortened: false };
   return { title: `${SHARED_KIND_LABELS[entry.kind]} #${match[1]}`, shortened: true };
@@ -335,16 +336,18 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     const failure = entry.removal?.error;
     const action = failure ? "重试删除" : "删除";
     const { title } = formatWorktreeTitle(entry);
-    const occupantText = entry.occupants.length > 0 ? entry.occupants.map((o) => o.name).join("、") : "";
+    // Unity acceptance worktree cards only show worktree identity, not live acceptance process details.
+    const isUnity = entry.kind === "unity";
+    const occupantText = !isUnity && entry.occupants.length > 0 ? entry.occupants.map((o) => o.name).join("、") : "";
 
     return (
-      <article key={entry.id} role="row" className="wt-card" data-kind={entry.kind} data-state={state}>
+      <article key={entry.id} role="row" className="wt-row wt-card" data-kind={entry.kind} data-state={state}>
         <div role="cell" className="wt-card-body">
           <div className="wt-card-head">
             <button
               type="button"
               className="worktree-name wt-card-title"
-              title={entry.name}
+              title={isUnity ? title : entry.name}
               onClick={() => setDialog({ entry, mode: "details" })}
             >
               {title}
@@ -353,7 +356,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
           </div>
 
           <div className="wt-card-meta">
-            {showRepoTag && entry.workspace !== title && <>
+            {showRepoTag && !isUnity && entry.workspace !== title && <>
               <span className="wt-card-repo">{entry.workspace}</span>
               <span className="wt-meta-sep" aria-hidden="true">·</span>
             </>}
@@ -394,8 +397,8 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
 
         <div role="cell" className="wt-card-foot">
           <div className="wt-card-foot-left">
-            {entry.bot ? (
-              <span className="worktree-bot-chip" title={`${entry.kind === "unity" && state !== "using" ? "上次使用" : "依赖机器人"}：${entry.bot.name}`}>
+            {!isUnity && entry.bot ? (
+              <span className="worktree-bot-chip" title={`依赖机器人：${entry.bot.name}`}>
                 <BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
                 <span className="worktree-bot-name">{entry.bot.name}</span>
               </span>
@@ -404,7 +407,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
             ) : null}
             <span className="wt-card-time">
               {entry.baseline ? <>
-                <span className="wt-time-label">同步</span>
+                <span className="wt-time-label">最近同步</span>
                 <Time value={entry.baseline.syncedAt} />
               </> : <Release entry={entry} />}
             </span>
@@ -419,7 +422,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
                 <Code2 size={14} aria-hidden="true" />
               </button>
             )}
-            {entry.sessionId && (
+            {!isUnity && entry.sessionId && (
               <button
                 type="button"
                 className="wt-icon-action"
@@ -430,7 +433,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
                 <GitCompareArrows size={14} aria-hidden="true" />
               </button>
             )}
-            {entry.taskId && onOpenTask && (
+            {!isUnity && entry.taskId && onOpenTask && (
               <button type="button" className="wt-task-btn" onClick={() => onOpenTask(entry.taskId!, entry.sessionId)}>
                 跳到任务 →
               </button>

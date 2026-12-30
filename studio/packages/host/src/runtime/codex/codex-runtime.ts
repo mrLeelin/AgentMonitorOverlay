@@ -92,7 +92,7 @@ export interface CodexRuntimeOptions {
    * its place from the first turn, as a Claude one does from its MCP server's instructions. `roleGiven` notes that the
    * session was told (later changes then come with its next message).
    */
-  roleInstructions?: (draft: { taskId: Id | null; topicId: Id | null; workspaceId: Id; startedBy?: Id }) => string | undefined;
+  roleInstructions?: (draft: { taskId: Id | null; topicId: Id | null; workspaceId: Id; startedBy?: Id; autoAssistant?: boolean; id?: Id }) => string | undefined;
   roleGiven?: (sessionId: Id) => void;
 }
 
@@ -271,7 +271,9 @@ export abstract class CodexRuntime extends RuntimeBase {
     const bot = this.sessionPolicy.isBotTask(this.store, input.taskId);
     const identities = isolatedOrderOwner(this.store, input.taskId) ? undefined : this.options.identities;
     const options = this.sessionPolicy.newChatOptions(this.store, input.taskId, profile.id, "codex", input.options);
-    const role = identities && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer }) : undefined;
+    // The task only records startedBy after thread/start. Helpers must never get the parent's proactive instructions.
+    const role = identities && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer,
+      ...(input.delegatedBy && { startedBy: input.delegatedBy.id, autoAssistant: input.delegatedBy.automatic }) }) : undefined;
     const executor = !input.leadSessionId && this.sessionPolicy.taskExecutor(this.store, input.taskId);
     const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? this.sessionPolicy.botTaskInstructions(this.store, input.taskId));
     const worker = workerGuidance(this.store, { taskId: input.taskId, ...input.managedPeer }, persona);
@@ -322,7 +324,8 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${session.id}`, started.thread.id);
     this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
     if (token) this.options.identities!.bind(token, session.id);
-    if (role) this.options.roleGiven?.(session.id);
+    // Delegated sessions receive their persisted identity just before the deferred first input records the role.
+    if (role && !input.delegatedBy) this.options.roleGiven?.(session.id);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, ...(input.communication ? { communication: input.communication } : {}), beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly, ...(input.skillText !== undefined ? { skillText: input.skillText } : {}) });
     return this.store.getSession(session.id)!;
   }
@@ -422,7 +425,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   private startInstructions(session: Session): string | undefined {
     const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
     const role = this.options.identities && !bot && !isolatedOrderOwner(this.store, session.taskId)
-      ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: session.workspaceId, startedBy: session.startedBy }) : undefined;
+      ? this.options.roleInstructions?.({ id: session.id, taskId: session.taskId, topicId: session.topicId, workspaceId: session.workspaceId, startedBy: session.startedBy }) : undefined;
     const executor = this.sessionPolicy.taskExecutor(this.store, session.taskId);
     const persona = executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
     const worker = workerGuidance(this.store, session, persona);
@@ -623,7 +626,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const bot = this.sessionPolicy.isBotTask(this.store, session.taskId);
       // A channel handoff already has a Studio session. Codex may fetch the catalog inside thread/start.
       const token = isolatedOrderOwner(this.store, session.taskId) ? undefined : this.options.identities?.tokenFor(sessionId, bot);
-      const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id, startedBy: session.startedBy }) : undefined;
+      const role = token && !bot ? this.options.roleInstructions?.({ id: session.id, taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id, startedBy: session.startedBy }) : undefined;
       const cwd = session.cwd ?? workspace.path;
       const params = this.threadParams(profile, token, cwd);
       const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId, false, isManagedPeer(this.store, session), session.options);

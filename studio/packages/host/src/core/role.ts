@@ -4,7 +4,8 @@ import { memories } from "../store/topic-memory.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";
 import type { Store } from "../store/store.js";
 import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-lead-access.js";
-import { planGuidance, readExecutionPlanMode } from "./plan-guidance.js";
+import { readSubagentLimit } from "./subagent-mode.js";
+import { planGuidance, readExecutionPlanMode, subagentGuidance, subagentPolicy } from "./plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "./test-isolation.js";
 import { guideStamp, verificationGuides } from "./verification-guides.js";
 import { LEAD_REQUEST_GUIDANCE } from "./lead-request.js";
@@ -22,7 +23,7 @@ type RoleStampHost = RoleHost & {
 export type AmoRole = "lead" | "worker" | "topic" | "fork";
 
 /** What a role is worked out from: a stored session, or one about to start (its thread is told before it exists). */
-export type RoleSubject = Pick<Session, "taskId" | "topicId" | "kind" | "workspaceId" | "runtime"> & Partial<Pick<Session, "id" | "title" | "startedBy">>;
+export type RoleSubject = Pick<Session, "taskId" | "topicId" | "kind" | "workspaceId" | "runtime"> & Partial<Pick<Session, "id" | "title" | "startedBy">> & { autoAssistant?: boolean };
 
 export interface RoleFacts {
   sessionId: Id | null;
@@ -92,7 +93,7 @@ export function reportingRole(f: RoleFacts) {
   if (f.task.lead ? f.role !== "lead" : f.role !== "worker") return;
   return f.task.managerTaskId ? "managed" : f.task.lead ? "root" : undefined;
 }
-export const NO_MODEL_PROCESS = "禁止自行通过命令行、脚本或后台进程启动模型（如 codex exec、claude -p），也不能用原生子代理替代 AMO 委派。委派工具不可用、权限受限或启动失败时如实报告原因，不得绕过或擅自换模型。";
+export const NO_MODEL_PROCESS = "禁止自行通过命令行、脚本或后台进程启动模型（如 codex exec、claude -p）。不能用原生子代理替代指定的 AMO 委派或绕过派工组、权限和角色限制。指定委派工具不可用、权限受限或启动失败时如实报告原因，不得绕过或擅自换模型。";
 export const NAMED_DELEGATION = "用户点名渠道或型号做审核、讨论、分析或执行（如「使用 Codex 进行审核」），即使没说「开子对话」，也必须用 session_start 开可见的 AMO 子对话，直接填 model 和 report: true，不填 route。审核时渠道支持只读就填 permission: read-only。拿到 sessionId 才能说已启动，后续复核用 session_send，收到实际回报再转述结论。只讨论模型本身不算委派。";
 
 export const ROLE_DUTY: Record<AmoRole, string> = {
@@ -117,6 +118,8 @@ interface RoleStamp {
   testIsolation?: boolean | number;
   executionPlan?: ExecutionPlanMode | boolean;
   amoDelegation?: boolean;
+  subagentPolicy?: ReturnType<typeof subagentPolicy>;
+  subagentLimit?: number;
   leadRequest?: number;
   memory?: string[];
   commissionedReview?: boolean;
@@ -165,6 +168,7 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 }
 
 function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
+  const policy = subagentPolicy(host.store, f.session);
   return {
     ...(f.role === "lead" ? { evidenceReading: 1 } : {}),
     managedReporting: reportingRole(f),
@@ -172,6 +176,8 @@ function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
     testIsolation: 5,
     editorWorkflow: guideStamp(host.store, f.sessionId),
     amoDelegation: true,
+    subagentPolicy: policy,
+    subagentLimit: policy === "proactive" ? readSubagentLimit(host.store) : undefined,
     leadRequest: 2,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
@@ -249,9 +255,13 @@ export function roleUpdate(host: RoleStampHost, sessionId: Id): { lines: string[
   if (before && before.leadRequest !== now.leadRequest && facts.role === "worker" && kind === "main" && !facts.task?.botId && !facts.task?.holderBot) {
     lines.push(LEAD_REQUEST_GUIDANCE);
   }
-  if (before && !before.amoDelegation) {
+  if (before && !before.amoDelegation && now.subagentPolicy !== "assistant") {
     lines.push(NO_MODEL_PROCESS);
     if (facts.task && !facts.task.lead && !facts.task.botId && !facts.task.holderBot && facts.session.kind !== "sub" && !isManagedPeer(host.store, facts.session)) lines.push(NAMED_DELEGATION);
+  }
+  // DSH resends its launch prompt on a policy change. Only revocation has no new instructions to carry there.
+  if (before && (before.subagentPolicy !== now.subagentPolicy || before.subagentLimit !== now.subagentLimit) && (runtime !== "dsh" || !now.subagentPolicy)) {
+    lines.push(subagentGuidance(now.subagentPolicy, now.subagentLimit) || "之前的主动协作指引已失效，按当前角色及权限分工。");
   }
   if (facts.session.runtime !== "deepseek" && JSON.stringify(before?.memory) !== JSON.stringify(now.memory)) lines.push(...memoryLines(host,facts,true));
   const told = () => {

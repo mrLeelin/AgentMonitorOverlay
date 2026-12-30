@@ -34,6 +34,29 @@ afterEach(async () => {
   removeTempDir(root);
 });
 
+it("persists the global assistant preference independently of checklists and rejects invalid modes", () => {
+  expect(service.config.settings().subagentMode).toBe("proactive");
+  expect(service.config.updateSettings({ subagentMode: "manual" }).subagentMode).toBe("manual");
+  expect(service.config.updateSettings({ executionPlanMode: "off" }).subagentMode).toBe("manual");
+  for (const subagentMode of ["forced", null, false, {}]) {
+    expect(() => service.config.updateSettings({ subagentMode, executionPlanMode: "smart" })).toThrow("子代理协作");
+    expect(service.config.settings()).toMatchObject({ subagentMode: "manual", executionPlanMode: "off" });
+  }
+  expect(service.config.updateSettings({ subagentMode: "proactive" })).toMatchObject({ subagentMode: "proactive", executionPlanMode: "off" });
+});
+
+it("validates the assistant limit before changing other preferences and keeps it across mode changes", () => {
+  expect(service.config.settings().subagentLimit).toBe(4);
+  expect(service.config.updateSettings({ subagentLimit: 1 }).subagentLimit).toBe(1);
+  expect(service.config.updateSettings({ subagentMode: "manual" }).subagentLimit).toBe(1);
+  for (const subagentLimit of [0, -1, 11, 1.5, "5", null, true, NaN, Infinity]) {
+    expect(() => service.config.updateSettings({ subagentLimit, subagentMode: "proactive" })).toThrow("只读助手上限");
+    expect(service.config.settings()).toMatchObject({ subagentMode: "manual", subagentLimit: 1 });
+  }
+  service.config.updateSettings({ subagentLimit: 10, subagentMode: "proactive" });
+  expect(service.config.settings()).toMatchObject({ subagentLimit: 10, subagentMode: "proactive" });
+});
+
 describe("命令行适配", () => {
   it("persists network settings and refuses an invalid replacement", async () => {
     expect(service.config.settings().network?.mode).toBe("inherit");

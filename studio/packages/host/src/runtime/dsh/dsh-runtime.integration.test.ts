@@ -11,7 +11,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { SHARED_WORKTREE_INSTRUCTIONS } from "../../features/checkout/registry.js";
 import { AcpConnection } from "../acp/connection.js";
-import { missingWorkGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, subagentGuidance } from "../../core/plan-guidance.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
@@ -69,7 +69,7 @@ const items = (host: RunningHost, id: string) => call<SessionItem[]>(host, "GET"
 const status = async (host: RunningHost, id: string) => (await call<StateSnapshot>(host, "GET", "/api/state")).sessions.find((s) => s.id === id)?.status;
 // Every chat gets the shared-worktree note at launch (237e47b, 2026-12-08). DSH has no system prompt, so the note leads
 // each prompt and the fake agent echoes it; the tests below compare what the person wrote.
-const LAUNCH_NOTE = `${SHARED_WORKTREE_INSTRUCTIONS}\n\n${missingWorkGuidance("dsh", "smart")}\n\n`;
+const LAUNCH_NOTE = `${SHARED_WORKTREE_INSTRUCTIONS}\n\n${missingWorkGuidance("dsh", "smart", undefined, subagentGuidance("proactive"))}\n\n`;
 const rawReplies = (list: SessionItem[]) => list.filter((i) => i.type === "agent").map((i) => (i.type === "agent" ? i.markdown : ""));
 const replies = (list: SessionItem[]) => rawReplies(list).map((reply) => reply.replace(`MOCK-DSH: ${LAUNCH_NOTE}`, "MOCK-DSH: "));
 const idle = (host: RunningHost, id: string) => until(() => status(host, id), (s) => s === "idle");
@@ -409,6 +409,16 @@ describe("DSH runtime", () => {
       "MOCK-DSH: 第二条 [[context: 10]]", // Unchanged: DSH still holds the note from the first prompt.
       `MOCK-DSH: ${LAUNCH_NOTE}第三条`, // 4321 → 10: DSH compacted, so the note goes again.
     ]);
+    host.service.config.updateSettings({ subagentLimit: 7 });
+    await send("更新助手上限");
+    const updated = rawReplies(await items(host, s.id)).at(-1)!;
+    expect(updated).toContain("每条请求最多安排 7 个，每个主会话同时最多运行 7 个");
+    expect(updated).not.toContain("最多安排 4 个");
+    host.service.config.updateSettings({ subagentMode: "manual" });
+    await send("仅本会话处理");
+    const changed = rawReplies(await items(host, s.id)).at(-1)!;
+    expect(changed.match(/仅按要求开启/g)).toHaveLength(1);
+    expect(changed).not.toContain("automatic: true");
   });
 
   it("runs a turn: thought, reply, context use; the process gets its own home, the key and the permission mode", async () => {

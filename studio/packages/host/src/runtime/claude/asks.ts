@@ -75,7 +75,8 @@ export class ClaudeAsks {
     }
     const approvalId = ctx.toolUseID ?? randomUUID();
     const kind: ApprovalKind = toolName === "Bash" || toolName === "PowerShell" ? "command" : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(toolName) ? "fileChange" : "permissions";
-    const summary = String(input.command ?? input.file_path ?? input.notebook_path ?? ctx.title ?? toolName);
+    const summary = toolName === "Glob" ? "Glob · " + String(input.pattern ?? "未提供匹配规则") + (input.path ? " · " + String(input.path) : " · 当前工作目录") :
+      String(input.command ?? input.file_path ?? input.notebook_path ?? ctx.title ?? toolName);
     const detail = ctx.description ?? (typeof input.description === "string" ? input.description : undefined);
     const item = this.core.appendItem(
       sessionId,

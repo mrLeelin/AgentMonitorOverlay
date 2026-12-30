@@ -24,7 +24,8 @@ import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "../checkout/fork-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, rollbackDirectCheckout, worktreeId } from "../checkout/registry.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { AUTO_ASSISTANT_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { AutoAssistants, type AutoAssignment } from "./auto-assistants.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
@@ -41,6 +42,9 @@ export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
 const busy = (s: Session) => inTurn(s.status);
 
+type PeerInput = { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; route?: unknown; fast?: unknown; automatic?: unknown };
+type AutoStart = { assignment: AutoAssignment; check: () => void; registered: (id: string) => void };
+
 type WorktreeSwitch = Pick<Session, "workspaceId" | "profileId" | "runtimeRef" | "cwd"> & {
   taskId: Id; branch: string; checkout: "sparse" | "full"; paths: string[]; allocatedWorktreeId?: Id;
 };
@@ -55,6 +59,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** Messages from agents and from Studio: held until the session is free (inbox.ts). */
   readonly inbox = new SessionInbox(this.host, this);
+  private readonly assistants = new AutoAssistants(this.host, this.inbox);
   readonly peerWaits = new PeerWaits(this.host);
   // A cold model process discovers its MCP schema before sendMessage resolves.
   // The inbox stays paused until the runtime accepts the person's work message.
@@ -283,6 +288,15 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     const pause = this.inbox.pauseVersion(sessionId);
     const session = await this.syncHomeModel(sessionId);
     assertBotTaskEnabled(this.store, session.taskId);
+    // A conversation about a pending personal delivery must not invalidate the version being reviewed.
+    // Explicit rework (including a return from the review dialog) still starts a work turn.
+    if (options.fromPerson && options.purpose === undefined && !options.asyncAnswer && session.taskId && session.kind === "main") {
+      const task = this.store.getTask(session.taskId);
+      if (task?.column === "review" && !task.lead && this.f.tasks.deliveryMode(task)) {
+        const report = this.f.tasks.latestDelivery(task.id);
+        if (report?.state === "submitted" && !report.withdrawn && !report.reopened) options = { ...options, purpose: "inquiry" };
+      }
+    }
     if (options.afterTurn && session.writer === "terminal-handoff") throw new HostError("read_only", "会话已交给终端，工作台暂时只读。");
     const referenced = annotations.length ? referencedAnnotations(this.store, sessionId, annotations) : null;
     if (referenced) {
@@ -439,11 +453,17 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** 停止, the person's (here or from another device): the inbox holds what comes until they write again (2026-11-04, the user). */
   async interrupt(sessionId: Id): Promise<void> {
-    this.requireSession(sessionId);
+    const session = this.requireSession(sessionId);
     const pending = this.interrupting.get(sessionId);
     if (pending) return pending;
     this.inbox.pause(sessionId);
-    const stopped = this.wrap(() => this.runtime.interrupt(sessionId, { person: true }))
+    const stopped = Promise.allSettled([
+      this.wrap(() => this.runtime.interrupt(sessionId, { person: true })),
+      ...this.assistants.active(session).map(child => this.interrupt(child.id)),
+    ]).then(results => {
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+    })
       .finally(() => this.interrupting.delete(sessionId));
     this.interrupting.set(sessionId, stopped);
     return stopped;
@@ -1097,7 +1117,18 @@ export class SessionsFeature extends Feature<SessionDependencies> {
    * `workspace` runs it in another project (by name, id or path) while it stays the task's; `permission` (read-only /
    * write / full) picks its runtime's matching permission instead of the model's default.
    */
-  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; route?: unknown; fast?: unknown }): Promise<Session> {
+  async startPeer(fromSessionId: Id, input: PeerInput): Promise<Session> {
+    if (input.automatic === undefined || input.automatic === false) return this.launchPeer(fromSessionId, input);
+    if (input.automatic !== true || input.forPerson || input.report === false || input.model || input.fast !== undefined ||
+      input.effort || input.workspace || (input.permission && input.permission !== "read-only")) {
+      throw new HostError("bad_request", "主动协作只在本项目开只读助手并自动回报。请按派工组填 route，无组时只填 text 和 automatic: true。");
+    }
+    const text = boundedText(input.text, "text", MAX_SESSION_TEXT_CHARS);
+    return this.assistants.start(this.requireSession(fromSessionId), text, (assignment, check, registered) =>
+      this.launchPeer(fromSessionId, { ...input, permission: "read-only", report: true }, { assignment, check, registered }));
+  }
+
+  private async launchPeer(fromSessionId: Id, input: PeerInput, auto?: AutoStart): Promise<Session> {
     this.host.assertPlatformAvailable(null, fromSessionId);
     const from = this.requireSession(fromSessionId);
     const [origin] = this.store.findItems(from.id, "turn", { state: "running" }, { newest: true, limit: 1 });
@@ -1138,7 +1169,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       ? await this.modelByRef(routed.model ? `${routed.profileId}/${routed.model}` : routed.profileId, { pinDefault: true, defaultProfileId: routed.profileId })
       : explicitModel
         ? await this.modelByRef(explicitModel, { pinDefault: true })
-        : { profileId: from.profileId };
+        : { profileId: from.profileId, ...(auto && from.options.model ? { model: from.options.model } : {}) };
     // For the person (2026-10-26: 「本 task 里另起一个 session，我来处理」 came out as one hung under its starter, which
     // Focus leaves to the starter): a session of the task like one they opened, not reporting back.
     const forPerson = input.forPerson === true;
@@ -1163,7 +1194,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (managedPeer && workspace.id !== task.workspaceId) throw new HostError("read_only", "受管协作子会话须使用本卡项目。");
     const permission = await this.peerPermission(from, profileId, managedPeer || taskReadOnly ? "read-only" : level);
     if (permission) options.permission = permission;
-    if (taskReadOnly) {
+    if (taskReadOnly || auto) {
       const readNative = executionPermissionId("read-only", this.requireProfile(profileId).runtime);
       if (!readNative || permission !== readNative) {
         throw new HostError("read_only", "该渠道不支持普通只读子会话，请换用支持只读的渠道。");
@@ -1178,7 +1209,11 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       }
     }
     const effort = routed ? routed.effort : typeof input.effort === "string" ? input.effort.trim() : undefined;
-    if (effort) options.effort = await this.effortFor(profileId, picked.model, effort);
+    if (auto && !routed) {
+      // The parent's actual model and effort may not be listed in a third-party channel's catalogue.
+      if (from.options.effort) options.effort = from.options.effort;
+      if (from.runtime === "codex") options.fast = false;
+    } else if (effort) options.effort = await this.effortFor(profileId, picked.model, effort);
     const fast = routed ? routed.fast : typeof input.fast === "boolean" ? input.fast : undefined;
     if (fast !== undefined) {
       const runs = await this.modelOption(profileId, picked.model);
@@ -1197,16 +1232,24 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       "",
       forPerson
         ? `（这个会话是同一任务里的另一个会话（${from.id}）替人通过 AMO Studio 开的，之后听人的。要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
-        : managedPeer ? "本次协作只读。每轮回复会自动交给发起者，请在回复中给出结论和证据，由本卡负责会话统一修改和交付。"
+        : managedPeer || auto ? "本次协作只读。每轮回复会自动交给发起者，请在回复中给出结论和证据，由本卡负责会话统一修改和交付。"
         : report
           ? `每轮你最后的回复会自动转给它。结论、失败和未验证项放开头，中途留言用 mailbox_send 给会话 ${from.id}。`
           : `需要联系发起者时，用 mailbox_send 给会话 ${from.id}。`,
     ].join("\n");
     // Link a managed helper at creation. Its first turn may call tools or report before startSession resolves.
-    const delegatedBy = !managedPeer && !forPerson ? { id: from.id, report } : undefined;
+    const delegatedBy = !managedPeer && !forPerson ? { id: from.id, report, ...(auto ? { automatic: true } : {}) } : undefined;
     const collaboration = { kind: "assignment" as const, sender: from.id, agentText: text };
     const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy, ...(forPerson ? {} : { collaboration }),
-      ...(!managedPeer && from.options.executionMode ? { peerMode: level === "read-only" ? "read-only" as const : from.options.executionMode } : {}) }, workspace, { profileId, text: message, options }, undefined, () => {
+      ...(auto ? { onPeerCreated: (id: Id) => {
+        this.store.setKv(AUTO_ASSISTANT_PREFIX + id, JSON.stringify(auto.assignment));
+        auto.registered(id);
+      } } : {}),
+      ...(!managedPeer && (auto || from.options.executionMode) ? { peerMode: level === "read-only" ? "read-only" as const : from.options.executionMode } : {}) }, workspace, { profileId, text: message, options }, auto ? from.cwd ?? undefined : undefined, () => {
+      if (auto) {
+        auto.check();
+        if (!isDeepStrictEqual(sessionRoutingGroup(this.store, from.id), group)) throw new HostError("conflict", "主动协作启动前派工组已变化，请重新核对。");
+      }
       const current = this.requireTask(task.id);
       if (this.requireSession(from.id).options.executionMode !== from.options.executionMode) throw new HostError("conflict", "原会话执行权限已变化。");
       if (current.managerTaskId !== task.managerTaskId) throw new HostError("conflict", "会话启动前任务管理关系已变更，请重试。");

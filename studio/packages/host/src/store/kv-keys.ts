@@ -14,6 +14,8 @@ import { TEAM_SETTINGS, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from ".
 
 export const CODEX_PROMOTED_THREAD_PREFIX = "codex-lead-promoted-thread:";
 export const SESSION_ROUTING_PREFIX = "sessions.routing-group:";
+export const AUTO_ASSISTANT_PREFIX = "sessions.auto-assistant:";
+export const PERSONAL_INPUT_PREFIX = "sessions.personal-input:";
 export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
 export const COLLABORATION_NOTICE_PREFIX = "bots.collaboration-notice:";
@@ -24,6 +26,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "internal.plugin:", scope: "module", owner: "plugins/manager.ts", what: "内部插件的本地安装、授权和偏好，卸载标记避免下次启动时自动恢复" },
   { key: "module.state:", scope: "module", owner: "store/module-state.ts", what: "内置模块独有的设置和数据版本，停用和裁剪保留" },
   { key: "settings:execution-plan-mode", scope: "global", owner: "core/plan-guidance.ts", what: "所有模型的执行清单策略（不使用、智能规划、强制规划）" },
+  { key: "settings:subagent-mode", scope: "global", owner: "core/subagent-mode.ts", what: "AMO 子代理协作模式（仅按要求、主动协作）" },
+  { key: "settings:subagent-limit", scope: "global", owner: "core/subagent-mode.ts", what: "主动协作的每条请求助手总数和每个主会话并发上限" },
   { key: "plan-review:", scope: "module", owner: "features/sessions/plan-reviews.ts", what: "下级实施计划待送达或待答复的会话关系，由审批流程清理" },
   { key: "bots.release-plans", scope: "global", owner: "features/bots/release-plan.ts", what: "本人发送的协作要求、待派卡记录、前置交付、撤销和逐端回执" },
   { key: COLLABORATION_NOTICE_PREFIX, scope: "session", owner: "features/bots/collaboration-report.ts", what: "原会话最近一次收到协作回报的时间" },
@@ -178,6 +182,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "sessions.inbox.paused", scope: "global", owner: "features/sessions/inbox.ts", what: "用户停止会话后暂停自动投递，重启仍保持" },
   { key: "sessions.inbox.systemPause:", scope: "session", owner: "features/sessions/inbox.ts", what: "系统暂停投递的原因，手动停止或恢复时清除" },
   { key: SESSION_ROUTING_PREFIX, scope: "session", owner: "store/store.ts", what: "最近送达的消息显式提及的子会话派工组，下一条未指定时清除" },
+  { key: AUTO_ASSISTANT_PREFIX, scope: "session", owner: "features/sessions/service.ts", what: "主动协作助手对应的本人消息和分工摘要，用于去重、限额和联动停止" },
+  { key: PERSONAL_INPUT_PREFIX, scope: "session", owner: "store/store.ts", what: "最近送达的本人工作消息和送达顺序，其他输入送达后清除" },
   { key: SESSION_WORKTREE_SWITCH_PREFIX, scope: "session", owner: "features/sessions/service.ts", what: "原会话待执行的工作树切换，阻止下一轮消息提前投递" },
   { key: SESSION_GIT_BASE_PREFIX, scope: "session", owner: "features/repository/session-changes.ts", what: "会话启动或切换工作树时的 Git HEAD 基线提交，用于对比自开始至今的净改动" },
   { key: "sessions.peer-queue", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱以前 session_send 的队列（启动时迁进收件箱，过一两个版本删）" },

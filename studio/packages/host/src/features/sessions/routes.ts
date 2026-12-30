@@ -62,6 +62,8 @@ export function sessionsRoutes(service: HostService): Route[] {
       if (b.now !== undefined && typeof b.now !== "boolean") throw new HostError("bad_request", "now must be true or false");
       if (b.afterTurn !== undefined && typeof b.afterTurn !== "boolean" || b.afterTurn === true && b.now === true) throw new HostError("bad_request", "请选择排队或立即发送。");
       const purpose = publicMessagePurpose(b.purpose);
+      if (!attachments.length && !annotations.length && typeof b.text === "string" && (!purpose || purpose === "work") &&
+          !b.restartClaudeRef && service.bots.rememberAtHome(params.id!, b.text)) return { mode: "memory" as const };
       return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { fromPerson: true, desktopInput: true, now: b.now === true, afterTurn: b.afterTurn === true, ...(purpose ? { purpose } : {}), ...(b.restartClaudeRef !== undefined ? { restartClaudeRef: str(b.restartClaudeRef, "restartClaudeRef") } : {}) });
     }, { remoteCopy: "forward" }),
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.

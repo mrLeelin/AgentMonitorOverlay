@@ -1,4 +1,4 @@
-import { selectLeadRoutingGroup, type Id, type ModelProfile, type RoutingBehavior, type RoutingConfig, type RoutingGroup, type RoutingLane, type Task } from "@amo-studio/protocol";
+import { selectLeadRoutingGroup, supportsReadOnlyBotRuntime, type Id, type ModelProfile, type RoutingBehavior, type RoutingConfig, type RoutingGroup, type RoutingLane, type Task } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { SESSION_ROUTING_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
@@ -203,7 +203,11 @@ export function sessionRoutingGroup(store: Store, sessionId: Id, config = loadRo
 export function sessionRoutes(service: RoutingHostLike, sessionId: Id, sharedUnity: boolean) {
   const config = loadRoutingConfig(service.store);
   const group = sessionRoutingGroup(service.store, sessionId, config);
-  if (!group) return { group: null, routes: [], note: "没有指定或默认派工组。session_start 可直接选 model、effort、fast，渠道和型号用 task_plan_models 查询。" };
+  if (!group) {
+    const readOnly = supportsReadOnlyBotRuntime(service.store.getSession(sessionId)?.runtime ?? "");
+    return { group: null, routes: [], note: "没有指定或默认派工组。用户明确委派时可直接选 model、effort、fast，渠道和型号用 task_plan_models 查询。" +
+      (readOnly ? "当前角色允许主动协作时，用 automatic: true 沿用本渠道，不填 route、model、effort、fast。" : "本渠道不能开普通只读助手，请自行完成，不自动换渠道。") };
+  }
   const routes = [...groupBehaviors(config, group), { key: "fallback", name: "兜底", description: "以上行为均不适用时使用", botId: undefined }].map((b) => {
     const info = { route: b.key, name: b.name, description: b.description };
     if (b.botId) return { ...info, available: false, reason: "仅用于主控派发 Bot 持卡任务，子会话可明确选择 fallback。" };
@@ -212,7 +216,7 @@ export function sessionRoutes(service: RoutingHostLike, sessionId: Id, sharedUni
       const issue = unavailableLaneIssue(service, resolved.lane);
       const profile = service.profiles.find((p) => p.id === resolved.profileId);
       return { ...info, profileId: resolved.profileId, channel: profile?.label, model: resolved.model, effort: resolved.effort ?? null, fast: resolved.fast ?? null,
-        available: !issue, ...(issue ? { reason: issue } : {}), ...("id" in b && !resolved.lane.behaviorIds.includes(b.id) ? { fallback: true } : {}) };
+        available: !issue, readOnlySupported: !!profile && supportsReadOnlyBotRuntime(profile.runtime), ...(issue ? { reason: issue } : {}), ...("id" in b && !resolved.lane.behaviorIds.includes(b.id) ? { fallback: true } : {}) };
     } catch (err) {
       if (!(err instanceof HostError)) throw err;
       return { ...info, available: false, reason: err.message };

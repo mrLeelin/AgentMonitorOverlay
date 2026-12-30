@@ -11,7 +11,8 @@ import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHtt
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import type { CredentialReader } from "../credentials.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
+import { readSubagentLimit } from "../../core/subagent-mode.js";
+import { missingWorkGuidance, readExecutionPlanMode, subagentGuidance, subagentPolicy } from "../../core/plan-guidance.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { communicationEpoch } from "../../core/communication.js";
 import { bindCommunicationTurn } from "../../store/communication.js";
@@ -1370,7 +1371,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // Bot chats keep the persona in their saved launch prompt already; add it only when it is missing there.
     // ACP may read server instructions before its session token has been bound to the role card.
     const launch = [saved, persona && !sent.some((id) => id.startsWith("bot-request:")) && !saved?.includes(persona) ? persona : undefined,
-      missingWorkGuidance("dsh", readExecutionPlanMode(this.store), saved)].filter(Boolean).join("\n\n");
+      missingWorkGuidance("dsh", readExecutionPlanMode(this.store), saved, subagentGuidance(subagentPolicy(this.store, session), readSubagentLimit(this.store)))].filter(Boolean).join("\n\n");
     const botBlock = botContextBlock(botParts, launch);
     const due = this.launchDue(session, [launch, botBlock]);
     if (due && launch) text = `${launch}\n\n${text}`;
