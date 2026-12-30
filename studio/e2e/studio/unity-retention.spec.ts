@@ -25,11 +25,12 @@ test("Unity screenshot retention can be changed independently of checkout cleanu
       state: "ready", occupants: [], reason: "工作树已释放", createdAt: "2026-12-29T14:39:45Z", releasedAt: "2026-12-29T14:39:48Z",
     }] }));
     await selectSettingsPage(settings, "工作树管理");
-    const unity = settings.locator('.wt-row[data-kind="unity"]');
-    await expect(unity).toContainText("永久保留");
-    await expect(settings.locator('.worktree-mini-pill[data-state="retained"]')).toContainText("永久保留");
-    await expect(unity.locator(".worktree-delete-btn")).toHaveCount(0);
     const retained = settings.getByRole("region", { name: "基准与验收树" });
+    await retained.getByRole("button", { name: /基准与验收树/ }).click();
+    const unity = retained.locator('.wt-row[data-kind="unity"]');
+    await expect(unity).toContainText("永久保留");
+    await expect(unity).toContainText("JellybeanUnity · Unity 验收树");
+    await expect(unity.locator(".worktree-delete-btn")).toHaveCount(0);
     const baseline = retained.locator('.wt-row[data-kind="baseline"]');
     await expect(retained.locator(".wt-row")).toHaveCount(2);
     await expect(retained.locator(".worktree-delete-btn")).toHaveCount(0);
@@ -47,8 +48,8 @@ test("Unity screenshot retention can be changed independently of checkout cleanu
     await settings.getByRole("button", { name: "状态泳道" }).click();
     await expect(retained.locator(".wt-row")).toHaveCount(2);
     await expect(settings.locator(".wt-row")).toHaveCount(3);
-    await settings.getByRole("button", { name: "Git 地址组", exact: true }).click();
-    await settings.getByRole("group", { name: "状态筛选" }).getByRole("button", { name: /永久保留/ }).click();
+    await settings.getByRole("button", { name: "仓库分区", exact: true }).click();
+    await settings.getByRole("button", { name: /^永久保留/ }).click();
     await expect(settings.locator(".wt-row")).toHaveCount(2);
     await screenshot(studio.app, "studio", "unity-retained-tree", page);
     await settings.getByRole("tab", { name: "回收设置" }).click();

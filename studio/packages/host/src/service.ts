@@ -481,7 +481,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : this.integrations.snapshot(path)?.version;
     this.orchestration.currentTestSnapshot = path => this.integrations.snapshot(path, true);
     this.orchestration.testSnapshotWorker = () => this.integrations.snapshotWorker;
-    this.orchestration.prepareTestSnapshot = async (path, provider) => {
+    this.orchestration.prepareTestSnapshot = async (path, provider, paths) => {
       const queue = () => this.tasks.resourceQueues.find(q => q.provider === provider);
       const adapter = provider ? queue() : undefined;
       if (provider && !adapter) return () => undefined;
@@ -491,7 +491,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
         const version = adapter.version?.(path);
         return () => queue() === adapter && version ? { version, changedPaths: [] } : undefined;
       }
-      const snapshot = await prepareSnapshot(path, unity);
+      const snapshot = await prepareSnapshot(path, unity, paths);
       return () => {
         if (provider ? queue() !== adapter : !!this.integrations.unity !== unity)
           throw new HostError("conflict", "核对期间测试环境已变化，请重试。");

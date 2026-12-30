@@ -16,7 +16,7 @@ import { editorInstance, projectVersionFile } from "../unityproject/unity-projec
 import { sourceUnityBuildTarget } from "./build-target.js";
 import { inspectInitialImport, readUnityFailureDiagnostics, readUnityRunFile } from "./diagnostics.js";
 import type { UnityCandidate, UnityFailureDiagnostics } from "../verification/order-contract.js";
-import { archiveSequenceEditorOutput, clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings, restoreTrackedEditorModifications } from "./generated.js";
+import { archiveSequenceEditorOutput, clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings, restoreMaterials, restoreTrackedEditorModifications } from "./generated.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./shared-process.js";
 import { readUnityChecks } from "./shared-process.js";
@@ -32,7 +32,7 @@ import type { WarmProgress } from "./resident-unity.js";
 import { UnityStandby } from "./standby.js";
 import { activeStandby, baselineRows, UnityRelocations, type MoveRequest } from "./relocation.js";
 import { readBindings } from "../../store/review-checkouts.js";
-import { checkLiveTree, incompatibleProjection, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { checkLiveTree, incompatibleProjection, liveChanges, MaterialChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
 import { editModeLayout, type ProjectionChange } from "./external-editmode.js";
 import { intactScreenshots, savedScreenshot, testScreenshotPaths, verifiedScreenshots } from "./screenshots.js";
 import { inspectRun, runDetailFile } from "./run-detail.js";
@@ -93,14 +93,23 @@ function sameSnapshotScope(row: Run, run: Run) {
 
 function accounting(run: Run, previous: Run[]): PlaneUnityRun["accounting"] {
   if (run.requestedAt === undefined || run.finishedAt === undefined || run.finishedAt < run.requestedAt) return;
-  const earlier = run.snapshot && run.started && previous.findLast(row => sameSnapshotScope(row, run));
+  const earlier = run.recoveredFrom ? previous.findLast(row => row.id === run.recoveredFrom && same(run, row))
+    : run.snapshot && run.started !== undefined ? previous.findLast(row => sameSnapshotScope(row, run)) : undefined;
   return {
     elapsedMs: run.finishedAt - run.requestedAt,
     ...(run.finalizingAt !== undefined && { finalizeMs: Math.max(0, run.finishedAt - run.finalizingAt) }),
     ...(run.cleanupMs !== undefined && { cleanupMs: run.cleanupMs }),
     ...(run.invalidatedAt && !run.canceled && { invalidatedAt: run.invalidatedAt }),
-    ...(earlier && earlier.accounting?.invalidatedAt && { retryOf: earlier.id, previousElapsedMs: earlier.accounting.elapsedMs }),
+    ...(earlier?.accounting && (run.recoveredFrom || earlier.accounting.invalidatedAt) && { retryOf: earlier.id, previousElapsedMs: earlier.accounting.elapsedMs }),
   };
+}
+
+export function invalidatedMessage(run: Run, head: string | null) {
+  const snapshot = run.snapshot;
+  const frozen = snapshot ? "原快照 " + run.commit.slice(0, 12) + "，基线 " + snapshot.head.slice(0, 12) : "原候选 " + run.commit.slice(0, 12);
+  const current = head && head !== (snapshot?.head ?? run.commit) ? "，当前 HEAD " + head.slice(0, 12) : "";
+  const passed = run.report?.nunit === "passed" ? "本轮 NUnit 已通过，仅作为历史记录，未确认当前版本通过。" : "";
+  return [run.message, frozen + current + "。" + passed].filter(Boolean).join("\n");
 }
 function processReport(run: Run, status: UnityProcessState) {
   const report = status.report;
@@ -608,6 +617,7 @@ export class SharedUnityReviews {
   async waitForRun(candidate: UnityCandidate, runId: string) {
     this.requirePlugin();
     const run = this.runs().findLast(row => same(candidate, row));
+    if (run?.recoveredFrom === runId && run.executionSessionId === candidate.executionSessionId) runId = run.id;
     if (!run || run.id !== runId) throw conflict("运行编号与本任务当前候选不一致，请重新查询 status。");
     if (this.draining || !pending(run) || needsBackground(run) || run.state === "queued" && unityPaused(this.store)) return;
     await new Promise<void>(resolve => {
@@ -639,6 +649,11 @@ export class SharedUnityReviews {
       followup = undefined;
     }
     if (run.state === "failed" || run.state === "ready") {
+      if (run.invalidatedAt && !run.finishedAt && !run.canceled && run.executionSessionId) {
+        const cwd = run.snapshot?.worktree ?? this.store.getSession(run.executionSessionId)?.cwd ?? run.path;
+        run.message = invalidatedMessage(run, reviewRef(cwd));
+        if (run.report) run.report.reason = run.message;
+      }
       run = { ...run, finishedAt: run.finishedAt ?? Date.now() };
       run.accounting ??= accounting(run, i >= 0 ? runs.slice(0, i) : runs);
     }
@@ -957,11 +972,11 @@ export class SharedUnityReviews {
     return editor;
   }
 
-  async botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & { checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[] }) | undefined> {
+  async botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & { recoveredFrom?: string; checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[] }) | undefined> {
     const runs = this.runs(), run = runs.findLast((row) => same(candidate, row) && row.automated && (!row.snapshot ||
       row.executionSessionId === candidate.executionSessionId && candidate.workspaceId === row.workspaceId && candidate.path === row.path));
     if (!run) return;
-    const view = this.viewRun(run, true);
+    const view = { ...this.viewRun(run, true), ...(run.recoveredFrom && { recoveredFrom: run.recoveredFrom }) };
     if (run.state === "queued" && run.screeningAt === undefined) view.position = checkoutPosition(run, runs);
     const empty = { ...view, checks: [] as { index: number; passed: boolean; observed: string }[], complete: false };
     if (run.state !== "ready" && run.state !== "failed") return empty;
@@ -1495,6 +1510,32 @@ export class SharedUnityReviews {
     run.restoredTree = tree;
   }
 
+  private async recoverMaterials(run: Run, changes: MaterialChanges) {
+    const { source, checkout, cwd } = this.runTree(run);
+    const editor = this.background.status;
+    if (this.startProcess || this.background.busy || !this.background.owns(cwd) || editor.state !== "idle" ||
+        !run.instanceSince || editor.started !== run.instanceSince || editor.runId !== run.id || !run.report?.pid || editor.pid !== run.report.pid)
+      throw conflict("无法核对材质变化时的常驻 Editor，已停止恢复。");
+    // Retire this child only. Keep the cross-Host lease until verification and any standalone cleanup finish.
+    await this.background.resident.release("restore");
+    run.report.released = true;
+    const warning = await this.background.reserveCleanup();
+    if (warning) throw conflict(warning);
+    const verify = () => {
+      this.requireTree(run);
+      if (this.background.busy || this.background.pid || this.releasing) throw conflict("后台 Editor 归属变化，停止恢复材质。");
+      this.assertSharedCheckout(source, checkout);
+      if (reviewRef(checkout) !== run.commit || reviewBranch(checkout)) throw conflict("恢复材质前隔离工程已换版。");
+      lockEditor(cwd);
+    };
+    const archive = join(this.directory(run), "editor-modified");
+    const equivalent = await restoreMaterials(cwd, run.commit, archive, changes.files, verify);
+    await checkLiveTree(checkout, cwd, run.commit);
+    verify();
+    if (!equivalent) throw conflict(changes.message + "。材质内容与冻结版本不一致，已归档两个版本并恢复隔离工程。本轮未通过。");
+    return "材质仅有换行差异，已归档并恢复冻结版本，重新核对验收树通过。";
+  }
+
   private async finishRun(run: Run, followup?: Run) {
     if (run.cleanup && this.canAdvance(run)) {
       const cleanupStart = Date.now();
@@ -1520,6 +1561,18 @@ export class SharedUnityReviews {
         if (run.report) run.report.environment = "failed";
         if (!retry) run.message = [run.message, run.cleanup ? "独立测试待恢复，将重试清理。" : "", error instanceof Error ? error.message : ""].filter(Boolean).join("\n");
       } finally { if (!retry) run.cleanupMs = Math.max(0, Date.now() - cleanupStart); }
+    }
+    // Only a live, pre-dispatch handshake failure can request this. Never replay a started test,
+    // recover from the text of an old status file, or let a retry overtake a newer request.
+    if (run.state === "failed" && !followup && !this.startProcess && !this.draining && !this.restartFence && !this.releasing && this.canAdvance(run) &&
+        this.background.failedBeforeDispatch(run.id) && !unityPaused(this.store) && this.sameEditor(run) && this.attached(run)) {
+      const rows = this.runs();
+      const index = rows.findIndex(row => row.id === run.id);
+      if (index >= 0 && !rows[index]!.canceled && !rows.slice(index + 1).some(row => same(run, row) || sameSnapshotScope(row, run))) {
+        try { if (this.current(run)) followup = this.searchRecovery(run); }
+        catch { /* A missing provider cannot authorize a retry. Keep the original failure. */ }
+        if (followup) run.message = [run.message, "已按原冻结版本自动重排一次，运行号 " + followup.id + "。"].join("\n");
+      }
     }
     this.save(run, followup);
   }
@@ -1610,7 +1663,7 @@ export class SharedUnityReviews {
           if (!this.canAdvance(run)) return;
           run.kitDigest = kit?.digest;
         }
-        if (run.sharing && (!run.framework || kit) && await this.tryReuse(run, cwd, recipe, preparingAt, timings)) return;
+        if (!run.recoveredFrom && run.sharing && (!run.framework || kit) && await this.tryReuse(run, cwd, recipe, preparingAt, timings)) return;
         if (!this.canAdvance(run)) return;
         if (!this.startProcess && test && !this.background.pid && !hasImportCache(cwd) &&
             this.background.resident.supports({ ...run, cwd })) {
@@ -1735,7 +1788,12 @@ export class SharedUnityReviews {
             throw new UnityReviewFailure("environment", "收尾时无法核对本轮常驻 Editor 的归属。");
           if (this.background.owns(cwd)) {
             try { await checkLiveTree(checkout, cwd, run.commit); }
-            catch (error) { throw new UnityReviewFailure("environment", error instanceof Error ? error.message : "验收树残留无法确认。"); }
+            catch (error) {
+              if (!(error instanceof MaterialChanges)) throw new UnityReviewFailure("environment", error instanceof Error ? error.message : "验收树残留无法确认。");
+              const recovery = await this.recoverMaterials(run, error);
+              message = [message, recovery].filter(Boolean).join("\n");
+              retainFailed = false;
+            }
           }
           else await this.cleanCheckout(run, checkout, cwd, join(directory, "environment-recovery", run.id));
           if (run.framework && (run.framework.required || status.kitLoaded)) {
@@ -1827,6 +1885,17 @@ export class SharedUnityReviews {
       await this.finishRun({ ...run, state: "failed", failureStage: "environment", message, interrupted: owner && !this.startProcess && run.routeRevision !== undefined ? true : undefined,
         image: status?.image, video: status?.video, awaitingRecord: undefined }, followup);
     }
+  }
+
+  private searchRecovery(run: Run): Run | undefined {
+    if (run.state !== "failed" || run.failureStage !== "environment" || !run.automated || !run.base || !run.method ||
+        run.recoveredFrom || run.canceled || run.cleanup || run.invalidatedAt || run.reusedFrom || run.mode === "compile" ||
+        !run.report?.released || run.report.nunit !== "unverified" || run.timings?.testReadyMs !== undefined || run.timings?.testMs !== undefined ||
+        (run.report.execution !== "resident" && run.report.execution !== "reused")) return;
+    const now = Date.now();
+    return { ...this.crashRecovery(run), mode: run.mode, noGraphics: run.noGraphics, executionSessionId: run.executionSessionId,
+      snapshot: run.snapshot, explicitRerun: run.explicitRerun, requestedAt: now, queuedAt: undefined, screeningAt: now,
+      message: "Unity Search 启动异常，正在重新预检同一冻结版本。原运行号 " + run.id + "。" };
   }
 
   private crashRecovery(run: Run): Run {

@@ -210,7 +210,7 @@ export class UnityVerification {
     const snapshot = input.runId ? this.reviews.snapshotFor(current, input.runId) : undefined;
     const candidate = snapshot ? snapshotCandidate(current, snapshot) : current;
     const review = this.reviews.view(candidate), outcome = await this.reviews.botOutcome(candidate);
-    if (input.runId && outcome?.id !== input.runId) throw conflict("候选或运行已变化，请重新查询 status。");
+    if (input.runId && outcome?.id !== input.runId && outcome?.recoveredFrom !== input.runId) throw conflict("候选或运行已变化，请重新查询 status。");
     let blocked: string | undefined, imagePath: string | undefined, videoPath: string | undefined;
     try { this.reviews.assertTaskWorktree(current); }
     catch (error) { blocked = error instanceof Error ? error.message : "共享验收树不可用。"; }

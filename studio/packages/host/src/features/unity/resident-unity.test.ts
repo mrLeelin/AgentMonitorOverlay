@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UnityLaunch } from "./shared-process.js";
 import { finishScript, readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
 import { residentProjectReason, ResidentUnity } from "./resident-unity.js";
+import { UnitySearchStartupFailure } from "./diagnostics.js";
 
 const io = vi.hoisted(() => ({ spawn: vi.fn(), command: vi.fn(), priority: vi.fn() }));
 vi.mock("node:child_process", async importOriginal => {
@@ -175,6 +176,32 @@ it("sets the test context before launch and requires the very same job, domain a
 });
 
 const windows = it.runIf(process.platform === "win32");
+
+const stuckSearch = "Reloading assemblies after forced synchronous recompile.\n[Pipeline] Pipeline stopped\n" +
+  "SearchTask 'Build' thread did not stop within 5 seconds.\nUnityEditor.Search.SearchTask`1<UnityEditor.Search.TaskData>:OnBeforeAssemblyReload ()\n";
+
+windows("identifies a Search crash before dispatch, seals its own log and releases the child", async () => {
+  io.command.mockImplementationOnce(async () => {
+    appendFileSync(log, stuckSearch + "Crash!!!\n0x123 (Unity) LMDB_Database::IncreaseDatabaseSize\n0x234 (Unity) LMDBIndexStorage::MergeArtifactsBatch\n");
+    child.kill();
+    throw new Error("private CLI output");
+  });
+  await expect(execute("crash")).rejects.toBeInstanceOf(UnitySearchStartupFailure);
+  expect(resident.status).toMatchObject({ state: "closed", reason: expect.stringContaining("LMDB") });
+  expect(readFileSync(join(runs("crash"), "editor.log"), "utf8")).toContain("Crash!!!");
+  expect(io.command.mock.calls.some(call => call[1].at(-1).includes("api.Execute"))).toBe(false);
+});
+
+windows("does not retry a lost test dispatch response even if the log contains the Search warning", async () => {
+  io.command.mockResolvedValueOnce({ stdout: '"ready"' }).mockImplementationOnce(async () => {
+    appendFileSync(log, stuckSearch);
+    throw Object.assign(new Error("private CLI output"), { killed: true });
+  });
+  const error = await execute("lost").catch(e => e);
+  expect(error).not.toBeInstanceOf(UnitySearchStartupFailure);
+  expect(error.message).toContain("超时");
+  expect(error.message).not.toContain("private");
+});
 
 it("paces only idle managed batches, suspending the idle delay for the entire test and cleanup", () => {
   const context = { pid: 43, generation: "standby", project: cwd, version: "6000.3.6f1" };

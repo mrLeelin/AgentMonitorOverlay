@@ -310,6 +310,18 @@ describe("BackgroundUnity", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("binds a search startup failure to one live request and drops it on the next launch", async () => {
+    fake.operation.mockImplementationOnce(async (_, managed) => { managed.searchStartupFailed?.(); }).mockResolvedValueOnce(undefined);
+    service.start("test-only", run, spec);
+    await service.completion;
+    expect(service.failedBeforeDispatch(run.id)).toBe(true);
+    expect(service.failedBeforeDispatch("other")).toBe(false);
+    service.start("test-only", { id: "next" }, { ...spec, runId: "next" });
+    await service.completion;
+    expect(service.failedBeforeDispatch(run.id)).toBe(false);
+    await service.stop();
+  });
+
   it("keeps a healthy Editor after success and never retries a failed resident run in another process", async () => {
     fake.supports.mockReturnValue(true);
     fake.execute.mockResolvedValueOnce("completed").mockRejectedValueOnce(new Error("重载失败"));

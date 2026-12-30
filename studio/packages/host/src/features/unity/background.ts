@@ -81,6 +81,8 @@ export class BackgroundUnity {
   private generation = 0;
   private idleTimer?: NodeJS.Timeout;
   private launchError?: { id: string; message: string };
+  private searchFailureId?: string;
+  failedBeforeDispatch(id: string) { return this.searchFailureId === id; }
   reason?: string;
   private pressureSince?: number;
   private capacityBlocked = false;
@@ -215,9 +217,11 @@ export class BackgroundUnity {
     const abort = new AbortController();
     if (!requireResident) this.pressureSince = undefined;
     this.launchError = undefined;
+    this.searchFailureId = undefined;
     this.reason = undefined;
     const priorPid = this.status.pid;
     const done = runUnityReviewProcess(dir, {
+      searchStartupFailed: () => { if (!requireResident && !abort.signal.aborted) this.searchFailureId = run.id; },
       signal: abort.signal,
       record: this.processEvent,
       spec,

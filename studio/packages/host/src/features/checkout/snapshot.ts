@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
-import type { TaskWorktreeTarget, TaskWorktreeEvidence } from "@amo-studio/protocol";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import type { TaskFilePin, TaskWorktreeTarget, TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { timeSync } from "../../core/stalls.js";
 
@@ -56,8 +56,8 @@ function hashDiff(digest: Hash, cwd: string, ...args: string[]): number {
 }
 
 /** Returns the number of bytes hashed. */
-function hashFile(digest: Hash, path: string): number {
-  const fd = openSync(path, "r"), chunk = Buffer.allocUnsafe(1 << 20);
+function hashFile(digest: Hash, path: string, chunk = Buffer.allocUnsafe(1 << 20)): number {
+  const fd = openSync(path, "r");
   let total = 0;
   try {
     for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) {
@@ -332,7 +332,86 @@ function changesAtRoot(target: TaskWorktreeTarget, kind: TreeEvidence, exclude: 
   return { changedPaths, changeDigest: digest.digest("hex"), workingTreeDirty: dirty };
 }
 
-export type TestTreeSnapshot = { version: string; changedPaths: string[]; projectPrefix?: string; fileDigests?: (string | null)[] };
+export type TestTreeSnapshot = { version: string; changedPaths: string[]; projectPrefix?: string; fileDigests?: (string | null)[]; scope?: TaskFilePin[] };
+
+// A card can share a checkout with other writers. Compare its files and index entries directly,
+// independently of the current HEAD and of the bounded diagnostic hints in describeChanges.
+export function taskFilePins(cwd: string, paths: readonly string[]): TaskFilePin[] {
+  const root = realpathSync.native(cwd);
+  const key = (path: string) => path.toLowerCase();
+  const members = new Map<string, Set<string>>();
+  for (const path of paths) {
+    if (/[\\:*?\0]/.test(path) || path.split("/").some(p => !p || /^\.{1,2}$|^\.git$/i.test(p) || /[ .]$/.test(p)))
+      throw new HostError("conflict", "无法核对任务文件路径。");
+    const name = key(path);
+    if (!members.has(name)) members.set(name, new Set());
+  }
+  // Limit Git's walk as well as the bytes read. For long Windows command lines,
+  // list names once instead and apply the same component filter below.
+  const specs = [...members.keys()].flatMap(path => [":(literal,icase)" + path, ":(literal,icase)" + path + ".meta"]);
+  const filter = specs.join(" ").length < 24_000 ? ["--", ...specs] : [];
+  const entries = listPaths(gitSnapshot(root, "ls-files", "-v", "-s", "-z", ...filter)).map(snapshotIndexEntry);
+  const files = new Map<string, IndexEntry[]>();
+  for (const entry of entries) {
+    const rows = files.get(entry.path) ?? [];
+    rows.push(entry);
+    files.set(entry.path, rows);
+  }
+  for (const file of listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z", ...filter))) files.set(file, []);
+  // Match complete components, including Unity sidecars, without scanning an owned directory
+  // outside Git (it may contain ignored build output or junctions).
+  for (const file of files.keys()) {
+    const name = key(file).replace(/\/$/, "");
+    for (let end = name.length; end > 0; end = name.lastIndexOf("/", end - 1)) {
+      const part = name.slice(0, end);
+      members.get(part)?.add(file);
+      if (part.endsWith(".meta")) members.get(part.slice(0, -5))?.add(file);
+    }
+  }
+  const digests = new Map<string, string>(), chunk = Buffer.allocUnsafe(1 << 20);
+  function fingerprint(file: string) {
+    const saved = digests.get(file);
+    if (saved) return saved;
+    const path = join(root, file), rows = files.get(file) ?? [];
+    const hash = createHash("sha256").update(JSON.stringify([file, rows]));
+    if (missingPath(path)) hash.update("absent");
+    else {
+      const parent = dirname(path);
+      if (relative(parent, realpathSync.native(parent))) throw new HostError("conflict", "任务文件的上级目录指向其他位置，无法核对。");
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) hash.update("link").update(readlinkSync(path));
+      else if (stat.isFile()) {
+        hash.update(JSON.stringify([stat.mode, stat.size]));
+        hashFile(hash, path, chunk);
+      } else if (rows.some(row => row.mode === "160000")) hashSubmodules(hash, root, rows, 0);
+      else if (file.endsWith("/")) hashRepository(hash, path, 1);
+      else if (stat.isDirectory()) hash.update("directory");
+      else throw new HostError("conflict", "无法核对任务文件类型。");
+    }
+    const digest = hash.digest("hex");
+    digests.set(file, digest);
+    return digest;
+  }
+  return paths.map(path => {
+    const selected = members.get(key(path))!;
+    // Include the literal path even if it is a deleted file or an explicitly named ignored fixture.
+    if (![...selected].some(file => key(file).replace(/\/$/, "") === key(path))) selected.add(path);
+    return { path, digest: createHash("sha256").update(JSON.stringify([...selected].sort().map(fingerprint))).digest("hex") };
+  });
+}
+
+export function pinTestScope(cwd: string, snapshot: TestTreeSnapshot | undefined, paths?: string[]) {
+  if (!snapshot || !paths || snapshot.projectPrefix === undefined) return snapshot;
+  // Older executors may have no edit journal or declared inputs. In that case freeze the
+  // original project-local changes once. Never extend that list with a sibling's later files.
+  const prefix = snapshot.projectPrefix;
+  const scope = paths.length ? paths : snapshot.changedPaths.filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length).replace(/\/$/, ""));
+  // No local changes and no identified input is an empty set, unlike a legacy
+  // receipt lacking scope information. Do not adopt the next writer's files.
+  if (!scope.length) return { ...snapshot, scope: [] };
+  if (!paths.length && scope.length > 512) return snapshot;
+  return { ...snapshot, scope: taskFilePins(cwd, scope) };
+}
 
 // These bounded, project-local hints identify files worth checking. Only the full
 // version below can prove equality (it also covers the index, submodules and fixtures).

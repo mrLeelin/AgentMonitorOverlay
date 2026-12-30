@@ -1,11 +1,11 @@
-import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings, UnityImageFormat, UnityRunReport } from "@amo-studio/protocol";
 import type { UnityRecipe, UnityRunEvidence } from "../../plugins/unity.js";
 import { bindingSamples, UNITY_READY, UnityCheckReader } from "../../plugins/unity-checks.js";
-import { readUnityFailureDiagnostics, UnityBuildFailure } from "./diagnostics.js";
+import { readUnityFailureDiagnostics, UnityBuildFailure, UnitySearchStartupFailure } from "./diagnostics.js";
 import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError, NUnitResultError, runSequenceEditor, verifySequenceResults } from "./shared-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
@@ -99,6 +99,7 @@ export function readyLog(path: string, expected = UNITY_READY): () => Promise<bo
 }
 
 export interface ManagedUnityRun {
+  searchStartupFailed?(): void;
   record?: import("./editor-events.js").EditorRecorder;
   signal: AbortSignal;
   spec: UnityLaunch;
@@ -126,7 +127,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     await rename(file + ".tmp", file);
   };
   let image: UnityImageFormat | undefined, message: string | undefined, failureStage: PlaneUnityRun["failureStage"];
-  let sequenceStarted = false, resident = false, onlyOversizeChecks = false;
+  let sequenceStarted = false, resident = false, onlyOversizeChecks = false, searchStartup = false;
   let parsedChecks: Awaited<ReturnType<typeof readRunnerChecks>> | undefined;
   const evidence: UnityRunEvidence = { nunitPassed: false, logVerified: false, video: false, completion: false, assertions: null };
   const report: UnityRunReport = {};
@@ -213,6 +214,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       report.visual = "passed";
     }
   } catch (error) {
+    searchStartup = error instanceof UnitySearchStartupFailure && testReadyMs === undefined && sequenceStarted;
     if (error instanceof UnityBuildFailure || error instanceof KitError || error instanceof NUnitInspectionError ||
         (error instanceof Error && (["Unity PlayMode 测试超时。", "Unity EditMode 测试超时。", "Unity 编译超时。"].includes(error.message) ||
           /^(?:spawn ffmpeg (?:ENOENT|EACCES|EPERM)|本机 FFmpeg 缺少)/.test(error.message)))) failureStage = "environment";
@@ -264,6 +266,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       await restoreTrackedEditorModifications(spec.cwd, spec.commit, join(dir, "editor-modified"));
     }
     catch (error) {
+      searchStartup = false;
       const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);
       if (!message) failureStage = "environment";
       message = [message, `共享验收树的 Unity 生成物归档失败：${detail}`].filter(Boolean).join(" ");
@@ -274,6 +277,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   if (sequenceStarted && !managed?.signal.aborted && ((!image && !evidence.logVerified) || message)) {
     const diagnostics = await readUnityFailureDiagnostics(dir, spec.mode, onlyOversizeChecks).catch(() => { onlyOversizeChecks = false; return undefined; });
     if (diagnostics) {
+      searchStartup = false;
       onlyOversizeChecks = false;
       if (diagnostics.category === "environment") failureStage = "environment";
       if (diagnostics.category === "nunit" && genericNunitMessage && genericNunitMessage === message) {
@@ -293,4 +297,11 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
   await write({ state: (image || evidence.logVerified) && !message ? "ready" : "failed", evidence, kitLoaded, visualAudit, visualFailure, report,
     verifiedAssembly: evidence.nunitPassed ? spec.testAssembly : undefined,
     ...(onlyOversizeChecks && !failureStage && { onlyOversizeChecks: true }), ...(image && { image }), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
+  // Never reconstruct permission to retry from a log, a missing XML or a persisted status after a restart.
+  if (searchStartup && managed?.searchStartupFailed && report.released && report.nunit === "unverified" && !managed.signal.aborted) {
+    const files = await readdir(dir).catch(() => undefined);
+    if (files?.includes("editor.log") && files.every(name => ["launch.json", "owner.json", "status.json", "editor.log",
+      "editor-generated", "editor-generated.json", "editor-regenerated"].includes(name)) && !managed.signal.aborted)
+      managed.searchStartupFailed();
+  }
 }

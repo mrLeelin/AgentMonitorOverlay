@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
-import { readUnityRunFile } from "./diagnostics.js";
+import { readUnityRunFile, startupFailure, UnitySearchStartupFailure } from "./diagnostics.js";
 
 function logFile(text: string, cleanup: (fn: () => void) => void) {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-log-"));
@@ -14,6 +14,17 @@ function logFile(text: string, cleanup: (fn: () => void) => void) {
 }
 
 const png = "iVBORw0KGgo+" + "A/B+".repeat(180_000) + "AQ==";
+
+it("requires a stalled Search unload or LMDB crash and rejects unrelated or superseded warnings", async ({ onTestFinished }) => {
+  const unload = "[Pipeline] Pipeline stopped\nSearchTask 'Build' thread did not stop within 5 seconds.\nUnityEditor.Search.SearchTask:OnBeforeAssemblyReload ()\n";
+  const inspect = (text: string) => startupFailure(logFile(text, onTestFinished), "命令超时");
+  expect(await inspect(unload)).toBeInstanceOf(UnitySearchStartupFailure);
+  expect(await inspect("[Pipeline] Pipeline stopped")).toMatchObject({ message: expect.stringContaining("程序集重载") });
+  for (const suffix of ["[Pipeline] Pipeline started (HTTP port 1)", "AMO_RESIDENT_BEGIN id", "AMO_UNITY_CHECK {}",
+    "Tests.cs(1,2): error CS0012: missing", "NullReferenceException: actual", "Crash!!!\nUnrelatedPlugin"])
+    expect(await inspect(unload + suffix)).not.toBeInstanceOf(UnitySearchStartupFailure);
+  expect(await inspect("SearchTask 'Build' thread did not stop within 5 seconds.")).not.toBeInstanceOf(UnitySearchStartupFailure);
+});
 
 it.for([[64, "\n"], [76, "\r\n"]] as const)("skips %i-column Base64 in pages, tails and searches without swallowing diagnostics", async ([width, newline], { onTestFinished }) => {
   const rows = [];

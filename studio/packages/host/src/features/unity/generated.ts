@@ -173,7 +173,10 @@ export async function restoreRegeneratedUnityFiles(cwd: string, commit: string, 
  * asset catalog re-serialization, plugin settings) is backed up into `archive` for evidence and restored
  * to the frozen `commit` so subsequent runs are not blocked. Untracked files and staged edits stay untouched.
  */
-export async function restoreTrackedEditorModifications(cwd: string, commit: string, archive: string, standby?: { verify: () => void }): Promise<string[]> {
+export async function restoreTrackedEditorModifications(cwd: string, commit: string, archive: string, guard?: {
+  verify: () => void; materials?: ReadonlyMap<string, string>;
+}): Promise<string[]> {
+  const standby = guard && !guard.materials;
   const git = async (...args: string[]) => (await exec("git", ["--no-optional-locks", "--literal-pathspecs", "-C", cwd, ...args],
     { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })).stdout;
   const root = resolve((await git("rev-parse", "--show-toplevel")).trim());
@@ -188,18 +191,31 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     const source = resolve(root, repoPath);
     if (!inside(cwd, source)) continue;
     const projectPath = relative(cwd, source);
+    const key = projectPath.split(sep).join("/");
+    if (guard?.materials && (!key.startsWith("Assets/") || !key.endsWith(".mat") || !guard.materials.has(key))) continue;
     if (standby && (!projectPath.startsWith("Assets" + sep) || !projectPath.endsWith(".asset"))) continue;
     if (["Library", "Logs", "Temp", "UserSettings", "obj"].includes(projectPath.split(sep)[0]!)) continue;
     const stat = await lstat(source).catch(() => null);
     if (!stat?.isFile() || relative(source, await realpath(source))) continue;
-    if (standby && (stat.nlink !== 1 || stat.size > 8 * 1024 * 1024)) continue;
+    if (guard && (stat.nlink !== 1 || stat.size > 8 * 1024 * 1024)) continue;
     const rawDiff = await git("diff", "--raw", "--no-ext-diff", "--no-textconv", "--", source);
     if (!/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/.test(rawDiff)) continue;
     const bytes = await readFile(source);
     if (standby) {
       const original = await git("show", commit + ":" + repoPath);
       if (!clearedDynamicFont(original, bytes.toString("utf8"))) continue;
-      standby.verify();
+      guard.verify();
+    }
+    if (guard?.materials) {
+      guard.verify();
+      if ((await git("hash-object", "--no-filters", "--", source)).trim() !== guard.materials.get(key))
+        throw new Error("Editor 退出时材质再次变化，已停止恢复：" + key);
+      // The temporary snapshot ref may be reclaimed. Preserve both sides beside the run.
+      const original = (await exec("git", ["--no-optional-locks", "-C", cwd, "cat-file", "blob", commit + ":" + repoPath],
+        { encoding: "buffer", windowsHide: true, timeout: 60_000, maxBuffer: 4 * 1024 * 1024 })).stdout;
+      const frozen = join(archive + "-frozen", projectPath);
+      await mkdir(dirname(frozen), { recursive: true });
+      await writeFile(frozen, original, { flag: "wx" });
     }
     const backup = join(archive, projectPath);
     await mkdir(dirname(backup), { recursive: true });
@@ -209,7 +225,7 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     if (await currentHead() !== commit || !(await readFile(source)).equals(bytes) || await git("diff", "--cached", "--raw", "-z", commit)) {
       throw new Error("备份已跟踪文件时共享验收树已变化，已停止恢复。");
     }
-    standby?.verify();
+    guard?.verify();
     await git("restore", "--source=" + commit, "--staged", "--worktree", "--", source);
     if (await git("diff", "--cached", "--raw", "-z", commit)) throw new Error("恢复已跟踪文件后，暂存区与候选不一致。");
     restored.push(projectPath.split(sep).join("/"));
@@ -220,6 +236,22 @@ export async function restoreTrackedEditorModifications(cwd: string, commit: str
     await writeFile(manifest, JSON.stringify({ commit, project: cwd, paths: restored }, null, 2) + "\n", "utf8");
   }
   return restored;
+}
+
+/** Only CRLF/LF differences in text Unity materials are harmless. Keep property, GUID and binary edits failed. */
+export async function restoreMaterials(cwd: string, commit: string, archive: string, materials: ReadonlyMap<string, string>, verify: () => void) {
+  verify();
+  const restored = await restoreTrackedEditorModifications(cwd, commit, archive, { verify, materials });
+  verify();
+  if (restored.length !== materials.size) throw new Error("无法完整归档并恢复本轮材质，请核对隔离工程。");
+  for (const key of restored) {
+    const before = await readFile(join(archive + "-frozen", key));
+    const after = await readFile(join(archive, key));
+    const text = after.toString("utf8");
+    if (!/^%YAML 1\.1\r?\n/.test(text) || !/^--- !u!21 &/m.test(text) || /[\0\ufffd]/.test(text) ||
+        normalizeCheckoutLineEndings(before) !== normalizeCheckoutLineEndings(after)) return false;
+  }
+  return true;
 }
 
 // TMP clears a dynamic font's glyph cache on Editor exit. Reconstruct that exact

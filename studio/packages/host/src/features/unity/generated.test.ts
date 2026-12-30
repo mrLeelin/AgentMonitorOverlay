@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
-import { clearedDynamicFont, restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./generated.js";
+import { clearedDynamicFont, restoreMaterials, restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./generated.js";
 
 const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset";
 const asset = (names: string[], indent = "    ") => [
@@ -17,22 +17,49 @@ const updated = asset(["Core.Runtime", "Feature.New", "Zebra.Runtime"]);
 
 async function withCheckout(base: string, changed: string, test: (fixture: {
   cwd: string; commit: string; file: string; archive: string; backup: string; git: (...args: string[]) => string;
-}) => Promise<void>) {
+}) => Promise<void>, path = es3) {
   const dir = mkdtempSync(join(tmpdir(), "amo-es3-generated-"));
-  const cwd = join(dir, "worktree"), file = join(cwd, es3), archive = join(dir, "backup"), backup = join(archive, es3);
+  const cwd = join(dir, "worktree"), file = join(cwd, path), archive = join(dir, "backup"), backup = join(archive, path);
   const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true }).trim();
   try {
     mkdirSync(dirname(file), { recursive: true });
     git("init", "-q");
     git("config", "core.autocrlf", "false");
     writeFileSync(file, base);
-    git("add", "--", es3);
+    git("add", "--", path);
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
     const commit = git("rev-parse", "HEAD");
     writeFileSync(file, changed);
     await test({ cwd, commit, file, archive, backup, git });
   } finally { removeTempDir(dir); }
 }
+
+const materialPath = "Assets/Mat/card.mat";
+const material = "%YAML 1.1\n--- !u!21 &2100000\nMaterial:\n  m_Texture: {fileID: 1}\n";
+it.each([["line endings", material.replaceAll("\n", "\r\n"), true], ["reference", material.replace("fileID: 1", "fileID: 7"), false]] as const)(
+  "archives both material versions and rechecks before restoring (%s)", async (_, changed, expected) => {
+    await withCheckout(material, changed, async ({ cwd, file, commit, archive, backup, git }) => {
+      let guards = 0;
+      const observed = git("hash-object", "--no-filters", "--", file);
+      const result = await restoreMaterials(cwd, commit, archive, new Map([[materialPath, observed]]), () => { guards++; });
+      expect(result).toBe(expected);
+      expect(guards).toBeGreaterThanOrEqual(4);
+      expect(readFileSync(backup, "utf8")).toBe(changed);
+      expect(readFileSync(join(archive + "-frozen", materialPath), "utf8")).toBe(material);
+      expect(readFileSync(file, "utf8")).toBe(material);
+      expect(git("status", "--short")).toBe("");
+    }, materialPath);
+  });
+
+it("does not restore a material edited again during exit or staged for commit", async () => {
+  await withCheckout(material, "changed again", async ({ cwd, file, commit, archive, git }) => {
+    const attempt = () => restoreMaterials(cwd, commit, archive, new Map([[materialPath, "before exit"]]), () => {});
+    await expect(attempt()).rejects.toThrow("再次变化");
+    git("add", "--", materialPath);
+    await expect(attempt()).rejects.toThrow("无法完整归档");
+    expect(readFileSync(file, "utf8")).toBe("changed again");
+  }, materialPath);
+});
 
 it("backs up only the exact dynamic TMP atlas clear on standby and preserves unrelated edits", async () => {
   const font = (empty: boolean) => [

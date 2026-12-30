@@ -53,14 +53,23 @@ async function generatedPackageMeta(root: string, cwd: string, commit: string, n
   return !await invoke(root, "ls-tree", "-z", commit, "--", name) && frozenPackage(root, cwd, commit, key);
 }
 
+export class MaterialChanges extends Error {
+  constructor(readonly files: Map<string, string>) {
+    super("常驻验收树存在额外改动，不能复用：" + [...files.keys()].join("、").slice(0, 240));
+  }
+}
+
 /** Unity can rewrite a CRLF checkout back to exactly the LF bytes in the commit. Never refresh the index in a live tree. */
 async function matchesInput(root: string, cwd: string, commit: string, name: string, ignored: Set<string>) {
   if (!await ordinary(root, name)) return false;
   const record = await invoke(root, "ls-tree", "-z", commit, "--", name);
   const id = /^100644 blob ([0-9a-f]+)\t/.exec(record)?.[1];
   if (!id) return false;
-  if (id === (await invoke(root, "hash-object", "--no-filters", "--", name)).trim()) return true;
+  const observed = (await invoke(root, "hash-object", "--no-filters", "--", name)).trim();
+  if (id === observed) return true;
   const path = pathKey(relative(cwd, join(root, name)));
+  // Bind recovery to the exact bytes observed before exit without retaining material contents in an error.
+  if (path.startsWith("Assets/") && path.endsWith(".mat")) return { path, observed };
   const before = await invoke(root, "cat-file", "blob", id);
   const after = await readFile(join(root, name), "utf8");
   if (isRegeneratedSetting(path, before, after)) return true;
@@ -114,6 +123,7 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
   const ignored = new Set(inputs.filter(row => row.startsWith("!! ")).map(row => row.slice(3)));
   const allowed = ["Library", "Temp", "Logs", "obj", "UserSettings"].map(name => pathKey(relative(checkout, join(cwd, name))) + "/");
   let compared = 0;
+  const materials = new Map<string, string>();
   for (const row of inputs) {
     const name = row.slice(3);
     if (/^(?:!!|\?\?) /.test(row) && allowed.some(prefix => name.startsWith(prefix))) {
@@ -122,9 +132,14 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
     }
     if (/^(?:!!|\?\?) /.test(row) && name.endsWith("/package.json.meta") && await generatedPackageMeta(checkout, cwd, commit, name)) continue;
     if (row.startsWith("!! ") && await editorOutput(checkout, cwd, commit, name)) continue;
-    if (row.startsWith(" M ") && ++compared <= 32 && await matchesInput(checkout, cwd, commit, name, ignored)) continue;
+    if (row.startsWith(" M ") && ++compared <= 32) {
+      const match = await matchesInput(checkout, cwd, commit, name, ignored);
+      if (match === true) continue;
+      if (match) { materials.set(match.path, match.observed); continue; }
+    }
     throw new Error("常驻验收树存在额外改动，不能复用：" + name.slice(0, 240));
   }
+  if (materials.size) throw new MaterialChanges(materials);
 }
 
 export async function repinLiveTree(checkout: string, cwd: string, from: string, to: string) {

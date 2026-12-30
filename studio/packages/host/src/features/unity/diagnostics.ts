@@ -7,6 +7,8 @@ import { UNITY_CHECK } from "../../plugins/unity-checks.js";
 import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-contract.js";
 
 export class UnityBuildFailure extends Error {}
+// Only the resident handshake can issue this error, before sending the test script.
+export class UnitySearchStartupFailure extends UnityBuildFailure {}
 
 // The shared Library survives runs. Only consult a fresh Bee log after this Editor reports a broken build.
 export function watchUnityBuild(dir: string, project: string, started: number, path = join(dir, "editor.log"), offset = 0,
@@ -136,6 +138,7 @@ async function scanEditorLog(logPath: string, checkedRows = false) {
   const environment: string[] = [];
   const runtime: string[] = [];
   let exceptionLines = 0, firstException: string | undefined;
+  let stopped = false, searchBlocked = false, unloading = false, crash = false, merging = false, testMarker = false;
   const seenCompile = new Set<string>(), seenEnv = new Set<string>(), seenRuntime = new Set<string>();
   const stream = createReadStream(logPath, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
@@ -147,6 +150,13 @@ async function scanEditorLog(logPath: string, checkedRows = false) {
       if (checkedRows && raw.startsWith(UNITY_CHECK)) continue;
       const line = raw.trim();
       if (!line) continue;
+      if (line.startsWith("[Pipeline] Pipeline started")) stopped = searchBlocked = unloading = false;
+      if (line === "[Pipeline] Pipeline stopped") stopped = true;
+      if (stopped && /^SearchTask 'Build' thread did not stop within \d+ seconds\./.test(line)) searchBlocked = true;
+      if (searchBlocked && line.startsWith("UnityEditor.Search.SearchTask") && line.includes(":OnBeforeAssemblyReload")) unloading = true;
+      if (line === "Crash!!!" || line === "Native Crash Reporting") crash = true;
+      if (crash && /(?:LMDBIndexStorage::MergeArtifactsBatch|UnityEditor\.Search\.LMDBIndexStorage:.*MergeArtifacts)/.test(line)) merging = true;
+      if (/^AMO_(?:RESIDENT_|UNITY_(?:RUN_READY|CHECK |RUN_COMPLETE))/.test(line)) testMarker = true;
       if (COMPILE_ERROR.test(line)) {
         pushUnique(compile, seenCompile, line, `L${lineNo}: ${line}`, 10, 260);
       } else if (ENV_ERROR.test(line)) {
@@ -161,7 +171,17 @@ async function scanEditorLog(logPath: string, checkedRows = false) {
     lines.close();
     stream.destroy();
   }
-  return { compile, environment, runtime, exceptionLines, firstException };
+  return { compile, environment, runtime, exceptionLines, firstException, testMarker, crash, merging, unloading, stopped };
+}
+
+/** Inspect only the log sealed for this handshake. A stale warning followed by a new listener is not a stall. */
+export async function startupFailure(logPath: string, fallback: string): Promise<UnityBuildFailure> {
+  const log = await scanEditorLog(logPath);
+  if (!log || log.testMarker || log.compile.length || log.environment.length || log.runtime.length) return new UnityBuildFailure(fallback);
+  if (log.merging) return new UnitySearchStartupFailure("Unity Search 合并 LMDB 索引时崩溃，尚未发送测试命令。");
+  if (log.crash) return new UnityBuildFailure("后台 Unity 在测试前崩溃，请查看本轮 Editor 日志。");
+  if (log.unloading) return new UnitySearchStartupFailure("程序集重载时 Unity Search 索引线程未能及时退出，Pipeline 未恢复，尚未发送测试命令。");
+  return new UnityBuildFailure(log.stopped ? "后台 Unity 在程序集重载后未恢复 Pipeline 连接，测试未启动。" : fallback);
 }
 
 // Count lines, not distinct failures. Import-time plug-ins can repeatedly throw before

@@ -14,7 +14,7 @@ import { batchTestName, ensureUnityShortPath, sequenceEditorArgs, sequenceEditor
 import { finishScript, readyScript, reconnectScript, reloadScript, testScript, type ResidentContext } from "./resident-context.js";
 import { eligibleChanges, transitionAssets } from "./resident-transition.js";
 import type { ProjectionChange } from "./external-editmode.js";
-import { UnityBuildFailure, watchUnityBuild } from "./diagnostics.js";
+import { startupFailure, UnityBuildFailure, watchUnityBuild } from "./diagnostics.js";
 import { unityEditorEnv as isolatedEnv } from "./editor-env.js";
 import type { EditorRecorder, ReleaseCause } from "./editor-events.js";
 import { compileRecipe } from "./resident-compile.js";
@@ -107,6 +107,8 @@ function connected(s: Instance): boolean {
   } catch { return false; }
 }
 
+class PipelineFailure extends UnityBuildFailure {}
+
 async function command(s: Instance, code?: string, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
   if (!connected(s)) throw new UnityBuildFailure("后台 Unity 的项目或进程身份无法确认。");
@@ -115,9 +117,11 @@ async function command(s: Instance, code?: string, signal?: AbortSignal): Promis
     const result = await exec(s.cli, [...args, ...(code ? ["script", "eval", code] : ["editor", "quit"])],
       { cwd: dirname(s.logPath), windowsHide: true, timeout: code ? 30_000 : 5000, maxBuffer: 64 * 1024, signal, env: isolatedEnv() });
     return JSON.parse(result.stdout);
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
-    throw new UnityBuildFailure("后台 Unity 命令未正常完成，已停止复用。请检查隔离工程的 Pipeline 和编译日志。");
+    if (!alive(s)) throw new PipelineFailure("后台 Unity 在 Pipeline 命令完成前退出。");
+    if ((error as { killed?: boolean })?.killed) throw new PipelineFailure("后台 Unity 的 Pipeline 命令超时，已停止复用。");
+    throw new PipelineFailure("后台 Unity 的 Pipeline 命令失败或返回内容无效，已停止复用。");
   }
 }
 
@@ -159,7 +163,7 @@ async function checkReady(s: Instance, signal: AbortSignal, afterReload?: string
     }
     await wait(500, undefined, { signal });
   }
-  throw new UnityBuildFailure(alive(s) ? "后台 Unity 初始化或域重载超时，未启动测试。" : "后台 Unity 在就绪之前退出。");
+  throw new PipelineFailure(alive(s) ? "后台 Unity 初始化或域重载超时，未启动测试。" : "后台 Unity 在就绪之前退出。");
 }
 
 async function verifyFile(path: string) {
@@ -440,7 +444,7 @@ export class ResidentUnity {
     if (requireResident && !previous) throw new UnityBuildFailure("连续自检需要同一后台实例，原实例已退出或无法核实，未启动替代进程。");
     const attempt = this.active = new AbortController();
     const cancel = signal ? AbortSignal.any([attempt.signal, signal]) : attempt.signal;
-    let s: Instance | undefined, from = 0;
+    let s: Instance | undefined, from = 0, checkingReady = false;
     try {
       if (relative(dir, await realpath(dir)) || (await readdir(dir)).some(name => name !== "owner.json" && name !== "launch.json"))
         throw new UnityBuildFailure("常驻验收目录必须为本轮独立目录。");
@@ -457,8 +461,11 @@ export class ResidentUnity {
         // and the cleared AppDomain marker, checked together after reconnect, are the actual receipt.
         const reload = await command(s, reloadScript(s.ctx, nonce), cancel).catch(() => undefined);
         if (reload !== undefined && reload !== "requested") throw new UnityBuildFailure("后台 Unity 状态有残留，已停止复用。");
-        await checkReady(s, cancel, nonce, undefined, from);
-      } else await checkReady(s, cancel, transition?.nonce, undefined, from);
+      }
+      checkingReady = true;
+      await checkReady(s, cancel, previous && !transition ? nonce : transition?.nonce, undefined, from);
+      // A lost reply to testScript is ambiguous even if no XML or STARTED marker reached disk.
+      checkingReady = false;
       s.reloaded = undefined;
       const request = { mode, env: sequenceEditorEnv(dir, spec, {}), nonce, directory: dir, methods: [test, ...(spec.additionalTests ?? [])], testAssembly: spec.testAssembly } as const;
       const reply = await command(s, testScript(s.ctx, request), cancel);
@@ -473,9 +480,14 @@ export class ResidentUnity {
       cancel.throwIfAborted();
       return "completed";
     } catch (error) {
+      const inspectStartup = checkingReady && error instanceof PipelineFailure && !cancel.aborted && !requireResident;
       this.reason = cancel.aborted ? "本轮已取消，后台 Unity 已释放。" : error instanceof UnityBuildFailure ? error.message : "后台 Unity 环境核验失败，已停止复用。";
       await this.release(cancel.aborted ? "canceled" : "failure");
-      if (s) await copyLog(s, dir, from).catch(() => {});
+      const sealed = s && await copyLog(s, dir, from).then(() => true, () => false);
+      if (sealed && inspectStartup && !signal?.aborted) {
+        const failure = await startupFailure(join(dir, "editor.log"), this.reason).catch(() => undefined);
+        if (failure) { this.reason = failure.message; throw failure; }
+      }
       throw new UnityBuildFailure(this.reason);
     } finally { this.active = undefined; }
   }
