@@ -152,7 +152,21 @@ test("two Studios pair in settings, create, tune, send and review from desktop, 
     await expect(b.getByLabel("消息",{exact:true})).toHaveValue("工作电脑 A 的未发草稿");
     await b.getByRole("button",{name:"返回",exact:true}).click();
     await switchTo(client,"本机");
-    await host.api("POST","/api/tasks",{title:"确认测试选项",workspaceId:project.id,firstSession:{profileId:"codex-mock",text:"[[ask-async]] 测一下提问"}});
+    // The very same question is only remotely answerable on a task without desktop execution consent.
+    const text = "[[ask-async]] 测一下提问";
+    await host.api("POST","/api/tasks",{title:"电脑端测试选项",workspaceId:project.id,executionSetting:{mode:"standard"},firstSession:{profileId:"codex-mock",text}});
+    await client.page.getByRole("button",{name:"跨设备待处理"}).click();
+    const localOnly=client.page.locator(".pc-reminder").filter({hasText:"电脑端测试选项"});
+    await expect(localOnly).toContainText("待回复",{timeout:30000});
+    await localOnly.click();
+    const locked=b.locator('article[data-kind="question"]');
+    await expect(locked).toContainText("请在工作电脑上答复",{timeout:15000});
+    await expect(locked.getByRole("radio")).toHaveCount(0);
+    await expect(locked.getByRole("button",{name:"提交回答"})).toHaveCount(0);
+    await screenshot(client.app,"studio","desktop-computer-only-question",client.page);
+    await switchTo(client,"本机");
+    const peer = (await client.api<DeviceState>("GET","/api/devices")).peers[0]!;
+    await createDeviceTask(client,peer.id,project.id,"确认测试选项",text);
     await client.page.getByRole("button",{name:"跨设备待处理"}).click();
     const waiting=client.page.locator(".pc-reminder").filter({hasText:"确认测试选项"});
     await expect(waiting).toContainText("工作电脑 A",{timeout:30000});
@@ -412,6 +426,12 @@ async function pairDesktop(host: Studio, client: Studio) {
   return { change, peer };
 }
 
+function createDeviceTask(client: Studio, peerId: string, workspaceId: string, title: string, text: string, topicId?: string) {
+  return client.api<DeviceResult>("POST", "/api/devices/command", {
+    id: peerId, action: { op: "create", requestId: randomUUID(), workspaceId, topicId, profileId: "codex-mock", title, text },
+  });
+}
+
 async function openPairedBoard(client: Studio) {
   const manager = await devicePage(client);
   await manager.getByText("连接其他电脑",{exact:true}).click();
@@ -505,13 +525,9 @@ test("desktop keeps the local editor and remote drafts separate, handles approva
     await host.api("POST","/api/bots",{name:"验收助手",profileId:"codex-mock",purpose:"核对任务和设备配对",memory:"",workspaceId:demo.id,enabled:true});
     const { change, peer } = await pairDesktop(host, client);
     // Remote drafts and approvals belong to tasks created by this peer. Desktop execution consent stays on its own computer.
-    const create = (ws: Workspace, title: string, text: string) => client.api<DeviceResult>("POST", "/api/devices/command", {
-      id: peer.id, action: { op: "create", requestId: randomUUID(), workspaceId: ws.id, topicId: ws === demo ? topic.id : undefined,
-        profileId: "codex-mock", title, text },
-    });
-    const remote = await create(demo, "验证手机与电脑的连接", "检查会话和项目权限。");
+    const remote = await createDeviceTask(client, peer.id, demo.id, "验证手机与电脑的连接", "检查会话和项目权限。", topic.id);
     expect(remote.sessionId).toBeTruthy();
-    await create(qa, "核对发布包的文件清单", approvalText);
+    await createDeviceTask(client, peer.id, qa.id, "核对发布包的文件清单", approvalText);
     const manager = await openPairedBoard(client);
     await expect(desk.locator(".pc-card")).toHaveCount(7);
     await expect(desk.locator(".pc-column")).toHaveCount(4);
