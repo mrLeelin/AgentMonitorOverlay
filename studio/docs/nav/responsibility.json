@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "topics": [{
+    "id": "studio.responsibility",
+    "label": "责任链、交办入口与跨层审批",
+    "aliases": ["责任链", "原入口", "跨层审批", "权限卡", "责任树", "责任转交", "异常回传", "本人验收", "补验", "交付完成", "自动完成", "排队追加", "异步答复", "responsibility"],
+    "category": "host",
+    "purpose": "按最初交办入口查看负责人、执行进度、审批、问题和成果。下级由直属主控验收，新的本地工作可选择是否由本人最终验收，团队工单继续走原规则。",
+    "steps": [
+      "机器人、群组开新工作时在建卡事务中记下原始来源。追加工作、协作、执行依赖、模型选择和换任不会重写来源。来源仅作联系用途，不授予项目权限。",
+      "从当前有效管理树向上找到原始工作，再按本人转交记录、项目权限和工单归属解析联系入口。失去资格时回原卡处理，不能把申请自动给不相关的成员。",
+      "只有本机本人可以在入口答复。答复前复核联系入口、持卡人、原会话和申请版本，交给现有运行时或单次操作处理。内容不发布到群，也不作为新的机器人指令。",
+      "本地自动完成须有当次明确提交的结果，重读下级版本和工作树并核对逐项证据。delivered 不代表用户确认，不允许接入、发布或验收后续办。",
+      "准备证据前冻结任期、回合、工作范围和各主控会话位置。切换验收偏好时保留原始记录。已交付后新建依赖，通过 confirm-delivered 核对同一版与等待任务，只有本人确认才写入验收。",
+      "延迟发送和重试都要复核原入口。会话层统一处理重复答复。Codex 异步问题与对应的原生消息确认绑定，断线时先核对原线程。",
+      "修改界面时同步核对顶栏、任务页、机器人聊天、群聊和团队工单。用隐藏 Electron 测试申请、退回、重开与重启恢复。"
+    ],
+    "anchors": [
+      { "label": "通用入口和无递归的责任树", "path": "studio/packages/protocol/src/responsibility.ts", "anchor": "export function responsibilityForest(" },
+      { "label": "原始交办、历史来源恢复和转交", "path": "studio/packages/host/src/store/responsibility.ts", "anchor": "export function recoverContacts(" },
+      { "label": "责任关系、入口资格和状态投影", "path": "studio/packages/host/src/features/responsibility/service.ts", "anchor": "export class ResponsibilitySnapshot" },
+      { "label": "原会话申请、处理记录与单次回应", "path": "studio/packages/host/src/features/responsibility/requests.ts", "anchor": "export function pendingRequests(" },
+      { "label": "追加要求与重开原工作", "path": "studio/packages/host/src/features/responsibility/follow-up.ts", "anchor": "export async function followUp(" },
+      { "label": "排队和重试前校验归属", "path": "studio/packages/host/src/features/responsibility/follow-up.ts", "anchor": "export function validateFollowUp(" },
+      { "label": "跨入口答复与重复处理保护", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async answerQuestion(" },
+      { "label": "原生问答与送达回执", "path": "studio/packages/host/src/runtime/codex/asks.ts", "anchor": "deliveredAsync(" },
+      { "label": "主控单次授权过期和恢复", "path": "studio/packages/host/src/features/taskfiles/lead-operations.ts", "anchor": "export function watchLeadOperations(" },
+      { "label": "冻结本版交付来源及同时发生的操作", "path": "studio/packages/host/src/features/orchestration/filing.ts", "anchor": "export function captureSubmission(" },
+      { "label": "自动完成与人工验收的分界", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "private async fileDelivery(" },
+      { "label": "本人补验同一版交付", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "async confirmDelivered(" },
+      { "label": "顶栏和任务页共享前置状态", "path": "studio/packages/ui/src/task/prerequisites.ts", "anchor": "export const usePrerequisites =" },
+      { "label": "同窗口共享订阅与静态渲染", "path": "studio/packages/ui/src/host/shared.ts", "anchor": "export function sharedLive<T>(" },
+      { "label": "从消息跳转到原始交办入口", "path": "studio/packages/ui/src/task/responsibilityNavigation.ts", "anchor": "export async function openResponsibility(" },
+      { "label": "各工作入口共用的责任链面板", "path": "studio/packages/ui/src/task/ResponsibilityHub.tsx", "anchor": "export function ResponsibilityHub(" }
+    ],
+    "related": ["studio.managedWorkflow", "studio.leadPermissions", "studio.groupWork", "studio.teamTasks"],
+    "next": ["studio/plans/done/responsibility-chain.md", "studio/packages/host/src/features/responsibility/service.test.ts", "studio/e2e/studio/responsibility.spec.ts", "studio/e2e/studio/responsibility-filing.spec.ts"]
+  }]
+}

@@ -4,6 +4,7 @@
 
 - 愿景与架构：[../docs/next-gen-vision-architecture-2026-10.md](../docs/next-gen-vision-architecture-2026-10.md)；实际实现：[design/architecture.md](design/architecture.md)
 - 已确认的交互：[design/interaction-notes.md](design/interaction-notes.md)
+- [责任链与本人验收](docs/机器人模块改动说明.md#从原入口跟进责任链)可从最初交办的聊天或任务跟进分工、处理审批和追加要求。
 - Unity 验收：[个人与团队操作手册](docs/unity-acceptance.md) · [优化路线图与耗时基线](plans/unity-acceptance-roadmap.md)
 
 ## 工具版本、更新与分发

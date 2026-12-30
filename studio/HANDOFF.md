@@ -27,6 +27,8 @@
 
 ## 还开着的事
 
+- [责任链](plans/done/responsibility-chain.md)已加载到源码版。本地总交付可选本人验收，团队工单仍走原流程。统一交付待实际体验后再定。
+
 - [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 实际群聊已完成按需选人和汇总。待无活动会话时由人重启，试用[单按钮确认方案和自动开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
 
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算，未加载的空闲历史按需接回。源码版已重启，仍待复测大型工程多会话延迟及普通编程的同题耗时。
