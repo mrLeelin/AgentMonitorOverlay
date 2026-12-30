@@ -552,7 +552,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
         return;
       }
       // Judge the gesture in screen pixels so zoom does not turn a click's small jitter into a drag.
-      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3) return;
+      // A one-pixel wobble on both axes still counts as a click.
+      const threshold = drag.kind === "node" || drag.kind === "group-move" ? 2 : 3;
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < threshold) return;
       if (!drag.moved) {
         // Moving cards keeps only their selection outline; details belong to a completed click.
         setSelectionState(null);

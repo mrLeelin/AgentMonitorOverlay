@@ -66,7 +66,7 @@ export function SelectionBar({
     const t = setTimeout(() => setCopied(false), 1200);
     return () => clearTimeout(t);
   }, [copied]);
-  const { style, ref } = usePlacement(scroller, at, (onAnnotate || onQuote ? 132 : 0) + (onBookmark ? 54 : 0) + (onCopy ? 64 : 0) + (onOpenTicket ? 72 : 0));
+  const { style, ref } = usePlacement(scroller, at, (onAnnotate || onQuote ? 132 : 0) + (onBookmark ? 54 : 0) + (onCopy ? 64 : 0) + (onOpenTicket ? 88 : 0));
   return (
     <div ref={ref} className="sel-bar" style={style} role="toolbar" aria-label="选中的文字" data-testid="selection-bar" onMouseDown={(e) => e.preventDefault()}>
       {onAnnotate && <button type="button" onClick={onAnnotate}>
@@ -93,7 +93,7 @@ export function SelectionBar({
           书签
         </button>
       )}
-      {onOpenTicket && <button type="button" onClick={onOpenTicket} title="用所选文字开工单">开工单</button>}
+      {onOpenTicket && <button type="button" onClick={onOpenTicket} title="用所选文字创建任务">创建任务</button>}
     </div>
   );
 }

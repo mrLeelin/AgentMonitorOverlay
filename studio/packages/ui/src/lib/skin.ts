@@ -894,6 +894,7 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
   }
   if (r >= 14 && skin.bubble === "neutral") {
     out.push(`:root[data-skin] :is(.composer-card, .draft-composer) { border-radius: 20px; }`);
+    out.push(`:root[data-skin] .draft-composer > .draft-foot { border-radius: 0 0 19px 19px; }`);
     out.push(`:root[data-skin] :is(.msg-user, .q-reply) { border-radius: 18px; border-color: transparent; }`);
   }
   if (skin.panelStyle === "glass" && skin.surfaceBg !== "solid") out.push(`:root[data-skin] :is(.card, .canvas-card, .composer-card, .topbar, .thread-head) { backdrop-filter: blur(10px); }`);

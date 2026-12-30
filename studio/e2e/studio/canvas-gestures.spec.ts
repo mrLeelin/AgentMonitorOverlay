@@ -155,6 +155,22 @@ test("cancel stops diagonal edge panning without committing the card move", asyn
   }
 });
 
+test("two pixel task drag tracks the pointer before release", async () => {
+  const { page, canvas } = await setup();
+  const card = page.locator('[data-node-id="task"]');
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + 50, box.y + 20);
+  await page.mouse.down();
+  const clip = { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 24 };
+  await page.screenshot({ clip, path: "screenshots/studio/task-press.png" });
+  await page.mouse.move(box.x + 52, box.y + 20);
+  await expect.poll(async () => (await card.boundingBox())!.x, { timeout: 1000 }).toBe(box.x + 2);
+  await page.screenshot({ clip, path: "screenshots/studio/task-drag.png" });
+  await page.mouse.up();
+  await expect.poll(async () => (await canvas()).nodes.find(n => n.id === "task")!.pos).toEqual({ x: 82, y: 110 });
+  await expect(page.getByTestId("canvas-detail")).toHaveCount(0);
+});
+
 test("unselected cards move on the first drag without opening details, including at changed zoom", async () => {
   const { page, canvas } = await setup();
   for (const id of ["task", "note", "ref", "item"]) {
