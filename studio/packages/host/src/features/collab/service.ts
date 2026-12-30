@@ -99,7 +99,8 @@ export class CollabFeature extends Feature<"sessions"> {
     const messageId = options.answersDecisionId ? `i-${options.answersDecisionId}-answer` : undefined;
     const body = options.purpose === "notification" ? this.mailPreview(mail) : mail.text;
     await this.f.sessions.inbox.put(target, this.mailAsMessage(mail, body), undefined, messageId, { purpose: options.purpose ?? "work",
-      ...(mail.fromSessionId ? { communication: { kind: "mail" as const, content: mail.text, payloadChars: body === mail.text ? body.length : 300, originalChars: this.mailAsMessage(mail, mail.text).length } } : {}),
+      ...(mail.fromSessionId ? { communication: { kind: "mail" as const, content: mail.text, payloadChars: body === mail.text ? body.length : 300, originalChars: this.mailAsMessage(mail, mail.text).length,
+        ...(options.purpose === "notification" && this.managerSessionFor(mail)?.id === target ? { sender: mail.fromSessionId } : {}) } } : {}),
       ...(options.answersDecisionId ? { answersDecisionId: options.answersDecisionId } : {}) });
     return this.setMailState(mail, "forwarded", target);
   }

@@ -18,6 +18,119 @@ const rounds = Math.min(50, Math.max(1, Math.floor(Number(process.env.AMO_LEAD_B
 const work = "检查说明文件";
 const delivery = { summary: "已核对", verification: "按清单逐项检查", acceptanceChecks: [{ criterion: "说明完整", status: "verified", detail: "所有字段均存在" }] };
 
+it.each(["report", "preview-ended", "preview", "strict", "cached", "unrelated", "manual-start", "manual-other", "agent-after-review"] as const)("requires actual same-turn evidence to file a summary during %s", async path => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-preview-receipt-"));
+  const store = new Store(join(dir, "studio.db"));
+  const servers = new FakeServers(profiles);
+  const host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(dir, "common") });
+  const gate = () => {
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    return { promise, resolve: release };
+  };
+  const workerGate = gate(), leadGate = gate();
+  const wait = (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: 7000, interval: 15 });
+  const call = async (sessionId: string, name: string, input: Record<string, unknown>) => {
+    const response = await amoToolsFor(host, { sessionId }).find(t => t.name === name)!.run(input);
+    expect(response.isError, name + " " + response.content[0]?.text).not.toBe(true);
+    return JSON.parse(response.content[0]!.text);
+  };
+  try {
+    let leadThread = "", leads = 0, started = false;
+    servers.fakes.set("test", await startFakeAppServer({ script: async ctx => {
+      leadThread ||= ctx.thread.id;
+      if (ctx.thread.id === leadThread) {
+        leads++;
+        if (leads > 1 && !(leads === 2 && path === "preview-ended")) await leadGate.promise;
+      } else { started = true; await workerGate.promise; }
+      await ctx.agentMessage("已处理");
+    } }));
+    const workspaceId = store.addWorkspace({ name: "项目", path: dir }).id;
+    const root = (await host.tasks.createTask({ title: "核对说明", workspaceId, topicId: host.topics.createTopic({ title: "核对" }).id,
+      lead: true, leadMode: "local", leadWorktree: false, requireUserReview: path === "strict",
+      firstSession: { profileId: "test", text: "开始分工" } }, undefined, undefined, true)).task.id;
+    const main = (taskId: string) => store.listSessions({ taskId })[0];
+    await wait(() => leads === 1 && main(root)?.status === "idle");
+    const lead = main(root)!;
+    const { created } = await call(lead.id, "task_plan_propose", { summary: "核对", tasks: [{ title: "核对目录", firstMessage: work, permission: "read-only" }] });
+    const child = created[0].taskId;
+    await wait(() => started && main(child)?.status === "running");
+    const worker = main(child)!;
+    const duringDispatch = path === "manual-start" || path === "manual-other" || path === "agent-after-review";
+    if (duringDispatch) {
+      // REST review may land after the formal report enters the inbox but just before turn/started is persisted.
+      // Keep both real records and the runtime's real input receipt, changing only the order of the two events.
+      const append = store.appendItem.bind(store);
+      const observer = vi.spyOn(store, "appendItem").mockImplementation(item => {
+        if (item.sessionId === lead.id && item.type === "turn" && item.state === "running") {
+          observer.mockRestore();
+          const pending = host.orchestration.results(child).at(-1)!;
+          host.orchestration.review(lead.id, pending.id, true, "已核实同版证据");
+        }
+        return append(item);
+      });
+    } else if (path !== "report") {
+      await call(worker.id, "mailbox_send", { toTaskId: root, text: "阶段预览，尚未交付" });
+      await wait(() => leads === 2 && main(root)?.status === (path === "preview-ended" ? "idle" : "running"));
+    }
+    const result = await call(worker.id, "task_submit_result", delivery);
+    workerGate.resolve();
+    await wait(() => main(child)?.status === "idle" && leads === (path === "preview-ended" ? 3 : 2) && main(root)?.status === "running");
+    if (!duringDispatch && path !== "report" && path !== "preview-ended") {
+      await wait(() => {
+        const item = store.getItem("i-" + result.id + "-submit");
+        return item?.type === "user" && item.delivery === "held";
+      });
+    }
+    const page = { taskId: child, resultId: result.id, section: "evidence" };
+    if (path === "cached") {
+      // An earlier read may still satisfy the review contract, but cannot authorize automatic filing in this turn.
+      const [turn] = store.findItems(lead.id, "turn", {}, { newest: true, limit: 1 });
+      expect(turn?.type).toBe("turn");
+      if (turn?.type !== "turn") throw new Error("missing test turn");
+      store.replaceItem({ ...turn, state: "completed" });
+      await call(lead.id, "task_read_result", page);
+      store.replaceItem(turn);
+    }
+    if (path === "unrelated") {
+      const entry = store.findItems(lead.id, "user", {}, { newest: true }).find(i => i.type === "user" && i.communication?.kind === "mail");
+      if (entry?.type !== "user" || !entry.communication) throw new Error("missing preview");
+      store.replaceItem({ ...entry, communication: { ...entry.communication, sender: "different-session" } });
+    }
+    if (duringDispatch) {
+      const input = store.getItem("i-" + result.id + "-submit");
+      const review = store.getItem("i-" + result.id + "-review");
+      const [turn] = store.findItems(lead.id, "turn", {}, { newest: true, limit: 1 });
+      if (input?.type !== "user" || !review || turn?.type !== "turn") throw new Error("缺少正式报告、验收记录或通知回合");
+      expect(input.seq).toBeLessThan(review.seq);
+      expect(review.seq).toBeLessThan(turn.seq);
+      if (path === "manual-other") store.replaceItem({ ...input, reportSources: [{ taskId: child, sessionId: "other-session", title: work }] });
+      if (path === "agent-after-review") await call(lead.id, "task_submit_result", delivery);
+      else host.orchestration.submit(lead.id, delivery.summary, delivery.verification, { acceptanceChecks: [{ ...delivery.acceptanceChecks[0]!, status: "verified" }] });
+    } else {
+      const read = await call(lead.id, "task_read_result", page);
+      expect(read.missing).toEqual([]);
+      if (path === "cached") expect(read.reused).toBe(true);
+      const receipt = await call(lead.id, "task_review_result", { resultId: result.id, accept: true, review: "已核实" });
+      expect(receipt.followUp.readyForSummary).toBe(true);
+      await call(lead.id, "task_submit_result", delivery);
+    }
+    leadGate.resolve();
+    await wait(() => main(root)?.status === "idle");
+    const latest = () => host.orchestration.results(root).at(-1)!;
+    if (path !== "strict") await wait(() => !!latest().autoFinish?.issue || latest().state === "delivered");
+    expect(host.orchestration.results(child).at(-1)).toMatchObject({ state: "accepted", reviewedBy: "manager" });
+    expect(latest(), latest().autoFinish?.issue).toMatchObject({ state: ["strict", "cached", "unrelated", "manual-other", "agent-after-review"].includes(path) ? "submitted" : "delivered" });
+    expect(latest().userReview).toBeUndefined();
+  } finally {
+    workerGate.resolve(); leadGate.resolve();
+    await host.stopWorkflows();
+    await servers.close();
+    store.close();
+    removeTempDir(dir);
+  }
+}, 25000);
+
 it.each(["peer", "local", "promoted", "bot"] as const)("delivers %s work and its reply once and keeps formal acceptance separate", async route => {
   const dir = mkdtempSync(join(tmpdir(), "amo-studio-test-roundtrip-"));
   const store = new Store(join(dir, "studio.db"));

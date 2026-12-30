@@ -1,6 +1,18 @@
 import type { Workspace } from "@amo-studio/protocol";
 import { describe, expect, it } from "vitest";
-import { homeIntent, targetHomeProject } from "./home-intent.js";
+import { homeIntent, homeWorkLocation, targetHomeProject } from "./home-intent.js";
+
+it.each([
+  ["只读检查，不要用独立工作树", true, false],
+  ["只读审查，不必再新建一个独立工作树", true, false],
+  ["只读，使用隔离工作树", true, true],
+  ["只读检查，按 HEAD 核对", true, true],
+  ["只读核对，文档中提到「新建工作树」", true, false],
+  ["开发页面，禁止使用新工作树", false, false],
+  ["带队开发模块", false, true],
+] as const)("uses the requested working directory for %s", (text, readOnly, useWorktree) => {
+  expect(homeWorkLocation(text, true)).toEqual({ readOnly, useWorktree });
+});
 
 describe("homeIntent", () => {
   it.each([

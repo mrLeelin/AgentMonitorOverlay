@@ -22,6 +22,7 @@ export function managementRoot(tasks: readonly Task[] | ((id: Id) => Task | unde
 }
 
 export type VerifiedRun = { project: string; version: string; method: string; entry: string; sampleVersion: string; environment: string };
+export type TaskFilePin = { path: string; digest: string };
 
 /** Each result records the submitter's evidence, gap or specific action requested of the reviewer. */
 export interface TaskAcceptanceCheck {
@@ -39,13 +40,15 @@ export interface TaskAcceptanceCheck {
   testEvidence?: {
     isolation: string;
     diffReview: string;
+    /** Additional project-relative inputs tested by this card, including read-only dependencies. */
+    paths?: string[];
     receipt?: { provider: string; runId: string };
     /** Resolved by Host, never taken from the caller. */
     verifiedRun?: VerifiedRun;
     /** Backward compatible with the original editor-only submission. */
     editModeRunId?: string;
     /** Host snapshot of the assigned checkout at submission. It does not establish that a test ran. */
-    source?: { version: string; changedCount: number; changedPaths: string[]; fileDigests?: (string | null)[] };
+    source?: { version: string; changedCount: number; changedPaths: string[]; fileDigests?: (string | null)[]; scope?: TaskFilePin[] };
     editMode?: VerifiedRun;
     binding?: { entry: string; sameDisplayReason?: string; samples: Array<{ input: string; expected?: string; display: string }> };
   };
@@ -143,6 +146,8 @@ export interface TaskResult {
   review?: string;
   /** Explicit reviewer of this result; absent on historical records. A root's final review belongs to the user. */
   reviewedBy?: "user" | "manager";
+  /** Recorded only by Host when the direct manager actually read and accepted this version during its worker's preview. */
+  previewReview?: { sessionId: Id; turnItemId: Id; termId?: Id };
   /** Original human decision, retained if subsequent work invalidates this result. Never inferred from board moves. */
   userReview?: { state: "accepted" | "returned"; review: string; reviewedAt: Timestamp };
   reviewImages?: { workspaceId: Id; ids: Id[] };
@@ -301,7 +306,13 @@ export interface RecoverySnapshot {
 }
 export type RecoveryAction = { action: "configure"; enabled: boolean } | { action: "recover" | "ignore"; issueId: Id };
 
+export type DeliveryReturnTarget = { team: true } | {
+  team: false; revision: string; title: string; sessionTitle: string; project: string; cwd: string; paused: boolean; lead: boolean;
+  bot?: { id: Id; name: string; avatar?: string | null }; model: NonNullable<Task["plannedModel"]> & { runtime: Session["runtime"] };
+};
+
 export interface TaskWorkflowRoutes {
+  "GET /api/tasks/:id/workflow/return-target/:resultId": { req: void; res: DeliveryReturnTarget };
   "GET /api/task-recovery": { req: void; res: RecoverySnapshot };
   "POST /api/task-recovery": { req: RecoveryAction; res: RecoverySnapshot };
   "GET /api/tasks/:id/workflow/summary": { req: void; res: TaskWorkflowSummaryPage };

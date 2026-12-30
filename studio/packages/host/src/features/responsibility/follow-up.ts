@@ -10,7 +10,14 @@ type FollowUp = NonNullable<Extract<SessionItem, { type: "user" }>["responsibili
 function recipient(host: ResponsibilityHost, source: FollowUp, queuedSessionId?: string) {
   const { kind, id, rootId, revision, reopen } = source;
   const route = new ResponsibilitySnapshot(host, queuedSessionId).view(kind, id).chains.find(c => c.rootId === rootId)?.followUp;
-  if (route && route.reopen === reopen && route.revision === revision) return route.sessionId;
+  if (!route || route.reopen !== reopen || route.revision !== revision) return;
+  if (source.chatReply) {
+    const { sessionId, requestId, stamp } = source.chatReply;
+    try {
+      if (kind !== "bot" || reopen || host.bots.chatReplyOrigin(sessionId, requestId, id).stamp !== stamp) return;
+    } catch { return; }
+  }
+  return route.sessionId;
 }
 
 /** Both the inbox and the native transports check this row again, including after restart and on manual resend. */
@@ -27,12 +34,16 @@ export function validateFollowUp(host: ResponsibilityHost, item: SessionItem) {
 }
 
 /** The person addresses the root only. Never direct work to a descendant, or fall back to another chat after a transfer. */
-export async function followUp(host: ResponsibilityHost, kind: string, id: string, input: Record<string, unknown>) {
+export async function followUp(host: ResponsibilityHost, kind: string, id: string, input: Record<string, unknown>,
+  reply?: { attachments: string[]; chatReply: NonNullable<FollowUp["chatReply"]> }) {
   const { rootId, text, reopen, operationId } = input;
+  // Image ids are validated against the selected recipient by the chat endpoint, never taken from a raw follow-up.
+  if (input.attachments !== undefined || input.chatReply !== undefined) throw new HostError("bad_request", "请从原聊天附加图片或引用回复。");
+  const attachments = reply?.attachments ?? [];
   if (typeof operationId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(operationId) ||
       typeof rootId !== "string" || typeof input.revision !== "string" || typeof reopen !== "boolean" || typeof text !== "string" || !text.trim() || text.length > 6000)
     throw new HostError("bad_request", "请确认原任务和本次要求，最多 6000 字。");
-  const responsibilityFollowUp = { kind, id, rootId, operationId, revision: input.revision, reopen };
+  const responsibilityFollowUp = { kind, id, rootId, operationId, revision: input.revision, reopen, ...(reply && { chatReply: reply.chatReply }) };
   const validate = () => {
     const sessionId = recipient(host, responsibilityFollowUp);
     if (!sessionId || host.stopping) throw changed();
@@ -42,7 +53,7 @@ export async function followUp(host: ResponsibilityHost, kind: string, id: strin
   const key = RECEIPT_KEY + rootId;
   const { store } = host;
   const read = () => JSON.parse(store.getKv(key)?.value ?? "[]") as Receipt[];
-  const stamp = revision([kind, id, input.revision, text, reopen]);
+  const stamp = revision([kind, id, input.revision, text, reopen, ...(reply ? [reply.chatReply, attachments] : [])]);
   const receipts = read(), previous = receipts.find(r => r.operationId === operationId);
   if (previous) {
     if (previous.stamp !== stamp) throw changed();
@@ -58,7 +69,7 @@ export async function followUp(host: ResponsibilityHost, kind: string, id: strin
   const sessionId = validate();
   // Reserve before the first await. An ambiguous transport error must never silently open a new card.
   store.setKv(key, JSON.stringify([...receipts, { operationId, stamp, sessionId }]));
-  const sent = await host.sessions.sendMessage(sessionId, text.trim(), [], [], { purpose: reopen ? "reopen" : "work", fromPerson: true, responsibilityFollowUp, beforeDispatch: validate });
+  const sent = await host.sessions.sendMessage(sessionId, text.trim(), attachments, [], { purpose: reopen ? "reopen" : "work", fromPerson: true, responsibilityFollowUp, beforeDispatch: validate });
   const queued = sent.mode === "queue";
   const current = read();
   const receipt = current.find(r => r.operationId === operationId);

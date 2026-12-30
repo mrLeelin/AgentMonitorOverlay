@@ -58,6 +58,7 @@ export * from "./bots.js";
 export * from "./bot-folders.js";
 export * from "./bot-library.js";
 export * from "./bot-work.js";
+export * from "./bot-task-execution.js";
 export * from "./bot-group-work.js";
 export * from "./group-send.js";
 export * from "./experience.js";

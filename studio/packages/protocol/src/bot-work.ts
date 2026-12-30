@@ -143,7 +143,7 @@ export interface BotWorkCard {
 
 /** The directory only needs the current task and progress, never the text of a private follow-up or submission. */
 export type BotWorkBrief = Pick<BotWorkCard, "taskId" | "title" | "project" | "roles" | "activity" | "status" | "updatedAt" |
-  "runningSince" | "acceptedAt" | "checklist" | "plan" | "progress" | "origin" | "inactiveDays"> & { unread?: boolean; issue?: string };
+  "runningSince" | "acceptedAt" | "checklist" | "plan" | "progress" | "origin" | "inactiveDays"> & { unread?: boolean; issue?: string; hasReminder?: true };
 
 /** Minimal notification identity for Focus, never the private instructions or a transcript. */
 export interface BotReminder { id: Id; taskId: Id; workspaceId: Id; botId: Id; when: BotFollowWhen }
@@ -262,6 +262,8 @@ export interface BotHomeWorkDraft {
 }
 
 export interface BotHomeWorkPreview {
+  /** The directory policy verified again when the user sends this draft. */
+  execution?: { path: string; useWorktree: boolean; readOnly: boolean; branch?: string; commit?: string };
   /** User-facing description of the effective file scope of the proposed task. */
   fileAccess?: string;
   kind: "chat" | "project" | "existing" | "execute" | "lead";
@@ -269,7 +271,9 @@ export interface BotHomeWorkPreview {
   title?: string;
   confirmation?: boolean;
   revision?: string;
-  candidates?: Array<{ taskId: Id; title: string; canAppend: boolean }>;
+  /** Only set for an unambiguous continuation in the same personal chat. */
+  appendTaskId?: Id;
+  candidates?: Array<{ taskId: Id; title: string; canAppend: boolean; project?: string; workspaceId?: Id; reason?: string }>;
   receipt?: BotWorkStartReceipt;
 }
 

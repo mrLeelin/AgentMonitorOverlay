@@ -49,7 +49,7 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
   const originChat = chat && { botId: id(chat.botId, "来源机器人"), sessionId: chat.sessionId === null ? null : id(chat.sessionId, "来源聊天") };
   if (originChat && (body.intent !== "create" || body.sourceUse !== "new-goal" || body.botId !== originChat.botId ||
       base.source.kind !== "manual" && (base.source.kind !== "user-message" || base.source.sessionId !== originChat.sessionId)))
-    throw new HostError("bad_request", "开工单的来源聊天、引用消息和负责人不一致，请从原聊天重新开单。");
+    throw new HostError("bad_request", "来源聊天、引用消息和负责人不一致，请从原聊天重新创建任务。");
   switch (body.intent) {
     case "create": {
       const topic = obj(body.topic);

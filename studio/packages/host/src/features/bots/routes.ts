@@ -1,4 +1,5 @@
 import type { HostService } from "../../service.js";
+import { replyFromChat } from "./reply-from-chat.js";
 import { obj, route, type Route } from "../../http/route.js";
 import { changeFolders, readFolders } from "./folders.js";
 import { importOrcaBot } from "./import-link.js";
@@ -131,6 +132,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("POST /api/bots/:id/home", ({ params, body }) => host.bots.home(params.id!, obj(body).reset === true)),
     route("POST /api/bots/:id/chat", ({ params, body }) => host.bots.newChat(params.id!, obj(body))),
     route("POST /api/bots/:id/requests", ({ params, body }) => host.bots.request(params.id!, obj(body))),
+    route("POST /api/bots/:id/reply", ({ params, body }) => replyFromChat(host, params.id!, obj(body))),
     route("GET /api/bot-requests", ({ query }) => host.bots.requests(query.get("sourceSessionId"))),
     route("POST /api/bot-requests/:id/worker", ({ params, body }) => host.bots.worker(params.id!, undefined, obj(body).operationId)),
     route("GET /api/bot-folders", () => readFolders(host).folders),

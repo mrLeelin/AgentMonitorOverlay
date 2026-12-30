@@ -480,8 +480,10 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         if (planeJobId || chat.botId !== botId || bot.taskId && !this.f.bots.localPeerTask(bot.taskId) ||
             chat.sessionId !== null && (!session || session.archivedAt || session.writer !== "workbench" ||
               session.taskId !== bot.taskId || personalChatContact(this.store, session.id)?.id !== botId))
-          throw new HostError("conflict", "开工单的来源聊天已不可用，请回到机器人的个人聊天重新开单。");
+          throw new HostError("conflict", "来源聊天已不可用，请回到机器人的个人聊天重新创建任务。");
         this.f.bots.work.assertProject(botId, workspace.id);
+        if (this.f.bots.work.sameTitleTasks(workspace.id, input.title).length)
+          throw new HostError("conflict", "该项目已有同名任务。请回到原任务继续，或修改标题。");
       }
       const topic = existing ?? this.f.topics.createTopic({ title: input.topic.topicTitle, workspaceIds: [workspace.id] });
       const firstMessage = firstMessageAttachments?.length ? { text: input.firstMessage ?? input.description ?? input.title, attachments: firstMessageAttachments } : input.firstMessage;
@@ -491,6 +493,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
         const entry = chat ? { kind: "bot" as const, id: botId, sessionId: chat.sessionId ?? undefined } : contactFromLead(this.store, provenance, botId, task);
         if (entry) rememberContact(this.store, task.id, entry);
+        if (chat?.sessionId) this.f.bots.work.recordManualLead(botId, chat.sessionId, task);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
         if (!planeJobId) {
           if (registerTree) registerTree(task.id);

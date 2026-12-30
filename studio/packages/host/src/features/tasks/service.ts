@@ -41,7 +41,7 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
 type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => Promise<void>;
-type SessionOwner = { taskId: Id | null; topicId: Id | null; peerMode?: SessionOptions["executionMode"]; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean }; todoMention?: TodoMention; collaboration?: CommunicationSpec };
+type SessionOwner = { taskId: Id | null; topicId: Id | null; peerMode?: SessionOptions["executionMode"]; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean; automatic?: boolean }; onPeerCreated?: (id: Id) => void; todoMention?: TodoMention; collaboration?: CommunicationSpec };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
 type CreateTaskInput = NewTaskInput & { [assignmentContext]?: CommunicationSpec };
@@ -1264,7 +1264,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
   moveLeadHome?: (rootId: Id) => void;
 
-  private async startPreparedSession({ commitResume, todoMention, collaboration, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
+  private async startPreparedSession({ commitResume, todoMention, collaboration, onPeerCreated, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
@@ -1382,7 +1382,13 @@ export class TasksFeature extends Feature<TaskDependencies> {
       throw error;
     });
     // The first turn can request plan review or finish before session_start returns.
-    if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy.id, owner.delegatedBy.report);
+    const delegatedBy = owner.delegatedBy;
+    if (delegatedBy) {
+      this.store.transaction(() => {
+        this.store.setSessionStartedBy(session.id, delegatedBy.id, delegatedBy.report);
+        onPeerCreated?.(session.id);
+      });
+    }
     if (todoMention) await todoMention(session.id, images, check);
     else if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true, desktopInput: true } : {}), ...(collaboration ? { collaboration } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.

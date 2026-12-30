@@ -638,9 +638,10 @@ describe("AMO MCP", () => {
       expect((await call(client, "bot_work_find")).data.projects.map((p: { id: string }) => p.id)).toEqual([importTask.workspaceId]);
       expect((await call(client, "bot_work_find", { taskId: configTask.id })).data.cards).toEqual([]);
       expect((await call(client, "bot_work_follow", { ...follow, taskId: configTask.id })).isError).toBe(true);
-      const tracked = (await call(client, "bot_work_follow", follow)).data;
+      expect((await call(client, "bot_work_follow", follow)).isError).toBe(true);
+      const tracked = service.bots.work.follow(bot.id, follow);
       expect(tracked).toMatchObject({ when: "change", state: "watching" });
-      expect((await call(client, "bot_work_follow", follow)).data.id).toBe(tracked.id);
+      expect((await call(client, "bot_work_follow", { stopFollowId: tracked.id })).data).toMatchObject({ id: tracked.id, state: "stopped" });
       expect((await call(client, "bot_work_start", change)).isError).toBe(true);
       service.bots.save({ ...bot, preferences: { ...preferences, directWork: true } }, bot.id);
       expect((await call(client, "bot_work_start", change)).isError).toBe(true);

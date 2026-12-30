@@ -22,7 +22,7 @@ import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
 import { noteOwnDescription, recordRole, roleCard, roleCardFor, roleUpdate } from "./role.js";
 import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_WORKER_INSTRUCTION } from "../../guidance/unity.js";
-import { missingWorkGuidance, planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, planGuidance, subagentGuidance, subagentPolicy } from "../../core/plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 import { guideText } from "./guide.js";
 
@@ -81,6 +81,71 @@ const reference = (topicId: string, taskId: string) =>
   store.putCanvas({ ...emptyCanvas(topicId), nodes: [{ id: `r-${taskId}`, kind: "ref", taskId, groupId: null, pos: { x: 0, y: 0 } }] });
 
 describe("role card (2026-10-17)", () => {
+  it.each(["codex", "claude", "dsh", "deepseek", "pi", "antigravity"] as const)("limits %s proactive guidance to ordinary parent sessions", runtime => {
+    const subject = { taskId: task.id, topicId: null, workspaceId: alpha.id, kind: "main", runtime } as const;
+    const card = roleCardFor(service, subject);
+    expect(card).toContain("先查 session_routes");
+    expect(card).toContain("automatic: true");
+    expect(card).toContain("每条请求最多安排 4 个");
+    expect(card).toContain("仅在确认无组");
+    const prompt = subagentGuidance(subagentPolicy(store, subject));
+    expect(missingWorkGuidance(runtime, "smart", "", prompt)).toContain(prompt);
+    expect(missingWorkGuidance(runtime, "smart", card, prompt)).toBe("");
+    service.config.updateSettings({ subagentLimit: 10 });
+    expect(roleCardFor(service, subject)).toContain("每条请求最多安排 10 个，每个主会话同时最多运行 10 个");
+    const peer = { ...subject, startedBy: "parent" };
+    expect(roleCardFor(service, peer)).not.toContain("automatic: true");
+    expect(roleCardFor(service, { ...subject, kind: "sub" })).not.toContain("automatic: true");
+    expect(roleCardFor(service, { ...subject, kind: "fork" })).not.toContain("automatic: true");
+    const helper = roleCardFor(service, { ...peer, autoAssistant: true });
+    expect(helper).toContain("自动只读助手");
+    expect(helper).not.toMatch(/automatic: true|session_start|task_submit_result|bot_collaborate/);
+    service.config.updateSettings({ subagentMode: "manual" });
+    const manual = roleCardFor(service, subject);
+    expect(manual).toContain("仅按要求开启");
+    expect(manual).not.toContain("automatic: true");
+    expect(manual).toContain("model 和 report: true");
+  });
+
+  it("refreshes existing sessions after changing collaboration mode, without prompting after a transfer to a lead", async () => {
+    const session = await start(task.id);
+    const key = "role-stamp:" + session.id;
+    const previous = JSON.parse(store.getKv(key)!.value);
+    delete previous.subagentPolicy;
+    store.setKv(key, JSON.stringify(previous));
+    const upgrade = roleUpdate(service, session.id);
+    expect(upgrade.lines).toEqual([subagentGuidance("proactive")]);
+    expect(roleUpdate(service, session.id).lines).toEqual(upgrade.lines);
+    upgrade.told();
+    for (const subagentMode of ["manual", "proactive"] as const) {
+      service.config.updateSettings({ subagentMode });
+      const next = roleUpdate(service, session.id);
+      expect(next.lines).toEqual([subagentGuidance(subagentMode)]);
+      next.told();
+      expect(roleUpdate(service, session.id).lines).toEqual([]);
+    }
+    service.config.updateSettings({ subagentLimit: 1 });
+    const changed = roleUpdate(service, session.id);
+    expect(changed.lines).toEqual([subagentGuidance("proactive", 1)]);
+    changed.told();
+    expect(roleUpdate(service, session.id).lines).toEqual([]);
+    const lead = store.createTask({ title: "管理", workspaceId: alpha.id, lead: true });
+    store.updateTask(task.id, { managerTaskId: lead.id });
+    expect(roleCard(service, session.id)).not.toContain("automatic: true");
+    expect(roleUpdate(service, session.id).lines.join("")).toContain("主动协作指引已失效");
+  });
+
+  it("provides the child role in Codex developer instructions before the first message", async () => {
+    const parent = await start(task.id);
+    for (const automatic of [false, true]) {
+      await service.runtime.startSession({ taskId: task.id, topicId: null, workspace: alpha, profileId: "p-ds", delegatedBy: { id: parent.id, report: true, automatic }, options: { permission: "read-only" } });
+      const call = servers.fakes.get("p-ds")!.calls.filter(c => c.method === "thread/start").at(-1)!;
+      const instructions = (call.params as { developerInstructions: string }).developerInstructions;
+      expect(instructions).not.toContain("automatic: true");
+      expect(instructions.includes("自动只读助手")).toBe(automatic);
+    }
+  });
+
   it.each([
     ["codex", "update_plan"], ["claude", "TaskCreate 和 TaskUpdate（旧版用 TodoWrite）"],
     ["dsh", "todo_write"], ["deepseek", "mcp__amo__session_update_plan"],

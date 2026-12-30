@@ -1,4 +1,5 @@
-import { contactFromRequest, rememberContact } from "../../store/responsibility.js";
+import { contactFromRequest, personalChatContact, rememberContact } from "../../store/responsibility.js";
+import { assignmentFingerprint, validateMaterials } from "./assignment.js";
 import { modelExecution, sessionExecutionMode, TASK_EXECUTION_CHOICES } from "@amo-studio/protocol";
 import { readExecutionPolicy } from "../../store/execution-policy.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -37,7 +38,7 @@ import { liveBotExists } from "../../store/workspace-bots.js";
 import { botMascotId, supportsBotMemory, supportsBotRuntime, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
 import { botSkillPrompt, botSkillRefs, configuredBotSkills, readBotSkills, saveSharedBotSkills, sharedBotSkills } from "../botdata/skills.js";
 import { BOT_MEMORY_SUMMARY, BOT_PROJECT_NOTE_MAX, ensureBotFiles, listBotNotes, listProjectNotes, projectNoteText, readBotFiles, readBotNote, readBotPurpose, readProjectNote, removeBotFiles, updateBotFiles, writeBotNote, writeProjectNote } from "../botdata/files.js";
-import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
+import { clearBotMemorySources, directMemoryText, organizeBotMemory } from "./memory.js";
 import { BotSuggestions, clue, patrolClues } from "./suggestions.js";
 import { BotItems } from "./items.js";
 import { BotWork } from "./work.js";
@@ -55,7 +56,7 @@ interface BotRow {
 }
 
 type GroupRequest = { groupId: Id; postId: Id };
-type SavedRequest = BotRequest & { group?: GroupRequest; groupContext?: GroupContext; planningWorkspace?: Id; direct?: true; duty?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true };
+type SavedRequest = BotRequest & { replyStamp?: string; group?: GroupRequest; groupContext?: GroupContext; planningWorkspace?: Id; direct?: true; duty?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true };
 type WorkerTarget = { workspaceId: Id; topicId?: Id; title: string; commit?: string; text: string; link(task: Task): void };
 
 interface RequestRow {
@@ -153,12 +154,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     notify: item => this.publish({ type: "item.appended", item }),
     profile: id => this.requireProfile(id),
     append: (sessionId, input, beforeDispatch) => this.f.sessions.sendMessage(sessionId, input.text, input.attachments, [], { fromPerson: true, purpose: "work", beforeDispatch }),
-    imageAvailable: id => {
-      try {
-        const a = this.f.attachments.messageImages([id])[0]!;
-        return a.mime.startsWith("image/") && existsSync(a.path);
-      } catch { return false; }
-    },
+    imageAvailable: id => this.imageAvailable(id),
     latest: id => this.f.tasks.latestDelivery(id),
     accepted: (task, result, tasks) => this.currentWorkAccepted(task, result, tasks),
     create: (bot, input, record, beforeDispatch, personal) => this.f.tasks.createTask({
@@ -582,10 +578,32 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     }
   }
 
-  private writeMemoryLesson(current: StudioBot, text: string, resolution?: string): void {
+  rememberAtHome(sessionId: Id, message: string) {
+    const request = directMemoryText(message);
+    if (!request) return false;
+    const session = this.store.getSession(sessionId);
+    const task = session?.taskId && this.store.getTask(session.taskId);
+    if (!session || !task || !task.botId || task.archivedAt || task.remote || session.archivedAt || session.parentId || session.startedBy ||
+      session.writer !== "workbench" || session.runtime === "remote" || session.kind !== "main") return false;
+    const bot = this.bot(task.botId);
+    if (bot.homeSessionId !== session.id || bot.taskId !== task.id) return false;
+    assertBotsEnabled(this.store);
+    if (!bot.enabled || !pluginEnabled(this.store, "memory")) throw new HostError("read_only", "机器人或智能记忆已停用，未保存。");
+    if (!request.note) throw new HostError("bad_request", request.error!);
+    const note = request.note;
+    const exists = noteKeys(bot.memory).has(lessonKey(note));
+    if (!exists) this.writeMemoryLesson(bot, note, undefined, true);
+    if (!noteKeys(this.bot(bot.id).memory).has(lessonKey(note))) throw new HostError("conflict", "写入后未能核实长期记忆，请打开档案核对。");
+    const item = this.store.appendItem({ id: newId("i-memory"), sessionId, type: "notice", key: "bot-memory", level: "info",
+      message: (exists ? "长期记忆中已有这条偏好" : "已保存到当前机器人的长期记忆") + " · " + note, createdAt: new Date().toISOString() });
+    this.publish({ type: "item.appended", item });
+    return true;
+  }
+
+  private writeMemoryLesson(current: StudioBot, text: string, resolution?: string, explicit = false): void {
     const id = current.id;
     const base = reviseNote(current.memory, text, resolution);
-    const { after, added } = appendLines(base, `## 待确认经验 · ${localDay()}`, lessonLines(text));
+    const { after, added } = appendLines(base, (explicit ? "## 本人指定 · " : "## 待确认经验 · ") + localDay(), lessonLines(text));
     if (!added.length && base === current.memory) return;
     if (after.length > 32_000) throw new HostError("conflict", "MEMORY.md 空间不足，请先整理再写入。");
     updateBotFiles(this.store, id, { ...current, memory: after }, current, () => this.store.transaction(() => {
@@ -1389,7 +1407,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       }
       const post: SavedPost = previous ?? { id: questionId, text, rootPostId, targetIds: [botId], createdAt: new Date().toISOString(),
         author: { botId: request.botId, botName: request.botName },
-        ...(kind ? { sourceSessionId: sessionId, peer: { kind, senderBotId: request.botId, senderName: request.botName, rootRequestId: rootPostId } } : {}) };
+        ...(kind ? { sourceSessionId: sessionId, peer: { kind, senderBotId: request.botId, senderName: request.botName, rootRequestId: rootPostId, parentRequestId: requestId } } : {}) };
       if (!previous) this.insertGroupPost(groupId, post);
       if (!old?.dispatched) await this.dispatchPost(group, post);
       return this.readPost(groupId, post, true);
@@ -1639,6 +1657,45 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return row && this.group(row.group_id);
   }
 
+  imageAvailable(id: Id) {
+    try {
+      const a = this.f.attachments.messageImages([id])[0];
+      return !!a && a.mime.startsWith("image/") && existsSync(a.path);
+    } catch { return false; }
+  }
+
+  /** The durable queue must resolve both conversations again, including after a restart. */
+  chatReplyOrigin(sessionId: Id, requestId: Id, botId?: Id) {
+    assertBotsEnabled(this.store);
+    const denied = new HostError("conflict", "原消息、项目权限或收件人已变化，未发送。请回到原聊天核对。");
+    const owner = personalChatContact(this.store, sessionId);
+    const saved = this.getRequest(requestId);
+    if (!owner || botId && owner.id !== botId || !saved || saved.sourceSessionId !== sessionId || saved.group ||
+        saved.planningWorkspace || saved.direct || saved.duty) throw denied;
+    const row = this.peerProgress(this.appointmentRequest(requestId));
+    if (row.status !== "completed" || !row.sessionId || !row.result || personalChatContact(this.store, row.sessionId)?.id !== row.botId) throw denied;
+    const bot = this.bot(owner.id), who = this.bot(row.botId);
+    const source = this.requireSession(sessionId), original = this.requireSession(row.sessionId);
+    const project = this.requireLiveWorkspace(source.workspaceId);
+    for (const [actor, session] of [[bot, source], [who, original]] as const) {
+      if (!actor.enabled || !actor.taskId || actor.taskId !== session.taskId || !this.localPeerTask(actor.taskId) ||
+        session.archivedAt || session.holderRetired || session.writer !== "workbench" || !isCommon(project) && !botCanSeeProject(actor, project)) throw denied;
+    }
+    const stamp = assignmentFingerprint([sessionId, owner.id, project.id, project.path, row.id, row.botId, original.id, row.text, row.result]);
+    return { row, original, project, stamp };
+  }
+
+  private checkChatReply(request: SavedRequest, session: Session) {
+    if (!request.inReplyTo) return;
+    const { stamp, project } = this.chatReplyOrigin(request.sourceSessionId!, request.inReplyTo);
+    const bot = this.bot(request.botId);
+    if (request.replyStamp !== stamp || request.sessionId !== session.id || personalChatContact(this.store, session.id)?.id !== bot.id ||
+        !acceptsBotMessages(bot) || !this.localPeerTask(session.taskId) || session.writer !== "workbench" || session.archivedAt || session.holderRetired ||
+        (request.destination === "home" ? bot.homeSessionId !== session.id : request.destination === "new" || request.destination.sessionId !== session.id) ||
+        !isCommon(project) && !botCanSeeProject(bot, project)) throw new HostError("conflict", "收件人或原聊天已变化，未发送。");
+    validateMaterials(project, request, this.requireProfile(session.profileId), session.options.model, id => this.imageAvailable(id));
+  }
+
   /** A peer grant must still be valid when the durable inbox actually starts the receiving turn. */
   validatePeerMessage(item: SessionItem): void {
     if (item.type !== "user") return;
@@ -1646,8 +1703,9 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const id = peerRequestId || (item.id.startsWith("bot-request:") && item.id.slice("bot-request:".length));
     if (!id) return;
     const request = this.getRequest(id);
-    if (!peerRequestId && !request?.group) return;
+    if (!peerRequestId && !request?.group && !request?.inReplyTo) return;
     try {
+      if (request?.inReplyTo) this.checkChatReply(request, this.requireSession(item.sessionId));
       if (request?.group && item.id === inboxId(request.id)) this.checkGroupAccess(item.sessionId, request);
       if (!peerRequestId) return;
       if (!request?.peer || !request.sessionId || !request.sourceSessionId) throw new Error();
@@ -1768,7 +1826,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const used = this.store.db.prepare("SELECT count(*) AS count FROM studio_bot_requests WHERE json_extract(data, '$.peer.rootRequestId') = ?").get(rootRequestId) as { count: number };
       if (used.count >= 12 && !this.getRequest(id)) throw new HostError("conflict", "本条协作已达到转交上限，请汇总后交由用户继续。");
       return this.request(target.id, { id, text: raw.text, sourceSessionId: session.id, destination }, true, undefined, undefined, false,
-        { kind: raw.kind, senderBotId: bot.id, senderName: bot.name, rootRequestId });
+        { kind: raw.kind, senderBotId: bot.id, senderName: bot.name, rootRequestId, ...(previous ? { parentRequestId: previous.id } : {}) });
     });
   }
 
@@ -1840,13 +1898,14 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     throw new HostError("conflict", sent.result ?? "这条消息未能开启聊天，请重试。");
   }
 
-  async request(id: Id, raw: Record<string, unknown>, reportToSource = false, group?: GroupRequest, planningWorkspace?: Id, direct = false, peer?: BotPeerRequest, duty = false): Promise<BotRequest> {
+  async request(id: Id, raw: Record<string, unknown>, reportToSource = false, group?: GroupRequest, planningWorkspace?: Id, direct = false, peer?: BotPeerRequest, duty = false, reply?: { requestId: Id; stamp: string; validate(): void }): Promise<BotRequest> {
     const requestId = boundedText(raw.id, "请求编号", 80);
     if (!/^[\w-]+$/u.test(requestId)) throw new HostError("bad_request", "请求编号有误。");
     return this.serial(id, async () => {
       const bot = this.bot(id);
       const text = boundedText(raw.text, "消息", 20_000);
-      const attachments = (direct || group) && raw.attachments !== undefined ? raw.attachments : [];
+      reply?.validate();
+      const attachments = (direct || group || reply) && raw.attachments !== undefined ? raw.attachments : [];
       if (!Array.isArray(attachments) || attachments.some((attachment) => typeof attachment !== "string")) {
         throw new HostError("bad_request", "附件必须是图片编号列表。");
       }
@@ -1855,7 +1914,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const destination = this.destination(raw.destination);
       const previous = this.getRequest(requestId);
       if (previous) {
-        if (previous.botId !== bot.id || previous.sourceSessionId !== (source?.id ?? null) || previous.text !== text || JSON.stringify(previous.destination) !== JSON.stringify(destination) || previous.planningWorkspace !== planningWorkspace || (previous.direct === true) !== direct || (previous.duty === true) !== duty
+        if (previous.botId !== bot.id || previous.inReplyTo !== reply?.requestId || previous.replyStamp !== reply?.stamp || previous.sourceSessionId !== (source?.id ?? null) || previous.text !== text || JSON.stringify(previous.destination) !== JSON.stringify(destination) || previous.planningWorkspace !== planningWorkspace || (previous.direct === true) !== direct || (previous.duty === true) !== duty
           || JSON.stringify(previous.attachments ?? []) !== JSON.stringify(attachments)
           || JSON.stringify(previous.group) !== JSON.stringify(group) || JSON.stringify(previous.peer) !== JSON.stringify(peer)) {
           throw new HostError("conflict", "请求编号已用于另一条 Bot 消息。");
@@ -1875,7 +1934,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if (!direct && !planningWorkspace && !duty && !acceptsBotMessages(bot)) throw new HostError("conflict", "这个 Bot 已关闭接收消息。");
       if (source?.taskId && source.taskId === bot.taskId) throw new HostError("bad_request", "请在当前 Bot 会话直接发送消息。");
       const peerMentions = group && this.peerEnabled(bot);
-      const queued: SavedRequest = { id: requestId, botId: id, botName: bot.name, sourceSessionId: source?.id ?? null, destination, sessionId: null, text, createdAt: new Date().toISOString(), status: "queued", ...(reportToSource ? { reportToSource: true } : {}), ...(group ? { group } : {}), ...(peer ? { peer } : {}), ...(peerMentions ? { peerMentions: true } : {}), ...(planningWorkspace ? { planningWorkspace } : {}), ...(duty ? { duty: true } : {}), ...(direct ? { direct: true } : {}), ...(attachments.length ? { attachments } : {}) };
+      const queued: SavedRequest = { id: requestId, ...(reply ? { inReplyTo: reply.requestId, replyStamp: reply.stamp } : {}), botId: id, botName: bot.name, sourceSessionId: source?.id ?? null, destination, sessionId: null, text, createdAt: new Date().toISOString(), status: "queued", ...(reportToSource ? { reportToSource: true } : {}), ...(group ? { group } : {}), ...(peer ? { peer } : {}), ...(peerMentions ? { peerMentions: true } : {}), ...(planningWorkspace ? { planningWorkspace } : {}), ...(duty ? { duty: true } : {}), ...(direct ? { direct: true } : {}), ...(attachments.length ? { attachments } : {}) };
       this.store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, source_session_id, created_at, data) VALUES (?, ?, ?, ?, ?)").run(requestId, id, queued.sourceSessionId, queued.createdAt, JSON.stringify(queued));
       if (peer) this.publish({ type: "bots.changed" });
       return this.deliver(queued);
@@ -1966,6 +2025,77 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const acceptance = leads.requestAcceptance(request.id);
       return acceptance ? { ...request, acceptance } : request;
     });
+  }
+
+  /** Only follow recorded requests from this conversation. A chat's hosting task is never its assignment. */
+  responsibilityInteractions(kind: string, id: Id, sessionId: Id | null, visible: ReadonlySet<Id>) {
+    const session = sessionId && this.store.getSession(sessionId);
+    const source = session && session.taskId && this.store.getTask(session.taskId);
+    const group = kind === "group" && this.groups().find(g => g.id === id);
+    if (!group && (!session || !source || source.archivedAt || source.remote || session.archivedAt || session.holderRetired ||
+      session.runtime === "remote" || session.writer !== "workbench" || (kind === "bot" ? personalChatContact(this.store, session.id)?.id !== id ||
+        !this.localPeerTask(source.id) : kind !== "task" || source.id !== id || !!source.botId))) return [];
+    const leads = new BotLeadStore(this.store);
+    const list = (sql: string, key: string) => (this.store.db.prepare("SELECT * FROM studio_bot_requests WHERE " + sql + " ORDER BY created_at DESC LIMIT 100")
+      .all(key) as unknown as RequestRow[]).map(row => this.fromRequestRow(row));
+    const rows = group ? list("json_extract(data,'$.group.groupId')=? AND json_extract(data,'$.peer') IS NOT NULL", id)
+      : list("source_session_id=? AND json_extract(data,'$.group') IS NULL", sessionId!);
+    const byId = new Map<Id, SavedRequest>();
+    for (const r of rows) if (!r.duty && !r.direct && !r.planningWorkspace) byId.set(r.id, r);
+    if (!group) {
+      // The next request may have a different source session. Require both the parent id and the original peer thread.
+      const roots = [...new Set([...byId.values()].flatMap(r => r.peer ? [r.peer.rootRequestId] : []))];
+      if (roots.length) {
+        const more = list("json_extract(data,'$.peer.rootRequestId') IN (SELECT value FROM json_each(?)) AND json_extract(data,'$.group') IS NULL", JSON.stringify(roots));
+        for (const r of more.reverse()) {
+          const parent = r.peer?.parentRequestId && byId.get(r.peer.parentRequestId);
+          if (parent && parent.peer?.rootRequestId === r.peer?.rootRequestId && parent.sessionId && parent.sessionId === r.sourceSessionId &&
+            parent.botId === r.peer?.senderBotId && !r.duty && !r.planningWorkspace) byId.set(r.id, r);
+        }
+      }
+    }
+    const actor = (botId: Id, name: string) => ({ id: botId, name, avatar: this.findBot(botId)?.avatar });
+    const worker = this.store.db.prepare("SELECT task_id FROM studio_bot_workers WHERE request_id=?");
+    return [...byId.values()].flatMap(r => {
+      if (group && (!r.peer || !group.memberIds.includes(r.peer.senderBotId) || !group.memberIds.includes(r.botId))) return [];
+      const row = this.peerProgress(this.status(r));
+      const task = leads.requestAcceptance(row.id)?.taskId ?? (worker.get(row.id) as { task_id: Id } | undefined)?.task_id;
+      const chat = !group && row.sessionId && this.store.getSession(row.sessionId);
+      const parent = row.peer?.parentRequestId && byId.get(row.peer.parentRequestId);
+      const sender = row.peer ? actor(row.peer.senderBotId, row.peer.senderName) :
+        kind === "bot" ? actor(id, this.findBot(id)?.name ?? "原机器人") : undefined;
+      return [{ id: row.id, groupId: group ? group.id : undefined, createdAt: row.createdAt, text: row.text, recipient: actor(row.botId, row.botName), sender,
+        parentId: parent && parent.sessionId && parent.sessionId === row.sourceSessionId && parent.botId === sender?.id ? parent.id : undefined,
+        workId: task && visible.has(task) ? task : undefined,
+        conversation: chat && !chat.archivedAt && !chat.holderRetired && chat.runtime !== "remote" && chat.taskId && this.store.getTask(chat.taskId)?.botId === row.botId
+          ? { taskId: chat.taskId, sessionId: chat.id } : undefined,
+        result: row.result, status: row.status === "completed" && row.result ? "已回复" : row.status === "failed" ? "失败" :
+          row.status === "stopped" ? "已停止" : row.peerStage === "accepted" ? "已接手" : row.peerStage === "progress" ? "进行中" : "待回复" }];
+    });
+  }
+
+  recentChatReplies(sessionId: Id, offset: number, limit: number) {
+    const { bot } = this.work.caller(sessionId);
+    const session = this.requireSession(sessionId);
+    const workspace = this.requireLiveWorkspace(session.workspaceId);
+    if (!bot.enabled || !isCommon(workspace) && !botCanSeeProject(bot, workspace))
+      throw new HostError("read_only", "当前会话已失去原项目访问权限。");
+    const rows = this.requests(sessionId).filter((r: SavedRequest) => !r.group && !r.direct && !r.planningWorkspace && !r.duty && !r.reportToSource && !r.peer);
+    const latest = rows[0];
+    // sendBotRequests gives each explicit recipient the same operation UUID with a numeric suffix.
+    const batch = latest && /^([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})-\d+$/iu.exec(latest.id)?.[1];
+    const replies = rows.filter(r => batch ? r.id.startsWith(batch + "-") && /^\d+$/u.test(r.id.slice(batch.length + 1)) : r.id === latest?.id)
+      .reverse().map(r => {
+        const peer = this.findBot(r.botId);
+        const chat = r.sessionId && this.store.getSession(r.sessionId);
+        if (!peer?.enabled || !peer.taskId || !this.localPeerTask(peer.taskId) || !isCommon(workspace) && !botCanSeeProject(peer, workspace) ||
+            chat && (chat.archivedAt || chat.runtime === "remote" || chat.holderRetired || chat.taskId !== peer.taskId) || !chat && r.status === "completed")
+          throw new HostError("read_only", "原请求的机器人、会话或项目范围已变化，请核对原消息。");
+        return { requestId: r.id, name: r.botName, question: r.text, status: r.status, reply: r.status === "completed" ? this.replyText(r) : undefined };
+      });
+    const page = textPage(JSON.stringify(replies), offset, limit);
+    if (latest) recordReferenceRead(this.store, sessionId, "bot", latest.id, page.text);
+    return { ...page, batch: batch ?? latest?.id, count: replies.length };
   }
 
   private peerProgress(request: BotRequest): BotRequest {
@@ -2170,6 +2300,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       }
       this.store.db.prepare("UPDATE studio_bot_requests SET session_id = ? WHERE id = ?").run(session.id, request.id);
       request = { ...request, sessionId: session.id };
+      this.checkChatReply(request, session);
       if (request.direct) {
         await this.f.sessions.inbox.put(session.id, request.text, undefined, messageId, { fromPerson: true, afterTurn: true, images });
         return this.settled({ ...request, status: "completed" });

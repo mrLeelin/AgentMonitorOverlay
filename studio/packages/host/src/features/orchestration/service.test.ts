@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { saveAssignment } from "../../store/task-dispatch-route.js";
 import { saveTaskExecutor } from "../botdata/data.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership } from "../../store/task-ownership.js";
-import { GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
+import { DELIVERY_MODE_PREFIX, GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
 import { requiredDeliveryTools } from "../../runtime/delivery-tools.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
@@ -374,15 +374,18 @@ describe("test fixture evidence", () => {
     expect(api.review(manager.id, next.id, true, "增量核对")).toMatchObject({ state: "accepted" });
   }, 30_000);
 
-  it.each([true, false])("flags incompatible accepted versions only for the same checkout before final review (same=%s)", same => {
+  it.each([true, false])("compares only the same task inputs in a checkout before final review (same=%s)", same => {
     delivery();
     const lead = task("主控", true), manager = session(lead), a = task("实现", false, lead.id), b = task("复核", false, lead.id);
     const api = service.orchestration;
     let version = "head/one";
-    if (!same) api.verifyWorktrees = current => !current.lead ? [{ taskId: current.id, sessionId: current.id, cwd: join(folder, current.id), baseCommit: "head" }] : undefined;
-    api.currentTestSnapshot = () => ({ version, changedPaths: ["Panel.cs"] });
-    api.currentTestVersion = () => version;
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: folder, windowsHide: true });
+    git("init", "-q");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture");
+    setTaskOwnership(store, a.id, { ownedPaths: ["Panel.cs"] });
+    setTaskOwnership(store, b.id, { ownedPaths: [same ? "Panel.cs" : "Sound.cs"] });
     const accept = (owner: Task) => {
+      writeFileSync(join(folder, owner === a || same ? "Panel.cs" : "Sound.cs"), version);
       const r = api.submit(session(owner).id, "核对", "复核", { testScope: "isolated", acceptanceChecks: [{ ...check, testEvidence: evidence }] });
       return api.review(manager.id, r.id, true, "已查");
     };
@@ -397,14 +400,14 @@ describe("test fixture evidence", () => {
     if (same) {
       expect(receipt).toMatchObject({ followUp: { blocker: expect.stringContaining("实测版本不一致") } });
       expect(JSON.stringify(receipt)).toContain(firstResult.id);
-      expect(() => api.submit(manager.id, "汇总", "核对", { acceptanceChecks: [check] })).toThrow(/同一工作树的实测版本/);
+      expect(() => api.submit(manager.id, "汇总", "核对", { acceptanceChecks: [check] })).toThrow(/Panel.cs.*实测版本/);
       expect(api.results(lead.id)).toHaveLength(0);
       for (const child of [a, b]) expect(api.results(child.id).at(-1)?.state).toBe("accepted");
-    }
+    } else expect(api.submit(manager.id, "汇总", "核对", { acceptanceChecks: [check] }).includedResultIds).toEqual([firstResult.id, secondResult.id].sort());
     expect(scan).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
-  it.each([false, true])("pins scoped diffs in the assigned checkout and detects sibling changes before accepting a summary (managed=%s)", managed => {
+  it.each([false, true])("lets the person accept a local summary despite older whole-checkout evidence (managed=%s)", async managed => {
     delivery();
     const lead = task("主控", true), manager = session(lead), child = task("显示", false, lead.id), worker = session(child);
     const api = service.orchestration;
@@ -419,11 +422,102 @@ describe("test fixture evidence", () => {
     expect(api.review(manager.id, result.id, true, "通过").state).toBe("accepted");
     const root = api.submit(manager.id, "汇总", "逐项核对", { acceptanceChecks: [check] });
     version = "head/sibling-edit";
-    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/复测.*head\/first.*head\/sibling-edit/);
-    api.currentTestVersion = () => undefined;
-    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/无法读取.*已保留交付/);
-    expect(api.results(lead.id).at(-1)).toMatchObject({ id: root.id, state: "submitted" });
+    api.prepareTestSnapshot = vi.fn(async () => { throw new Error("no workspace scan for a user review"); });
+    await expect(api.reviewByUserAsync(lead.id, root.id, true, "通过")).resolves.toMatchObject({ id: root.id, state: "accepted", reviewedBy: "user" });
+    expect(api.prepareTestSnapshot).not.toHaveBeenCalled();
   });
+
+  it("accepts the exact personal delivery despite workspace drift while refusing a superseded result and a changed run receipt", async () => {
+    delivery();
+    const api = service.orchestration, card = task("离线计算器"), worker = session(card);
+    store.setKv(DELIVERY_MODE_PREFIX + card.id, "personal:strict");
+    api.currentTestSnapshot = () => ({ version: "head/first", changedPaths: ["calculator.html", "other.ts"] });
+    const submit = () => api.submit(worker.id, "计算器", "自测", { testScope: "isolated", acceptanceChecks: [{ ...check, testEvidence: evidence }] });
+    const first = submit();
+    api.reviewByUser(card.id, first.id, false, "增加平方根");
+    const second = submit();
+    api.currentTestVersion = vi.fn(() => "head/other");
+    api.prepareTestSnapshot = vi.fn(async () => { throw new Error("unrelated scan"); });
+    await expect(api.reviewByUserAsync(card.id, first.id, true, "同意")).rejects.toThrow(/最新/);
+    await expect(api.reviewByUserAsync(card.id, second.id, true, "同意")).resolves.toMatchObject({ state: "accepted", reviewedBy: "user", id: second.id });
+    expect(store.getTask(card.id)?.column).toBe("done");
+    expect(api.prepareTestSnapshot).not.toHaveBeenCalled();
+    expect(api.currentTestVersion).not.toHaveBeenCalled();
+    const build = task("构建"), builder = session(build);
+    store.setKv(DELIVERY_MODE_PREFIX + build.id, "personal:strict");
+    api.checkResourceRun = () => ({ project: folder, version: "build/1", method: "build", entry: "ui", sampleVersion: "1", environment: "test" });
+    const receipt = api.submit(builder.id, "构建", "核对", { acceptanceChecks: [{ ...check, testEvidence: {
+      ...evidence, receipt: { provider: "build", runId: "91661e14-ca55-469d-bc20-1ca6a4396a3d" },
+    } }] });
+    expect(() => api.reviewByUser(build.id, receipt.id, true, "通过")).toThrow(/夹具已变化/);
+  });
+
+  it("rechecks only assigned, edited, linked and explicitly tested files during background AI review", async () => {
+    delivery();
+    const api = service.orchestration, lead = task("主控", true), manager = session(lead), child = task("交付", false, lead.id), worker = session(child);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: folder, windowsHide: true });
+    const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+    git("init", "-q");
+    write(".gitignore", "studio.db*\ncommon/\nfixture.dat\n");
+    mkdirSync(join(folder, "ui"));
+    write("ui/view.ts", "initial");
+    write("other.ts", "initial");
+    git("add", ".gitignore", "ui/view.ts", "other.ts");
+    git("commit", "-qm", "fixture");
+    write("other.ts", "already dirty");
+    write("fixture.dat", "test");
+    write("ui/view.ts", "mine");
+    write("index.html", "page");
+    write("script.ts", "used");
+    store.appendItem({ id: "edit-file", sessionId: worker.id, createdAt: new Date().toISOString(), type: "tool", name: "edit", kind: "edit", status: "completed", summary: "修改脚本",
+      files: [{ path: join(folder, "script.ts"), change: "add", added: 1, removed: 0 }] });
+    setTaskOwnership(store, child.id, { ownedPaths: ["ui"] });
+    const result = await api.submitAsync(worker.id, "[入口](index.html)", "实测", { testScope: "isolated",
+      acceptanceChecks: [{ ...check, testEvidence: { ...evidence, paths: ["fixture.dat"] } }] }, async () => undefined);
+    expect(result.acceptanceChecks?.[0]?.testEvidence?.source?.scope?.map(file => file.path)).toEqual(["fixture.dat", "index.html", "script.ts", "ui"]);
+    const accept = () => api.reviewAsync(manager.id, result.id, true, "通过");
+    write("other.ts", "sibling commit");
+    git("add", "other.ts");
+    git("commit", "-qm", "other change");
+    write("ui-sibling.txt", "unrelated");
+    write("ui/extra.ts", "new");
+    await expect(accept()).rejects.toThrow(/复测.*ui/);
+    unlinkSync(join(folder, "ui/extra.ts"));
+    write("fixture.dat", "new fixture");
+    await expect(accept()).rejects.toThrow(/复测.*fixture.dat/);
+    write("fixture.dat", "test");
+    unlinkSync(join(folder, "index.html"));
+    await expect(accept()).rejects.toThrow(/复测.*index.html/);
+    write("index.html", "page");
+    write("script.ts", "new");
+    await expect(accept()).rejects.toThrow(/复测.*script.ts/);
+    write("script.ts", "used");
+    git("add", "ui/view.ts");
+    await expect(accept()).rejects.toThrow(/复测.*ui/);
+    git("restore", "--staged", "--", "ui/view.ts");
+    await expect(accept()).resolves.toMatchObject({ state: "accepted", reviewedBy: "manager" });
+  }, 30_000);
+
+  it("pins the same checkout's accepted implementation for a read-only verifier", async () => {
+    delivery();
+    const api = service.orchestration, lead = task("主控", true), manager = session(lead);
+    const build = task("实现", false, lead.id), verify = task("复核", false, lead.id);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: folder, windowsHide: true });
+    git("init", "-q");
+    git("commit", "--allow-empty", "-qm", "fixture");
+    setTaskOwnership(store, build.id, { ownedPaths: ["panel.cs"] });
+    writeFileSync(join(folder, "panel.cs"), "v1");
+    const result = api.submit(session(build).id, "实现", "检查", { acceptanceChecks: [check] });
+    api.review(manager.id, result.id, true, "通过");
+    service.sharedContext.setPrerequisites(verify.id, [result.id]);
+    const review = api.submit(session(verify).id, "复核", "检查", { testScope: "isolated", acceptanceChecks: [{ ...check, testEvidence: evidence }] });
+    expect(review.acceptanceChecks?.[0]?.testEvidence?.source?.scope?.map(pin => pin.path)).toEqual(["panel.cs"]);
+    writeFileSync(join(folder, "panel.cs"), "v2");
+    expect(() => api.review(manager.id, review.id, true, "通过")).toThrow(/复测.*panel.cs/);
+    writeFileSync(join(folder, "panel.cs"), "v1");
+    writeFileSync(join(folder, "other.cs"), "unrelated");
+    expect(api.review(manager.id, review.id, true, "核对通过").state).toBe("accepted");
+  }, 30_000);
 
   it("blocks missing evidence, repeated inputs and a forced display, then delivers the two observations in place", async () => {
     delivery();
@@ -1368,7 +1462,9 @@ describe("managed delivery workflow", () => {
     }));
     const returned = service.orchestration.review(audioSession.id, first.id, false, "去掉爆音");
     expect(returned.state).toBe("returned");
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(coinSession.id, expect.stringContaining("去掉爆音"), undefined, `i-${first.id}-return`, { purpose: "work", communication: { kind: "revision" } }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(coinSession.id, expect.stringContaining("去掉爆音"), undefined, `i-${first.id}-return`, {
+      purpose: "work", communication: { kind: "revision", deliveryReturn: { by: "manager", version: 1, review: "去掉爆音" } },
+    }));
     const second = service.orchestration.submit(coinSession.id, "修复投币音效", "试听无爆音，时长0.3秒", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.review(audioSession.id, first.id, true, "通过")).toThrow(/最新/);
     service.orchestration.review(audioSession.id, second.id, true, "试听通过");

@@ -23,6 +23,22 @@ const visibleText = (text: string) => text.replace(pastedOrCode, "").split(/\r?\
   .filter((line) => !/^\s*>/u.test(line) && !credential.test(line)).join("\n").trim();
 const spaces = (text: string) => text.replace(/\s+/gu, " ").trim();
 
+const declineMemory = /(?:不要|不用|无需|禁止|别|不必|请勿|不允许|不)(?:再|把.{0,30})?(?:记住|记录|保存|记忆|记下来|写入|留存)|仅限本次|只在本次|不进长期记忆/iu;
+
+/** A standalone instruction in the bot's personal home chat. Never interpret quotes, agent output or a forwarded letter. */
+export function directMemoryText(input: string) {
+  const text = input.trim();
+  if (declineMemory.test(text) || /[?？]$/u.test(text)) return;
+  const match = /^(?:请(?:你)?|帮我|请帮我)?(?:记住|记一下|记下来|记入长期记忆)(?:[，,、：:\s]+|(?=我(?:喜欢|习惯|希望|偏好|不喜欢)))(.+)$/su.exec(text);
+  if (!match) return;
+  const note = match[1]!.trim();
+  if (credential.test(note) || /(?:密钥|密码|私钥|口令|令牌|验证码|\b(?:password|api[ _-]?key|access[ _-]?token|authorization|secret)\b)/iu.test(note))
+    return { error: "未保存。长期记忆不能包含凭据或验证码。" };
+  if (!note || note.length > 600 || /[\r\n\p{Cc}]/u.test(note) || note !== visibleText(note) || /^(?:[>#]|[-+*]\s)/u.test(note))
+    return { error: "未保存。请用一行不超过 600 字的文字说明要记住的内容。" };
+  return { note };
+}
+
 function collectSources(store: Store, bot: StudioBot, startedAt: string): Source[] {
   if (!bot.taskId) return [];
   const rows = store.db.prepare(`SELECT i.body FROM sessions s JOIN items i ON i.session_id = s.id
@@ -36,7 +52,7 @@ function collectSources(store: Store, bot: StudioBot, startedAt: string): Source
     const item = JSON.parse(body) as UserItem;
     if (!direct(item)) continue;
     const user = visibleText(splitRoleUpdate(item.text).text).slice(0, 1200);
-    if (!user) continue;
+    if (!user || declineMemory.test(user) || directMemoryText(user)?.error) continue;
     const turnId = item.raw?.turnId;
     const replyKey = `${item.sessionId}:${turnId}`;
     let reply: string | undefined;

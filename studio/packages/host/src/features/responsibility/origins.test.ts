@@ -48,14 +48,14 @@ it("keeps empty, main and temporary chat tickets on their bot without turning bo
   expect(host.bots.chats(bot.id)).toEqual([]);
   expect(contacts(store).get(blank.taskId)?.origin).toEqual({ kind: "bot", id: bot.id });
   const main = await host.bots.home(bot.id);
-  const fromMenu = ticket(main.id);
+  const fromMenu = { ...ticket(main.id), title: "主聊天交办" };
   const menu = await host.botLeads.appointFromUi(fromMenu);
   expect(await host.botLeads.appointFromUi(fromMenu)).toEqual(menu);
   const temporary = await host.bots.newChat(bot.id, { id: "temporary", text: "整理本次讨论" });
   await vi.waitFor(() => expect(store.getSession(temporary.id)?.status).toBe("idle"));
-  const excerpt = await host.botLeads.appointFromUi({ ...ticket(temporary.id), firstMessage: "只引用这一段" });
+  const excerpt = await host.botLeads.appointFromUi({ ...ticket(temporary.id), title: "临时聊天交办", firstMessage: "只引用这一段" });
   expect(host.botLeads.currentTerm(excerpt.taskId)?.handoff).not.toContain("整理本次讨论");
-  const board = await host.botLeads.appointFromUi({ ...ticket(null), originChat: undefined });
+  const board = await host.botLeads.appointFromUi({ ...ticket(null), title: "看板任命", originChat: undefined });
   expect(view("task", board.taskId)[0]?.origin).toMatchObject({ kind: "task", id: board.taskId });
   await stop(); boot();
   const jobs = view("bot", bot.id);

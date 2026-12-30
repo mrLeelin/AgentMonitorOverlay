@@ -87,7 +87,8 @@ export function requestHistory(store: Store, taskIds: Id[]): ResponsibilityRecei
 }
 
 export function bindAction(task: Task, s: Session, path: string, request: ResponsibilityRequest): ResponsibilityAction {
-  return { taskId: task.id, request, revision: revision([path, s.id, s.taskId, s.workspaceId, s.runtime, s.runtimeRef, s.profileId, s.writer, s.cwd, s.options, request]) };
+  const model = { profileId: s.profileId, options: { model: s.options.model, effort: s.options.effort, fast: s.options.fast } };
+  return { taskId: task.id, request, model, revision: revision([path, s.id, s.taskId, s.workspaceId, s.runtime, s.runtimeRef, s.profileId, s.writer, s.cwd, s.options, request]) };
 }
 
 export type ResponseHost = FeatureHost<"orchestration" | "sessions"> & { taskFiles: Pick<ReturnType<typeof taskFileActions>, "operation"> };

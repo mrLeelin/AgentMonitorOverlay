@@ -107,6 +107,15 @@ it("keeps scoped submission and review responsive and checks dirty files again w
   expect(accepted.state).toBe("accepted");
 }, 30_000);
 
+it("does not turn another writer's first file into the input of a clean local review", async () => {
+  const { submit } = scopedWorker();
+  const result = await submit();
+  expect(result.acceptanceChecks?.[0]?.testEvidence?.source?.scope).toEqual([]);
+  expect(result.acceptanceChecks?.[0]?.detail).toContain("独立核对验证证据");
+  writeFileSync(join(alpha.path, "other.txt"), "unrelated");
+  await expect(service.orchestration.reviewAsync(leadSession.id, result.id, true, "核对通过")).resolves.toMatchObject({ state: "accepted" });
+}, 15_000);
+
 it("rejects a changed HEAD or worker failure before saving scoped evidence", async () => {
   const { task, submit } = scopedWorker();
   const api = service.orchestration, prepare = api.prepareTestSnapshot!;

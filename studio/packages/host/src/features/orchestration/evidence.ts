@@ -10,13 +10,14 @@ const MAX_RECEIPTS = 64;
 export const RESULT_SECTIONS = ["brief", "check", "summary", "verification", "review", "acceptanceChecks", "overview", "evidence", "worktrees", "full", "all"] as const;
 type Section = typeof RESULT_SECTIONS[number];
 export type ResultRead = { sessionId?: Id; section?: Section; checkIndex?: number; offset?: number; limit?: number; refresh?: boolean };
-type Receipt = { id: Id; revision: string; pages: Record<string, number>; complete: string[] };
+type ReadProgress = { pages: Record<string, number>; complete: string[] };
+type Receipt = ReadProgress & { id: Id; revision: string; turn?: ReadProgress & { id: Id } };
 
 // Per-file hints are for git_history, not part of verification or of an identical resubmission.
 function evidenceCheck(check: TaskAcceptanceCheck) {
   const source = check.testEvidence?.source;
-  if (!check.testEvidence || !source?.fileDigests) return check;
-  return { ...check, testEvidence: { ...check.testEvidence, source: { ...source, changedPaths: source.changedPaths.slice(0, 100), fileDigests: undefined } } };
+  if (!check.testEvidence || !source?.fileDigests && !source?.scope) return check;
+  return { ...check, testEvidence: { ...check.testEvidence, source: { ...source, changedPaths: source.changedPaths.slice(0, 100), fileDigests: undefined, scope: undefined } } };
 }
 
 export function evidenceChecks(rows: TaskAcceptanceCheck[] | undefined) {
@@ -70,18 +71,22 @@ function currentReceipt(store: Store, session: Session, result: TaskResult) {
 }
 
 // A broken cache should cause a fresh read, never a permanent block on reviewing the delivery.
+function validProgress(row: ReadProgress) {
+  return Array.isArray(row?.complete) && row.complete.every((s: unknown) => typeof s === "string") &&
+    row.pages && typeof row.pages === "object" && !Array.isArray(row.pages) &&
+    Object.values(row.pages).every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+}
 function readReceipts(store: Store, key: string): Receipt[] {
   try {
     const rows = JSON.parse(store.getKv(key)?.value ?? "[]");
     if (Array.isArray(rows)) return rows.slice(0, MAX_RECEIPTS).filter(row =>
-      typeof row?.id === "string" && typeof row.revision === "string" && Array.isArray(row.complete) &&
-      row.complete.every((s: unknown) => typeof s === "string") && row.pages && typeof row.pages === "object" && !Array.isArray(row.pages) &&
-      Object.values(row.pages).every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0));
+      typeof row?.id === "string" && typeof row.revision === "string" && validProgress(row) &&
+      (!row.turn || typeof row.turn.id === "string" && validProgress(row.turn)));
   } catch { /* Discard invalid receipt data. The original result remains authoritative. */ }
   return [];
 }
 
-function needed(result: TaskResult, receipt?: Receipt) {
+function needed(result: TaskResult, receipt?: ReadProgress) {
   const seen = new Set(receipt?.complete);
   if (seen.has("full") || seen.has("evidence") || seen.has("inline")) return [];
   const missing: string[] = [];
@@ -176,18 +181,43 @@ export function modelEvidencePage(store: Store, result: TaskResult, options: Res
   const body = reused ? JSON.stringify({ id: result.id, state: result.state, alreadyProvided: key, refresh: true })
     : brief?.text ?? resultText(result, section, index);
   const page = textPage(body, offset, options.limit ?? defaultLimit);
-  if (receipt && !reused && !prior.includes(key) && offset <= (receipt.value.pages[key] ?? 0)) {
+  // A previous turn's cache can avoid rereading evidence for review. It cannot make a preview a work turn.
+  const advance = (progress: ReadProgress) => {
+    if (progress.complete.includes(key) || offset > (progress.pages[key] ?? 0)) return;
     const end = offset + page.text.length;
     if (end === body.length) {
-      receipt.value.complete = [...new Set([...prior, key, ...brief?.included ?? []])];
-      delete receipt.value.pages[key];
-    } else if (end > (receipt.value.pages[key] ?? 0)) receipt.value.pages[key] = end;
+      progress.complete = [...new Set([...progress.complete, key, ...brief?.included ?? []])];
+      delete progress.pages[key];
+    } else if (end > (progress.pages[key] ?? 0)) progress.pages[key] = end;
+  };
+  if (receipt && session && !reused) {
+    advance(receipt.value);
+    if (result.state === "submitted" && result.managerTaskId === session.taskId) {
+      const [turn] = store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
+      if (turn?.type === "turn" && turn.state === "running" && turn.messagePurpose === "notification") {
+        if (receipt.value.turn?.id !== turn.id) receipt.value.turn = { id: turn.id, pages: {}, complete: [] };
+        advance(receipt.value.turn);
+      }
+    }
     receipt.save();
   }
   const missing = result.state === "submitted" && receipt ? needed(result, receipt.value) : undefined;
   return { ...page, section, ...(index ? { checkIndex: index } : {}), ...(reused ? { reused: true } : {}),
     ...(archived ? { note: "该版已处理。核对完整证据用 evidence 加 refresh:true。" } : {}),
     ...(missing ? { missing } : {}) };
+}
+
+export function previewReviewTurn(store: Store, session: Session, result: TaskResult) {
+  const [turn] = store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
+  if (turn?.type !== "turn" || turn.state !== "running" || turn.messagePurpose !== "notification" || result.managerTaskId !== session.taskId) return;
+  const progress = currentReceipt(store, session, result).value.turn;
+  if (progress?.id !== turn.id || needed(result, progress).length) return;
+  const inputs = store.db.prepare("SELECT id FROM communication_events WHERE session_id=? AND turn_item_id=? AND kind='mail' AND event='input'").all(session.id, turn.id) as { id: string }[];
+  if (inputs.some(({ id }) => {
+    const input = store.getItem(id);
+    return input?.type === "user" && !input.delivery && !input.queueCancelled && !input.fromPerson && input.sessionId === session.id &&
+      input.messagePurpose === "notification" && input.communication?.kind === "mail" && input.communication.sender === result.sessionId;
+  })) return turn.id;
 }
 
 export function assertEvidenceProvided(store: Store, session: Session, result: TaskResult) {

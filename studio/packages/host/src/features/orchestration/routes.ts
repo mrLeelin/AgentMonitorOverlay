@@ -1,6 +1,7 @@
 import type { HostService } from "../../service.js";
 import type { SubmissionInput } from "./service.js";
 import { HostError } from "../../core/shared.js";
+import { knownImageInput } from "../../runtime/deepseek/vision.js";
 import { route, obj, type Route } from "../../http/route.js";
 
 export function orchestrationRoutes(service: HostService): Route[] {
@@ -46,12 +47,29 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const checks = await service.orchestration.verifiedChecks?.(page.result.taskId, page.result.id, report.documentId);
       return checks ? { ...page, verifiedAcceptanceChecks: checks } : page;
     }),
+    route("GET /api/tasks/:id/workflow/return-target/:resultId", ({ params }) => service.orchestration.returnTarget(params.id!, params.resultId!)),
     route("POST /api/tasks/:id/workflow/user-review", ({ params, body }) => {
       const input = obj(body);
       if (typeof input.accept !== "boolean") throw new HostError("bad_request", "accept 必须是布尔值。");
       if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。");
-      const check = input.accept && input.dependentIds !== undefined ? () => service.orchestration.assertDependentPreview(params.id!, input.dependentIds) : undefined;
-      return service.orchestration.reviewByUserAsync(params.id!, String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined, undefined, input.continuationIds, check);
+      const taskId = params.id!, resultId = String(input.resultId ?? "");
+      const check = input.accept && input.dependentIds !== undefined ? () => service.orchestration.assertDependentPreview(taskId, input.dependentIds) : undefined;
+      let images;
+      if (input.returnRevision !== undefined || input.attachments !== undefined) {
+        const target = service.orchestration.returnTarget(taskId, resultId);
+        if (input.accept || target.team || target.revision !== input.returnRevision)
+          throw new HostError("conflict", "接收人、执行目录或交付已变化，请重新查看退回去向。");
+        const ids = input.attachments ?? [];
+        if (!Array.isArray(ids) || ids.length > 10 || new Set(ids).size !== ids.length ||
+            ids.some(id => typeof id !== "string" || !service.bots.imageAvailable(id)))
+          throw new HostError("bad_request", "请核对退回图片，最多 10 张。");
+        if (ids.length) {
+          const profile = service.requireProfile(target.model.profileId);
+          if (knownImageInput(target.model.options.model || profile.model || "") === false) throw new HostError("bad_request", "当前执行模型无法接收图片。");
+          images = { workspaceId: service.requireTask(taskId).workspaceId, ids };
+        }
+      }
+      return service.orchestration.reviewByUserAsync(taskId, resultId, input.accept, input.review, input.contextExplanation as string | undefined, images, input.continuationIds, check);
     }),
     route("POST /api/tasks/:id/workflow/retry-notice", async ({ params, body }) => { await service.orchestration.retry(params.id!, String(obj(body).noticeId ?? "")); return { ok: true }; }),
     route("POST /api/tasks/:id/workflow/submit", ({ params, body }) => {

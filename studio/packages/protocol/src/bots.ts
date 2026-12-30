@@ -171,6 +171,8 @@ export interface BotPeerRequest {
   senderName: string;
   /** Correlates messages that were delivered as part of a single peer conversation. */
   rootRequestId: Id;
+  /** Exact incoming request this question continues. Never inferred from matching names. */
+  parentRequestId?: Id;
 }
 
 /** Display and routing metadata stored with the inbox item, independent of model-visible prose. */
@@ -180,6 +182,7 @@ export type BotLetter =
 
 export interface BotRequest {
   id: Id;
+  inReplyTo?: Id;
   botId: Id;
   botName: string;
   sourceSessionId: Id | null;
@@ -199,6 +202,12 @@ export interface BotRequest {
   reportToSource?: boolean;
   reported?: boolean;
 }
+
+export interface BotReplyInput {
+  sessionId: Id; requestId: Id; operationId: Id; text: string; attachments: Id[]; quote: boolean;
+  target: { kind: "original" } | { kind: "bot"; botId: Id } | { kind: "task"; taskId: Id; revision: string };
+}
+export interface BotReplyReceipt { queued: boolean; taskId?: Id; sessionId?: Id; requestId?: Id }
 
 export interface BotRouteInput {
   id: Id;
@@ -481,6 +490,7 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "POST /api/bots/:id/home": { req: { reset?: boolean }; res: Session };
   "POST /api/bots/:id/chat": { req: Pick<BotRouteInput, "id" | "text"> & { attachments?: Id[] }; res: Session };
   "POST /api/bots/:id/requests": { req: BotRouteInput; res: BotRequest };
+  "POST /api/bots/:id/reply": { req: BotReplyInput; res: BotReplyReceipt };
   "GET /api/bot-requests": { req: void; res: BotRequest[] };
   "GET /api/bot-folders": { req: void; res: BotFolder[] };
   "POST /api/bot-folders": { req: BotFolderChange; res: BotFolder[] };

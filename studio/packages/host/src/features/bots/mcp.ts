@@ -84,9 +84,13 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: (args) => write(caller, (c) => service.bots.peerCandidates(c.sessionId, args.forWorkItem === true)),
   }, {
     name: "bot_read_message", title: "读取机器人协作消息", readOnly: true, autoApprove: true,
-    description: "Read a delivered question or reply by itemId. For quoted group history include its part number. Use offset/limit or follow nextOffset. Check the original for omitted constraints or evidence.",
-    inputSchema: { itemId: z.string().max(120), part: z.number().int().positive().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(6000).optional() },
-    run: args => write(caller, c => service.bots.readMessage(c.sessionId, String(args.itemId), args.offset as number | undefined, args.limit as number | undefined, args.part as number | undefined)),
+    description: "Read a delivered question or reply by itemId. In the current personal home chat, use recentReplies=true to retrieve the latest direct @ batch, before summarizing its actual replies. Never ask again for a summary. For quoted group history include its part number. Use offset/limit or follow nextOffset.",
+    inputSchema: { itemId: z.string().max(120).optional(), recentReplies: z.boolean().optional(), part: z.number().int().positive().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(6000).optional() },
+    run: args => write(caller, c => {
+      if (args.recentReplies === true && !args.itemId && !args.part) return service.bots.recentChatReplies(c.sessionId, Number(args.offset ?? 0), Number(args.limit ?? 6000));
+      if (!args.itemId || args.recentReplies) throw new HostError("bad_request", "请指定一条消息或读取本轮协作回复。");
+      return service.bots.readMessage(c.sessionId, String(args.itemId), args.offset as number | undefined, args.limit as number | undefined, args.part as number | undefined);
+    }),
   }, {
     name: "bot_contact", title: "向 Bot 提问", readOnly: false, autoApprove: true,
     description: "Ask a peer from bot_peers. Put the question and constraints first (200 characters shown, rest on demand). For deliverables use lead dispatch. Group questions stay in the room. Direct chats default to home. Replies arrive asynchronously. Do not poll.",
@@ -203,21 +207,20 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
         cards: cards.map(({ follow, sourceSessionId, sourceItemId, executionSessionId, ...card }) => ({ ...card, ...(follow ? { follow: { id: follow.id, when: follow.when, state: follow.state, report: follow.report } } : {}) })) };
     }),
   } satisfies AmoTool, {
-    name: "bot_work_follow", title: "设置任务提醒", readOnly: false, autoApprove: true,
-    description: "From a direct request in your local home chat, follow a visible task found with bot_work_find. Trigger once on review, formal acceptance (accepted), board completion (done) or a change of status. For a particular milestone choose that child card. Optional item is your open item number. Stop by followId only when the person cancels the reminder. This never pauses the task or starts another task.",
-    inputSchema: { taskId: z.string().min(1).max(200).optional(), when: z.enum(["review", "accepted", "done", "change"]).optional(),
-      item: z.number().int().positive().optional(), stopFollowId: z.string().min(1).max(200).optional() },
+    name: "bot_work_follow", title: "停止已有任务提醒", readOnly: false, autoApprove: true,
+    description: "Only cancel an existing legacy followId explicitly requested by the person. Approvals, questions and deliveries already return through the original conversation.",
+    inputSchema: { stopFollowId: z.string().min(1).max(200) },
     run: (args) => write(caller, c => {
-      const { bot, message } = service.bots.work.caller(c.sessionId);
-      const f = args.stopFollowId ? service.bots.work.action(bot.id, String(args.stopFollowId), "stop")
-        : service.bots.work.follow(bot.id, { taskId: args.taskId, when: args.when, sessionId: c.sessionId, itemId: args.item }, message.id);
+      const { bot } = service.bots.work.caller(c.sessionId);
+      if (typeof args.stopFollowId !== "string" || !args.stopFollowId) throw new HostError("bad_request", "请提供要停止的已有提醒编号。");
+      const f = service.bots.work.action(bot.id, args.stopFollowId, "stop");
       return { id: f.id, taskId: f.taskId, state: f.state, when: f.when };
     }),
   } satisfies AmoTool, {
     name: "bot_work_start", title: "交给机器人独立执行", readOnly: false, autoApprove: true,
     description: "Only for an explicit new deliverable in local home chat with direct work enabled. Check bot_work_find first. Pass the exact latest user request and use startProjectId as workspaceId only if it matches the person's intended project. A reference to another project is not a request to work there. Use defaultProject only when no target was specified. If unclear, unavailable or ambiguous, ask for one project and the work in the same message. Never use for questions, discussions or existing tasks.",
     inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text,
-      testScope: z.enum(["isolated", "dynamic-ui"]).optional().describe("For deliverables using test fixtures choose isolated, or dynamic-ui for dynamic UI bindings. This requests formal review. Omit for ordinary chat work.") },
+      testScope: z.enum(["isolated", "dynamic-ui"]).optional().describe("For deliverables using test fixtures choose isolated, or dynamic-ui for dynamic UI bindings. All new assignments require task_submit_result. Omit when no test data is involved.") },
     run: (args) => writeAsync(caller, async c => {
       const { bot, message } = service.bots.work.caller(c.sessionId);
       if (message.text !== args.request || message.images) throw new HostError("read_only", "独立开工需要本人在主聊天最新一条纯文字消息的完整原文。图片任务请在任务页直接交办。");

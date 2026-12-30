@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, Task, TaskResult } from "@amo-studio/protocol";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -76,6 +76,57 @@ it("records user return, delivers real correction work once, then accepts only t
   expect(service.orchestration.reviewByUser(root.id, next.id, true, "用户验收通过")).toEqual(accepted);
   expect(service.orchestration.submit(session.id, "最终交付已修改", "附实际截图", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id).toBe(next.id);
   expect(store.getTask(root.id)?.column).toBe("done");
+});
+
+it("previews the independent submitter, rejects a stale recipient and keeps images on just the returned version", async () => {
+  const { task, session: owner } = await service.tasks.createTask({ workspaceId: root.workspaceId, title: "检查两个入口",
+    requireUserReview: true, firstSession: { profileId: "test" } }, undefined, undefined, true);
+  const api = service.orchestration;
+  const checks = [{ criterion: "入口可用", status: "verified" as const, detail: "逐项核对" }];
+  const first = api.submit(owner!.id, "第一版", "按钮可用", { acceptanceChecks: checks });
+  const other = await service.tasks.addSession(task.id, { profileId: "test" });
+  store.updateSession(other.id, { title: "刚更新的无关会话", cwd: join(folder, "other") });
+  http = await startHostServer({ service, token: "test-person-token", mcpToken: "test-ai-token", port: 0 });
+  const base = http.url + "/api/tasks/" + task.id + "/workflow";
+  const headers = { authorization: "Bearer test-person-token", "content-type": "application/json" };
+  const target = async () => await (await fetch(base + "/return-target/" + first.id, { headers })).json() as { revision: string };
+  const initial = await target();
+  expect(initial).toMatchObject({ team: false, title: task.title, lead: false, sessionTitle: owner!.title, cwd: folder, model: { profileId: "test", runtime: "codex", options: { model: "test" } } });
+  const image = service.attachments.save(Buffer.from(TINY_PNG_BASE64, "base64"), { name: "修订.png", mime: "image/png" });
+  const post = (revision: string, ids = [image.id]) => fetch(base + "/user-review", { method: "POST", headers,
+    body: JSON.stringify({ resultId: first.id, accept: false, review: "核对新入口", returnRevision: revision, attachments: ids }) });
+  store.updateSession(owner!.id, { title: "原执行会话", options: { effort: "high" } });
+  expect((await post(initial.revision)).status).toBe(409);
+  const latest = await target();
+  expect(latest).toMatchObject({ sessionTitle: "原执行会话", model: { options: { effort: "high" } } });
+  expect((await post(latest.revision, [image.id, image.id])).status).toBe(400);
+  expect((await post(latest.revision, ["att-gone"])).status).toBe(400);
+  expect(api.results(task.id).at(-1)?.state).toBe("submitted");
+  expect((await post(latest.revision)).status).toBe(200);
+  expect((await post(latest.revision)).status).toBe(409);
+  await vi.waitFor(() => expect(service.sessions.inbox.held(owner!.id)).toHaveLength(1));
+  expect(service.sessions.inbox.held(other.id)).toHaveLength(0);
+  expect(store.getItem("i-" + first.id + "-return")).toMatchObject({ sessionId: owner!.id, images: [{ id: image.id }], text: expect.stringContaining("核对新入口"),
+    communication: { kind: "revision", deliveryReturn: { by: "user", version: 1, review: "核对新入口" } } });
+  const second = api.submit(owner!.id, "第二版", "已核对新入口", { acceptanceChecks: checks });
+  expect(api.results(task.id)).toMatchObject([{ id: first.id, state: "returned", reviewImages: { ids: [image.id] } }, { id: second.id, state: "submitted" }]);
+  expect(second.reviewImages).toBeUndefined();
+  expect(() => api.returnTarget(task.id, first.id)).toThrow("交付版本已变化");
+  store.updateSession(owner!.id, { writer: "archived" });
+  expect(() => api.returnTarget(task.id, second.id)).toThrow("原执行会话或负责人已变更");
+});
+
+it("previews the active lead and invalidates confirmation if that lead is paused", async () => {
+  const first = submit();
+  const term = service.botLeads.currentTerm(root.id)!;
+  const before = service.orchestration.returnTarget(root.id, first.id);
+  expect(before).toMatchObject({ team: false, lead: true, bot: { id: term.botId }, sessionTitle: session.title, model: { profileId: "test" } });
+  await service.botLeads.flush();
+  service.botLeads.control(root.id, { action: "pause", operationId: "pause-for-preview", expectedTerm: service.botLeads.currentTerm(root.id) });
+  await service.botLeads.flush();
+  const after = service.orchestration.returnTarget(root.id, first.id);
+  expect(after).toMatchObject({ team: false, lead: true, paused: true });
+  expect(after).not.toEqual(before);
 });
 
 it("recovers a paused user-return notice without duplicate delivery or rewriting its work purpose", async () => {

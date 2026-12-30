@@ -17,6 +17,8 @@ import { Store } from "../../store/store.js";
 import { BOT_COMMISSION_PREFIX, DELIVERY_MODE_PREFIX } from "../../store/kv-keys.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { botWorkOptions } from "../botdata/data.js";
+import { usesLeadTree } from "../../store/lead-tree.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of dispose.splice(0)) await close(); });
@@ -137,6 +139,27 @@ it.each(["chat", "execute", "lead"])("infers the request for a bot with obsolete
   expect(work.homeGrants(bot.id)).toEqual([]);
 });
 
+it("keeps an explicit read-only audit in the current directory and binds the restriction to the lead", async () => {
+  const { host, work, bot, store, project } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const request = { sessionId: chat.id, operationId: "audit", text: "你带队全面审查机器人模块的代码结构和界面交互，分别安排检查，最后汇总给我。只读检查，不修改任何文件。" };
+  const plan = work.homePreview(bot.id, request);
+  expect(plan).toMatchObject({ kind: "lead", execution: { path: project.path, readOnly: true, useWorktree: false } });
+  const separate = work.homePreview(bot.id, { ...request, text: request.text + "使用独立工作树。" });
+  expect(separate.execution?.useWorktree).toBe(true);
+  const receipt = await work.dispatchHome(bot.id, { ...request, action: "lead", revision: plan.revision, confirm: true }, (input, record) => host.transaction(() => {
+    const result = host.botLeads.appoint(input);
+    record(result);
+    return result;
+  }));
+  expect(usesLeadTree(store, receipt.taskId)).toBe(false);
+  expect(isTaskEffectivelyReadOnly(store, receipt.taskId)).toBe(true);
+  const next = (text: string) => work.homePreview(bot.id, { sessionId: chat.id, operationId: "next-audit", text });
+  expect(next("你带队检查文件排版，只读审查。")).toMatchObject({ kind: "lead", confirmation: false });
+  expect(next("你带队检查文件排版，只读审查，使用独立工作树。")).toMatchObject({ kind: "lead", confirmation: true });
+  expect(next("你带队修改文件排版，使用原目录。")).toMatchObject({ kind: "lead", confirmation: true });
+});
+
 it("separately confirms autonomous lead work, creating a new management root with a chat link", async () => {
   const { host, work, bot, store } = fixture();
   const chat = await host.bots.home(bot.id);
@@ -232,6 +255,64 @@ it.each([true, false])("appends a home commission to the explicitly chosen origi
   expect(await work.dispatchHome(bot.id, input, neverLead)).toMatchObject({ taskId, repeated: true });
   await expect.poll(() => store.findItems(session.id, "user", {}).length).toBe(2);
   expect(store.listTasks().filter(row => row.title === "结算修复")).toHaveLength(1);
+});
+
+it("keeps an idle review candidate without a formal result and rejects an outstanding delivery", async () => {
+  const { host, work, bot, store, project } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const { taskId } = await work.start(bot.id, { sessionId: chat.id, title: "目录说明", text: "整理目录说明", workspaceId: project.id, operationId: "directory" });
+  const session = store.listSessions({ taskId })[0]!;
+  store.updateSession(session.id, { status: "idle" });
+  host.tasks.patchTask(taskId, { column: "review" });
+  const draft = { sessionId: chat.id, operationId: "more", text: "再补充一下每个目录的用途" };
+  const preview = work.homePreview(bot.id, draft);
+  expect(preview).toMatchObject({ kind: "existing", candidates: [{ taskId, canAppend: true }] });
+  host.orchestration.submit(session.id, "说明", "核对完毕", { acceptanceChecks: [{ criterion: "用途", status: "verified", detail: "一一核对" }] });
+  expect(work.homePreview(bot.id, draft)).toMatchObject({ kind: "existing", candidates: [{ taskId, canAppend: false }] });
+  await expect(work.dispatchHome(bot.id, { ...draft, revision: preview.revision, action: "append", taskId }, () => { throw Error("must not create"); })).rejects.toThrow("重新核对");
+});
+
+it("keeps a natural follow-up on its original chat task and rechecks ambiguity before dispatch", async () => {
+  const { host, work, bot, store, project, root } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const start = async (workspaceId: string, title: string) => {
+    const { taskId } = await work.start(bot.id, { sessionId: chat.id, title, text: title, workspaceId, operationId: title });
+    return taskId;
+  };
+  const draft = { sessionId: chat.id, operationId: "extra", text: "再加一个限时折扣功能" };
+  const preview = (text: string) => work.homePreview(bot.id, { ...draft, text });
+  expect(preview(draft.text)).toEqual({ kind: "chat" });
+  const shop = await start(project.id, "开发一个商城系统");
+  const plan = preview(draft.text);
+  expect(plan).toMatchObject({ kind: "existing", appendTaskId: shop });
+  expect(preview("商品列表改成两列").appendTaskId).toBe(shop);
+  for (const text of ["再加一个功能可以吗？", "只讨论，再加一个折扣", "再加一个功能，不要开工", "商品列表改成两列了吗",
+    "商城系统改成两列了", "建议商城系统改成两列", "考虑把商城系统改成两列", "听说商城系统改成两列", "再加一个例子解释商城",
+    "继续修复商城系统，等我确认再开工", "再加个文字，别把它发给任务"]) {
+    expect(preview(text), text).toEqual({ kind: "chat" });
+  }
+  expect(preview("继续 task-missing，再加一个功能")).toMatchObject({ kind: "existing", candidates: [] });
+  store.appendItem({ type: "user", id: "separate", sessionId: chat.id, createdAt: new Date().toISOString(), text: "闲聊" });
+  expect(preview(draft.text).appendTaskId).toBeUndefined();
+  const other = store.addWorkspace({ path: join(root, "other"), name: "Other" });
+  // The requested addition names another active task, not the task being amended.
+  const discount = await start(other.id, "开发限时折扣");
+  const input = { ...draft, revision: plan.revision, action: "append", taskId: shop };
+  const neverLead = () => { throw new Error("must not create"); };
+  await expect(work.dispatchHome(bot.id, input, neverLead)).rejects.toThrow("重新核对");
+  for (const text of [draft.text, "把界面改漂亮点", "商品列表改成两列"]) {
+    const choice = preview(text);
+    expect(choice.kind, text).toBe("existing");
+    expect(choice.appendTaskId).toBeUndefined();
+    expect(choice.candidates?.map(t => t.taskId).sort()).toEqual([discount, shop].sort());
+  }
+  expect(preview("继续修复商城系统").appendTaskId).toBe(shop);
+  const choice = preview(draft.text);
+  await expect(work.dispatchHome(bot.id, { ...input, revision: choice.revision }, neverLead)).resolves.toMatchObject({ taskId: shop });
+  for (const taskId of [shop, discount]) {
+    const session = store.listSessions({ taskId })[0]!;
+    expect(store.findItems(session.id, "user", {})).toHaveLength(taskId === shop ? 2 : 1);
+  }
 });
 
 it("project-scoped search cannot leak another project's session in a shared topic", () => {
@@ -650,7 +731,7 @@ it("keeps a single active subscription per bot and task while a delivery receipt
   expect(receipt).toMatchObject({ state: "watching", delivery: true });
   expect(work.follow(bot.id, {taskId, when:"review"}).id).toBe(receipt!.id);
   expect(() => work.follow(bot.id, {taskId, when:"change"})).toThrow("已在跟进");
-  expect(() => work.follow(bot.id, {taskId, when:"accepted"})).toThrow("普通任务没有正式验收");
+  expect(() => work.follow(bot.id, {taskId, when:"accepted"})).toThrow("已在跟进");
   expect(work.followingCounts()[bot.id]).toBeUndefined();
 });
 
@@ -705,9 +786,30 @@ it("projects the current Codex plan on the active execution without treating it 
   expect(work.board(bot.id).cards[0]?.plan).toBeUndefined();
 });
 
-it("reports a new commission as an ordinary task once and never grants acceptance on a move", async () => {
+it("requires a versioned delivery for new unscoped commissions and never promotes a chat reply", async () => {
+  const { bot, store, host, project, work } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const { taskId } = await work.start(bot.id, { workspaceId: project.id, sessionId: chat.id, operationId: "formal", title: "目录结构", text: "整理目录结构" });
+  const session = store.listSessions({ taskId })[0]!;
+  store.updateSession(session.id, { status: "idle" });
+  const task = store.getTask(taskId)!;
+  expect(host.tasks.deliveryMode(task)).toMatchObject({ kind: "independent", mode: "auto" });
+  expect(roleCard(host, session.id)).toContain("task_submit_result");
+  expect(roleCard(host, session.id)).not.toContain("不要调用 task_submit_result");
+  store.appendItem({ type: "agent", markdown: "目录草稿", sessionId: session.id, id: "draft", streaming: false, createdAt: session.createdAt });
+  host.tasks.patchTask(taskId, { column: "review" });
+  expect(work.board(bot.id).cards[0]).toMatchObject({ formalReview: true, status: "尚未提交交付" });
+  expect(host.orchestration.results(taskId)).toHaveLength(0);
+  const row = host.orchestration.submit(session.id, "目录清单", "已逐项核对目录", { acceptanceChecks: [{ criterion: "目录齐全", detail: "核对 3 个子目录", status: "verified" }] });
+  expect(row.state).toBe("submitted");
+  expect(work.board(bot.id).cards[0]!.evidence?.id).toBe(row.id);
+  expect(host.orchestration.results(taskId)).toHaveLength(1);
+});
+
+it("preserves a legacy ordinary commission and never grants acceptance on a move", async () => {
   const { bot, store, host, project, work } = fixture();
   const { taskId } = await work.start(bot.id, { workspaceId: project.id, operationId: "ordinary", title: "说明", text: "整理说明" });
+  store.setKv(BOT_COMMISSION_PREFIX + taskId, "ordinary");
   const session = store.listSessions({ taskId })[0]!;
   store.updateSession(session.id, { status: "completed" });
   const task = store.getTask(taskId)!;
@@ -729,7 +831,7 @@ it("reports a new commission as an ordinary task once and never grants acceptanc
   expect(work.updates(bot.id)).toBe(0);
 });
 
-it("enables formal review only on scoped commissions, freezes the declared scope and rejects failed human acceptance", async () => {
+it("freezes the declared test scope on commissions and rejects failed human acceptance", async () => {
   const { bot, store, host, project, work } = fixture();
   const job = { workspaceId: project.id, operationId: "binding", title: "核对奖励", text: "正式界面绑定", testScope: "dynamic-ui" as const };
   const { taskId } = await work.start(bot.id, job);

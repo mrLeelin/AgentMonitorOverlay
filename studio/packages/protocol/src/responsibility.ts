@@ -1,5 +1,6 @@
 import type { DecisionRequest, Id, SessionItem, Task, TaskColumn } from "./entities.js";
 import type { QuestionReply } from "./questions.js";
+import type { TaskResult } from "./task-workflow.js";
 import { retainsDelivery, sameManagementScope } from "./task-management.js";
 
 /** The original point of contact is independent of the current executor. Never an authorization. */
@@ -18,6 +19,8 @@ export interface ResponsibilityNode {
   project: string;
   lead: boolean;
   bot?: ResponsibilityBot;
+  model?: Task["plannedModel"];
+  requirement?: string;
   sessionId?: Id;
   column: TaskColumn;
   status: string;
@@ -33,7 +36,8 @@ export type ResponsibilityRequest =
   | { kind: "operation"; item: Extract<SessionItem, { type: "notice" }> }
   | { kind: "decision"; decision: Pick<DecisionRequest, "id" | "sessionId" | "question" | "options" | "detail" | "createdAt"> };
 
-export type ResponsibilityAction = { taskId: Id; revision: string; request: ResponsibilityRequest };
+/** Different conversations on the same card may use different models and reasoning settings. */
+export type ResponsibilityAction = { taskId: Id; revision: string; request: ResponsibilityRequest; model?: Task["plannedModel"] };
 export interface ResponsibilityChain {
   rootId: Id;
   origin: ResponsibilitySource;
@@ -50,11 +54,52 @@ export interface ResponsibilityChain {
 }
 export interface ResponsibilityView {
   chains: ResponsibilityChain[];
+  interactions?: ResponsibilityInteraction[];
+}
+export interface ResponsibilityInteraction {
+  groupId?: Id;
+  id: Id; createdAt: string; sender?: ResponsibilityBot; recipient: ResponsibilityBot;
+  text: string; result?: string; status: string; parentId?: Id;
+  /** A real acceptance or registered worker, never the task hosting the bot conversation. */
+  workId?: Id; conversation?: { taskId: Id; sessionId: Id };
+}
+export interface ResponsibilityInbox {
+  work: { root: ResponsibilityNode; node: ResponsibilityNode; action: ResponsibilityAction }[];
+  records: (ResponsibilityReceipt & { title: string; statusNow: string })[];
+  issues: { rootId: Id; node: ResponsibilityNode }[];
 }
 export interface ResponsibilityBadge {
   members: Id[];
   pending: number;
+  /** Subset of pending which the adjacent delivery capsule can already represent. */
+  reviewCount?: number;
+  requestKind?: ResponsibilityRequest["kind"] | "plan";
   issues: number;
+}
+/** Local display projection only. Opening any version still loads the original task workflow. */
+export interface DeliveryTimelineEntry {
+  id: Id;
+  taskId: Id;
+  sessionId: Id;
+  contactSessionId?: Id;
+  turnItemId?: Id;
+  workspaceId?: Id;
+  cwd?: string;
+  createdAt: string;
+  version: number;
+  title: string;
+  project: string;
+  bot?: ResponsibilityBot;
+  summary: string;
+  state: TaskResult["state"];
+  latest: boolean;
+  checking?: true;
+  pendingReview?: true;
+  supplement?: true;
+  withdrawn?: true;
+  reopened?: true;
+  verified: number;
+  total: number;
 }
 export interface ResponsibilitySignal {
   taskId: Id;
@@ -82,9 +127,11 @@ export interface CollaborationDecisionTarget {
 }
 
 export interface ResponsibilityRoutes {
+  "GET /api/responsibility/bot/:id/inbox/:sessionId": { req: void; res: ResponsibilityInbox };
   "GET /api/responsibility/attention": { req: void; res: ResponsibilitySignal[] };
   "GET /api/responsibility/collaboration/:id/decision": { req: void; res: CollaborationDecisionTarget | null };
   "GET /api/responsibility/:kind/:id/badge": { req: void; res: ResponsibilityBadge };
+  "GET /api/responsibility/:kind/:id/deliveries": { req: void; res: DeliveryTimelineEntry[] };
   "GET /api/responsibility/:kind/:id": { req: void; res: ResponsibilityView };
   "GET /api/responsibility/:kind/:id/history/:rootId": { req: void; res: ResponsibilityReceipt[] };
   "POST /api/responsibility/:kind/:id/respond": { req: { taskId: Id; revision: string; response: ResponsibilityReply; collaborationNoticeId?: Id }; res: { ok: true } };

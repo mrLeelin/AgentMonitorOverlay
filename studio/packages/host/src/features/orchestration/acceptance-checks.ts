@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { TaskAcceptanceCheck, TaskResult, TaskTestScope } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { normalizeOwnedPaths } from "../taskplans/ownership.js";
 
 const evidenceText = z.string().trim().min(1).max(1000);
 const testEvidence = z.object({
@@ -8,6 +9,7 @@ const testEvidence = z.object({
   editModeRunId: z.string().uuid().optional().describe("Use only the released versioned original-project EditMode run ID. Never substitutes for a shared candidate run."),
   isolation: evidenceText.describe("Where test data was injected and how production assets, saves and live services stay untouched even on interruption."),
   diffReview: evidenceText.describe("Which changed and new files were checked for temporary overrides, test references and debug branches, and the outcome."),
+  paths: z.array(z.string().min(1).max(400)).min(1).max(100).optional().describe("For local scoped tests, include the project-relative files or directories actually exercised, especially read-only dependencies and fixtures. These add to assigned paths and recorded edits."),
   binding: z.object({
     entry: evidenceText.describe("The production UI binding entry point exercised, including the parent that may override a child."),
     sameDisplayReason: evidenceText.optional().describe("Only for a specified convergence rule such as capped values. State the rule."),
@@ -48,6 +50,7 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
   // carries the evidence through review, exports and older clients without adding synthetic checks.
   const rows = parsed.data.map((check, index) => {
     const evidence = check.testEvidence;
+    if (evidence?.paths) evidence.paths = normalizeOwnedPaths(evidence.paths, "testEvidence.paths");
     if (evidence?.receipt && evidence.editModeRunId) errors.push("每项验证只能引用一份测试回执。");
     if (check.deferTo && check.status !== "unverified") errors.push("只有未验证的运行项可留待共享验收。");
     if (check.nonBindingReason && evidence?.binding) errors.push("动态绑定证据不能同时声明为非绑定项。");

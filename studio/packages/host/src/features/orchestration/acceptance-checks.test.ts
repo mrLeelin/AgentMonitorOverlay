@@ -4,6 +4,15 @@ import { enforceRequired, repairChecks } from "../botdata/task-brief.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, verifiedRunCheck } from "./acceptance-checks.js";
 
 const pending = { criterion: "父界面绑定", status: "unverified" as const, detail: "等候选" };
+
+it("extends the local evidence scope only with literal project paths and discards caller-supplied pins", () => {
+  const parse = (paths: string[]) => parseAcceptanceChecks([{ ...pending, testEvidence: {
+    isolation: "隔离目录", diffReview: "已查看", paths, source: { scope: [{ path: "fake", digest: "fake" }] },
+  } }], "isolated")[0]!.testEvidence!;
+  expect(parse(["./src\\panel", "src/panel/**"])).toEqual({ isolation: "隔离目录", diffReview: "已查看", paths: ["src/panel"] });
+  for (const path of ["../private", "C:/other", ".git/config", "src/*.ts"]) expect(() => parse([path])).toThrow(/testEvidence.paths/);
+});
+
 const entry = "PassView.ShowRewards";
 const samples = [
   { input: "Coin 10", expected: "Coin ×10", display: "Coin ×10" },

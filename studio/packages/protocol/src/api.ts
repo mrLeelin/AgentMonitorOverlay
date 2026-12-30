@@ -344,6 +344,9 @@ export const PLANE_WORKTREE_RETENTION_DAYS = [1, 3, 7, 14, 30, 90] as const;
 export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[number];
 
 export type ExecutionPlanMode = "off" | "smart" | "required";
+export type SubagentMode = "manual" | "proactive";
+export const DEFAULT_SUBAGENT_LIMIT = 4;
+export const MAX_SUBAGENT_LIMIT = 10;
 
 export interface StudioSettings {
   /** Missing on a Host without the internal plugin manager. */
@@ -352,6 +355,10 @@ export interface StudioSettings {
   readonly modules?: StudioModules;
   /** Global conversation checklist policy. Older Hosts omit this setting. */
   executionPlanMode?: ExecutionPlanMode;
+  /** Global AMO helper policy. Older Hosts omit this setting. */
+  subagentMode?: SubagentMode;
+  /** Per personal request and concurrently per parent. Older Hosts omit this setting. */
+  subagentLimit?: number;
   network?: NetworkSettings;
   /**
    * The common space: the built-in workspace where tasks without a project, the scheduler and topic sessions without
@@ -813,7 +820,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; teamBoardBadge?: TeamBoardBadgeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; expectedWorktrees?: WorktreeSettings; expectedPlaneWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; teamBoardBadge?: TeamBoardBadgeSettings; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; expectedWorktrees?: WorktreeSettings; expectedPlaneWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; subagentMode?: SubagentMode; subagentLimit?: number; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
     /** AI-assisted generation of a lead routing group from a natural-language description (2026-12-05). */
   "POST /api/routing/generate": { req: RoutingGenerateInput; res: RoutingGenerateResult };
   /** AI-assisted generation of a custom appearance skin from a natural-language description (2026-12-15). */
@@ -889,7 +896,7 @@ export interface HostRoutes
   "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees" | "unityPlayModeTest"> & ContextSubmissionInput; res: TaskResult };
   "POST /api/tasks/:id/workflow/review": { req: { sessionId: Id; resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };
   /** Studio user only, guarded by the REST credential, never exposed as an AI tool. */
-  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string; continuationIds?: Id[]; dependentIds?: Id[] }; res: TaskResult };
+  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string; continuationIds?: Id[]; dependentIds?: Id[]; returnRevision?: string; attachments?: Id[] }; res: TaskResult };
   "POST /api/tasks/:id/workflow/confirm-delivered": { req: { resultId: Id; review: string; contextExplanation?: string; continuationIds: Id[]; dependentIds: Id[] }; res: TaskResult };
   "GET /api/tasks/:id/context": { req: void; res: SharedContextView };
   "POST /api/shared-context/save": { req: ContextSaveInput & { sessionId: Id }; res: SharedContext };
@@ -949,7 +956,7 @@ export interface HostRoutes
    * `now` (立即发送, 2026-11-02; Claude and Codex): while a turn runs, the model reads the message at once — the turn's
    * current step gives way (Ctrl+Enter); `mode` stays what the message would have been without it.
    */
-  "POST /api/sessions/:id/messages": { req: { text: string; attachments?: Id[]; annotations?: Id[]; now?: boolean; afterTurn?: boolean; purpose?: "inquiry" | "work" | "reopen"; restartClaudeRef?: string }; res: { mode: "start" | "steer" | "queue" } };
+  "POST /api/sessions/:id/messages": { req: { text: string; attachments?: Id[]; annotations?: Id[]; now?: boolean; afterTurn?: boolean; purpose?: "inquiry" | "work" | "reopen"; restartClaudeRef?: string }; res: { mode: "start" | "steer" | "queue" | "memory" } };
   "POST /api/sessions/:id/interrupt": { req: void; res: { ok: true } };
   /** 立即发送 on a message still waiting (delivery `waiting`): the running turn gives way and the model reads it now. Nothing when it is not waiting any more. */
   "POST /api/sessions/:id/items/:itemId/send-now": { req: void; res: { ok: true } };

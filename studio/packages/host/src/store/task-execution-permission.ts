@@ -1,13 +1,15 @@
 import { TASK_PLAN_EXECUTION_PERMISSIONS, type Id, type Session, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
 import type { Store } from "./store.js";
-import { TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
+import { AUTO_ASSISTANT_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 
 const executionPermissionKey = (taskId: Id) => `task.execution-permission:${taskId}`;
 const executionNetworkKey = (taskId: Id) => `task.execution-network:${taskId}`;
 
 /** AMO assistants are main sessions, unlike a runtime's native subagents. A conversation opened for the person has no startedBy. */
-export function isManagedPeer(store: Store, session: Pick<Session, "taskId" | "startedBy">): boolean {
+export function isManagedPeer(store: Store, session: Pick<Session, "taskId" | "startedBy"> & { id?: Id }): boolean {
   if (!session.taskId || !session.startedBy) return false;
+  // An automatic assistant keeps the same read-only tools, even on an otherwise unmanaged task.
+  if (session.id && store.getKv(AUTO_ASSISTANT_PREFIX + session.id)) return true;
   const task = store.getTask(session.taskId);
   return !!task?.managerTaskId && !task.lead;
 }

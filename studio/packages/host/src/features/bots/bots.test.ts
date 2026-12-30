@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { replyFromChat } from "./reply-from-chat.js";
+import { ResponsibilitySnapshot } from "../responsibility/service.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -293,6 +295,31 @@ it("keeps the original Bot home when its missing thread has a chat history", asy
   expect(store.getSession(home.id)?.runtimeRef).toBe(home.runtimeRef);
   expect(store.findItems(home.id, "user").at(-1)).toMatchObject({ text: "continue", delivery: "unsent" });
   expect(fake.calls.filter(({ method }) => method === "thread/start")).toHaveLength(1);
+});
+
+it("writes explicit preferences once to the actual home bot before acknowledging and keeps temporary chats isolated", async () => {
+  const { host, store, servers } = start();
+  const bot = host.bots.save(input);
+  const other = host.bots.save({ ...input, name: "核对者" });
+  const session = await host.bots.home(bot.id);
+  const remember = (text: string) => host.bots.rememberAtHome(session.id, text);
+  const note = "目录清单优先写用途，编号松针 075。";
+  expect(remember("请记住，" + note)).toBe(true);
+  expect(remember("请记住：" + note)).toBe(true);
+  expect(readFileSync(join(host.bots.files(bot.id).folder, "MEMORY.md"), "utf8").split(note)).toHaveLength(2);
+  expect(host.bots.bot(other.id).memory).toBe(input.memory);
+  expect(store.findItems(session.id, "notice", { key: "bot-memory" })).toHaveLength(2);
+  expect(remember("别记住，这个仅限本次")).toBe(false);
+  expect(remember("> 请记住，引用")).toBe(false);
+  expect(() => remember("请记住：密码是测试占位")).toThrow("未保存");
+  const temp = await host.bots.newChat(bot.id, { id: "temp-memory-test", text: "仅本次讨论" });
+  const opened = () => servers.fakes.get("mock")!.calls.filter(c => c.method === "thread/start").at(-1)?.params;
+  expect(opened()).toMatchObject({ developerInstructions: expect.stringContaining(note) });
+  expect(host.bots.rememberAtHome(temp.id, "请记住，临时内容")).toBe(false);
+  expect(host.bots.bot(bot.id).memory).not.toMatch(/临时内容|测试占位|引用/);
+  expect(host.bots.bot(bot.id).memory).toContain(note);
+  await host.bots.home(other.id);
+  expect(opened()).toMatchObject({ developerInstructions: expect.not.stringContaining(note) });
 });
 
 it("organizes direct chats with the Bot's model once a day and consumes them after writing", async () => {
@@ -679,6 +706,53 @@ it("keeps two queued patrols on independent sessions across a home reset", async
     expect(store.getSession(request.sessionId!)?.cwd ?? project.path).toBe(project.path);
     expect(store.findItems(request.sessionId!,"user")).toHaveLength(1);
   }
+});
+
+it("quotes only accessible replies, preserves attachments, rejects stale targets and reads the current batch once", async () => {
+  const { host, store, root } = start();
+  const ws = host.projects.addWorkspace({ name: "入口", path: root });
+  const owner = host.bots.save({ ...input, name: "原联系人", workspaceId: ws.id });
+  const a = host.bots.save({ ...input, name: "布局", workspaceId: ws.id });
+  const b = host.bots.save({ ...input, name: "交互", workspaceId: ws.id });
+  const home = await host.bots.home(owner.id);
+  const other = await host.bots.home(b.id);
+  const batch = "eb78acb0-86d3-431c-95f1-56e76491c557";
+  const ask = (id: string, botId: string, text: string) => host.bots.request(botId, { id, sourceSessionId: home.id, text, destination: "new" });
+  await ask("prior", a.id, "较早的另一项工作");
+  const first = await ask(batch + "-0", a.id, "核对第一版布局");
+  await ask(batch + "-1", b.id, "核对第二版交互");
+  await vi.waitFor(() => expect(host.bots.requests(home.id).filter(r => r.status === "completed")).toHaveLength(3));
+  const signal = { id: "summarize-current", fromPerson: true, sessionId: home.id, text: "总结刚才两位的回复", type: "user" as const, createdAt: new Date().toISOString() };
+  store.appendItem(signal);
+  const read = host.bots.recentChatReplies(home.id, 0, 6000);
+  expect(read.count).toBe(2);
+  expect(read.text).toContain("第一版布局");
+  expect(read.text).toContain("第二版交互");
+  expect(read.text).not.toContain("较早的另一项工作");
+  expect(host.bots.requests(home.id)).toHaveLength(3);
+  const image = host.attachments.save(Buffer.from(TINY_PNG_BASE64, "base64"), { name: "layout.png", mime: "image/png" });
+  const reply = { requestId: first.id, sessionId: home.id, operationId: "fixture-reply", quote: true, attachments: [image.id], text: "只补充本轮意见", target: { kind: "original" } };
+  const once = await replyFromChat(host, owner.id, reply);
+  expect(once.sessionId).toEqual(first.sessionId);
+  expect((await replyFromChat(host, owner.id, reply)).requestId).toBe(once.requestId);
+  await vi.waitFor(() => expect(store.findItems(first.sessionId!, "user").filter(i => i.type === "user" && i.images?.some(a => a.id === image.id))).toHaveLength(1));
+  expect(host.bots.requests(home.id).filter(r => r.inReplyTo === first.id)).toHaveLength(1);
+  await expect(replyFromChat(host, b.id, { ...reply, sessionId: other.id })).rejects.toThrow("未发送");
+  await expect(replyFromChat(host, owner.id, { ...reply, attachments: ["unavailable"] })).rejects.toThrow("失效");
+  const count = store.listTasks().length;
+  const { taskId } = await host.bots.work.start(owner.id, { workspaceId: ws.id, sessionId: home.id, operationId: "write", title: "记录原意见", text: "记录原意见" });
+  const session = store.listSessions({ taskId })[0]!;
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+  const revision = new ResponsibilitySnapshot(host).view("bot", owner.id).chains.find(c => c.rootId === taskId)?.followUp?.revision;
+  expect(revision).toBeTruthy();
+  const toTask = { ...reply, operationId: "append-to-task", target: { kind: "task", taskId, revision } };
+  await expect(replyFromChat(host, owner.id, { ...toTask, target: { ...toTask.target, revision: "stale" } })).rejects.toThrow("未发送");
+  expect((await replyFromChat(host, owner.id, toTask)).sessionId).toEqual(session.id);
+  await vi.waitFor(() => expect(store.findItems(session.id, "user").filter(i => i.type === "user" && i.text.includes("第一版布局") && i.images?.some(a => a.id === image.id))).toHaveLength(1));
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+  expect(store.listTasks()).toHaveLength(count + 1);
+  host.bots.save({ ...a, enabled: false }, a.id);
+  await expect(replyFromChat(host, owner.id, { ...reply, operationId: "disabled" })).rejects.toThrow();
 });
 
 it("routes a request to the home once, ties the result to its own turn, and keeps the old chat on reset", async () => {

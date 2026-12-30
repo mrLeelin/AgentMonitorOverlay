@@ -2,7 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DecisionRequest, ModelProfile, Session, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import type { DecisionRequest, ModelProfile, ResponsibilityInbox, Session, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import { startHostServer } from "../../http/server.js";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -12,6 +13,7 @@ import { Store } from "../../store/store.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { CONTACT_KEY, contacts, recoverContacts, rememberContact } from "../../store/responsibility.js";
 import { DELIVERY_MODE_PREFIX, GROUP_WORK_PREFIX } from "../../store/kv-keys.js";
+import { RESULTS_KEY } from "../../store/task-results.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
 import { ResponsibilitySnapshot, respondAtEntry } from "./service.js";
@@ -51,6 +53,73 @@ function pending(id = "first") {
 function issue(id: string, patch: Partial<DecisionRequest> = {}) {
   store.putDecision({ id, sessionId: session.id, taskId: worker.id, question: "需要哪种效果？", options: ["甲", "乙"], state: "open", answer: null, createdAt: now(), answeredAt: null, ...patch });
 }
+
+it("addresses five concurrent approvals from two execution cards in the original chat, once each", async () => {
+  const home = await host.bots.home(bot.id);
+  const alternate = await host.bots.newChat(bot.id, { id: "other-inbox", text: "另一个讨论" });
+  rememberContact(store, root.id, { kind: "bot", id: bot.id, sessionId: home.id });
+  const second = store.createTask({ workspaceId: ws.id, topicId: root.topicId, managerTaskId: root.id, title: "检查交互", column: "doing" });
+  const peer = await host.tasks.addSession(second.id, { profileId: "local" });
+  const sources = [session, peer, session, peer, session];
+  const rows = sources.map((s, i) => store.appendItem({ id: "item-" + i, type: "approval", sessionId: s.id, approvalId: "runtime-" + Math.floor(i / 2),
+    kind: "fileChange", state: "pending", summary: "检查入口 " + i, createdAt: now() }));
+  const decisions = vi.spyOn(host.sessions, "respondApproval").mockImplementation(async (id, approvalId, decision) => {
+    const item = rows.find(r => r.sessionId === id && r.type === "approval" && r.approvalId === approvalId);
+    if (item?.type !== "approval") throw new Error("申请与会话不匹配");
+    store.replaceItem({ ...item, state: decision === "accept" ? "accepted" : "declined" });
+  });
+  const server = await startHostServer({ service: host, token: "person-fixture", mcpToken: "tool-fixture", port: 0 });
+  try {
+    const path = server.url + "/api/responsibility/bot/" + bot.id;
+    const headers = { authorization: "Bearer person-fixture", "content-type": "application/json" };
+    const inbox = async (id = home.id) => (await (await fetch(path + "/inbox/" + id, { headers })).json()) as ResponsibilityInbox;
+    const current = await inbox();
+    expect(current.work).toHaveLength(5);
+    expect(new Set(current.work.map(w => w.root.id))).toEqual(new Set([root.id]));
+    expect(new Set(current.work.map(w => w.action.revision)).size).toBe(5);
+    expect(await inbox(alternate.id)).toEqual({ work: [], records: [], issues: [] });
+    const initial = new ResponsibilitySnapshot(host).badge("bot", bot.id);
+    expect(initial).toMatchObject({ pending: 5, reviewCount: 0, requestKind: "approval" });
+    let handled = 0;
+    for (const i of [3, 0, 4, 1, 2]) {
+      const { action } = current.work.find(w => w.action.request.kind === "approval" && w.action.request.item.id === rows[i]!.id)!;
+      const decision = i % 2 ? "decline" : "accept";
+      const answer = () => fetch(path + "/respond", { method: "POST", headers,
+        body: JSON.stringify({ taskId: action.taskId, revision: action.revision, response: { kind: "approval", decision } }) });
+      expect((await answer()).status).toBe(200);
+      expect((await answer()).status).toBe(409);
+      expect(decisions).toHaveBeenLastCalledWith(sources[i]!.id, "runtime-" + Math.floor(i / 2), decision);
+      const updated = await inbox();
+      handled++;
+      expect(updated.work).toHaveLength(5 - handled);
+      expect(updated.records).toHaveLength(handled);
+      expect(updated.records.find(r => r.id === rows[i]!.id)).toMatchObject({ sessionId: sources[i]!.id, status: i % 2 ? "已拒绝" : "已批准" });
+    }
+    expect(decisions).toHaveBeenCalledTimes(5);
+    expect((await inbox(alternate.id)).records).toHaveLength(0);
+    expect(store.findItems(home.id, "turn")).toHaveLength(0);
+  } finally { await server.close(); }
+});
+
+it("binds approval models and decisions to the requesting conversation even when two sessions share a card and runtime approval id", async () => {
+  rememberContact(store, root.id, { kind: "bot", id: bot.id });
+  store.updateSession(session.id, { options: { model: "first-model", effort: "high" } });
+  pending();
+  const other = store.createSession({ taskId: worker.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "local",
+    workspaceId: ws.id, title: "另一会话", status: "idle", writer: "workbench", runtimeRef: null, options: { model: "second-model", effort: "low" } });
+  store.appendItem({ id: "other", type: "approval", sessionId: other.id, approvalId: "runtime-1", kind: "fileChange", state: "pending", summary: "检查另一个文件", createdAt: now() });
+  const actions = view("bot", bot.id)[0]!.actions;
+  expect(actions).toHaveLength(2);
+  const bySession = (id: string) => actions.find(a => a.request.kind === "approval" && a.request.item.sessionId === id)!;
+  expect(bySession(session.id).model).toMatchObject({ profileId: "local", options: { model: "first-model", effort: "high" } });
+  expect(bySession(other.id).model).toMatchObject({ profileId: "local", options: { model: "second-model", effort: "low" } });
+  const respond = vi.spyOn(host.sessions, "respondApproval").mockResolvedValue();
+  await approve(bySession(other.id).revision, "decline");
+  expect(respond).toHaveBeenCalledExactlyOnceWith(other.id, "runtime-1", "decline");
+  store.updateSession(session.id, { options: { model: "changed", effort: "medium" } });
+  await expect(approve(bySession(session.id).revision)).rejects.toThrow("变化");
+  expect(respond).toHaveBeenCalledTimes(1);
+});
 
 it("routes each pending item once, including nonblocking questions, excluding internal and requester decisions", async () => {
   rememberContact(store, root.id, { kind: "bot", id: bot.id });
@@ -149,6 +218,71 @@ it("uses the existing operation handler, skips retired patch requests and keeps 
 });
 
 const checks = [{ criterion: "原始要求", status: "verified" as const, detail: "通过" }];
+
+it("projects only the root's dated deliveries to the live chat and counts its review separately from approvals", async () => {
+  const chat = await host.bots.home(bot.id);
+  rememberContact(store, root.id, { kind: "bot", id: bot.id, sessionId: chat.id });
+  const lead = await host.tasks.addSession(root.id, { profileId: "local" });
+  const report = { taskId: root.id, managerTaskId: null, sessionId: lead.id, submittedByBotId: bot.id, summary: "本轮交付", verification: "仅详情可见",
+    acceptanceChecks: [...checks, { criterion: "检查", status: "failed", detail: "仅详情可见" }],
+    submissionBasis: { workspaceId: ws.id, turnItemId: "turn-2" },
+    worktrees: [{ taskId: worker.id, sessionId: session.id, cwd: "其他工作树" }, { taskId: root.id, sessionId: lead.id, cwd: folder }] };
+  store.setKv(RESULTS_KEY + root.id, JSON.stringify([
+    { ...report, id: "child", managerTaskId: worker.id, state: "accepted" },
+    { ...report, id: "past", state: "returned", createdAt: "2026-12-29T10:00:00Z" },
+    { ...report, id: "current", state: "submitted", createdAt: "2026-12-30T10:00:00Z" },
+  ]));
+  store.updateTask(root.id, { column: "review" });
+  pending();
+  const snapshot = () => new ResponsibilitySnapshot(host);
+  const rows = snapshot().deliveries("bot", bot.id);
+  expect(rows).toMatchObject([
+    { id: "past", latest: false, state: "returned", version: 1 },
+    { id: "current", latest: true, version: 2, workspaceId: ws.id, cwd: folder, turnItemId: "turn-2", sessionId: lead.id, pendingReview: true,
+      contactSessionId: chat.id, title: root.title, project: ws.name, summary: "本轮交付", verified: 1, total: 2, bot: { id: bot.id, name: bot.name } },
+  ]);
+  expect(rows[0]?.pendingReview).toBeUndefined();
+  expect(JSON.stringify(rows)).not.toMatch(/仅详情可见|其他工作树|不应返回/);
+  expect(snapshot().badge("bot", bot.id)).toMatchObject({ pending: 2, requestKind: "approval", reviewCount: 1 });
+  expect(snapshot().deliveries("task", worker.id)).toEqual([]);
+  expect(snapshot().deliveries("group", groupId)).toEqual([]);
+  const transfer = view("task", root.id)[0]!.transfer!;
+  snapshot().transfer(root.id, transfer.revision, { kind: "task", id: root.id }, "本人处理");
+  expect(snapshot().deliveries("bot", bot.id)).toEqual([]);
+  expect(snapshot().deliveries("task", root.id)).toHaveLength(2);
+  store.updateTask(root.id, { archivedAt: now() });
+  expect(snapshot().deliveries("task", root.id)).toEqual([]);
+});
+
+it("refreshes private group delivery rows on a same-version change and drops them on loss of project scope", async () => {
+  const { task: t, session: lead } = await host.tasks.createTask({ title: "群交付", workspaceId: ws.id, topicId: root.topicId,
+    lead: true, leadMode: "local", leadWorktree: false, firstSession: { profileId: "local" } }, undefined, undefined, true);
+  rememberContact(store, t.id, { kind: "group", id: groupId });
+  const review = vi.spyOn(host.tasks, "hasPendingCollaboration").mockImplementation(id => id === t.id);
+  const result = host.orchestration.submit(lead!.id, "群内交付", "已验证", { acceptanceChecks: checks });
+  const rows = () => new ResponsibilitySnapshot(host).deliveries("group", groupId);
+  expect(rows()).toMatchObject([{ id: result.id, checking: true, state: "submitted" }]);
+  expect(rows()[0]?.pendingReview).toBeUndefined();
+  review.mockRestore();
+  host.tasks.onPendingWorkSettled(t.id);
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ id: result.id, version: 1, state: "delivered" }]));
+  expect(rows()[0]?.checking).toBeUndefined();
+  expect(new ResponsibilitySnapshot(host).deliveries("bot", bot.id)).toEqual([]);
+  setWorkspaceAllowedBots(store, ws.id, ["another"]);
+  expect(rows()).toEqual([]);
+  expect(new ResponsibilitySnapshot(host).deliveries("task", t.id)).toHaveLength(1);
+  expect(store.db.prepare("SELECT id FROM studio_bot_group_posts").all()).toEqual([]);
+});
+
+it("shows a strict personal report in its own timeline and omits an earlier project after a move", async () => {
+  const { task, session: own } = await host.tasks.createTask({ title: "独立交付", workspaceId: ws.id, requireUserReview: true,
+    firstSession: { profileId: "local" } }, undefined, undefined, true);
+  const result = host.orchestration.submit(own!.id, "交付", "已验证", { acceptanceChecks: checks });
+  const rows = () => new ResponsibilitySnapshot(host).deliveries("task", task.id);
+  expect(rows()).toMatchObject([{ id: result.id, pendingReview: true, version: 1, latest: true, total: 1, verified: 1 }]);
+  store.updateTask(task.id, { workspaceId: store.addWorkspace({ name: "另一项目", path: join(folder, "other") }).id });
+  expect(rows()).toEqual([]);
+});
 
 it("never routes damaged contact data or a stale reply after a new work turn", async () => {
   const t = store.createTask({ title: "普通工作", workspaceId: ws.id, column: "review" });
@@ -337,6 +471,21 @@ it("defaults new local roots to automatic filing, preserves strict personal opt-
   expect(host.orchestration.reviewByUser(t.id, report.id, true, "通过")).toMatchObject({ reviewedBy: "user" });
 });
 
+it("keeps a personal submission pending during chat and reopens it only on explicit rework", async () => {
+  const { task, session } = await host.tasks.createTask({ title: "验收时追问", workspaceId: ws.id, requireUserReview: true,
+    firstSession: { profileId: "local" } }, undefined, undefined, true);
+  const id = session!.id;
+  const report = host.orchestration.submit(id, "离线工具", "已验证", { acceptanceChecks: checks });
+  const latest = () => host.orchestration.results(task.id).at(-1);
+  await host.sessions.sendMessage(id, "支持离线使用吗？", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.findItems(id, "turn", {}, { newest: true, limit: 1 })[0]).toMatchObject({ messagePurpose: "inquiry", state: "completed" }));
+  expect(latest()).toMatchObject({ id: report.id, state: "submitted" });
+  expect(store.getTask(task.id)?.column).toBe("review");
+  await host.sessions.sendMessage(id, "重新开工", [], [], { fromPerson: true, purpose: "reopen" });
+  await vi.waitFor(() => expect(latest()).toMatchObject({ id: report.id, state: "returned", reopened: true }));
+  expect(latest()?.userReview).toBeUndefined();
+});
+
 it("keeps the transfer-time name even if the destination bot changes its name", () => {
   rememberContact(store, root.id, { kind: "bot", id: bot.id });
   const transfer = (kind: "bot" | "task", id: string) => {
@@ -405,6 +554,8 @@ it("requires a fresh human confirmation of the same delivered version for a new 
   const gate = service.rootReviewGate(id)!;
   expect(gate).toMatchObject({ resultId: report.id, supplement: true, dependentTasks: [{ taskId: first }] });
   expect(view("task", id)[0]?.outcome?.supplement).toBe(true);
+  expect(new ResponsibilitySnapshot(host).deliveries("task", id)).toMatchObject([{ id: report.id, supplement: true, version: 1 }]);
+  expect(new ResponsibilitySnapshot(host).badge("task", id)).toMatchObject({ pending: 1, reviewCount: 1 });
   expect(host.taskPlans.waitingFor(first).map(t => t.id)).toEqual([id]);
   const second = create("等待二");
   const confirm = (ids: string[]) => service.confirmDelivered(id, report.id, "本人重新核对", ids, []);
@@ -414,6 +565,8 @@ it("requires a fresh human confirmation of the same delivered version for a new 
   expect(service.results(id).at(-1)?.userReview).toBeUndefined();
   const ids = [first, second].sort();
   await expect(confirm(ids)).resolves.toMatchObject({ id: report.id, state: "accepted", userReview: { state: "accepted", review: "本人重新核对" } });
+  expect(new ResponsibilitySnapshot(host).deliveries("task", id)).toMatchObject([{ id: report.id, state: "accepted", version: 1 }]);
+  expect(new ResponsibilitySnapshot(host).badge("task", id)).toMatchObject({ pending: 0, reviewCount: 0 });
   expect(service.results(id)).toHaveLength(1);
   for (const child of ids) expect(host.taskPlans.waitingFor(child)).toHaveLength(0);
   await expect(confirm(ids)).rejects.toThrow("交付");

@@ -1,4 +1,4 @@
-import type { Id, TaskResult } from "@amo-studio/protocol";
+import { checkingDelivery, reopenedCompletion, type Id, type TaskResult } from "@amo-studio/protocol";
 import type { Store } from "./store.js";
 
 export const RESULTS_KEY = "task-results:";
@@ -18,7 +18,7 @@ function copyEvidence<T>(value: T): T {
 }
 
 /** Only persisted data is shared. Authority, acceptance and dependency freshness are evaluated on every read. */
-export function taskResults(store: Store, taskId: Id): TaskResult[] {
+function storedResults(store: Store, taskId: Id): TaskResult[] {
   const row = store.cachedKv(RESULTS_KEY + taskId);
   if (!row) return [];
   let results = histories.get(row);
@@ -26,5 +26,30 @@ export function taskResults(store: Store, taskId: Id): TaskResult[] {
     results = JSON.parse(row.value) as TaskResult[];
     histories.set(row, results);
   }
-  return copyEvidence(results);
+  return results;
+}
+
+export function taskResults(store: Store, taskId: Id): TaskResult[] {
+  return copyEvidence(storedResults(store, taskId));
+}
+
+/** Extract only immutable scalar fields. Reading an inbox must not clone every worktree, review and check detail. */
+export function deliveryRows(store: Store, taskId: Id) {
+  const reports = storedResults(store, taskId).filter(r => r.taskId === taskId && !r.managerTaskId);
+  return reports.map((r, index) => {
+    const checks = r.planeBotVerification?.acceptanceChecks ?? r.acceptanceChecks ?? [];
+    const source = r.submissionBasis ?? r.autoFinish;
+    const tree = r.worktrees?.find(t => t.taskId === taskId && t.sessionId === r.sessionId);
+    return {
+      id: r.id, taskId, sessionId: r.sessionId, createdAt: r.createdAt, state: r.state,
+      workspaceId: tree?.workspaceId ?? source?.workspaceId, cwd: tree?.cwd, turnItemId: source?.turnItemId,
+      version: index + 1, latest: index === reports.length - 1, withdrawn: r.withdrawn,
+      reopened: r.reopened || reopenedCompletion(r) ? true as const : undefined,
+      checking: checkingDelivery(r) ? true as const : undefined,
+      botId: r.submittedByBotId ?? r.submittedByLead?.botId,
+      botName: r.submittedByLead?.name ?? r.participatingBots?.find(bot => bot.id === r.submittedByBotId)?.name,
+      verified: checks.filter(c => c.status === "verified" && c.detail?.trim()).length, total: checks.length,
+      summary: r.summary.length > 480 ? r.summary.slice(0, 480) + "…" : r.summary,
+    };
+  });
 }

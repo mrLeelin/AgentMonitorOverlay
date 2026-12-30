@@ -1,6 +1,7 @@
 import { executionPlanTool, independentBotWork, isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
-import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
+import { readSubagentLimit } from "../../core/subagent-mode.js";
+import { planGuidance, readExecutionPlanMode, subagentGuidance, subagentPolicy } from "../../core/plan-guidance.js";
 import { gitGuidance, sharedDispatchGuidance, SPARSE_READ_GUIDANCE, workerGuidance } from "../../guidance/work-order.js";
 import { TEST_DATA_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
@@ -63,13 +64,14 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   const plan = f.session.kind === "sub" ? "" : planGuidance(f.session.runtime, readExecutionPlanMode(service.store));
   const sessionLine = `- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`;
   // session_start creates a main session. Do not inject the card owner's delivery and delegation instructions into it.
-  if (f.task && isManagedPeer(service.store, f.session)) {
+  const policy = subagentPolicy(service.store, f.session);
+  if (f.task && (policy === "assistant" || isManagedPeer(service.store, f.session))) {
     return [
       "## 你在 AMO Studio 里的角色：同卡只读助手",
       sessionLine,
       `- 任务：${taskName(f.task)}（${f.task.id}）。发起会话：${f.session.startedBy}。`,
       ws ? `- 项目：${ws.name}（${ws.path}）。` : "",
-      "- 只做发起者指定的调查或复核，给出结论、依据和未验证项，疑问写在回复里。系统自动回报发起者，由执行卡负责人整合、提问和交付。",
+      policy === "assistant" ? "- " + subagentGuidance(policy) : "- 只做发起者指定的调查或复核，给出结论、依据和未验证项，疑问写在回复里。系统自动回报发起者，由执行卡负责人整合、提问和交付。",
       readTaskCheckoutMode(service.store, f.task.id) === "sparse" ? "- " + SPARSE_READ_GUIDANCE : "",
       "- 不修改文件，不操作共享工具，不暂存或提交，不向主控发起决定或提交交付，不再委派。",
       "- 只读复核以下要求，发现问题仅报告给发起者。" + TEST_DATA_GUIDANCE,
@@ -80,6 +82,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   }
   const lines: string[] = [`## 你在 AMO Studio 里的角色：${ROLE_NAME[f.role]}`, "", ROLE_DUTY[f.role], NO_MODEL_PROCESS, ""];
   if (plan) lines.push(plan, "");
+  if (policy) lines.push(subagentGuidance(policy, readSubagentLimit(service.store)), "");
   if (f.session.kind !== "sub" && f.session.runtime !== "remote") lines.push(TEST_DATA_GUIDANCE, "");
   if (f.task?.lead && f.role !== "lead") lines.push(ROLE_DUTY.lead, "");
   lines.push(sessionLine);
@@ -234,7 +237,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     else {
       const config = service.config.routingConfig();
       const group = config.groups.find((g) => g.id === config.defaultGroupId);
-      lines.push(`- AMO 子会话：${NAMED_DELEGATION}即使派工组里没有该模型也可开，必要时用 task_plan_models 查可用渠道和型号。未点名时先查 session_routes。@派工组 只对本条消息生效，未指定时${group ? `用默认组「${group.name}」` : "当前没有默认组"}。有组时填 route，未匹配用 fallback，由组选择模型、强度和 Fast。交给 Bot 的行为仅供主控派发任务卡。无组时可自选 model、effort、fast。`);
+      lines.push(`- AMO 子会话：${NAMED_DELEGATION}即使派工组里没有该模型也可开，必要时用 task_plan_models 查可用渠道和型号。未点名时先查 session_routes。@派工组 只对本条消息生效，未指定时${group ? `用默认组「${group.name}」` : "当前没有默认组"}。有组时填 route，未匹配用 fallback，由组选择模型、强度和 Fast。交给 Bot 的行为仅供主控派发任务卡。无组且用户明确要求委派时可自选 model、effort、fast。`);
     }
   }
   const marks = ws && !isCommon(ws) ? service.store.listFileMarks(ws.id).length : 0;

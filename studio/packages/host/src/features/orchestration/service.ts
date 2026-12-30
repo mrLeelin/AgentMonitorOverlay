@@ -1,9 +1,11 @@
 import { workOrder } from "../../store/work-order.js";
-import type { PreparedDiffs, TestTreeSnapshot } from "../checkout/snapshot.js";
+import { assertBotTaskEnabled } from "../botdata/data.js";
+import { pinTestScope, taskFilePins, type PreparedDiffs, type TestTreeSnapshot } from "../checkout/snapshot.js";
+import { taskTestPaths } from "./test-scope.js";
 import { TestPreviews, testChangeSummary } from "../checkout/test-preview.js";
-import type { TestSnapshot } from "../checkout/prepare-snapshot.js";
+import { prepareTaskFiles, type TestSnapshot } from "../checkout/prepare-snapshot.js";
 import { enforceRequired } from "../botdata/task-brief.js";
-import type { HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
+import type { DeliveryReturnTarget, HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { recheckFiles } from "./recheck-files.js";
 import { captureSubmission, filingMarker, filingScope, leadDependents, openLeadOperations } from "./filing.js";
@@ -20,7 +22,7 @@ import { recordResult } from "../../store/topic-memory.js";
 import { RESULTS_KEY, taskResults } from "../../store/task-results.js";
 import { newId, type Store } from "../../store/store.js";
 import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX, DELIVERY_MODE_PREFIX, GROUP_COLLABORATION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
-import { recoverContacts } from "../../store/responsibility.js";
+import { CONTACT_KEY, recoverContacts } from "../../store/responsibility.js";
 import { assignmentOf, closeDispatchRound, dispatchHistory, observeDispatch, recordDispatch, taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { leadFingerprint } from "../../store/bot-leads.js";
@@ -29,7 +31,7 @@ import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } fr
 import { inOrderWorktree, isOrderOwnedTask, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, reviewCheckIssues } from "./acceptance-checks.js";
-import { assertEvidenceProvided, evidenceChecks, inlineEvidence, modelEvidencePage, type ResultRead } from "./evidence.js";
+import { assertEvidenceProvided, evidenceChecks, inlineEvidence, modelEvidencePage, previewReviewTurn, type ResultRead } from "./evidence.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
 import { WorkerWatch, type WatchSignal, type WorkTurn } from "./worker-watch.js";
@@ -50,7 +52,7 @@ export { RESULT_SECTIONS } from "./evidence.js";
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
-type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined>; modelReview?: boolean };
+type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined>; files?: Map<string, Map<string, string>>; modelReview?: boolean };
 type SubmissionSnapshot = { path: string; read: () => TestSnapshot };
 
 function scopedEvidence(checks: readonly TaskAcceptanceCheck[]) {
@@ -134,7 +136,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   currentTestSnapshot?: (project: string) => TestTreeSnapshot | undefined;
   testSnapshotWorker?: () => URL | undefined;
   private readonly testPreviews = new TestPreviews();
-  prepareTestSnapshot?: (project: string, provider?: string) => Promise<() => TestSnapshot>;
+  prepareTestSnapshot?: (project: string, provider?: string, paths?: string[]) => Promise<() => TestSnapshot>;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean, prepared?: PreparedDiffs) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence, prepared?: PreparedDiffs) => TaskWorktreeEvidence;
   refreshWorker?: (task: Task, original: Session, turnItemId: Id, termId: Id, planHash: string, summary: string, unchanged: (before: boolean) => boolean) => Promise<void | "busy">;
@@ -836,10 +838,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const plane = descendants.length && workOrder(this.store, task.id);
     const shared = !!plane && plane.sharedCheckout;
     const included: Id[] = [];
-    // Final acceptance compares each receipt against the same live version per
-    // checkout. Two contradictory pins can never pass, even with no more edits.
-    // Catch that in the lead's receipt without rescanning Git on every UI refresh.
-    const pins = new Map<string, { taskId: Id; resultId: Id; version: string }>();
+    // Parallel cards can finish at different revisions. Only disagreeing evidence
+    // for the same input can block a lead's summary. Never scan Git on UI refresh.
+    const pins = new Map<string, { taskId: Id; resultId: Id; digest: string }>();
     const unfinished = descendants.filter((t) => {
       const result = this.results(t.id).at(-1);
       if (!result || !this.acceptedCurrent(t, result, result.id) || this.hasOpenWork(t.id)) return true;
@@ -847,13 +848,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (localLead && result.reviewedBy !== "manager") return true;
       if (localLead && !plane) {
         const pin = result.acceptanceChecks?.find(c => c.testEvidence?.source && !c.testEvidence.receipt?.provider)?.testEvidence?.source;
-        if (pin) {
+        if (pin?.scope) {
           const cwd = result.worktrees?.find(tree => tree.taskId === t.id)?.cwd ?? this.store.getWorkspace(t.workspaceId)?.path;
-          if (cwd) {
-            const prior = pins.get(cwd);
-            if (prior && prior.version !== pin.version)
-              throw new HostError("conflict", `同一工作树的实测版本不一致。任务 ${prior.taskId} 的 ${prior.resultId} 和任务 ${t.id} 的 ${result.id} 不能同时通过终验。请用 git_history(operation=status) 核对原卡，直属主控在同目录时可加 compareTaskId。先确认并行修改已稳定，再按依赖顺序补验受影响项。不要反复退回最新一张卡。`);
-            pins.set(cwd, { taskId: t.id, resultId: result.id, version: pin.version });
+          if (cwd) for (const { path, digest } of pin.scope) {
+            const key = JSON.stringify([cwd, path]);
+            const prior = pins.get(key);
+            if (prior && prior.digest !== digest)
+              throw new HostError("conflict", `「${path}」的实测版本不一致。任务 ${prior.taskId} 的 ${prior.resultId} 和任务 ${t.id} 的 ${result.id} 核对了不同内容，请在原卡补验受影响项。`);
+            pins.set(key, { taskId: t.id, resultId: result.id, digest });
           }
         }
       }
@@ -937,18 +939,24 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
     let snapshot: SubmissionSnapshot | undefined;
     const scope = taskOwnership(this.store, task.id)?.testScope ?? parseTestScope(input.testScope);
-    if (scope && !task.lead && this.prepareTestSnapshot && !workOrder(this.store, task.id)?.usesWorktree &&
-        scopedEvidence(parseAcceptanceChecks(input.acceptanceChecks, scope))) {
+    const checks = scope && !task.lead && this.prepareTestSnapshot && !workOrder(this.store, task.id)?.usesWorktree
+      ? parseAcceptanceChecks(input.acceptanceChecks, scope) : undefined;
+    if (checks && this.prepareTestSnapshot && scopedEvidence(checks)) {
       // Never send a caller-supplied cwd to the worker. Recheck assignment and ownership after the await.
       const trees = (verify ?? this.verifyWorktrees)?.(task, session, input.worktrees);
       const path = trees?.find(row => row.taskId === task.id)?.cwd ?? this.store.getWorkspace(task.workspaceId)?.path;
-      if (path) snapshot = { path, read: await this.prepareTestSnapshot(path) };
+      if (path) snapshot = { path, read: await this.prepareTestSnapshot(path, undefined, this.testPaths(task, path, checks, summaryIn, verificationIn)) };
       if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
     }
     const current = this.results(task.id).at(-1);
     if ((verify || snapshot) && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
       throw new HostError("conflict", "计算差异期间交付记录已变化，请核对最新交付。");
     return this.submit(sessionId, summaryIn, verificationIn, input, verify, sourceKind, { snapshot, owner, filing });
+  }
+
+  private testPaths(task: Task, path: string, checks: TaskAcceptanceCheck[], summary: unknown, verification: unknown) {
+    if (isOrderOwnedTask(this.store, task.id) || workOrder(this.store, task.id)) return;
+    return taskTestPaths(this.store, task, path, checks, requiredText(summary, "交付摘要") + "\n" + requiredText(verification, "验证证据"), this.f.sharedContext.prerequisites(task.id));
   }
 
   submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput, verify = this.verifyWorktrees, sourceKind: "manual" | "agent" = "manual",
@@ -999,7 +1007,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const pinned = preparedSubmission?.snapshot;
     if (preparedSubmission && this.prepareTestSnapshot && checkout !== pinned?.path)
       throw new HostError("conflict", "计算测试快照期间交付范围已变化，请重新提交。");
-    const sourceSnapshot = pinned ? pinned.read() : checkout ? this.currentTestSnapshot?.(checkout) : undefined;
+    const sourceSnapshot = pinned ? pinned.read() : checkout ? pinTestScope(checkout, this.currentTestSnapshot?.(checkout),
+      this.testPaths(task, checkout, acceptanceChecks, summary, verification)) : undefined;
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -1088,13 +1097,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         }
         if (!verification.endsWith(note)) verification = requiredText(verification + "\n" + note, "验证证据（含源码预检）");
       }
-      // A shared candidate has its own frozen run. For other scoped deliveries, pin the
-      // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
+      // Keep the full checkout version for git_history and testVersion. Local reviewers
+      // separately use the exact inputs captured for this card.
       if (scopedRow?.testEvidence) {
         const snapshot = sourceSnapshot;
         if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, snapshot.fileDigests?.length ?? 100),
-          ...(snapshot.fileDigests && { fileDigests: snapshot.fileDigests }) };
-        const note = snapshot ? "交付版本　" + snapshot.version + " · 工作区差异 " + snapshot.changedPaths.length + " 项" :
+          ...(snapshot.fileDigests && { fileDigests: snapshot.fileDigests }), ...(snapshot.scope && { scope: snapshot.scope }) };
+        const note = snapshot ? "交付版本　" + snapshot.version + " · 工作区差异 " + snapshot.changedPaths.length + " 项" +
+          (snapshot.scope?.length === 0 ? "。未识别到本卡的实测文件，请独立核对验证证据。" : "") :
           "未获得可核对的 Git 版本，验收者需独立检查本次差异和新增文件，不能据此复用测试。";
         if (!scopedRow.detail.endsWith(note)) scopedRow.detail += "\n\n" + note;
         if (scopedRow.detail.length > 4000) throw new HostError("bad_request", "核对说明和版本证据合计最多 4000 字符。");
@@ -1415,20 +1425,37 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   private reviewedInReportTurn(task: Task, result: TaskResult, turn: Extract<SessionItem, { type: "turn" }>) {
     if (turn.messagePurpose !== "notification" || !task.lead || task.managerTaskId || !result.includedResultIds?.length) return false;
     const included = new Set(result.includedResultIds);
+    // A preview can arrive first. The formal notice is then held and expires at review, without starting a second turn.
+    for (const child of this.store.listTasks()) {
+      if (child.managerTaskId !== task.id) continue;
+      const latest = this.results(child.id).at(-1);
+      const proof = latest?.previewReview;
+      if (!latest || !proof || !included.has(latest.id) || latest.managerTaskId !== task.id || latest.state !== "accepted" || latest.reviewedBy !== "manager" ||
+          proof.sessionId !== result.sessionId || proof.turnItemId !== turn.id || proof.termId !== result.submittedByLead?.termId) continue;
+      const review = this.store.getItem(`i-${latest.id}-review`);
+      if (review?.type === "notice" && review.key === "managed-review" && review.sessionId === result.sessionId &&
+          review.seq > turn.seq && review.createdAt <= result.createdAt) return true;
+    }
     return this.notices().some(notice => {
       if (!notice.sent || notice.direction !== "up" || notice.targetTaskId !== task.id || notice.targetSessionId !== result.sessionId ||
-          !notice.resultId || !included.has(notice.resultId) || notice.targetTerm?.termId !== result.submittedByLead?.termId) return false;
+          !notice.resultId || !included.has(notice.resultId) || notice.targetTerm?.termId !== result.submittedByLead?.termId ||
+          notice.targetTerm?.generation !== result.submittedByLead?.generation) return false;
+      const child = this.results(notice.sourceTaskId).at(-1);
+      if (child?.id !== notice.resultId || child.managerTaskId !== task.id || child.state !== "accepted" || child.reviewedBy !== "manager") return false;
       const input = this.store.getItem(notice.messageId ?? notice.id);
       if (input?.type !== "user" || input.sessionId !== result.sessionId || input.delivery || input.queueCancelled || input.fromPerson ||
           input.messagePurpose !== "notification" || input.communication?.kind !== "report" ||
-          !input.reportSources?.some(source => source.taskId === notice.sourceTaskId)) return false;
+          !input.reportSources?.some(source => source.taskId === notice.sourceTaskId && source.sessionId === child.sessionId)) return false;
       // Some runtimes record the consuming turn on the communication receipt rather than on the text item.
       if (input.raw?.turnId ? input.raw.turnId !== turn.turnId : !this.store.db.prepare(
         "SELECT 1 FROM communication_events WHERE id=? AND session_id=? AND turn_item_id=? AND kind='report' AND event='input'"
       ).get(input.id, result.sessionId, turn.id)) return false;
       const review = this.store.getItem(`i-${notice.resultId}-review`);
-      return review?.type === "notice" && review.key === "managed-review" && review.sessionId === result.sessionId &&
-        review.seq > turn.seq && review.createdAt <= result.createdAt;
+      if (review?.type !== "notice" || review.key !== "managed-review" || review.sessionId !== result.sessionId ||
+          review.createdAt > result.createdAt) return false;
+      // A desktop review can finish between writing the formal input and receiving turn/started.
+      // Only that same input may bridge the gap. Agent submissions still require a review in this turn.
+      return review.seq > turn.seq || (result.submissionBasis?.source === "manual" && input.seq < review.seq && review.seq < turn.seq);
     });
   }
 
@@ -1514,7 +1541,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   async completeManuallyAsync(taskId: Id, resultId: unknown): Promise<Task> {
-    const prepared = typeof resultId === "string" ? await this.prepareLatestReview(taskId, resultId) : undefined;
+    const prepared = typeof resultId === "string" ? await this.prepareLatestReview(taskId, resultId, true) : undefined;
     return this.completeManually(taskId, resultId, prepared);
   }
 
@@ -1536,7 +1563,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         this.assertReviewSettled(taskId);
         this.ready(task);
       } else {
-        this.assertAcceptance(task, latest, undefined, prepared);
+        this.assertAcceptance(task, latest, undefined, prepared, true);
         this.f.sharedContext.assertAcceptable(task.id, latest);
       }
       const at = new Date().toISOString();
@@ -1557,21 +1584,61 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (!task.lead || task.managerTaskId || task.column !== "done" || latest?.id !== resultId || latest.state !== "delivered" ||
         !this.f.tasks.deliveryMode(task) || isOrderOwnedTask(this.store, taskId) || !Array.isArray(dependentIds) || !dependentIds.length || !Array.isArray(continuationIds))
       throw new HostError("conflict", "交付或依赖已变化，请刷新后再补验。");
-    const prepared = await this.prepareReview(task, latest);
+    const prepared = await this.prepareReview(task, latest, true);
     if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "工作台正在关闭，本次未补验。");
     return this.reviewResult(task, null, resultId, true, requiredText(review, "验收结论"), contextExplanation, undefined, undefined, prepared,
       { dependentIds, continuationIds });
   }
 
-  private async prepareLatestReview(taskId: Id, resultId: Id) {
+  private async prepareLatestReview(taskId: Id, resultId: Id, personal = false) {
     const task = this.store.getTask(taskId), latest = task && this.results(taskId).at(-1);
-    if (task && latest?.id === resultId && latest.state === "submitted") return this.prepareReview(task, latest);
+    if (task && latest?.id === resultId && latest.state === "submitted") return this.prepareReview(task, latest, personal);
   }
 
   async reviewByUserAsync(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, beforeCommit?: () => void): Promise<TaskResult> {
-    const prepared = accept ? await this.prepareLatestReview(taskId, resultId) : undefined;
+    const prepared = accept ? await this.prepareLatestReview(taskId, resultId, true) : undefined;
     beforeCommit?.();
     return this.reviewByUser(taskId, resultId, accept, reviewIn, contextExplanation, reviewImages, continuationIds, prepared);
+  }
+
+  /** A second conversation on an independent card does not inherit its delivery by being the last active one. */
+  private returnSession(taskId: Id, resultId: Id, allowPaused = false) {
+    const task = this.store.getTask(taskId);
+    if (!task || task.remote || task.archivedAt || task.holderSwitch) return;
+    if (task.lead || isOrderOwnedTask(this.store, taskId) || workOrder(this.store, taskId)) return this.targetSession(taskId, { allowPaused });
+    const report = this.results(taskId).at(-1);
+    if (!report || report.id !== resultId || task.managerTaskId || !this.humanReviewable(task)) return;
+    const session = this.store.getSession(report.sessionId);
+    if (!session || session.taskId !== taskId || session.archivedAt || session.holderRetired || session.writer !== "workbench" ||
+        session.kind !== "main" || session.parentId || session.startedBy || session.botLeadTerm || session.runtime === "remote" || session.workspaceId !== task.workspaceId ||
+        report.submittedByBotId !== task.holderBot?.id || report.submissionBasis && (report.submissionBasis.generation !== task.holderGeneration ||
+          report.submissionBasis.workspaceId !== task.workspaceId || report.submissionBasis.topicId !== task.topicId)) return;
+    try { assertBotTaskEnabled(this.store, taskId); } catch { return; }
+    return session;
+  }
+
+  returnTarget(taskId: Id, resultId: Id): DeliveryReturnTarget {
+    const task = this.requireTask(taskId), report = this.results(taskId).at(-1);
+    this.host.assertPlatformAvailable(taskId);
+    if (task.topicId) this.requireLiveTopic(task.topicId);
+    if (!this.humanReviewable(task) || task.archivedAt || task.remote || task.column !== "review" || report?.id !== resultId || report.state !== "submitted" ||
+        report.reopened || report.withdrawn) throw new HostError("conflict", "交付版本已变化，请刷新后重新核对。");
+    if (isOrderOwnedTask(this.store, taskId) || workOrder(this.store, taskId)) return { team: true };
+    const session = this.returnSession(taskId, resultId, true), term = this.currentTerm?.(taskId);
+    if (!session || session.workspaceId !== task.workspaceId || session.holderRetired || session.writer !== "workbench" ||
+        term && term.state !== "active") throw new HostError("conflict", "原执行会话或负责人已变更，请在任务中核对当前接收人。");
+    const project = this.requireLiveWorkspace(session.workspaceId);
+    const paused = this.f.sessions.inbox.isPaused(session.id) || term?.runState === "paused";
+    if (task.lead && !paused) this.managementSession(session, task);
+    const cwd = session.cwd ?? project.path;
+    const bot = term ? { id: term.botId, name: term.name, avatar: term.avatar } : task.holderBot;
+    const model = session.options.model ?? this.profiles.find(profile => profile.id === session.profileId)?.model ?? undefined;
+    const revision = createHash("sha256").update(JSON.stringify([task.id, task.title, task.topicId, task.lead, task.holderGeneration, project.id, project.name, project.path, cwd,
+      report.id, report.updatedAt, session.id, session.title, session.runtime, session.runtimeRef, session.profileId, model, session.options, bot?.id, bot?.name, term?.termId, term?.generation, paused,
+      this.store.getKv(CONTACT_KEY + taskId)?.value])).digest("base64url");
+    return { team: false, title: task.title, sessionTitle: session.title, project: project.name, cwd, lead: !!task.lead, paused, revision,
+      bot: bot && { id: bot.id, name: bot.name, avatar: bot.avatar },
+      model: { profileId: session.profileId, runtime: session.runtime, options: { model, effort: session.options.effort, fast: session.options.fast } } };
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
@@ -1616,7 +1683,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.f.sharedContext.assertAcceptable(task.id, latest);
   }
 
-  private *testReceipts(task: Task, result: TaskResult) {
+  private *testReceipts(task: Task, result: TaskResult, personal: boolean) {
+    // A person accepts the submitted local report. A shared project may have changed
+    // since then. Provider attestations and team work orders still bind their exact inputs.
+    const local = !result.planePlanHash && !isOrderOwnedTask(this.store, task.id) && !workOrder(this.store, task.id);
     for (const item of task.lead ? [task, ...this.deliveryTree(task.id).descendants] : [task]) {
       const latest = item === task ? result : this.results(item.id).at(-1);
       if (!latest) continue;
@@ -1624,38 +1694,58 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const provider = row.testEvidence?.receipt?.provider;
         const receipt = row.testEvidence?.verifiedRun ?? row.testEvidence?.editMode ?? row.testEvidence?.source;
         if (!receipt) continue;
+        const ordinary = local && !latest.planePlanHash && !provider && !("project" in receipt);
+        if (ordinary && (personal || receipt.scope?.length === 0)) continue;
+        const scope = ordinary ? receipt.scope : undefined;
         const path = "project" in receipt ? receipt.project : latest?.worktrees?.find(tree => tree.taskId === item.id)?.cwd ?? this.store.getWorkspace(item.workspaceId)?.path;
         const key = JSON.stringify([provider, path]);
-        yield { item, latest, receipt, path, provider, key };
+        yield { item, latest, receipt, path, provider, key, scope };
       }
     }
   }
 
-  private async prepareReview(task: Task, result: TaskResult): Promise<PreparedAcceptance> {
+  private async prepareReview(task: Task, result: TaskResult, personal = false): Promise<PreparedAcceptance> {
     const ensureOpen = () => {
       if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未完成验收。");
     };
     const diffs = await this.prepareAcceptance?.(task, result);
     ensureOpen();
     const snapshots = new Map<string, () => TestSnapshot>();
-    if (this.prepareTestSnapshot) {
-      for (const { key, provider, path } of this.testReceipts(task, result)) {
-        if (!path || snapshots.has(key)) continue;
+    const groups = new Map<string, Set<string>>();
+    for (const { key, provider, path, scope } of this.testReceipts(task, result, personal)) {
+      if (!path) continue;
+      if (scope?.length) {
+        const group = groups.get(path) ?? new Set<string>();
+        for (const file of scope) group.add(file.path);
+        groups.set(path, group);
+      } else if (this.prepareTestSnapshot && !snapshots.has(key)) {
         snapshots.set(key, await this.prepareTestSnapshot(path, provider));
         ensureOpen();
       }
+    }
+    const files = new Map<string, Map<string, string>>();
+    for (const [path, group] of groups) {
+      const pins = await prepareTaskFiles(path, [...group]);
+      ensureOpen();
+      files.set(path, new Map(pins.map(pin => [pin.path, pin.digest])));
     }
     // Recheck the prepared revisions together, immediately before returning to the synchronous review.
     // No Git process should be started inside the write transaction for these test receipts.
     const versions = new Map<string, string | undefined>();
     for (const [key, read] of snapshots) versions.set(key, read()?.version);
-    return { diffs, versions };
+    return { diffs, versions, files };
   }
 
-  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedAcceptance): void {
+  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id, prepared?: PreparedAcceptance, personal = false): void {
     // Iterate live evidence again. A new checkout or provider after preparation must be retried.
     const versions = prepared?.versions ?? new Map<string, string | undefined>();
-    for (const { item, latest, receipt, path, provider, key } of this.testReceipts(task, result)) {
+    for (const { item, latest, receipt, path, provider, key, scope } of this.testReceipts(task, result, personal)) {
+      if (path && scope?.length) {
+        const current = prepared ? prepared.files?.get(path) : new Map(taskFilePins(path, scope.map(pin => pin.path)).map(pin => [pin.path, pin.digest]));
+        const changed = scope.filter(pin => current?.get(pin.path) !== pin.digest);
+        if (changed.length) throw new HostError("conflict", `「${item.title}」实测后任务文件或夹具已变化，请退回复测：${changed.slice(0, 5).map(pin => pin.path).join("、")}。请用 git_history(operation=status) 核对原卡，只补验受影响项。`);
+        continue;
+      }
       if ((!prepared || !this.prepareTestSnapshot) && path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
       const version = versions.get(key);
       if (!path || !version) throw new HostError("conflict", `无法读取「${item.title}」当前工程或夹具版本。已保留交付 ${latest.id}，请先核对工作树和验证环境，恢复后再验收。`);
@@ -1756,7 +1846,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (expectedManager) {
           if (!currentLatest.acceptanceChecks?.length) throw new HostError("conflict", "这份交付缺少逐项验收检查（acceptanceChecks），不能验收通过；请退回执行者按完成条件逐项补齐核对证据后重提。");
         }
-        this.assertAcceptance(current, currentLatest, undefined, prepared);
+        this.assertAcceptance(current, currentLatest, undefined, prepared, reviewer === "user");
       }
       if (!expectedManager && accept) this.verification.assertFinal(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
@@ -1764,6 +1854,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const next: TaskResult = { ...currentLatest, ...(reviewImages && !accept && !expectedManager ? { reviewImages } : {}), state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };
       if (!accept && currentLatest.recheck) next.recheck = { ...currentLatest.recheck, stopped: "主控已手动处理原检查卡" };
       if (actor?.term) next.reviewedByBot = { id: actor.term.botId, name: actor.term.name, ...(actor.term.avatar ? { avatar: actor.term.avatar } : {}) };
+      if (actor && accept && expectedManager && prepared?.modelReview) {
+        const turnItemId = previewReviewTurn(this.store, this.requireSession(actor.sessionId), currentLatest);
+        if (turnItemId) next.previewReview = { sessionId: actor.sessionId, turnItemId, termId: actor.term?.termId };
+      }
       this.saveResults(child.id, [...currentResults.slice(0, -1), next]);
       this.deliveryReviewed?.(current, next);
       // Done again: tasks that started on its earlier delivery go on from this one (2026-11-17, plans/done/task-dependencies.md).
@@ -2722,6 +2816,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (!notice.targetSessionId) return !notice.targetTerm;
     const session = this.store.getSession(notice.targetSessionId), term = this.currentTerm?.(notice.targetTaskId);
     if (!session || session.taskId !== notice.targetTaskId || session.archivedAt || session.writer === "archived") return false;
+    if (notice.direction === "user-return" && notice.resultId && !term && !isOrderOwnedTask(this.store, notice.targetTaskId) &&
+        !workOrder(this.store, notice.targetTaskId) && this.returnSession(notice.targetTaskId, notice.resultId, true)?.id !== session.id) return false;
     if (!term) return !notice.targetTerm && !session.botLeadTerm;
     return term.sessionId === session.id && term.termId === notice.targetTerm?.termId && term.generation === notice.targetTerm.generation;
   }
@@ -2736,7 +2832,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       return true;
     }
     const requiresTerm = !!(term || notice.targetTerm || notice.requiresTerm);
-    const nextSession = requiresTerm && !term ? undefined : this.targetSession(notice.targetTaskId, { allowPaused: true });
+    const nextSession = requiresTerm && !term ? undefined : notice.direction === "user-return" && notice.resultId
+      ? this.returnSession(notice.targetTaskId, notice.resultId, true) : this.targetSession(notice.targetTaskId, { allowPaused: true });
     if (!term && !nextSession && !notice.targetTerm) return true;
     // A term change can make the old session ineligible before the new one is ready. Keep an unbound durable intent.
     const successor = nextSession?.id ?? term?.termId ?? "await-session";
@@ -2789,7 +2886,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         // Never create a new session just to wake a stopped/archived one. A resumed manager receives the pending notice.
         const term = this.currentTerm?.(notice.targetTaskId);
         if (saved.requiresTerm && !term) return;
-        const target = this.targetSession(notice.targetTaskId);
+        const target = saved.direction === "user-return" && saved.resultId
+          ? this.returnSession(saved.targetTaskId, saved.resultId) : this.targetSession(notice.targetTaskId);
         if (!target) return;
         const targetTerm = term ? { termId: term.termId, generation: term.generation } : undefined;
         const original = this.store.getItem(notice.id);
@@ -2829,11 +2927,16 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
             return [{ sessionId, taskId: task.id, title: task.title }];
           });
           // 从已确认的交付记录恢复原图，延迟通知和重试也不能带上后来加入的版本。
-          const evidence = saved.direction === "user-return" && saved.resultId ? this.results(saved.targetTaskId).find(r => r.id === saved.resultId)?.reviewImages : undefined;
+          const history = saved.direction !== "up" && saved.resultId ? this.results(saved.targetTaskId) : [];
+          const returned = history.at(-1);
+          const deliveryReturn = returned && returned.id === saved.resultId && returned.state === "returned" && !returned.reopened &&
+            !returned.recheck?.targetResultId && returned.review && (returned.reviewedBy === "user" || returned.reviewedBy === "manager")
+            ? { version: history.filter(r => r.managerTaskId === returned.managerTaskId).length, by: returned.reviewedBy, review: returned.review } : undefined;
+          const evidence = saved.direction === "user-return" && returned?.id === saved.resultId ? returned?.reviewImages : undefined;
           if (evidence && (target.workspaceId !== evidence.workspaceId || this.store.getTask(saved.targetTaskId)?.workspaceId !== evidence.workspaceId)) throw new HostError("conflict", "来源项目已变化，不能发送审阅图片。");
           const images = evidence && this.f.attachments.messageImages(evidence.ids).map(({ id, path }) => ({ id, path }));
           await this.f.sessions.inbox.put(target.id, text, undefined, messageId, { images, purpose: notice.direction === "up" ? "notification" : "work",
-            communication: { kind: notice.direction === "up" ? (notice.decisionId ? "inquiry" : "report") : "revision" },
+            communication: { kind: notice.direction === "up" ? (notice.decisionId ? "inquiry" : "report") : "revision", ...(deliveryReturn ? { deliveryReturn } : {}) },
             ...(reportSources.length ? { reportSources } : {}), ...(replacesItemId ? { replacesItemId } : {}) });
           const row = this.store.getItem(messageId);
           if (row?.type === "user" && row.delivery === "unsent") this.patchNotice(notice.id, { error: row.deliveryReason ?? "通知未送达，请进入目标任务的会话重新发送。" });

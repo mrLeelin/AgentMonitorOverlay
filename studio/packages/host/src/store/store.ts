@@ -10,7 +10,7 @@ import { DocumentStore } from "./documents.js";
 import { ATTACHMENT_ID, str, strOrNull, toItem, toSession, toTask, toTopic, toWorkspace, type Row } from "./rows.js";
 import { purgeTaskOrders } from "./team-data.js";
 import { MIGRATIONS } from "./migrations.js";
-import { kvPrefixes, SESSION_ROUTING_PREFIX, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_CAPABILITIES_PREFIX, TASK_PARTICIPATION_PREFIX, TASK_COMPLETION_ARCHIVE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
+import { kvPrefixes, PERSONAL_INPUT_PREFIX, SESSION_ROUTING_PREFIX, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_CAPABILITIES_PREFIX, TASK_PARTICIPATION_PREFIX, TASK_COMPLETION_ARCHIVE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
 import { HOLDER_SWITCH_PREFIX } from "./holder-switch.js";
 import { ROUTE_DECLINE_KEY } from "./task-dispatch-route.js";
@@ -746,6 +746,10 @@ export class Store extends DocumentStore {
    * Record the choice only on delivery, in the same transaction as the input, for all runtimes. */
   private recordInputRouting(item: Extract<SessionItem, { type: "user" }>): void {
     if (item.queueCancelled) return;
+    // A held message can have an older seq than the preceding turn. Use delivery order for automatic delegation.
+    if (item.fromPerson && !item.delegationReport && !item.communication && !item.asyncAnswer && (!item.messagePurpose || item.messagePurpose === "work")) {
+      this.setKv(PERSONAL_INPUT_PREFIX + item.sessionId, JSON.stringify({ id: item.id, seq: this.lastItemSeq(item.sessionId) }));
+    } else this.deleteKv(PERSONAL_INPUT_PREFIX + item.sessionId);
     const id = item.raw?.method === "user/inbox" && !item.fromPerson ? undefined : sessionRoutingMention(item.text)?.id;
     if (id) this.setKv(SESSION_ROUTING_PREFIX + item.sessionId, id);
     else this.deleteKv(SESSION_ROUTING_PREFIX + item.sessionId);

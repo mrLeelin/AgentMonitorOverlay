@@ -1,9 +1,10 @@
-import { botCanSeeProject, checkingDelivery, planeTicketChatId, responsibilityForest, type BotInput, type Id, type ResponsibilityChain, type ResponsibilityEntry,
+import { botCanSeeProject, checkingDelivery, planeTicketChatId, responsibilityForest, type BotInput, type DeliveryTimelineEntry, type Id, type ResponsibilityBadge, type ResponsibilityChain, type ResponsibilityEntry,
   type ResponsibilityNode, type ResponsibilitySource, type ResponsibilityView, type Task, type TaskResult, type Workspace } from "@amo-studio/protocol";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { contacts, transferContact, type ContactRecord } from "../../store/responsibility.js";
-import { isolatedOrderOwner, orderContacts } from "../../store/work-order-identity.js";
+import { isolatedOrderOwner, isOrderOwnedTask, orderContacts } from "../../store/work-order-identity.js";
+import { deliveryRows } from "../../store/task-results.js";
 import { leadScopeIssue } from "../../core/bot-lead-access.js";
 import { botsEnabled } from "../botdata/data.js";
 import { leadDependents } from "../orchestration/filing.js";
@@ -97,7 +98,7 @@ export class ResponsibilitySnapshot {
       ...(unavailable ? { unavailable: "原任务已归档、转移项目或不可用。" } : {}) };
   }
 
-  private chain(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id, badge: boolean): ResponsibilityChain | undefined {
+  private resolve(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id) {
     const { store } = this.host;
     const tasks = this.forest.tree(root.id);
     const broken = this.forest.invalid.get(root.id) ?? leadScopeIssue(store, root, false);
@@ -131,6 +132,14 @@ export class ResponsibilitySnapshot {
     const contact = fallback ? local : intended;
     if (scope === "task" ? this.forest.roots.get(isolatedOrderOwner(store, id) ?? id) !== root.id && !same(contact, { kind: "task", id })
       : contact.kind !== scope || contact.id !== id) return;
+    return { tasks, broken, sessions, pending, priorWorkspaceSession, projects, record, origin, fallback, local, contact };
+  }
+
+  private chain(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id, badge?: Pick<ResponsibilityBadge, "requestKind">): ResponsibilityChain | undefined {
+    const { store } = this.host;
+    const route = this.resolve(root, order, scope, id);
+    if (!route) return;
+    const { tasks, broken, sessions, pending, priorWorkspaceSession, projects, record, origin, fallback, local, contact } = route;
     const chain: ResponsibilityChain = { rootId: root.id, origin, contact, nodes: [], actions: [] };
     if (!badge && record?.transfers?.length) chain.transfers = record.transfers.map(t => {
       const bot = t.to.kind === "bot" && this.roster.get(t.to.id);
@@ -156,13 +165,20 @@ export class ResponsibilitySnapshot {
       paths.set(task.id, path);
       const all = sessions.get(task.id) ?? [];
       const moving = all.find(sessionMoving);
-      const main = moving ?? all.find(s => s.kind === "main" && !s.startedBy) ?? all[0];
       const latest = !badge || task.column === "review" || (!i && task.lead && task.column === "done") ? this.host.tasks.latestDelivery(task.id) : undefined;
       const term = task.lead && task.holderBot ? this.host.botLeads.currentTerm(task.id) : null;
+      // Opening a second conversation must not move the link to a different executor's transcript.
+      const source = term?.sessionId ?? (!task.lead && latest && !latest.withdrawn && !latest.reopened && latest.submittedByBotId === task.holderBot?.id ? latest.sessionId : undefined);
+      const main = (source && all.find(s => s.id === source && s.workspaceId === task.workspaceId)) ||
+        moving || all.find(s => s.kind === "main" && !s.startedBy) || all[0];
       const project = this.projects.get(task.workspaceId);
       const blocked = this.host.platformUnavailable(task.id) || !project || !!project.archivedAt || !!task.archivedAt || !!task.holderSwitch || term?.state === "handing-off";
       const actions = blocked || broken || badge ? [] : all.flatMap(s => (pending.get(s.id) ?? []).map(req => bindAction(task, s, path, req)));
       const count = blocked || broken ? 0 : all.reduce((n, s) => n + (pending.get(s.id)?.length ?? 0), 0);
+      if (count && badge && !badge.requestKind) {
+        const first = all.map(s => pending.get(s.id)?.[0]).find(Boolean);
+        if (first) badge.requestKind = first.kind === "question" && first.item.source === "plan-review" ? "plan" : first.kind;
+      }
       const holder = task.holderBot;
       const originalSession = priorWorkspaceSession.get(task.id);
       let issue = !i ? fallback : undefined;
@@ -180,12 +196,16 @@ export class ResponsibilitySnapshot {
         }
       }
       const internal = this.decisions.some(d => d.taskId === task.id && d.routedToTaskId);
+      const executor = (actions.length ? all.find(s => s.id === requestSession(actions[0]!.request)) : undefined) ?? main;
       const node: ResponsibilityNode = {
         id: task.id, parentId, title: task.title || "未命名任务", project: this.projects.get(task.workspaceId)?.name ?? "原项目", lead: !!task.lead,
         ...(holder ? { bot: { id: holder.id, name: holder.name, avatar: holder.avatar } } : {}),
+        ...(!badge && executor ? { model: { profileId: executor.profileId, options: { model: executor.options.model, effort: executor.options.effort, fast: executor.options.fast } } } : {}),
+        ...(!badge && !i && !order && !broken && !blocked ? { requirement: task.originBrief?.goal || task.description || undefined } : {}),
         sessionId: originalSession ?? (actions.length ? requestSession(actions[0]!.request) : main?.id),
         column: task.column, updatedAt: main && main.updatedAt > task.updatedAt ? main.updatedAt : task.updatedAt, issue,
-        status: actions.length ? "等你处理" : internal ? "等主控处理" : moving ? "进行中" : issue ? "需关注" : status(task, latest),
+        status: count ? "等你处理" : internal ? "等主控处理" : moving ? "进行中" : issue ? "需关注" :
+          !latest && (task.column === "review" && (policy || task.managerTaskId) || policy && !task.lead && task.column === "doing" && main) ? "尚未提交交付" : status(task, latest),
         ...(task.archivedAt ? { archived: true } : {}), pending: count,
       };
       chain.nodes.push(node);
@@ -220,11 +240,10 @@ export class ResponsibilitySnapshot {
     return chain;
   }
 
-  view(kind: string, id: Id, badge = false): ResponsibilityView {
+  private *candidates(kind: string, id: Id) {
     if (!["bot", "group", "order", "task"].includes(kind)) throw new HostError("bad_request", "请选择任务、机器人、群组或团队工单。");
     const owner = kind === "task" ? isolatedOrderOwner(this.host.store, id) ?? id : id;
     const rootId = kind === "task" ? this.forest.roots.get(owner) : undefined;
-    const chains: ResponsibilityChain[] = [];
     for (const task of this.forest.byId.values()) {
       if (task.archivedAt || this.forest.roots.get(task.id) !== task.id) continue;
       const order = this.orders.get(task.id);
@@ -233,6 +252,63 @@ export class ResponsibilitySnapshot {
         const contact = order ?? record?.transfers?.at(-1)?.to ?? record?.origin;
         if (contact?.kind !== kind || contact.id !== id) continue;
       }
+      yield { task, order };
+    }
+  }
+
+  deliveries(kind: string, id: Id): DeliveryTimelineEntry[] {
+    if (kind === "order") return [];
+    const { store } = this.host;
+    const entries: DeliveryTimelineEntry[] = [];
+    for (const { task, order } of this.candidates(kind, id)) {
+      if (order || task.managerTaskId || task.remote) continue;
+      const project = this.projects.get(task.workspaceId);
+      if (!project || project.archivedAt || !this.host.tasks.deliveryMode(task) || isOrderOwnedTask(store, task.id)) continue;
+      const reports = deliveryRows(store, task.id);
+      if (!reports.length) continue;
+      const route = this.resolve(task, order, kind, id);
+      if (!route || route.broken || route.contact.unavailable) continue;
+      const contact = route.contact;
+      // A worker can navigate to its root through the chain, but its own transcript cannot host the root report.
+      if (kind === "task" && task.id !== id && !same(contact, { kind, id })) continue;
+      const contactSessionId = contact.kind === kind && contact.id === id && contact.kind !== "group" ? contact.sessionId : undefined;
+      for (const { botId, botName, ...row } of reports) {
+        // The currently visible project is not permission to expose reports from a previous project.
+        if (!row.workspaceId) {
+          const submitted = store.getSession(row.sessionId);
+          if (submitted?.taskId !== task.id || submitted.runtime === "remote") continue;
+          row.workspaceId = submitted.workspaceId;
+        }
+        if (row.workspaceId !== task.workspaceId) continue;
+        const bot = botId ? this.roster.get(botId) : undefined;
+        const current = row.latest && !row.withdrawn && !row.reopened;
+        entries.push({
+          ...row, contactSessionId, title: task.title || "未命名任务", project: project.name,
+          ...(botId ? { bot: { id: botId, name: botName || bot?.name || "原机器人", avatar: bot?.avatar } } : {}),
+          ...(current && task.column === "review" && row.state === "submitted" && !row.checking ? { pendingReview: true } : {}),
+          ...(current && task.column === "done" && row.state === "delivered" && leadDependents(store, task).length ? { supplement: true } : {}),
+        });
+      }
+    }
+    return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  badge(kind: string, id: Id): ResponsibilityBadge {
+    const info: Pick<ResponsibilityBadge, "requestKind"> = {};
+    const { chains } = this.read(kind, id, info);
+    const rows = chains.flatMap(c => c.nodes);
+    const reviewCount = chains.filter(c => c.outcome?.pendingReview || c.outcome?.supplement).length;
+    return { ...info, members: rows.map(row => row.id), reviewCount, pending: rows.reduce((n, row) => n + row.pending, 0) + reviewCount,
+      issues: rows.filter(row => row.issue).length };
+  }
+
+  view(kind: string, id: Id, badge = false): ResponsibilityView {
+    return this.read(kind, id, badge ? {} : undefined);
+  }
+
+  private read(kind: string, id: Id, badge?: Pick<ResponsibilityBadge, "requestKind">): ResponsibilityView {
+    const chains: ResponsibilityChain[] = [];
+    for (const { task, order } of this.candidates(kind, id)) {
       const chain = this.chain(task, order, kind, id, badge);
       if (chain) chains.push(chain);
     }
