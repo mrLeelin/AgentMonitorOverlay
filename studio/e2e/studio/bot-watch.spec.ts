@@ -1,24 +1,23 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Session, StudioBot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { legacyWatch } from "../support/legacy-watch.js";
 
 async function prepare(studio: Studio) {
   const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "薄荷", purpose: "复核", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
   const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("watch") });
-  const source = studio.page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true });
   const panel = studio.page.getByTestId("bot-action");
-  return { bot, project, source, panel };
+  return { bot, project, panel };
 }
 
 test("27 and 28 watch local additions and show real participation without auto-dispatch", async () => {
   const studio = await launchStudio();
   try {
     const { page, app } = studio;
-    const { project, source, panel } = await prepare(studio);
+    const { project, bot, panel } = await prepare(studio);
     const topic = await studio.api<Topic>("POST", "/api/topics", { title: "发布检查", workspaceIds: [project.id] });
     const nav = page.getByTestId("scope-topic-" + topic.title);
-    await source.dragTo(nav);
-    await panel.getByTestId("bot-watch-pick").click();
+    await legacyWatch(studio, bot.id, "topic", topic.id);
     await expect(panel).toBeHidden();
     await nav.click();
     await page.getByRole("button", { name: "画布", exact: true }).click();
@@ -49,7 +48,7 @@ test("28 traces related visible cards at their live zoom without modifying the c
   const studio = await launchStudio();
   try {
     const { page, app } = studio;
-    const { project, bot, source, panel } = await prepare(studio);
+    const { project, bot } = await prepare(studio);
     const topic = await studio.api<Topic>("POST", "/api/topics", { title: "视觉验收", workspaceIds: [project.id] });
     const canvas = "/api/topics/" + topic.id + "/canvas";
     for (const title of ["首页布局", "浮窗边界", "字号校对"]) {
@@ -61,8 +60,7 @@ test("28 traces related visible cards at their live zoom without modifying the c
     await studio.api("PUT", canvas, { ...doc, nodes: doc.nodes.map((node, i) => ({ ...node, pos: { x: 80 + (i % 2) * 350, y: 140 + i * 130 } })) });
     const before = await studio.api<CanvasDoc>("GET", canvas);
     const nav = page.getByTestId("scope-topic-" + topic.title);
-    await source.dragTo(nav);
-    await panel.getByTestId("bot-watch-pick").click();
+    await legacyWatch(studio, bot.id, "topic", topic.id);
     await nav.click();
     await page.getByRole("button", { name: "画布", exact: true }).click();
     const trace = page.getByTestId("bot-watch-trace");
@@ -86,13 +84,12 @@ test("29 a late listener response cannot change the recipient of a newer draft",
   const delayed = new Promise<void>(resolve => { release = resolve; });
   try {
     const { page } = studio;
-    const { project, source, panel } = await prepare(studio);
+    const { project, bot, panel } = await prepare(studio);
     const second = await studio.api<StudioBot>("POST", "/api/bots", { name: "小紫", purpose: "排版", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
     const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "窗口测试", workspaceId: project.id });
     const chat = await studio.api<Session>("POST", "/api/tasks/" + task.id + "/sessions", { profileId: "codex-mock" });
     await page.getByTestId("task-card").filter({ hasText: task.title }).first().click();
-    await source.dragTo(page.getByTestId("thread-head").locator(".thread-title"));
-    await panel.getByTestId("bot-watch-pick").click();
+    await legacyWatch(studio, bot.id, "session", chat.id);
     const listener = page.getByTestId("bot-listener");
     await studio.api("POST", "/api/sessions/" + chat.id + "/messages", { text: "检查工具栏" });
     await expect(page.getByTestId("bot-listen-alert")).toContainText("会话提醒", { timeout: 30_000 });
@@ -122,12 +119,11 @@ test("29 listens to status only and opens a review draft on request", async () =
   const studio = await launchStudio({ taskSidebar: false, mockScript: () => ({ kind: "text", text: "建议调整图标间距。" }) });
   try {
     const { page, app } = studio;
-    const { project, source, panel } = await prepare(studio);
+    const { project, bot, panel } = await prepare(studio);
     const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "界面讨论", workspaceId: project.id });
     const chat = await studio.api<Session>("POST", "/api/tasks/" + task.id + "/sessions", { profileId: "codex-mock" });
     await page.getByTestId("task-card").filter({ hasText: task.title }).first().click();
-    await source.dragTo(page.getByTestId("thread-head").locator(".thread-title"));
-    await panel.getByTestId("bot-watch-pick").click();
+    await legacyWatch(studio, bot.id, "session", chat.id);
     const listener = page.getByTestId("bot-listener");
     await expect(listener).toContainText("薄荷 · 会话提醒");
     await studio.api("POST", "/api/sessions/" + chat.id + "/messages", { text: "检查工具栏。" });

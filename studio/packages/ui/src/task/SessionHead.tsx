@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { Zap } from "lucide-react";
-import type { ModelProfile, Session } from "@amo-studio/protocol";
+import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { openMarks } from "../marks/open.js";
 import { CopyId } from "../lib/CopyId.js";
@@ -9,6 +9,7 @@ import { openInEditor, revealInExplorer } from "../lib/openin.js";
 import { useVsCode } from "../files/FileLinks.js";
 import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
+import { SESSION_LOOK } from "../lib/status.js";
 import { EditableName } from "./EditableName.js";
 import { PopMenu, below, type Anchor } from "./TaskHead.js";
 import { SessionSwitcher } from "./SessionSwitcher.js";
@@ -23,12 +24,25 @@ const WRITER = {
   archived: { label: "已归档 · 只读", color: "var(--text-dim)" },
 } as const;
 
+function SessionState({ task, session }: { task: Task; session: Session }) {
+  const look = SESSION_LOOK[session.status];
+  const term = task.botLead?.kind === "appointed" ? task.botLead.term : undefined;
+  const handover = task.holderSwitch && task.holderSwitch.state !== "failed" || term?.state === "handing-off";
+  const resting = session.status === "idle" || session.status === "completed";
+  const text = session.archivedAt ? "已归档" : handover ? "交接中" : !resting ? look.label :
+    task.column === "todo" ? "待开始" : task.column === "done" ? "已完成" :
+    task.column === "review" && task.managerTaskId ? "等主控验收" : term?.runState === "paused" ? "已暂停" : look.label;
+  return <span className="capsule-session-state" role="status" data-waiting={session.status.startsWith("awaiting-") || undefined}
+    style={{ color: handover ? "var(--attention)" : look.text }}>{text}</span>;
+}
+
 /**
- * The session's name and model, who writes to it, and its actions: 追踪, 分支, 归档, and ⋯ (VS Code, 资源管理器, 在终端打开,
+ * The session's name and model, who writes to it, and its actions: 追踪, 分支, and ⋯ (VS Code, 资源管理器, 在终端打开,
  * 书签, 绑定到待办).
  */
 export function SessionHead({
   link,
+  task,
   session,
   sessions,
   profiles,
@@ -48,11 +62,11 @@ export function SessionHead({
   leadProgress,
   onTerminal,
   onFork,
-  onArchive,
   onError,
   onBindTodo,
 }: {
   link: HostLink;
+  task: Task;
   session: Session;
   /** All sessions of this task, for the compact dropdown switcher (1B layout). */
   sessions?: readonly Session[];
@@ -80,7 +94,6 @@ export function SessionHead({
   leadProgress?: ReactNode;
   onTerminal?(): void;
   onFork?(): void;
-  onArchive(): void;
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
   onBindTodo?(): void;
@@ -92,7 +105,6 @@ export function SessionHead({
   const currentProfile = profiles?.find((p) => p.id === session.profileId);
   const writer = WRITER[session.writer];
   // 远程 (step 2): a copy of another computer's session — its folder, terminal and branches are there
-  // (its name and 归档 too, but they are done from here: sent there, 2026-10-30).
   const remote = session.runtime === "remote";
   const compact = !!worktreeBar && !remote;
   const modelInfo = useId();
@@ -107,7 +119,6 @@ export function SessionHead({
   };
   const showSwitcher = !!(onSelectSession && switchableSessions.length > 0);
   const showFork = !!(onFork && !session.archivedAt && !remote && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")));
-  const showArchive = !session.archivedAt;
   return (
     <div className="thread-head thread-head-islands" data-testid="thread-head">
       <div className="thread-island thread-island-left">
@@ -159,11 +170,12 @@ export function SessionHead({
       </div>
       <span className="spacer" />
       <div className="thread-island thread-island-right">
+        <SessionState task={task} session={session}/>
         {responsibility}
         {leadProgress && (
           <>
             {leadProgress}
-            {(onTrack || showFork || showArchive) && <span className="head-sep" aria-hidden="true" />}
+            {(onTrack || showFork) && <span className="head-sep" aria-hidden="true" />}
           </>
         )}
         {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
@@ -186,7 +198,7 @@ export function SessionHead({
             <span className="bar-label">{tracked ? "追踪中" : "追踪"}</span>
           </button>
         )}
-        {onTrack && (showFork || showArchive) && <span className="head-sep" aria-hidden="true" />}
+        {onTrack && showFork && <span className="head-sep" aria-hidden="true" />}
         {showFork && (
           <button type="button" className="bar-btn labeled" aria-label="分支" title="分支：从这里分出一个新会话，原会话不受影响" disabled={busy || !session.runtimeRef} onClick={onFork} data-testid="session-fork">
             <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -196,14 +208,6 @@ export function SessionHead({
               <path d="M4.5 5.2v5.6M11.5 6.7c0 2.8-3.4 2.9-6.2 4.3" />
             </svg>
             <span className="bar-label">分支</span>
-          </button>
-        )}
-        {/* 归档 out of ⋯, right of 分支 (2026-10-28); an archived session is restored from its banner below. */}
-        {/* A remote task's session is archived on its own computer too (2026-10-30). */}
-        {showArchive && (
-          <button type="button" className="bar-btn labeled soft-danger" aria-label="归档会话" title="归档会话：变成只读，从它开出的分支一起归档；之后可以恢复" disabled={busy} onClick={onArchive} data-testid="session-archive">
-            <ArchiveIcon />
-            <span className="bar-label">归档</span>
           </button>
         )}
         <button

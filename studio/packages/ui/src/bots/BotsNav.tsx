@@ -5,6 +5,7 @@ import { inTurn, isCommon, type ModelProfile, type PlaneBotAttention, type Sessi
 import { call, copyText, type HostLink } from "../host/client.js";
 import { statusLabels, useBotActivity } from "./BotActivity.js";
 import { useWatches } from "./localWatches.js";
+import { extractReplyLines } from "../task/replyNavModel.js";
 import { IconAgent, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconPause, IconPeople, IconPlan, IconPlus, IconSearch, IconSparkle, IconTrash, IconWorktree, IconX } from "../chat/icons.js";
 import { moveNav, navOrder, useNavOrder } from "../board/navOrder.js";
 import { BellGlyph } from "../shell/WorkbenchShortcuts.js";
@@ -225,7 +226,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     const rawSuggestion = detail.suggestions?.[bot.id];
     const suggestion = rawSuggestion && rawSuggestion.count > 0 ? rawSuggestion : undefined;
     const patrol = chats.find(c => c.status === "running" && detail.patrols?.[c.id]);
-    const preview = updates ? `${updates} 条未读通知` : patrol ? `自主巡视 · ${patrol.title}` : follows && !hasNewReply ? `已设 ${follows} 项提醒` : detail.previews[bot.id] || bot.purpose;
+    const preview = updates ? `${updates} 条未读通知` : patrol ? `自主巡视 · ${patrol.title}` : follows && !hasNewReply ? `已设 ${follows} 项提醒`
+      : extractReplyLines(detail.previews[bot.id] ?? "").lines.join(" ") || bot.purpose;
     return { bot, home, stamp: chats[0]?.updatedAt ?? "", status, statusDetail, unreadLabel, suggestion, active: bot.enabled && status !== "idle", preview, work };
   });
   const sorted = sort === "manual" ? navOrder(rows, order.ids, [], ({ bot }) => bot.id) : rows.sort((a, b) => {
@@ -721,7 +723,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {(() => {
           const renderBotRow = ({ bot, preview, stamp, status, statusDetail, unreadLabel, suggestion, work }: typeof shown[number]) => {
             const card = bot.enabled && work && tasksById.has(work.taskId) && !tasksById.get(work.taskId)?.archivedAt ? work : undefined;
-            const meter = card && progressOf(card);
+            const meter = card && !card.progress && progressOf(card);
             const tickets = bot.taskId ? ticketsByTask.get(bot.taskId) ?? [] : [];
             const summary = botTicketSummary(tickets);
             const listId = `bot-nav-tickets-${bot.id}`;
@@ -793,7 +795,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               {card && <button type="button" className="bot-nav-work" data-activity={watching(card) ? "follow" : card.activity} title={`${card.project} · ${card.title} · ${card.status}`}
                 aria-label={`打开任务 · ${card.title}`} onClick={() => nav.openChat(card.taskId, undefined, bot.id)}>
                 <span>{card.title}</span>
-                <small>{finished(card) ? card.status : watching(card) ? "跟进" : card.roles.includes("lead") ? "带队" : card.status}
+                <small>{finished(card) ? card.status : watching(card) ? "跟进" : card.status}
                   {meter && ` · ${meter.label}${meter.done}/${meter.total}`}<RunClock card={card} />
                   {finished(card) && <time>{relativeTime(card.acceptedAt ?? card.updatedAt)}</time>}
                 </small>

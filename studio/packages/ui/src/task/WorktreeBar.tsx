@@ -19,11 +19,9 @@ function samePath(a: string, b: string): boolean {
 export function WorktreeBar({
   link,
   session,
-  onArchiveSession,
 }: {
   link: HostLink;
   session: Session;
-  onArchiveSession?: () => void;
 }) {
   const [entry, setEntry] = useState<StudioWorktreeEntry | null>(null);
   const [changedCount, setChangedCount] = useState<number | null>(null);
@@ -143,9 +141,6 @@ export function WorktreeBar({
             <p className="form-error">检测到 {changedCount} 个未提交改动文件，继续将强制清理该工作目录。</p>
           ) : (
             <p className="settings-hint">工作区当前没有未提交改动，可以安全删除工作树目录。</p>
-          )}
-          {onArchiveSession && !session.archivedAt && (
-            <p className="settings-hint">清理后你也可以顺手归档当前会话。</p>
           )}
           {cleanError && <p className="form-error" role="alert">{cleanError}</p>}
         </ConfirmDialog>

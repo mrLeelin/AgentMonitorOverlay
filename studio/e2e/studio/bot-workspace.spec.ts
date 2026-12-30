@@ -603,8 +603,9 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     await expect(head.locator(".bot-chat-identity")).toHaveText(bot.name);
     await expect(head.getByTestId("bot-chat-model")).toBeVisible();
     await expect(head.locator(".bot-avatar")).toBeVisible();
-    await expect(head.getByRole("button")).toHaveCount(1);
-    await expect(head.getByRole("button")).toHaveAccessibleName(`打开${bot.name}的机器人工位`);
+    await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveCount(1);
+    await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveAccessibleName(`打开${bot.name}的机器人工位`);
+    await expect(head.locator(".thread-island-right").getByTestId("responsibility-open")).toBeVisible();
     await expect(options.getByTestId("switch-model")).toHaveCount(0);
     await expect(options.getByRole("button", { name: "更多选项" })).toHaveCount(0);
     await expect(page.getByTestId("sessions-expand")).toHaveCount(0);

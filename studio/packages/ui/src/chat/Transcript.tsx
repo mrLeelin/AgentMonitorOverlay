@@ -13,6 +13,7 @@ import { IconBranch, IconCheck, IconChevronDown, IconChevronRight, IconCopy, Ico
 import { ProcessCounts, ProcessGroup, ProcessActions, Shimmer, MemberRow } from "./ProcessRows.js";
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
 import { TimelineRailFx } from "./TimelineRailFx.js";
+import { deliveryTimeline, type TranscriptDeliveryCard } from "./deliveryTimeline.js";
 import { DelegationRow } from "./DelegatedSessions.js";
 import { LeadOperationCard } from "./LeadOperationCard.js";
 import { LeadPatchCard } from "./LeadPatchCard.js";
@@ -57,6 +58,7 @@ import { pinScroll } from "../lib/scrollPin.js";
 export const REVEAL_ITEM_EVENT = "amo:reveal-item";
 
 interface TranscriptProps {
+  deliveryCards?: readonly TranscriptDeliveryCard[] | undefined;
   session: Session | null;
   items: readonly SessionItem[];
   annotations: readonly Annotation[];
@@ -90,7 +92,7 @@ const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"
 /** Drawn again only when what it shows changes (2026-10-20: every key typed in the composer drew the whole conversation). */
 export const Transcript = memo(TranscriptBody);
 
-function TranscriptBody({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, earlier, onDelivery, givingWay = false, waitsForSubagents = false }: TranscriptProps) {
+function TranscriptBody({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, earlier, deliveryCards, onDelivery, givingWay = false, waitsForSubagents = false }: TranscriptProps) {
   // The task page can supply new callbacks when a delta arrives. Actions use the latest committed handlers.
   const actions = useRef({ onApprove, onJump, onDelivery });
   useLayoutEffect(() => {
@@ -104,6 +106,9 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   const sessionRunning = session?.status === "running" || session?.status === "awaiting-approval" || session?.status === "awaiting-answer";
   const buildTranscript = useMemo(createTranscriptBuilder, []);
   const segments = useMemo(() => buildTranscript(items, sessionRunning), [buildTranscript, items, sessionRunning]);
+  const paged = !!earlier;
+  const reports = useMemo(() => deliveryTimeline(segments, deliveryCards, paged), [segments, deliveryCards, paged]);
+  const cardsAt = (index: number) => reports.get(index)?.map(card => <RowBoundary key={card.id} what="交付记录">{card.content}</RowBoundary>);
   // Turns the person unfolded or folded, against how finished turns start: folded, except in 详细 (2026-11-04, the
   // user: the replies in between and the work's headings are what is read there) — 完全展开 does not fold at all.
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
@@ -209,9 +214,9 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
           {earlier?.loading ? "正在加载更早的对话…" : earlier?.error ? "加载失败，点击重试" : earlier ? "显示更早的对话" : `显示更早的对话（还有 ${start} 轮）`}
         </button>
       )}
-      {segments.slice(start).map((seg, i) => (
-        // One turn that cannot be drawn shows a line saying so; the turns around it stay.
-        <RowBoundary key={seg.key} what="这一轮">
+      {start === 0 && cardsAt(-1)}
+      {segments.slice(start).map((seg, i) => <Fragment key={seg.key}>
+        <RowBoundary what="这一轮">
         {seg === last && carried && <ExecutionPlanCard key={carried.item.id} plan={carried.plan} running={false} showSteps={false} recordedAt={carried.item.createdAt} previous />}
         <TurnView
           seg={seg}
@@ -227,7 +232,8 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
           onJump={jump}
         />
         </RowBoundary>
-      ))}
+        {cardsAt(start + i)}
+      </Fragment>)}
       {sessionRunning && (
         <RunningStatus
           session={session}
@@ -469,6 +475,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const fileLinks = useFileLinks();
   const { text: withoutHandoff } = splitHandoffContext(item.text);
   const { text: sent, update } = splitRoleUpdate(withoutHandoff);
+  const revision = item.communication?.kind === "revision" ? item.communication.deliveryReturn : undefined;
   const letter = item.botLetter;
   // A todo mention carries the original references before the Host's private routing instructions.
   const { text: own, refs: annotations } = splitAnnotationRefs(letter?.kind === "mention" ? letter.text : sent);
@@ -543,12 +550,16 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
             ))}
           </span>
         )}
-        {text && (
+        {revision ? <div data-testid="delivery-return-message">
+          <strong className="bot-letter-heading">{revision.by === "user" ? "用户" : "直属主控"}退回第 {revision.version} 版</strong>
+          <Markdown source={revision.review}/>
+          <OriginalMessage body={item.communication?.original ?? sent}/>
+        </div> : text && (
           <span className="msg-text">
             {inline.parts}
           </span>
         )}
-        {item.communication?.original && <OriginalMessage body={item.communication.original} />}
+        {!revision && item.communication?.original && <OriginalMessage body={item.communication.original} />}
         <MessageFiles files={inline.files} />
         {blocks && (
           <span className={commit ? "msg-role-update quick-commit" : "msg-role-update"} title={blocks} data-testid="msg-mention-brief">
@@ -561,7 +572,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
           </span>
         )}
         {copyable && (
-          <CopyMessageButton label="复制消息" copy={() => copySentMessage({ text: item.communication?.original ?? text, refs, images: item.images ?? [], annotations }, link, fileLinks?.workspaceId ?? undefined, fileLinks?.remote)} />
+          <CopyMessageButton label="复制消息" copy={() => copySentMessage({ text: revision?.review ?? item.communication?.original ?? text, refs, images: item.images ?? [], annotations }, link, fileLinks?.workspaceId ?? undefined, fileLinks?.remote)} />
         )}
       </div>
       {item.delivery && <DeliveryLine item={item} />}
@@ -659,7 +670,7 @@ export function ApprovalCard({ item, busy, onApprove }: { item: ApprovalItem; bu
         <span className="approval-title">{APPROVAL_TITLE[item.kind]}</span>
         <span className="approval-wait">等待你的确认</span>
       </div>
-      <code className="approval-detail">{item.summary}</code>
+      <code className="approval-detail">{item.kind === "permissions" && /^Glob\b/iu.test(item.summary) ? "查找文件 · " + item.summary : item.summary}</code>
       {item.detail && <span className="approval-cwd">{item.detail}</span>}
       <div className="approval-actions">
         <button type="button" className="btn-attention" disabled={busy} onClick={() => onApprove(item, "accept")}>

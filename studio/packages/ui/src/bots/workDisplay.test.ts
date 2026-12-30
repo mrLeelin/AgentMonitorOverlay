@@ -25,6 +25,7 @@ it("prioritises the person's decisions over ongoing work and distinguishes waiti
   expect(currentWork([child, running])).toBe(running);
   expect(directoryStatus("working", review)).toBe("review");
   expect(directoryStatus("idle", { ...running, unread: true })).toBe("unread");
+  expect(directoryStatus("idle", { ...running, activity: "idle", status: "待继续" })).toBe("idle");
   expect(workGroup(child)).toBe("等待中");
   expect(workGroup(review)).toBe("需要你");
   expect(workGroup({ ...running, activity: "error", status: "已中断" })).toBe("待继续");
@@ -38,7 +39,7 @@ it("explains progress only from actual checks, delivery counts or live turns", (
   expect(runningTime({ ...running, runningSince: running.updatedAt }, now)).toBe("运行 1 分钟");
   expect(runningTime({ ...running, activity: "done", runningSince: running.updatedAt }, now)).toBe("");
   expect(progressOf({ ...running, checklist: { total: 3, completed: 1 } })).toEqual({ label: "已核对", done: 1, total: 3 });
-  expect(progressOf({ ...running, progress: { total: 5, accepted: 2 } })).toEqual({ label: "已验收", done: 2, total: 5 });
+  expect(progressOf({ ...running, progress: { total: 5, accepted: 2 } })).toEqual({ label: "下级已验收", done: 2, total: 5 });
 });
 
 it("counts one executing owner, no borrowed members and no subscriptions, even in combination", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
+import { startIndependentTask } from "./AssignWork.js";
+import { botTaskExecution, isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { ComposerToolIcon } from "../attach/ComposerToolIcon.js";
@@ -18,11 +19,12 @@ import "./local-bot-ticket.css";
 export interface LocalBotTicketSeed {
   text?: string;
   source?: BotLeadUserSource;
+  target?: { workspaceId: string; topicId?: string; linkedProject?: boolean };
 }
 
 export function ticketDraftText(text: string): string | null {
   const trimmed = text.trimEnd();
-  const command = /\n[ \t]*转为工单[。！!]?$/u.exec(trimmed) ?? /[，,。；; \t][ \t]*转为工单[。！!]?$/u.exec(trimmed);
+  const command = /\n[ \t]*转为任务[。！!]?$/u.exec(trimmed) ?? /[，,。；; \t][ \t]*转为任务[。！!]?$/u.exec(trimmed);
   return command ? trimmed.slice(0, command.index).trim() || null : null;
 }
 
@@ -38,33 +40,34 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [title, setTitle] = useState(() => replaceResources(seed.text ?? "", (resource) => resource.kind === "url" ? resource.title || "" : "").split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 100) ?? "");
   const [text, setText] = useState(seed.text ?? "");
   const attach = useAttachments(link, { text, insert: (tokens) => input.current?.insert(tokens) });
-  const projects = workspaces.filter((project) => !isCommon(project) && !project.archivedAt);
-  const [projectId, pickProject] = useState(() => projects.find((item) => item.id === workspaceId)?.id ?? projects.find((item) => item.id === bot.workspaceId)?.id ?? "");
+  const projects = workspaces.filter((project) => !isCommon(project) && !project.archivedAt && (!seed.target || project.id === seed.target.workspaceId));
+  const [projectId, pickProject] = useState(() => seed.target?.workspaceId ?? projects.find((item) => item.id === workspaceId)?.id ?? projects.find((item) => item.id === bot.workspaceId)?.id ?? "");
   const [search, setSearch] = useState("");
-  const [step, setStep] = useState<"content" | "project">("content");
+  const [step, setStep] = useState<"content" | "project">(seed.target ? "project" : "content");
   const [branches, setBranches] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<{ id: string; git?: SessionForkOptions["git"]; error?: string }>();
   const [reload, setReload] = useState(0);
   const [useWorktree, setUseWorktree] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<BotLeadOperationReceipt>();
+  const [receipt, setReceipt] = useState<{ taskId: string; status?: string }>();
   const [started, setStarted] = useState(false);
   const attempt = useRef<{ body: string; id: string }>(null);
   const pending = useRef(false);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ startX: number; startY: number; x: number; y: number }>(null);
   const project = projects.find((item) => item.id === projectId);
+  const lead = botTaskExecution(replaceResources(text, () => " ").trim() || title, project) === "lead";
   const matches = projects.filter((item) => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const metadata = loading?.id === projectId ? loading : undefined;
   const git = metadata?.git;
   const branch = branches[projectId] ?? git?.branch ?? "";
   const branchMissing = !!git && !!branch && !git.branches.includes(branch);
-  const canStart = !busy && !!project && !!git?.head && !branchMissing;
+  const canStart = !busy && !!project && (!lead || (!!git?.head && !branchMissing));
   const editIssue = attach.uploading ? "图片上传中…" : attach.failed ? "请移除上传失败的图片后再继续。" : "";
 
   useEffect(() => {
-    if (!projectId || step !== "project") return;
+    if (!lead || !projectId || step !== "project") return;
     let live = true;
     setLoading(undefined);
     void call(link, "GET /api/workspaces/:id/git-options", { id: projectId }).then(
@@ -72,7 +75,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
       (err: unknown) => { if (live) setLoading({ id: projectId, error: err instanceof Error ? err.message : String(err) }); },
     );
     return () => { live = false; };
-  }, [link.url, link.token, projectId, step, reload]);
+  }, [link.url, link.token, projectId, step, reload, lead]);
 
   function move(x: number, y: number) {
     const rect = box.current?.getBoundingClientRect();
@@ -99,10 +102,20 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
     try {
       const message = resourceMessage(text.trim(), attach.images);
       const taskTitle = title.trim();
+      if (!lead) {
+        const result = await startIndependentTask(link, bot.id, {
+          ...seed.target, workspaceId: project.id, sessionId: sessionId ?? undefined, title: taskTitle, text: message.text || taskTitle, attachments: message.ids,
+        });
+        if (!result) { setError("已有同名任务。请回到原任务继续，或修改标题。"); return; }
+        setStarted(true);
+        setReceipt({ taskId: result.taskId, status: result.status ?? (result.startupFailed ? "任务已创建，启动未完成。请打开任务核对。" : undefined) });
+        onCreated();
+        return;
+      }
       const description = splitFileRefItems(message.text).text.trim().slice(0, TASK_DESCRIPTION_MAX);
       const data = {
         intent: "create", botId: bot.id, workspaceId: project.id, source: seed.source ?? { kind: "manual" }, sourceUse: "new-goal", originChat: { botId: bot.id, sessionId },
-        topic: { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree,
+        topic: seed.target?.topicId ? { topicId: seed.target.topicId } : { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree,
         ...(description ? { description } : {}), ...(message.text ? { firstMessage: message.text } : {}),
         ...(message.ids.length ? { firstMessageAttachments: message.ids } : {}), ...(branch ? { startBranch: branch } : {}),
       } satisfies Omit<Extract<BotLeadAppointmentInput, { intent: "create" }>, "operationId">;
@@ -121,7 +134,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   return <Modal portal labelledBy={heading} boxRef={box} testId="local-bot-ticket" busy={busy} closeOnBackdrop={false} onClose={onClose}
     className="team-return-modal plane-bot-intake-choosing local-bot-ticket" style={{ translate: `${offset.x}px ${offset.y}px` }}>
     <header className="local-bot-ticket-bar">
-      <div className="local-bot-ticket-grip" tabIndex={0} aria-label="移动工单窗口" title="拖动移动，双击居中"
+      <div className="local-bot-ticket-grip" tabIndex={0} aria-label="移动任务窗口" title="拖动移动，双击居中"
         onPointerDown={(event) => { if (event.button !== 0 || !event.isPrimary) return; event.currentTarget.setPointerCapture(event.pointerId); drag.current = { startX: event.clientX, startY: event.clientY, ...offset }; }}
         onPointerMove={(event) => { const from = drag.current; if (from) move(from.x + event.clientX - from.startX, from.y + event.clientY - from.startY); }}
         onLostPointerCapture={() => { drag.current = null; }} onDoubleClick={() => setOffset({ x: 0, y: 0 })}
@@ -130,25 +143,25 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
           if (delta) { event.preventDefault(); move(offset.x + delta[0]!, offset.y + delta[1]!); }
           if (event.key === "Home") { event.preventDefault(); setOffset({ x: 0, y: 0 }); }
         }}>
-        <span className="local-bot-ticket-dots" aria-hidden="true" /><h2 id={heading}>让它带队 · 创建本地工单</h2>
+        <span className="local-bot-ticket-dots" aria-hidden="true" /><h2 id={heading}>创建任务</h2>
       </div>
       <button className="btn-ghost small" type="button" disabled={busy} aria-label="关闭窗口" onClick={onClose}><ComposerToolIcon name="close" size={14} /></button>
     </header>
     {receipt ? <>
-      <div className="plane-intake-main" role="status"><h3>{started ? "工单已创建" : "已放进待办"}</h3><p>{title}</p><p className="side-note bot-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={16}/>{bot.name} · {project?.name}{branch && ` · ${branch}`}</p></div>
-      <footer className="lead-actions plane-intake-footer"><button className="btn-ghost small" type="button" onClick={onClose}>返回聊天</button><button className="btn-primary small" type="button" onClick={() => { onClose(); directory.onTask(receipt.taskId); }}>打开工单</button></footer>
+      <div className="plane-intake-main" role="status"><h3>{receipt.status ?? (started ? "任务已创建" : "已放进待办")}</h3><p>{title}</p><p className="side-note bot-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={16}/>{bot.name} · {project?.name}{lead && branch && ` · ${branch}`}</p></div>
+      <footer className="lead-actions plane-intake-footer"><button className="btn-ghost small" type="button" onClick={onClose}>返回聊天</button><button className="btn-primary small" type="button" onClick={() => { onClose(); directory.onTask(receipt.taskId); }}>打开任务</button></footer>
     </> : <>
       <div className="plane-intake-layout">
-        <aside className="plane-intake-aside"><div className="plane-intake-ticket bot-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={34} /><div><strong>{bot.name}</strong><div className="side-note">负责统筹 · 主控任务</div></div></div>
+        <aside className="plane-intake-aside"><div className="plane-intake-ticket bot-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={34} /><div><strong>{bot.name}</strong><div className="side-note">{lead ? "负责分工和验收" : "独立执行"}</div></div></div>
           <nav className="plane-intake-steps" aria-label="创建步骤">
-            <button type="button" className="plane-intake-step" data-active={step === "content"} disabled={busy} onClick={() => setStep("content")}><span className="plane-intake-step-num" aria-hidden="true">01</span><span className="plane-intake-step-copy"><strong>工单内容</strong><small>{title.trim() || "待填写"}</small></span></button>
+            <button type="button" className="plane-intake-step" data-active={step === "content"} disabled={busy} onClick={() => setStep("content")}><span className="plane-intake-step-num" aria-hidden="true">01</span><span className="plane-intake-step-copy"><strong>任务内容</strong><small>{title.trim() || "待填写"}</small></span></button>
             <button type="button" className="plane-intake-step" data-active={step === "project"} disabled={busy || !title.trim() || !!editIssue} onClick={showProject}><span className="plane-intake-step-num" aria-hidden="true">02</span><span className="plane-intake-step-copy"><strong>项目与执行</strong><small>{project?.name ?? "待选择"}</small></span></button>
           </nav>
         </aside>
         <section className="plane-intake-main">
           {step === "content" ? <>
-            <div className="plane-intake-head"><div><h3>填写工单内容</h3><p className="side-note">写清要做的事和验收条件。</p></div></div>
-            <label className="stack-field">工单标题<input className="field" autoFocus value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} /></label>
+            <div className="plane-intake-head"><div><h3>填写任务内容</h3><p className="side-note">写清要做的事和验收条件。</p></div></div>
+            <label className="stack-field">任务标题<input className="field" autoFocus value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} /></label>
             <div className="local-bot-ticket-editor"><p className="side-note">需求与验收条件</p>
               <div className="composer-card" onDragOver={attach.onDragOver} onDrop={(event) => { if (!event.defaultPrevented) attach.onDrop(event); }}>
                 <div className="chat-input"><AttachmentInput ref={input} attach={attach} aria-label="需求与验收条件" rows={4} value={text} onChange={setText} placeholder="说明要改什么、怎样算做完" /></div>
@@ -157,7 +170,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
             </div>
             {(editIssue || attach.notice) && <p className="side-note" role="status">{editIssue || attach.notice}</p>}
           </> : <>
-            <div className="plane-intake-head"><div><h3>在哪个项目工作？</h3><p className="side-note">选择机器人要操作的本地 Git 项目。</p></div><span className="plane-intake-count">{matches.length} / {projects.length}</span></div>
+            <div className="plane-intake-head"><div><h3>在哪个项目工作？</h3><p className="side-note">{lead ? "机器人将带队分工，请核对分支和工作目录。" : "机器人将在所选项目中独立执行。"}</p></div><span className="plane-intake-count">{matches.length} / {projects.length}</span></div>
             <div className="stack-field">
               <div className="plane-intake-search"><span className="plane-intake-search-icon" aria-hidden="true"><IconSearch /></span><input type="search" className="field" aria-label="搜索项目" placeholder="搜索项目名称…" value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} /></div>
               <div className="plane-project-picker" role="group" aria-label="本地 Git 项目">
@@ -168,7 +181,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
               </div>
               {project && !matches.some((item) => item.id === project.id) && <p className="side-note">保留已选项目：{project.name}</p>}
             </div>
-            {project && <div className="plane-intake-execution">
+            {project && lead && <div className="plane-intake-execution">
               <label className="plane-intake-branch"><span>起始分支</span><select className="field" value={branch} disabled={busy || !git?.branches.length} onChange={(event) => setBranches({ ...branches, [projectId]: event.target.value })}>
                 {!branch && <option value="">{metadata?.error ? "读取失败" : !metadata ? "正在读取分支…" : git?.head ? `当前提交 · ${git.head.slice(0, 7)}` : "项目没有 Git 提交"}</option>}
                 {branchMissing && <option value={branch} disabled>{branch}（已不存在）</option>}
@@ -176,7 +189,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
               </select></label>
               {metadata?.error && <p className="form-error" role="alert">{metadata.error} <button type="button" className="btn-ghost small" onClick={() => setReload(reload + 1)}>重试</button></p>}
               <label className="plane-intake-worktree"><input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={help} onChange={(event) => setUseWorktree(event.target.checked)} /><span>创建独立工作树（worktree）</span></label>
-              <p className="side-note" id={help}>{useWorktree ? "从所选分支创建工单的共享工作树。" : branch && branch !== git?.branch ? `开工时把项目原目录切换到「${branch}」。` : "执行任务直接使用项目原目录，改动会留在该目录。"}</p>
+              <p className="side-note" id={help}>{useWorktree ? "从所选分支创建任务的共享工作树。" : branch && branch !== git?.branch ? `开工时把项目原目录切换到「${branch}」。` : "执行任务直接使用项目原目录，改动会留在该目录。"}</p>
             </div>}
           </>}
           {error && <p className="form-error" role="alert">{error}</p>}
@@ -188,7 +201,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
         <button type="button" className="btn-ghost small" disabled={busy} onClick={onClose}>取消</button>
         {step === "content" ? <button type="button" className="btn-primary small" disabled={!title.trim() || !!editIssue} onClick={showProject}>下一步</button> : <>
           <button type="button" className="btn-ghost small" disabled={!canStart} onClick={() => void submit(false)}>放进待办</button>
-          <button type="button" className="btn-primary small" disabled={!canStart} onClick={() => void submit(true)}>{busy ? "正在开单…" : "开单并开始"}</button>
+          <button type="button" className="btn-primary small" disabled={!canStart} onClick={() => void submit(true)}>{busy ? "正在创建…" : "创建并开始"}</button>
         </>}
       </footer>
     </>}

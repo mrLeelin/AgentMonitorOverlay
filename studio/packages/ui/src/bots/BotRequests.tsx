@@ -31,6 +31,7 @@ export const BOT_REQUEST_STATUS: Record<BotRequest["status"], string> = { queued
 type FollowUp = (row: BotRequest, text: string, id: string) => Promise<void>;
 
 export const BotConversation = createContext<{ rows: readonly BotRequest[]; onFollowUp?: FollowUp; leadDirectory?: LeadDirectory; onChanged?(): void; messageAction?(item: Extract<SessionItem, { type: "user" }>): React.ReactNode;
+  onReply?(row: BotRequest): void;
   collaborations?: ReadonlyMap<string, React.ReactNode>;
   /** Under the reply of one turn: a Bot chat's 开专题提案 cards (announced when the turn exists). */
   turnAction?(turnId: string | undefined, latest: boolean): React.ReactNode }>({ rows: [] });
@@ -56,11 +57,11 @@ export function withBotReplies(items: readonly SessionItem[], rows: readonly Bot
 }
 
 export function BotReply({ item }: { item: SessionItem }) {
-  const { rows, onFollowUp, leadDirectory, onChanged } = useContext(BotConversation);
+  const { rows, onFollowUp, leadDirectory, onChanged, onReply } = useContext(BotConversation);
   const bots = useContext(TranscriptBots);
   const [followUpOpen, setFollowUpOpen] = useState(false);
-  const row = rows.find((r) => item.id === `bot-reply:${r.id}`);
   const letter = item.type === "user" && item.botLetter?.kind === "reply" ? item.botLetter : undefined;
+  const row = rows.find((r) => item.id === `bot-reply:${r.id}` || r.id === letter?.peerRequestId);
   // Older letters outlive the request list's 100-row window. Their first line includes the original subject.
   let subject = row?.text;
   if (!subject && letter && item.type === "user" && item.text.startsWith("【Bot 回信】")) {
@@ -70,28 +71,34 @@ export function BotReply({ item }: { item: SessionItem }) {
     } catch { /* The saved letter alone still supplies its sender and answer. */ }
   }
   const name = row?.botName ?? letter?.heading.replace(/ · [^·]+$/, "") ?? "Bot";
-  const bot = bots.find((b) => row ? b.id === row.botId : b.name === name);
+  const bot = row && bots.find(b => b.id === row.botId);
   const result = row?.result ?? letter?.text;
   const status = letter?.peerStage === "accepted" ? "已接单" : letter?.peerStage === "progress" ? "进度回报"
     : letter?.peerStage === "completed" ? "已回报结果" : row ? BOT_REQUEST_STATUS[row.status] : "回信";
   const tone = row?.status ?? (letter?.peerStage === "accepted" || letter?.peerStage === "progress" ? "running" : "completed");
-  const canFollowUp = !!(row?.sessionId && row.status === "completed" && bot?.enabled && onFollowUp);
+  const canFollowUp = !!(row?.sessionId && row.status === "completed" && bot?.enabled && (onFollowUp || onReply));
   const canOpenSession = !!(row?.taskId && row.sessionId);
   const hasFooter = canFollowUp || canOpenSession || !!(row && leadDirectory);
   return <details className="bot-inline-reply" data-testid="bot-request" data-status={tone}>
     <summary>
+      {onReply && canOpenSession && <button type="button" className="br-jump" aria-label={"打开原会话 " + name} onClick={e => {
+        e.preventDefault(); e.stopPropagation(); leadDirectory?.onTask(row!.taskId!, row!.sessionId!);
+      }}/>}
       <BotAvatar botId={row?.botId ?? bot?.id} name={name} avatar={bot?.avatar} size={20} />
       <strong className="bot-reply-name">{name}</strong>
       <span className="bot-reply-badge">{status}</span>
       {row?.peer && <span className="bot-reply-peer">{row.peer.kind === "handoff" ? "交接" : "提问"}</span>}
       {subject && <span className="bot-reply-subject">{subject}</span>}
-      <span className="bot-reply-chevron" aria-hidden="true"><IconChevronRight /></span>
+      {onReply && canFollowUp && <button type="button" className="br-inline-reply" aria-label={"回复 " + name} onClick={e => {
+        e.preventDefault(); e.stopPropagation(); onReply(row!);
+      }}><IconReply/>回复</button>}
+      <span className="bot-reply-chevron" title="展开或收起详情" aria-hidden="true"><IconChevronRight /></span>
     </summary>
     <div className="bot-reply-body">
       {row && <div className="bot-reply-context"><span className="bot-reply-context-label">原请求</span><span className="bot-reply-context-text">{row.text}</span></div>}
       {result && <div className="bot-reply-content"><Markdown source={result} /></div>}
-      {canFollowUp && followUpOpen && <BotFollowUp row={row} send={onFollowUp} onClose={() => setFollowUpOpen(false)} />}
-      {hasFooter && <div className="bot-reply-footer">
+      {!onReply && canFollowUp && followUpOpen && onFollowUp && <BotFollowUp row={row!} send={onFollowUp} onClose={() => setFollowUpOpen(false)} />}
+      {hasFooter && !onReply && <div className="bot-reply-footer">
         {canFollowUp && !followUpOpen && <button type="button" className="btn-ghost small bot-reply-btn-primary" onClick={() => setFollowUpOpen(true)}><IconReply />追问 {row.botName}</button>}
         {row && leadDirectory && <RequestLeadActions directory={leadDirectory} row={row} onChanged={onChanged} />}
         {canOpenSession && <button type="button" className="btn-ghost small bot-reply-btn-open" onClick={() => void window.amo?.openInWorkbench?.({ taskId: row.taskId!, sessionId: row.sessionId! })}>打开 Bot 会话<IconOpenWindow /></button>}

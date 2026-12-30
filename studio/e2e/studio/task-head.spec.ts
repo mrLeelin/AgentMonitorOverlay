@@ -132,8 +132,7 @@ test("status, topic and project from the line under the title; the right column 
   await expect(page.getByTestId("note-count")).toBeVisible();
   await expect(page.getByLabel("输入消息")).toHaveText("写到一半的话");
 
-  // The session bar: 追踪 (2026-11-03, 问题 #15), 分支 with the git-branch glyph, 归档 right of it on a red-tinted face
-  // (2026-10-28), ⋯ (the openers outside Studio since 11-03, 书签); no 仅工作台.
+  // Archiving is a task action in the sidebar.
   await expect(page.getByTestId("writer")).toHaveCount(0);
   const bar = page.getByTestId("thread-head");
   await expect(bar.getByTestId("session-track")).toHaveText("追踪");
@@ -144,17 +143,9 @@ test("status, topic and project from the line under the title; the right column 
   await expect(fork).toBeInViewport({ ratio: 1 });
   expect(forkBox!.height).toBeGreaterThanOrEqual(24);
   await screenshot(app, "stage-14", "S14-I-session-bar", page);
-  const archive = bar.getByTestId("session-archive");
-  // On narrow windows 归档 can wrap onto the following line.
-  const currentFork = (await fork.boundingBox())!;
-  const archiveBox = (await archive.boundingBox())!;
-  expect(archiveBox.y >= currentFork.y + currentFork.height || archiveBox.x > currentFork.x).toBe(true);
-  await expect(archive).toHaveClass(/soft-danger/);
-  // 「B」 (2026-10-28): the face of 分支 beside it, only the glyph in deep red — the task's 归档 the same.
-  const glyph = (el: Element) => getComputedStyle(el.querySelector("svg")!).color;
-  expect(await archive.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
-  expect(await archive.evaluate(glyph)).not.toBe(await bar.getByTestId("session-fork").evaluate(glyph));
-  expect(await page.getByTestId("task-archive").evaluate(glyph)).toBe(await archive.evaluate(glyph));
+  await expect(bar.getByRole("button", { name: /归档/ })).toHaveCount(0);
+  const archive = page.getByTestId("task-archive");
+  await expect(archive).toHaveText("归档任务");
   await page.getByTestId("session-more").click();
   const { vscode } = await studio.api<{ vscode: boolean }>("GET", "/api/open-in/apps");
   // (绑定到待办… follows when 便签 is there to bind to.)

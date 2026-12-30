@@ -74,8 +74,9 @@ test("交付消息打开当时的正文，工位区分源文件、交付和选�
     const { taskId } = await studio.api<{ taskId: string }>("POST", "/api/bots/" + bot.id + "/work/start", {
       workspaceId: project.id, title: "设计说明", text: "整理设计说明。", operationId: "test-outcome",
     });
-    await submitLegacyCommission(studio, taskId, payload);
-    const report = page.getByRole("region", { name: "工作汇报" });
+    await submitLegacyCommission(studio, taskId, payload, true);
+    const report = page.getByTestId("delivery-chat-card");
+    await expect(page.getByRole("region", { name: "工作汇报" })).toHaveCount(0);
     await expect(report.getByText("用这版")).toBeVisible({ timeout: 15000 });
     writeFileSync(path, "# 当前的说明");
     await report.getByText("用这版").click();

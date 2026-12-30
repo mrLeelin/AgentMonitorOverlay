@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { DEFAULT_BOT_PREFERENCES, type BotWorkBoard, type StudioBot, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
+import { legacyWatch } from "../support/legacy-watch.js";
 
 test("ownership, borrowed capabilities and reminders stay separate across chat, station and team", async () => {
   const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "核对商城界面布局，检查窄屏。".repeat(75), chunks: 200, delayMs: 220 }) });
@@ -29,15 +30,20 @@ test("ownership, borrowed capabilities and reminders stay separate across chat, 
     await expect(page.getByRole("button", { name: /^(交办任务|让它带队)$/ })).toHaveCount(0);
     await screenshot(app,"studio","bot-simple-chat",page);
     await page.getByRole("button", { name: "添加", exact: true }).click();
-    await expect(page.getByRole("menuitem", { name: /让它带队/ })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /让它带队|开工单/ })).toHaveCount(0);
     await page.getByRole("menuitem", { name: /创建任务/ }).click();
     await page.getByRole("button", { name: "创建任务 · 选择专题或项目" }).click();
     await expect(page.getByRole("dialog", { name:"创建任务" })).toBeVisible();
     const dialog = page.getByRole("dialog", { name:"创建任务" });
-    await dialog.getByLabel("测试范围").selectOption("dynamic-ui");
-    await expect(dialog).toContainText("两组输入的预期与实际显示");
-    await screenshot(app,"studio","bot-test-scope",page);
-    await page.getByRole("dialog", { name:"创建任务" }).getByText("取消").click();
+    const search = dialog.getByRole("searchbox", { name: "搜索专题或项目" });
+    await expect(search).toBeFocused();
+    await expect(dialog.getByLabel("测试范围")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: /^(取消|确认)$/ })).toHaveCount(0);
+    await search.fill("没有的项目");
+    await expect(dialog.getByRole("status")).toContainText("没有匹配");
+    await search.fill("shop");
+    await screenshot(app,"studio","bot-assign-search",page);
+    await search.press("Escape");
     await expect(page.getByRole("button", { name: "发送并创建任务" })).toBeDisabled();
     await page.getByRole("button", { name: "取消创建任务" }).click();
     await expect(composer).toHaveText("先说说商城界面怎么改");
@@ -87,7 +93,7 @@ test("ownership, borrowed capabilities and reminders stay separate across chat, 
   } finally { await studio.close(); }
 });
 
-test("task reminders and local topic reminders can be cancelled independently without taking the task", async () => {
+test("existing task reminders and local topic reminders can be cancelled independently without taking the task", async () => {
   const studio = await launchStudio();
   const {page,app} = studio;
   try {
@@ -98,18 +104,21 @@ test("task reminders and local topic reminders can be cancelled independently wi
     const board = () => studio.api<BotWorkBoard>("GET", `/api/bots/${bot.id}/work`);
     const source = page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true});
     const nav = page.getByTestId("scope-topic-" + topic.title);
-    await source.dragTo(nav);
-    await page.getByTestId("bot-watch-pick").click();
+    await expect(source).toBeVisible();
+    await legacyWatch(studio, bot.id, "topic", topic.id);
+    await expect(source).toContainText("已设 1 项提醒");
     await nav.click();
     await page.getByTestId("task-card").filter({hasText:task.title}).click();
     const expand = page.getByTestId("sidebar-expand");
     if (await expand.isVisible()) await expand.click();
     await page.getByTestId("sidebar-lead").click();
     const reminder = page.getByTestId("task-reminder");
+    await expect(reminder).toHaveCount(0);
+    const existing = () => studio.api("POST", "/api/bots/" + bot.id + "/work/follow", { taskId: task.id, when: "done" });
+    await existing();
     await reminder.locator("summary").click();
-    await reminder.getByLabel("提醒时间").selectOption("done");
-    await expect(reminder.locator('option[value="accepted"]')).toHaveCount(0);
-    await reminder.getByRole("button",{ name:"设置提醒" }).click();
+    await expect(reminder.getByLabel("提醒时间")).toHaveCount(0);
+    await expect(reminder.getByRole("button",{ name:"设置提醒" })).toHaveCount(0);
     await expect(reminder.getByText("取消提醒")).toBeVisible();
     await expect(page.getByTestId("holder-tag")).toHaveCount(0);
     await screenshot(app,"studio","bot-task-reminder",page);
@@ -118,12 +127,13 @@ test("task reminders and local topic reminders can be cancelled independently wi
     await expect(reminder.getByRole("button",{name:"取消提醒"})).toBeEnabled();
     await screenshot(app,"studio","bot-paused-reminder",page);
     await reminder.getByRole("button",{name:"取消提醒"}).click();
-    await expect(reminder).toContainText("恢复后才能设置新提醒");
-    await expect(reminder.getByRole("button",{name:"设置提醒"})).toHaveCount(0);
+    await expect(reminder).toHaveCount(0);
     expect((await board()).cards).toHaveLength(0);
     await studio.api("PATCH", `/api/bots/${bot.id}`, {enabled:true});
-    await reminder.getByRole("button",{name:"设置提醒"}).click();
+    await existing();
+    await reminder.locator("summary").click();
     await expect(reminder.getByText("取消提醒")).toBeVisible();
+    await expect(source).toContainText("已设 2 项提醒");
     await source.click();
     await page.getByTestId("bot-tab-home").click();
     const list = page.getByRole("region", {name:"机器人工作清单"});

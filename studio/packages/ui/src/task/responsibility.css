@@ -19,7 +19,7 @@
 }
 .modal-backdrop.rc-backdrop { align-items: center; padding-top: 0; }
 .rc-modal.modal {
-  width: min(760px, calc(100vw - 36px)); max-height: min(780px, calc(100dvh - 42px)); padding: 0; gap: 0; overflow: hidden;
+  width: min(980px, calc(100vw - 36px)); max-height: min(780px, calc(100dvh - 42px)); padding: 0; gap: 0; overflow: hidden;
   font-size: 13px; line-height: 1.55; color: var(--text); container-type: inline-size;
 }
 .rc-bar { flex: none; gap: 9px; padding: 13px 18px; border-bottom: 1px solid var(--border); }
@@ -29,11 +29,39 @@
 .rc-close, .rc-fold { flex: none; width: 26px; height: 26px; border-radius: 6px; padding: 0; justify-content: center; }
 .rc-close { margin-left: auto; }
 .rc-layout { min-height: 0; display: flex; overflow: hidden; }
-.rc-jobs { flex: 0 0 192px; overflow: auto; padding: 10px 8px; border-right: 1px solid var(--border); background: var(--bg); }
-.rc-jobs button { display: flex; flex-direction: column; align-items: start; gap: 3px; padding: 9px 11px; width: 100%; border-radius: 7px; text-align: left; margin-bottom: 3px; }
-.rc-jobs button[aria-current="true"] { background: var(--tint); color: var(--primary); }
-.rc-jobs b { width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 13px; font-weight: 550; }
-.rc-jobs span { color: var(--text-dim); font-size: 11px; }
+.rc-bar .dim { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rc-branches { flex: 0 0 35%; min-width: 275px; overflow: auto; padding: 16px 10px; border-right: 1px solid var(--border); background: var(--bg); }
+.rc-branches header, .rc-heading, .rc-contact header { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+.rc-branches header { margin: 0 8px 10px; }
+.rc-branches ol { padding: 0; list-style: none; margin: 0; }
+.rc-branch-row, .rc-branch-item, .rc-branch-status, .rc-actor, .rc-chat-receipt { display: flex; align-items: center; }
+.rc-branch-row { border-radius: 7px; margin-block: 2px; }
+.rc-branch-row > i { width: 23px; flex: none; }
+.rc-branches .rc-branch-row > button { background: transparent; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.rc-branches .rc-branch-item { flex: 1; padding: 9px 7px 9px 1px; gap: 7px; text-align: left; min-width: 0; white-space: normal; }
+.rc-branch-item > span:not(.bot-avatar) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rc-branch-item > svg { flex: none; color: var(--text-dim); }
+.rc-branch-item b { font-weight: 550; }
+.rc-branch-item .rc-branch-question { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rc-branch-item small { font-size: 11px; margin-right: 5px; }
+.rc-branch-status { flex: none; gap: 4px; }
+.rc-branch-row:hover { background: var(--chip); }
+.rc-branch-row[data-selected=true] { color: var(--primary); background: var(--tint); }
+.rc-branch-row[data-selected=true] .rc-branch-status, .rc-branch-status[data-tone=done] { color: var(--primary); }
+.rc-branch-row .rc-branch-status[data-tone=warn] { color: var(--attention); }
+.rc-heading strong { font-size: 12px; color: var(--primary); flex: none; }
+.rc-actor { gap: 5px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.rc-intro section { border-block: 1px solid var(--border); padding: 15px 0; margin: 16px 0; }
+.rc-goal { line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24vh; overflow: auto; }
+.rc-intro .rc-open { margin-top: 18px; }
+.rc-contact, .rc-chat-receipt { max-width: 100%; margin: 10px 0; overflow-wrap: anywhere; color: var(--text); }
+.rc-contact header { flex-wrap: wrap; align-items: center; padding: 2px 3px 8px; }
+.rc-contact .rc-sender { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rc-contact .rc-request { min-width: 0; }
+.rc-contact .rc-request .qc, .rc-contact .rc-request .q-card { max-width: 100%; }
+.rc-chat-receipt { gap: 8px; flex-wrap: wrap; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); padding: 9px 12px; text-align: left; font-size: 12px; cursor: pointer; white-space: normal; }
+.rc-chat-receipt:hover { border-color: var(--primary); }
+.rc-chat-receipt small { color: var(--text-dim); }
 .rc-detail { flex: 1; min-width: 0; padding: 18px 21px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .rc-detail > * + * { margin-top: 18px; }
 .rc-intro h3 { font-size: 17px; line-height: 1.4; margin: 0 0 9px; }
@@ -96,11 +124,15 @@
 .rc-modal summary { cursor: pointer; font-size: 12.5px; }
 .rc-outcome summary svg { vertical-align: middle; }
 .rc-outcome div { margin: 8px 0; white-space: pre-wrap; }
-@container (max-width: 555px) {
+@container (max-width: 695px) {
   .rc-layout { flex-direction: column; }
-  .rc-jobs { display: flex; flex: none; border: 0; border-bottom: 1px solid var(--border); padding: 6px; }
-  .rc-jobs button { flex: none; width: 134px; margin: 0; padding: 6px; }
-  .rc-detail { flex: 1 1 auto; padding: 14px; }
+  .rc-branches { flex: 0 0 auto; min-height: 92px; min-width: 0; max-height: 34vh; border: 0; border-bottom: 1px solid var(--border); padding: 9px; }
+  .rc-branch-row .rc-branch-item { padding-block: 6px; }
+  .rc-bar { padding-inline: 12px; }
+  .rc-entry { overflow-wrap: anywhere; }
+  .rc-detail { flex: 1 1 auto; min-height: 140px; padding: 14px; }
+  .rc-detail .rc-intro section { padding-block: 9px; margin-block: 10px; }
+  .rc-detail .rc-intro .rc-open { margin-top: 10px; }
   .rc-node { gap: 4px; }
   .rc-node .rc-state { font-size: 11px; }
   .rc-tree li { padding-inline-end: 8px; }

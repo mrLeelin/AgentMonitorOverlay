@@ -5,22 +5,20 @@
   padding: 12px; background: var(--panel-raised); color: var(--text); border: 1px solid var(--border);
   border-radius: 14px; box-shadow: 0 12px 36px #0005, 0 2px 6px #0003; font-size: 13px;
 }
-.assign-popup header, .assign-popup footer, .assign-options label { display: flex; align-items: center; gap: 8px; }
-.assign-popup header { justify-content: space-between; padding: 0 5px 9px; font-size: 14px; }
+.assign-search { display: flex; align-items: center; gap: 8px; flex: none; margin-bottom: 8px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-dim); background: var(--panel); }
+.assign-search:focus-within { border-color: var(--primary); }
+.assign-search input { flex: 1; min-width: 0; height: 32px; padding: 0; background: transparent; border: none; outline: none; color: var(--text); font: inherit; }
 .assign-popup small { color: var(--text-dim); font-size: 12px; }
-.assign-options { overflow-y: auto; overscroll-behavior: contain; }
-.assign-project { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-.assign-project select { flex: 1; min-width: 0; padding: 6px; background: var(--panel-raised); color: inherit; border: 1px solid var(--border); border-radius: 6px; }
-.assign-options label { position: relative; padding: 7px 6px; border-radius: 7px; cursor: pointer; }
-.assign-options label:hover { background: var(--chip); }
-.assign-options label:has(:checked) { background: var(--tint); color: var(--link, var(--primary)); }
-.assign-options label:has(:disabled) { opacity: .6; cursor: default; }
-.assign-options label:has(:focus-visible) { outline: 1px solid var(--primary); outline-offset: -1px; }
-.assign-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.assign-options { overflow-y: auto; max-height: min(360px, 48vh); overscroll-behavior: contain; }
+.assign-options > small { display: block; padding: 14px 6px; text-align: center; }
+.assign-options button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px; border: none; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.assign-options button:enabled:hover { background: var(--chip); }
+.assign-options button[aria-pressed="true"] { background: var(--tint); color: var(--link, var(--primary)); }
+.assign-options button:disabled { opacity: .6; cursor: default; }
+.assign-options button:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
 .assign-options small[data-topic] { flex: none; font-size: 11px; padding: 2px 6px; border-radius: 4px; color: light-dark(#11604d, #8ed3c4); background: #439c8028; }
 .assign-options small[data-topic="true"] { color: light-dark(#51439a, #b6b2fa); background: #8477df26; }
-.assign-popup footer { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
-.assign-popup footer small, .assign-options span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.assign-options span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .assign-chip { display: inline-flex; align-items: center; min-width: 0; max-width: min(300px, 33vw); padding: 0 3px; height: 30px; border-radius: 8px; color: var(--link, var(--primary)); background: color-mix(in srgb, currentColor 12%, transparent); }
 .assign-chip[data-invalid="true"] { color: light-dark(#b32740, #ff888e); background: #e744601f; }
 .assign-chip button { display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: inherit; font-size: 13px; height: 26px; padding: 0 7px; border-radius: 6px; }

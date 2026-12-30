@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Session, Task, TaskResult, Topic, Workspace } from "@amo-studio/protocol";
 import { defaultScript } from "@amo-studio/testkit";
@@ -13,6 +15,118 @@ const room = (studio: Studio) => studio.page.getByTestId("responsibility-dialog"
 const strict = (studio: Studio) => room(studio).getByRole("checkbox", { name: /需要我最终验收/ });
 const card = (studio: Studio, task: Task) => studio.page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`);
 
+test("archives an interrupted personal task without a delivery or signature", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    await expect(page.locator(".board")).toBeVisible();
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("personal-archive") });
+    const { task, session } = await studio.api<{task: Task; session: Session}>("POST", "/api/tasks", {
+      workspaceId: ws.id, title: "中断后直接归档", requireUserReview: true, firstSession: { profileId: "codex-mock", text: "[[slow]]" },
+    });
+    await card(studio, task).click();
+    await expect.poll(async () => (await lastTurn(studio, session.id))?.state).toBe("running");
+    await page.getByRole("button", { name: "打断" }).click();
+    await expect.poll(async () => (await lastTurn(studio, session.id))?.state).toBe("interrupted");
+    await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === session.id)?.status).toBe("idle");
+    expect(await latest(studio, task.id)).toBeUndefined();
+    await expect(page.getByTestId("thread-head").getByRole("button", { name: /归档/ })).toHaveCount(0);
+    await expect(page.getByTestId("task-archive")).toHaveText("归档任务");
+    await screenshot(studio.app, "studio", "personal-archive-interrupted", page);
+    await page.getByTestId("task-archive").click();
+    await expect(page.getByTestId("task-archived-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("task-archived-banner")).toBeVisible();
+    await expect(page.getByTestId("toast")).toContainText("任务已归档");
+    await screenshot(studio.app, "studio", "personal-archive-confirmed", page);
+    await page.getByRole("button", { name: "返回看板" }).click();
+    await expect(page.locator(".board")).toBeVisible();
+    await expect(card(studio, task)).toHaveCount(0);
+    await studio.api("POST", "/api/tasks/" + task.id + "/unarchive", {});
+    await expect(card(studio, task)).toBeVisible();
+    expect((await snapshot(studio)).tasks.find(t => t.id === task.id)).toMatchObject({ personalReview: true, column: "doing" });
+    expect(await latest(studio, task.id)).toBeUndefined();
+  } finally { await studio.close(); }
+});
+
+for (const mode of ["absolute", "relative"]) test("delivery summary opens the submitted HTML through the chat file viewer · " + mode, async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    const dir = studio.workspace("delivery-links");
+    const path = mode === "absolute" ? join(dir, "calculator.html").replaceAll("\\", "/") : "./calculator.html";
+    writeFileSync(join(dir, "calculator.html"), "<!doctype html><title>计算器</title><p>计算器预览</p>");
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+    const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", {
+      workspaceId: ws.id, title: "计算器交付", requireUserReview: true,
+      firstSession: { profileId: "codex-mock", text: report("[离线 HTML 计算器](" + path + ") 已完成。") },
+    });
+    await resultIn(studio, task.id, "submitted", 30000);
+    await card(studio, task).click();
+    await page.getByTestId("responsibility-open").click();
+    await room(studio).getByRole("button", { name: "查看交付与验收" }).click();
+    const dialog = page.getByTestId("root-delivery-review-dialog");
+    const link = dialog.locator("a.file-link.md-link").filter({ hasText: "离线 HTML 计算器" }).first();
+    await expect(link).toHaveAttribute("data-path", /calculator\.html$/);
+    await screenshot(app, "studio", "delivery-summary-link-" + mode, page);
+    const [viewer] = await Promise.all([app.waitForEvent("window", { timeout: 12000 }), link.click()]);
+    await expect(viewer.getByTestId("viewer-rendered")).toHaveAttribute("data-kind", "html");
+    await screenshot(app, "studio", "delivery-summary-viewer-" + mode, viewer, "viewer");
+    await expect(dialog).toBeVisible();
+    expect((await latest(studio, task.id))?.state).toBe("submitted");
+  } finally { await studio.close(); }
+});
+
+test("continued chat leaves the original delivery in place and the capsule opens its exact version", async () => {
+  const studio = await launchStudio({ taskSidebar: false });
+  const { page, app } = studio;
+  try {
+    const path = studio.workspace("calculator");
+    writeFileSync(join(path, "calculator.html"), "<!doctype html><title>计算器</title><p>计算器预览</p>");
+    const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path });
+    const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+      workspaceId: workspace.id, title: "离线 HTML 计算器", requireUserReview: true,
+      firstSession: { profileId: "codex-mock", text: "请检查平方根的计算结果。" },
+    });
+    await card(studio, task).click();
+    await expect.poll(async () => (await lastTurn(studio, session.id))?.state).toBe("completed");
+    const summary = "[离线 HTML 计算器](./calculator.html) 已支持平方根，负数会提示输入范围。";
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveText("尚未提交");
+    const result = await studio.api<TaskResult>("POST", "/api/tasks/" + task.id + "/workflow/submit", {
+      sessionId: session.id, summary, verification: "计算结果和错误提示符合预期。",
+      acceptanceChecks: ["正数开平方", "零值", "负数提示"].map(criterion => ({ criterion, status: "verified", detail: "已核对" })),
+    });
+    const entry = page.getByTestId("thread-head").getByTestId("delivery-inbox-trigger");
+    const reportCard = page.getByTestId("thread").getByTestId("delivery-chat-card");
+    await expect(reportCard).toHaveAttribute("data-result-id", result.id);
+    await expect(reportCard.locator("a.file-link").first()).toHaveAttribute("data-path", /calculator\.html$/);
+    await expect(entry).toContainText("待验收");
+    await expect(page.getByTestId("responsibility-open")).not.toContainText("待处理");
+    const follow = "这份文件离线也能用吗？";
+    await submitMessage(studio, session.id, follow);
+    await expect(page.getByTestId("msg-agent").last()).toContainText(follow, { timeout: 15000 });
+    await expect.poll(() => lastTurn(studio, session.id)).toMatchObject({ state: "completed", messagePurpose: "inquiry" });
+    expect(await latest(studio, task.id)).toMatchObject({ id: result.id, state: "submitted" });
+    await expect(entry).toContainText("待验收");
+    await expect(reportCard).toHaveCount(1);
+    expect((await reportCard.boundingBox())!.y).toBeLessThan((await page.getByTestId("msg-agent").last().boundingBox())!.y);
+    await expect(page.locator(".composer-dock .delivery-chat-card")).toHaveCount(0);
+    await screenshot(app, "studio", "delivery-task-continued", page);
+    await page.setViewportSize({width: 940, height: 560});
+    await page.getByTestId("thread").evaluate(el => { el.scrollTop = 0; });
+    await expect(entry).toBeInViewport();
+    await entry.click();
+    const dialog = page.getByTestId("root-delivery-review-dialog");
+    await expect(dialog).toContainText("负数会提示输入范围");
+    await dialog.getByRole("button", { name: "确认完成" }).click();
+    await expect(entry).toHaveText("交付记录");
+    await expect(reportCard).toContainText("已验收");
+    await expect(reportCard.getByText("退回修改")).toHaveCount(0);
+    await entry.click();
+    await expect(dialog).toContainText("只读");
+    await expect(dialog.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
+  } finally { await studio.close(); }
+});
+
 async function localLeads(studio: Studio) {
   // The hidden Electron window can load before the board has received its first snapshot.
   await expect(studio.page.getByRole("region", { name: "看板", exact: true })).toBeVisible({ timeout: 15000 });
@@ -26,9 +140,10 @@ async function localLeads(studio: Studio) {
 
 async function changeReview(studio: Studio, task: Task, enabled: boolean) {
   const toggle = strict(studio);
-  await expect(toggle).toBeChecked({ checked: !enabled });
-  await toggle.click();
-  await expect(toggle).toBeChecked({ checked: enabled });
+  await expect(toggle).toHaveCount(0);
+  const current = (await snapshot(studio)).tasks.find(t => t.id === task.id)?.finalDelivery;
+  expect(current?.mode).toBe(enabled ? "auto" : "strict");
+  await studio.api("PATCH", "/api/tasks/" + task.id + "/workflow/delivery-mode", { mode: enabled ? "strict" : "auto", pendingResultId: current?.pendingId });
   await expect.poll(async () => (await snapshot(studio)).tasks.find(t => t.id === task.id)?.finalDelivery?.mode).toBe(enabled ? "strict" : "auto");
 }
 

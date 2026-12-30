@@ -77,13 +77,12 @@ export function GroupReview({ link, task, tasks, profiles, project, onOpen, onCl
     profiles={profiles} onOpenTask={onOpen} onClose={onClose}/>;
 }
 
-export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, onReview, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean; link: HostLink; onReload(): void;
-  onOpen(id: string, session?: string): void; onReview(taskId: string): void; onAppend?(card: GroupWorkCard): void }) {
+export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean; link: HostLink; onReload(): void;
+  onOpen(id: string, session?: string): void; onAppend?(card: GroupWorkCard): void }) {
   const { work, receipt } = card;
   const { activity, status, shared, count, single, live, since } = groupCardStatus(card);
-  const detail = work.decision?.question || work.evidence?.summary || (!live && (work.plan?.current || work.latestNote?.text));
+  const detail = work.decision?.question || (!work.evidence && !live && (work.plan?.current || work.latestNote?.text));
   const showReceipt = receipt.state !== "delivered" || receipt.action === "append";
-  const needsReview = work.activity === "review" && work.evidence?.state === "submitted";
   const localHint = onAppend && !card.ownerId && work.column === "doing" && card.sessionId
     ? "本地主控可在原任务停止当前回合，发消息继续。已派出的任务会继续运行。" : undefined;
   return <section className="gw-card" aria-label={`群内任务 · ${card.title}`} data-activity={activity} data-live={activity === "running" && !!(live || card.steps?.some(s => s.live))}>
@@ -113,7 +112,6 @@ export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, onRevi
         {onAppend && card.leadControl && <GroupLeadControl key={JSON.stringify(card.leadControl)} taskId={card.taskId} link={link}
           control={card.leadControl} onReload={onReload} disabled={composing}/>}
         {onAppend && !card.blocked && <button type="button" className="btn-ghost small" disabled={composing} onClick={() => onAppend(card)}><Plus size={13}/>追加要求</button>}
-        {needsReview && <button type="button" className="btn-primary small" onClick={() => onReview(card.taskId)}>去验收</button>}
         <button type="button" title={card.blocked ?? localHint} className="btn-ghost small gw-open-task" onClick={() => onOpen(card.taskId, card.sessionId)}>
           查看任务<ChevronRight size={14}/></button>
       </div>

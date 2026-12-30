@@ -62,7 +62,7 @@ test("takes three Gorilla tickets with one bot and opens each from its sidebar",
       if (item.id === fixture.workItems[0]!.id) {
         await dialog.getByTestId("responsibility-open").click();
         const chain = page.getByTestId("responsibility-dialog");
-        await expect(chain.getByTestId("responsibility-node").first()).toBeVisible();
+        await expect(chain.getByTestId("responsibility-root").first()).toBeVisible();
         await expect(chain).toContainText("原团队工单");
         await expect(chain.getByRole("checkbox", { name: /需要我最终验收/ })).toHaveCount(0);
         await expect(chain.getByText("转交联系入口")).toHaveCount(0);
@@ -227,7 +227,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its
     };
     await runTool(lead.id, "task_plan_propose", { summary: "修订发布说明", tasks: [{ key: "release-notes", title: "修订文案", firstMessage: "核对发布文案" }] });
     const workerTask = async () => (await snapshot(own)).tasks.find((t) => t.managerTaskId === rootId);
-    await expect.poll(workerTask).toBeTruthy();
+    await expect.poll(workerTask, { timeout: 30000, message: "等待主控实际派出修订文案任务" }).toBeTruthy();
     const worker = await firstSession(own, (await workerTask())!.id);
     if (useWorktree) expect(worker.cwd).not.toBe(workspace.path);
     else expect(worker.cwd).toBe(workspace.path);
@@ -267,7 +267,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its
     const workingDirectory = dialog.getByText(worker.cwd!, { exact: true }).filter({ visible: true });
     if (useWorktree && !await workingDirectory.count()) await dialog.getByText(/执行工作树 · \d+ 项/).click();
     await expect(workingDirectory).toBeVisible();
-    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"}${job.startBranch ? ` · 起始分支 ${job.startBranch}` : ""} · 接单后已锁定`)).toBeVisible();
+    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树 · 完整检出" : "项目原目录"}${job.startBranch ? ` · 起始分支 ${job.startBranch}` : ""} · 接单后已锁定`)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /独立工作树/ })).toHaveCount(0);
     if (!useWorktree) await expect(dialog.getByRole("button", { name: "查看项目差异" })).toBeVisible();
     const opening = own.app.waitForEvent("window");
@@ -463,7 +463,7 @@ test("archives a Gorilla job before delivery when its original is cancelled", as
     await page.getByRole("navigation", { name: "Bot 页面" }).getByRole("button", { name: "聊天", exact: true }).click();
     const history = page.getByRole("region", { name: "Bot 聊天列表" }).locator("details").filter({ hasText: "已归档" });
     await history.locator("summary").click();
-    await history.getByRole("button", { name: new RegExp(number) }).click();
+    await history.getByRole("button", { name: new RegExp("^" + number + ".*已归档") }).click();
     await expect(page.getByTestId("session-archived-banner")).toBeVisible();
     await expect(page.getByText(discussion, { exact: true })).toBeVisible();
     await expect(page.getByTestId("bots-nav").locator(`[data-bot-id="${bot.id}"] .bot-nav-status`).first()).toHaveText("空闲");

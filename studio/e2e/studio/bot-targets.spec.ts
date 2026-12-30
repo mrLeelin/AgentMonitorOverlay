@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import type { StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { legacyWatch } from "../support/legacy-watch.js";
 
 async function prepare(studio: Studio, dir: string) {
   const { page } = studio;
-  await studio.api("POST", "/api/bots", { name: "薄荷", purpose: "复核", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+  const bot = await studio.api<{ id: string }>("POST", "/api/bots", { name: "薄荷", purpose: "复核", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
   const source = page.getByTestId("bots-nav").getByRole("button", { name: "薄荷", exact: true });
   const panel = page.getByTestId("bot-action");
@@ -42,7 +43,7 @@ async function prepare(studio: Studio, dir: string) {
     await hover(target, expected);
     return release();
   }
-  return { enter, hover, release, drop, ws, panel, source, hint };
+  return { enter, hover, release, drop, ws, panel, source, hint, bot };
 }
 
 test("03 · 只引用指针下的网页、协议和 AMO 对象，预览不带签名", async () => {
@@ -142,20 +143,19 @@ test("08 · 专题驻守说明触发条件并可在画布直接停止", async ()
   const studio = await launchStudio();
   try {
     const { page } = studio;
-    const { ws, source, panel } = await prepare(studio, studio.workspace("watch-target"));
+    const { ws, source, panel, bot } = await prepare(studio, studio.workspace("watch-target"));
     const topic = await studio.api<Topic>("POST", "/api/topics", { title: "驻守说明", workspaceIds: [ws.id] });
     const nav = page.getByTestId("scope-topic-" + topic.title);
     await source.dragTo(nav);
-    const pick = panel.locator(".bot-watch-pick");
-    await expect(pick).toContainText("新增本地任务");
-    await expect(pick).toContainText("待批准、等你回答、待审阅");
-    await expect(pick).toContainText("不会自动接单");
-    await expect(pick).toContainText("关闭提醒");
-    await screenshot(studio.app, "studio", "bot-targets-watch", page);
-    await pick.getByTestId("bot-watch-pick").click();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("bot-watch-pick")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await legacyWatch(studio, bot.id, "topic", topic.id);
     await nav.click();
     await page.getByRole("button", { name: "画布", exact: true }).click();
     const strip = page.getByTestId("bot-watch-strip");
+    await expect(strip.locator(".bot-watch-token").first()).toHaveAttribute("title", /新增本地任务.*待批准、等你回答、待审阅.*不会自动接单/);
+    await screenshot(studio.app, "studio", "bot-targets-watch", page);
     await strip.getByRole("button", { name: "关闭专题提醒" }).click();
     await expect(strip).toBeHidden();
     expect(await studio.api("GET", "/api/bot-requests")).toEqual([]);

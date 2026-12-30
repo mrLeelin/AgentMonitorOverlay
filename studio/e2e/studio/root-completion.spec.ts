@@ -18,6 +18,7 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   await expect.poll(async () => (await items()).filter((i) => i.type === "turn").at(-1)?.state, { timeout: 30_000 }).toBe("completed");
   await page.getByTestId("task-card").filter({ hasText: task.title }).click();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   const result = page.getByTestId("workflow-result").last();
   await result.locator("summary").first().click();
@@ -39,6 +40,7 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   expect(await column()).toBe("done");
   expect((await workflow()).results.at(-1)).toEqual(accepted);
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   await expect(result).toContainText("用户已验收");
   await screenshot(app, "studio", "root-completion-followup", page);

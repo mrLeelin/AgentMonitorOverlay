@@ -102,6 +102,8 @@ export function botNavStatusDetails(tasks: readonly Task[], sessions: readonly S
   const owners = new Map<Id, Id>();
   const homeTaskBot = new Map<Id, Id>();
   const leadReviewIds = new Set(leadWork.reviews.map(({ task }) => task.id));
+  const managers = new Set([...local.values()].map(task => task.managerTaskId).filter(Boolean));
+  const idleSessions = new Set(sessions.filter(s => !s.archivedAt && !s.holderRetired && s.status === "idle").map(s => s.id));
   const planeTasks = planeBotTaskIds(planeJobs);
   const planeTaskSlot = new Map<Id, string>();
   for (const job of planeJobs) {
@@ -136,6 +138,7 @@ export function botNavStatusDetails(tasks: readonly Task[], sessions: readonly S
     else if (runState === "pending" || runState === "starting") record(botId, `task:${task.id}`, "queued");
     else if (runState === "running") record(botId, `task:${task.id}`, "working");
     else if (runState === "paused") record(botId, `task:${task.id}`, "paused");
+    else if (runState === "idle" && lead.term.sessionId && idleSessions.has(lead.term.sessionId) && !managers.has(task.id)) continue;
     else if (task.column === "doing" || leadWork.unfinished.has(task.id)) record(botId, `task:${task.id}`, "waiting");
   }
 

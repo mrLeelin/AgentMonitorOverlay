@@ -102,6 +102,7 @@ test("per-criterion evidence belongs to the delivery being reviewed after a retu
   const openEvidence = async () => {
     await page.getByTestId("task-delivery-review-open").click();
     await detail.getByRole("tab", { name: /诊断与日志/ }).click();
+    await detail.locator('[data-review-pane="diagnostics"] summary').filter({ hasText: "全部检查明细" }).click();
   };
   await openEvidence();
   const checks = detail.locator('[data-review-pane="diagnostics"] .acceptance-checks').first();
@@ -152,6 +153,7 @@ test("root final delivery waits for explicit user return and acceptance with mat
   const first = (await workflow()).results.at(-1)!;
   await page.getByTestId("task-card").filter({ hasText: created.task.title }).click();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   let result = page.getByTestId("workflow-result").last();
   await expect(result).toContainText("待用户审核");
@@ -159,6 +161,13 @@ test("root final delivery waits for explicit user return and acceptance with mat
   await page.locator(".workflow-heading").getByText("验收交付").click();
   const dialog = page.getByTestId("root-delivery-review-dialog");
   await dialog.getByRole("button", { name: "继续修改" }).click();
+  const receiver = dialog.getByTestId("delivery-return-target");
+  await expect(receiver).toContainText("第 1 版退回当前主控");
+  await expect(receiver).toContainText(created.task.title);
+  await expect(receiver).not.toContainText("[[mcp");
+  await expect(receiver).toContainText(ws.path);
+  await expect(receiver.getByTestId("task-models")).toContainText("思考");
+  await expect(receiver.locator(".task-model-name")).toHaveText("mock-model");
   await expect(page.getByRole("button", { name: "退回修改", exact: true })).toBeDisabled();
   for (const theme of ["dark", "light"]) {
     await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
@@ -191,6 +200,7 @@ test("root final delivery waits for explicit user return and acceptance with mat
   expect((await workflow()).results.at(-1)).toMatchObject({ id: second.id, state: "accepted", reviewedBy: "user", review: "用户验收通过" });
   await page.reload();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("workflow-result").last()).toContainText("用户已验收");
   await page.getByTestId("workflow-result").last().scrollIntoViewIfNeeded();
@@ -212,6 +222,7 @@ test("managed domain leads still return to their direct manager and expose no hu
   expect(board.pending).toBeUndefined();
   await page.getByTestId("task-card").filter({ hasText: root.task.title }).click();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   const result = page.getByTestId("workflow-result");
   await expect(result).toContainText("待主控验收");
@@ -277,38 +288,35 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === root.task.id)?.column;
   expect(await column()).toBe("review");
 
-  const expectAlignedNotice = async (testId: string, singleLine = true) => {
-    const notice = page.getByTestId(testId);
-    await expect(notice).toBeVisible();
-    const composer = page.locator(".composer-dock .composer-card");
-    await expect.poll(async () => {
-      const bar = await notice.boundingBox();
-      const input = await composer.boundingBox();
-      return !!bar && !!input && Math.abs(bar.x - input.x) < 1 && Math.abs(bar.width - input.width) < 1
-        && (!singleLine || bar.height <= 36);
-    }).toBe(true);
-    expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const expectDeliveryCard = async () => {
+    const card = page.getByTestId("delivery-chat-card");
+    await expect(card).toBeVisible();
+    await expect(page.locator(".composer-dock [data-testid=root-delivery-notice]")).toHaveCount(0);
+    await expect(page.getByTestId("thread-head").getByTestId("delivery-inbox-trigger")).toContainText("待验收");
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   };
 
   // 1. Open worker card first: verify cross-notice warns that messages/relays do not change root review state.
   await page.getByRole("checkbox", { name: "收拢主控下辖卡" }).uncheck();
   await page.getByTestId("task-card").filter({ hasText: worker.task.title }).click();
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-  await expect(page.getByTestId("worker-root-delivery-notice")).toContainText("聊天和传话不影响验收");
-  await expectAlignedNotice("worker-root-delivery-notice");
+  await expect(page.getByTestId("thread-head").getByTestId("worker-jump-root-review")).toHaveAttribute("title", /聊天和传话不影响验收/);
   await screenshot(app, "studio", "root-delivery-worker-notice-dark", page);
 
-  // 2. Jump from worker to root: quick-reject input opens automatically and stays visible even with compact hub or collapsed rail.
+  // Jump to the root's review. Inline return actions stay with the submitted message.
   await page.getByTestId("worker-jump-root-review").click();
-  await expect(page.getByTestId("root-delivery-notice")).toBeVisible();
+  await expect(page.getByTestId("root-delivery-review-dialog")).toContainText(v1.summary);
+  await page.keyboard.press("Escape");
+  await expectDeliveryCard();
+  await page.getByTestId("root-delivery-quick-return").click();
   await expect(page.getByTestId("root-delivery-quick-reject")).toBeVisible();
   await page.getByTestId("task-hub-compact").click();
   await expect(page.getByTestId("task-hub-compact-review")).toBeVisible();
-  await expectAlignedNotice("root-delivery-notice", false);
+  await expectDeliveryCard();
   await screenshot(app, "studio", "root-delivery-bar-compact-dark", page);
   await page.getByTestId("sidebar-collapse").click();
   await expect(page.getByTestId("rail-delivery-review")).toBeVisible();
-  await expectAlignedNotice("root-delivery-notice", false);
+  await expectDeliveryCard();
   await page.getByTestId("sidebar-expand").click();
   await page.getByTestId("task-hub-compact").click();
 
@@ -316,7 +324,7 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   const quickReturn = page.getByTestId("root-delivery-quick-return");
   await page.getByTestId("root-delivery-quick-reason").press("Escape");
   await expect(quickReturn).toBeFocused();
-  await expectAlignedNotice("root-delivery-notice");
+  await expectDeliveryCard();
   await quickReturn.click();
   await page.getByTestId("root-delivery-quick-confirm").click();
   await expect(page.getByTestId("root-delivery-quick-reject")).toContainText("请先填写修改原因");
@@ -328,8 +336,16 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   expect(await column()).toBe("doing");
   await expect.poll(async () => (await items(studio!, root.session.id)).some((item) => item.type === "user" && item.text.includes(returnReason))).toBe(true);
   await settled(root.task.id);
+  const message = page.getByTestId("delivery-return-message").filter({ hasText: returnReason });
+  await expect(message).toContainText("用户退回第 1 版");
+  await expect(message).not.toContainText(v1.id);
+  await message.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "rc-1230/return-message", page);
+  await message.locator("summary").click();
+  await expect(message).toContainText(v1.id);
+  await message.locator("summary").click();
 
-  // 4. Root submits v2 -> open wide two-column review dialog from composer notice -> verify dark & light -> accept.
+  // 4. Root submits v2 -> open wide two-column review dialog from the delivery card -> verify dark & light -> accept.
   const v2 = await studio.api<TaskResult>("POST", `/api/tasks/${root.task.id}/workflow/submit`, {
     sessionId: root.session.id,
     summary: "第 7 关波次已降速 20%，全 10 关复核通过",
@@ -339,14 +355,26 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
       { criterion: "第 7 关弹幕节奏复核", status: "verified", detail: "降速 20% 后可读性正常。" },
     ],
   });
+  const previous = page.getByTestId("delivery-chat-history");
+  await expect(previous).toContainText("第 1 版");
+  await previous.click();
+  await expect(page.getByTestId("root-delivery-review-dialog")).toContainText(v1.summary);
+  await expect(page.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("delivery-chat-card")).toContainText(v2.summary);
+  // Closing history restores its place. Return to the current card before checking the resize behavior.
+  const bottom = page.getByRole("button", { name: "回到底部" });
+  if (await bottom.isVisible()) await bottom.click();
+  await expect(page.getByTestId("root-delivery-quick-return")).toBeInViewport();
+  await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 12000 });
   for (const theme of ["dark", "light"]) {
     await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
-    await expectAlignedNotice("root-delivery-notice");
+    await expectDeliveryCard();
     await screenshot(app, "studio", `root-delivery-notice-${theme}`, page);
   }
   const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   await page.setViewportSize({ width: 960, height: viewport.height });
-  await expectAlignedNotice("root-delivery-notice");
+  await expectDeliveryCard();
   await expect(page.getByTestId("root-delivery-quick-return")).toBeInViewport();
   await expect(page.getByTestId("root-delivery-open-modal")).toBeInViewport();
   await page.setViewportSize(viewport);

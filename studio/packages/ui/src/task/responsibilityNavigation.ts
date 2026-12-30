@@ -3,15 +3,23 @@ import { call, type HostLink } from "../host/client.js";
 import type { View } from "../shell/views.js";
 
 const event = "amo:open-responsibility";
-const visible = new Set<string>();
+const visible = new Set<ReadonlySet<Id>>();
+const deliveryViews = new Set<ReadonlySet<Id>>();
+
+export function showDeliveryReviews(ids: ReadonlySet<Id>) {
+  deliveryViews.add(ids);
+  return () => { deliveryViews.delete(ids); };
+}
+export const viewingDelivery = (id: Id) => Array.from(deliveryViews).some(view => view.has(id));
 
 export function showResponsibilityMembers(ids: string[]) {
-  for (const id of ids) visible.add(id);
-  return () => { for (const id of ids) visible.delete(id); };
+  const members = new Set(ids);
+  visible.add(members);
+  return () => { visible.delete(members); };
 }
 
-export const viewingResponsibility = (taskId: string) => visible.has(taskId);
-let pending: { kind: string; id: Id; root: Id; at: number } | undefined;
+export const viewingResponsibility = (taskId: string) => Array.from(visible).some(members => members.has(taskId));
+let pending: { kind: string; id: Id; sessionId?: Id; root: Id; at: number } | undefined;
 
 /** Re-read the contact at click time. A long-lived notification may predate a transfer or a group deletion. */
 export async function openResponsibility(link: HostLink, taskId: Id, state: Pick<StateSnapshot, "sessions">, bots: readonly StudioBot[], setView: (view: View) => void) {
@@ -21,7 +29,10 @@ export async function openResponsibility(link: HostLink, taskId: Id, state: Pick
   if (!chain) return setView({ kind: "task", taskId, nav: Date.now() });
   const { contact, rootId } = chain;
   const show = (entry: Pick<ResponsibilityEntry, "kind" | "id">, view: View) => {
-    pending = { ...entry, root: rootId, at: Date.now() };
+    // An already mounted chat can handle this click only when it is the intended conversation.
+    // Group and order entries each have their own id, including when several orders share one bot.
+    const sessionId = view.kind === "task" && (entry.kind === "bot" || entry.kind === "task") ? view.sessionId : undefined;
+    pending = { kind: entry.kind, id: entry.id, sessionId, root: rootId, at: Date.now() };
     window.dispatchEvent(new Event(event));
     if (pending) setView(view);
   };
@@ -37,9 +48,9 @@ export async function openResponsibility(link: HostLink, taskId: Id, state: Pick
   show({ kind: "task", id: rootId }, { kind: "task", taskId: rootId, sessionId: chain.nodes[0]?.sessionId, nav: Date.now() });
 }
 
-export function watchResponsibility(kind: string, id: string, show: (root: Id) => void) {
+export function watchResponsibility(kind: string, id: string, show: (root: Id) => void, sessionId?: Id) {
   const receive = () => {
-    if (!pending || pending.kind !== kind || pending.id !== id || Date.now() - pending.at > 15000) return;
+    if (!pending || pending.kind !== kind || pending.id !== id || pending.sessionId && pending.sessionId !== sessionId || Date.now() - pending.at > 15000) return;
     const { root } = pending;
     pending = undefined;
     show(root);

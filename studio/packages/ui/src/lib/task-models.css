@@ -13,7 +13,6 @@
 .task-model-fast { display: inline-flex; align-items: center; gap: 1px; }
 .task-model-fast[data-fast="开"] { color: var(--primary); }
 .task-model-fast[data-fast="开"] svg { fill: currentColor; }
-.thread-head.bot-chat-head .bot-chat-model { min-width: 0; max-width: 65%; }
 .bot-chat-model .task-model-badge { background: transparent; border: none; padding: 0; }
 @container task-model (width < 225px) {
   .task-model-badge { gap: 2px; padding: 0 3px 0 1px; border: none; }

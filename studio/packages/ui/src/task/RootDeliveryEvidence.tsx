@@ -9,6 +9,8 @@ import type { HostLink } from "../host/client.js";
 import { attachmentUrl } from "../lib/attachments.js";
 import { effortLabel } from "../lib/choices.js";
 import { Markdown } from "../lib/markdown.js";
+import { FileLinks, viewFile } from "../files/FileLinks.js";
+import { showToast } from "../lib/toast.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import type { RootDeliveryHook } from "./RootDeliveryReview.js";
 import { RootDeliveryArtifacts } from "./RootDeliveryArtifacts.js";
@@ -17,6 +19,16 @@ import { deliveryChildRows, resultChecks } from "./rootDeliveryReviewState.js";
 export interface DeliveryIdentity {
   bots: readonly StudioBot[];
   profiles: readonly ModelProfile[];
+}
+
+export function DeliveryMarkdown({ link, result, source, workspace }: { link: HostLink; result: TaskResult; source: string; workspace?: string }) {
+  // A report can be opened from a different task or from the board. Resolve paths against its own submission.
+  const tree = result.worktrees?.find(t => t.taskId === result.taskId && t.sessionId === result.sessionId);
+  const workspaceId = tree?.workspaceId ?? result.submissionBasis?.workspaceId ?? result.autoFinish?.workspaceId ?? workspace ?? null;
+  return <FileLinks key={result.id} link={link} workspaceId={workspaceId} sessionId={result.sessionId} cwd={tree?.cwd}
+    onPreview={target => viewFile(target, workspaceId, result.sessionId)} onError={text => showToast({ text })}>
+    <Markdown source={source} />
+  </FileLinks>;
 }
 
 function BotName({ botId, name, avatar }: { botId: string; name: string; avatar?: string | null }) {
@@ -87,8 +99,9 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
     const version = saved && delivery.workflow.results.filter(item => item.taskId === saved.taskId).findIndex(item => item.id === id) + 1;
     return { id, saved, title, version };
   });
-  const riskCount = [result, ...children.flatMap(child => child.result && !child.blocker ? [child.result] : [])]
-    .reduce((count, item) => count + (resultChecks(item)?.filter(check => check.status !== "verified").length ?? 0), 0);
+  const riskCount = new Set([result, ...children.flatMap(child => child.result && !child.blocker ? [child.result] : [])]
+    .flatMap(item => resultChecks(item)?.filter(check => check.status !== "verified").map(check =>
+      JSON.stringify([check.status, check.criterion.trim(), check.detail?.trim(), check.testEvidence, check.deferTo])) ?? [])).size;
   return <section data-review-pane="runtime" className="root-review-pane">
     {blockers.length > 0 && <details className="root-review-alert" data-testid="root-delivery-blockers" open>
       <summary>暂不能确认本版 · {blockers.length} 项需处理</summary>
@@ -106,7 +119,7 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
     <div className="root-review-summary-grid">
       <div className="root-review-card">
         <h3>交付摘要</h3>
-        <Markdown source={result.summary} />
+        <DeliveryMarkdown link={link} result={result} source={result.summary} workspace={tasks.find(t => t.id === result.taskId)?.workspaceId} />
         <RootDeliveryArtifacts key={result.id} link={link} result={result} />
         <ReviewRecord result={result} link={link} identity={identity} />
         {!!result.participatingBots?.length && <div className="root-review-author">参与机器人 {result.participatingBots.map(member => <BotName key={member.id} botId={member.id} name={member.name} avatar={identity.bots.find(bot => bot.id === member.id)?.avatar} />)}</div>}
@@ -129,8 +142,8 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         {result && <>
           <p className="side-note"><time dateTime={result.createdAt}>{new Date(result.createdAt).toLocaleString("zh-CN")}</time> 提交 · 记录 <code>{result.id}</code></p>
           <DeliveryAuthor result={result} identity={identity} />
-          <Markdown source={result.summary} />
-          {result.verification && <details><summary>验证记录</summary><Markdown source={result.verification} /></details>}
+          <DeliveryMarkdown link={link} result={result} source={result.summary} workspace={task.workspaceId} />
+          {result.verification && <details><summary>验证记录</summary><DeliveryMarkdown link={link} result={result} source={result.verification} workspace={task.workspaceId} /></details>}
           <AcceptanceChecks checks={resultChecks(result)} collapsible />
           <ReviewRecord result={result} link={link} identity={identity} />
         </>}
@@ -144,7 +157,7 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         <p className="side-note">交付记录 <code>{id}</code></p>
         {saved ? <>
           <DeliveryAuthor result={saved} identity={identity} />
-          <Markdown source={saved.summary} />
+          <DeliveryMarkdown link={link} result={saved} source={saved.summary} workspace={tasks.find(t => t.id === saved.taskId)?.workspaceId} />
           <AcceptanceChecks checks={resultChecks(saved)} collapsible />
           <ReviewRecord result={saved} link={link} identity={identity} />
         </> : <p className="side-note">暂无法读取该下级交付的详细记录。</p>}
@@ -159,7 +172,8 @@ export function DeliverySource({ result, delivery, current, tasks }: { result: T
   return <section data-review-pane="source" className="root-review-pane">
     <section className="root-review-card">
       <h3>交付依据</h3>
-      <div>交付记录 <code>{result.id}</code> · 提交会话 <code>{result.sessionId}</code></div>
+      <p>{new Date(result.createdAt).toLocaleString("zh-CN")} 提交 · {result.worktrees?.length ? "已记录 " + result.worktrees.length + " 处工作目录" : "本版未提供工作目录和文件变更记录"}</p>
+      <details><summary>查看记录编号</summary><div>交付记录 <code>{result.id}</code> · 提交会话 <code>{result.sessionId}</code></div></details>
       {result.contextBasis && <div>提交依据 · 第 {result.contextBasis.version} 版共同需求</div>}
       {binding && <div>当前任务要求 · 第 {binding.version} 版共同需求</div>}
       {mismatch && <div className="root-review-risk">{mismatch}</div>}
@@ -173,14 +187,16 @@ export function DeliverySource({ result, delivery, current, tasks }: { result: T
         const commit = tree.headCommit;
         const canReviewCommit = !!workspaceId && isCommitRef(commit) && isCommitRef(tree.baseCommit) && commit !== tree.baseCommit;
         return <details className="root-review-child" key={`${tree.sessionId}/${tree.resultId}/${i}`}>
-          <summary>{tree.title || tree.cwd} <span>{tree.workingTreeDirty ? "提交交付时含未提交改动" : tree.headCommit?.slice(0, 10)}</span></summary>
-          <dl className="root-review-source-meta">
+          <summary>{tree.title || tree.cwd} <span>{tree.changedPaths?.length ? tree.changedPaths.length + " 个文件有变更" :
+            tree.changedPaths && !tree.workingTreeDirty && tree.headCommit && tree.baseCommit === tree.headCommit ? "无文件变更" : "未记录变更清单"}{tree.workingTreeDirty && " · 含未提交改动"}</span></summary>
+          <p>{tree.baseCommit?.slice(0, 10) || "未记录基线"} → {tree.headCommit?.slice(0, 10) || "未记录检出版本"}</p>
+          <details><summary>完整路径与版本标识</summary><dl className="root-review-source-meta">
             <dt>目录</dt><dd><code>{tree.cwd}</code></dd>
             <dt>基线</dt><dd><code>{tree.baseCommit}</code></dd>
             {tree.headCommit && <><dt>检出提交</dt><dd><code>{tree.headCommit}</code></dd></>}
             {tree.resultId && <><dt>下级交付</dt><dd><code>{tree.resultId}</code></dd></>}
             {tree.changeDigest && <><dt>变更摘要哈希</dt><dd><code>{tree.changeDigest}</code></dd></>}
-          </dl>
+          </dl></details>
           {canReviewCommit && <button type="button" className="link-btn" onClick={() => openReview({ workspaceId, worktreeSessionId: tree.sessionId, base: tree.baseCommit, commit })}>查看记录提交之间的代码差异</button>}
           {!!tree.changedPaths?.length && <details><summary>记录的变更文件 · {tree.changedPaths.length} 个</summary><ul>{tree.changedPaths.map(path => <li key={path}><code>{path}</code></li>)}</ul></details>}
           {!!tree.integrations?.length && <details><summary>接入记录 · {tree.integrations.length} 项</summary><ul>{tree.integrations.map(item => <li key={item.operationId}><code>{item.prerequisiteResultId}</code> · {{ git: "Git 已核对", "needs-review": "待核对", reviewed: "已人工核对", returned: "已退回" }[item.verification]} · <code>{item.evidence.kind === "commit" ? item.evidence.commit : item.evidence.evidenceRef}</code>{item.review && <Markdown source={item.review.text} />}</li>)}</ul></details>}

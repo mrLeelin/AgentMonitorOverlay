@@ -55,7 +55,7 @@ import { taskInfoSurface, taskSurface, topicSurface } from "../board/botMaterial
 import { marksSurface, reviewSurface, sessionChangesSurface } from "./botTargets.js";
 import { IconFile } from "../attach/icons.js";
 import { FilePreview } from "../files/FilePreview.js";
-import { ArchiveIcon, formatDay, TaskArchivedDialog } from "./Archived.js";
+import { ArchiveIcon, formatDay } from "./Archived.js";
 import { LeadRoutingMenu, PopMenu, STATUS_DOT, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
 import { SessionBanners, SessionHead } from "./SessionHead.js";
 import { WorktreeBar } from "./WorktreeBar.js";
@@ -75,9 +75,12 @@ import { readStored, writeStored } from "../lib/stored.js";
 import { TaskOutcomes } from "../bots/OutcomeLibrary.js";
 import { clearPendingOutcomeDraft, movePendingOutcomeDraft, pendingOutcomeDraft } from "../bots/outcomeDraft.js";
 import { TaskGovernanceChain } from "./TaskGovernanceChain.js";
-import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
+import { RootDeliveryReviewDialog, consumeJumpToRootDelivery, markJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
+import { BotChatHeader } from "../bots/BotChatHeader.js";
+import { useDeliveryTimeline } from "./DeliveryInbox.js";
 import { LeadProgressCapsule, leadProgressSummary } from "./LeadProgress.js";
 import { ResponsibilityHub } from "./ResponsibilityHub.js";
+import { useContactCards } from "./ContactRequests.js";
 import { moveTask } from "./moveTask.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -124,8 +127,6 @@ interface TaskPageProps {
   /** Opened right after the task was made: the session list starts folded (2026-10-15). */
   justCreated?: boolean;
   inBotWorkspace?: boolean;
-  /** What "←" says: where it returns (看板 or 画布). */
-  backLabel?: string;
   onBack(): void;
   onOpenTask?(taskId: string, sessionId?: string): void;
   onOpenBot?(botId: string): void;
@@ -137,7 +138,7 @@ interface TaskPageProps {
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenBot, onOpenContact, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, onBack, onOpenTask, onOpenBot, onOpenContact, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
   // The Bot holding this execution card (Bot 持卡 step 2b, 2026-12-11): holderBot, which on a lead card is its term,
@@ -265,8 +266,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [describing, setDescribing] = useState(false);
   const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
   const [reviewingFromChain, setReviewingFromChain] = useState(false);
-  const [sentPulseKey, setSentPulseKey] = useState(0);
-  const [jumpQuickReject, setJumpQuickReject] = useState(() => consumeJumpToRootDelivery(task.id));
   const lastDeliveryTaskId = useRef(task.id);
   const rootDelivery = useRootDelivery(link, task, tasks, !copy && !inBotWorkspace && !planeBotJob, deliveryReviewOpen, task.lead && !task.managerTaskId ? sessions : undefined);
   const rootDeliveryPending = rootDelivery.isRoot && !!rootDelivery.pendingReview && !planeBotJob;
@@ -276,11 +275,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     if (!rootDelivery.isRoot) setDeliveryReviewOpen(false);
   }, [rootDelivery.isRoot]);
   useEffect(() => {
-    if (lastDeliveryTaskId.current === task.id) return;
+    const changed = lastDeliveryTaskId.current !== task.id;
     lastDeliveryTaskId.current = task.id;
-    setDeliveryReviewOpen(false);
-    setSentPulseKey(0);
-    setJumpQuickReject(consumeJumpToRootDelivery(task.id));
+    if (consumeJumpToRootDelivery(task.id)) setDeliveryReviewOpen(true);
+    else if (changed) setDeliveryReviewOpen(false);
   }, [task.id]);
   const [leadSeed, setLeadSeed] = useState<LeadSeed>();
   const [preparingHandoff, setPreparingHandoff] = useState(false);
@@ -422,9 +420,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       () => setToast({ text: nextId ? `已切换主控派工组为「${pickedName}」，后续派工生效` : `已恢复沿用默认派工组（${pickedName}）` }),
     );
   };
-  // Archiving the whole task says so in a box of its own (stage 14), with the way back to where the task was opened
-  // from; restoring it is a plain notice.
-  const [archivedBox, setArchivedBox] = useState<{ sessions: number } | null>(null);
+  // Archiving the whole task stays on the now read-only page with its banner and a plain notice (2026-12-30: no modal dialog).
   const archiveTask = () => {
     // A copy of a remote task is deleted here, not kept as archived: back to where it was opened from.
     if (copy)
@@ -432,8 +428,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         setToast({ text: `已清掉这台电脑上的副本，任务在 ${copy.name} 上照常` });
         onBack();
       });
-    const liveSessions = own.filter((s) => !s.archivedAt).length;
-    return run(() => call(link, "POST /api/tasks/:id/archive", { id: task.id }), () => setArchivedBox({ sessions: liveSessions }));
+    return run(() => call(link, "POST /api/tasks/:id/archive", { id: task.id }), () => setToast({ text: "任务已归档。" }));
   };
   const unarchiveTask = () => run(() => call(link, "POST /api/tasks/:id/unarchive", { id: task.id }), () => setToast({ text: "任务已恢复。" }));
   // 正在启动: the conversation column is covered while a new session starts (its process takes a few seconds).
@@ -485,11 +480,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     });
   };
   const restore = (id: string) => run(() => call(link, "POST /api/sessions/:id/unarchive", { id }), () => setSelected(id));
-  const archive = (id: string) =>
-    run(() => call(link, "POST /api/sessions/:id/archive", { id }), () => {
-      const next = own.find((s) => !s.archivedAt && s.id !== id && s.parentId !== id);
-      setSelected(next?.id ?? null);
-    });
   const [forkPoint, setForkPoint] = useState<{ id: string; turnItemId: string; answer: string }>();
   const canForkReply = session?.runtime === "codex" && session.kind !== "sub" && !!session.runtimeRef && session.writer !== "terminal-handoff" && !session.archivedAt && !task.archivedAt && !copy && !task.lead && !busy;
   const forkSessionId = canForkReply ? session?.id : undefined;
@@ -670,7 +660,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       }
       annotationRefs.sent();
       if (rootDeliveryPending && !session.botLeadTerm) {
-        setSentPulseKey((n) => n + 1);
         setToast({ text: `普通对话已发送：第 ${rootDelivery.version} 版最终交付仍为「待审阅」，如需返工请点「继续修改」。` });
       }
       return true;
@@ -738,10 +727,23 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     }
   };
 
-  const worktreeBar = session?.cwd && !copy ? <WorktreeBar key={session.id + session.cwd} link={link} session={session} onArchiveSession={() => void archive(session.id)} /> : null;
+  const worktreeBar = session?.cwd && !copy ? <WorktreeBar key={session.id + session.cwd} link={link} session={session} /> : null;
   const jobId = session && planeTicketChatJobId(session.id);
-  const responsibility = !copy && !task.archivedAt && !task.remote && <ResponsibilityHub link={link} tasks={tasks} profiles={profiles} directory={botsEnabled ? directory : undefined} onOpen={openTask} onContact={onOpenContact} onReviewing={setReviewingFromChain}
-    key={jobId || task.botId || task.id} kind={jobId ? "order" : task.botId ? "bot" : "task"} id={jobId || task.botId || task.id} />;
+  const timeline = useDeliveryTimeline({ link, tasks, profiles, kind: task.botId ? "bot" : "task", id: task.botId || task.id,
+    reviewing: deliveryReviewOpen || reviewingFromChain,
+    disabled: !!(copy || task.archivedAt || task.remote || jobId || planeBotJob || task.managerTaskId),
+    sessionId: session?.id, home: session?.id === ownerBot?.homeSessionId, onOpen: openTask });
+  const workerRoot = !rootDelivery.isRoot && rootDelivery.pendingReview && !planeBotJob && rootDelivery.root;
+  const requestsAtContact = useContactCards({ link, botId: task.botId, session, profiles, onOpen: openTask,
+    disabled: !!(copy || task.archivedAt || task.remote || jobId || planeBotJob || !botsEnabled) });
+  const chatCards = useMemo(() => requestsAtContact.length ? [...timeline.cards, ...requestsAtContact] : timeline.cards, [timeline.cards, requestsAtContact]);
+  const responsibility = !copy && !task.archivedAt && !task.remote && <>
+    <ResponsibilityHub sessionId={session?.id} link={link} tasks={tasks} profiles={profiles} directory={botsEnabled ? directory : undefined} onOpen={openTask} onContact={onOpenContact} onReviewing={setReviewingFromChain}
+      deliveryInbox={timeline.available || !!workerRoot} key={(jobId || task.botId || task.id) + "/" + session?.id} kind={jobId ? "order" : task.botId ? "bot" : "task"} id={jobId || task.botId || task.id} />
+    {timeline.inbox}
+    {workerRoot && <button type="button" className="delivery-trigger" data-pending="true" data-testid="worker-jump-root-review"
+      title="去总主控处理 · 聊天和传话不影响验收" onClick={() => { markJumpToRootDelivery(workerRoot.id); openTask(workerRoot.id); }}>总交付待验收</button>}
+  </>;
   return (
     <section className="taskpage" aria-label="任务" data-bot-workspace={inBotWorkspace || undefined}>
       {inBotWorkspace && <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1>}
@@ -864,19 +866,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
       <div className="task-body">
         <div className="thread-col" ref={conversation}>
-          {!session && responsibility}
+          {!session && responsibility && <div className="thread-head thread-head-islands"><div className="thread-island thread-island-left"><span className="thread-title">{task.title}</span></div><div className="thread-island thread-island-right">{responsibility}</div></div>}
           {chatBot ? (
-            <div className="thread-head bot-chat-head" data-testid="thread-head">
-              <span className="bot-identity bot-chat-identity" title={ticketChatTitle ? `${chatBot.name} · ${ticketChatTitle}` : chatBot.name}>
-                <BotAvatar botId={chatBot.id} name={chatBot.name} avatar={chatBot.avatar} size={20} />
-                <span className="bot-chat-name">{chatBot.name}{ticketChatTitle && ` · ${ticketChatTitle}`}</span>
-              </span>
-              {sessionBadge && <span className="bot-chat-model" data-testid="bot-chat-model"><TaskModelPill model={sessionBadge} /></span>}
+            <BotChatHeader bot={chatBot} label={session?.id === chatBot.homeSessionId ? "主聊天" : "临时聊天"}
+              sessionId={session?.id} ticketTitle={ticketChatTitle || undefined} status={session?.status} archived={!!session?.archivedAt}
+              model={sessionBadge && <TaskModelPill model={sessionBadge} />}>
               {responsibility}
-            </div>
+            </BotChatHeader>
           ) : session && (
             <SessionHead
               link={link}
+              task={task}
               session={session}
               worktreeBar={worktreeBar}
               {...(!inBotWorkspace ? {
@@ -907,7 +907,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               onRename={(title) => void run(() => call(link, "PATCH /api/sessions/:id", { id: session.id }, { title }))}
               onTerminal={executor || localLead ? undefined : () => void openTerminal(session)}
               onFork={localLead ? undefined : () => void fork(session.id)}
-              onArchive={() => void archive(session.id)}
               onError={showError}
               {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: session.id, sessionTitle: session.title }) } : {})}
             />
@@ -924,6 +923,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           <FileLinks link={link} workspaceId={session?.workspaceId ?? task.workspaceId} sessionId={session?.id ?? null} cwd={session?.cwd} onPreview={setPreview} onError={showError} {...(copy ? { remoteTask: task.id } : {})}>
             <ForkFromReply.Provider value={openReplyFork}>
             <Thread
+              deliveryCards={chatCards}
               emptyAction={liveCount === 0 && canCreateSession ? (
                 <NewSessionCard
                   link={link}
@@ -998,9 +998,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
               composerNotice={<>
-                {teamTasksEnabled && botsEnabled && ownerBot && !copy
-                  ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
-                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || reviewingFromChain} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
+                {teamTasksEnabled && botsEnabled && ownerBot && !copy &&
+                  <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />}
                 {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
               </>}
             />
@@ -1222,7 +1221,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                           {...taskInfoSurface(task, "归档前检查", `当前状态 · ${COLUMN_NAMES[task.column]}，尚未归档。请只分析归档前需要核对的事项。`, "松手预览归档前检查 · 不会归档")}
                         >
                           <ArchiveIcon size={14} />
-                          归档
+                          归档任务
                         </button>
                       )}
                     </div>
@@ -1604,18 +1603,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           <p>这个任务要等{early.waiting.map((t) => `「${t}」`).join("")}完成后才开始（有直属主控的，要它的主控验收）。现在开始，可能和{early.waiting.length > 1 ? "它们" : "它"}改到同一处。</p>
           <p className="dim">确认后照常开始；主控给它派工仍会等前置完成。不想等的话，也可以在画布上删掉这条依赖线。</p>
         </ConfirmDialog>
-      )}
-      {archivedBox && (
-        <TaskArchivedDialog
-          title={task.title || "未命名任务"}
-          sessions={archivedBox.sessions}
-          backLabel={backLabel}
-          onBack={() => {
-            setArchivedBox(null);
-            onBack();
-          }}
-          onClose={() => setArchivedBox(null)}
-        />
       )}
     </section>
   );

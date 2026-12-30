@@ -54,6 +54,7 @@ test("a card's tree evidence lists every changed file, the repository's root fil
   await detail.getByRole("button", { name: /查看证据$/ }).click();
   await expect(page.getByTestId("task-title")).toContainText(cardTitle);
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   const delivery = page.getByTestId("workflow-result").filter({ hasText: submitted.summary });
   await expect(delivery).toHaveAttribute("data-state", "submitted");

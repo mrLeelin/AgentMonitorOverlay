@@ -36,8 +36,7 @@ async function exerciseRecovery(repair: boolean) {
     await expect(chip).toBeVisible({ timeout: 10_000 });
     await chip.click();
     const picker = page.getByRole("dialog", { name: "创建任务" });
-    await picker.getByRole("radio", { name: /库存界面/ }).check();
-    await picker.getByRole("button", { name: "确认" }).click();
+    await picker.getByRole("button", { name: /库存界面/ }).click();
     await composer.fill(longCommission);
     await page.getByTestId("attach-input").setInputFiles({ name: "参考图.png", mimeType: "image/png", buffer: Buffer.from(TINY_PNG_BASE64, "base64") });
     await expect(page.locator(".resource-image")).toHaveAttribute("data-state", "ready");

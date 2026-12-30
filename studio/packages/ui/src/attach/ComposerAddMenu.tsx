@@ -17,13 +17,12 @@ interface Props {
   disabled?: boolean;
   remote?: boolean;
   goal?: { action?: () => void; detail: string };
-  onOpenTicket?(): void;
   assignWork?: { name: string; description: string; select(): void } | undefined;
   references?: { field: RefObject<ResourceInputHandle | null>; mentions: ComposerMentions; find?: () => void };
   attachmentsOnly?: boolean;
 }
 
-export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal, onOpenTicket, assignWork, attachmentsOnly, references }: Props) {
+export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal, assignWork, attachmentsOnly, references }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -120,9 +119,6 @@ export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal, o
           </button>}
           {assignWork && <button type="button" role="menuitem" onClick={() => { setMenu(null); trigger.current?.focus({ preventScroll: true }); assignWork.select(); }}>
             <BriefcaseBusiness size={17} aria-hidden="true" /><span>{assignWork.name}</span><small>{assignWork.description}</small>
-          </button>}
-          {onOpenTicket && <button type="button" role="menuitem" onClick={() => { setMenu(null); trigger.current?.focus({ preventScroll: true }); onOpenTicket(); }}>
-            <ComposerToolIcon name="text" /><span>让它带队</span><small>开工单 · 创建主控任务</small>
           </button>}
         </> : <>
           <button type="button" role="menuitem" className="composer-add-back" onClick={() => setMenu("add")}><ComposerToolIcon name="back" size={14} /><span>返回添加</span></button>

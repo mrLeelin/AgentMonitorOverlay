@@ -103,20 +103,21 @@ test("no 置顶 in the workbench's title bar; a 置顶 left on by an older Studi
   await expect.poll(() => studio!.app.evaluate(() => (globalThis as { __amoRestartCount?: number }).__amoRestartCount ?? 0)).toBe(1);
 });
 
-test("归档任务: a box says what was archived and returns to the canvas or board; the page keeps a banner", async () => {
+test("归档任务: no modal dialog; the page shows the archived banner and a toast, and returns to the canvas or board", async () => {
   studio = await launchStudio();
   const { page } = studio;
   const { drop } = await seed(studio);
 
-  // Opened from the canvas: 返回画布.
+  // Opened from the canvas: archive stays on the read-only page without a modal dialog, and 返回画布 goes back.
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await page.getByTestId("canvas-card").filter({ hasText: "掉落表调整" }).dblclick();
   await page.getByTestId("task-archive").click();
-  const box = page.getByTestId("task-archived-dialog");
-  await expect(box).toContainText("已归档任务「掉落表调整」和它的 1 个会话");
-  await expect(page.getByTestId("toast")).toHaveCount(0);
-  await screenshot(studio.app, "stage-14", "S14-C-archive-dialog", page);
-  await box.getByRole("button", { name: "返回画布" }).click();
+  const banner = page.getByTestId("task-archived-banner");
+  await expect(page.getByTestId("task-archived-dialog")).toHaveCount(0);
+  await expect(banner).toContainText("已归档 · 只读");
+  await expect(page.getByTestId("toast")).toContainText("任务已归档");
+  await screenshot(studio.app, "stage-14", "S14-C-archived-task", page);
+  await page.getByRole("button", { name: "返回画布" }).click();
   // The archived task keeps its card, greyed and marked 已归档 (2026-10-22).
   await expect(page.getByTestId("canvas-card").filter({ hasText: "掉落表调整" })).toHaveClass(/is-archived/);
 
@@ -124,24 +125,20 @@ test("归档任务: a box says what was archived and returns to the canvas or bo
   await page.keyboard.press("Control+K");
   await page.getByTestId("search-input").fill("掉落表调整");
   await page.getByTestId("search-row").first().click();
-  const banner = page.getByTestId("task-archived-banner");
   await expect(banner).toContainText("已归档 · 只读");
   await expect(page.getByTestId("task-archive")).toHaveCount(0);
   await expect(page.locator(".chat-input")).toHaveCount(0);
-  await screenshot(studio.app, "stage-14", "S14-C-archived-task", page);
   await banner.getByRole("button", { name: "恢复任务" }).click();
   await expect(banner).toHaveCount(0);
   await expect(page.getByTestId("toast")).toContainText("任务已恢复");
   await expect(page.getByLabel("输入消息")).toBeEditable();
 
-  // Opened from the board: 返回看板, or 关闭 to stay on the read-only page.
+  // Opened from the board: archive stays on the read-only page with no modal dialog.
   await page.getByRole("button", { name: "返回画布" }).click();
   await page.getByRole("button", { name: "看板", exact: true }).click();
   await page.getByTestId("task-card").filter({ hasText: "掉落表调整" }).click();
   await page.getByTestId("task-archive").click();
-  await expect(box.getByRole("button", { name: "返回看板" })).toBeVisible();
-  await box.getByRole("button", { name: "关闭" }).click();
-  await expect(box).toHaveCount(0);
+  await expect(page.getByTestId("task-archived-dialog")).toHaveCount(0);
   await expect(page.getByTestId("task-title")).toHaveText("掉落表调整");
   await expect(banner).toBeVisible();
   const state = await studio.api<{ tasks: Task[] }>("GET", "/api/state");

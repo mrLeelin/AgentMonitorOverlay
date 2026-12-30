@@ -10,7 +10,7 @@ import { frameDoc } from "../viewer/passages.js";
 const EMPTY: OutcomeGroup[] = [];
 const SNAPSHOT_CSP = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:\">";
 
-export function RootDeliveryArtifacts({ link, result }: { link: HostLink; result: TaskResult }) {
+export function RootDeliveryArtifacts({ link, result }: { link: HostLink; result: Pick<TaskResult, "taskId" | "id"> }) {
   const [preview, setPreview] = useState<OutcomePreview>();
   const [loading, setLoading] = useState<string>();
   const [listError, setListError] = useState("");

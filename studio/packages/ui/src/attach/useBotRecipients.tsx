@@ -8,6 +8,9 @@ import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { mentionSpans } from "./mentions.js";
 import { botDispatch } from "./botDispatch.js";
 
+/** A discussion has no assignment preview, even when several recipients were picked. */
+export const discussionOnly = (text: string) => /(?:只|仅|仅作|只做|先)(?:讨论|咨询|交流|聊聊|提供建议)|(?:不用|不要|禁止|无需|不)(?:新建|建立|创建|开)(?:任何)?(?:任务|卡片|卡|工单)/u.test(text);
+
 export function RecipientNotice({ text, bots, bound, pick, plain, disabled }: {
   text: string; bots: readonly StudioBot[]; bound: readonly {id:string}[];
   pick?: (id:string, name:string) => void; plain: () => void; disabled: boolean;
@@ -82,7 +85,7 @@ export function useBotRecipients(link: HostLink, available: readonly StudioBot[]
     dispatch,
     preview: dispatch?.error ? <div className="form-error" role="alert">{dispatch.error}</div> : dispatch?.messages &&
       <details className="bot-dispatch"><summary>按标签直接分发给 {picked.length} 个机器人 · 查看内容</summary>
-        {picked.map(bot => <div key={bot.id}><strong>{bot.name}　</strong>{dispatch.messages.get(bot.id)}</div>)}
+        {picked.map(bot => <div key={bot.id}><BotAvatar botId={bot.id} name={bot.name} avatar={available.find(b => b.id === bot.id)?.avatar} size={16}/><strong>{bot.name}　</strong>{dispatch.messages.get(bot.id)}</div>)}
       </details>,
     recipients: picked.map(({ id }): BotRecipient => {
       const target = destinations[id] ?? "home";

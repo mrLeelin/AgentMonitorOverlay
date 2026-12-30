@@ -6,6 +6,23 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
+test("carbon draft footer follows both inner corners", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  await page.evaluate(() => localStorage.setItem("amo.skin.active", "carbon-cyan"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "carbon-cyan");
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await page.getByLabel("第一句话").fill("检查输入框圆角");
+  const box = page.locator(".draft-composer");
+  await box.screenshot({ path: "screenshots/studio/draft-corners.png" });
+  for (const side of ["left", "right"]) {
+    const prop = `border-bottom-${side}-radius`;
+    const radius = await box.evaluate((el, key) => parseFloat(getComputedStyle(el).getPropertyValue(key)), prop);
+    await expect(box.locator(".draft-foot")).toHaveCSS(prop, `${radius - 1}px`, { timeout: 1000 });
+  }
+});
+
 test("new-task footer opens templates at the caret and files from the bottom right", async () => {
   studio = await launchStudio();
   const { page, app } = studio;

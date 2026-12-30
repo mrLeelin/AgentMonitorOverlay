@@ -9,7 +9,7 @@ import { openSettingsPage } from "../settings/navigation.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupPage } from "./BotGroupChat.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
-import { BotChatEmpty, BotWorkspaceChat } from "./BotWorkspaceChat.js";
+import { BotChatEmpty, BotDraftHeader, BotWorkspaceChat } from "./BotWorkspaceChat.js";
 import { botConversationView } from "./BotWorkspace.js";
 import { groupMembers, useBotGroups, useBots } from "./roster.js";
 import { statusLabels, useBotActivity } from "./BotActivity.js";
@@ -40,7 +40,7 @@ export const botsView: ViewDef<"bots"> = {
 function BotConversationStart({ link, botId, state, mode, initialText, online, onOpen, onOpenTask }: {
   link: HostLink; botId: string; state: StateSnapshot; mode: "empty-home" | "new"; initialText?: string; online?: boolean;
   onOpen(bot: StudioBot, session: Session): void;
-  onOpenTask(taskId: string): void;
+  onOpenTask(taskId: string, sessionId?: string): void;
 }) {
   const bots = useBots(link);
   const bot = bots.find((item) => item.id === botId);
@@ -75,6 +75,7 @@ function BotConversationStart({ link, botId, state, mode, initialText, online, o
 
   if (!bot) return <div className="placeholder">正在读取 Bot…</div>;
   if (mode === "empty-home") return <div className="bot-chat-start">
+    <BotDraftHeader home opening={restoring || (shouldOpenHome && !error)} link={link} bot={bot} state={state} onOpen={onOpenTask} />
     <div className="bot-chat-start-content"><BotChatEmpty bot={bot} />
       <div className="bot-workspace-home-status">
         {!canOpenHome ? <p className="side-note" role="status">{!bot.enabled ? "这个 Bot 已暂停" : "Host 已断开连接"}</p>

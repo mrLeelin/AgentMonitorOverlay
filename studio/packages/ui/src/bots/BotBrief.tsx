@@ -7,8 +7,6 @@ import { referenceScopes, sessionReference, type ReferenceScope } from "./watchA
 import { BotAvatar } from "./BotAvatar.js";
 import { briefLayout, briefRecipients, briefText, estimateBriefTokens, joinCards, joinPairs, reviewBranches, submittedMembers, suggestions, type ClassifiedMaterial } from "./briefContent.js";
 import { type BotAction } from "./botSurface.js";
-import { BotWatch } from "./BotWatch.js";
-import { TaskReminder } from "./TaskReminder.js";
 import { useLab } from "./labFlags.js";
 import "./briefTools.css";
 
@@ -107,7 +105,6 @@ export function BotBrief({ action, sessions, link, live, bots, tasks, workspaces
   const sendWarning = blocked ? "待发送成员已暂停、移除或关闭接收消息，请先核对成员。" : text.length > 20000 ? "消息超过 20,000 字，请精简引用内容。" : "";
   const warning = !live ? "工作台正在重新连接" : rangeWarning || (join ? joinWarning : sendWarning);
   const single = items.length === 1 && recipients.length === 1 && recipients[0];
-  const reminderTask = original.kind === "task" && !multi ? tasks.find(t => t.id === original.taskId) : undefined;
   function changeTab(next: boolean) { setJoin(next); setReports({}); if (!next) setSkipped([]); }
   async function apply() {
     if (sending.current || warning || !live || !items.length) return;
@@ -184,9 +181,6 @@ export function BotBrief({ action, sessions, link, live, bots, tasks, workspaces
         onChange={e => void selectRange(referenceScopes[e.target.selectedIndex]!)}>{referenceScopes.map(label => <option key={label}>{label}</option>)}</select></label>}
       <div className="brief-work">
         {layout !== "task" && !rangeWarning && materials}
-        {single && !multi && (original.kind === "topic" || original.kind === "session") && <BotWatch bot={single} item={original} onClose={onClose} />}
-        {single && reminderTask && <TaskReminder key={reminderTask.id} link={link} bots={[single]} task={reminderTask}
-          workspace={workspaces.find(w => w.id === reminderTask.workspaceId)} disabled={!live || locked}/>}
         <div className="brief-instruction">
           {layout === "pro" && <strong>分析重点</strong>}
           {layout !== "task" && picker}

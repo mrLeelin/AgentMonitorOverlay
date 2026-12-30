@@ -157,6 +157,7 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
   expect((await state()).tasks.find((t) => t.id === root.task.id)?.column).toBe("review");
   await page.locator(`[data-testid="task-card"][data-task-id="${root.task.id}"]`).click();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   const delivery = page.getByTestId("workflow-result").filter({ hasText: coordinatorResult.summary });
   await expect(delivery).toHaveAttribute("data-state", "accepted");

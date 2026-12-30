@@ -21,6 +21,7 @@ import type { View, ViewContext } from "../shell/views.js";
 import { ArchiveIcon } from "../task/Archived.js";
 import { BotJobSummary, usePlaneJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { BotChatActions } from "./BotChatHeader.js";
 import { BotShare } from "./BotShare.js";
 import { BotChangesView, useBotReviewSeen, useGitWorkspaces } from "./BotChangesView.js";
 import { buildBotReviewSummary, markBotReviewSeen } from "./botReviewChanges.js";
@@ -142,6 +143,12 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
   function newChat(initialText?: string) {
     setView({ kind: "bots", botId: bot.id, chat: "new", initialText, nav: Date.now() });
   }
+  function openList() {
+    setWorkFocus(undefined);
+    setTab("chats");
+    expand(true);
+    requestAnimationFrame(() => workspaceEl?.querySelector<HTMLInputElement>(".bot-workspace-chat-tools input")?.focus());
+  }
   async function adoptSuggestion(text: string) {
     try {
       const session = await call(link, "POST /api/bots/:id/chat", { id: bot.id }, { id: crypto.randomUUID(), text });
@@ -158,12 +165,12 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
 
   function showWork(taskId: string) { setWorkFocus({ taskId }); setTab("home"); expand(true); }
   return <WorkThread.Provider value={{ cards: work.board?.cards ?? [], sessionId: activeSession?.id, botId: bot.id,
+    report: () => <BotWorkReport bot={bot} link={link} sessionId={activeSession?.id} work={work} onOpen={openTask} onList={showWork} />,
     tasks, sessions, link, enabled: bot.enabled && online !== false, open: openTask, show: showWork,
     projects: work.board?.projects, topics: state.topics, workspaces, defaultProject: bot.workspaceId, reload: work.reload, start: mode => { setWorkFocus({ mode }); setTab("home"); expand(true); } }}>
   <div ref={setWorkspaceEl} className="bot-workspace" data-expanded={expanded} data-testid="bot-workspace">
     <div ref={setConversationEl} className="bot-workspace-conversation">
-      <BotWorkReport bot={bot} link={link} sessionId={activeSession?.id} work={work} onOpen={openTask} onList={showWork} />
-      {children}
+      <BotChatActions.Provider value={{ openList, newChat: bot.enabled && online !== false ? () => newChat() : undefined }}>{children}</BotChatActions.Provider>
     </div>
     {!expanded && <div className="bot-workspace-rail">
       <button type="button" ref={collapsed} className="bot-workspace-icon" aria-label="展开 Bot 侧栏" aria-expanded={false} title="展开 Bot 侧栏" onClick={() => { expand(true); requestAnimationFrame(() => heading.current?.focus()); }}><PanelIcon name="panel" /></button>

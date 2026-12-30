@@ -53,7 +53,8 @@ test("Bot 新聊天收起长职责，首条消息支持提及、搜索文件和�
     const add = page.getByRole("button", { name: "添加", exact: true });
     await add.click();
     const menu = page.getByRole("menu", { name: "添加", exact: true });
-    await expect(menu.getByRole("menuitem", { name: /开工单/ })).toBeEnabled();
+    await expect(menu.getByRole("menuitem", { name: /开工单|让它带队/ })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: /创建任务/ })).toBeEnabled();
     await expect(menu.getByRole("menuitem", { name: /目标模式/ })).toBeDisabled();
     await screenshot(app, "studio", "bot-chat-add-light", page);
     await menu.getByRole("menuitem", { name: /提示词模板/ }).click();

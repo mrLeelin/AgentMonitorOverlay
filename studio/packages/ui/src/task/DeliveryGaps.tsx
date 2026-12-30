@@ -3,12 +3,13 @@ import { reopenedCompletion } from "@amo-studio/protocol";
 import type { RootDeliveryHook } from "./RootDeliveryReview.js";
 
 type Input = Pick<RootDeliveryHook, "root" | "latestRootResult" | "childLatest" | "workflow">;
-type Gap = { taskId: string; title: string; label: string; detail: string; key: string };
+type Gap = { taskId: string; title: string; label: string; detail: string; key: string; sources?: { taskId: string; title: string }[] };
 const labels = { failed: "未通过", unverified: "未验证", "needs-human": "需人工复核" };
 
 export function deliveryGaps({ root, latestRootResult, childLatest, workflow }: Input): Gap[] {
   if (!root) return [];
   const rows: Gap[] = [];
+  const byCheck = new Map<string, Gap>();
   const stale = new Set(workflow.staleResultIds);
   for (const { task, result } of [{ task: root, result: latestRootResult }, ...childLatest]) {
     if (task.remote || task.archivedAt) continue;
@@ -32,7 +33,17 @@ export function deliveryGaps({ root, latestRootResult, childLatest, workflow }: 
     const checks = result.planeBotVerification?.acceptanceChecks ?? result.acceptanceChecks;
     if (!checks?.length) add("未记录", "本版没有逐项检查记录");
     checks?.forEach((check, i) => {
-      if (check.status !== "verified") add(labels[check.status], check.criterion + " · " + check.detail, i);
+      if (check.status === "verified") return;
+      // Only fold the same observation. A different cause, outcome or test evidence is a separate risk.
+      const id = JSON.stringify([check.status, check.criterion.trim(), check.detail?.trim(), check.testEvidence, check.deferTo]);
+      const seen = byCheck.get(id);
+      if (seen) {
+        if (seen.taskId !== task.id && !seen.sources?.some(s => s.taskId === task.id))
+          (seen.sources ??= []).push({ taskId: task.id, title: task.title });
+        return;
+      }
+      add(labels[check.status], check.criterion + " · " + (check.detail || "未说明原因"), i);
+      byCheck.set(id, rows.at(-1)!);
     });
   }
   return rows;
@@ -54,6 +65,9 @@ export function DeliveryGaps({ delivery, open }: { delivery: Input; open(id: str
       <strong>{row.label}</strong>　{row.title}
       {row.taskId !== delivery.root?.id && <>　<button type="button" className="link-btn" onClick={() => open(row.taskId)}>查看原卡</button></>}
       <div className="dim">{row.detail}</div>
+      {row.sources?.map(source => <span className="dim" key={source.taskId}>同一检查也见
+        <button type="button" className="link-btn" onClick={() => open(source.taskId)}>{source.title || "原任务"}</button>
+      </span>)}
     </div>)}
     {rows.length > limit && <button type="button" className="link-btn" onClick={() => setLimit(limit + 8)}>继续查看（余 {rows.length - limit} 项）</button>}
   </details>;

@@ -29,7 +29,6 @@ export const taskView: ViewDef<"task"> = {
         {...(view.scroll !== undefined ? { restoreScroll: view.scroll } : {})}
         justCreated={!!view.created}
         inBotWorkspace={botsEnabled && !!view.botWorkspace}
-        backLabel={back.label}
         onBack={() => setView(back.view)}
         onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: view.back })}
         onOpenBot={botsEnabled ? (botId) => openStation(botId) : undefined}

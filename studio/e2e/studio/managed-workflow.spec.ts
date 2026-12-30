@@ -170,9 +170,10 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const result = await resultIn(own, sound.id, "submitted", 30_000);
   await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(result.id))).toBe(true);
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("task-workflow")).toBeVisible();
-  await expect(page.getByRole("region", { name: "责任树" })).toContainText(soundTitle);
+  await expect(page.getByRole("list", { name: "主控内部派工" })).toContainText(soundTitle);
   const delivery = page.getByTestId("workflow-result").filter({ hasText: soundTitle });
   await expect(delivery).toHaveAttribute("data-state", "submitted");
   await delivery.locator("summary").first().click();
@@ -260,6 +261,7 @@ test("routed business questions wait with the manager while unrelated person dec
   await expect(page.getByTestId("needs-you")).toHaveCount(0);
   await page.getByTestId("task-card").filter({ hasText: "游戏总主控" }).click();
   await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
   await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("workflow-decision")).toContainText("投币音效用Q版还是写实？");
   await expect(page.getByTestId("question-popup")).toHaveCount(0);

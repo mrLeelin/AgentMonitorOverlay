@@ -156,6 +156,16 @@ describe("deriveRootDelivery", () => {
     workflow.staleResultIds = ["new"];
     expect(gaps().at(-1)?.label).toBe("需重新核对");
   });
+  it("folds only identical gaps while preserving the child source and separate causes", () => {
+    const root = makeTask({ id: "root", lead: true });
+    const child = makeTask({ id: "child", title: "检查键盘导航", managerTaskId: "root" });
+    const check = { status: "unverified" as const, criterion: "键盘", detail: "未运行焦点测试" };
+    const rows = deliveryGaps(makeDelivery(root, [root, child], [makeResult({ acceptanceChecks: [check] }),
+      makeResult({ id: "c", taskId: child.id, managerTaskId: root.id, acceptanceChecks: [check, { ...check, detail: "未检查切回窗口" }] })]));
+    expect(gapSummary(rows)).toBe("2 项未验证");
+    expect(rows[0]?.sources).toEqual([{ taskId: "child", title: child.title }]);
+    expect(rows[1]?.detail).toContain("未检查切回窗口");
+  });
   it("drops pending prompts immediately when a standalone task opts out, even with stale workflow data", () => {
     const task = makeTask({ id: "root", commissionedWork: true });
     const workflow = { rootTaskId: null, results: [makeResult({})], decisions: [], deliveryIssues: [] };

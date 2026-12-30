@@ -33,6 +33,7 @@ export function directoryStatus(base: BotNavStatus, card?: BotWorkBrief): BotNav
   if (problem(card)) return "help";
   if (card.unread && base === "idle") return "unread";
   if (base !== "idle" || finished(card)) return base;
+  if (card.activity === "idle") return "idle";
   return card.activity === "running" ? "working" : card.activity === "pending" ? "queued" : "waiting";
 }
 
@@ -43,7 +44,7 @@ export function roleText(card: BotWorkBrief) {
 }
 
 export function progressOf(card: BotWorkBrief) {
-  if (card.progress?.total) return { label: "已验收", done: card.progress.accepted, total: card.progress.total };
+  if (card.progress?.total) return { label: "下级已验收", done: card.progress.accepted, total: card.progress.total };
   if (card.checklist?.total) return { label: "已核对", done: card.checklist.completed, total: card.checklist.total };
   if (card.plan?.total) return { label: "本轮步骤", done: card.plan.completed, total: card.plan.total };
 }

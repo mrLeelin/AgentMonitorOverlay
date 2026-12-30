@@ -129,7 +129,7 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     // A proposal or review can arrive before the final reply. Keep both outside folded work.
     const pinned: SessionItem[] = [];
     const body = part.items.slice(start).filter(i => {
-      if (i.type === "notice" && (i.leadPatch || i.key === "managed-review")) { pinned.push(i); return false; }
+      if (i.type === "notice" && (i.leadPatch || i.key === "managed-review" || i.key === "bot-memory")) { pinned.push(i); return false; }
       return !isEmpty(i);
     });
     let end = body.length;

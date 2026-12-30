@@ -11,7 +11,7 @@ import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { FileSelector } from "../attach/FileSelector.js";
 import { PromptTemplateDialog } from "../attach/PromptTemplateDialog.js";
 import { MentionList, useComposerMentions } from "../attach/useMentions.js";
-import { RecipientNotice, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
+import { discussionOnly, RecipientNotice, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
 import type { MentionPick } from "../attach/mentions.js";
 import { resourceMessage } from "../attach/inlineResources.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
@@ -21,11 +21,16 @@ import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
 import { chatEnterAction, useEnterMode, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
+import { modelBadge } from "../lib/task-models.js";
+import { TaskModelPill } from "../lib/TaskModels.js";
+import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
+import { useDeliveryTimeline } from "../task/DeliveryInbox.js";
+import { BotChatHeader } from "./BotChatHeader.js";
 import { markFileMessage } from "../marks/open.js";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { isLongPurpose, summarizePurpose } from "./purpose.js";
-import { LocalBotTicket, ticketDraftText } from "./LocalBotTicket.js";
+import { LocalBotTicket, ticketDraftText, type LocalBotTicketSeed } from "./LocalBotTicket.js";
 import "./BotWorkspaceChat.css";
 
 interface SendAttempt { id: string; text: string; attachments?: string[]; recipients?: BotRecipient[] }
@@ -70,9 +75,24 @@ export function BotChatEmpty({ bot, temporary = false }: { bot: StudioBot; tempo
   </div>;
 }
 
+export function BotDraftHeader({ link, bot, state, onOpen, home = false, opening = false }: {
+  link: HostLink; bot: StudioBot; state: StateSnapshot; home?: boolean; opening?: boolean;
+  onOpen(taskId: string, sessionId?: string): void;
+}) {
+  const target = { link, kind: "bot" as const, id: bot.id, tasks: state.tasks, profiles: state.profiles, onOpen };
+  const deliveries = useDeliveryTimeline({ ...target, disabled: opening });
+  const badge = modelBadge({ profileId: bot.profileId, options: {
+    model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined,
+  } }, state.profiles);
+  return <BotChatHeader bot={bot} label={home ? "主聊天" : "临时聊天"} model={<TaskModelPill model={badge} />}>
+    {/* A navigation request to the home chat must be consumed by the mounted session, not this loading page. */}
+    {!opening && <><ResponsibilityHub {...target} deliveryInbox={deliveries.available} />{deliveries.inbox}</>}
+  </BotChatHeader>;
+}
+
 export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initialText = "", state, onOpenTask }: {
   link: HostLink; bot: StudioBot; bots: readonly StudioBot[]; onOpen(bot: StudioBot, session: Session): void; online?: boolean; initialText?: string;
-  state: StateSnapshot; onOpenTask(taskId: string): void;
+  state: StateSnapshot; onOpenTask(taskId: string, sessionId?: string): void;
 }) {
   const { tasks, sessions, workspaces } = state;
   const projects = projectWorkspaces(workspaces);
@@ -88,7 +108,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [ticket, setTicket] = useState<{ text?: string; clearDraft?: string }>();
+  const [ticket, setTicket] = useState<LocalBotTicketSeed & { clearDraft?: string }>();
   const field = useRef<ResourceInputHandle>(null);
   const attach = useAttachments(link, { text, insert: (tokens) => field.current?.insert(tokens) });
   const active = useRef(false);
@@ -97,7 +117,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const [enterMode] = useEnterMode();
   const [newline] = useNewlineShortcut();
   const blocked = !bot.enabled ? "这个 Bot 已暂停" : !online ? "Host 已断开连接" : "";
-  const assignment = useAssignWork(() => field.current?.focus());
+  const assignment = useAssignWork(() => field.current?.focus(), text);
   const disabled = sending || !!blocked || assignment.busy;
   const assignWork = assignment.action;
   const canSend = !disabled && !assignment.blocked && !!text.trim() && !attach.uploading && !attach.failed;
@@ -121,12 +141,13 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
     bots: availableBots, picks: { value: picks, set: savePicks },
     onFile: (path) => attach.addFiles([path]), onMark: (ref) => attach.addRefs([ref]), onFind: setFinding, inlineFiles: true,
   });
-  const chain=!assignment.active && coordinatedMessage(text);
+  const consult = !assignment.active && discussionOnly(text);
+  const chain=!assignment.active && !consult && coordinatedMessage(text);
   const targets = useBotRecipients(link, availableBots, mentions.bots(text), sending, { destinationsKey, draft: text });
-  const dispatchCount = targets.recipients.length && !chain && (assignment.active || !ticketDraftText(text)) ? targets.recipients.length : 0;
+  const dispatchCount = targets.recipients.length && !chain && !consult && (assignment.active || !ticketDraftText(text)) ? targets.recipients.length : 0;
   const preview = useAssignmentPreview(scope, targets, text, attach.images, mentions.preview, setError, [assignment.active, assignment.target, workspaceId]);
   const slash = useSlashCommands({ link, session: null, draft: { profileId: bot.profileId, workspaceId: bot.workspaceId }, text, setText: writeDraft,
-    actions: disabled ? [] : [{ name: "开工单", description: "让它带队，创建本地工单", select: () => setTicket({ clearDraft: /^\s*\/开?工?单?\s*$/u.test(text) ? text : undefined }) }, ...(assignWork ? [assignWork] : []), ...mentions.actions],
+    actions: disabled ? [] : [...(assignWork ? [assignWork] : []), ...mentions.actions],
     onComplete: (caret) => requestAnimationFrame(() => field.current?.setSelectionRange(caret, caret)) });
 
   useEffect(() => {
@@ -153,7 +174,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
       if (targets.recipients.length) return preview.open();
       const message = resourceMessage(mentions.preview(text.trim()), attach.images);
       try {
-        if (await assignment.send(message.text, message.ids, title => preview.duplicate(bot, message, title))) {
+        if (await assignment.send(message.text, message.ids, title => preview.duplicate(bot, message, title), target => setTicket({ text: mentions.preview(text.trim()), target, clearDraft: text }))) {
           writeDraft("");
           attach.reset();
         }
@@ -163,6 +184,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
     const converted = ticketDraftText(text);
     if (converted) { setTicket({ text: converted, clearDraft: text }); return; }
     const recipients = chain ? [] : targets.recipients;
+    if (recipients.length && !attach.empty && consult) { setError("多人咨询暂不支持附件，请移除后发送。没有创建任务。"); return; }
     if (recipients.length && !attach.empty) return preview.open();
     const request = targets.requestText(text);
     if (recipients.length && !request) { setError("请输入要交给 Bot 的事。"); return; }
@@ -171,7 +193,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
     setSending(true);
     setError("");
     try {
-      const body = recipients.length === 1 ? request : text.trim();
+      const body = recipients.length === 1 || consult && recipients.length ? request : text.trim();
       const { text: content, ids } = resourceMessage(mentions.preview(body), attach.images);
       const saved = currentAttempt.current ?? (readStoredJson(attemptKey) as Partial<SendAttempt> | undefined);
       const id = saved?.text === content && typeof saved.id === "string" && JSON.stringify(saved.attachments ?? []) === JSON.stringify(ids)
@@ -215,6 +237,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   }
 
   return <section className="bot-chat-start" aria-label={`${bot.name}的新聊天`}>
+    <BotDraftHeader link={link} bot={bot} state={state} onOpen={onOpenTask} />
     <div className="bot-chat-start-content"><BotChatEmpty bot={bot} temporary /></div>
     <form className="composer-dock bot-chat-start-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -248,7 +271,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
         <SlashMenu slash={slash} />
         <div className="chat-bar">
           <div className="status-line">
-            <ComposerAddMenu attach={attach} fileInputId="bot-chat-attach-input" disabled={disabled} goal={{ detail: "当前会话暂不支持" }} onOpenTicket={() => setTicket({})} assignWork={assignWork}
+            <ComposerAddMenu attach={attach} fileInputId="bot-chat-attach-input" disabled={disabled} goal={{ detail: "当前会话暂不支持" }} assignWork={assignWork}
               references={{ field, mentions, ...(workspaceId ? { find: () => setFinding("") } : {}) }} />
             {assignment.tag}
           </div>
@@ -280,6 +303,8 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
       onClose={() => setTicket(undefined)} onCreated={() => {
         if (ticket.clearDraft !== undefined && (readStored(draftKey) ?? initialText) === ticket.clearDraft) {
           setText(""); writeStored(draftKey, null); savePicks(new Map());
+          attach.reset();
+          if (ticket.target) assignment.clear();
         }
       }} />}
   </section>;

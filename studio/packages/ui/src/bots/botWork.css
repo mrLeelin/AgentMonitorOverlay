@@ -14,7 +14,6 @@
 .task-reminder > summary { cursor: pointer; }
 .task-reminder .employee-actions button { display: inline-flex; gap: 4px; align-items: center; }
 .task-reminder .employee-actions button[aria-pressed="true"] { background: var(--selected); color: var(--primary); }
-.task-reminder > select { width: 100%; }
 .employee-head, .employee-actions, .employee-op, .employee-head h3, .employee-row, .employee-follow, .employee-form label,
 .employee-report, .employee-report button { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .employee-head { justify-content: space-between; flex-wrap: wrap; }
@@ -79,12 +78,6 @@
 .employee-report button > :is(strong,span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
 .employee-report button > span { color: var(--text-dim); }
 .employee-report button:hover { background: var(--chip); border-radius: 6px; }
-.employee-summary { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; cursor: pointer; border: none; border-bottom: 1px solid var(--border); background: var(--panel); padding: 8px 16px; color: var(--text-dim); text-align: left; font-size: 12px; }
-.employee-summary:hover { background: var(--chip); }
-.employee-summary span { color: var(--text); flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.employee-summary strong { color: var(--link, var(--primary)); font-weight: 550; }
-.employee-summary small { font-size: 11px; }
-.employee-summary :is(svg, strong, small) { flex: none; }
 .employee-projects { display: grid; gap: 6px; padding: 10px 0; }
 .employee-visible { font-size: 12px; color: var(--text-dim); max-height: 130px; overflow-y: auto; }
 .employee-visible summary { cursor: pointer; padding-block: 5px; color: var(--link, var(--primary)); }
@@ -126,6 +119,11 @@
 .turn-work-card:is([data-activity="review"],[data-activity="waiting"]) { --tint: var(--amber,#c68733); }
 .turn-work-card:is([data-activity="error"],[data-activity="returned"]) { --tint: var(--bad,#d55551); }
 .turn-work-card header { display: flex; align-items: center; gap: 8px; }
+.turn-work-card:has(> .bot-delivery-original) { padding: 0 12px; }
+.bot-delivery-original summary { padding: 8px 0; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.bot-delivery-original summary:hover { color: var(--text); }
+.bot-delivery-original[open] { padding-bottom: 10px; }
+.bot-delivery-original[open] > .employee-actions { margin-top: 8px; }
 .turn-work-card header b { font-weight: 600; }
 .turn-work-card header svg { flex: none; color: var(--tint); }
 .turn-work-card header strong { flex: none; margin-left: auto; font-weight: 500; font-size: 11px; color: var(--tint); background: color-mix(in srgb, var(--tint) 11%, transparent); padding: 2px 7px; border-radius: 8px; }

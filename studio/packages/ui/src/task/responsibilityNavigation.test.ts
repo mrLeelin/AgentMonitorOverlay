@@ -22,6 +22,21 @@ it("opens the requested tree even when a second collaboration reporting to it ha
   stop();
 });
 
+it("switches from a draft or another conversation with the same bot before opening the selected chain", async () => {
+  const wrong = vi.fn(), selected = vi.fn(), navigate = vi.fn();
+  const stopDraft = watchResponsibility("bot", "bot", wrong);
+  const stopOther = watchResponsibility("bot", "bot", wrong, "temp");
+  const sessions = ["home", "temp"].map(id => ({ ...exampleSessions[0]!, id, taskId: "bot-task", archivedAt: null }));
+  const bot = { id: "bot", name: "测试员", taskId: "bot-task", homeSessionId: "home", enabled: true, memory: "", purpose: "测试", profileId: "test", workspaceId: null };
+  call.mockResolvedValueOnce({ chains: [{ rootId: "job", nodes: [{ id: "worker" }], contact: { kind: "bot", id: bot.id, sessionId: "home" } }] });
+  await openResponsibility(link, "worker", { sessions }, [bot], navigate);
+  expect(wrong).not.toHaveBeenCalled();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "bot-task", sessionId: "home", botWorkspace: bot.id }));
+  const stopHome = watchResponsibility("bot", "bot", selected, "home");
+  expect(selected).toHaveBeenCalledExactlyOnceWith("job");
+  stopHome(); stopOther(); stopDraft();
+});
+
 it("opens the exact ticket chat and chain when one Bot has several orders", async () => {
   const first = vi.fn(), second = vi.fn(), navigate = vi.fn();
   const stop = watchResponsibility("order", "first", first);

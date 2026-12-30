@@ -1,0 +1,24 @@
+.bot-inline-reply > summary:has(.br-jump) { position: relative; min-height: 42px; }
+.bot-inline-reply .br-jump { position: absolute; inset: 0 34px 0 0; z-index: 1; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.bot-inline-reply .br-inline-reply, .br-recipient, .br-quote, .br-receipt, .br-receipt button, .br-source, .br-field, .br-options button { display: flex; align-items: center; gap: 6px; }
+.bot-inline-reply .br-inline-reply { position: relative; z-index: 2; flex: none; color: var(--primary); padding: 3px 6px; background: var(--tint); border: 0; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.bot-inline-reply > summary:has(.br-jump) .bot-reply-chevron { padding: 3px; flex: none; }
+.br-field, .br-receipt { position: relative; padding: 5px 8px; min-width: 0; flex-wrap: wrap; font-size: 12px; }
+.br-field button, .br-receipt button { min-width: 0; border: 0; cursor: pointer; font: inherit; color: var(--text); background: transparent; }
+.br-field .br-recipient { max-width: min(64%, 410px); padding: 4px 8px; font-weight: 500; border-radius: 7px; color: var(--primary); background: var(--tint); }
+.br-field b, .br-receipt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.br-field svg, .br-field .bot-avatar, .br-receipt svg, .br-receipt .bot-avatar { flex: none; }
+.br-field small, .br-receipt small { color: var(--text-dim); flex: none; max-width: 48%; white-space: normal; overflow-wrap: anywhere; }
+.br-receipt { color: var(--text-dim); width: 100%; justify-content: center; }
+.br-receipt .link-btn { max-width: calc(100% - 100px); color: var(--primary); }
+.br-options { z-index: 12; position: absolute; bottom: calc(100% + 5px); left: 6px; width: min(430px, calc(100% - 12px)); max-height: min(320px, 36vh); overflow: auto; padding: 9px; background: var(--panel-raised); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 26px var(--shadow-soft); overflow-wrap: anywhere; }
+.br-options .field { width: 100%; margin-bottom: 7px; min-width: 0; }
+.br-options button { width: 100%; padding: 7px; border-radius: 6px; text-align: left; white-space: normal; }
+.br-options button b { white-space: normal; overflow-wrap: anywhere; }
+.br-options button:hover, .br-options button:focus-visible { background: var(--tint); color: var(--primary); }
+.br-options small { margin-left: auto; }
+.br-options .br-source { margin: 6px; font-weight: 600; }
+.br-options .br-question { padding: 6px; color: var(--text-dim); white-space: pre-wrap; border-bottom: 1px solid var(--border); }
+.br-options .md { padding: 6px; font-size: var(--fs-body); }
+.br-field .br-quote { color: var(--text-dim); padding: 4px; }
+.br-field .br-quote:hover { color: var(--primary); }

@@ -25,7 +25,7 @@ async function openTaskWithReply(s: Studio) {
 test("task page: column, fork, new session, terminal and archive", async () => {
   studio = await launchStudio();
   const { page } = studio;
-  const { task } = await openTaskWithReply(studio);
+  const { task, session } = await openTaskWithReply(studio);
   const rows = page.getByTestId("session-row");
   await expect(rows).toHaveCount(1);
   // 仅工作台 is the usual writer and is not shown.
@@ -62,8 +62,9 @@ test("task page: column, fork, new session, terminal and archive", async () => {
   await expect(rows.first()).toHaveAttribute("aria-current", "true");
   await screenshot(studio.app, "stage-1", "S1-11a-task-page", page);
 
-  // Archive the main session: its fork goes with it; restore brings both back.
-  await page.getByTestId("session-archive").click();
+  // Older archives remain available for viewing and restoration.
+  await expect(page.getByTestId("session-archive")).toHaveCount(0);
+  await studio.api("POST", "/api/sessions/" + session.id + "/archive", {});
   await expect(rows).toHaveCount(1);
   await page.getByRole("button", { name: /已归档 1/ }).click();
   await expect(page.getByTestId("archived-row")).toHaveCount(1);

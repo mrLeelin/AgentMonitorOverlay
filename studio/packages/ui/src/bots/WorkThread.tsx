@@ -1,5 +1,5 @@
 import { ownsBotWork } from "@amo-studio/protocol";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowUpRight, BriefcaseBusiness } from "lucide-react";
 import type { BotWorkBrief, BotWorkCard, BotWorkProject, Topic, Workspace, Session, SessionItem, Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -8,14 +8,34 @@ import { attachable, attachmentUrl, uploadAttachment } from "../lib/attachments.
 import { finished, personal, progressOf, roleText, runningTime, stepText, watching } from "./workDisplay.js";
 
 import { Outcomes } from "./Outcomes.js";
+import { Markdown } from "../lib/markdown.js";
 
 type Details = {
   cards: readonly BotWorkCard[]; sessionId?: string; botId: string; tasks: readonly Task[];
   sessions: readonly Session[]; link: HostLink; enabled: boolean;
   open(id: string): void; show(id: string): void;
+  report?(): ReactNode;
   projects?: BotWorkProject[]; topics: readonly Topic[]; workspaces: readonly Workspace[]; defaultProject?: string | null; reload(): void; start(mode: "find"): void;
 };
 export const WorkThread = createContext<Details | null>(null);
+export const PresentedDeliveries = createContext<ReadonlySet<string>>(new Set());
+const ActiveRequests = createContext<ReadonlyMap<string, number>>(new Map());
+
+/** Match the exact version shown in this conversation. A transfer or a failed load keeps the old navigation available. */
+export function BotDeliveryScope({ cards, children }: { cards?: readonly { id: string; requestFor?: string }[]; children: ReactNode }) {
+  const work = useContext(WorkThread);
+  const presented = useMemo(() => new Set(cards?.map(card => card.id)), [cards]);
+  const requests = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of cards ?? []) if (c.requestFor) counts.set(c.requestFor, (counts.get(c.requestFor) ?? 0) + 1);
+    return counts;
+  }, [cards]);
+  if (!work) return children;
+  return <PresentedDeliveries.Provider value={presented}><ActiveRequests.Provider value={requests}>
+    {work.report?.()}
+    {children}
+  </ActiveRequests.Provider></PresentedDeliveries.Provider>;
+}
 
 export function RunClock({ card }: { card: BotWorkBrief }) {
   const [now, setNow] = useState(Date.now);
@@ -37,10 +57,8 @@ export function WorkProgress({ card }: { card: BotWorkBrief }) {
   </span> : null;
 }
 
-// Only an independent execution can take a direct instruction. Managed work always goes through its current lead.
 export function WorkControls({ card, details }: { card: BotWorkCard; details: Details }) {
-  const [mode, setMode] = useState<"edit" | "stop">();
-  const [text, setText] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { link, tasks, sessions, botId } = details;
@@ -51,15 +69,15 @@ export function WorkControls({ card, details }: { card: BotWorkCard; details: De
   const direct = session && task?.commissionedWork && !task.managerTaskId && !task.holderSwitch && task.holderBot?.id === botId &&
     ["running", "idle", "error", "returned"].includes(card.activity) && !personal(card) ? session : undefined;
   const target = direct?.id ?? control?.termId;
-  useEffect(() => { setMode(undefined); setText(""); setError(""); }, [target]);
+  useEffect(() => { setConfirming(false); setError(""); }, [target, control?.runState, card.runningSince]);
   if (!details.enabled || !task || task.archivedAt || finished(card) || !target) return null;
-  const stop = !!control || direct?.status === "running";
+  if (control ? card.activity === "idle" : direct?.status !== "running") return null;
   const label = control ? control.runState === "paused" ? "恢复主控" : "暂停主控" : "停止执行";
   async function send() {
-    if (busy || !mode) return;
+    if (busy || !confirming) return;
     setBusy(true); setError("");
     try {
-      if (control && mode === "stop") {
+      if (control) {
         await call(link, "POST /api/tasks/:id/bot-lead/control", { id: card.taskId }, {
           action: control.runState === "paused" ? "resume" : "pause", operationId: crypto.randomUUID(),
           expectedTerm: { termId: control.termId, generation: control.generation },
@@ -68,27 +86,18 @@ export function WorkControls({ card, details }: { card: BotWorkCard; details: De
         const fresh = await call(link, "GET /api/bots/:id/work", { id: botId });
         const current = fresh.cards.find(c => c.taskId === card.taskId);
         if (!current || current.executionSessionId !== direct.id || current.activity !== card.activity ||
-            mode === "stop" && current.runningSince !== card.runningSince) throw new Error("执行状态已变化，请重新核对原任务。");
-        if (mode === "stop") await call(link, "POST /api/sessions/:id/interrupt", { id: direct.id });
-        else {
-          const receipt = await call(link, "POST /api/sessions/:id/messages", { id: direct.id }, { text: text.trim() });
-          showToast({ text: receipt.mode === "queue" ? "新要求已排队" : "新要求已送到原任务" });
-        }
+            current.runningSince !== card.runningSince) throw new Error("执行状态已变化，请重新核对原任务。");
+        await call(link, "POST /api/sessions/:id/interrupt", { id: direct.id });
       }
-      setMode(undefined); setText("");
+      setConfirming(false);
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   }
   return <div className="employee-controls">
-    {!mode ? <>
-      {direct && <button type="button" className="link-btn" onClick={() => setMode("edit")}>追加要求</button>}
-      {stop && <button type="button" className="link-btn" onClick={() => setMode("stop")}>{label}</button>}
-    </> : <>
-      {mode === "edit" ? <textarea autoFocus className="field" aria-label="追加要求" value={text} maxLength={20000} rows={2}
-        placeholder="直接发到这项工作，继续执行" disabled={busy} onChange={e => setText(e.target.value)} /> :
-        <span>{control ? `确认${label}？` : `会话「${direct?.title || card.title}」将停止当前回合，保留任务和已有改动。已发生的外部操作需要另行处理。`}</span>}
-      <button type="button" className="link-btn" disabled={busy || (mode === "edit" ? !text.trim() : !stop)} onClick={() => void send()}>{mode === "edit" ? "发送到原任务" : "确认"}</button>
-      <button type="button" className="link-btn" disabled={busy} onClick={() => { setMode(undefined); setError(""); }}>取消</button>
+    {!confirming ? <button type="button" className="link-btn" onClick={() => setConfirming(true)}>{label}</button> : <>
+      <span>{control ? `确认${label}？` : `会话「${direct?.title || card.title}」将停止当前回合，保留任务和已有改动。已发生的外部操作需要另行处理。`}</span>
+      <button type="button" className="link-btn" disabled={busy} onClick={() => void send()}>确认</button>
+      <button type="button" className="link-btn" disabled={busy} onClick={() => { setConfirming(false); setError(""); }}>取消</button>
       {error && <span className="form-error" role="alert">{error}</span>}
     </>}
   </div>;
@@ -177,6 +186,8 @@ export function OriginalWork({ details, card }: { details: Details; card: BotWor
 
 export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
   const details = useContext(WorkThread);
+  const presented = useContext(PresentedDeliveries);
+  const requests = useContext(ActiveRequests);
   if (!details) return null;
   const sources = new Set(inputs.filter(item => (item.type === "user" || item.id.startsWith("bot-assignment:")) && item.sessionId === details.sessionId).map(item => item.id));
   const cards = details.cards.filter(c => c.sourceSessionId === details.sessionId && c.sourceItemId && sources.has(c.sourceItemId) ||
@@ -184,23 +195,30 @@ export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
   return <>{cards.map(card => {
     const source = inputs.find(item => item.id === card.sourceItemId);
     const request = source?.type === "notice" && source.message !== "已创建机器人任务" ? source.message : undefined;
-    const note = card.decision?.question ?? card.evidence?.summary ?? card.replyPreview ?? card.latestNote?.text;
-    const status = watching(card) && card.follow?.state === "watching" ? "已设提醒" : commissionText(card) ?? card.status;
-    return <article key={card.taskId} className="turn-work-card" data-activity={card.activity} aria-label={`工作卡 · ${card.title}`}>
-      <header><BriefcaseBusiness size={15}/><b>{card.title}</b><strong>{status}</strong></header>
+    const pending = requests.get(card.taskId);
+    const compact = !!card.evidence && presented.has(card.evidence.id) && !card.decision && !pending && card.activity !== "running";
+    const note = compact ? undefined : card.decision?.question ?? card.evidence?.summary ?? card.replyPreview ?? card.latestNote?.text;
+    const status = pending ? pending + " 项等你处理" : watching(card) && card.follow?.state === "watching" ? "已设提醒" : commissionText(card) ?? card.status;
+    const body = <>
       <small>{card.project} · {roleText(card) || "提醒"}{ownsBotWork(card) && card.activity === "running" && card.plan?.current && <> · 正在做「{card.plan.current}」</>} <RunClock card={card} /></small>
       {request && <p>{request}</p>}
       <OriginalWork card={card} details={details} />
-      <WorkProgress card={card} />
-      {note && <p>{note}</p>}
+      {!card.progress && <WorkProgress card={card} />}
+      {!pending && note && <Markdown source={note}/>}
       {!finished(card) && !card.plan?.current && card.checklist?.next && <p>{stepText(card)}</p>}
       <div className="employee-actions">
-        <button type="button" className="link-btn" onClick={() => details.open(card.taskId)}>{personal(card) ? card.status === "等你验收" ? "去验收" : "去处理" : "查看任务"}<ArrowUpRight size={12}/></button>
-        <button type="button" className="link-btn" onClick={() => details.show(card.taskId)}>{card.leadTaskId && !finished(card) ? "查看主控与追加要求" : "工作详情"}</button>
+        <button type="button" className="link-btn" onClick={() => details.open(card.taskId)}>{!compact && personal(card) ? card.status === "等你验收" ? "去验收" : "去处理" : "查看任务"}<ArrowUpRight size={12}/></button>
+        <button type="button" className="link-btn" onClick={() => details.show(card.taskId)}>工作详情</button>
         {card.evidence && <Outcomes link={details.link} taskId={card.taskId} resultId={card.evidence.id}/>}
         <CommissionRetry card={card} details={details} />
         <WorkControls card={card} details={details} />
       </div>
+    </>;
+    return <article key={card.taskId} className="turn-work-card" data-activity={card.activity} aria-label={`工作卡 · ${card.title}`}>
+      {compact ? <details className="bot-delivery-original">
+        <summary>原任务 · {card.title}</summary>
+        {body}
+      </details> : <><header><BriefcaseBusiness size={15}/><b>{card.title}</b><strong>{status}</strong></header>{body}</>}
     </article>;
   })}</>;
 }

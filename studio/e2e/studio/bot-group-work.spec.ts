@@ -162,8 +162,9 @@ test("group discussion carries the selected reply into one managed task and foll
       await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === original.id)?.status).toBe("idle");
       const proof = { summary, verification: "隔离样例已核对", acceptanceChecks: [{ criterion: "战斗方案", status: "verified", detail: "已核对要求" }] };
       await submitMessage(studio, original.id, `[[mcp: task_submit_result ${JSON.stringify(proof)}]]`);
-      await expect(card.getByRole("button", { name: "去验收" })).toBeVisible({ timeout: 25_000 });
-      await card.getByRole("button", { name: "去验收" }).click();
+      const delivery = timeline.getByTestId("delivery-chat-card").filter({ hasText: summary });
+      await expect(delivery).toBeVisible({ timeout: 25_000 });
+      await delivery.getByRole("button", { name: "查看交付" }).click();
       const dialog = page.getByTestId("root-delivery-review-dialog");
       await expect(dialog).toContainText(summary);
       return dialog;
@@ -175,15 +176,26 @@ test("group discussion carries the selected reply into one managed task and foll
     await review.getByTestId("root-delivery-modal-return").click();
     await resultIn(studio, root.taskId, "returned", 10_000);
     const revised = await submit("已补充过热说明");
+    await expect(timeline.getByTestId("delivery-chat-history")).toHaveCount(1);
     await revised.getByTestId("root-delivery-modal-accept").click();
     await resultIn(studio, root.taskId, "accepted", 10_000);
+    const originalCommission = timeline.getByTestId("group-original-commission").filter({ hasText: title });
+    await originalCommission.locator("summary").first().click();
     await expect(card).toContainText("验收通过");
+    await originalCommission.locator("summary").first().click();
+    await timeline.getByTestId("delivery-chat-history").click();
+    const history = page.getByTestId("root-delivery-review-dialog");
+    await expect(history).toContainText("近防炮调整完成");
+    await expect(history.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(history).toHaveCount(0);
     await (await app.browserWindow(page)).evaluate(main => {
       main.setMinimumSize(540,480);
       main.setContentSize(780,720);
     });
     await expect(room.locator(".bot-group-overview")).toHaveCount(0);
     await expect(page.getByText("验收通过，任务已完成。", {exact: true})).toHaveCount(0, {timeout: 8000});
+    await timeline.getByTestId("delivery-chat-card").scrollIntoViewIfNeeded();
     await screenshot(app, "studio", "bot-group-work-narrow", page);
     await timeline.getByRole("region", {name: "群内任务 · 原有战斗主控"}).getByRole("button",{name:"查看任务"}).click();
     await expect(room).toHaveCount(0);

@@ -884,8 +884,9 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   const head = page.getByTestId("thread-head");
   await expect(page.getByTestId("bot-workspace")).toBeVisible();
   await expect(head.locator(".bot-chat-identity")).toHaveText("审核员");
-  await expect(head.getByRole("button")).toHaveCount(1);
-  await expect(head.getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
+  await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveCount(1);
+  await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
+  await expect(head.locator(".thread-island-right").getByTestId("responsibility-open")).toBeVisible();
   await expect(page.getByRole("button", { name: "任务工具", exact: true })).toHaveCount(0);
   await expect(page.locator(".bot-workspace-conversation").getByTestId("back")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
@@ -897,8 +898,9 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   const avatar = head.locator(".bot-avatar img");
   await expect(avatar).toHaveAttribute("src", bot!.avatar!);
   await expect.poll(() => avatar.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(head.getByRole("button")).toHaveCount(1);
-  await expect(head.getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
+  await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveCount(1);
+  await expect(head.locator(".bot-chat-identity").getByRole("button")).toHaveAccessibleName("打开审核员的机器人工位");
+  await expect(head.locator(".thread-island-right").getByTestId("responsibility-open")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await expect(page.getByText("这条结论对应哪个文件？", { exact: true })).toHaveCount(0);
   const chats = await studio.api<Session[]>("GET", `/api/bots/${bot!.id}/chats`);

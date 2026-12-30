@@ -1,4 +1,4 @@
-.bot-chat-start { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.bot-chat-start { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 .bot-chat-start-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .bot-chat-start-content::before, .bot-chat-start-content::after { content: ""; flex: 1; }
 .bot-chat-start-content:has(.bot-chat-purpose)::before { flex: none; }

@@ -1,9 +1,6 @@
-.bot-watch-pick, .bot-watch-strip, .bot-watch-token, .bot-watch-head, .bot-watch-filter, .bot-watch-foot {
+.bot-watch-strip, .bot-watch-token, .bot-watch-head, .bot-watch-filter, .bot-watch-foot {
   display: flex; align-items: center; gap: 9px; color: var(--text-dim); font-size: var(--fs-cap);
 }
-.bot-watch-pick { margin-block: 4px; padding: 9px 10px; border-radius: 10px; background: var(--tint); line-height: 1.55; }
-.bot-watch-pick .btn-ghost { flex: none; background: var(--panel); }
-.bot-watch-pick b { font-variant-numeric: tabular-nums; color: var(--primary); margin-right: 2px; }
 .bot-watch-strip { flex: none; padding: 3px 12px; border-bottom: 1px solid var(--border); overflow: auto hidden; scrollbar-width: thin; background: var(--panel); }
 .bot-watch-token { border: 1px solid var(--border); background: var(--panel-raised); padding: 2px 9px 2px 3px; border-radius: 15px; white-space: nowrap; flex: none; }
 button.bot-watch-token { cursor: pointer; }

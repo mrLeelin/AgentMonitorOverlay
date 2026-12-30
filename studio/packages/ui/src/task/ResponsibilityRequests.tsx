@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { ResponsibilityAction, ResponsibilityNode, ResponsibilityReply } from "@amo-studio/protocol";
+import type { ModelProfile, ResponsibilityAction, ResponsibilityNode, ResponsibilityReply } from "@amo-studio/protocol";
+import { modelBadge } from "../lib/task-models.js";
+import { TaskModelPill } from "../lib/TaskModels.js";
 import { call, type HostLink } from "../host/client.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { ApprovalCard } from "../chat/Transcript.js";
@@ -9,7 +11,16 @@ import { DecisionPrompt } from "../collab/DecisionPanel.js";
 import { Markdown } from "../lib/markdown.js";
 import { showToast } from "../lib/toast.js";
 
-export function ResponsibilityRequestCard({ link, scope, action, node, reload, onClose, onOpen, onOperation }: {
+export function ResponsibilityActor({ node, profiles }: { node: ResponsibilityNode; profiles: readonly ModelProfile[] }) {
+  return <span className="rc-actor">
+    {node.bot && <><BotAvatar botId={node.bot.id} name={node.bot.name} avatar={node.bot.avatar} size={19}/><b>{node.bot.name}</b></>}
+    {node.model && <TaskModelPill model={modelBadge(node.model, profiles)}/>}
+    {!node.bot && !node.model && "待分配"}
+  </span>;
+}
+
+export function ResponsibilityRequestCard({ link, scope, action, node, profiles, reload, onClose, onOpen, onOperation }: {
+  profiles: readonly ModelProfile[];
   link: HostLink; scope: { kind: string; id: string }; action: ResponsibilityAction; node: ResponsibilityNode;
   reload(): void; onClose(): void; onOpen(id: string, sessionId?: string): void;
   onOperation(id: string, state: "running" | "finished" | "failed", error?: string): void;
@@ -42,7 +53,7 @@ export function ResponsibilityRequestCard({ link, scope, action, node, reload, o
   const submit = (response: ResponsibilityReply) => { void send(response).catch(() => undefined); };
   return <article className="rc-request">
     <div className="rc-sender">
-      {node.bot && <><BotAvatar botId={node.bot.id} name={node.bot.name} avatar={node.bot.avatar} size={19}/><b>{node.bot.name}</b></>}
+      <ResponsibilityActor node={action.model ? { ...node, model: action.model } : node} profiles={profiles}/>
       <span>{node.project} / {node.title}</span>
       <button type="button" className="link-btn" onClick={() => onOpen(taskId, sessionId)}>原会话</button>
     </div>

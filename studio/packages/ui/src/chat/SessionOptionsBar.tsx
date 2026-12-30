@@ -29,7 +29,6 @@ export function SessionOptionsBar({
   lockPermission = false,
   lead = false,
   onSwitchSession,
-  onOpenTicket,
   assignWork,
   taskTag,
   references,
@@ -55,7 +54,6 @@ export function SessionOptionsBar({
   references?: ComponentProps<typeof ComposerAddMenu>["references"];
   choices: ProfileChoices | null;
   continuous?: boolean;
-  onOpenTicket?(): void;
   assignWork?: ComponentProps<typeof ComposerAddMenu>["assignWork"];
   taskTag?: React.ReactNode;
 }) {
@@ -440,7 +438,7 @@ export function SessionOptionsBar({
         </div>
       )}
       <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model }, permissionLabel)}>
-        <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"} onOpenTicket={onOpenTicket} assignWork={assignWork}
+        <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"} assignWork={assignWork}
           goal={goal} references={references} />
         {taskTag}
         {botChat && session.pendingHandoff && <span className="seg-btn seg-btn-handoff" title={`下次发送消息时将从 ${session.pendingHandoff.fromLabel} 自动交接上下文`}>

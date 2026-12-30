@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { StudioBot, StudioSettings, Workspace } from "@amo-studio/protocol";
+import type { StudioBot, Workspace } from "@amo-studio/protocol";
 import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
@@ -10,14 +10,9 @@ test("bot home remembers independent work and leadership separately and reuses t
     const { page, app } = studio;
     const shop = await project(studio, "ShopStudio");
     const docs = await project(studio, "GuideBook");
-    const expected = (await studio.api<StudioSettings>("GET", "/api/settings")).executionPolicy!;
-    await studio.api("PUT", "/api/execution-policy", { expected, value: { projects: [
-      { workspaceId: shop.id, path: shop.path, mode: "standard" },
-      { workspaceId: docs.id, path: docs.path, mode: "read-only" },
-    ] } });
     const create = (name: string, avatar: string, effort: string) => studio.api<StudioBot>("POST", "/api/bots", {
       name, avatar, effort, purpose: "检查页面与修复问题", memory: "", profileId: "codex-mock", model: "mock-model",
-      workspaceId: shop.id, enabled: true, permission: "read-only", assignmentPolicy: { mode: "project", workspaceIds: [shop.id] },
+      workspaceId: shop.id, enabled: true, executionMode: "standard", permission: "workspace-write", assignmentPolicy: { mode: "project", workspaceIds: [shop.id] },
     });
     const alice = await create("青柠", "mascot:B1", "high");
     const bob = await create("小紫", "mascot:A1", "low");
@@ -61,9 +56,9 @@ test("bot home remembers independent work and leadership separately and reuses t
       expect(await cards()).toHaveLength(count);
     };
     const confirm = async (lead: boolean) => {
-      const yes = lead ? "确认建卡并带队" : "确认建卡并开工";
-      await expect(prompt.getByRole("button", { name: lead ? "确认建卡并开工" : "确认建卡并带队" })).toHaveCount(0);
-      await prompt.getByRole("button", { name: yes }).click();
+      await expect(prompt).toContainText(lead ? "由它带队分工" : "由它独立执行");
+      await expect(prompt.getByRole("heading")).toHaveText("确认创建任务？");
+      await prompt.getByRole("button", { name: "创建并开始" }).click();
       await expect(prompt).toHaveCount(0);
       await expect(input).toHaveText("");
     };
@@ -84,7 +79,7 @@ test("bot home remembers independent work and leadership separately and reuses t
       await expect(hint).toContainText(shop.name);
       await expect(hint).toContainText(action);
       await expect(hint).toContainText(scope);
-      await shot(action.includes("主控") ? "lead-remembered" : "execute-remembered");
+      await shot(action.includes("带队") ? "lead-remembered" : "execute-remembered");
       await input.press("Enter");
       await expect(input).toHaveText("");
       await expect(prompt).toHaveCount(0);
@@ -94,13 +89,13 @@ test("bot home remembers independent work and leadership separately and reuses t
     const denied = "在PrivateDesk项目修复支付按钮";
     await send(denied);
     await expect(prompt).toContainText("超出工作范围");
-    await expect(prompt.getByRole("button", { name: /确认建卡/ })).toHaveCount(0);
+    await expect(prompt.getByRole("button", { name: /创建并开始/ })).toHaveCount(0);
     await shot("outside-scope");
     await cancel(denied, 0);
     const repair = "请修复登录按钮";
     await send(repair);
     await identity(alice, avatar, "高", shop, repair);
-    await expect(prompt).toContainText("标准开发");
+    await expect(prompt).toContainText("需要审批");
     await shot("execute-first");
     await cancel(repair, 0);
     expect(await grants(alice)).toEqual([]);
@@ -110,14 +105,17 @@ test("bot home remembers independent work and leadership separately and reuses t
     const original = await created(1, shop, false, "修复登录按钮");
     await send(repair);
     await expect(prompt).toContainText("核对原任务");
-    await expect(prompt.getByRole("combobox")).toHaveValue(original.id);
-    await expect(prompt.getByRole("button", { name: /确认建卡/ })).toHaveCount(0);
+    const candidate = prompt.getByRole("button", { name: new RegExp(original.title) });
+    await expect(candidate).toHaveAttribute("aria-pressed", "false");
+    await candidate.click();
+    await expect(candidate).toHaveAttribute("aria-pressed", "true");
+    await expect(prompt.getByRole("button", { name: /创建并开始/ })).toHaveCount(0);
     await shot("reuse-original");
     await prompt.getByRole("button", { name: "打开原任务" }).click();
     await expect(page.getByTestId("task-title")).toContainText(original.title);
     expect((await cards()).map(t => t.id)).toEqual([original.id]);
     await open(alice);
-    await auto("请修复结算图标", "发送后新建普通任务并开工", "标准开发");
+    await auto("请修复结算图标", "发送后创建任务，由它独立执行", "需要审批");
     await created(2, shop, false, "修复结算图标");
 
     const check = "在GuideBook项目排查目录缺页";
@@ -132,15 +130,15 @@ test("bot home remembers independent work and leadership separately and reuses t
     const team = "请开发一套完整的商城系统";
     await send(team);
     await identity(alice, avatar, "高", shop, team);
-    await expect(prompt).toContainText("主控默认只协调");
-    await expect(prompt).toContainText("标准开发");
+    await expect(prompt).toContainText("主控只负责管理与验收");
+    await expect(prompt).toContainText("下级按各自的权限执行");
     await shot("lead-first");
     await cancel(team, 3);
     expect((await grants(alice)).map(g => g.kind)).toEqual(["execute", "execute"]);
     await input.press("Enter");
     await confirm(true);
     await created(4, shop, true, "开发一套完整的商城系统");
-    await auto("请开发一套完整的仓储系统", "发送后新建主控任务并带队", "主控默认只协调");
+    await auto("请开发一套完整的仓储系统", "发送后创建任务，由它带队分工", "主控只负责管理与验收");
     await created(5, shop, true, "开发一套完整的仓储系统");
 
     const other = await open(bob);
@@ -148,7 +146,7 @@ test("bot home remembers independent work and leadership separately and reuses t
     const next = "请修复商品详情页";
     await send(next);
     await identity(bob, other, "低", shop, next);
-    await expect(prompt).toContainText("标准开发");
+    await expect(prompt).toContainText("需要审批");
     await shot("other-bot-first");
     await cancel(next, 5);
     expect(await grants(bob)).toEqual([]);
@@ -171,7 +169,7 @@ test("bot home remembers independent work and leadership separately and reuses t
     await expect(revoke(shop, "独立开工")).toHaveCount(0);
     await close();
     await input.fill("请开发一套完整的配送系统");
-    await expect(hint).toContainText("发送后新建主控任务并带队");
+    await expect(hint).toContainText("发送后创建任务，由它带队分工");
     await input.fill("");
     await scope();
     await expect(revoke(docs, "独立开工")).toBeVisible();
@@ -184,11 +182,11 @@ test("bot home remembers independent work and leadership separately and reuses t
     await expect(hint).toContainText("GuideBook");
     await expect(hint).toContainText("只读");
     await send(next);
-    await expect(prompt.getByRole("button", { name: "确认建卡并开工" })).toBeVisible();
+    await expect(prompt.getByRole("button", { name: "创建并开始" })).toBeVisible();
     await cancel(next, 5);
     const nextTeam = "请开发一套完整的物流系统";
     await send(nextTeam);
-    await expect(prompt.getByRole("button", { name: "确认建卡并带队" })).toBeVisible();
+    await expect(prompt.getByRole("button", { name: "创建并开始" })).toBeVisible();
     await cancel(nextTeam, 5);
   } finally { await studio.close(); }
 });

@@ -27,7 +27,7 @@ const submit = async (studio: Studio, taskId: string, sessionId: string, summary
 const room = (studio: Studio) => studio.page.getByTestId("responsibility-dialog");
 const open = async (studio: Studio) => {
   await studio.page.getByTestId("responsibility-open").click();
-  await expect(room(studio).getByTestId("responsibility-node").first()).toBeVisible();
+  await expect(room(studio).getByTestId("responsibility-root").first()).toBeVisible();
 };
 
 test("the commissioning bot resolves the worker's exact approval and rejection through its original conversation", async () => {
@@ -60,22 +60,70 @@ test("the commissioning bot resolves the worker's exact approval and rejection t
     await submitMessage(studio, worker.id, "检查清单并等待本次批准");
     await expect.poll(async () => (await approval(studio, worker.id))?.state, { timeout: 25000 }).toBe("pending");
     const trigger = page.getByTestId("responsibility-open");
-    await expect(trigger).toContainText("1 待处理", { timeout: 12000 });
+    await expect(trigger).toContainText("1 待审批", { timeout: 12000 });
+    const inline = page.getByTestId("contact-request");
+    await expect(inline).toHaveCount(1);
+    await expect(inline).toContainText("check-preview");
+    await expect(inline).toContainText(ws.name);
+    await expect(inline).toContainText(child.title);
+    const navWork = page.locator(".bot-nav-work").filter({ hasText: "商城系统" });
+    await expect(navWork).toContainText("等你处理");
+    await expect(navWork).not.toContainText("已验收");
+    await expect(inline.locator(".rc-actor .task-model-effort").first()).toBeVisible();
+    await screenshot(app, "studio", "rc-1230/home-approval", page);
+    // An open temporary chat for the same bot must not consume a navigation meant for the commissioning session.
+    const head = page.getByTestId("thread-head");
+    await head.getByRole("button", { name: "新聊天", exact: true }).click();
+    await page.getByRole("textbox", { name: "聊天消息", exact: true }).fill("这次讨论只介绍配色。");
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await expect(page.getByTestId("msg-agent").filter({ hasText: "只介绍配色" }).first()).toBeVisible({ timeout: 20000 });
+    await expect(head).toContainText("临时聊天");
+    await expect(inline).toHaveCount(0);
+    await expect(page.getByText(/check-preview/)).toHaveCount(0);
+    await screenshot(app, "studio", "rc-1230/other-chat", page);
     await page.getByTestId("needs-you").click();
     await page.getByTestId("topbar-pending-" + taskId).click();
+    await expect(head).toContainText("主聊天");
+    await expect(inline).toHaveCount(1);
     const dialog = room(studio);
-    await expect(dialog.getByTestId("responsibility-node")).toHaveCount(3);
+    await expect(dialog.getByTestId("responsibility-root")).toHaveCount(1);
+    await expect(dialog.getByTestId("responsibility-node")).toHaveCount(0);
     await expect(dialog.getByTestId("approval")).toContainText("check-preview");
     await expect(dialog.locator(".rc-entry").first()).toContainText(bot.name);
     await expect(dialog.locator(".rc-entry .bot-avatar").first()).toBeVisible();
     for (const theme of ["dark", "light"]) {
       await page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);
-      await screenshot(app, "studio", "responsibility-approval-" + theme, page);
+      await screenshot(app, "studio", "rc-1230/tree-approval-" + theme, page);
     }
-    await dialog.getByRole("button", { name: "批准", exact: true }).click();
+    const turns = async () => (await items(studio, lead.id)).filter(item => item.type === "turn").length;
+    const beforeBrowse = await turns();
+    const window = await app.browserWindow(page);
+    const [width, height] = await window.evaluate(win => win.getContentSize());
+    await window.evaluate(win => { win.setMinimumSize(540, 480); win.setContentSize(650, 780); });
+    await expect.poll(() => dialog.locator(".rc-layout").evaluate(el => getComputedStyle(el).flexDirection)).toBe("column");
+    await expect.poll(() => dialog.evaluate(el => [...el.querySelectorAll(".rc-branches, .rc-detail, .rc-request")].every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    await expect(dialog.getByTestId("responsibility-root")).toBeInViewport({ ratio: 0.99 });
+    await screenshot(app, "studio", "rc-1230/tree-narrow", page);
+    await dialog.getByRole("button", { name: "全部收起" }).click();
+    await expect(dialog.getByTestId("responsibility-root")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "全部展开" }).click();
+    await expect(dialog.getByTestId("responsibility-root")).toHaveCount(1);
+    await window.evaluate((win, size) => win.setContentSize(size.width, size.height), { width: width!, height: height! });
+    await expect.poll(() => dialog.locator(".rc-layout").evaluate(el => getComputedStyle(el).flexDirection)).toBe("row");
+    await dialog.getByRole("button", { name: "进入主控系统" }).click();
+    await expect(dialog.getByTestId("responsibility-node")).toHaveCount(3);
+    await screenshot(app, "studio", "rc-1230/inside", page);
+    expect(await turns()).toBe(beforeBrowse);
+    await dialog.getByRole("button", { name: "返回责任链" }).click();
+    await dialog.getByRole("button", { name: "关闭责任链" }).click();
+    await inline.getByRole("button", { name: "批准", exact: true }).click();
     await expect.poll(async () => (await approval(studio, worker.id))?.state).toBe("accepted");
     await settled(studio, worker.id);
-    await expect(dialog.getByTestId("approval")).toHaveCount(0);
+    await expect(inline).toHaveCount(0);
+    await expect(navWork).not.toContainText("等你处理");
+    await expect(page.getByTestId("contact-receipt")).toContainText("已批准");
+    await screenshot(app, "studio", "rc-1230/approval-receipt", page);
+    await open(studio);
     await submitMessage(studio, worker.id, "检查清单再次申请");
     await expect(dialog.getByTestId("approval")).toBeVisible({ timeout: 25000 });
     await dialog.getByRole("button", { name: "拒绝", exact: true }).click();
@@ -99,6 +147,7 @@ test("the commissioning bot resolves the worker's exact approval and rejection t
     await expect.poll(async () => (await items(studio, worker.id)).some(i => i.type === "question" && i.state === "answered")).toBe(true);
     await expect(question).toHaveCount(0);
     await settled(studio, worker.id);
+    await dialog.getByRole("button", { name: "进入主控系统" }).click();
     await dialog.getByRole("button", { name: child.title, exact: true }).click();
     await expect(page.getByTestId("msg-user").filter({ hasText: "检查清单再次申请" }).first()).toBeVisible();
     await open(studio);
@@ -193,7 +242,8 @@ test("group work survives an isolated desktop restart, supports a return jump an
     const show = async () => {
       await studio.page.getByTestId("bot-groups-nav").getByRole("button", { name: group.name, exact: true }).click();
       await open(studio);
-      await expect(room(studio).getByTestId("responsibility-node")).toHaveCount(3);
+      await expect(room(studio).getByTestId("responsibility-root")).toHaveCount(1);
+      await expect(room(studio).getByTestId("responsibility-node")).toHaveCount(0);
     };
     await show();
     const strict = () => room(studio).getByRole("checkbox", { name: /需要我最终验收/ });
@@ -207,9 +257,8 @@ test("group work survives an isolated desktop restart, supports a return jump an
     await expect.poll(async () => (await items(studio, lead.id)).filter(i => i.type === "user" && i.text.includes("我的决定：松林绿")).length, { timeout: 20000 }).toBe(1);
     await settled(studio, lead.id);
     expect(await studio.api<BotGroupPost[]>("GET", base + "/posts")).toHaveLength(1);
-    await expect(strict()).not.toBeChecked();
-    await strict().click();
-    await expect(strict()).toBeChecked();
+    await expect(strict()).toHaveCount(0);
+    await studio.api("PATCH", "/api/tasks/" + taskId + "/workflow/delivery-mode", { mode: "strict" });
     await expect.poll(async () => (await snapshot(studio)).tasks.find(t => t.id === taskId)?.finalDelivery?.mode).toBe("strict");
     await expect(studio.page.getByText("已开启本人验收", { exact: true })).toHaveCount(0, { timeout: 12000 });
     await screenshot(studio.app, "studio", "responsibility-group", studio.page);
@@ -227,11 +276,13 @@ test("group work survives an isolated desktop restart, supports a return jump an
     studio = await launchStudio({ root: folder, taskSidebar: false });
     await studio.app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)!.setSize(960, 740), studio.page.url());
     await show();
-    await expect(strict()).toBeChecked();
+    await expect(strict()).toHaveCount(0);
+    await room(studio).getByRole("button", { name: "进入主控系统" }).click();
     expect((await studio.api<BotGroupPost[]>("GET", base + "/posts")).map(p => p.id)).toEqual(before);
     await room(studio).getByRole("button", { name: a.task.title, exact: true }).click();
     await open(studio);
     await expect(room(studio).getByRole("button", { name: "打开群组" })).toBeVisible();
+    await room(studio).getByRole("button", { name: "进入主控系统" }).click();
     await expect(room(studio).locator(".rc-tree li[aria-current=true]")).toContainText(a.task.title);
     await expect.poll(() => room(studio).locator(".rc-detail").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await expect.poll(() => room(studio).evaluate(el => {
@@ -239,11 +290,12 @@ test("group work survives an isolated desktop restart, supports a return jump an
       return Math.min(box.top, innerHeight - box.bottom);
     })).toBeGreaterThanOrEqual(16);
     await screenshot(studio.app, "studio", "responsibility-origin-restored", studio.page);
+    await room(studio).getByRole("button", { name: "返回责任链" }).click();
     await room(studio).getByRole("button", { name: "打开群组" }).click();
     await expect(studio.page.getByRole("region", { name: "Bot 团队" })).toBeVisible();
     expect((await studio.api<ResponsibilityView>("GET", "/api/responsibility/task/" + b.task.id)).chains[0]?.origin.id).toBe(group.id);
     await open(studio);
-    await room(studio).getByRole("button", { name: leadTask.title, exact: true }).click();
+    await room(studio).getByRole("button", { name: "打开任务会话" }).click();
     await open(studio);
     await room(studio).getByRole("button", { name: "更换负责机器人", exact: true }).click();
     const replacement = studio.page.getByRole("dialog", { name: "更换负责机器人" });
@@ -418,7 +470,13 @@ test("a local lead cannot skip its worker's review and can finish after a verifi
     await review(second.id, true);
     await settled(studio, lead.session.id);
     const final = await submit(studio, lead.task.id, lead.session.id, "已逐项核对入口和配色");
-    const filed = await resultIn(studio, lead.task.id, "delivered", 20000);
+    const filed = await resultIn(studio, lead.task.id, "delivered", 20000).catch(async error => {
+      const result = (await workflow(studio, lead.task.id)).results.find(r => r.id === final.id);
+      const inputs = (await items(studio, lead.session.id)).flatMap(item =>
+        item.type === "turn" ? [item.id + "/" + item.messagePurpose + "/" + item.state] :
+          item.type === "user" ? [item.id + "/" + item.communication?.kind + "/" + (item.delivery ?? item.raw?.turnId)] : []);
+      throw new Error(JSON.stringify({ basis: result?.submissionBasis, issue: result?.autoFinish?.issue, inputs }), { cause: error });
+    });
     expect(filed.id).toBe(final.id);
     expect(filed.includedResultIds).toEqual([second.id]);
     expect(filed.userReview).toBeUndefined();
@@ -427,8 +485,11 @@ test("a local lead cannot skip its worker's review and can finish after a verifi
     await studio.page.getByTestId("scope-all").click();
     await studio.page.getByTestId("task-card").filter({ hasText: lead.task.title }).first().click();
     await open(studio);
-    await expect(room(studio).getByText("已交付", { exact: true })).toBeVisible();
-    await room(studio).locator(".rc-outcome summary").click();
+    await expect(room(studio).locator(".rc-heading strong")).toHaveText("已交付");
+    await room(studio).getByRole("button", { name: /查看交付 · 已交付/ }).click();
+    const filedDialog = studio.page.getByTestId("root-delivery-review-dialog");
+    await expect(filedDialog).toContainText("已交付");
+    await filedDialog.getByRole("button", { name: "关闭", exact: true }).first().click();
     await screenshot(studio.app, "studio", "responsibility-delivered", studio.page);
     await room(studio).locator(".rc-follow summary").click();
     await room(studio).getByLabel("追加要求", { exact: true }).fill("按新版要求补测小窗口");
