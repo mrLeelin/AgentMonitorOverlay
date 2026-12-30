@@ -108,6 +108,7 @@ export class ToolUpdater {
     this.state.rollback = current ? versions.find(v => !v.current)?.version ?? null : null;
     this.state.dismissed = readJsonFile<{ version: string }>(this.seenFile())?.version;
     this.state.restart = mode === "standalone" && !!current && current !== version;
+    if (this.state.restart) delete this.state.downloaded;
   }
 
   // A Host port can change between launches, so Chromium localStorage alone cannot remember a dismissal.
@@ -122,6 +123,7 @@ export class ToolUpdater {
   };
 
   private async check() {
+    delete this.state.downloaded;
     this.state.state = "checking";
     this.changed();
     try {
@@ -133,6 +135,27 @@ export class ToolUpdater {
       this.state.state = "offline";
       throw error;
     }
+  }
+
+  private get autoDownload() {
+    return this.options.id === "studio" && this.options.mode === "standalone" && this.state.channel === "stable";
+  }
+
+  private async downloadUpdate() {
+    const { available, installed, restart } = this.state;
+    if (!this.autoDownload || restart || !available || !installed || compareVersions(available, installed) <= 0) return;
+    const unlock = acquire(this.home);
+    try {
+      await this.client.download(this.installer, this.options.id, available, this.progress);
+      this.state.downloaded = available;
+    } finally { unlock(); }
+  }
+
+  private async launch(version: string, restart: boolean) {
+    const { id, mode, repository, launch } = this.options;
+    if (!launch || restart !== (mode === "standalone") || this.installer.currentVersion(id) !== version || (restart && !this.state.restart))
+      throw new Error("安装状态已变化，请重新核对。");
+    await launch(executable(this.installer, id, version, repository), restart);
   }
 
   /** The first downloaded ZIP supplies an inventory so that the first update has a rollback target too. */
@@ -158,7 +181,7 @@ export class ToolUpdater {
     if (this.busy) throw new Error("已有检查或安装正在进行。");
     this.busy = true;
     this.state.error = null;
-    const { id, mode, repository } = this.options;
+    const { id, repository } = this.options;
     try {
       this.local();
       if (action.action === "check" || action.action === "channel") {
@@ -168,13 +191,12 @@ export class ToolUpdater {
           Object.assign(this.state, { channel: action.channel, notes: "", available: null });
         }
         await this.check();
+        await this.downloadUpdate();
         return;
       }
       if (!releaseVersion(action.version)) throw new Error("版本号无效。");
       if (action.action === "restart" || action.action === "open") {
-        if (!this.options.launch || (action.action === "restart") !== (mode === "standalone") ||
-          this.installer.currentVersion(id) !== action.version || (action.action === "restart" && !this.state.restart)) throw new Error("安装状态已变化，请重新核对。");
-        await this.options.launch(executable(this.installer, id, action.version, repository), action.action === "restart");
+        await this.launch(action.version, action.action === "restart");
         return;
       }
       const unlock = acquire(this.home);
@@ -184,8 +206,10 @@ export class ToolUpdater {
           executable(this.installer, id, action.version, repository);
           this.progress({ phase: "switching", done: 0, total: 0 });
           this.installer.rollback(id);
-        } else if (action.action === "install") {
+        } else if (action.action === "install" || action.action === "apply") {
           const wanted = action.version;
+          if (action.action === "apply" && (!this.autoDownload || this.state.restart || this.state.downloaded !== wanted || !this.options.launch))
+            throw new Error("更新包尚未就绪，请重新检查更新。");
           if (this.state.available !== wanted || this.state.state !== "online" || (this.state.installed && compareVersions(wanted, this.state.installed) <= 0))
             throw new Error("版本已变化，请重新检查。");
           await this.check();
@@ -193,9 +217,15 @@ export class ToolUpdater {
           this.progress({ phase: "manifest", done: 0, total: 0 });
           await this.installer.repair(id);
           await this.keepOriginal();
-          await this.client.install(this.installer, id, wanted, this.progress);
+          await this.client.install(this.installer, id, wanted, this.progress, action.action === "apply");
         } else throw new Error("未知的更新操作。");
       } finally { unlock(); }
+      // Only the explicit top-bar click requests a restart. If the Host is busy,
+      // keep the installed version selected and let the person retry when idle.
+      if (action.action === "apply") {
+        this.local();
+        await this.launch(action.version, true);
+      }
     } catch (error) {
       this.state.error = error instanceof Error ? error.message : String(error);
       throw error;

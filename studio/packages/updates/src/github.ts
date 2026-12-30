@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { createWriteStream, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { githubReleases, GITHUB_REPO, githubRelease, githubTag, type GithubAsset } from "./github-releases.js";
 import { checkManifest, compareVersions, UpdateError, type Channels, type ManifestSummary } from "./manifest.js";
-import type { Installer } from "./installer.js";
+import { fileSha256, type Installer } from "./installer.js";
 import { packageSource, unpackedRoot, unpackZip } from "./package-install.js";
 import { discard } from "./remove.js";
 import { names, type ToolId, type UpdateProgress } from "./updates.js";
@@ -100,21 +100,30 @@ export class GithubClient {
     if (done !== asset.size || `sha256:${hash.digest("hex")}` !== asset.digest) throw new UpdateError("checksum", `${asset.name} 与 GitHub SHA-256 不符，请重新下载。`);
   }
 
-  /** Both downloads are pinned to one release, even if a refresh changes channels in the middle of an install. */
-  async install(installer: Installer, tool: ToolId, version: string, report: Report, unpack = unpackZip) {
+  /** The install lock protects this single cache slot across processes and launches. */
+  async download(installer: Installer, tool: ToolId, version: string, report: Report, requireCached = false) {
     const r = this.release(tool, version);
     report({ phase: "manifest", done: 0, total: 0 });
-    const dir = join(installer.appsDir, ".downloads");
-    mkdirSync(dir, { recursive: true });
-    const staging = mkdtempSync(join(dir, "github-"));
+    const staging = join(installer.appsDir, ".downloads", "ready");
     const json = join(staging, r.manifest.name);
     const zip = join(staging, r.zip.name);
-    const dest = join(staging, "unpacked");
+    const matches = async (path: string, asset: GithubAsset) => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      return stat?.isFile() && stat.size === asset.size && `sha256:${await fileSha256(path)}` === asset.digest;
+    };
     try {
       if (r.manifest.size > 32 * 1024 * 1024) throw new UpdateError("bad_data", "GitHub 清单过大。");
-      await this.asset(r, r.manifest, json);
+      // Recheck both files against the current release, including on the click that consumes them.
+      const cached = lstatSync(staging, { throwIfNoEntry: false })?.isDirectory() && await matches(json, r.manifest) && await matches(zip, r.zip);
+      if (!cached) {
+        if (requireCached) throw new UpdateError("checksum", "更新包已变化，请重新检查更新。");
+        discard(staging, installer.appsDir);
+        mkdirSync(staging, { recursive: true });
+        await this.asset(r, r.manifest, json);
+      }
       const manifest = checkManifest(JSON.parse(readFileSync(json, "utf8")), tool, version);
       if (manifest.exe !== names[tool] + ".exe" || !manifest.files.some(f => f.path === "resources/app/package.json")) throw new UpdateError("bad_data", "清单没有包含预期的程序入口。");
+      if (cached) return { manifest, zip, staging };
       report({ phase: "package", done: 0, total: r.zip.size });
       let last = 0;
       await this.asset(r, r.zip, zip, (doneBytes) => {
@@ -122,8 +131,21 @@ export class GithubClient {
         last = Date.now();
         report({ phase: "package", done: doneBytes, total: r.zip.size });
       });
+      return { manifest, zip, staging };
+    } catch (err) {
+      discard(staging, installer.appsDir);
+      throw err;
+    }
+  }
+
+  async install(installer: Installer, tool: ToolId, version: string, report: Report, requireCached = false) {
+    const { manifest, zip, staging } = await this.download(installer, tool, version, report, requireCached);
+    try {
       report({ phase: "unpacking", done: 0, total: 0 });
-      await unpack(zip, dest);
+      // Never reuse an extraction left behind by an interrupted installation.
+      const dest = join(staging, "unpacked");
+      if (!discard(dest, installer.appsDir)) throw new UpdateError("io", "无法清理上次解压的更新文件。");
+      await unpackZip(zip, dest);
       const program = unpackedRoot(dest);
       checkProgram(program, tool, version, this.repository);
       return await installer.install(tool, version, packageSource(manifest, program), p => {

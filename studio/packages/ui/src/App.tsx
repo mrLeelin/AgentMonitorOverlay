@@ -34,7 +34,7 @@ import { useChecklist } from "./collab/ChecklistPanel.js";
 import { usePendingProposals } from "./planning/ProposalsPanel.js";
 import { useTodos } from "./planning/useTodos.js";
 import { SettingsDialog } from "./settings/SettingsDialog.js";
-import { ToolVersionContext, UpdateNotice, useToolVersions } from "./settings/ToolVersions.js";
+import { ToolVersionContext, TopBarUpdate, UpdateNotice, useToolVersions } from "./settings/ToolVersions.js";
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
@@ -546,10 +546,13 @@ export function App() {
         bar={team ? undefined : {
           views, view: shown, scope: pageScope, onView: openView, taskBar,
           onNew: () => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas", topicId: canvasTopic.id } } : { kind: "new" }),
-          search: <div className="wb-search-tools">
-            <SearchBox state={navState} onOpen={openHit} deep={live ? { link, bots: availableBots, jump: h => h.topicId ? setView({ kind: "canvas" }, { kind: "topic", id: h.topicId }) : locateTask(h.taskId!,h.sessionId) } : undefined} />
-            {paired && <PendingButton mode="toolbar"/>}
-          </div>,
+          search: <>
+            <TopBarUpdate versions={versions} />
+            <div className="wb-search-tools">
+              <SearchBox state={navState} onOpen={openHit} deep={live ? { link, bots: availableBots, jump: h => h.topicId ? setView({ kind: "canvas" }, { kind: "topic", id: h.topicId }) : locateTask(h.taskId!,h.sessionId) } : undefined} />
+              {paired && <PendingButton mode="toolbar"/>}
+            </div>
+          </>,
         }}
         onView={setView}
         needs={0}

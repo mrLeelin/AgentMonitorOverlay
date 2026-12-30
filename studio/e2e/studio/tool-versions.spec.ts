@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { checkoutRepository, GITHUB_REPO } from "@amo-studio/updates";
+import type { VersionStatus } from "../../packages/app/src/version-view.js";
 import { packedApp } from "../support/packed.js";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
+type VersionWindow = { amo: { versions: { update(action: { action: "check" }): Promise<void>; status(): Promise<VersionStatus> } } };
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
 test("工具版本：切换页签不中断发布，失败自动展开完整日志，重开设置后仍能查阅", async () => {
@@ -224,7 +226,10 @@ test("工具版本：右下角提醒和关闭、更新进度、异常及重试",
         return new Response("x");
       };
     }, v);
-    await page.evaluate(() => (window as unknown as { amo: { versions: { update(action: { action: string }): Promise<void> } } }).amo.versions.update({ action: "check" }));
+    const error = await page.evaluate(() => (window as unknown as VersionWindow).amo.versions.update({ action: "check" }).then(() => "", err => String(err)));
+    if (packedApp) expect(error).toContain("SHA-256");
+    else expect(error).toBe("");
+    await expect(page.locator(".tb-update")).toHaveCount(0);
   };
   await page.getByRole("button", { name: "设置", exact: true }).waitFor();
   await publish("0.9.97");
@@ -327,7 +332,7 @@ test("工具版本：源码打包与分发、版本校验、窄窗口和独立�
   expect(await dialog.locator(".settings-page-content").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test("工具版本：分块下载显示真实进度，重新打开设置后继续，安装完成后不会自动重启", async () => {
+test("工具版本：分块下载显示真实进度，重开设置后继续，正式版下载完成才显示顶栏更新", async () => {
   test.setTimeout(100_000);
   test.skip(process.platform !== "win32", "Windows ZIP");
   studio = await launchStudio();
@@ -351,10 +356,11 @@ test("工具版本：分块下载显示真实进度，重新打开设置后继�
   const manifest = Buffer.from(JSON.stringify({ tool: "studio", version, exe: files[0]!.path, files: files.map(f => ({ path: f.path, size: f.data.length, sha256: digest(f.data) })) }));
   const assets = [[tag + "-standalone-win.zip", zip], [tag + "-standalone.json", manifest]] as const;
   await app.evaluate((_electron, input) => {
-    const g = globalThis as { __amoUpdateFetch?: typeof fetch; __qaContinue?: () => void };
+    const g = globalThis as { __amoUpdateFetch?: typeof fetch; __qaContinue?: () => void; __zipRequests?: number };
     g.__amoUpdateFetch = async (url) => {
       if (String(url).startsWith("https://api.github.com/")) return Response.json([input.row]);
       if (String(url).endsWith(".json")) return new Response(Buffer.from(input.manifest, "base64"));
+      g.__zipRequests = (g.__zipRequests ?? 0) + 1;
       const bytes = Buffer.from(input.zip, "base64");
       return new Response(new ReadableStream({
         start(controller) {
@@ -371,21 +377,57 @@ test("工具版本：分块下载显示真实进度，重新打开设置后继�
     await page.getByRole("button", { name: "环境与维护", exact: true }).click();
   };
   await open();
-  await page.evaluate(() => (window as unknown as { amo: { versions: { update(action: { action: string }): Promise<void> } } }).amo.versions.update({ action: "check" }));
+  const update = page.locator(".topbar .tb-update");
+  await expect(update).toHaveCount(0);
+  const check = page.evaluate(() => (window as unknown as VersionWindow).amo.versions.update({ action: "check" }));
   const item = page.getByTestId("version-studio");
-  await item.getByRole("button", { name: /^(更新|安装独立版)$/ }).click();
-  await item.getByRole("button", { name: /^(安装|更新至) 0.9.98$/ }).click();
+  if (!packedApp) {
+    await check;
+    await item.getByRole("button", { name: /^(更新|安装独立版)$/ }).click();
+    await item.getByRole("button", { name: /^(安装|更新至) 0.9.98$/ }).click();
+  }
   const bar = item.getByRole("progressbar", { name: "下载更新包" });
   await expect(bar).toHaveAttribute("max", String(zip.length), { timeout: 60000 });
   await expect(bar).toHaveAttribute("value", String(Math.ceil(zip.length * 0.4)));
   await expect(item).toContainText("40%");
   await page.getByRole("button", { name: "关闭设置" }).click();
+  await expect(update).toHaveCount(0);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  if (packedApp) await screenshot(app, "studio", "topbar-update-downloading", page);
   await open();
   await expect(bar).toBeVisible();
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "standalone-download", page);
   await app.evaluate(() => (globalThis as { __qaContinue?: () => void }).__qaContinue!());
+  await check;
   await expect(bar).toHaveCount(0);
+  if (packedApp) {
+    const status = await page.evaluate(() => (window as unknown as VersionWindow).amo.versions.status());
+    expect(status.updates).toMatchObject({ downloaded: version, installed: status.version, restart: false });
+    expect(await app.evaluate(() => (globalThis as { __amoUpdateLaunch?: string }).__amoUpdateLaunch)).toBeUndefined();
+    await page.getByRole("button", { name: "关闭设置" }).click();
+    await page.reload();
+    await expect(update).toHaveText("更新");
+    await expect(update).toHaveAttribute("title", "更新并重启至 Studio " + version);
+    await expect(update.locator("svg.lucide-circle-arrow-up")).toBeVisible();
+    await expect(page.locator(".tb-activity + .tb-update + .wb-search-tools .search-box")).toBeVisible();
+    await expect(page.getByTestId("version-notice")).toHaveCount(0);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await screenshot(app, "studio", "topbar-update-ready", page);
+    await update.click();
+    await expect(update).toBeDisabled();
+    await expect(update).toHaveText("更新中");
+    await screenshot(app, "studio", "topbar-update-installing", page);
+    await expect.poll(() => app.evaluate(() => (globalThis as { __amoUpdateLaunch?: string }).__amoUpdateLaunch), { timeout: 60000 }).toContain(join(version, "AMO Studio.exe"));
+    expect(await app.evaluate(() => (globalThis as { __zipRequests?: number }).__zipRequests)).toBe(1);
+    await expect(update).toHaveAttribute("title", "重启并使用 Studio " + version);
+    await open();
+    await expect(item.locator(".maint-current")).toHaveText(version);
+    await expect(item.getByRole("button", { name: /重启并使用/ })).toBeVisible();
+    await screenshot(app, "studio", "topbar-update-installed", page);
+    return;
+  }
+  await expect(update).toHaveCount(0);
   await expect(item.locator(".maint-current")).toHaveText(version, { timeout: 20000 });
   await expect(item.getByRole("button", { name: packedApp ? /重启并使用/ : "打开独立版" })).toBeVisible();
   expect(await app.evaluate(() => (globalThis as { __amoUpdateLaunch?: string }).__amoUpdateLaunch)).toBeUndefined();

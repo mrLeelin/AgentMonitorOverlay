@@ -1,4 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { CircleArrowUp } from "lucide-react";
+import { compareVersions } from "../../../updates/src/updates.js";
+import { showError } from "../lib/toast.js";
 import type { ReleaseCatalog, ReleaseJob, ReleasePreview, ReleaseRequest, VersionStatus } from "../../../app/src/version-view.js";
 import { IconArrowUp, IconBranch, IconCheck, IconEnvironment, IconRotateCcw, IconX } from "../chat/icons.js";
 import { readStored, writeStored } from "../lib/stored.js";
@@ -61,6 +64,27 @@ export const ToolVersionContext = createContext<Versions | null>(null);
 
 export function VersionDot() {
   return <span className={useContext(ToolVersionContext)?.status?.pending.length ? "version-dot" : "settings-foot-dot"} aria-hidden="true" />;
+}
+
+export function TopBarUpdate({ versions: { status, refresh } }: { versions: Versions }) {
+  const [waiting, setWaiting] = useState(false);
+  const u = status?.updates;
+  if (status?.mode !== "standalone" || u?.id !== "studio" || u.channel !== "stable") return null;
+  const target = u.restart ? u.installed : u.downloaded;
+  const ready = target && compareVersions(target, status.version) > 0 &&
+    (u.restart || (u.state === "online" && target === u.available && !u.progress));
+  if (!waiting && !ready) return null;
+  const apply = async () => {
+    if (!target || waiting || !window.amo?.versions) return;
+    setWaiting(true);
+    try { await window.amo.versions.update({ action: u.restart ? "restart" : "apply", version: target }); }
+    catch (err) { showError(message(err)); }
+    finally { await refresh(); setWaiting(false); }
+  };
+  return <button type="button" className="tb-update" disabled={waiting || !!u.progress || u.state === "checking"}
+    title={waiting ? "正在更新 Studio" : `${u.restart ? "重启并使用" : "更新并重启至"} Studio ${target}`} onClick={apply}>
+    <CircleArrowUp size={15} aria-hidden="true" />{waiting ? "更新中" : "更新"}
+  </button>;
 }
 
 export function UpdateNotice({ versions, open }: { versions: Versions; open(): void }) {

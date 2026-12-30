@@ -336,6 +336,70 @@ describe("GitHub 版本检查与安装", () => {
     expect(currentProgram("studio", "1.0.12", fork, env)).toBe(path);
   });
 
+  it("stages stable Studio only, verifies cached assets on click and retries a blocked restart without downloading again", async () => {
+    root = mkdtempSync(join(tmpdir(), "amo-studio-test-ready-"));
+    const dir = join(root, "AMO Studio");
+    const version = "1.0.11";
+    mkdirSync(join(dir, "resources", "app"), { recursive: true });
+    writeFileSync(join(dir, "resources", "app", "package.json"), JSON.stringify({ version, amoBuild: { mode: "standalone" } }));
+    writeFileSync(join(dir, "AMO Studio.exe"), "mock exe");
+    const files = await githubAssets("studio", version, "更新", dir, root, GITHUB_REPO);
+    const row = release(version, false);
+    row.assets = files.map(file => {
+      const bytes = readFileSync(file);
+      return { name: basename(file), state: "uploaded", size: bytes.length, digest: "sha256:" + createHash("sha256").update(bytes).digest("hex") };
+    });
+    let downloads = 0;
+    let rows = [row];
+    const env = { AMO_HOME: join(root, "home"), AMO_LOCAL_HOME: join(root, "local") };
+    const launch = vi.fn().mockRejectedValueOnce(new Error("还有会话正在运行，暂不重启。")).mockResolvedValue(undefined);
+    const request = async url => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(rows);
+      if (url.endsWith(".zip")) downloads++;
+      return new Response(readFileSync(files.find(file => url.endsWith(basename(file)))));
+    };
+    const options = { id: "studio", mode: "standalone", version: "1.0.10", repository: GITHUB_REPO, env, request, launch };
+    const check = { action: "check" }, apply = { action: "apply", version };
+    for (const mode of ["source", "portable"]) {
+      const other = new ToolUpdater({ ...options, mode });
+      await other.run(check);
+      expect(other.view().downloaded).toBeUndefined();
+      await expect(other.run(apply)).rejects.toThrow("尚未就绪");
+    }
+    const updater = new ToolUpdater(options);
+    await updater.run({ action: "channel", channel: "test" });
+    expect(downloads).toBe(0);
+    await updater.run({ action: "channel", channel: "stable" });
+    expect(updater.view()).toMatchObject({ installed: "1.0.10", downloaded: version, restart: false, progress: null });
+    expect(currentProgram("studio", options.version, GITHUB_REPO, env)).toBeNull();
+    expect(launch).not.toHaveBeenCalled();
+    const reopened = new ToolUpdater(options);
+    await reopened.run(check);
+    expect(reopened.view().downloaded).toBe(version);
+    expect(downloads).toBe(1);
+    rows = [release("1.0.12", false)];
+    await expect(reopened.run(apply)).rejects.toThrow("通道中的版本已变化");
+    expect(reopened.view().downloaded).toBeUndefined();
+    rows = [row];
+    await reopened.run(check);
+    const cache = join(updateHome("studio", GITHUB_REPO, env), "versions", ".downloads", "ready");
+    const zip = row.assets.find(asset => asset.name.endsWith(".zip"));
+    writeFileSync(join(cache, zip.name), Buffer.alloc(zip.size));
+    await expect(reopened.run(apply)).rejects.toThrow("更新包已变化");
+    expect(reopened.view().downloaded).toBeUndefined();
+    expect(launch).not.toHaveBeenCalled();
+    await reopened.run(check);
+    expect(downloads).toBe(2);
+    await expect(reopened.run(apply)).rejects.toThrow("会话正在运行");
+    expect(reopened.view()).toMatchObject({ installed: version, restart: true, progress: null });
+    await reopened.run(check);
+    expect(launch).toHaveBeenCalledTimes(1);
+    await reopened.run({ action: "restart", version });
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenLastCalledWith(currentProgram("studio", version, GITHUB_REPO, env), true);
+    expect(downloads).toBe(2);
+  });
+
   it("reports quota reset times and does not retry until the reset", async () => {
     const get = vi.fn(async () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now()/1000) + 60) } }));
     const client = new GithubClient(get);

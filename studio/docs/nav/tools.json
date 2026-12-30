@@ -58,11 +58,13 @@
     {
       "id": "tool.updates",
       "label": "独立安装、下载进度、重启与回退",
-      "aliases": ["独立版", "自动更新", "下载进度条", "版本回退", "回滚", "重启并更新", "旧数据迁移", "更新通道"],
+      "aliases": ["独立版", "独立更新", "自动更新", "自动下载", "顶栏更新按钮", "下载进度条", "版本回退", "回滚", "重启并更新", "旧数据迁移", "更新通道"],
       "category": "tool",
       "purpose": "每个工具的主进程直接读 GitHub Releases。清单和 ZIP 校验后，按仓库和程序分开安装。保留上一版，用户点重启后生效。",
       "anchors": [
         { "label": "检查和安装", "path": "studio/packages/updates/src/updater.ts", "anchor": "export class ToolUpdater" },
+        { "label": "独立版 Studio 稳定通道自动下载", "path": "studio/packages/updates/src/updater.ts", "anchor": "private async downloadUpdate" },
+        { "label": "下载完成后显示顶栏更新按钮", "path": "studio/packages/ui/src/settings/ToolVersions.tsx", "anchor": "export function TopBarUpdate" },
         { "label": "GitHub 下载和限流", "path": "studio/packages/updates/src/github.ts", "anchor": "export class GithubClient" },
         { "label": "版本切换", "path": "studio/packages/updates/src/installer.ts", "anchor": "export class Installer" },
         { "label": "启动和转发", "path": "studio/packages/updates/src/electron.ts", "anchor": "export async function forwardEntry" },

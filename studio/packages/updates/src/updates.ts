@@ -19,10 +19,12 @@ export interface UpdateView {
   error: string | null;
   progress: UpdateProgress | null;
   restart: boolean;
+  /** Verified release assets on disk. The installed version has not changed. */
+  downloaded?: string;
   dismissed?: string;
 }
 export type UpdateAction = { action: "dismiss"; version: string; channel: Channel } | { action: "check" } | { action: "channel"; channel: Channel } |
-  { action: "install" | "rollback" | "restart" | "open"; version: string };
+  { action: "install" | "apply" | "rollback" | "restart" | "open"; version: string };
 
 /** 0.9.10 > 0.9.9; a pre-release (0.9.1-beta) sorts before its release. */
 export function compareVersions(a: string, b: string): number {

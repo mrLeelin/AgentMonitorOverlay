@@ -1,3 +1,15 @@
+.tb-update {
+  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 72px; height: 28px; padding: 0 11px; border: 0; border-radius: 11px;
+  color: #07291d; background: #3bf598; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.tb-update:enabled::after {
+  content: ""; position: absolute; right: -4px; top: -4px; width: 8px; height: 8px;
+  border: 2px solid var(--bg-header); border-radius: 50%; background: #ff777b; box-sizing: content-box;
+}
+.tb-update:enabled:hover { background: #68ffb3; }
+.tb-update:enabled:active { background: #2cd986; }
+.tb-update:disabled { opacity: .7; cursor: progress; }
 .version-dot { display: inline-block; flex: none; margin-left: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); vertical-align: middle; }
 .nav-settings-folded { position: relative; }
 .nav-settings-folded .version-dot { position: absolute; top: 3px; right: 3px; }
