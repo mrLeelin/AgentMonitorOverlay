@@ -28,7 +28,8 @@ export function canvasDelivery(task: Task, status: SessionStatus | null, row: Ta
   const current = result && !result.withdrawn && result.managerTaskId === (task.managerTaskId ?? null) && row.column === task.column ? result : undefined;
   const submitted = task.managerTaskId && current?.state === "submitted" && task.column === "review";
   const blocker = submitted ? row?.checkBlocker : undefined;
-  const deliveryLabel = pendingUserReview && task.column === "review" ? "待你验收" : blocker ? "验收受阻" : submitted ? "待主控验收" : current && row?.acceptedCurrent ? "已验收" : undefined;
+  const deliveryLabel = task.finalDelivery?.checking ? "核对交付中" : current?.state === "delivered" && task.column === "done" ? "已交付"
+    : pendingUserReview && task.column === "review" ? "待你验收" : blocker ? "验收受阻" : submitted ? "待主控验收" : current && row?.acceptedCurrent ? "已验收" : undefined;
   const flow = task.managerTaskId ? managementFlow(task, status, current, hasQuestion, blocker?.message) : null;
   return { flow, deliveryLabel, blocker };
 }

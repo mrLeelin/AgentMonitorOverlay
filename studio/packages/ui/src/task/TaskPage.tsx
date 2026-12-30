@@ -77,6 +77,7 @@ import { clearPendingOutcomeDraft, movePendingOutcomeDraft, pendingOutcomeDraft 
 import { TaskGovernanceChain } from "./TaskGovernanceChain.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
 import { LeadProgressCapsule, leadProgressSummary } from "./LeadProgress.js";
+import { ResponsibilityHub } from "./ResponsibilityHub.js";
 import { moveTask } from "./moveTask.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -128,6 +129,7 @@ interface TaskPageProps {
   onBack(): void;
   onOpenTask?(taskId: string, sessionId?: string): void;
   onOpenBot?(botId: string): void;
+  onOpenContact?(entry: import("@amo-studio/protocol").ResponsibilitySource): void;
   onOpenCanvas?(topicId: string, taskId: string, attention?: LeadAttentionTarget, originatingSession?: string): void;
   onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
 }
@@ -135,7 +137,7 @@ interface TaskPageProps {
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenBot, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenBot, onOpenContact, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
   // The Bot holding this execution card (Bot 持卡 step 2b, 2026-12-11): holderBot, which on a lead card is its term,
@@ -262,6 +264,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [taskMenu, setTaskMenu] = useState<Anchor | null>(null);
   const [describing, setDescribing] = useState(false);
   const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
+  const [reviewingFromChain, setReviewingFromChain] = useState(false);
   const [sentPulseKey, setSentPulseKey] = useState(0);
   const [jumpQuickReject, setJumpQuickReject] = useState(() => consumeJumpToRootDelivery(task.id));
   const lastDeliveryTaskId = useRef(task.id);
@@ -736,6 +739,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   };
 
   const worktreeBar = session?.cwd && !copy ? <WorktreeBar key={session.id + session.cwd} link={link} session={session} onArchiveSession={() => void archive(session.id)} /> : null;
+  const jobId = session && planeTicketChatJobId(session.id);
+  const responsibility = !copy && !task.archivedAt && !task.remote && <ResponsibilityHub link={link} tasks={tasks} profiles={profiles} directory={botsEnabled ? directory : undefined} onOpen={openTask} onContact={onOpenContact} onReviewing={setReviewingFromChain}
+    key={jobId || task.botId || task.id} kind={jobId ? "order" : task.botId ? "bot" : "task"} id={jobId || task.botId || task.id} />;
   return (
     <section className="taskpage" aria-label="任务" data-bot-workspace={inBotWorkspace || undefined}>
       {inBotWorkspace && <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1>}
@@ -858,6 +864,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
       <div className="task-body">
         <div className="thread-col" ref={conversation}>
+          {!session && responsibility}
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
               <span className="bot-identity bot-chat-identity" title={ticketChatTitle ? `${chatBot.name} · ${ticketChatTitle}` : chatBot.name}>
@@ -865,6 +872,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <span className="bot-chat-name">{chatBot.name}{ticketChatTitle && ` · ${ticketChatTitle}`}</span>
               </span>
               {sessionBadge && <span className="bot-chat-model" data-testid="bot-chat-model"><TaskModelPill model={sessionBadge} /></span>}
+              {responsibility}
             </div>
           ) : session && (
             <SessionHead
@@ -878,6 +886,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 ...(!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") ? { onNewSession: triggerNewSession } : {}),
                 rightPanel: { open: sidebar, count: sideCount, toggle: () => setSidebar(!sidebar) },
               } : {})}
+              responsibility={responsibility}
               leadProgress={task.lead && !leadReadOnly && leadSummary ? (
                 <LeadProgressCapsule
                   key={session.id}
@@ -952,7 +961,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(!copy && botsEnabled && !task.archivedAt && !session?.archivedAt ? { leadDirectory: directory,
                 ...(ownerBot ? { messageAction: (item) => item.fromPerson && !item.botLetter && !item.queueCancelled && item.sessionId === session?.id ? <MessageLeadReceipt key={item.id} directory={directory} item={item} /> : null } : {}),
               } : {})}
-              {...(!copy && botsEnabled && !task.archivedAt && ownerBot?.enabled && session?.kind === "main" && !session.parentId && !session.archivedAt ? { localTicketBot: ownerBot } : {})}
+              {...(!copy && !jobId && botsEnabled && !task.archivedAt && ownerBot?.enabled && session?.kind === "main" && !session.parentId && !session.archivedAt ? { localTicketBot: ownerBot } : {})}
               bots={bots}
               botsEnabled={botsEnabled}
               botChat={botChat}
@@ -991,7 +1000,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               composerNotice={<>
                 {teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
-                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
+                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || reviewingFromChain} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
                 {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
               </>}
             />

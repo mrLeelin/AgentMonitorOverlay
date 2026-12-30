@@ -3,12 +3,18 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { TINY_PNG_BASE64 } from "@amo-studio/testkit";
-import type { Session } from "@amo-studio/protocol";
+import type { ResponsibilityView, Session } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { createBot, firstSession, items, leadState, project, snapshot } from "../support/bot-lead-local.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
+
+async function expectChatTicket(own: Studio, botId: string, taskId: string, sessionId: string) {
+  const view = await own.api<ResponsibilityView>("GET", `/api/responsibility/bot/${botId}`);
+  const entry = { kind: "bot", id: botId, sessionId };
+  expect(view.chains.find(chain => chain.rootId === taskId)).toMatchObject({ origin: entry, contact: entry });
+}
 
 async function paste(input: Locator, text: string) {
   await input.evaluate((el, value) => {
@@ -83,6 +89,8 @@ test("Bot opens a local ticket using the real composer and starts a filed ticket
   await dialog.getByRole("button", { name: "放进待办" }).click();
   await expect(dialog.getByRole("status")).toContainText("已放进待办");
   const task = (await snapshot(own)).tasks.find((task) => task.title === "检查窄窗口工单按钮")!;
+  const home = await own.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+  await expectChatTicket(own, bot.id, task.id, home.id);
   expect(task.column).toBe("todo");
   expect(task.firstMessageAttachments).toHaveLength(1);
   expect(task.firstMessage).toContain("https://example.com/acceptance");
@@ -96,12 +104,13 @@ test("Bot opens a local ticket using the real composer and starts a filed ticket
   if (lead?.kind !== "appointed") throw new Error("expected a Bot lead appointment");
   await own.api("POST", `/api/tasks/${task.id}/bot-lead/control`, { operationId: "start-local-ticket-test", action: "resume", expectedTerm: { termId: lead.term.termId, generation: lead.term.generation } });
   const session = await firstSession(own, task.id, 30_000);
+  await expectChatTicket(own, bot.id, task.id, home.id);
   expect(session.cwd).toBeTruthy();
   expect(git(session.cwd!, "rev-parse", "HEAD")).toBe(base);
   await expect.poll(async () => (await items(own, session.id)).find((item) => item.type === "user" && item.text.includes("检查点击区域"))).toMatchObject({ type: "user", images: [{ id: task.firstMessageAttachments![0] }] });
 });
 
-test("Bot slash, draft conversion and message selection open the shared work order editor", async () => {
+test("Bot slash, draft conversion, original messages and excerpts keep the commissioning chat", async () => {
   const own = studio = await launchStudio();
   const workspace = await project(own, "convert-ticket-fixture");
   const bot = await createBot(own, workspace, "转单机器人");
@@ -111,15 +120,28 @@ test("Bot slash, draft conversion and message selection open the shared work ord
   await chat.fill("整理验收说明，转为工单");
   await chat.press("Enter");
   const dialog = page.getByTestId("local-bot-ticket");
+  const home = await own.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+  const fileTicket = async (title: string) => {
+    await dialog.getByLabel("工单标题").fill(title);
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("checkbox", { name: /创建独立工作树/ }).uncheck();
+    await dialog.getByRole("button", { name: "放进待办" }).click();
+    await expect(dialog.getByRole("status")).toContainText("已放进待办");
+    const task = (await snapshot(own)).tasks.find(t => t.title === title)!;
+    await expectChatTicket(own, bot.id, task.id, home.id);
+    await dialog.getByRole("button", { name: "返回聊天" }).click();
+  };
   await expect(dialog.getByLabel("工单标题")).toHaveValue("整理验收说明");
   await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toContainText("整理验收说明");
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(chat).toContainText("整理验收说明，转为工单");
   expect((await snapshot(own)).tasks.some((task) => task.title === "整理验收说明")).toBe(false);
+  await chat.press("Enter");
+  await fileTicket("根据聊天草稿开单");
   await chat.fill("/");
   await page.getByText("/开工单", { exact: true }).click();
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "取消" }).click();
+  await fileTicket("斜杠指令开单");
   // A direct instruction first offers to start ordinary work. Cancelling must leave the chat available.
   const originalTasks = (await snapshot(own)).tasks.map(task => task.id).sort();
   await chat.fill("修复窗口尺寸，并保留现场截图。");
@@ -135,7 +157,7 @@ test("Bot slash, draft conversion and message selection open the shared work ord
   await message.getByText(observation).click({ button: "right" });
   await page.getByRole("menuitem", { name: "用这段内容开工单" }).click();
   await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toContainText(observation);
-  await dialog.getByRole("button", { name: "取消" }).click();
+  await fileTicket("本人原消息开单");
   await message.locator(".msg-text").evaluate((element) => {
     const text = element.firstChild!;
     const range = document.createRange();
@@ -146,6 +168,17 @@ test("Bot slash, draft conversion and message selection open the shared work ord
   });
   await page.getByRole("toolbar", { name: "选中的文字" }).getByRole("button", { name: "开工单" }).click();
   await expect(dialog.getByRole("textbox", { name: "需求与验收条件" })).toHaveText("窗口尺寸异常");
+  await fileTicket("本人消息选段开单");
+  await page.locator(".msg-agent:not([data-streaming]) p").last().evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    element.dispatchEvent(new MouseEvent("mouseup", { button: 0, bubbles: true }));
+  });
+  await page.getByRole("toolbar", { name: "选中的文字" }).getByRole("button", { name: "开工单" }).click();
+  await fileTicket("机器人回复选段开单");
 });
 
 test("a new Bot chat draft can file a local ticket before its first chat message", async () => {
@@ -176,4 +209,5 @@ test("a new Bot chat draft can file a local ticket before its first chat message
   expect(chats.map((session) => session.id)).toEqual([home.id]);
   const created = (await snapshot(own)).tasks.find((task) => task.title === "核对新聊天的草稿");
   expect(created).toMatchObject({ column: "todo", firstMessage: "核对新聊天的草稿" });
+  await expectChatTicket(own, bot.id, created!.id, home.id);
 });

@@ -73,6 +73,48 @@ const session = (id: string, patch: Partial<Session>): Session =>
   }) as Session;
 
 describe("buildTopBarActivity", () => {
+  it("surfaces only the delivered lead that another live task is waiting for, once per version", () => {
+    const args = { sessions: [], workspaces: [ws], topics: [topic], decisions: [], proposals: [], bots: [], profiles, choices, planeJobs: [] };
+    const tasks = [task("root", { lead: true, column: "done", finalDelivery: { mode: "auto", delivered: true } }),
+      task("one", { column: "todo" }), task("two", { column: "todo" })];
+    expect(buildTopBarActivity({ ...args, tasks }).pending).toHaveLength(0);
+    const prerequisites = { one: ["root"], two: ["root"] };
+    expect(buildTopBarActivity({ ...args, tasks, prerequisites }).pending).toMatchObject([
+      { kind: "review", detail: expect.stringContaining("补验"), target: { kind: "responsibility", taskId: "root" } },
+    ]);
+    expect(buildTopBarActivity({ ...args, tasks: [tasks[0]!], prerequisites }).pending).toHaveLength(0);
+    expect(buildTopBarActivity({ ...args, tasks: tasks.map(t => ({ ...t, finalDelivery: undefined })), prerequisites }).pending).toHaveLength(0);
+  });
+  it("routes an idle order's operation directly to its chain and keeps the other ticket on the same bot independent", () => {
+    const tasks = [task("root", { lead: true }), task("sub", { lead: true, managerTaskId: "root" }), task("root-2", { lead: true })];
+    const sessions = [session("lead", { taskId: "root" }), session("child", { taskId: "sub" }), session("lead-2", { taskId: "root-2" })];
+    const job = { id: "order", taskId: null, rootTaskId: "root", botName: bot.name, botTaskId: "home", botSessionId: "chat",
+      item: { number: "1", title: "工单一" }, state: "awaiting-user" as const, pendingOperation: true as const, requestTaskIds: ["sub"] };
+    const second = { ...job, id: "other", rootTaskId: "root-2", botSessionId: "chat-2", item: { number: "2", title: "工单二" }, requestTaskIds: [] };
+    const data = { tasks, sessions, workspaces: [ws], topics: [], decisions: [], proposals: [], bots: [bot], profiles, choices,
+      signals: [{ taskId: "sub", sessionId: "child", kind: "operation" as const }, { taskId: "root", sessionId: "lead", kind: "operation" as const }] };
+    const both = buildTopBarActivity({ ...data, planeJobs: [job, second] });
+    expect(both.counts).toMatchObject({ all: 2, decision: 2 });
+    expect(both.pending.every(row => row.where === "团队工单" && row.owner?.name === bot.name)).toBe(true);
+    expect(both.pending.map(row => row.target)).toEqual([{ kind: "responsibility", taskId: "root" }, { kind: "responsibility", taskId: "root-2" }]);
+    const native = { ...second, pendingOperation: undefined };
+    const posted = { ...job, pendingOperation: undefined, awaitingRequester: true, requestTaskIds: [] };
+    const after = buildTopBarActivity({ ...data, signals: [], planeJobs: [posted, native] });
+    expect(after.pending).toMatchObject([{ id: "plane/other", target: { kind: "task", taskId: "home", sessionId: "chat-2" } }]);
+  });
+
+  it("routes nested and parallel prompts to a single original root and excludes management-only reviews", () => {
+    const tasks = [task("root", { lead: true }), task("sub", { lead: true, managerTaskId: "root" }),
+      task("review", { column: "review", managerTaskId: "sub" }), task("fix", { managerTaskId: "sub" }), task("verify", { managerTaskId: "root" })];
+    const data = { tasks, sessions: [], workspaces: [ws], topics: [], decisions: [], proposals: [], planeJobs: [], bots: [], profiles, choices };
+    expect(buildTopBarActivity(data).pending).toEqual([]);
+    const sessions = [session("a", { taskId: "fix", status: "awaiting-approval" }), session("b", { taskId: "verify", status: "error" })];
+    const { pending } = buildTopBarActivity({ ...data, sessions });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ kind: "issue", id: "root", target: { kind: "responsibility", taskId: "root" } });
+    expect(pending[0]!.kinds).toContain("decision");
+  });
+
   it("deduplicates multi-signal tasks, orders by issue > decision > review, and skips plain idle review tasks", () => {
     const tasks: Task[] = [
       task("lead1", { title: "发版主控", lead: true, topicId: "tp1" }),
@@ -126,6 +168,14 @@ describe("buildTopBarActivity", () => {
     expect(res.running[0]?.title).toBe("修复画布手势");
     expect(res.running[0]?.model.name).toBe("GPT-5.4");
     expect(res.running[0]?.model.effort).toBe("高");
+  });
+
+  it("keeps single-use operations visible on an idle lead without treating its children's reviews as human prompts", () => {
+    const tasks = [task("lead", { lead: true }), task("child", { managerTaskId: "lead", column: "review" })];
+    const data = { tasks, sessions: [session("s", { taskId: "lead" })], workspaces: [ws], topics: [], decisions: [], proposals: [], planeJobs: [], bots: [], profiles, choices };
+    const { pending } = buildTopBarActivity({ ...data, signals: [{ taskId: "lead", sessionId: "s", kind: "operation" }] });
+    expect(pending).toMatchObject([{ kind: "decision", detail: "等待你批准操作", target: { kind: "responsibility", taskId: "lead" } }]);
+    expect(buildTopBarActivity(data).pending).toHaveLength(0);
   });
 
   it("hides running list when showRunning is false while preserving pending signals", () => {

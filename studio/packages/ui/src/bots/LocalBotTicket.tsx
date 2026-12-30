@@ -26,8 +26,8 @@ export function ticketDraftText(text: string): string | null {
   return command ? trimmed.slice(0, command.index).trim() || null : null;
 }
 
-export function LocalBotTicket({ directory, bot, workspaceId, seed, onClose, onCreated }: {
-  directory: Pick<LeadDirectory, "link" | "workspaces" | "onTask">; bot: StudioBot; workspaceId: string | null; seed: LocalBotTicketSeed;
+export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, onClose, onCreated }: {
+  directory: Pick<LeadDirectory, "link" | "workspaces" | "onTask">; bot: StudioBot; workspaceId: string | null; sessionId: string | null; seed: LocalBotTicketSeed;
   onClose(): void; onCreated(): void;
 }) {
   const { link, workspaces } = directory;
@@ -101,7 +101,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, seed, onClose, onC
       const taskTitle = title.trim();
       const description = splitFileRefItems(message.text).text.trim().slice(0, TASK_DESCRIPTION_MAX);
       const data = {
-        intent: "create", botId: bot.id, workspaceId: project.id, source: seed.source ?? { kind: "manual" }, sourceUse: "new-goal",
+        intent: "create", botId: bot.id, workspaceId: project.id, source: seed.source ?? { kind: "manual" }, sourceUse: "new-goal", originChat: { botId: bot.id, sessionId },
         topic: { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree,
         ...(description ? { description } : {}), ...(message.text ? { firstMessage: message.text } : {}),
         ...(message.ids.length ? { firstMessageAttachments: message.ids } : {}), ...(branch ? { startBranch: branch } : {}),
@@ -135,7 +135,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, seed, onClose, onC
       <button className="btn-ghost small" type="button" disabled={busy} aria-label="关闭窗口" onClick={onClose}><ComposerToolIcon name="close" size={14} /></button>
     </header>
     {receipt ? <>
-      <div className="plane-intake-main" role="status"><h3>{started ? "工单已创建" : "已放进待办"}</h3><p>{title}</p><p className="side-note">{bot.name} · {project?.name}{branch && ` · ${branch}`}</p></div>
+      <div className="plane-intake-main" role="status"><h3>{started ? "工单已创建" : "已放进待办"}</h3><p>{title}</p><p className="side-note bot-identity"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={16}/>{bot.name} · {project?.name}{branch && ` · ${branch}`}</p></div>
       <footer className="lead-actions plane-intake-footer"><button className="btn-ghost small" type="button" onClick={onClose}>返回聊天</button><button className="btn-primary small" type="button" onClick={() => { onClose(); directory.onTask(receipt.taskId); }}>打开工单</button></footer>
     </> : <>
       <div className="plane-intake-layout">

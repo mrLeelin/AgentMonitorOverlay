@@ -53,7 +53,8 @@ test("a card's tree evidence lists every changed file, the repository's root fil
   const detail = page.getByTestId("canvas-detail");
   await detail.getByRole("button", { name: /查看证据$/ }).click();
   await expect(page.getByTestId("task-title")).toContainText(cardTitle);
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   const delivery = page.getByTestId("workflow-result").filter({ hasText: submitted.summary });
   await expect(delivery).toHaveAttribute("data-state", "submitted");
   await delivery.locator("summary").first().click();

@@ -29,6 +29,27 @@ it("only displays the requested task's active version, never a sibling, supersed
   expect(officeResult({ ...task, column: "done" }, { ...workflow, results: [accepted] })).toBe(accepted);
 });
 
+it("shows only the current automatic delivery's evidence without granting acceptance", () => {
+  const done: Task = { ...task, column: "done", holderGeneration: 2, finalDelivery: { mode: "auto", delivered: true } };
+  const autoFinish = { workspaceId: task.workspaceId, topicId: task.topicId, generation: 2 };
+  const delivered: TaskResult = { ...result, state: "delivered", autoFinish };
+  const current = { ...workflow, results: [delivered] };
+  const proof = officeResult(done, current);
+  expect(proof).toBe(delivered);
+  expect(proof).toMatchObject({ state: "delivered", summary: result.summary, verification: result.verification });
+  expect(proof?.userReview).toBeUndefined();
+  expect(proof?.reviewedBy).toBeUndefined();
+  expect(officeResult(done, { ...current, staleResultIds: [result.id] })).toBeUndefined();
+  expect(officeResult(done, { ...current, results: [delivered, result] })).toBeUndefined();
+  for (const change of [{ column: "doing" }, { holderGeneration: 3 }, { workspaceId: "moved" }, { topicId: "new" },
+    { finalDelivery: { mode: "strict", pendingId: "next" } }] as const) {
+    expect(officeResult({ ...done, ...change }, current)).toBeUndefined();
+  }
+  for (const change of [{ withdrawn: true }, { reopened: true }, { state: "manual" }, { autoFinish: { ...autoFinish, issue: "核对失败" } }] as const) {
+    expect(officeResult(done, { ...current, results: [{ ...delivered, ...change }] })).toBeUndefined();
+  }
+});
+
 it("requests only a matching archived screenshot, without embedding the credential in the texture URL", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json([
     { ...group, workspaceId: "other" }, { ...group, taskId: "other" },

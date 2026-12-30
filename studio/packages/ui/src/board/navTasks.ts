@@ -39,7 +39,7 @@ export function navTasks(tasks: readonly Task[], sessions: readonly Session[], d
     const manager = task.managerTaskId ? live.get(task.managerTaskId) : task.lead ? task : undefined;
     const kinds: Attention[] = [];
     if (questions.has(task.id) || list.some(s => s.status === "awaiting-answer" || s.status === "awaiting-approval")) kinds.push("decision");
-    if (task.column === "review" || task.finalDelivery?.pendingId || task.commissionedReview || list.some(s => s.status === "awaiting-review")) kinds.push("review");
+    if (!task.managerTaskId && !task.finalDelivery?.checking && (task.column === "review" || task.finalDelivery?.pendingId || task.commissionedReview) || list.some(s => s.status === "awaiting-review")) kinds.push("review");
     if (term?.runState === "failed" || term?.runState === "needs-reconciliation" || list.some(s => s.status === "error" || s.status === "interrupted")) kinds.push("issue");
     if (!kinds.length || (!manager && !bot)) continue;
     total++;

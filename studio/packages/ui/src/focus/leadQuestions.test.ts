@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { DecisionRequest, PlaneBotAttention, StateSnapshot } from "@amo-studio/protocol";
 import { exampleSessions, exampleTasks } from "@amo-studio/testkit";
 import { leadQuestionId } from "./leadQuestions.js";
-import { pendingPrompts } from "./managedAttention.js";
+import { focusTicketTarget, focusTicketWord, pendingPrompts } from "./managedAttention.js";
 
 const base = { sessionId: "lead", seq: 1, createdAt: "2026-12-14T00:00:00Z" };
 const reply = (markdown: string) => ({ ...base, id: "reply", type: "agent" as const, streaming: false, markdown });
@@ -35,4 +35,24 @@ it("keeps the local question when the job catches up without counting it twice",
   expect(pendingPrompts(state, [external], [posted])).toMatchObject({ asks: [], planeNeeds: [posted] });
   expect(pendingPrompts(state, [external, decision], [posted])).toMatchObject({ asks: [decision], planeNeeds: [] });
   expect(pendingPrompts(state, [], [{ ...job, state: "executing" }, { ...job, id: "sent", state: "sent", requesterReview: "waiting" }]).planeNeeds).toEqual([]);
+});
+
+it("opens each order's personal operation once, and returns to the requester chat when it clears", () => {
+  const state = { tasks: [{ ...exampleTasks[0]!, id: "root", lead: true }], sessions: [
+    { ...exampleSessions[0]!, id: "lead", taskId: "root", status: "idle" },
+    { ...exampleSessions[0]!, id: "child", taskId: "sub", status: "awaiting-answer" },
+  ] } as StateSnapshot;
+  const decision: DecisionRequest = { ...base, id: "local", taskId: "root", state: "open", question: "选择版本", options: [], answer: null, answeredAt: null };
+  const external: DecisionRequest = { ...decision, id: "external", audience: "plane-requester", planeDelivery: { state: "posted" } };
+  const job: PlaneBotAttention = { id: "order", taskId: null, rootTaskId: "root", botName: "Bot", botTaskId: "home", botSessionId: "chat",
+    item: { number: "1", title: "工单" }, state: "awaiting-user", pendingOperation: true, requestTaskIds: ["sub"] };
+  const second = { ...job, id: "other", rootTaskId: "root-2", botSessionId: "chat-2", requestTaskIds: [] };
+  expect(pendingPrompts(state, [external, decision], [job, second])).toMatchObject({ waiting: [], asks: [], planeNeeds: [job, second] });
+  expect(focusTicketWord(job)).toBe("待批准");
+  expect(focusTicketTarget(job)).toEqual({ taskId: "root", responsibility: true });
+  expect(focusTicketTarget(second)).toEqual({ taskId: "root-2", responsibility: true });
+  const posted = { ...job, pendingOperation: undefined, awaitingRequester: true, requestTaskIds: [] };
+  expect(focusTicketWord(posted)).toBe("等发起人回复");
+  expect(focusTicketTarget(posted)).toEqual({ taskId: "home", sessionId: "chat" });
+  expect(pendingPrompts(state, [], [{ ...posted, state: "executing", awaitingRequester: undefined }]).planeNeeds).toHaveLength(0);
 });

@@ -113,7 +113,8 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await fillDraftTitle(page, title);
   await page.getByLabel("第一句话").fill("组织制作投币提示音，验收后汇总交付。");
   await page.getByTestId("draft-lead").check();
-  await expect(page.getByTestId("draft-lead-permission")).toContainText("主控只读项目");
+  await expect(page.getByTestId("draft-lead-permission")).toContainText("协调与验收");
+  await page.getByTestId("draft-personal-review").check();
   // 总主控的共享执行树 (2026-12-02): on by default for a Git project, shown as an active worktree pill with confirmation dialog.
   const worktreeBtn = page.getByTestId("draft-worktree-open");
   await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
@@ -168,9 +169,10 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await submitMessage(own, soundSession.id, command("task_submit_result", resultInput));
   const result = await resultIn(own, sound.id, "submitted", 30_000);
   await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(result.id))).toBe(true);
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("task-workflow")).toBeVisible();
-  await expect(page.getByTestId("task-management")).toContainText(soundTitle);
+  await expect(page.getByRole("region", { name: "责任树" })).toContainText(soundTitle);
   const delivery = page.getByTestId("workflow-result").filter({ hasText: soundTitle });
   await expect(delivery).toHaveAttribute("data-state", "submitted");
   await delivery.locator("summary").first().click();
@@ -257,10 +259,12 @@ test("routed business questions wait with the manager while unrelated person dec
   await expect(child.getByTestId("card-asks")).toHaveCount(0);
   await expect(page.getByTestId("needs-you")).toHaveCount(0);
   await page.getByTestId("task-card").filter({ hasText: "游戏总主控" }).click();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("workflow-decision")).toContainText("投币音效用Q版还是写实？");
   await expect(page.getByTestId("question-popup")).toHaveCount(0);
   await screenshot(app, "studio", "managed-workflow-business-question", page);
+  await page.getByRole("button", { name: "关闭责任链" }).click();
   await page.getByRole("button", { name: "更多工具" }).click();
   const opened = app.waitForEvent("window");
   await page.getByRole("button", { name: /^Focus/ }).click();

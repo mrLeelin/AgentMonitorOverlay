@@ -549,6 +549,17 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   <span className={localLead ? "draft-pill-v" : undefined}>主控任务</span>
                 </label>
               )}
+              {!dialog && (
+                <label className={draft.requireUserReview ? "draft-pill active draft-lead-pill" : "draft-pill draft-lead-pill"}
+                  title="提交最终交付后由我确认或退回。下级仍由直属主控验收。">
+                  <input type="checkbox" checked={!!draft.requireUserReview} disabled={busy} data-testid="draft-personal-review"
+                    onChange={e => update({ requireUserReview: e.target.checked || undefined })}/>
+                  <span className={draft.requireUserReview ? "draft-lead-check on" : "draft-lead-check"} aria-hidden="true">
+                    {draft.requireUserReview && <IconCheck/>}
+                  </span>
+                  <span className={draft.requireUserReview ? "draft-pill-v" : undefined}>本人验收</span>
+                </label>
+              )}
               {localLead && (botsEnabled && preferredGroups.length > 0 || !!draft.preferredBotGroupId) && (
                 <label className="draft-pill" title="只有匹配工作且有资格的成员才会被优先推荐，不发群消息">
                   <select aria-label="优先从团队找人" disabled={busy} className="draft-bot-roster" value={draft.preferredBotGroupId ?? ""}

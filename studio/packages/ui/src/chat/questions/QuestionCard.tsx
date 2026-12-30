@@ -14,6 +14,7 @@ interface CardProps {
   link: HostLink;
   sessionId: string;
   item: QuestionItem;
+  onReply?: (body: QuestionReply) => Promise<string | null>;
   /** Hides the card; the session keeps waiting. */
   onClose(): void;
 }
@@ -258,7 +259,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
 
 // ---- MCP forms --------------------------------------------------------------------------------------------------
 
-function FormCard({ link, sessionId, item, onClose }: CardProps) {
+function FormCard({ link, sessionId, item, onClose, onReply }: CardProps) {
   const fields = item.form ?? [];
   const [values, setValues] = useState<Record<string, unknown>>(() => savedValues.get(item.id) ?? Object.fromEntries(fields.map((f) => [f.name, fieldDefault(f)])));
   useEffect(() => {
@@ -266,7 +267,7 @@ function FormCard({ link, sessionId, item, onClose }: CardProps) {
   }, [item.id, values]);
   const [bad, setBad] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
-  const { busy, error, setError, send } = useSender(link, sessionId, item.id);
+  const { busy, error, setError, send } = useSender(link, sessionId, item.id, onReply);
   const set = (name: string, v: unknown) => {
     setValues((cur) => ({ ...cur, [name]: v }));
     setBad(null);

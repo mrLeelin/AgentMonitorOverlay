@@ -25,6 +25,7 @@ export interface TaskDraft {
   options: Omit<SessionOptions, "model">;
   /** Coordinate a task in the selected topic with a local read-only session. */
   localLead?: boolean;
+  requireUserReview?: boolean;
   /** Optional routing group id referenced when localLead is true; null/absent uses global default. */
   routingGroupId?: string | null;
   preferredBotGroupId?: string;
@@ -85,6 +86,7 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
       projectId: typeof d.projectId === "string" ? d.projectId : null,
       ...(worktreeSelection ? { worktreeSelection } : {}),
       topicId: typeof d.topicId === "string" ? d.topicId : null,
+      ...(d.requireUserReview === true ? { requireUserReview: true } : {}),
       pick,
       options,
       ...(d.localLead === true && typeof d.topicId === "string" && d.topicId ? {
@@ -236,6 +238,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft & Pick<NewTas
     ...(draft.title.trim() ? { title: draft.title.trim() } : file || goal ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,
     topicId: draft.topicId,
+    ...(draft.requireUserReview && !create ? { requireUserReview: true } : {}),
     ...(draft.canvasCenter ? { canvasCenter: draft.canvasCenter } : {}),
     ...(localLead ? {
       lead: true,

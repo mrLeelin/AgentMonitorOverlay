@@ -33,6 +33,15 @@ export const taskView: ViewDef<"task"> = {
         onBack={() => setView(back.view)}
         onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: view.back })}
         onOpenBot={botsEnabled ? (botId) => openStation(botId) : undefined}
+        onOpenContact={entry => {
+          if (entry.kind === "group") return setView({ kind: "bots", groupId: entry.id });
+          if (entry.kind === "order" && entry.projectId) return setView({ kind: "team", gorillaProject: entry.projectId, gorillaItem: entry.itemId });
+          if (entry.kind === "task") return setView({ kind: "task", taskId: entry.id });
+          const session = state.sessions.find(s => s.id === entry.sessionId && !s.archivedAt);
+          const owner = session && state.tasks.find(t => t.id === session.taskId);
+          if (session && owner?.botId) return setView({ kind: "task", taskId: owner.id, sessionId: session.id, botWorkspace: owner.botId, back: view.back, nav: Date.now() });
+          if (entry.kind === "bot") setView({ kind: "bots", botId: entry.id, chat: "empty-home", nav: Date.now() });
+        }}
         onOpenCanvas={(topicId, taskId, review, sessionId) => setView(leadCanvasView(topicId, taskId, review, { ...view, ...(sessionId ? { sessionId } : {}) }))}
         onOpenGorillaOriginal={(reference) => setView({ kind: "team", gorillaProject: reference.projectId, gorillaItem: reference.itemId })}
       />

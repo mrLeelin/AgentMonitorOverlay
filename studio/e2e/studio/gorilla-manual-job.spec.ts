@@ -59,6 +59,16 @@ test("takes three Gorilla tickets with one bot and opens each from its sidebar",
       await botNav.locator(".bot-nav-ticket").filter({ hasText: item.number }).click();
       await expect(dialog).toContainText(item.title);
       await expect(dialog).toContainText(item.number);
+      if (item.id === fixture.workItems[0]!.id) {
+        await dialog.getByTestId("responsibility-open").click();
+        const chain = page.getByTestId("responsibility-dialog");
+        await expect(chain.getByTestId("responsibility-node").first()).toBeVisible();
+        await expect(chain).toContainText("原团队工单");
+        await expect(chain.getByRole("checkbox", { name: /需要我最终验收/ })).toHaveCount(0);
+        await expect(chain.getByText("转交联系入口")).toHaveCount(0);
+        await screenshot(own.app, "studio", "responsibility-team-order", page);
+        await chain.getByRole("button", { name: "关闭责任链" }).click();
+      }
       await dialog.getByLabel("关闭", { exact: true }).click();
     }
     await summary.click();
@@ -70,6 +80,62 @@ test("takes three Gorilla tickets with one bot and opens each from its sidebar",
     await studio?.close();
     await fixture.close();
   }
+});
+
+test("opens each idle operation on the correct team ticket from the top bar", async () => {
+  test.setTimeout(120_000);
+  const fixture = await gorillaWorkOrders([{ id: "cd_workordertwo", number: "DEMO-20", title: "核对工作台布局" }]);
+  let studio: Studio | undefined;
+  try {
+    const own = studio = await launchStudio({ env: fixture.env, taskSidebar: false });
+    const { page } = own;
+    const workspace = await project(own, "TeamApproval");
+    const bot = await createBot(own, workspace, "工作台验收员");
+    await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    await own.api("POST", "/api/team-board/gorilla/connect", { key: fixture.token });
+    const jobs: Array<{ jobId: string; sessionId: string; number: string }> = [];
+    const idle = (id: string) => expect.poll(async () => (await snapshot(own)).sessions.find(s => s.id === id)?.status, { timeout: 25_000 }).toBe("idle");
+    const operations = async (id: string) => (await items(own, id)).flatMap(i => i.type === "notice" && i.leadOperation ? [i.leadOperation.state] : []);
+    for (const item of fixture.workItems) {
+      const path = `/api/team-board/gorilla/cards/${item.id}/bot`;
+      await own.api("POST", path, { source: fixture.source, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree: true });
+      const read = () => own.api<PlaneBotJob>("GET", path);
+      await expect.poll(async () => (await read()).rootTaskId, { timeout: 15_000 }).toBeTruthy();
+      const job = await read(), lead = await firstSession(own, job.rootTaskId!);
+      jobs.push({ jobId: job.jobId!, sessionId: lead.id, number: item.number });
+      await idle(lead.id);
+      const proposal = { action: "browser", url: "https://example.invalid/" + item.number };
+      await submitMessage(own, lead.id, "[[mcp: lead_operation " + JSON.stringify(proposal) + "]]");
+      await expect.poll(() => operations(lead.id), { timeout: 18_000 }).toEqual(["pending"]);
+      await idle(lead.id);
+    }
+    const top = page.getByTestId("needs-you"), hub = page.getByTestId("responsibility-dialog");
+    const entry = (index: number) => page.getByTestId("topbar-pending-plane/" + jobs[index]!.jobId);
+    await expect(top).toContainText(/待处理\s*2/, { timeout: 12_000 });
+    await top.click();
+    for (const [i, job] of jobs.entries()) {
+      await expect(entry(i)).toContainText(job.number);
+      await expect(entry(i).getByText(bot.name, { exact: true })).toHaveCount(1);
+    }
+    await screenshot(own.app, "studio", "responsibility-fixed-two-orders", page);
+    for (const i of [1, 0]) {
+      if (i === 0) {
+        await expect(top).toContainText(/待处理\s*1/);
+        await top.click();
+        await expect(entry(1)).toHaveCount(0);
+      }
+      await entry(i).click();
+      await expect(hub).toContainText("原团队工单");
+      await expect(hub).toContainText("example.invalid/" + jobs[i]!.number);
+      await expect(hub).not.toContainText("example.invalid/" + jobs[1 - i]!.number);
+      if (i === 1) await screenshot(own.app, "studio", "responsibility-fixed-team-action", page);
+      await hub.getByRole("button", { name: "拒绝", exact: true }).click();
+      await expect.poll(() => operations(jobs[i]!.sessionId)).toEqual(["rejected"]);
+      if (i === 1) expect(await operations(jobs[0]!.sessionId)).toEqual(["pending"]);
+      await hub.getByRole("button", { name: "关闭责任链" }).click();
+    }
+    await expect(top).toHaveCount(0, { timeout: 12_000 });
+  } finally { await studio?.close(); await fixture.close(); }
 });
 
 for (const useWorktree of [true, false]) test(`starts on the selected intake branch in the ${useWorktree ? "worktree" : "project directory"}`, async ({}, info) => {

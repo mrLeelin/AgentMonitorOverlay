@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import type { DecisionRequest, PlaneBotAttention, ScheduleProposal, Session, StateSnapshot } from "@amo-studio/protocol";
+import { managementRoot } from "@amo-studio/protocol";
 import { needsPerson, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
@@ -30,6 +31,8 @@ export function pendingItems(state: StateSnapshot, decisions: readonly DecisionR
     id: job.id, title: `${job.botName} · ${job.item.number}`, detail: `${planeBotStatus(job)} · ${job.item.title}`,
     pick: () => openTask(job.botTaskId, job.botSessionId ?? undefined),
   }));
+  const live = new Map(state.tasks.map(t => [t.id, t]));
+  const included = new Set<string>();
   for (const task of state.tasks) {
     if (task.archivedAt || workers.has(task.id)) continue;
     const sessions = taskSessions(task, state.sessions);
@@ -37,7 +40,11 @@ export function pendingItems(state: StateSnapshot, decisions: readonly DecisionR
     const waiting = status && needsPerson(status) ? sessions.find(s => !s.archivedAt && s.status === status) : undefined;
     const decision = decisions.find(d => d.taskId === task.id);
     if (!waiting && !decision) continue;
-    items.push({ id: task.id, title: task.title || "未命名任务", detail: waiting ? SESSION_LOOK[waiting.status].label : decision!.question,
+    const root = task.managerTaskId && managementRoot(key => live.get(key), task.id);
+    const contact = root || task;
+    if (included.has(contact.id)) continue;
+    included.add(contact.id);
+    items.push({ id: contact.id, title: contact.title || "未命名任务", detail: waiting ? SESSION_LOOK[waiting.status].label : decision!.question,
       pick: () => openTask(task.id, waiting?.id ?? decision?.sessionId) });
   }
   for (const proposal of proposals) {

@@ -24,6 +24,12 @@ export function officeResult(task: Task, workflow: TaskWorkflow) {
     return result;
   }
   if (task.column === "done" && result.state === "accepted") return result;
+  if (task.column === "done" && result.state === "delivered" && !task.managerTaskId && !result.planePlanHash) {
+    const saved = result.autoFinish;
+    if (task.finalDelivery && !task.finalDelivery.delivered || saved && (saved.issue || saved.workspaceId !== task.workspaceId ||
+        saved.topicId !== task.topicId || saved.generation !== task.holderGeneration)) return;
+    return result;
+  }
 }
 
 export async function officeSnapshot(link: HostLink, task: Task, resultId: string, signal: AbortSignal): Promise<Blob | undefined> {

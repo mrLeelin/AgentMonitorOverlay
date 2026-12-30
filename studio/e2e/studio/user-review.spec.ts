@@ -16,6 +16,7 @@ test("local lead uses the team review dialog, including board drops and read-onl
     title, workspaceId: ws.id, topicId: topic.id, ...fields, firstSession: { profileId: "codex-mock", text: "整理棋盘验证记录。" },
   });
   const root = await create("合成玩法优化", { lead: true, leadMode: "local" });
+  await own.api("PATCH", "/api/tasks/" + root.task.id + "/workflow/delivery-mode", { mode: "strict" });
   const worker = await create("棋盘存档", { managerTaskId: root.task.id });
   for (const row of [root, worker]) {
     await expect.poll(async () => (await items(own, row.session.id)).some(i => i.type === "turn" && i.state === "completed")).toBe(true);
@@ -90,7 +91,7 @@ test("per-criterion evidence belongs to the delivery being reviewed after a retu
     { criterion: "按钮显示当前倍率", status: "unverified", detail: "按钮文字尚未核对。" },
   ] };
   const { task, session } = await own.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: `[[mcp: task_submit_result ${JSON.stringify(first)}]]` },
+    title, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", requireUserReview: true, firstSession: { profileId: "codex-mock", text: `[[mcp: task_submit_result ${JSON.stringify(first)}]]` },
   });
   const v1 = await resultIn(own, task.id, "submitted", 30_000);
   expect(v1.acceptanceChecks).toEqual(first.acceptanceChecks);
@@ -142,7 +143,7 @@ test("root final delivery waits for explicit user return and acceptance with mat
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("user-final-review") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "投币验收" });
-  const created = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币小游戏最终交付", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"投币小游戏已集成","verification":"隔离验证：投币触发一次，音效与画面同步。","acceptanceChecks":[{"criterion":"投币触发与音画同步","status":"verified","detail":"隔离验证：投币触发一次，音效与画面同步。"}]}]]' } });
+  const created = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币小游戏最终交付", requireUserReview: true, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"投币小游戏已集成","verification":"隔离验证：投币触发一次，音效与画面同步。","acceptanceChecks":[{"criterion":"投币触发与音画同步","status":"verified","detail":"隔离验证：投币触发一次，音效与画面同步。"}]}]]' } });
   const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${created.task.id}/workflow`);
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === created.task.id)?.column;
   await expect.poll(async () => (await workflow()).results.at(-1)?.state).toBe("submitted");
@@ -150,7 +151,8 @@ test("root final delivery waits for explicit user return and acceptance with mat
   expect(await column()).toBe("review");
   const first = (await workflow()).results.at(-1)!;
   await page.getByTestId("task-card").filter({ hasText: created.task.title }).click();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   let result = page.getByTestId("workflow-result").last();
   await expect(result).toContainText("待用户审核");
   await result.locator("summary").first().click();
@@ -188,7 +190,8 @@ test("root final delivery waits for explicit user return and acceptance with mat
   expect(await column()).toBe("done");
   expect((await workflow()).results.at(-1)).toMatchObject({ id: second.id, state: "accepted", reviewedBy: "user", review: "用户验收通过" });
   await page.reload();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   await expect(page.getByTestId("workflow-result").last()).toContainText("用户已验收");
   await page.getByTestId("workflow-result").last().scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "user-review-accepted", page);
@@ -208,7 +211,8 @@ test("managed domain leads still return to their direct manager and expose no hu
   const board = await studio.api<{ pending?: string }>("POST", `/api/workspaces/${ws.id}/visual-review`, { taskId: child.task.id });
   expect(board.pending).toBeUndefined();
   await page.getByTestId("task-card").filter({ hasText: root.task.title }).click();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   const result = page.getByTestId("workflow-result");
   await expect(result).toContainText("待主控验收");
   await result.locator("summary").first().click();
@@ -226,7 +230,7 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-delivery-scheme-a") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "先来10关方案A" });
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title: "先来10关策划与波次数值",
+    title: "先来10关策划与波次数值", requireUserReview: true,
     workspaceId: ws.id,
     topicId: topic.id,
     lead: true,

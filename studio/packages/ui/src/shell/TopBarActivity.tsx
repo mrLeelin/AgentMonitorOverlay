@@ -10,7 +10,10 @@ import type {
   Topic,
   Workspace,
 } from "@amo-studio/protocol";
-import type { HostLink } from "../host/client.js";
+import { call, type HostLink } from "../host/client.js";
+import { useLiveResource } from "../host/live.js";
+import { usePrerequisites } from "../task/prerequisites.js";
+import type { ResponsibilitySignal } from "@amo-studio/protocol";
 import { useRunningGroupPref } from "../board/AgentInboxNav.js";
 import type { Attention } from "../board/navTasks.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
@@ -101,11 +104,22 @@ export function TopBarActivity({
     [sessions],
   );
   const choices = useChoicesFor(link, runningProfileIds);
+  const prerequisites = usePrerequisites(link);
+
+  const [signals] = useLiveResource<ResponsibilitySignal[]>({
+    initial: [], reset: true,
+    load: link.url ? () => call(link, "GET /api/responsibility/attention") : null,
+    reloadDelay: 120,
+    reloadOn: e => e.type === "data.purged" || e.type === "session.upserted" && !!e.session.archivedAt ||
+      (e.type === "item.appended" || e.type === "item.updated") && (e.item.type === "question" || e.item.type === "approval" || e.item.type === "notice" && !!e.item.leadOperation),
+  }, [link]);
 
   const data = useMemo(
     () =>
       buildTopBarActivity({
         tasks,
+        signals,
+        prerequisites,
         sessions,
         workspaces,
         topics,
@@ -119,7 +133,7 @@ export function TopBarActivity({
         paired,
         showRunning,
       }),
-    [tasks, sessions, workspaces, topics, decisions, proposals, planeJobs, bots, profiles, choices, peerNotices, paired, showRunning],
+    [tasks, signals, prerequisites, sessions, workspaces, topics, decisions, proposals, planeJobs, bots, profiles, choices, peerNotices, paired, showRunning],
   );
 
   const pendingCount = data.pending.length;

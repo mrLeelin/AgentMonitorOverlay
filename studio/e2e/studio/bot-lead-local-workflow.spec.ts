@@ -68,6 +68,7 @@ for (const real of [false, true]) {
     });
     expect(receipt).toMatchObject({ action: "create", topicId: topic.id, state: { kind: "appointed", term: { botId: bot.id, runState: "pending" } } });
     const rootId = receipt.taskId;
+    await own.api("PATCH", "/api/tasks/" + rootId + "/workflow/delivery-mode", { mode: "strict" });
     const rootSession = await firstSession(own, rootId, timeout);
     expect(rootSession).toMatchObject({ workspaceId: ws.id, options: { permission: "read-only" }, botLeadTerm: { termId: term.termId } });
     if (real && realModel) expect(rootSession.options).toMatchObject({ model: realModel, effort: "low" });

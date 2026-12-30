@@ -34,7 +34,7 @@ import { relativeTime, SESSION_LOOK } from "../lib/status.js";
 import { FocusSettings, ICON, type SettingItem } from "./FocusSettings.js";
 import { useWindowShape } from "./windowShape.js";
 import { QueueChip, useResourceQueues } from "../resources/ResourceQueue.js";
-import { focusTicketWord, replyNeedsPerson } from "./managedAttention.js";
+import { focusTicketTarget, focusTicketWord, replyNeedsPerson } from "./managedAttention.js";
 import { useFocusPrompts } from "./leadQuestions.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { useLeadAttention } from "./leadAttention.js";
@@ -194,7 +194,7 @@ export function FocusApp() {
   const gorillaKeys = gorilla.map(({ target }) => `gorilla:${target.kind}:${target.id}`);
   const checkKeys = checks.extra.filter(rows => rows.some(e => !e.seen)).map(rows => rows[0]!.key);
   // 本人待答复和等发起人回复共用 awaiting-user，切换时要重新提醒。
-  const planeKeys = planeNeeds.map((job) => `plane:${job.id}:${job.awaitingRequester ? "awaiting-requester" : job.state}`);
+  const planeKeys = planeNeeds.map((job) => `plane:${job.id}:${job.pendingOperation ? "operation" : job.awaitingRequester ? "awaiting-requester" : job.state}`);
   const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...canvasAsks.map((q) => q.first.id), ...planeKeys, ...leadKeys, ...gorillaKeys, ...checkKeys]);
   keys.push(...queues.failures.map((e) => "resource:" + e.failure!.id));
   const keysId = keys.join("|");
@@ -398,7 +398,7 @@ export function FocusApp() {
     noteFocusJump(sessionId);
     goTo(sessionId, taskId);
   };
-  const goToBot = (job: (typeof planeNeeds)[number]) => void window.amo?.openInWorkbench?.({ taskId: job.botTaskId, ...(job.botSessionId ? { sessionId: job.botSessionId } : {}) });
+  const goToBot = (job: (typeof planeNeeds)[number]) => void window.amo?.openInWorkbench?.(focusTicketTarget(job));
   const goToLead = (item: (typeof leadReviews)[number]) => {
     reminders.seen(item.task.id);
     if (item.task.commissionedReview || !item.task.topicId) goTo(item.sessionId, item.task.id);
@@ -662,7 +662,7 @@ export function FocusApp() {
             <span className="focus-title">{job.botName} · {job.item.number}</span>
             <span className="focus-row-right"><StatusWord tone={tone} word={word} /></span>
           </span>
-          <span className="focus-sub">{question ? decisionAudienceLabel(question) : planeBotStatus(job)} · {job.item.title}</span>
+          <span className="focus-sub">{job.pendingOperation ? "等待你批准操作" : question ? decisionAudienceLabel(question) : planeBotStatus(job)} · {job.item.title}</span>
         </span>
       </button>
     </div>);

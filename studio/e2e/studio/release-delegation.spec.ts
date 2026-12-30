@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
-import type { Session, Task, Topic, StudioBot, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
+import type { Session, Task, Topic, StudioBot, StudioSettings, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { acceptMockResult, createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
@@ -39,6 +39,9 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
       await studio.page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`).filter({hasText:title}).click();
     };
     const ws=await studio.api<Workspace>("POST","/api/workspaces",{path:studio.workspace("RetryDemo")});
+    // This case checks a workspace-write repair. Pin the simulated owners' policy before creating them.
+    const expected=(await studio.api<StudioSettings>("GET","/api/settings")).executionPolicy!;
+    await studio.api("PUT","/api/execution-policy",{expected,value:{ownerBased:true,defaultMode:"standard",projects:[]}});
     const fix=await createBot(studio,ws,"公司Codex"), verify=await createBot(studio,ws,"公司Claude","claude-mock");
     const holder=await createBot(studio,ws,"发版机器人");
     const {task,session}=await studio.api<{task:Task;session:Session}>("POST","/api/tasks",{
@@ -134,6 +137,7 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
     const notices=page.getByTestId("msg-notice");
     await expect(notices.filter({hasText:"请只补充允许提交的文件范围"})).toHaveCount(1);
     await idle(manager.id);
+    await studio.api("PATCH","/api/tasks/"+run.managerId+"/workflow/delivery-mode",{mode:"strict"});
     await submitMessage(studio,manager.id,"[[mcp: task_submit_result "+JSON.stringify({
       summary:"已交付归档修复和验证记录",verification:"中文路径解压验证通过",
       acceptanceChecks:[{criterion:"检查归档",status:"verified",detail:"已复核两步交付"}]
@@ -315,6 +319,8 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await expect(card).toHaveAttribute("data-tone","stopped");
     await expect(card.locator(".work-live")).toHaveCount(0);
     await page.getByTestId("bots-nav").getByRole("button",{name:"协调员",exact:true}).click();
+    // Wait for the initial home navigation to finish before selecting the separate temporary chat.
+    await expect(page.getByTestId("thread-head")).toContainText("协调员");
     await page.getByTestId("bot-tab-chats").click();
     await page.getByRole("button",{name:"新建临时聊天",exact:true}).click();
     const chat=page.getByRole("textbox",{name:"聊天消息",exact:true});

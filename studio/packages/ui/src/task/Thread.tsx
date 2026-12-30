@@ -1363,7 +1363,7 @@ ${d}` : restored));
       {canOpenTicket && ticketMenu && ticketMenu.sessionId === sessionId && <ContextMenu at={ticketMenu} label="工单操作" onClose={() => setTicketMenu(undefined)}>
         <button type="button" role="menuitem" autoFocus onClick={() => { openTicket(ticketMenu.seed); setTicketMenu(undefined); setBar(null); setTicketPassage(undefined); window.getSelection()?.removeAllRanges(); }}>用这段内容开工单</button>
       </ContextMenu>}
-      {localTicketBot && leadDirectory && ticket && ticket.sessionId === sessionId && <LocalBotTicket key={sessionId} directory={leadDirectory} bot={localTicketBot} workspaceId={session?.workspaceId ?? null} seed={ticket}
+      {localTicketBot && leadDirectory && ticket && ticket.sessionId === sessionId && <LocalBotTicket key={sessionId} directory={leadDirectory} bot={localTicketBot} workspaceId={session?.workspaceId ?? null} sessionId={ticket.sessionId} seed={ticket}
         onClose={() => setTicket(undefined)} onCreated={() => {
           if (ticket.clearDraft !== undefined) setDraft((current) => current === ticket.clearDraft ? "" : current);
         }} />}

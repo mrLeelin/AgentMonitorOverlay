@@ -3,6 +3,7 @@ import type {
   ModelProfile,
   PlaneBotAttention,
   ProfileChoices,
+  ResponsibilitySignal,
   ScheduleProposal,
   Session,
   StudioBot,
@@ -11,6 +12,7 @@ import type {
   Workspace,
 } from "@amo-studio/protocol";
 import { attentionLabels, type Attention } from "../board/navTasks.js";
+import { managementRoot } from "@amo-studio/protocol";
 import { modelBadge, type TaskModelBadge } from "../lib/task-models.js";
 import { needsPerson, SESSION_LOOK } from "../lib/status.js";
 import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
@@ -22,6 +24,7 @@ export type ActivityOwner =
 
 export type ActivityTarget =
   | { kind: "task"; taskId: string; sessionId?: string }
+  | { kind: "responsibility"; taskId: string }
   | { kind: "topic"; topicId: string }
   | { kind: "proposal"; proposalId: string }
   | { kind: "peer"; peerId: string; place: unknown };
@@ -69,6 +72,8 @@ export interface PeerNoticeInput {
 
 export interface TopBarActivityInput {
   tasks: readonly Task[];
+  signals?: readonly ResponsibilitySignal[];
+  prerequisites?: Readonly<Record<string, readonly string[]>> | null;
   sessions: readonly Session[];
   workspaces: readonly Workspace[];
   topics: readonly Topic[];
@@ -158,10 +163,15 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
   } = input;
 
   const liveTasks = new Map(tasks.filter((t) => !t.archivedAt && !t.botId).map((t) => [t.id, t]));
+  const prerequisites = new Set(Object.entries(input.prerequisites ?? {}).flatMap(([id, ids]) => {
+    const waiting = liveTasks.get(id);
+    return waiting && !waiting.remote && waiting.column !== "done" ? ids : [];
+  }));
   const wsById = new Map(workspaces.map((w) => [w.id, w]));
   const topicById = new Map(topics.filter((t) => !t.archivedAt).map((t) => [t.id, t]));
   const botsById = new Map(bots.map((b) => [b.id, b]));
   const archivedSessions = new Set<string>();
+  const signals = new Map(input.signals?.map(s => [s.taskId, s]));
   const sessionsByTask = new Map<string, Session[]>();
 
   for (const s of sessions) {
@@ -177,30 +187,31 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
 
   const openDecisionsByTask = new Map<string, DecisionRequest>();
   for (const d of decisions) {
-    if (d.state !== "open" || !d.taskId || archivedSessions.has(d.sessionId)) continue;
+    if (d.state !== "open" || !d.taskId || d.audience === "plane-requester" || d.routedToTaskId && liveTasks.get(d.routedToTaskId)?.lead || archivedSessions.has(d.sessionId)) continue;
     if (!openDecisionsByTask.has(d.taskId)) openDecisionsByTask.set(d.taskId, d);
   }
 
   const pending: TopBarPendingItem[] = [];
+  const byRoot = new Map<string, TopBarPendingItem>();
   const workers = planeBotTaskIds(planeJobs);
   const botsByTaskId = new Map(bots.filter((b) => b.taskId).map((b) => [b.taskId!, b]));
 
   // 1. Gorilla / Plane bot work orders needing attention.
   for (const job of planeJobs) {
     if (!planeBotNeedsAttention(job)) continue;
-    const kind = planeJobKind(job);
+    const operationRoot = job.pendingOperation && (job.rootTaskId ?? job.taskId);
+    const kind = operationRoot ? "decision" : planeJobKind(job);
     const bot = botsByTaskId.get(job.botTaskId);
     const botId = bot?.id ?? job.botTaskId;
-    const statusText = planeBotStatus(job);
-    pending.push({
+    const item: TopBarPendingItem = {
       id: `plane/${job.id}`,
       kind,
       kinds: [kind],
       kindLabel: attentionLabels[kind],
       title: `${job.item.number} · ${job.item.title}`,
-      detail: statusText,
-      where: job.botName,
-      cta: kind === "issue" ? "看报错" : kind === "review" ? "去审阅" : "去处理",
+      detail: operationRoot ? "等待你批准操作" : planeBotStatus(job),
+      where: "团队工单",
+      cta: operationRoot ? "查看责任链" : kind === "issue" ? "看报错" : kind === "review" ? "去审阅" : "去处理",
       updatedAt: "",
       owner: {
         key: `bot/${botId}`,
@@ -209,8 +220,11 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
         name: job.botName || bot?.name || "机器人",
         avatar: job.botAvatar ?? bot?.avatar ?? null,
       },
-      target: { kind: "task", taskId: job.botTaskId, sessionId: job.botSessionId ?? undefined },
-    });
+      target: operationRoot ? { kind: "responsibility", taskId: operationRoot }
+        : { kind: "task", taskId: job.botTaskId, sessionId: job.botSessionId ?? undefined },
+    };
+    if (operationRoot) byRoot.set(operationRoot, item);
+    pending.push(item);
   }
 
   // 2. Local live tasks (deduplicated once per task).
@@ -221,6 +235,9 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
     const term = task.botLead?.kind === "appointed" ? task.botLead.term : undefined;
     const owner = ownerForTask(task, liveTasks, botsById);
     const openDecision = openDecisionsByTask.get(task.id);
+    const signal = signals.get(task.id);
+    const signalSession = signal && list.find(s => s.id === signal.sessionId && !s.holderRetired);
+    const root = task.managerTaskId ? managementRoot(id => liveTasks.get(id), task.id) : null;
 
     const issueSession = primarySessions.find((s) => s.status === "error" || s.status === "interrupted")
       ?? list.find((s) => s.status === "error" || s.status === "interrupted");
@@ -235,14 +252,15 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
     if (term?.runState === "failed" || term?.runState === "needs-reconciliation" || issueSession) {
       kinds.push("issue");
     }
-    if (openDecision || approvalSession || answerSession) {
+    if (openDecision || approvalSession || answerSession || signalSession) {
       kinds.push("decision");
     }
     const managedOrBot = Boolean(owner);
+    const supplement = !root && !task.remote && task.lead && task.column === "done" && task.finalDelivery?.delivered && prerequisites.has(task.id);
     if (
-      reviewSession
-      || (managedOrBot && (task.column === "review" || Boolean(task.finalDelivery?.pendingId) || Boolean(task.commissionedReview)))
-      || (paired && task.column === "review" && !task.remote)
+      reviewSession || supplement
+      || (!root && !task.finalDelivery?.checking && (managedOrBot || task.personalReview) && (task.column === "review" || Boolean(task.finalDelivery?.pendingId) || Boolean(task.commissionedReview)))
+      || (!root && paired && task.column === "review" && !task.remote && !task.finalDelivery?.checking)
     ) {
       kinds.push("review");
     }
@@ -253,7 +271,7 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
     const focusSession = kind === "issue"
       ? issueSession
       : kind === "decision"
-        ? (approvalSession ?? answerSession ?? primarySessions.find((s) => s.id === openDecision?.sessionId))
+        ? (approvalSession ?? answerSession ?? signalSession ?? primarySessions.find((s) => s.id === openDecision?.sessionId))
         : reviewSession;
 
     // Fallback to the latest human-facing session if no specific session matched.
@@ -276,9 +294,9 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
       else if (term?.runState === "failed") detail = "带队执行失败";
       else detail = issueSession ? SESSION_LOOK[issueSession.status].label : "执行异常";
     } else if (kind === "decision") {
-      detail = openDecision?.question || (focusSession ? SESSION_LOOK[focusSession.status].label : "等待你确认");
+      detail = openDecision?.question || (signalSession ? signal?.kind === "question" ? "等待你回答" : "等待你批准操作" : focusSession ? SESSION_LOOK[focusSession.status].label : "等待你确认");
     } else {
-      detail = task.finalDelivery?.pendingId
+      detail = supplement ? "其他任务等待你补验本版交付" : task.finalDelivery?.pendingId
         ? "已提交最终交付，待你验收"
         : task.commissionedReview
           ? "委托审阅待你确认"
@@ -288,6 +306,29 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
     }
 
     const updatedAt = focusSession?.updatedAt || recentHuman?.updatedAt || task.updatedAt || "";
+
+    if (root || task.responsibilityLinked || task.lead && !task.managerTaskId && !task.remote && !workers.has(task.id)) {
+      const contact = root ?? task;
+      const current = byRoot.get(contact.id);
+      if (current) {
+        current.kinds = [...new Set([...current.kinds, ...kinds])];
+        if (KIND_PRIORITY[kind] < KIND_PRIORITY[current.kind]) {
+          current.kind = kind;
+          current.kindLabel = attentionLabels[kind];
+          current.detail = detail;
+        }
+        if (updatedAt > current.updatedAt) current.updatedAt = updatedAt;
+        continue;
+      }
+      const item: TopBarPendingItem = {
+        id: contact.id, kind, kinds, kindLabel: attentionLabels[kind], title: contact.title || "未命名任务",
+        detail, where, cta: "查看责任链", updatedAt, owner: ownerForTask(contact, liveTasks, botsById),
+        target: { kind: "responsibility", taskId: contact.id },
+      };
+      byRoot.set(contact.id, item);
+      pending.push(item);
+      continue;
+    }
 
     pending.push({
       id: task.id,

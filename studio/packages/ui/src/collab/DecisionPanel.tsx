@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { answerValues, type DecisionRequest, type QuestionReply, type Task } from "@amo-studio/protocol";
+import { useMemo, useState, type ReactNode } from "react";
+import { answerValues, type CollaborationDecisionTarget, type DecisionRequest, type QuestionReply, type SessionItem, type Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { keepWhere, useLiveResource } from "../host/live.js";
 import { PromptCard } from "../chat/questions/QuestionCard.js";
@@ -42,6 +42,29 @@ export function useOpenDecisions(link: HostLink) {
   return open;
 }
 
+/** A copied notice is history unless this chat still owns the live question. Never answer it through the generic decision route. */
+export function CollaborationDecisionCard({ link, decision, notice, history }: {
+  link: HostLink; decision: DecisionRequest; notice: Extract<SessionItem, { type: "notice" }>; history: ReactNode;
+}) {
+  const [checking, setChecking] = useState(true);
+  const [target, , reload] = useLiveResource<CollaborationDecisionTarget | null>({
+    initial: null, reset: true, reloadDelay: 100, onLoading: setChecking,
+    load: () => call(link, "GET /api/responsibility/collaboration/:id/decision", { id: notice.id }).catch(() => null),
+    reloadOn: e => e.type === "decision.upserted" && e.decision.id === decision.id ||
+      e.type === "session.upserted" && (e.session.id === notice.sessionId || e.session.id === decision.sessionId) ||
+      e.type === "task.upserted" || e.type === "bot-lead.changed" || e.type === "bots.changed" || e.type === "bot-groups.changed" ||
+      e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "topic.upserted" || e.type === "settings.updated" || e.type === "data.purged",
+  }, [link, notice.id, decision.id]);
+  if (!target || target.decisionId !== decision.id || target.taskId !== decision.taskId) return history;
+  const answer = async (value: string) => {
+    try {
+      await call(link, "POST /api/responsibility/:kind/:id/respond", { kind: target.kind, id: target.id },
+        { taskId: target.taskId, revision: target.revision, response: { kind: "decision", answer: value }, collaborationNoticeId: notice.id });
+    } finally { reload(); }
+  };
+  return <DecisionCard link={link} decision={decision} sessionTitle="协作主控" checking={checking} onAnswer={answer} />;
+}
+
 /**
  * One question from an agent: pick an option or write an answer. The answer goes back to the asking session as mail,
  * or as a message once its turn is over (collab/service.ts deliverAnswer, 2026-11-05).
@@ -52,21 +75,26 @@ export function DecisionCard({
   decision,
   sessionTitle,
   className = "decision-card",
+  checking = false,
+  onAnswer,
 }: {
   link: HostLink;
   decision: DecisionRequest;
   sessionTitle?: string;
   className?: string;
+  checking?: boolean;
+  onAnswer?(value: string): Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answer = async (value: string) => {
-    if (!value.trim()) return;
+    if (busy || checking || !value.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, { answer: value.trim() });
+      if (onAnswer) await onAnswer(value.trim());
+      else await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, { answer: value.trim() });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -84,7 +112,7 @@ export function DecisionCard({
       {decision.options.length > 0 && (
         <div className="decision-options" role="group" aria-label="选项">
           {decision.options.map((o, i) => (
-            <button key={o} type="button" className="decision-option" aria-label={o} title={o} disabled={busy} onClick={() => void answer(o)}>
+            <button key={o} type="button" className="decision-option" aria-label={o} title={o} disabled={busy || checking} onClick={() => void answer(o)}>
               <span className="decision-num" aria-hidden="true">
                 {i + 1}
               </span>
@@ -100,8 +128,8 @@ export function DecisionCard({
           void answer(text);
         }}
       >
-        <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="或者写下你的决定" aria-label="决定" disabled={busy} />
-        <button type="submit" className="btn-ghost small" disabled={busy || !text.trim()}>
+        <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="或者写下你的决定" aria-label="决定" disabled={busy || checking} />
+        <button type="submit" className="btn-ghost small" disabled={busy || checking || !text.trim()}>
           回答
         </button>
       </form>
@@ -115,7 +143,7 @@ export function DecisionCard({
 }
 
 /** AMO's nonblocking decision uses the same popup as runtime questions, sending its answer as mail (or a message after the turn). */
-export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; decision: DecisionRequest; onClose(): void }) {
+export function DecisionPrompt({ link, decision, onClose, onAnswer }: { link: HostLink; decision: DecisionRequest; onClose(): void; onAnswer?(value: string): Promise<void> }) {
   const item = useMemo(() => ({
     id: decision.id,
     questions: [{ id: decision.id, question: decision.question, options: decision.options.map((label) => ({ label })), other: true }],
@@ -125,7 +153,8 @@ export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; de
     const value = answerValues(body.answers[0]).join("、").trim();
     if (!value) return "请选择选项或填写你的决定";
     try {
-      await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, { answer: value });
+      if (onAnswer) await onAnswer(value);
+      else await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, { answer: value });
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);

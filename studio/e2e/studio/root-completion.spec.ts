@@ -10,14 +10,15 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-completion") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "最终验收依赖" });
-  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。","acceptanceChecks":[{"criterion":"隔离交付完成","status":"verified","detail":"等待人工验收；普通追问不代表重新工作。"}]}]]' } });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", requireUserReview: true, firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。","acceptanceChecks":[{"criterion":"隔离交付完成","status":"verified","detail":"等待人工验收；普通追问不代表重新工作。"}]}]]' } });
   const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${task.id}/workflow`);
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === task.id)?.column;
   const items = () => studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
   await expect.poll(async () => (await workflow()).results.at(-1)?.state).toBe("submitted");
   await expect.poll(async () => (await items()).filter((i) => i.type === "turn").at(-1)?.state, { timeout: 30_000 }).toBe("completed");
   await page.getByTestId("task-card").filter({ hasText: task.title }).click();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   const result = page.getByTestId("workflow-result").last();
   await result.locator("summary").first().click();
   await page.locator(".workflow-heading").getByText("验收交付").click();
@@ -27,6 +28,7 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   expect(accepted.reviewedBy).toBe("user");
   expect(await column()).toBe("done");
 
+  await page.getByRole("button", { name: "关闭责任链" }).click();
   const question = "那这个任务状态应该是啥，应该可以去到完成吧？";
   await page.getByRole("textbox", { name: "输入消息", exact: true }).fill(question);
   await page.getByRole("textbox", { name: "输入消息", exact: true }).press("Enter");
@@ -36,9 +38,12 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   await page.waitForTimeout(4500);
   expect(await column()).toBe("done");
   expect((await workflow()).results.at(-1)).toEqual(accepted);
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   await expect(result).toContainText("用户已验收");
   await screenshot(app, "studio", "root-completion-followup", page);
 
+  await page.getByRole("button", { name: "关闭责任链" }).click();
   await page.getByTestId("back").click();
   const card = page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`);
   await card.dragTo(page.getByTestId("column-review"));

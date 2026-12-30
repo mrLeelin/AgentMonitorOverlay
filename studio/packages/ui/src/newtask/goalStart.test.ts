@@ -44,6 +44,12 @@ describe("new-task topic scope", () => {
     expect(request.firstSession?.options?.permission).toBeUndefined();
   });
 
+  it.each([true, false])("pins personal review before the first turn on an independent task or coordinator (lead: %s)", async localLead => {
+    fetcher.mockResolvedValueOnce(reply({ task, session }));
+    await submitDraft(link, { ...emptyDraft([profile]), topicId: "topic", projectId: "w", text: "交付前确认", requireUserReview: true, localLead }, false, [], undefined, "codex");
+    expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toMatchObject({ requireUserReview: true });
+  });
+
   it("keeps the selected topic when creating a local coordinator in a project", async () => {
     fetcher.mockResolvedValueOnce(reply({ task, session }));
     await submitDraft(link, {

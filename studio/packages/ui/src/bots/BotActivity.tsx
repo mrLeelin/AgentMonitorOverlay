@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode }
 import { readNotifyPrefs } from "../lib/sessionNotify.js";
 import { dismissToast, showToast } from "../lib/toast.js";
 import { workAlerts } from "./workDisplay.js";
+import { viewingResponsibility } from "../task/responsibilityNavigation.js";
 import type { BotSidebarData, DecisionRequest, PlaneBotAttention, Session, Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -77,7 +78,7 @@ export function BotActivityProvider({ children, activeBot, activeTask, openWork,
     for (const id of before.keys()) if (!last.current.has(id)) dismissToast("bot-work:" + id);
     if (!readNotifyPrefs().inApp) return;
     for (const { card, key, label, ids } of alerts) {
-      if (card.taskId === activeTask || activeBot && ids.includes(activeBot)) { dismissToast("bot-work:" + card.taskId); continue; }
+      if (card.taskId === activeTask || activeBot && ids.includes(activeBot) || viewingResponsibility(card.taskId)) { dismissToast("bot-work:" + card.taskId); continue; }
       if (key === before.get(card.taskId) || key === "等你处理") continue;
       showToast({ key: "bot-work:" + card.taskId, text: `${label} · ${card.title}`,
         action: { label: "查看任务", onClick: () => open.current(card.taskId) } });

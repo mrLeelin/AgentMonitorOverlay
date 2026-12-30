@@ -8,6 +8,7 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
+import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
 import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus, planeReviewTabMeta } from "./PlaneBot.js";
 import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
 import { PlaneJobActivity } from "./PlaneJobActivity.js";
@@ -196,6 +197,8 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
       footerLeft={!splitDelivery && hasCanvasLink ? <PlaneBotCanvasLink job={job} /> : undefined}
       footer={<>
         {splitDelivery && <PlaneBotCanvasLink job={job} />}
+        {job.jobId && (job.rootTaskId || job.taskId) && job.state !== "archived" &&
+          <ResponsibilityHub kind="order" id={job.jobId} link={link} tasks={tasks} profiles={[]} onOpen={(id, sessionId) => { close(); onOpen(id, sessionId); }}/>}
         {failedArchiveDialogButton}
         {showOpenChat && <button type="button" className={`btn-${openChatPrimary ? "primary" : "ghost"} small plane-bot-chat-btn`}
           onClick={() => { close(); onOpen(job.botTaskId!, job.botSessionId!); }}>

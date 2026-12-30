@@ -107,6 +107,7 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
   };
   const assetsLead = await create("资源总主控", true);
   const root = await create("实现总主控", true);
+  await studio.api("PATCH", "/api/tasks/" + root.task.id + "/workflow/delivery-mode", { mode: "strict" });
   const coordinator = await create("实现中控", true, root.task.id);
   const prerequisite = await create("前置资源", false, assetsLead.task.id);
   const proposal = { summary: "资源验收后实现，实现验收后检查", tasks: [
@@ -155,7 +156,8 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
   expect(rootResult.state).toBe("submitted");
   expect((await state()).tasks.find((t) => t.id === root.task.id)?.column).toBe("review");
   await page.locator(`[data-testid="task-card"][data-task-id="${root.task.id}"]`).click();
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByTestId("responsibility-workflow").click();
   const delivery = page.getByTestId("workflow-result").filter({ hasText: coordinatorResult.summary });
   await expect(delivery).toHaveAttribute("data-state", "accepted");
   await screenshot(app, "studio", "managed-dependencies-reviewed", page);

@@ -1,0 +1,107 @@
+.rc-trigger, .rc-line, .rc-entry, .rc-bar, .rc-sender, .rc-node, .rc-meta, .rc-meta > span, .rc-title, .rc-close, .rc-fold {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.rc-trigger, .rc-title, .rc-close, .rc-fold, .rc-jobs button {
+  border: 0; background: transparent; color: var(--text); cursor: pointer; font: inherit;
+}
+.rc-trigger {
+  flex: none; height: 25px; padding: 0 8px; gap: 5px; font-size: 12px; border-radius: 20px; color: var(--text-dim);
+  white-space: nowrap; pointer-events: auto;
+}
+.rc-trigger:hover, .rc-close:hover, .rc-fold:hover, .rc-jobs button:hover { color: var(--text); background: var(--chip); }
+.rc-trigger[data-attention] { background: var(--attention-bg); color: var(--attention); }
+.rc-trigger strong { font-variant-numeric: tabular-nums; font-size: 11px; }
+.thread-col > .rc-trigger { align-self: flex-end; margin: 8px 14px 0; }
+.bot-group-header > .rc-trigger { border: 1px solid var(--border); height: 28px; }
+@container (max-width: 720px) {
+  .thread-col .rc-trigger-label { display: none; }
+  .thread-col .rc-trigger { padding-inline: 5px; }
+}
+.modal-backdrop.rc-backdrop { align-items: center; padding-top: 0; }
+.rc-modal.modal {
+  width: min(760px, calc(100vw - 36px)); max-height: min(780px, calc(100dvh - 42px)); padding: 0; gap: 0; overflow: hidden;
+  font-size: 13px; line-height: 1.55; color: var(--text); container-type: inline-size;
+}
+.rc-bar { flex: none; gap: 9px; padding: 13px 18px; border-bottom: 1px solid var(--border); }
+.rc-bar h2 { font-size: 15px; margin: 0; }
+.rc-bar > svg { color: var(--primary); }
+.rc-bar .dim, .rc-meta, .rc-modal small, .rc-modal h4 span { color: var(--text-dim); font-size: 12px; font-weight: 400; }
+.rc-close, .rc-fold { flex: none; width: 26px; height: 26px; border-radius: 6px; padding: 0; justify-content: center; }
+.rc-close { margin-left: auto; }
+.rc-layout { min-height: 0; display: flex; overflow: hidden; }
+.rc-jobs { flex: 0 0 192px; overflow: auto; padding: 10px 8px; border-right: 1px solid var(--border); background: var(--bg); }
+.rc-jobs button { display: flex; flex-direction: column; align-items: start; gap: 3px; padding: 9px 11px; width: 100%; border-radius: 7px; text-align: left; margin-bottom: 3px; }
+.rc-jobs button[aria-current="true"] { background: var(--tint); color: var(--primary); }
+.rc-jobs b { width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 13px; font-weight: 550; }
+.rc-jobs span { color: var(--text-dim); font-size: 11px; }
+.rc-detail { flex: 1; min-width: 0; padding: 18px 21px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.rc-detail > * + * { margin-top: 18px; }
+.rc-intro h3 { font-size: 17px; line-height: 1.4; margin: 0 0 9px; }
+.rc-line { gap: 8px; flex-wrap: wrap; }
+.rc-line + .rc-line { margin-top: 7px; }
+.rc-line .link-btn { display: inline-flex; align-items: center; gap: 2px; }
+.rc-entry { gap: 5px; font-weight: 500; }
+.rc-empty { margin: 0; padding: 42px; text-align: center; color: var(--text-dim); }
+.rc-detail h4 { display: flex; align-items: baseline; gap: 8px; font-weight: 600; font-size: 13px; margin: 0 0 8px; }
+.rc-detail h4 span { margin-left: auto; }
+.rc-tree { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.rc-tree li { padding-block: 9px; padding-inline-end: 13px; }
+.rc-tree li + li { border-top: 1px solid var(--border); }
+.rc-tree li[aria-current="true"] { background: var(--tint); }
+.rc-node { gap: 7px; }
+.rc-work { min-width: 0; flex: 1; }
+.rc-title { padding: 0; max-width: 100%; text-align: left; font-weight: 550; }
+.rc-title svg { flex: none; color: var(--text-dim); }
+.rc-title:hover { color: var(--primary); text-decoration: underline; }
+.rc-meta { margin-top: 3px; flex-wrap: wrap; font-size: 11.5px; gap: 4px 10px; }
+.rc-meta > span { gap: 4px; }
+.rc-fold { height: 19px; width: 19px; color: var(--text-dim); }
+.rc-branch { width: 12px; height: 12px; border: solid var(--border-strong); border-width: 0 0 1px 1px; border-radius: 0 0 0 4px; margin: 0 0 7px 7px; }
+.rc-state { flex: none; font-size: 12px; color: var(--text-dim); }
+.rc-tree [data-state="attention"] .rc-state, .rc-issue, .rc-requests h4 { color: var(--attention); }
+.rc-tree [data-state="doing"] .rc-state { color: var(--primary); }
+.rc-tree [data-state="done"] .rc-state { color: var(--running-text); }
+.rc-issue { margin: 5px 0 0 47px; font-size: 12px; white-space: pre-wrap; }
+.rc-request { padding: 11px; border-radius: 10px; background: var(--attention-bg); border: 1px solid var(--attention-border); }
+.rc-request + .rc-request { margin-top: 9px; }
+.rc-sender { flex-wrap: wrap; margin-bottom: 9px; font-size: 12px; }
+.rc-sender button { margin-left: auto; }
+.rc-sender button + button { margin-left: 6px; }
+.rc-request > .rc-issue { margin-left: 0; }
+.rc-history .rc-line { margin-top: 8px; }
+.rc-history time { color: var(--text-dim); font-size: 12px; }
+.rc-request .approval, .rc-request .lead-patch { background: var(--panel); border-color: var(--border); margin: 0; }
+.rc-request .approval-detail { max-height: 220px; overflow: auto; }
+.rc-request .approval-cwd { white-space: pre-wrap; }
+.rc-request > small { display: block; margin-top: 6px; }
+.rc-request .qc, .rc-request .q-card { max-width: 100%; box-shadow: none; }
+.rc-plan textarea { margin: 9px 0; width: 100%; min-height: 55px; }
+.rc-settings, .rc-history, .rc-outcome, .rc-follow { border-top: 1px solid var(--border); padding-top: 14px; }
+.rc-follow p { font-size: 12px; color: var(--text-dim); }
+.rc-follow textarea.field { width: 100%; display: block; min-height: 76px; margin-bottom: 8px; resize: vertical; }
+.rc-settings label { display: flex; align-items: start; gap: 8px; cursor: pointer; }
+.rc-settings input[type="checkbox"] { margin: 4px 0 0; accent-color: var(--primary); }
+.rc-settings small { display: block; margin-top: 2px; }
+.rc-settings details { margin-top: 12px; }
+.rc-settings input[type="text"] { flex: 1; min-width: 120px; }
+.rc-settings button[aria-pressed="true"] { background: var(--tint); border-color: var(--primary); }
+.rc-settings p, .rc-history p { font-size: 12px; color: var(--text-dim); }
+.rc-history > .task-workflow, .rc-history > .task-management { margin: 10px 0 0; border-bottom: 0; }
+.rc-history .task-management { display: flex; flex-direction: column; gap: 8px; }
+.rc-receipt { display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px 4px; width: 100%; font: inherit; font-size: 12px; border: 0; border-top: 1px solid var(--border); color: var(--text); background: transparent; cursor: pointer; }
+.rc-receipt time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.rc-receipt span { flex: 1; overflow-wrap: anywhere; }
+.rc-receipt b { font-weight: 500; max-width: 35%; }
+.rc-receipt:hover { color: var(--primary); background: var(--chip); }
+.rc-modal summary { cursor: pointer; font-size: 12.5px; }
+.rc-outcome summary svg { vertical-align: middle; }
+.rc-outcome div { margin: 8px 0; white-space: pre-wrap; }
+@container (max-width: 555px) {
+  .rc-layout { flex-direction: column; }
+  .rc-jobs { display: flex; flex: none; border: 0; border-bottom: 1px solid var(--border); padding: 6px; }
+  .rc-jobs button { flex: none; width: 134px; margin: 0; padding: 6px; }
+  .rc-detail { flex: 1 1 auto; padding: 14px; }
+  .rc-node { gap: 4px; }
+  .rc-node .rc-state { font-size: 11px; }
+  .rc-tree li { padding-inline-end: 8px; }
+}

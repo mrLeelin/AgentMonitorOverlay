@@ -13,6 +13,7 @@ import { showError, showToast } from "../lib/toast.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupComposer, type BotGroupComposerHandle } from "./BotGroupComposer.js";
 import { GroupCoordination } from "./GroupCoordination.js";
+import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
 import { GroupPolicyPanel, PostTools, useLibraryProjects } from "./GroupPolicy.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
 import { BringBack } from "./GroupDiscussion.js";
@@ -85,10 +86,11 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
     showToast({ text: message });
   };
   const common = { link, groupId: group.id, bots: members, onSent, onClose: closeWork, policy:group.policy, permissions:projects };
-  const cardView = (card: GroupWorkCard) => <GroupCard link={link} onReload={work.reload} key={card.taskId} card={card} bots={bots} composing={!!follow} onOpen={onOpen} onReview={review} onAppend={!workEnabled ? undefined : task => {
+  const startFollowUp = (task: GroupWorkCard) => {
     if (window.matchMedia("(max-width: 860px)").matches) setOverview(false);
     setFollow(task);
-  }}/>;
+  };
+  const cardView = (card: GroupWorkCard) => <GroupCard link={link} onReload={work.reload} key={card.taskId} card={card} bots={bots} composing={!!follow} onOpen={onOpen} onReview={review} onAppend={workEnabled ? startFollowUp : undefined}/>;
   const [posts, setPosts, reload] = useLiveResource<BotGroupPost[] | null>({
     initial: null,
     load: async () => {
@@ -134,6 +136,10 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
     <header className="bot-group-header">
       <BotGroupAvatar members={members} size={26} />
       <div className="bot-group-title"><h2>{group.name}</h2><span>{members.length} 位成员{owner && <> · 群主 <BotAvatar botId={owner.id} name={owner.name} avatar={owner.avatar} size={16}/> {owner.name}</>}</span></div>
+      <ResponsibilityHub link={link} tasks={tasks} profiles={profiles} kind="group" id={group.id} onOpen={onOpen} groupFollowUp={rootId => {
+        const card = cards.find(c => c.taskId === rootId);
+        if (workEnabled && !follow && card && !card.blocked) return () => startFollowUp(card);
+      }} />
       <button type="button" className="btn-ghost small bot-group-overview-button" aria-pressed={overview}
         onClick={() => setOverview(!overview)}><IconPeople />团队信息</button>
     </header>

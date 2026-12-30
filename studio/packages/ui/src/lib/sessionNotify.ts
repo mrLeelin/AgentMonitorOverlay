@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { Session, SessionStatus, Task } from "@amo-studio/protocol";
+import { managementRoot, type Session, type SessionStatus, type Task } from "@amo-studio/protocol";
 import { readStored, writeStored } from "./stored.js";
 import { showToast } from "./toast.js";
 import { needsPerson } from "./status.js";
+import { viewingResponsibility } from "../task/responsibilityNavigation.js";
 
 const IN_APP_KEY = "amo.notifyInApp";
 const SOUND_KEY = "amo.notifySound";
@@ -116,21 +117,22 @@ export function useSessionNotifications(
       if (activeSessionId ? s.id === activeSessionId : !!(activeTaskId && s.taskId === activeTaskId)) continue;
 
       const task = s.taskId ? taskById.get(s.taskId) : undefined;
-      if (task?.archivedAt || task?.botId) continue;
-      const name = task?.title || s.title || "会话";
+      if (task?.archivedAt || task?.botId || task && viewingResponsibility(task.id)) continue;
+      const root = task?.managerTaskId ? managementRoot(id => taskById.get(id), task.id) : null;
+      const name = root?.title || task?.title || s.title || "会话";
 
       const becameAttention = needsPerson(s.status);
       const becameError = s.status === "error" || s.status === "interrupted";
       const becameDone = oldStatus === "running" && (s.status === "idle" || s.status === "completed");
 
       // Independent work and Bot leads report their delivery separately. An idle turn can just mean waiting on a child.
-      if (becameDone && ((task?.commissionedWork && !task.commissionedReviewDisabled) || task?.botLead?.kind === "appointed")) continue;
+      if (becameDone && (root || task?.lead || (task?.commissionedWork && !task.commissionedReviewDisabled))) continue;
       if (!becameAttention && !becameError && !becameDone) continue;
 
       if (prefs.inApp) {
         const reason = becameDone ? "本轮已完成" : REASON_TEXT[s.status] ?? "需要关注";
         showToast({
-          key: `session-notify:${s.id}`,
+          key: root || task?.responsibilityLinked ? "responsibility:" + (root?.id ?? task?.id) : `session-notify:${s.id}`,
           text: (computer ? computer + " · " : "") + `「${name}」${reason}`,
           error: becameError,
           action: { label: computer ? "在本机处理" : "前往处理", onClick: () => openRef.current(s) },

@@ -32,7 +32,7 @@ import { skillTokens } from "../attach/skillTokens.js";
 import type { SlashCommand } from "@amo-studio/protocol";
 import { BotAvatar, TranscriptBots } from "../bots/BotAvatar.js";
 import { BotConversation, BotReply } from "../bots/BotRequests.js";
-import { DecisionCard } from "../collab/DecisionPanel.js";
+import { CollaborationDecisionCard } from "../collab/DecisionPanel.js";
 import { botSurface } from "../bots/botSurface.js";
 import { mentionSurface, replySurface } from "./materials.js";
 
@@ -441,7 +441,7 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
       if (item.id.startsWith("bot-assignment:")) return <TurnWork inputs={[item]} />;
       if (item.collaborationDecisionId && leadDirectory && collaborations) {
         const decision=leadDirectory.decisions?.find(d=>d.id===item.collaborationDecisionId && d.state==="open" && !d.routedToTaskId && d.audience!=="plane-requester");
-        if (decision) return <DecisionCard link={leadDirectory.link} decision={decision} sessionTitle="协作主控" />;
+        if (decision) return <CollaborationDecisionCard link={leadDirectory.link} decision={decision} notice={item} history={<NoticeRow item={item} />} />;
       }
       if (item.id.startsWith("i-collaborate-") && collaborations?.has(item.id)) return <>{collaborations.get(item.id)}</>;
       return item.id.startsWith("bot-reply:") ? <BotReply item={item} /> : <NoticeRow item={item} />;

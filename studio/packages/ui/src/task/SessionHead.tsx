@@ -44,6 +44,7 @@ export function SessionHead({
   onSelectSession,
   onNewSession,
   rightPanel,
+  responsibility,
   leadProgress,
   onTerminal,
   onFork,
@@ -74,6 +75,7 @@ export function SessionHead({
   onNewSession?(): void;
   /** Restore the right task hub sidebar when folded. */
   rightPanel?: { open: boolean; count: number; toggle(): void };
+  responsibility?: ReactNode;
   /** Compact root-lead subordinate progress capsule + popover (Scheme B, 2026-12-27). */
   leadProgress?: ReactNode;
   onTerminal?(): void;
@@ -157,6 +159,7 @@ export function SessionHead({
       </div>
       <span className="spacer" />
       <div className="thread-island thread-island-right">
+        {responsibility}
         {leadProgress && (
           <>
             {leadProgress}

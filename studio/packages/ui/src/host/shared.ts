@@ -66,7 +66,8 @@ export function sharedLive<T>(options: (link: HostLink) => SharedOptions<T>): Sh
     const key = keyOf(link);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const sub = useCallback((l: () => void) => subscribe(link, l), [key]);
-    return useSyncExternalStore(sub, () => peek(link));
+    // Static markup has no live Host subscription. Match the first, still-loading client render.
+    return useSyncExternalStore(sub, () => peek(link), () => null);
   }
   function reconcile(link: HostLink, apply: (current: T | null) => T) {
     const e = entries.get(keyOf(link));

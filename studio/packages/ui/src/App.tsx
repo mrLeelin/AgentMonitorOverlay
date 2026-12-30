@@ -6,6 +6,7 @@ import { ComputerSwitch, DeviceInbox, PendingButton } from "./devices/DeviceSwit
 import { DesktopWorkspace } from "./devices/DesktopWorkspace.js";
 import { transitionOut } from "./shell/motion.js";
 import { useSessionNotifications } from "./lib/sessionNotify.js";
+import { openResponsibility } from "./task/responsibilityNavigation.js";
 import { useSettingsWindow } from "./settings/useSettingsWindow.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
@@ -277,6 +278,7 @@ export function App() {
   const viewNow = useRef(view);
   viewNow.current = view;
   const [stationRequest, setStationRequest] = useState<string>();
+  const [responsibilityRequest, setResponsibilityRequest] = useState<string>();
   useEffect(() => {
     // 从独立窗口回来时，本机工位可能还在远程桌面或待处理列表后面，等 BotActions 挂载后再打开。
     if (!stationRequest || remote || computers.inbox || host.kind !== "ready") return;
@@ -288,7 +290,12 @@ export function App() {
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
-      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId }) => {
+      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId, responsibility }) => {
+        if (taskId && responsibility) {
+          computers.choose("");
+          setResponsibilityRequest(taskId);
+          return;
+        }
         if (botId) {
           computers.choose("");
           setStationRequest(botId);
@@ -331,6 +338,18 @@ export function App() {
   }, [ready, view, scope]);
 
   const readyTask = ready && view.kind === "task" ? ready.tasks.find((t) => t.id === view.taskId) : undefined;
+  const goToResponsibility = (taskId: string) => {
+    if (host.kind !== "ready") return;
+    void openResponsibility(host.link, taskId, host.state, availableBots, setView).catch(() => {
+      setView({ kind: "task", taskId, nav: Date.now() });
+      showToast({ text: "原交办入口暂不可用，已打开任务。", error: true });
+    });
+  };
+  useEffect(() => {
+    if (!responsibilityRequest || remote || computers.inbox || host.kind !== "ready") return;
+    setResponsibilityRequest(undefined);
+    goToResponsibility(responsibilityRequest);
+  }, [responsibilityRequest, remote, computers.inbox, host.kind]);
   const activeTaskBranch = useGitBranch(host.kind === "ready" ? host.link : NO_LINK, readyTask && !readyTask.remote ? readyTask.workspaceId : null);
   useSessionNotifications(
     ready?.sessions,
@@ -338,6 +357,8 @@ export function App() {
     !remote && !computers.inbox && view.kind === "task" ? view.sessionId : undefined,
     !remote && !computers.inbox && view.kind === "task" ? view.taskId : undefined,
     (session) => {
+      const task = ready?.tasks.find(t => t.id === session.taskId);
+      if (task && !task.remote && (task.managerTaskId || task.responsibilityLinked || task.lead)) return goToResponsibility(task.id);
       if (session.taskId) setView({ kind: "task", taskId: session.taskId, sessionId: session.id, nav: Date.now() });
       else if (session.topicId) {
         setView({ kind: "canvas" }, { kind: "topic", id: session.topicId });
@@ -411,14 +432,18 @@ export function App() {
     } else setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() });
   };
   const navState = botsEnabled ? state : { ...state, tasks: state.tasks.filter((task) => !task.botId) };
-  const waiting = pendingItems(navState, openDecisions, planning ? proposals : [], locateTask, id => transitionOut("wb-page", () => {
+  const waiting = pendingItems(navState, openDecisions, planning ? proposals : [], (taskId, sessionId) => {
+    const task = navState.tasks.find(t => t.id === taskId);
+    if (task && !task.remote && (task.managerTaskId || task.responsibilityLinked || task.lead)) goToResponsibility(taskId);
+    else locateTask(taskId, sessionId);
+  }, id => transitionOut("wb-page", () => {
     setShownView({ kind: "board" });
     requestAnimationFrame(() => document.getElementById(`proposal-${id}`)?.focus());
   }), planeJobs);
   if (paired) {
     const listed = new Set(waiting.map(item => item.id));
     for (const t of navState.tasks) {
-      if (t.column === "review" && !t.archivedAt && !t.remote && !listed.has(t.id)) {
+      if (t.column === "review" && !t.managerTaskId && !t.finalDelivery?.checking && !t.archivedAt && !t.remote && !listed.has(t.id)) {
         waiting.push({ id: t.id, title: t.title || "未命名任务", detail: "待审阅", pick: () => locateTask(t.id) });
       }
     }
@@ -434,7 +459,7 @@ export function App() {
   const listedTasks = new Set(waiting.map(item => item.id));
   if (!paired) {
     for (const t of navState.tasks) {
-      if (t.column !== "review" || t.archivedAt || t.remote || t.botId || listedTasks.has(t.id)) continue;
+      if (t.column !== "review" || t.managerTaskId || t.finalDelivery?.checking || t.archivedAt || t.remote || t.botId || listedTasks.has(t.id)) continue;
       railPending.push({ id: t.id, title: t.title || "未命名任务", detail: "待审阅", pick: () => setView({ kind: "task", taskId: t.id, nav: Date.now() }) });
     }
   }
@@ -552,7 +577,9 @@ export function App() {
           onOpenDeviceInbox={paired ? () => computers.setInbox(true) : undefined}
           onNavigate={(target) => {
             computers.setInbox(false);
-            if (target.kind === "task") {
+            if (target.kind === "responsibility") {
+              goToResponsibility(target.taskId);
+            } else if (target.kind === "task") {
               setView({ kind: "task", taskId: target.taskId, ...(target.sessionId ? { sessionId: target.sessionId } : {}), nav: Date.now() });
             } else if (target.kind === "topic") {
               setView({ kind: "canvas" }, { kind: "topic", id: target.topicId });
@@ -576,7 +603,11 @@ export function App() {
       <DevUiBar link={link} dir={settings?.devUiDir ?? null} />
       <BotActivityProvider enabled={botsEnabled} link={link} live={live} tasks={state.tasks} sessions={state.sessions} planeJobs={planeJobs} leadWork={leadWork} decisions={openDecisions}
         activeBot={workspaceBot?.id} activeTask={shown.kind === "task" ? shown.taskId : undefined}
-        openWork={taskId => setView({ kind: "task", taskId, nav: Date.now() })}>
+        openWork={taskId => {
+          const task = state.tasks.find(t => t.id === taskId);
+          if (task?.managerTaskId || task?.responsibilityLinked) goToResponsibility(taskId);
+          else setView({ kind: "task", taskId, nav: Date.now() });
+        }}>
       <div className="body">
         <Activity mode={shown.kind === "bots" && !shown.chat && !shown.groupId && !computers.inbox ? "hidden" : "visible"}>
         <ScopeNav

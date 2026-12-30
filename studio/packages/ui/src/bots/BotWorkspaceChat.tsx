@@ -276,7 +276,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
         if (caret !== null) field.current?.setSelectionRange(caret, caret);
       });
     }} />}
-    {ticket && <LocalBotTicket directory={{ link, workspaces, onTask: onOpenTask }} bot={bot} workspaceId={bot.workspaceId} seed={ticket}
+    {ticket && <LocalBotTicket directory={{ link, workspaces, onTask: onOpenTask }} bot={bot} workspaceId={bot.workspaceId} sessionId={null} seed={ticket}
       onClose={() => setTicket(undefined)} onCreated={() => {
         if (ticket.clearDraft !== undefined && (readStored(draftKey) ?? initialText) === ticket.clearDraft) {
           setText(""); writeStored(draftKey, null); savePicks(new Map());

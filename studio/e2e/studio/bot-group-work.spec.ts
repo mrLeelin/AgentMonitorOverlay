@@ -157,6 +157,7 @@ test("group discussion carries the selected reply into one managed task and foll
     expect(await count(old.session.id, earlier)).toBe(0);
     expect((await studio.api<BotGroupPost[]>("GET",url + "/posts"))).toHaveLength(2);
     expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(2);
+    await studio.api("PATCH", "/api/tasks/" + root.taskId + "/workflow/delivery-mode", { mode: "strict" });
     const submit = async (summary: string) => {
       await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === original.id)?.status).toBe("idle");
       const proof = { summary, verification: "隔离样例已核对", acceptanceChecks: [{ criterion: "战斗方案", status: "verified", detail: "已核对要求" }] };

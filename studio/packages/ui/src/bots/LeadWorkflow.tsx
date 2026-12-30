@@ -213,7 +213,7 @@ export async function readLeadResult(link: HostLink, rootId: Id, header: TaskRes
 
 export const resultLabel = (header: TaskResultHeader, userReview: boolean, acceptedCurrent: boolean) =>
   header.state === "submitted" ? userReview ? "待你验收" : header.managerTaskId ? "待直属主控验收" : "已提交"
-    : header.state === "manual" ? "用户手动完成" : header.reopened ? "重开前的交付" : header.state === "returned" ? "已退回" : acceptedCurrent ? "已验收" : "历史验收";
+    : header.state === "delivered" ? "已交付" : header.state === "manual" ? "用户手动完成" : header.reopened ? "重开前的交付" : header.state === "returned" ? "已退回" : acceptedCurrent ? "已验收" : "历史验收";
 
 // A result describes one delivery. Its replacement may already be in progress.
 export function workflowRowStatus(row: TaskWorkflowSummaryRow, online: boolean, userReview = false) {

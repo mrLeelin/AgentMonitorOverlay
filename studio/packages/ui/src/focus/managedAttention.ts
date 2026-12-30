@@ -10,15 +10,24 @@ export function needsMe(state: StateSnapshot): Session[] {
 
 // Focus 也提醒已发到猩球的提问，工作台仍只把需要本人处理的工单列为待办。
 export function focusTicketWord(job: PlaneBotAttention) {
+  if (job.pendingOperation) return "待批准";
   return planeBotAttentionWord(job) ?? (job.state === "awaiting-user" && job.awaitingRequester ? "等发起人回复" : undefined);
+}
+
+export function focusTicketTarget(job: PlaneBotAttention) {
+  const taskId = job.rootTaskId ?? job.taskId;
+  return job.pendingOperation && taskId ? { taskId, responsibility: true }
+    : { taskId: job.botTaskId, ...(job.botSessionId ? { sessionId: job.botSessionId } : {}) };
 }
 
 /** Session and decision events can precede the work item refresh. Keep the actionable prompt throughout. */
 export function pendingPrompts(state: StateSnapshot | null, decisions: readonly DecisionRequest[], jobs: readonly PlaneBotAttention[]) {
-  const waiting = state ? needsMe(state) : [];
+  // A personal operation can only be answered in the chain or the original session. The same chain also lists the order's other prompts.
+  const covered = planeBotTaskIds(jobs.filter(job => job.pendingOperation));
+  const waiting = state ? needsMe(state).filter(s => !covered.has(s.taskId ?? "")) : [];
   const live = new Set(state?.sessions.filter((s) => !s.archivedAt).map((s) => s.id));
   const workers = planeBotTaskIds(jobs);
-  const asks = state ? decisions.filter((d) => live.has(d.sessionId) && decisionNeedsPerson(d, state.tasks)
+  const asks = state ? decisions.filter((d) => live.has(d.sessionId) && !covered.has(d.taskId ?? "") && decisionNeedsPerson(d, state.tasks)
     && !(d.audience === "plane-requester" && workers.has(d.taskId ?? ""))) : [];
   const local = new Set([...waiting, ...asks].map((item) => item.taskId).filter(Boolean));
   const planeNeeds = jobs.filter((job) => focusTicketWord(job) && (job.state !== "awaiting-user"
@@ -48,6 +57,7 @@ export function replyNeedsPerson(session: Session, tasks: readonly Task[], sessi
   if (session.status !== "idle" && session.status !== "completed") return true;
   if (isBotConversation(session, tasks, bots)) return false;
   if (!session.taskId) return true;
+  if (tasks.some(t => t.id === session.taskId && (t.finalDelivery?.checking || t.finalDelivery?.delivered))) return false;
   if (tasks.some(t => t.id === session.taskId && t.commissionedReview?.sessionId === session.id)) return false;
   const root = managementRoot(tasks, session.taskId);
   if (!root) return true;
