@@ -269,6 +269,8 @@ test("personal workbench: switch grant, navigate three projects, topic chats, bo
     await b.getByRole("combobox",{name:/模型渠道/}).selectOption("codex-mock");
     await tap("创建机器人");
     await open("手机验收助手");
+    const bots = await host.api<import("@amo-studio/protocol").StudioBot[]>("GET", "/api/bots");
+    expect(bots.find(bot => bot.name === "手机验收助手")).toMatchObject({ permission: "read-only", executionMode: "read-only" });
     await expect(b.getByText("验证测试流程",{exact:true})).toBeVisible();
     await tap("主聊天");
     await b.getByLabel("发给机器人").fill("机器人主聊天验证");

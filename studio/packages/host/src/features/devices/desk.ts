@@ -150,15 +150,18 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         const p=profile(c.profileId);
         const previous=command.id?bot(command.id):undefined;
         if(previous&&command.revision!==revision(previous))throw new DeviceError("电脑上的机器人配置已经更改，请重新打开");
-        if((!previous||previous.profileId!==c.profileId)&&!supportsReadOnlyBotRuntime(p.runtime))throw new DeviceError("此渠道不支持只读默认权限，请在电脑端选择");
+        const newChannel=!previous||previous.profileId!==c.profileId;
+        if(newChannel&&!supportsReadOnlyBotRuntime(p.runtime))throw new DeviceError("此渠道不支持只读默认权限，请在电脑端选择");
         if(c.workspaceId&&workspace(c.workspaceId).builtin)invalid();
         const changes={
           name:c.name,purpose:c.purpose,workspaceId:c.workspaceId,profileId:p.id,model:c.model||null,effort:c.effort||null,
+          // The paired editor cannot grant desktop execution. Leave an unchanged channel's explicit setting alone.
+          ...(newChannel?{executionMode:"read-only" as const}:{}),
           fast:supportsFast(p.runtime)?c.fast??null:null,
           preferences:{...DEFAULT_BOT_PREFERENCES,allowPlaneIntake:false,...previous?.preferences,allowGroupAsk:c.allowGroupAsk??true},
         };
         if(!can("configureBots"))throw new DeviceError("电脑未授权配置机器人");
-        if(!previous||previous.profileId!==p.id||(previous.model??null)!==(c.model||null)||(previous.effort??null)!==(c.effort||null)||(previous.fast??null)!==(c.fast??null)){
+        if(newChannel||(previous.model??null)!==(c.model||null)||(previous.effort??null)!==(c.effort||null)||(previous.fast??null)!==(c.fast??null)){
           await forNewSession(host,access,p.id,{model:c.model||undefined,effort:c.effort||undefined,fast:c.fast??undefined});
           if(previous&&revision(bot(previous.id))!==command.revision)throw new DeviceError("电脑上的机器人配置已经更改，请重新打开");
         }

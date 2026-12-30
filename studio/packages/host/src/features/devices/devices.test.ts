@@ -17,10 +17,10 @@ import { executeDesk } from "./desk.js";
 
 const hosts: HostService[] = [];
 const profiles: ModelProfile[] = [{ id: "test", label: "测试模型", model: "mock", provider: "mock", runtime: "codex" }];
-function setup() {
+function setup(channels = profiles) {
   const store = new Store(":memory:");
-  const runtime = new CodexRuntime({ store, servers: new FakeServers(profiles), profiles });
-  const service = new HostService(store, runtime, profiles, { credentials: new StaticCredentialReader({}) });
+  const runtime = new CodexRuntime({ store, servers: new FakeServers(channels), profiles: channels });
+  const service = new HostService(store, runtime, channels, { credentials: new StaticCredentialReader({}) });
   hosts.push(service);
   return service;
 }
@@ -64,8 +64,8 @@ it("keeps the personal directory, Focus poll and workflow aligned during automat
   await check({ ...report, verification: "长".repeat(10001) }, false);
 });
 
-async function connect(rights: DeviceRight[]) {
-  const server = setup(), client = setup();
+async function connect(rights: DeviceRight[], channels = profiles) {
+  const server = setup(channels), client = setup();
   const { store, devices } = server;
   const project = store.addWorkspace({ path: "test", name: "项目" });
   expect(devices.state().address).toBeUndefined();
@@ -546,6 +546,26 @@ it("requires PC confirmation, dynamically includes new and empty projects, taskl
   expect(narrowed.catalog?.topics).toEqual([]);
   await expect(command({op:"history",sessionId:topicSession.id,edition:2})).rejects.toThrow("未授权");
   await expect(command({op:"desk",command:{type:"bot",id:b.id}})).rejects.toThrow("我的设备");
+});
+
+it("retains the desktop grant on a device rename and starts the new channel read-only", async () => {
+  const { server, seed, devices, command, id } = await connect([], [...profiles, { ...profiles[0]!, id: "second", label: "另一渠道" }]);
+  const workspaceId = seed().workspaceId;
+  await devices.configure({ op: "edit", id, personalConfirmed: true, grant: {
+    mode: "personal", workspaceId, profileId: "test", rights: ["configureBots"],
+  } });
+  const config = { name: "本机助手", purpose: "只核对记录", workspaceId, profileId: "test" };
+  const bot = server.bots.save({ ...config, memory: "", enabled: true, executionMode: "standard" });
+  expect(bot.permission).toBe("workspace-write");
+  const edit = async (name: string, profileId: string) => {
+    const detail = await command({ op: "desk", command: { type: "bot", id: bot.id } });
+    await command({ op: "desk", requestId: randomUUID(), command: {
+      type: "saveBot", id: bot.id, revision: detail.bot!.revision, config: { ...config, name, profileId },
+    } });
+    return server.bots.bot(bot.id);
+  };
+  expect(await edit("整理助手", "test")).toMatchObject({ name: "整理助手", permission: "workspace-write", executionMode: "standard" });
+  expect(await edit("整理助手", "second")).toMatchObject({ profileId: "second", permission: "read-only", executionMode: "read-only" });
 });
 
 it("creates and edits bots through host rules, protects memory, manages real items, groups and personal tasks",async()=>{

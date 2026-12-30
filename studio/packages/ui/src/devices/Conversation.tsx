@@ -308,7 +308,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
         <Row icon={File} title="会话文件" sub={"已加载 "+(linked.length+pics.length)+" 个文件"} action={()=>toggle("files")}/>
         {version&&ready&&can("create")&&(!card.bot||card.bot.enabled&&can("send"))&&<Row icon={Plus} title="新会话" action={()=>{toggle(undefined);create();}}/>}
         {version&&ready&&can("manage")&&!s.readonly&&<Row icon={PencilLine} title="重命名会话" action={()=>toggle("rename")}/>}
-        {version&&ready&&can("manage")&&can("details")&&(!s.readonly||s.archived)&&s.kind==="main"&&!s.parentId&&<Row icon={s.archived?ArchiveRestore:Archive} title={s.archived?"恢复会话":"归档会话"} action={()=>{
+        {version&&ready&&can("manage")&&can("details")&&(s.archived||(!card.task&&!s.readonly))&&s.kind==="main"&&!s.parentId&&<Row icon={s.archived?ArchiveRestore:Archive} title={s.archived?"恢复会话":"归档会话"} action={()=>{
           if(confirm((s.archived?"恢复":"归档")+"这个会话及其分支？")){toggle(undefined);void perform({op:"archive",sessionId:s.id,archived:!s.archived,requestId:requestId()});}
         }}/>}
         {!can("details")&&<p className="rw-hint">在电脑端「调整权限」中开启历史分支和操作明细，即可查看工具记录。</p>}
