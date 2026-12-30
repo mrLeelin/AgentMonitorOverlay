@@ -12,8 +12,13 @@ export function orchestrationRoutes(service: HostService): Route[] {
   return [
     route("GET /api/task-recovery", () => service.orchestration.recovery.snapshot()),
     route("POST /api/task-recovery", ({ body }) => service.orchestration.recovery.act(obj(body))),
-    route("PATCH /api/tasks/:id/workflow/delivery-mode", ({ params, body }) => service.orchestration.setDeliveryMode(params.id!, obj(body).mode)),
+    route("PATCH /api/tasks/:id/workflow/delivery-mode", ({ params, body }) => service.orchestration.setDeliveryMode(params.id!, obj(body).mode, obj(body).pendingResultId)),
     route("POST /api/tasks/:id/workflow/manual-complete", ({ params, body }) => service.orchestration.completeManuallyAsync(params.id!, obj(body).resultId)),
+    route("POST /api/tasks/:id/workflow/confirm-delivered", ({ params, body }) => {
+      const input = obj(body);
+      if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。");
+      return service.orchestration.confirmDelivered(params.id!, String(input.resultId ?? ""), input.review, input.dependentIds, input.continuationIds, input.contextExplanation as string | undefined);
+    }),
     route("PATCH /api/tasks/:id/workflow/commissioned-review", ({ params, body }) => {
       const input = obj(body);
       return service.orchestration.setCommissionedReview(params.id!, input.enabled, input.pendingResultId);
@@ -45,7 +50,8 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const input = obj(body);
       if (typeof input.accept !== "boolean") throw new HostError("bad_request", "accept 必须是布尔值。");
       if (input.contextExplanation !== undefined && typeof input.contextExplanation !== "string") throw new HostError("bad_request", "contextExplanation 必须是文字。");
-      return service.orchestration.reviewByUserAsync(params.id!, String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined, undefined, input.continuationIds);
+      const check = input.accept && input.dependentIds !== undefined ? () => service.orchestration.assertDependentPreview(params.id!, input.dependentIds) : undefined;
+      return service.orchestration.reviewByUserAsync(params.id!, String(input.resultId ?? ""), input.accept, input.review, input.contextExplanation as string | undefined, undefined, input.continuationIds, check);
     }),
     route("POST /api/tasks/:id/workflow/retry-notice", async ({ params, body }) => { await service.orchestration.retry(params.id!, String(obj(body).noticeId ?? "")); return { ok: true }; }),
     route("POST /api/tasks/:id/workflow/submit", ({ params, body }) => {

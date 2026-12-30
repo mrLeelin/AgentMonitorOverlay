@@ -80,7 +80,11 @@ export interface Task {
   /** Snapshot-only. Points to the actual submitted version in the existing review flow. */
   commissionedReview?: { resultId: Id; sessionId: Id };
   /** Host projection for local deliveries only. A board gesture must name the version it saw. */
-  finalDelivery?: { mode: "delivery" | "strict"; pendingId?: Id; reopenedId?: Id; manual?: true };
+  finalDelivery?: { mode: "delivery" | "strict" | "auto"; pendingId?: Id; reopenedId?: Id; manual?: true; delivered?: true; checking?: true };
+  /** Explicit local opt-in for an otherwise conversational task. */
+  personalReview?: true;
+  /** A separate commissioning entry exists. Always resolve the live destination before navigating. */
+  responsibilityLinked?: true;
   id: Id;
   /** Ordered references only. An empty list explicitly revokes previously supplied context. */
   capabilityBots?: { id: Id; name: string; delegated?: true }[];
@@ -552,7 +556,7 @@ export interface LeadOperation {
   target?: string;
   url?: string;
   clicks?: string[];
-  state: "pending" | "running" | "rejected" | "completed" | "failed";
+  state: "pending" | "running" | "rejected" | "completed" | "failed" | "expired" | "withdrawn";
   result?: string;
   screenshot?: string;
 }
@@ -616,7 +620,11 @@ export type SessionItem =
    * step); `unsent` — its process went before it was read (it can be sent again). Absent: it reached the model, except
    * for a display-only botLetter.recordOnly that does not start a turn.
    */
-  | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; /** Last session seq before dispatch. The original seq remains the history cursor. */ dispatchAfterSeq?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; desktopInput?: true; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
+  | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; /** Last session seq before dispatch. The original seq remains the history cursor. */ dispatchAfterSeq?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; desktopInput?: true; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string };
+    /** Recheck the original task and commissioning route even after a restart or manual resend. */
+    responsibilityFollowUp?: { kind: string; id: Id; rootId: Id; operationId: Id; revision: string; reopen: boolean };
+    /** The masked answer belongs only to this pending question in the original Codex session. */
+    asyncAnswer?: { itemId: Id; threadId: Id; clientId?: string; answers: import("./questions.js").QuestionAnswer[] } })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })

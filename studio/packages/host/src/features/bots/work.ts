@@ -11,8 +11,9 @@ import { boundedText, HostError } from "../../core/shared.js";
 import { mentionedWorkspaces } from "../../core/workspace-mentions.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { BOT_COMMISSION_PREFIX } from "../../store/kv-keys.js";
+import { rememberContact } from "../../store/responsibility.js";
 import type { Store } from "../../store/store.js";
-import { EXECUTION_HINTS, EXECUTION_LABELS, sessionExecutionMode } from "@amo-studio/protocol";
+import { checkingDelivery, EXECUTION_HINTS, EXECUTION_LABELS, sessionExecutionMode } from "@amo-studio/protocol";
 import { currentTightenEpoch, projectExecutionRule } from "../../store/execution-policy.js";
 import { botWorkOptions, botsEnabled, homeModel } from "../botdata/data.js";
 import { hasHomeProjectReference, homeIntent, homeWorkSubject, targetHomeProject } from "./home-intent.js";
@@ -100,6 +101,8 @@ export function workActivity(task: Task, sessions: readonly Session[], result: T
     return { activity: "waiting", status: "等你处理" };
   if (accepted) return { activity: "accepted", status: "验收通过" };
   if (result?.state === "manual" && task.column === "done") return { activity: "done", status: "用户手动完成" };
+  if (result?.state === "delivered" && task.column === "done") return { activity: "done", status: "已交付" };
+  if (checkingDelivery(result)) return { activity: "waiting", status: "核对交付中" };
   if (result?.state === "submitted" && task.column === "review")
     return { activity: "review", status: task.managerTaskId ? "等主控验收" : "等你验收" };
   if (sessions.some(s => s.status === "running")) return { activity: "running", status: "执行中" };
@@ -476,6 +479,7 @@ export class BotWork {
         }
         (saved.homeReceipts ??= []).push({ kind: action, grantToken: token, operationId: draft.operationId, binding: assignmentFingerprint(draft),
           taskId, sessionId: draft.sessionId, ...(source ? { sourceItemId: source.id } : {}) });
+        if (action === "lead") rememberContact(this.store, taskId, { kind: "bot", id, sessionId: draft.sessionId });
         this.save(id, saved);
       };
       if (action === "execute") {
@@ -555,7 +559,11 @@ export class BotWork {
     const topics = new Set(this.store.listTopics().filter(t => !t.archivedAt).map(t => t.id));
     const tasks = this.store.listTasks().filter(t => !t.archivedAt && !t.remote && !t.botId && allowed.has(t.workspaceId) && (!t.topicId || topics.has(t.topicId)) &&
       t.holderBot);
-    const review = new Set(tasks.filter(t => !t.managerTaskId && hasFormalReview(t) && t.column === "review" && this.cb.latest(t.id)?.state === "submitted").map(t => t.id));
+    const review = new Set(tasks.filter(t => {
+      if (t.managerTaskId || !hasFormalReview(t) || t.column !== "review") return false;
+      const result = this.cb.latest(t.id);
+      return result?.state === "submitted" && !checkingDelivery(result);
+    }).map(t => t.id));
     const groups = teamWork(tasks, this.store.sessionsForTasks(tasks.map(t => t.id)), this.store.listDecisions({ state: "open" }), review);
     return Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, { count: rows.length, recent: rows.slice(0, 8) }]));
   }
@@ -711,7 +719,7 @@ export class BotWork {
       ...(manager ? { managerTaskId: manager.id, manager: manager.holderBot?.name ?? manager.title } : {}),
       ...(task.holderBot ? { owner: task.holderBot.name, ownerId: task.holderBot.id } : {}),
       ...(direct.length ? { progress: { accepted, total: direct.length } } : {}),
-      ...(result && result.state !== "manual" && (state.activity === "accepted" || state.activity === "returned" || state.activity === "review" && result.state === "submitted") ?
+      ...(result && result.state !== "manual" && (state.activity === "accepted" || state.activity === "returned" || result.state === "delivered" || state.activity === "review" && result.state === "submitted") ?
         { evidence: { id: result.id, state: result.state, summary: text(result.summary, 220), verification: text(result.verification, 220) } } : {}),
       ...(origin ? { origin: origin.autonomous ? "autonomous" : "assigned", sourceSessionId: origin.sessionId, sourceItemId: origin.sourceItemId }
         : homeLead && homeLead.kind === "lead" ? { origin: "lead", sourceSessionId: homeLead.sessionId, sourceItemId: homeLead.sourceItemId }
@@ -1084,6 +1092,7 @@ export class BotWork {
         const origin = fromGroup ? undefined : basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
         const required = repairChecks(data.text, origin);
         freezeBrief(this.store, task, origin, required);
+        if (!fromGroup) rememberContact(this.store, task.id, { kind: "bot", id, sessionId });
         if (data.testScope) setTaskOwnership(this.store, task.id, { testScope: data.testScope });
         const saved = this.read(id);
         const current = this.principal(id);
@@ -1357,6 +1366,11 @@ export class BotWork {
       if (follow.delivery && follow.state === "notified" && !card.formalReview &&
           (card.activity === "error" || ordinary && card.activity === "review")) {
         if (follow.baseline !== stamp(card)) this.record(id, follow.id, card.activity === "error" ? `${card.status}，请打开原任务查看原因。` : card.status, card);
+        continue;
+      }
+      if (follow.delivery && card.activity === "done" && card.evidence?.state === "delivered") {
+        if (follow.state !== "notified" || follow.baseline !== card.evidence.id)
+          this.record(id, follow.id, "已交付 · " + card.evidence.summary, card);
         continue;
       }
       if (follow.delivery && follow.state === "notified") {

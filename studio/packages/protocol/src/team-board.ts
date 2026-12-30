@@ -150,11 +150,13 @@ export type PlaneBotJob = {
   requesterReview?: "waiting" | "confirmed";
   /** True when the only open blocker on an awaiting-user job is already posted to Plane for the external requester. */
   awaitingRequester?: boolean;
+  /** A personal one-time operation is waiting in the order's responsibility panel. No operation contents leave that panel. */
+  pendingOperation?: true;
   unityEnvironment?: { runId: string; message: string };
   unityFailure?: { runId: string; message: string };
   activity?: { startedAt: string; workers: PlaneWorkerActivity[]; consecutiveFailures: number };
   archiveReason?: PlaneBotArchiveReason;
-  /** Native prompts from these managed tasks are answered in the receiving Bot's work item. */
+  /** Managed tasks with a native prompt or personal operation covered by this work item's reminder. */
   requestTaskIds?: string[];
   manualIntake?: boolean;
   useWorktree?: boolean;
@@ -178,7 +180,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "systemPauseReason" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "systemPauseReason" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "pendingOperation" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlanePriority = "urgent" | "high" | "medium" | "low" | "none";
 export type PlaneWorkItem = {
   id: string; number: string; title: string; stateId: string | null; priority: PlanePriority;

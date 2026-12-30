@@ -20,7 +20,7 @@ export function independentBotReview(task: Task): boolean {
   return independentBotWork(task) && !task.commissionedReviewDisabled;
 }
 export function hasFormalReview(task: Task): boolean {
-  return !!task.lead || !!task.managerTaskId || independentBotReview(task);
+  return !!task.lead || !!task.managerTaskId || !!task.personalReview || independentBotReview(task);
 }
 
 export function activeWorkSession(session: Session) {
@@ -131,7 +131,7 @@ export interface BotWorkCard {
   /** Short excerpt of a completed independent assignment for its owner. Never an acceptance record. */
   replyPreview?: string;
   decision?: { id: Id; question: string; recipient: "person" | "lead" | "requester" };
-  evidence?: { id: Id; state: "submitted" | "accepted" | "returned"; summary: string; verification: string };
+  evidence?: { id: Id; state: "submitted" | "accepted" | "returned" | "delivered"; summary: string; verification: string };
   origin?: "assigned" | "autonomous" | "lead" | "intake";
   prerequisite?: { taskId: Id; title: string; resultId: Id; current: boolean };
   sourceSessionId?: Id;

@@ -79,6 +79,9 @@ export interface SendOptions {
   now?: boolean;
   afterTurn?: boolean;
   queuedFromDevice?: { account: string; device: string };
+  /** Host-only sources travel with the user row through native queues, retries and deferred delivery. */
+  responsibilityFollowUp?: Extract<SessionItem, { type: "user" }>["responsibilityFollowUp"];
+  asyncAnswer?: Extract<SessionItem, { type: "user" }>["asyncAnswer"];
   purpose?: MessagePurpose;
   /** Host-only frozen-input guard, not accepted from HTTP. */
   beforeDispatch?: () => void;
@@ -679,6 +682,9 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
     let dispatchStarted = false;
     const send = () => r.resend!(sessionId, itemId, images, { ...options, skillText: item?.type === "user" ? item.queuedSkillText : undefined, purpose, beforeDispatch: () => {
       options.beforeDispatch?.();
+      // Preparing a runtime may have awaited a thread or model after the inbox first checked this delivery.
+      if (item?.type === "user" && item.responsibilityFollowUp && this.context && !this.context.validate(sessionId, itemId))
+        throw Object.assign(new Error("追加要求已失效，请回到原任务核对。"), { code: "conflict" });
       this.checkSessionStart(sessionId, purpose, options.confirmedEarly);
       dispatchStarted = true;
     } });
@@ -1109,6 +1115,9 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   protected assertExecutionReady(sessionId: Id, purpose: MessagePurpose = "work", confirmedEarly?: readonly Id[]): void { this.executionValidation?.(sessionId, purpose, confirmedEarly); }
   protected assertCurrentMessage(sessionId: Id, itemId: Id, confirmedEarly?: readonly Id[]): void {
     const row = this.store.getItem(itemId);
+    // A delayed Codex echo can settle the original reply while a retry is still preparing.
+    if (row?.type === "user" && row.asyncAnswer && !row.delivery && row.raw?.itemId)
+      throw Object.assign(new Error("原答复已经送达，无需重新发送。"), { code: "conflict" });
     let reason = row?.type === "user" && row.delivery === "expired" ? row.deliveryReason || "这条消息已过期，不能重新发送。" : "";
     if (row?.type !== "user" || row.sessionId !== sessionId) reason = "这条待送消息已不存在或不属于当前会话。";
     if (!reason && this.dispatchValidation) {

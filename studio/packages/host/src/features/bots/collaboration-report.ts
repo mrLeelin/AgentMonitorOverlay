@@ -1,4 +1,4 @@
-import { botCanSeeProject, collaborationRoles, managementRoot, type ReleaseRequest, type Session, type TaskResult } from "@amo-studio/protocol";
+import { botCanSeeProject, checkingDelivery, collaborationRoles, managementRoot, type CollaborationDecisionTarget, type ReleaseRequest, type ResponsibilityChain, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { COLLABORATION_NOTICE_PREFIX } from "../../store/kv-keys.js";
 import { workOrder } from "../../store/work-order.js";
@@ -7,7 +7,9 @@ import { excerpt } from "../botdata/task-brief.js";
 import { assignmentFingerprint } from "./assignment.js";
 import type { CollaborationRun } from "./release-plan.js";
 
-type Host = FeatureHost<"bots"|"orchestration"|"taskPlans">;
+export type CollaborationReportHost = FeatureHost<"bots"|"orchestration"|"taskPlans"> & {
+  collaborationChain(taskId:string): ResponsibilityChain | undefined;
+};
 
 // This is a reminder only. In particular, a mention of an operation in free text is never a grant.
 export function missingDetails(request:ReleaseRequest) {
@@ -35,25 +37,71 @@ function delivery(result:TaskResult) {
   return excerpt(result.summary).slice(0,450)+"。验证记录："+excerpt(result.verification).slice(0,280);
 }
 
-// Reconcile persisted facts on startup and after transitions. The transcript item itself is the receipt,
-// so a crash cannot separate a delivery from its deduplication marker or leave a synthetic user instruction.
-export function reportCollaboration(host:Host, run:CollaborationRun, validate:()=>void) {
-  const {source,original,request,managerId,cards}=run;
-  const {store,orchestration}=host;
-  const receiptId=(event:unknown)=>"i-collaboration-"+request.operation+"-"+assignmentFingerprint(event);
-  // A shared lead can later receive unrelated work. A completed operation must not follow it.
-  if (run.queued || run.stopped || store.getItem(receiptId("done")) || !host.bots.localPeerTask(original) || workOrder(store,original) || isolatedOrderOwner(store,original)) return;
-  const chat=store.getSession(source), origin=store.getTask(original);
-  if (!chat || chat.archivedAt || chat.holderRetired || chat.writer!=="workbench" || chat.taskId!==original || !origin || origin.holderSwitch) return;
-  const workspace=store.getWorkspace(run.workspaceId);
+const reportId=(run:CollaborationRun,event:unknown)=>"i-collaboration-"+run.request.operation+"-"+assignmentFingerprint(event);
+
+/** A release run pins the authorization and the old chat. It cannot keep that chat subscribed after a transfer. */
+function currentSource(host:CollaborationReportHost,run:CollaborationRun) {
+  const {store}=host;
+  const {original,source,managerId}=run;
+  if (run.queued || run.stopped || !host.bots.localPeerTask(original) || workOrder(store,original) || isolatedOrderOwner(store,original)) return;
+  const chat=store.getSession(source), origin=store.getTask(original), workspace=store.getWorkspace(run.workspaceId);
+  if (!chat || chat.archivedAt || chat.holderRetired || chat.writer!=="workbench" || chat.taskId!==original ||
+      !workspace || workspace.archivedAt || !origin || origin.holderSwitch || origin.holderGeneration!==run.generation) return;
   if (origin.botId) {
     const bot=host.bots.bot(origin.botId);
-    if (!workspace || bot.workspaceId!==workspace.id || !botCanSeeProject(bot,workspace)) return;
-  } else if (origin.workspaceId!==run.workspaceId || (run.messageId && origin.holderGeneration!==run.generation)) return;
+    if (!bot.enabled || bot.workspaceId!==workspace.id || !botCanSeeProject(bot,workspace)) return;
+  } else if (origin.workspaceId!==run.workspaceId || chat.workspaceId!==run.workspaceId) return;
+  // Before creation there is only a dispatch error to report. Once a coordinator exists, resolve its own tree.
+  if (!managerId && origin.botId) return { chain:undefined };
+  if (managerId) {
+    const manager=store.getTask(managerId);
+    if (!manager?.lead || manager.archivedAt || manager.remote || manager.workspaceId!==workspace.id || manager.topicId!==run.topic ||
+        run.managerSession && host.orchestration.teamSession(managerId)!==run.managerSession) return;
+  }
+  const chain=host.collaborationChain(managerId ?? original);
+  if (!chain || chain.contact.unavailable) return;
+  const contact=chain.contact;
+  if (contact.kind==="bot") {
+    if (contact.id!==origin.botId || contact.sessionId!==source) return;
+  } else if (contact.kind!=="task" || contact.id!==original ||
+      (contact.sessionId ? contact.sessionId!==source : chain.rootId!==original || managerId && run.managerSession!==source)) return;
+  return {chain};
+}
+
+function decisionTarget(run:CollaborationRun,chain:ResponsibilityChain|undefined,decisionId:string):CollaborationDecisionTarget|null {
+  if (!chain || run.error || chain.rootId!==run.managerId || chain.nodes[0]?.column==="done" ||
+      (chain.contact.kind!=="bot" && chain.contact.kind!=="task")) return null;
+  const action=chain.actions.find(a=>a.taskId===run.managerId && a.request.kind==="decision" &&
+    a.request.decision.id===decisionId && a.request.decision.sessionId===run.managerSession && a.request.decision.createdAt>=run.authorizedAt);
+  return action ? {kind:chain.contact.kind,id:chain.contact.id,taskId:action.taskId,decisionId,revision:action.revision} : null;
+}
+
+/** Old notices have no stored grant. Resolve the same operation, source session, question and live responsibility path again. */
+export function collaborationDecision(host:CollaborationReportHost,run:CollaborationRun,itemId:string,decisionId:string) {
+  if (reportId(run,["decision",decisionId])!==itemId || host.store.getItem(reportId(run,"done"))) return null;
+  return decisionTarget(run,currentSource(host,run)?.chain,decisionId);
+}
+
+// Reconcile persisted facts on startup and after transitions. The transcript item itself is the receipt,
+// so a crash cannot separate a delivery from its deduplication marker or leave a synthetic user instruction.
+export function reportCollaboration(host:CollaborationReportHost, run:CollaborationRun, validate:()=>void) {
+  const {source,request,managerId,cards}=run;
+  const {store,orchestration}=host;
+  const receiptId=(event:unknown)=>reportId(run,event);
+  // A shared lead can later receive unrelated work. A completed operation must not follow it.
+  if (run.queued || run.stopped || store.getItem(receiptId("done"))) return;
+  let recipient:ReturnType<typeof currentSource>|null;
 
   function send(event:unknown, message:string, level:"info"|"warning"="info", collaborationDecisionId?:string) {
     const id=receiptId(event);
     if (store.getItem(id)) return;
+    // Most model updates have no new receipt. Resolve at most once for the pending notices of this synchronous pass.
+    if (recipient===undefined) recipient=currentSource(host,run) ?? null;
+    if (!recipient) return;
+    if (collaborationDecisionId) {
+      if (!decisionTarget(run,recipient.chain,collaborationDecisionId)) return;
+      try { validate(); } catch { return; }
+    }
     host.transaction(()=>{
       const createdAt=new Date().toISOString();
       const item=store.appendItem({id,sessionId:source,type:"notice",level,message,createdAt,...(collaborationDecisionId && {collaborationDecisionId})});
@@ -120,10 +168,12 @@ export function reportCollaboration(host:Host, run:CollaborationRun, validate:()
   const details=missingDetails(request);
   const stages=["stages",accepted.map(r=>r.id)];
   const followUp=details && !store.getItem(receiptId(stages)) ? "后续操作尚未执行。"+details : "";
-  if (linked && result.state==="accepted" && result.reviewedBy==="user" && (root.column==="done" || root.column==="review")) {
+  if (linked && checkingDelivery(result)) return;
+  if (linked && (result.state==="delivered" && root.column==="done" || result.state==="accepted" && result.reviewedBy==="user" && (root.column==="done" || root.column==="review"))) {
     const proof=[run.sha && "提交 "+run.sha, ...Object.values(run.proofs).map(p=>p.url && excerpt(p.url))].filter(Boolean).join(" · ");
     const pending=followUp && !store.getItem(receiptId(["review",result.id])) ? "。"+details : "";
-    return send("done",(details?"本次修复与验证已验收，后续操作未执行":"协作已完成")+" · "+delivery(result)+(proof?" · "+proof:"")+pending);
+    const label=result.state==="delivered" ? (details?"修复与验证已交付，后续操作未执行":"协作已交付") : (details?"本次修复与验证已验收，后续操作未执行":"协作已完成");
+    return send("done",label+" · "+delivery(result)+(proof?" · "+proof:"")+pending);
   }
   if (linked && result.state==="submitted" && root.column==="review") {
     if (store.getItem(receiptId(["review",result.id]))) return;

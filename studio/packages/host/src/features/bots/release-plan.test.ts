@@ -10,10 +10,12 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
+import { startHostServer } from "../../http/server.js";
 import { Store } from "../../store/store.js";
 import { readExecutionPolicy, relayExecutionLimit, saveExecutionPolicy } from "../../store/execution-policy.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { ReleasePlans, releaseRequest } from "./release-plan.js";
+import { ResponsibilitySnapshot } from "../responsibility/service.js";
 import * as ops from "./release-operations.js";
 import { missingDetails } from "./collaboration-report.js";
 
@@ -153,6 +155,7 @@ it("preserves the original release session and resumes it once after two accepte
   await idle(progress.managerId!);
   const review={acceptanceChecks:[{criterion:"核对回执",status:"verified" as const,detail:"两端已核对"}]};
   const submit=()=>host.orchestration.submit(store.listSessions({taskId:progress.managerId})[0]!.id,"已交付两个安装包","两端核对通过",review);
+  host.orchestration.setDeliveryMode(progress.managerId!, "strict");
   const first=submit();
   await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("待你验收"))).toHaveLength(1));
   expect(reports(store,source).some(m=>m.includes("协作已完成"))).toBe(false);
@@ -575,6 +578,85 @@ it("recovers a missed blocker only in the originating Bot chat and leaves approv
   await Promise.resolve();
   expect(reports(store,home.id)).toHaveLength(3);
 },30000);
+
+async function collaborationQuestion(base:Awaited<ReturnType<typeof setup>>,source:string) {
+  const {plan,host,store,idle}=base;
+  retryChat(store,source).send("修复解压问题并复核");
+  const receipt=await plan.propose(source,{jobs:retryJobs});
+  await host.taskPlans.startReady();
+  const worker=await idle(receipt.taskIds[0]!);
+  const managerId=(await plan.command(source,{action:"status",operation:receipt.operation}))!.managerId!;
+  const manager=await idle(managerId);
+  const question=host.collab.requestDecisionFromSession(manager,"这次先检查哪个文件？",["甲","乙"]);
+  const notice=()=>store.findItems(source,"notice").find(i=>i.type==="notice" && i.collaborationDecisionId===question.id);
+  await vi.waitFor(()=>expect(notice()).toBeDefined());
+  const itemId=notice()!.id;
+  const target=plan.decisionAtSource(itemId)!;
+  expect(target).toMatchObject({taskId:managerId,decisionId:question.id});
+  return {source,manager,managerId,worker,question,itemId,target};
+}
+
+it("retires only the transferred collaboration's chat notices, even on recovery and a late HTTP answer",async()=>{
+  const base=await setup(), {host,request,store,source,plan}=base;
+  const home=await host.bots.home(request.members.publish);
+  const first=await collaborationQuestion(base,home.id);
+  const second=await collaborationQuestion(base,source);
+  expect(first.target).toMatchObject({kind:"bot",id:request.members.publish});
+  expect(second.target).toMatchObject({kind:"task",id:base.task.id});
+  const token=randomUUID();
+  const http=await startHostServer({service:host,token,allowedOrigins:[]});
+  const headers={authorization:"Bearer "+token,connection:"close","content-type":"application/json"};
+  const target=async(itemId:string)=>(await fetch(http.url+"/api/responsibility/collaboration/"+itemId+"/decision",{headers})).json();
+  const reply=(row:typeof first,noticeId=row.itemId)=>fetch(http.url+"/api/responsibility/"+row.target.kind+"/"+row.target.id+"/respond",{
+    method:"POST",headers,body:JSON.stringify({taskId:row.managerId,revision:row.target.revision,collaborationNoticeId:noticeId,response:{kind:"decision",answer:"甲"}})
+  });
+  try {
+    expect(await target(first.itemId)).toEqual(first.target);
+    const before=reports(store,home.id);
+    const chain=host.collaborationChain(first.managerId)!;
+    new ResponsibilitySnapshot(host).transfer(first.managerId,chain.transfer!.revision,{kind:"task",id:first.managerId},"以后在根任务决定");
+    const next=host.collab.requestDecisionFromSession(first.manager,"转交后的新问题",[]);
+    host.publish({type:"session.upserted",session:store.updateSession(first.worker,{status:"awaiting-approval"})});
+    new ReleasePlans(host).observe();
+    await Promise.resolve();
+    expect(reports(store,home.id)).toEqual(before);
+    expect(store.findItems(home.id,"notice").some(i=>i.type==="notice" && i.collaborationDecisionId===next.id)).toBe(false);
+    expect(host.collaborationChain(first.managerId)?.actions.some(a=>a.request.kind==="decision" && a.request.decision.id===next.id)).toBe(true);
+    expect(await target(first.itemId)).toBeNull();
+    expect((await reply(first)).status).toBe(409);
+    expect(store.getDecision(first.question.id)?.state).toBe("open");
+    expect(await target(second.itemId)).toEqual(second.target);
+    expect((await reply(second,first.itemId)).status).toBe(409);
+    expect((await reply(second)).ok).toBe(true);
+    expect(store.getDecision(second.question.id)?.answer).toBe("甲");
+    expect(plan.decisionAtSource(second.itemId)).toBeNull();
+    expect((await reply(second)).status).toBe(409);
+  } finally { await http.close(); }
+},30000);
+
+it.each(["project","coordinator"] as const)("keeps a collaboration receipt as history after a %s change",async change=>{
+  const base=await setup(), {host,request,store,plan,project}=base;
+  const home=await host.bots.home(request.members.publish);
+  const before=await collaborationQuestion(base,home.id);
+  const messages=reports(store,home.id);
+  let current=before.manager;
+  if (change==="project") host.projects.updateWorkspace(project.id,{allowedBotIds:[request.members.fix,request.members.git]});
+  else {
+    const original=store.getSession(before.manager)!;
+    store.archiveSubtree(before.manager);
+    const next=store.createSession({...original,id:undefined,runtimeRef:"replacement-thread"});
+    store.setKv("codex-lead-readonly:"+next.id,next.runtimeRef!);
+    expect(host.orchestration.teamSession(before.managerId)).toBe(next.id);
+    current=next.id;
+  }
+  host.collab.requestDecisionFromSession(current,"失效来源的新问题",[]);
+  new ReleasePlans(host).observe();
+  await Promise.resolve();
+  expect(plan.decisionAtSource(before.itemId)).toBeNull();
+  expect(store.getDecision(before.question.id)?.state).toBe("open");
+  expect(reports(store,home.id)).toEqual(messages);
+},30000);
+
 function retryChat(store:Store,sessionId:string) {
   const item=()=>({id:randomUUID(),sessionId,createdAt:new Date().toISOString()});
   return {
@@ -813,6 +895,11 @@ it("enforces acceptance and limits a general sequence to the requested work",asy
   const verified=host.orchestration.submit(next,"完成复核","已核实",checks);
   host.orchestration.review(manager,verified.id,true,"通过");
   await idle(result.managerId!);
+  const originalId = store.getSession(source)!.taskId!;
+  const linked = new ResponsibilitySnapshot(host).view("task", originalId).chains.find(c => c.rootId === result.managerId);
+  expect(linked?.origin).toMatchObject({ kind: "task", id: originalId, sessionId: source });
+  expect(linked?.nodes.map(n => n.id)).toEqual([result.managerId, first, second]);
+  host.orchestration.setDeliveryMode(result.managerId!, "strict");
   const firstReport=host.orchestration.submit(manager,"分析报告","已检查",checks);
   await vi.waitFor(()=>expect(reports(store,source).filter(m=>m.includes("待你验收"))).toHaveLength(1));
   host.orchestration.reviewByUser(result.managerId!,firstReport.id,false,"请补充文件名");

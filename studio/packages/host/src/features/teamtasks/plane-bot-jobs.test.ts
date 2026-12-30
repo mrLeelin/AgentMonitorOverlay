@@ -1,4 +1,5 @@
 import { TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
+import { ResponsibilitySnapshot, respondAtEntry } from "../responsibility/service.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1183,6 +1184,14 @@ it("claims a new Plane item once and gives the accepting Bot its own topic and l
   const [first, duplicate] = await Promise.all([jobs.intake(itemId, { ...request, topicId: unrelated.id }), jobs.intake(itemId, request)]);
   expect(first).toMatchObject({ manualIntake: true, useWorktree: true, mode: "managed", state: "executing", taskId: null, rootTaskId: expect.any(String) });
   expect(duplicate.rootTaskId).toBe(first.rootTaskId);
+  const responsibility = new ResponsibilitySnapshot(host);
+  const entry = responsibility.view("task", first.rootTaskId!).chains[0]!;
+  expect(entry.origin).toMatchObject({ kind: "order", id: first.jobId, itemId, sessionId: first.botSessionId });
+  expect(responsibility.view("order", first.jobId!).chains[0]?.rootId).toBe(first.rootTaskId);
+  expect(entry.mode).toBeUndefined();
+  expect(entry.followUp).toBeUndefined();
+  expect(entry.transfer).toBeUndefined();
+  expect(() => host.orchestration.setDeliveryMode(first.rootTaskId!, "auto")).toThrow("仅本地");
   expect(() => host.orchestration.setDeliveryMode(first.rootTaskId!, "delivery")).toThrow("仅本地");
   expect(() => host.orchestration.completeManually(first.rootTaskId!, "old")).toThrow("正式验收");
   expect(first.topicId).not.toBe(unrelated.id);
@@ -1313,6 +1322,94 @@ it("checks Plane intake preferences again before reserving a new job", async () 
   saveIntakePreference(true);
   expect(await jobs.intake(itemId, request)).toMatchObject({ state: "executing", rootTaskId: expect.any(String) });
   await host.botLeads.flush();
+});
+
+it("keeps a lead's one-time operation actionable after its turn and separate from the external requester's question", async () => {
+  const { host, store, servers, request, jobs, writes } = prepare(undefined, undefined, false);
+  const sync = vi.spyOn(host.teamTasks.board, "syncPlaneBotQuestion").mockResolvedValue({ reply: null, reviewer: { id: "us_requester", name: "发起人" } });
+  const proposed = new Set<string>();
+  servers.fakes.set("test", await startFakeAppServer({ script: async ctx => {
+    if (!ctx.userText.includes("【猩球机器人接单】")) return ctx.agentMessage("收到。");
+    const session = await vi.waitFor(() => {
+      const s = store.listSessions().find(s => s.runtimeRef === ctx.thread.id);
+      expect(s?.status).toBe("running");
+      return s!;
+    }, waitOptions);
+    const tool = amoToolsFor(host, { sessionId: session.id }).find(t => t.name === "lead_operation")!;
+    for (let i = 0; i < 2; i++) {
+      const result = await tool.run({ action: "browser", url: "http://127.0.0.1:47984/private-check" });
+      expect(result.isError).toBeFalsy();
+      proposed.add(JSON.parse(result.content[0]!.text).itemId);
+    }
+    await ctx.agentMessage("已提交申请。");
+  } }));
+  const first = await jobs.intake(itemId, request), second = await jobs.intake(otherItemId, request);
+  await host.botLeads.flush();
+  const lead = (job: typeof first) => host.botLeads.currentTerm(job.rootTaskId!)!.sessionId!;
+  const actions = (job: typeof first) => new ResponsibilitySnapshot(host).view("order", job.jobId!).chains[0]!.actions;
+  await vi.waitFor(() => {
+    for (const job of [first, second]) {
+      expect(store.getSession(lead(job))?.status).toBe("idle");
+      expect(actions(job)).toMatchObject([{ request: { kind: "operation" } }]);
+    }
+  }, waitOptions);
+  expect(proposed.size).toBe(2);
+  const pending = await jobs.attention();
+  expect(pending).toHaveLength(2);
+  for (const job of [first, second]) {
+    expect(pending.find(row => row.id === job.jobId)).toMatchObject({ state: "awaiting-user", pendingOperation: true, botSessionId: job.botSessionId });
+    expect(store.findItems(lead(job), "user", { messagePurpose: "work" })).toHaveLength(1);
+    expect((await jobs.forItem(job.itemId))?.requests).toBeUndefined();
+  }
+  expect(JSON.stringify(pending)).not.toContain("private-check");
+  const external = host.collab.requestDecisionFromSession(lead(first), "目标尺寸", ["宽", "窄"], "内部说明", "plane-requester");
+  await host.teamTasks.planeQuestions.refresh();
+  expect(store.getDecision(external.id)?.planeDelivery?.state).toBe("posted");
+  expect(JSON.stringify(sync.mock.calls)).not.toMatch(/private-check|内部说明/);
+  const notice = async (job: typeof first) => (await jobs.attention()).find(row => row.id === job.jobId);
+  expect((await notice(first))?.awaitingRequester).toBeUndefined();
+  const op = actions(first)[0]!;
+  const decline = (job: typeof first) => respondAtEntry(host, "order", job.jobId!, op.taskId, op.revision, { kind: "operation", decision: "decline" });
+  await expect(decline(second)).rejects.toThrow("变化");
+  const events = vi.fn();
+  host.on("event", events);
+  await decline(first);
+  expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: "plane.bot.changed", rootTaskId: first.rootTaskId }));
+  host.off("event", events);
+  await expect(decline(first)).rejects.toThrow("变化");
+  expect(await notice(first)).toMatchObject({ state: "awaiting-user", awaitingRequester: true });
+  expect((await notice(first))?.pendingOperation).toBeUndefined();
+  expect((await notice(second))?.pendingOperation).toBe(true);
+  expect(actions(first)).toHaveLength(0);
+  expect(store.getDecision(external.id)?.state).toBe("open");
+  expect(writes).toEqual([]);
+}, 25_000);
+
+it("refreshes the order when a nested lead's pending operation expires without a session transition", async () => {
+  const { host, store, servers, request, jobs, workspace } = prepare(undefined, undefined, false);
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("已查看。") }));
+  const job = await jobs.intake(itemId, request);
+  await host.botLeads.flush();
+  const sub = store.createTask({ title: "下级主控", workspaceId: workspace.id, topicId: job.topicId, managerTaskId: job.rootTaskId, lead: true });
+  const session = store.createSession({ taskId: sub.id, topicId: null, workspaceId: workspace.id, runtime: "codex",
+    profileId: "test", kind: "main", parentId: null, title: "子主控", status: "idle", runtimeRef: null, writer: "workbench" });
+  const item = store.appendItem({ type: "notice", id: "nested-op", level: "info", message: "待确认", sessionId: session.id, createdAt: new Date().toISOString(),
+    leadOperation: { action: "browser", state: "pending", taskId: sub.id, cwd: workspace.path, scope: "scope", version: "one", url: "http://127.0.0.1:47984/private" } });
+  const events = vi.fn();
+  host.on("event", events);
+  host.publish({ type: "item.appended", item });
+  expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: "plane.bot.changed", rootTaskId: job.rootTaskId }));
+  expect(await jobs.attention()).toMatchObject([{ state: "awaiting-user", requestTaskIds: [sub.id], pendingOperation: true }]);
+  events.mockClear();
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+  try { host.publish({ type: "item.updated", item }); } finally { now.mockRestore(); }
+  expect(store.getItem(item.id)).toMatchObject({ leadOperation: { state: "expired" } });
+  expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: "plane.bot.changed", rootTaskId: job.rootTaskId }));
+  host.off("event", events);
+  const [cleared] = await jobs.attention();
+  expect(cleared?.pendingOperation).toBeUndefined();
+  expect(cleared?.requestTaskIds).toBeUndefined();
+  expect(cleared?.state).toBe("executing");
 });
 
 it("holds a Plane lead while its question is open and resumes it with the original requester's reply", async () => {

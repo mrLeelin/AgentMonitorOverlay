@@ -77,6 +77,8 @@ export interface PendingQuestion {
   itemId: Id;
   profileId: string;
   requestId: ServerRequest["id"];
+  threadId: string;
+  client: CodexRpcClient;
   questions: QuestionPrompt[];
 }
 
@@ -84,6 +86,8 @@ export type ThreadLike = { id: string; forkedFromId?: string | null; parentThrea
 
 export const ELICITATION = "mcpServer/elicitation/request";
 export const USER_INPUT = "item/tool/requestUserInput";
+/** Tied to one durable user row, even across a timed-out RPC or observer handover. */
+export const ASYNC_ANSWER_CLIENT = "i-async-answer-";
 export const isApprovalMethod = (method: string) => method.endsWith("requestApproval") || method === "applyPatchApproval" || method === "execCommandApproval" || method === ELICITATION;
 
 export const approvalKey = (sessionId: Id, approvalId: string) => `${sessionId}:${approvalId}`;

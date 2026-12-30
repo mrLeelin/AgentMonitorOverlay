@@ -1,4 +1,4 @@
-import { planeTicketChatId, planeTicketChatJobId, type Id, type Session } from "@amo-studio/protocol";
+import { gorillaProjectFromSource, planeTicketChatId, planeTicketChatJobId, type Id, type ResponsibilityEntry, type Session } from "@amo-studio/protocol";
 import type { Store } from "./store.js";
 
 // Keep historical worker and ticket chat identities independent from live platform services.
@@ -16,6 +16,17 @@ export function orderWorkerWorkspaceId(store: Store, taskId: Id): Id | undefined
 }
 
 export const ORDER_CHAT_INSTRUCTION = "plane-ticket-instruction:";
+
+/** Intake is authoritative even before a plan is approved. A personal assignment must never supersede an order. */
+export function orderContacts(store: Store) {
+  const entries = new Map<Id, ResponsibilityEntry>();
+  for (const row of store.db.prepare("SELECT id,item_id,source,root_task_id,task_id FROM plane_bot_jobs WHERE root_task_id IS NOT NULL OR task_id IS NOT NULL").all()) {
+    const order: ResponsibilityEntry = { kind: "order", id: String(row.id), itemId: String(row.item_id), projectId: gorillaProjectFromSource(String(row.source)) ?? undefined };
+    if (row.root_task_id) entries.set(String(row.root_task_id), order);
+    if (row.task_id) entries.set(String(row.task_id), order);
+  }
+  return entries;
+}
 
 /** The ticket chat lives on the Bot's own task, outside the execution topic. */
 export function orderChatForRoot(store: Store, taskId: Id): Session | undefined {

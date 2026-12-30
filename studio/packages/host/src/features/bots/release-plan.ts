@@ -1,4 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
+import { collaborationContact, rememberContact } from "../../store/responsibility.js";
 import { workActivitySnapshot } from "./work-activity.js";
 import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { taskExecutionPermission, taskExecutionNetworkAccess } from "../../store
 import { bindRelayExecution, currentTightenEpoch, originatingLimit, relayExecutionLimit, relayExecutionStamp } from "../../store/execution-policy.js";
 import { botsEnabled } from "../botdata/data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
-import { missingDetails, reportCollaboration } from "./collaboration-report.js";
+import { collaborationDecision, missingDetails, reportCollaboration, type CollaborationReportHost } from "./collaboration-report.js";
 import { releaseCheckout, executeGit, executeRelease, snapshot, type OperationState } from "./release-operations.js";
 
 const key = "bots.release-plans";
@@ -84,7 +85,7 @@ type Run = OperationState & {
   sourceManager?:string|null; sourceStamp?:string; managerStamp?:string; attachedStamp?:string;
 };
 export type CollaborationRun = Run;
-type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases"|"sharedContext"|"orchestration">;
+type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases"|"sharedContext"|"orchestration"> & CollaborationReportHost;
 export class ReleasePlans {
   private active = new Set<string>();
   private scheduled = false;
@@ -478,6 +479,19 @@ export class ReleasePlans {
     // A reopened task can still jump to its latest collaboration in another session.
     return runs.filter(r=>r.source===sessionId || r===runs.at(-1)).map(r=>this.view(r));
   }
+  decisionAtSource(itemId:string) {
+    const item=this.store.getItem(itemId);
+    if (item?.type!=="notice" || !item.collaborationDecisionId || this.host.stopping) return null;
+    const run=this.all().find(r=>r.source===item.sessionId && itemId.startsWith("i-collaboration-"+r.request.operation+"-"));
+    if (!run || run.queued || run.error || run.stopped) return null;
+    try {
+      this.valid(run);
+      return collaborationDecision(this.host,run,itemId,item.collaborationDecisionId);
+    } catch (error) {
+      if (error instanceof HostError) return null;
+      throw error;
+    }
+  }
   async command(sessionId:string, raw:Record<string,unknown>, person?:ChatRequest):Promise<ReleaseProgress|null> {
     const {session,source}=this.origin(sessionId);
     const related = this.all().reverse().find(r=>(r.source===sessionId || !source.botId && r.original===source.id || r.managerId===source.id || Object.values(r.cards).includes(source.id)) &&
@@ -617,10 +631,11 @@ export class ReleasePlans {
       if (!run.managerId) {
         const result = await this.host.tasks.createTask({workspaceId,topicId:run.topic,lead:true,leadMode:"local",leadWorktree:isolate,
           title:"协作 · "+original.title.slice(0,45),
-          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。"+reminder+
+          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最后复核原始要求并提交总交付。"+reminder+
             (request.jobs ? "按分配的工作目录核对。版本变化用 git_history(operation=status) 对照改动；目录仍在变化时先说明阻塞和已确认的证据，等变更稳定后集中补验，不要反复退回同一张卡。" : "")+"原任务 "+original.id}
         },task=>{
           this.checkExecution(run);
+          rememberContact(this.store,task.id,collaborationContact(this.store,original,session.id));
           bindRelayExecution(this.store,run.original,task.id,undefined,run.source);
           freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId));
           run.managerId=task.id;

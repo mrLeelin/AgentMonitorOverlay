@@ -106,7 +106,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     const root = managementRoot(id => service.store.getTask(id), f.task.id);
     if (!root && isOrderWorker(service.store, f.task.id)) lines.push("- 工单执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 提交原单验收。");
     else if (chatOnly) lines.push("- 这是独立普通任务，直接在原会话回复成果和验证情况，由用户查看后移到完成。不要调用 task_submit_result。");
-    else if (!root && independentBotWork(f.task)) lines.push("- 这是机器人独立执行的任务。完成后用 task_submit_result 提交结果、验证证据和逐项检查，等用户验收。不要自己通过或改成已完成。");
+    else if (!root && (independentBotWork(f.task) || f.task.personalReview)) lines.push("- 这是独立交付任务。按最初要求逐项核对，用 task_submit_result 提交结果、验证证据和逐项检查，后续由 Studio 按本人设置处理。不要自己通过或改成已完成。");
     const plane = root ? workOrder(service.store, root.id) : undefined;
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
@@ -121,7 +121,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead") {
         if (plane) lines.push("- " + gitGuidance(plane));
-        lines.push("- 主控只管理、调查和验收。用 git_history 查看改动，lead_operation 可申请独立 Chrome 网页核验或逐项申请 Git 操作。推送另行授权。用 status 查回执，不能把提案视为已完成。");
+        lines.push("- 主控只管理、调查和验收。用 git_history 查看改动，lead_operation 可申请独立 Chrome 网页核验或逐项申请 Git 操作。推送另行授权。用 status 查回执，要求变化时用 withdraw 撤回原会话尚未处理的申请，不能把提案视为已完成。");
         lines.push("- 需要二级主控时，派工填 lead: true 即可启动本地只读主控；可以指定模型，省略时沿用当前模型渠道和型号。需要指定某个机器人带队时才填 leadBotId，可用 task_lead_bots 查询。");
       }
       if (f.role === "lead" && f.task.leadMode !== "local") {
@@ -139,7 +139,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
         for (const { id, name, purpose, preferred } of holders.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${preferred ? "群内优先 · " : ""}${oneLine(purpose, 80)}`);
         if (holders.length > 8) lines.push(`  共 ${holders.length} 个，完整名单见 task_bots。`);
       }
-      if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付用 task_submit_result 提交给用户，保持待审阅。由用户在 Studio 验收或退回，交付模式也允许用户手动完成。手动完成不计为验收通过。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
+      if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" :
+        "- 最终交付前按原始要求逐项核对，先补齐能自行验证的条件。用 task_submit_result 提交并结束本轮。需要本人验收或外部工单时按原规则等待处理，其他本地工作由 Studio 复核后完成交付。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
       if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
       else {

@@ -145,7 +145,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
       options.beforeDispatch?.();
       this.checkAccess(session.taskId, this.writable(sessionId).options, options.purpose);
       if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
-      const item = this.appendItem(sessionId, { type: "user", text, delivery: live.inflight ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) }, { method: live.inflight ? "user/queued" : "user", ...live.transcript.turnRef() });
+      const item = this.appendItem(sessionId, { type: "user", text, delivery: live.inflight ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) }, { method: live.inflight ? "user/queued" : "user", ...live.transcript.turnRef() });
       const queued: Queued = { itemId: item.id, text, images: blocks, stopVersion, beforeDispatch: options.beforeDispatch, confirmedEarly: options.confirmedEarly };
       if (live.inflight) {
         live.queue.push(queued);

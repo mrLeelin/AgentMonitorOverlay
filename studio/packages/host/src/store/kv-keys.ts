@@ -59,6 +59,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "task.botGroupHint:", scope: "task", owner: "features/botdata/team-choice.ts", what: "主控优先人选，仅保留群编号和当时的成员编号，查询时核对当前资格" },
   { key: "task.experienceBindings:", scope: "task", owner: "features/botdata/experience.ts", what: "按卡保存本人确认的项目经验版本及实际收到的会话编号" },
   { key: "task.delivery-mode:", scope: "task", owner: "features/tasks/service.ts", what: "本地任务的交付或严格验收模式，按负责人类型隔离" },
+  { key: "task.responsibility:", scope: "task", owner: "store/responsibility.ts", what: "最初交办入口及本人指定的后续联系入口，独立于持卡和执行权限" },
+  { key: "task.responsibility-input:", scope: "task", owner: "features/responsibility/follow-up.ts", what: "追加到原责任人的本人消息，按提交版本防止重复送达" },
   { key: "task.routing-group:", scope: "task", owner: "store/store.ts", what: "任务指定的主控派工组" },
   { key: "task.canvas-center:", scope: "task", owner: "features/tasks/service.ts", what: "从画布存入待办时选中的位置，开工或换专题后清除" },
   { key: "task.note-receipt:", scope: "task", owner: "features/tasks/service.ts", what: "便签选区创建普通待办的操作编号和内容摘要" },

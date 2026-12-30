@@ -616,6 +616,8 @@ it("keeps one group card across 13 managed children and 34 submissions, includin
     } else expect(uses()).toHaveLength(0);
     for (let n = 1; n <= rounds[i]!; n++) {
       const final = n === rounds[i];
+      // The mock receives turn/start before the Host receives turn/started. The prior "idle" isn't a receipt for this return.
+      const previousTurn = store.latestWorkTurn(worker.id)?.id;
       const result = orchestration.submit(worker.id, titles[i] + " 第 " + n + " 版", "核对了本轮记录", {
         acceptanceChecks: [{ criterion: i ? "本项要求" : practice.check, status: "verified", detail: i ? "样例逐项通过" : "连射散布扩大，停火已收束" }],
         ...(!i && final ? { practiceUses: [{ ...practiceRef(practice), applied: "沿用散布变化", checkIndex: 0 }] } : {}),
@@ -626,6 +628,9 @@ it("keeps one group card across 13 managed children and 34 submissions, includin
         // A synchronous resubmission would expire the return notice without exercising delivery.
         await vi.waitFor(() => {
           expect(turns(worker.id).some(t => t.includes("直属主控退回交付") && t.includes(result.id))).toBe(true);
+          const settled = store.latestWorkTurn(worker.id);
+          expect(settled?.id).not.toBe(previousTurn);
+          expect(settled?.state).toBe("completed");
           expect(store.getSession(worker.id)?.status).toBe("idle");
         }, { timeout: 8000 });
       }
@@ -640,6 +645,8 @@ it("keeps one group card across 13 managed children and 34 submissions, includin
   expect(history.filter(row => row.state === "returned")).toHaveLength(21);
   expect(children.filter(id => store.getTask(id)?.column === "done")).toHaveLength(13);
   expect(orchestration.results(old.id)).toHaveLength(0);
+  expect(host.tasks.deliveryMode(store.getTask(taskId)!)?.mode).toBe("auto");
+  orchestration.setDeliveryMode(taskId, "strict");
   const total = orchestration.submit(manager, "汇总十三项成果", "逐项核对最终版", {
     acceptanceChecks: [{ criterion: "分项验收", status: "verified", detail: "已验收十三项" }],
   });

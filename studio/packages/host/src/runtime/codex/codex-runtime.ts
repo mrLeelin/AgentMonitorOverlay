@@ -35,7 +35,7 @@ import { CodexEvents } from "./events.js";
 import { composeHandoffContext } from "@amo-studio/protocol";
 import { applyModelPrefs, fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { fallbackQueue, startWithFailover } from "./failover.js";
-import { newSessionState, type CodexCore, type SessionState } from "./state.js";
+import { ASYNC_ANSWER_CLIENT, newSessionState, type CodexCore, type SessionState } from "./state.js";
 import type { SessionGoal, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { RpcError } from "./rpc-client.js";
 import { codexReplyOnly } from "./reply-only.js";
@@ -552,6 +552,40 @@ export abstract class CodexRuntime extends RuntimeBase {
     return this.withGoalMutation(sessionId, () => this.sendUnlocked(sessionId, text, images, extra, options, again));
   }
 
+  /** An uncertain reply cannot be retried on the strength of a local "unsent" label. The native
+   * history must either confirm the exact message or be complete and idle before a retry. */
+  private async checkAnswerRetry(handle: CodexServerHandle, session: Session, rowId: Id) {
+    const row = this.store.getItem(rowId);
+    if (row?.type !== "user" || !row.asyncAnswer?.clientId) return;
+    const { clientId, threadId, itemId } = row.asyncAnswer;
+    const changed = () => Object.assign(new Error("暂时无法确认原答复是否送达，请核对原会话，未重复发送。"), { code: "conflict" });
+    const delivered = () => Object.assign(new Error("原答复已经送达，无需重新发送。"), { code: "conflict" });
+    if (!row.delivery && row.raw?.itemId) throw delivered();
+    if (row.sessionId !== session.id || clientId !== ASYNC_ANSWER_CLIENT + rowId || threadId !== session.runtimeRef || row.delivery === "expired") throw changed();
+    const { thread } = await handle.client.request("thread/read", { threadId, includeTurns: true },
+      { timeoutMs: Math.min(handle.client.defaultTimeoutMs || 5000, 5000) }).catch(() => { throw changed(); });
+    const current = this.writable(session.id);
+    if (current.runtimeRef !== threadId || current.profileId !== session.profileId || thread.id !== threadId) throw changed();
+    for (const turn of thread.turns) {
+      const echo = turn.items.find(i => i.type === "userMessage" && i.clientId === clientId);
+      if (echo) {
+        this.events.confirmAsyncAnswer(current, turn.id, echo.id, clientId);
+        throw delivered();
+      }
+    }
+    const question = this.store.getItem(itemId);
+    if (question?.type !== "question" || question.state !== "pending" || question.sessionId !== session.id ||
+        thread.status.type !== "idle" || !thread.turns.some(t => t.id === question.raw?.turnId) ||
+        thread.turns.some(t => t.itemsView !== "full" || t.status === "inProgress")) throw changed();
+  }
+
+  /** Only a request that passed every local check can have an uncertain native receipt. */
+  private recordAnswerAttempt(clientId?: Id | null) {
+    if (!clientId?.startsWith(ASYNC_ANSWER_CLIENT)) return;
+    this.updateItem(clientId.slice(ASYNC_ANSWER_CLIENT.length), item => item.type === "user" && item.asyncAnswer && !item.asyncAnswer.clientId
+      ? { ...item, asyncAnswer: { ...item.asyncAnswer, clientId } } : item);
+  }
+
   private async sendUnlocked(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions, again?: Id): Promise<{ mode: "start" | "steer" }> {
     if (this.state.get(sessionId)?.failover?.preparing) throw Object.assign(new Error("正在切换备用渠道，请稍后再发。"), { code: "conflict" });
     let session = this.writable(sessionId);
@@ -559,6 +593,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     this.checkGoalPurpose(session, options.purpose);
     if (session.runtimeRef) this.requireLeadThread(session, true);
     const handle = await this.handleFor(session.profileId, session);
+    if (again && options.asyncAnswer?.clientId) await this.checkAnswerRetry(handle, session, again);
     if (this.exclusiveTurn(sessionId)) throw Object.assign(new Error("Codex 正在压缩上下文或审阅代码，请等这一轮结束后再发。"), { code: "conflict" });
     // A different thread on the same profile may have reattached this one while
     // it was paused. Refresh only this idle thread if its cached catalog is stale.
@@ -654,21 +689,29 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
     const input: codex.v2.UserInput[] = [...(text ? [{ type: "text" as const, text, text_elements: [] }] : []), ...images.map((a) => ({ type: "localImage" as const, path: a.path })), ...extra, ...mentioned];
     if (!session.title) this.updateSession(sessionId, { title: (text || "图片").slice(0, 60) });
-    // The person's next message is the answer to request_user_input_async (the card, or typed by hand) — theirs only
-    // (2026-11-17): one the inbox brought from an agent or Studio closed the card as answered while nobody had.
-    if (!again || personsMessage(this.store.getItem(again))) this.asks.closeAsync(sessionId);
+    // An explicit card answer belongs to one question and waits for its own native receipt. Ordinary
+    // typed messages retain their existing meaning. A system notification cannot answer for the person.
+    const previous = again ? this.store.getItem(again) : undefined;
+    const asyncAnswer = previous?.type === "user" ? previous.asyncAnswer : options.asyncAnswer;
+    if (previous?.type === "user" && asyncAnswer && !previous.delivery && previous.raw?.itemId)
+      throw Object.assign(new Error("原答复已经送达，无需重新发送。"), { code: "conflict" });
+    if (!asyncAnswer && (!again || personsMessage(previous))) this.asks.closeAsync(sessionId);
+    const binding = {
+      ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}),
+      ...(asyncAnswer ? { asyncAnswer } : {}),
+    };
     const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     let row = again;
     const steerTurn = st.activeTurnId;
     if (steerTurn) {
       delete st.failover;
       // Studio's row from the start; Codex echoes the id back with the message once it read it (events.ts).
-      const clientId = randomUUID();
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...binding, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: steerTurn }).id;
       }
+      const clientId = asyncAnswer ? ASYNC_ANSWER_CLIENT + row : randomUUID();
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
       try {
@@ -690,6 +733,7 @@ export abstract class CodexRuntime extends RuntimeBase {
         if (latest.runtimeRef !== session.runtimeRef || latest.profileId !== session.profileId || this.staleThreadPolicy(handle, latest)) {
           throw Object.assign(new Error("当前回合仍在使用旧权限，请等回合结束后重试。"), { code: "conflict" });
         }
+        this.recordAnswerAttempt(clientId);
         await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: steerTurn, input, clientUserMessageId: clientId });
         // An async question answered while its turn still runs: the session runs again (unless something else waits).
         if (this.store.getSession(sessionId)?.status === "awaiting-answer") this.asks.afterAnswer(sessionId);
@@ -709,9 +753,9 @@ export abstract class CodexRuntime extends RuntimeBase {
       }
     }
     // A row shown already goes with an id, so its echo settles it rather than adding another.
-    if (!row && (options.fromPerson || options.communication)) row = this.appendItem(sessionId, { type: "user", text, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.communication ? { communication: options.communication } : {}), messagePurpose: options.purpose ?? "work",
+    if (!row && (options.fromPerson || options.communication)) row = this.appendItem(sessionId, { type: "user", text, ...binding, ...(options.fromPerson ? { fromPerson: true } : {}), ...(options.desktopInput ? { desktopInput: true as const } : {}), ...(options.communication ? { communication: options.communication } : {}), messagePurpose: options.purpose ?? "work",
       ...(images.length ? { images: images.map((a) => ({ id: a.id, path: a.path })) } : {}), delivery: "waiting" }, { method: "user" }).id;
-    const clientId = row ? randomUUID() : undefined;
+    const clientId = row ? asyncAnswer ? ASYNC_ANSWER_CLIENT + row : randomUUID() : undefined;
     if (row && clientId) {
       st.sent.set(clientId, { itemId: row, kind: "start", input });
     }
@@ -733,11 +777,11 @@ export abstract class CodexRuntime extends RuntimeBase {
         const bot = await this.pendingBotContext(sessionId);
         checkDispatch();
         this.checkBotHome(sessionId);
-        if (row) setDelivery(row, undefined);
+        if (row) setDelivery(row, asyncAnswer ? "waiting" : undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
         const outbound = bot ? [...input, { type: "text" as const, text: bot.text, text_elements: [] }] : input;
         const current = this.requireSession(sessionId);
-        const queue = prefs?.failover && purpose === "work" && this.canFailover(current) ? fallbackQueue(this.options.profiles, prefs, current.profileId) : [];
+        const queue = !asyncAnswer && prefs?.failover && purpose === "work" && this.canFailover(current) ? fallbackQueue(this.options.profiles, prefs, current.profileId) : [];
         const send = (key?: string) => this.requestTurn(handle, current, purpose, { threadId, input: outbound, ...(key ? { clientUserMessageId: key } : {}), ...this.turnOptions(current, purpose, row), ...tier });
         if (!queue.length) {
           await send(clientId);
@@ -833,6 +877,11 @@ export abstract class CodexRuntime extends RuntimeBase {
       }
     } catch (err) {
       if (row && clientId) {
+        // A native echo is stronger evidence than a lost turn/start response. Do not offer a second send.
+        if (asyncAnswer && !st.sent.has(clientId)) {
+          const message = this.store.getItem(row);
+          if (message?.type === "user" && !message.delivery && message.raw?.itemId) return { mode: "start" };
+        }
         st.sent.delete(clientId);
         setDelivery(row, "unsent");
       }
@@ -1007,7 +1056,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const item = this.store.getItem(itemId);
     if (item?.type !== "user" || item.sessionId !== sessionId) throw Object.assign(new Error(`message ${itemId} not found`), { code: "not_found" });
     if (item.delivery !== "unsent" && item.delivery !== "held") return { mode: this.sessionState(sessionId).activeTurnId ? "steer" : "start" };
-    return this.send(sessionId, item.text, images, [], { ...options, purpose: item.messagePurpose ?? options.purpose }, itemId);
+    return this.send(sessionId, item.text, images, [], { ...options, purpose: item.messagePurpose ?? options.purpose, asyncAnswer: item.asyncAnswer }, itemId);
   }
 
   /**
@@ -1074,7 +1123,8 @@ export abstract class CodexRuntime extends RuntimeBase {
     if (!left.length) return false;
     const lost = (from: number, reason?: string) => {
       for (const [, m] of left.slice(from)) {
-        this.updateItem(m.itemId, (it) => (it.type === "user" ? { ...withDelivery(it, "unsent"), ...(reason ? { deliveryReason: reason } : {}) } : it));
+        this.updateItem(m.itemId, (it) => it.type === "user" && !(it.asyncAnswer && !it.delivery && it.raw?.itemId)
+          ? { ...withDelivery(it, "unsent"), ...(reason ? { deliveryReason: reason } : {}) } : it);
       }
     };
     const session = this.store.getSession(sessionId);
@@ -1103,7 +1153,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       this.assertCurrentMessage(sessionId, first.itemId);
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
       queueMessagePurpose(this.store, sessionId, firstPurpose, false, isBotConversationInput(firstRow));
-      this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
+      this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, it.asyncAnswer ? "waiting" : undefined) : it));
       const outbound = bot ? [...first.input, { type: "text" as const, text: bot.text, text_elements: [] }] : first.input;
       const current = this.requireSession(sessionId);
       await this.requestTurn(handle, current, firstPurpose, { threadId: session.runtimeRef, input: outbound, clientUserMessageId: firstId, ...this.turnOptions(current, firstPurpose, first.itemId), ...tier });
@@ -1120,6 +1170,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       if (!st.activeTurnId) { void this.afterTurn(sessionId); return true; }
       try {
         this.assertCurrentMessage(sessionId, m.itemId);
+        this.recordAnswerAttempt(clientId);
         await handle.client.request("turn/steer", { threadId: session.runtimeRef, expectedTurnId: st.activeTurnId, input: m.input, clientUserMessageId: clientId });
       } catch {
         if (!st.activeTurnId && st.sent.get(clientId) === m) void this.afterTurn(sessionId);
@@ -2207,14 +2258,14 @@ export abstract class CodexRuntime extends RuntimeBase {
     const assigned = this.sessionPolicy.assignmentPermission(this.store, taskId);
     const grant = executionGrant(this.store, taskId);
     if (options.executionMode && !grant && taskExecutionPermission(this.store, taskId)) {
-      throw new Error("原卡归属或工作范围已变化，请由本人重新确认执行权限。");
+      throw Object.assign(new Error("原卡归属或工作范围已变化，请由本人重新确认执行权限。"), { code: "conflict" });
     }
     if (grant && !isOrderWorktreeWorker(this.store, taskId)) {
-      if (options.permission !== executionPermissionId(grant.mode, "codex")) throw new Error("执行权限已变化，请等待当前卡刷新后再试。");
+      if (options.permission !== executionPermissionId(grant.mode, "codex")) throw Object.assign(new Error("执行权限已变化，请等待当前卡刷新后再试。"), { code: "conflict" });
       if (grant.mode === "limited") return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
       return codexPermission(options.permission);
     }
-    if (assigned && assigned !== options.permission) throw new Error("当前会话与机器人接单权限不一致，请重新指派。");
+    if (assigned && assigned !== options.permission) throw Object.assign(new Error("当前会话与机器人接单权限不一致，请核对项目和持卡人。"), { code: "conflict" });
     if (assigned && assigned !== "workspace-write" && !isOrderWorktreeWorker(this.store, taskId)) return codexPermission(assigned);
     if (taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId)) {
       return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
@@ -2225,7 +2276,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   private async requestTurn(handle: CodexServerHandle, session: Session, purpose: MessagePurpose, params: codex.v2.TurnStartParams) {
     if (session.taskId && (this.store.getKv("execution.wait:" + session.taskId) || this.store.getKv("execution.stopping:" + session.id))) {
-      throw new Error("执行权限调整或原生回合退出尚未确认，未启动新回合。");
+      throw Object.assign(new Error("执行权限调整或原生回合退出尚未确认，未启动新回合。"), { code: "conflict" });
     }
     if (this.staleThreadPolicy(handle, session) || this.blockedRestores.has(session.id) || params.threadId !== session.runtimeRef) {
       throw Object.assign(new Error("Codex 尚未确认此会话的最新权限，消息未发送。请重试。"), { code: "conflict" });
@@ -2235,6 +2286,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     const seen = this.sessionState(session.id).turnEvents;
     const channel = this.profile(session.profileId).label;
     const automatic = (params.sandboxPolicy?.type === "workspaceWrite" || params.sandboxPolicy?.type === "dangerFullAccess") && session.options.permission === "read-only" && this.leadTask(session.taskId);
+    this.recordAnswerAttempt(params.clientUserMessageId);
     const result = await handle.client.request("turn/start", params).catch((error: unknown) => {
       // A transport error may hide a successful start. Only an explicit rejection releases the checkout.
       if (automatic && error instanceof RpcError && !this.sessionState(session.id).activeTurnId) endLeadTurn(this.store, session);

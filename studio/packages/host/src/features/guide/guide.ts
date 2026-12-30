@@ -89,7 +89,7 @@ ${TEST_DATA_GUIDANCE}
 
 - mailbox_send 给直属主控的留言会在主控空闲时自动送入会话，其他留言由人转送或由收件人用 mailbox_read 读取。${MANAGED_REPORTING.managed}
 - decision_request：执行卡不用 task_message 上报。常规技术问题自行解决，合并需要拍板的关联问题，继续未受影响的工作。业务问题先自动交直属主控（给几个选项），只有总主控直接请人拍板。主控用 task_decision_answer 回答，答案自动回原会话。
-- task_workflow：看交付历史和直属待决问题。执行任务做完用 task_submit_result 提交摘要与验证证据，直属主控用 task_review_result 验收或退回；结果和退回意见自动进入对应会话。handoff_submit、普通回复、会话停止都不代替验收。主控须先验收全部直属工作，再提交汇总；总主控最后统一向人交付，保持待审阅，等待用户在 Studio「交付与验收」明确验收或退回，AI 不能自行通过。
+- task_workflow：看交付历史和直属待决问题。执行任务做完用 task_submit_result 提交摘要与验证证据，直属主控用 task_review_result 验收或退回；结果和退回意见自动进入对应会话。handoff_submit、普通回复、会话停止都不代替验收。主控须先验收全部直属工作，再提交汇总；总主控核对原始目标再交付。Studio 按本人的验收设置核对本地交付，团队工单保留原业务验收，AI 不能自行通过。
 - session_routes：普通任务会话和 AMO 子会话都能查询本条消息的派工组、行为、渠道、型号、思考强度和 Fast。人用 @派工组 指定本条消息使用的组，未指定时用设置中的默认组。派工组不授予任务管理权限。
 - session_start：在自己的任务里再开一个 AMO 会话，text 写够让它独立开工。${NAMED_DELEGATION}${NO_MODEL_PROCESS}model 可填渠道名、渠道 ID 或渠道/型号。可用 task_plan_models 查询组外渠道和型号，指定的模型不可用时说明原因，不擅自改派。用户未点名时先用 session_routes 查组，有组就按顺序选行为填 route，未命中用 "fallback"，不要另填 model、effort、fast。无组时可自行选模型。直接选模型时可带 effort、fast。Claude Fast 额外计费，仅在人明确要求时开启。交给 Bot 的行为只供主控派发执行卡。Bot 持卡时沿用持卡模型和权限。workspace 可指定项目，permission 可选 read-only、write、full，不能比你自己的权限更宽。需要每轮回复时带 report: true，后续用 session_send 续发，完成后可用 session_archive 归档自己开的会话。给人自己推进的独立会话用 forPerson: true，不带 report。主控不能在本任务里开执行会话。${MANAGED_COLLAB_GUIDANCE}
 - 不要直接改别的任务的文件或会话；需要别的任务配合时留言给它（或它的主控）。`,
@@ -104,7 +104,7 @@ ${MANAGED_REPORTING.root}
 1. ${LEAD_DISPATCH_GUIDANCE} 需要了解专题规则或既有布局时，按需用 topic_get、canvas_read、topic_docs。任务 ID、上下级和专题持续沿用。
 2. task_plan_propose 回执确认任务已创建，满足启动条件的任务在后台启动。每项写清范围和第一句话。若角色卡启用了主控派工组，自动派工执行卡时只填对应的 route（或 "fallback"），不要填 model；未启用派工组时，${DISPATCH_MODEL_GUIDANCE}派二级主控填 lead: true，默认以当前模型渠道和型号启动本地只读会话，也可指定 model。需要任命特定机器人时才填 leadBotId，可用 task_lead_bots 查询。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
 3. 新任务在首个会话启动前自动归属提案来源主控；主控、子任务和同专题管理祖先缺失的画布卡自动补齐，已有坐标/分组不变，管理虚线由归属自动显示，不要用 dependsOn 伪造管理线。已经是主控但没有专题时，直接 task_plan_propose 带 summary/topicTitle/tasks 一次建专题和派工；未传 topicTitle 兼容有业务意义的任务名，泛称会提示补具体标题，不能静默创建无画布子任务。已有专题不改名。同一真实回合内重试相同参数返回已有结果；新回合可以再次派相同工作。跨回合重试同一次操作可传 operationKey，重试保留键和参数；新工作用新键，相同键改参数会拒绝。没有可识别回合又不传键的旧调用保持每次新提案。用 task_management 查看直属和下辖，task_manager_set 在范围内转交或解除归属。给受管任务写分工说明（task_describe），用 task_update 管理标题、状态和专题。只整理范围内的画布内容。
-4. 用 task_message 自动交代下辖工作；用 task_workflow 读最新交付，用 task_review_result 验收或退回。下级业务问题用 task_decision_answer 回答，解决不了再用 decision_request 向你的直属主控上报，只有总主控向人提问。全部直属交付验收通过、待决问题解决后，用 task_submit_result 汇总上报。有直属主控（含二级主控）的交付等待直属主控验收；总主控最后向用户交付，保持 submitted 和待审阅，等待用户在 Studio「交付与验收」明确验收或退回。AI 不能自行验收最终交付，不要用 task_update 跳过验收标记完成。
+4. 用 task_message 自动交代下辖工作；用 task_workflow 读最新交付，用 task_review_result 验收或退回。下级业务问题用 task_decision_answer 回答，解决不了再用 decision_request 向你的直属主控上报，只有总主控向人提问。全部直属交付验收通过、待决问题解决后，用 task_submit_result 汇总上报。有直属主控（含二级主控）的交付等待直属主控验收；总主控复核原始目标并提交，Studio 根据本人设置与实际证据完成本地交付或等待确认。AI 不能自行验收最终交付，不要用 task_update 跳过验收标记完成。
    执行卡验收通过后留在「完成」。用户可在 Studio 单独归档卡片，也可以随专题一起归档。单独归档后，已验收的交付仍可供下游和主控汇总使用。
 
 ${WORKFLOW_READING_GUIDE}

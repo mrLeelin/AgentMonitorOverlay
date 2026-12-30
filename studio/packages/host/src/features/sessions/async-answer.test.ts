@@ -9,6 +9,8 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
+import { ResponsibilitySnapshot, respondAtEntry } from "../responsibility/service.js";
+import { requestHistory } from "../responsibility/requests.js";
 
 // 2026-11-17, the Free 主控: a 下级's decision woke it (a notification turn), it asked the person with Codex's
 // request_user_input_async and that turn ended, leaving the session 等待回答 with no turn running. The person's answer
@@ -68,6 +70,258 @@ it("the card's answer goes in at once as the next turn's work", async () => {
   await wentIn("「你最喜欢哪个季节？」：夏天");
   expect(latestTurn()).toMatchObject({ messagePurpose: "work" });
   expect(store.getItem(question.id)).toMatchObject({ state: "answered" });
+}, 15_000);
+
+it("keeps the same async prompt actionable after a new prerequisite blocks the answer", async () => {
+  const topic = service.topics.createTopic({ title: "验收依赖" });
+  const scope = { workspaceId: manager.workspaceId, topicId: topic.id };
+  const lead = store.createTask({ ...scope, title: "负责人", lead: true, column: "doing" });
+  const prior = store.createTask({ ...scope, managerTaskId: lead.id, title: "前置验收", column: "todo" });
+  const worker = store.createTask({ ...scope, managerTaskId: lead.id, title: "待答复", column: "doing" });
+  const s = await service.tasks.addSession(worker.id, { profileId: "test" });
+  await service.sessions.sendMessage(s.id, "[[ask-async]]", [], [], { purpose: "notification" });
+  await vi.waitFor(() => {
+    expect(store.getSession(s.id)?.status).toBe("awaiting-answer");
+    expect(store.findItems(s.id, "turn").at(-1)).toMatchObject({ state: "completed" });
+  });
+  const action = () => new ResponsibilitySnapshot(service).view("task", lead.id).chains[0]!.actions[0];
+  const original = action()!;
+  const question = store.findItems(s.id, "question")[0]!;
+  const send = () => respondAtEntry(service, "task", lead.id, worker.id, original.revision, { kind: "question", reply: SUMMER });
+  const messages = () => store.findItems(s.id, "user").filter(i => i.type === "user" && i.text.includes("夏天"));
+  service.canvases.canvasAddDependency(prior.id, worker.id);
+  await expect(send()).rejects.toThrow();
+  expect(messages()).toHaveLength(0);
+  expect(store.getItem(question.id)).toMatchObject({ state: "pending" });
+  expect(action()?.revision).toBe(original.revision);
+  expect(requestHistory(store, [worker.id])).toHaveLength(0);
+  service.canvases.saveCanvas(topic.id, { ...service.canvases.canvas(topic.id), edges: [] });
+  await send();
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("idle"));
+  expect(messages()).toHaveLength(1);
+  expect(store.getItem(question.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+  expect(requestHistory(store, [worker.id])).toMatchObject([{ id: question.id, status: "已回答" }]);
+  expect(action()).toBeUndefined();
+  await expect(send()).rejects.toMatchObject({ code: "conflict" });
+}, 15_000);
+
+it("keeps a queued answer pending until consumed and refuses a second response while held", async () => {
+  await service.sessions.inbox.put(manager.id, "[[ask-async:600]]", undefined, "i-queued-question", { purpose: "notification" });
+  await vi.waitFor(() => expect(store.findItems(manager.id, "question")).toHaveLength(1));
+  const q = store.findItems(manager.id, "question")[0]!;
+  await service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  expect(held()).toEqual(["「你最喜欢哪个季节？」：夏天"]);
+  expect(store.getItem(q.id)).toMatchObject({ state: "pending" });
+  await expect(service.sessions.answerQuestion(manager.id, q.id, { action: "dismiss" })).rejects.toMatchObject({ code: "conflict" });
+  await wentIn("夏天");
+  expect(held()).toEqual([]);
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+}, 15_000);
+
+it("expires a held answer on a changed native thread and can answer again on the original thread", async () => {
+  await service.sessions.inbox.put(manager.id, "[[ask-async:600]]", undefined, "i-change-thread", { purpose: "notification" });
+  await vi.waitFor(() => expect(store.findItems(manager.id, "question")).toHaveLength(1));
+  const q = store.findItems(manager.id, "question")[0]!;
+  const send = () => service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await send();
+  const [row] = service.sessions.inbox.held(manager.id);
+  const threadId = store.getSession(manager.id)!.runtimeRef;
+  store.updateSession(manager.id, { runtimeRef: "other-thread" });
+  try { expect(() => service.sessions.inbox.checkSource(row!)).toThrow("原异步问题"); }
+  finally { store.updateSession(manager.id, { runtimeRef: threadId }); }
+  expect(store.getItem(row!.id)).toMatchObject({ delivery: "expired" });
+  expect(store.getItem(q.id)).toMatchObject({ state: "pending" });
+  await send();
+  await wentIn("夏天");
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered" });
+}, 15_000);
+
+it("settles an async answer steered into its original work turn exactly once", async () => {
+  await service.sessions.sendMessage(manager.id, "[[ask-async:600]]");
+  await vi.waitFor(() => expect(store.findItems(manager.id, "question")).toHaveLength(1));
+  const q = store.findItems(manager.id, "question")[0]!;
+  await service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await vi.waitFor(() => expect(status()).toBe("idle"), { timeout: 4000 });
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+  expect(store.findItems(manager.id, "user", { "asyncAnswer.itemId": q.id })).toMatchObject([{ raw: { itemId: expect.any(String) } }]);
+  expect(requestHistory(store, [manager.taskId!])).toMatchObject([{ id: q.id, status: "已回答" }]);
+}, 15_000);
+
+it.each([
+  { prompt: "[[ask]]", first: "chain", reply: { action: "answer", answers: [{ id: "target", selected: ["测试环境"] }] } },
+  { prompt: "[[form]]", first: "session", reply: { action: "submit", values: { version: "v1", channel: "steam" } } },
+])("allows only one response to $prompt across the original conversation and responsibility panel, $first first", async ({ prompt, first, reply }) => {
+  const { task, session } = await service.tasks.createTask({ title: "答复", workspaceId: manager.workspaceId, firstSession: { profileId: "test", text: prompt } });
+  const s = session!;
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("awaiting-answer"));
+  const q = store.findItems(s.id, "question")[0]!;
+  const original = new ResponsibilitySnapshot(service).view("task", task.id).chains[0]!.actions[0]!;
+  const handle = await servers.ensure("test");
+  const respond = vi.spyOn(handle.client, "respond");
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const preparing = vi.spyOn(servers, "ensure").mockImplementationOnce(async () => { await wait; return handle; });
+  const answer = (entry: string, value: unknown) => entry === "session" ? service.sessions.answerQuestion(s.id, q.id, value)
+    : respondAtEntry(service, "task", task.id, task.id, original.revision, { kind: "question", reply: value });
+  const pending = answer(first, reply);
+  try {
+    await vi.waitFor(() => expect(preparing).toHaveBeenCalled());
+    await expect(answer(first === "session" ? "chain" : "session", { action: "dismiss" })).rejects.toMatchObject({ code: "conflict" });
+    expect(respond).not.toHaveBeenCalled();
+  } finally { release(); await pending; }
+  await vi.waitFor(() => expect(store.getSession(s.id)?.status).toBe("idle"));
+  expect(respond).toHaveBeenCalledTimes(1);
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered" });
+  expect(requestHistory(store, [task.id])).toMatchObject([{ id: q.id, status: "已回答" }]);
+}, 15_000);
+
+it("keeps a failed native send on one retryable answer row without acknowledging or resending the prompt", async () => {
+  const q = await askedInNotificationTurn();
+  const client = (await servers.ensure("test")).client;
+  const send = client.request.bind(client);
+  const rpc = vi.spyOn(client, "request").mockImplementation(async (method, params) => {
+    if (method === "turn/start") throw new Error("本次答复传输未确认");
+    return send(method, params);
+  });
+  const answer = () => service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await expect(answer()).rejects.toThrow("传输未确认");
+  rpc.mockRestore();
+  const replies = () => store.findItems(manager.id, "user", { "asyncAnswer.itemId": q.id });
+  expect(replies()).toMatchObject([{ delivery: "unsent", text: expect.stringContaining("夏天") }]);
+  expect(store.getItem(q.id)).toMatchObject({ state: "pending" });
+  await expect(answer()).rejects.toThrow("原会话核对");
+  expect(turnStarts("夏天")).toHaveLength(0);
+  await service.sessions.inbox.resend(manager.id, replies()[0]!.id);
+  await wentIn("夏天");
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]).not.toHaveProperty("delivery");
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+}, 15_000);
+
+it("uses the native echo after a lost RPC acknowledgement and repairs an interrupted question update without replay", async () => {
+  const q = await askedInNotificationTurn();
+  const client = (await servers.ensure("test")).client;
+  const send = client.request.bind(client);
+  vi.spyOn(client, "request").mockImplementation(async (method, params) => {
+    const result = await send(method, params);
+    if (method === "turn/start") {
+      await vi.waitFor(() => expect(store.getItem(q.id)).toMatchObject({ state: "answered" }));
+      throw new Error("回执传输中断");
+    }
+    return result;
+  });
+  await service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await wentIn("夏天");
+  const replies = store.findItems(manager.id, "user", { "asyncAnswer.itemId": q.id });
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).not.toHaveProperty("delivery");
+  // Simulate stopping after the echo was committed but before the question was updated.
+  store.replaceItem(q);
+  const restored = new FakeServers(profiles);
+  try {
+    new CodexRuntime({ store, servers: restored, profiles });
+    expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+    expect(restored.fakes.size).toBe(0);
+    await expect(service.sessions.answerQuestion(manager.id, q.id, SUMMER)).rejects.toMatchObject({ code: "conflict" });
+    expect(turnStarts("夏天")).toHaveLength(1);
+  } finally { await restored.close(); }
+}, 15_000);
+
+it.each(["start", "steer"])("reconciles a late native %s echo even when the person retries during a timeout", async mode => {
+  if (mode === "start") await askedInNotificationTurn();
+  else {
+    await service.sessions.sendMessage(manager.id, "[[ask-async:900]]");
+    await vi.waitFor(() => expect(store.findItems(manager.id, "question")).toHaveLength(1));
+  }
+  const q = store.findItems(manager.id, "question")[0]!;
+  const replies = () => store.findItems(manager.id, "user").filter(i => i.type === "user" && i.text.includes("夏天"));
+  const calls = () => servers.fakes.get("test")!.calls.filter(c => (c.method === "turn/start" || c.method === "turn/steer") && JSON.stringify(c.params).includes("夏天"));
+  const client = (await servers.ensure("test")).client;
+  const timeout = client.defaultTimeoutMs;
+  client.defaultTimeoutMs = 100;
+  client.pauseOutput(true);
+  try {
+    await expect(service.sessions.answerQuestion(manager.id, q.id, SUMMER)).rejects.toThrow("timed out");
+    expect(calls().map(c => c.method)).toEqual(["turn/" + mode]);
+    expect(store.getItem(q.id)).toMatchObject({ state: "pending" });
+    expect(replies()).toMatchObject([{ delivery: "unsent", asyncAnswer: { itemId: q.id, clientId: expect.any(String) } }]);
+    await expect(service.sessions.resend(manager.id, replies()[0]!.id)).rejects.toThrow("无法确认");
+    expect(calls()).toHaveLength(1);
+  } finally {
+    client.defaultTimeoutMs = timeout;
+    client.pauseOutput(false);
+  }
+  await vi.waitFor(() => expect(status()).toBe("idle"), { timeout: 4000 });
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]).not.toHaveProperty("delivery");
+  expect(calls()).toHaveLength(1);
+  expect(requestHistory(store, [manager.taskId!])).toMatchObject([{ id: q.id, status: "已回答" }]);
+}, 15_000);
+
+it("recognizes the original reply when its native echo is delivered to a replacement observer", async () => {
+  const q = await askedInNotificationTurn();
+  const client = (await servers.ensure("test")).client;
+  const timeout = client.defaultTimeoutMs;
+  client.defaultTimeoutMs = 100;
+  client.pauseOutput(true);
+  try {
+    await expect(service.sessions.answerQuestion(manager.id, q.id, SUMMER)).rejects.toThrow("timed out");
+    await vi.waitFor(() => expect(runtime.checkpoint(servers.handles)).toBeDefined());
+    const snapshot = runtime.checkpoint(servers.handles)!;
+    await service.stopWorkflows();
+    await runtime.detachObservers();
+    runtime = new CodexRuntime({ store, servers, profiles, kept: { snapshot, handles: servers.handles } });
+    service = new HostService(store, runtime, profiles, { commonDir: join(folder, "common") });
+  } finally {
+    client.defaultTimeoutMs = timeout;
+    client.pauseOutput(false);
+  }
+  await wentIn("夏天");
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+  expect(store.findItems(manager.id, "user").filter(i => i.type === "user" && i.text.includes("夏天"))).toHaveLength(1);
+}, 15_000);
+
+it("recovers a missing echo from the retained native history without sending again or matching by text", async () => {
+  const q = await askedInNotificationTurn();
+  await service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await wentIn("夏天");
+  const row = store.findItems(manager.id, "user", { "asyncAnswer.itemId": q.id })[0]!;
+  if (row.type !== "user" || !row.raw?.itemId || !row.raw.turnId || !row.asyncAnswer?.clientId) throw new Error("missing receipt");
+  // Leave only the unconfirmed dispatch in Studio. The fake native thread still has its original receipt.
+  store.replaceItem(q);
+  store.replaceItem({ ...row, delivery: "unsent", raw: { runtime: "codex", method: "user" } });
+  const other = store.appendItem({ ...q, id: "i-same-text-question" });
+  await expect(service.sessions.resend(manager.id, row.id)).rejects.toThrow("已经送达");
+  expect(store.getItem(row.id)).toMatchObject({ raw: row.raw });
+  expect(store.getItem(row.id)).not.toHaveProperty("delivery");
+  expect(store.getItem(q.id)).toMatchObject({ state: "answered", answers: [{ id: "q1", selected: ["夏天"] }] });
+  const client = (await servers.ensure("test")).client;
+  const echo = () => client.emit("notification", { method: "item/completed", params: {
+    threadId: manager.runtimeRef!, turnId: row.raw!.turnId!, completedAtMs: Date.now(),
+    item: { type: "userMessage", id: row.raw!.itemId!, clientId: row.asyncAnswer!.clientId!, content: [{ type: "text", text: row.text, text_elements: [] }] },
+  } });
+  echo();
+  expect(store.getItem(other.id)).toMatchObject({ state: "pending" });
+  expect(turnStarts("夏天")).toHaveLength(1);
+  await service.sessions.answerQuestion(manager.id, other.id, SUMMER);
+  await vi.waitFor(() => expect(store.getItem(other.id)).toMatchObject({ state: "answered" }));
+  await vi.waitFor(() => expect(status()).toBe("idle"));
+  echo();
+  const rows = store.findItems(manager.id, "user").filter(i => i.type === "user" && i.text.includes("夏天"));
+  expect(rows).toHaveLength(2);
+  expect(rows.map(i => i.type === "user" && i.asyncAnswer?.itemId)).toEqual([q.id, other.id]);
+  expect(turnStarts("夏天")).toHaveLength(2);
+}, 15_000);
+
+it("does not consume a second async question on the same session when a card answer goes in", async () => {
+  const q = await askedInNotificationTurn();
+  const other = store.appendItem({ ...q, id: "i-second-question" });
+  await service.sessions.answerQuestion(manager.id, q.id, SUMMER);
+  await vi.waitFor(() => expect(store.getItem(q.id)).toMatchObject({ state: "answered" }));
+  expect(store.getItem(other.id)).toMatchObject({ state: "pending" });
+  await service.sessions.answerQuestion(manager.id, other.id, { action: "dismiss" });
+  await wentIn("夏天");
 }, 15_000);
 
 it("a typed reply answers the open question and goes in at once", async () => {

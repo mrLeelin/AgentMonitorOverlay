@@ -51,7 +51,8 @@ export function toTask(r: Row): Task {
     id: str(r.id),
     ...(typeof r.bot_participation === "string" ? { botParticipation: JSON.parse(r.bot_participation) as Task["botParticipation"] } : {}),
     ...(r.commissioned_work === "1" || r.commissioned_work === "chat" || r.commissioned_work === "ordinary" ? { commissionedWork: true as const } : {}),
-    ...(r.commissioned_work === "chat" || r.commissioned_work === "ordinary" ? { commissionedReviewDisabled: true as const } : {}),
+    ...(r.personal_review === "personal:strict" ? { personalReview: true as const } :
+      r.commissioned_work === "chat" || r.commissioned_work === "ordinary" ? { commissionedReviewDisabled: true as const } : {}),
     ...(typeof r.capability_bots === "string" ? { capabilityBots: JSON.parse(r.capability_bots) as Task["capabilityBots"] } : {}),
     ...(typeof r.bot_id === "string" ? { botId: r.bot_id } : {}),
     ...(typeof r.executor_bot === "string" ? { executorBot: JSON.parse(r.executor_bot) as NonNullable<Task["executorBot"]> } : {}),

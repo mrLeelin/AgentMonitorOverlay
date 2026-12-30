@@ -45,6 +45,11 @@ export function uiAppointmentInput(value: unknown): BotLeadAppointmentInput {
 export function appointmentInput(value: unknown): BotLeadAppointmentInput {
   const body = obj(value);
   const base = { operationId: id(body.operationId, "operationId"), source: userSource(body.source) };
+  const chat = body.originChat === undefined ? undefined : obj(body.originChat);
+  const originChat = chat && { botId: id(chat.botId, "来源机器人"), sessionId: chat.sessionId === null ? null : id(chat.sessionId, "来源聊天") };
+  if (originChat && (body.intent !== "create" || body.sourceUse !== "new-goal" || body.botId !== originChat.botId ||
+      base.source.kind !== "manual" && (base.source.kind !== "user-message" || base.source.sessionId !== originChat.sessionId)))
+    throw new HostError("bad_request", "开工单的来源聊天、引用消息和负责人不一致，请从原聊天重新开单。");
   switch (body.intent) {
     case "create": {
       const topic = obj(body.topic);
@@ -53,6 +58,7 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
       if (body.start !== undefined && typeof body.start !== "boolean") throw new HostError("bad_request", "请选择现在开始或放进待办。");
       if (body.firstMessageAttachments !== undefined && !Array.isArray(body.firstMessageAttachments)) throw new HostError("bad_request", "请选择有效的工单图片。");
       return { ...base, ...botChoice(body), intent: "create", workspaceId: id(body.workspaceId, "workspaceId"), title: boundedText(body.title, "任务目标", 200),
+        ...(originChat ? { originChat } : {}),
         description: optionalText(body.description, "任务说明", TASK_DESCRIPTION_MAX), firstMessage: optionalText(body.firstMessage, "初始消息", TASK_FIRST_MESSAGE_MAX),
         ...(body.firstMessageAttachments?.length ? { firstMessageAttachments: body.firstMessageAttachments.map((value) => id(value, "工单图片")) } : {}),
         ...(body.startBranch !== undefined ? { startBranch: boundedText(body.startBranch, "起始分支", 1024) } : {}),

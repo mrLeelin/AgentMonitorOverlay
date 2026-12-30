@@ -15,6 +15,7 @@ import { ClaudeAccountsFeature } from "./features/claudeaccounts/service.js";
 import { TasksFeature } from "./features/tasks/service.js";
 import { TopicsFeature } from "./features/topics/service.js";
 import { SessionsFeature } from "./features/sessions/service.js";
+import { validateFollowUp } from "./features/responsibility/follow-up.js";
 import { PlanReviews } from "./features/sessions/plan-reviews.js";
 import { PlanningFeature } from "./features/planning/service.js";
 import { CollabFeature } from "./features/collab/service.js";
@@ -28,6 +29,7 @@ import { OutcomeLibrary } from "./features/bots/outcome-library.js";
 import { BotPractices } from "./features/bots/practices.js";
 import { BotChecks } from "./features/bots/checks.js";
 import { ReleasePlans } from "./features/bots/release-plan.js";
+import { ResponsibilitySnapshot } from "./features/responsibility/service.js";
 import { ScratchpadFeature } from "./features/scratchpad/service.js";
 import { GitReviewFeature } from "./features/gitreview/service.js";
 import { ViewPacksFeature } from "./features/viewpacks/service.js";
@@ -177,6 +179,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly practices: BotPractices = new BotPractices(this);
   readonly checks: BotChecks = new BotChecks(this);
   readonly releasePlans: ReleasePlans = new ReleasePlans(this);
+  collaborationChain(taskId: Id) {
+    return new ResponsibilitySnapshot(this).view("task", taskId).chains.find(chain => chain.nodes.some(node => node.id === taskId));
+  }
   readonly botLeads: BotLeadsFeature = new BotLeadsFeature(this);
   /** The runtimes of this computer, plus "remote" for copies of tasks paired devices granted it (远程 step 2). */
   readonly runtime: SessionRuntimeApi;
@@ -415,6 +420,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       catch { return false; }
     };
     this.sessions.inbox.validateProducerMessage = (item) => {
+      validateFollowUp(this, item);
       this.planReviews.validate(item);
       this.integrations.validateProducer(item);
       this.bots.validatePeerMessage(item);
@@ -432,6 +438,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.watchColumns();
     this.botLeads.watch();
     this.orchestration.watch();
+    this.lifecycle.onStop(this.taskFiles.watch());
     this.sessions.watchToolCalls(id => {
       const stage = this.orchestration.workerWatch.status(id)?.stage;
       return stage === "reminded" || stage === "reviewed";
@@ -636,7 +643,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       if (err instanceof HostError) throw err;
       const e = err as { code?: string; message?: string };
       // Runtimes mark the errors that are the caller's (a command Studio refuses, a background command not found).
-      const code: HostErrorCode = e.code === "read_only" || e.code === "bad_request" || e.code === "not_found" ? e.code : fallback;
+      const code: HostErrorCode = e.code === "read_only" || e.code === "bad_request" || e.code === "not_found" || e.code === "conflict" ? e.code : fallback;
       throw new HostError(code, e.message ?? String(err));
     }
   }

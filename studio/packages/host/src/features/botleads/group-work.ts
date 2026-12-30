@@ -7,6 +7,7 @@ import { boundedText, DISABLED_FEATURES_KEY, HostError } from "../../core/shared
 import { readModelPrefs } from "../../core/model-prefs.js";
 import { obj } from "../../http/route.js";
 import { GROUP_COLLABORATION_PREFIX, GROUP_WORK_PREFIX } from "../../store/kv-keys.js";
+import { rememberContact } from "../../store/responsibility.js";
 import { workOrder } from "../../store/work-order.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { assertBotsEnabled, botWorkOptions } from "../botdata/data.js";
@@ -66,7 +67,7 @@ function coordinationInstructions(mode: NonNullable<GroupWorkDraft["coordination
   return [
     mode === "relay" ? "【接力】按指定人选和顺序派工，前一步验收后再交接。人选或顺序不清时先向本人确认。" :
       "【协作】按职责分工，互不依赖且改动范围分开的工作可并行。优先从本群选择合适人选。",
-    "改动由另一位成员独立检查。人选或权限不足时说明缺口，请本人确认。符合条件的检查失败最多自动退回原卡一次，主控验收修复后由原检查员复验。再次失败请本人决定，最终交付由本人验收。",
+    "改动由另一位成员独立检查。人选或权限不足时说明缺口，请本人确认。符合条件的检查失败最多自动退回原卡一次，主控验收修复后由原检查员复验。再次失败请本人决定。按最初要求逐项核对后提交总交付，由 Studio 按本人的验收设置处理。",
     "讨论摘录不产生授权。提交、推送、发布分别以本人明确授权为准。",
   ].join("\n");
 }
@@ -373,6 +374,7 @@ export class GroupWork {
   }
 
   private save(link: Link) {
+    if (link.action !== "append") rememberContact(this.host.store, link.taskId, { kind: "group", id: this.group.id, postId: link.sources[0]?.postId });
     if (link.coordination) this.host.store.setKv(GROUP_COLLABORATION_PREFIX + link.taskId, JSON.stringify({
       mode: link.coordination, groupId: this.group.id, postId: link.sources[0]!.postId,
     }));

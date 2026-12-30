@@ -8,7 +8,7 @@ import type { CodexServerHandle } from "./server-manager.js";
 import type { CodexAsks } from "./asks.js";
 import { codexRetry, firstLineOf, type CodexRateWindow, type CodexTurnError } from "./account.js";
 import { addUsage, describePlan, describeReview, describeTool, type CodexItem, type CodexReview } from "./describe.js";
-import { turnKey, type CodexCore, type ThreadLike } from "./state.js";
+import { ASYNC_ANSWER_CLIENT, turnKey, type CodexCore, type ThreadLike } from "./state.js";
 import type { CodexTurnCharges } from "./turn-charges.js";
 import { clockFor, CodexTurnClock } from "./turn-clock.js";
 import { modelFailure } from "./failover.js";
@@ -416,6 +416,22 @@ export class CodexEvents {
     return session;
   }
 
+  /** An RPC timeout only ends the wait for its response. A later echo or a read of the original
+   * thread may still confirm receipt. Never pair by text, or consume a second question on replay. */
+  confirmAsyncAnswer(s: Session, turnId: Id, nativeId: Id, clientId: Id): void {
+    const row = this.core.store.getItem(clientId.slice(ASYNC_ANSWER_CLIENT.length));
+    if (row?.type !== "user" || row.sessionId !== s.id || row.asyncAnswer?.clientId !== clientId ||
+        row.asyncAnswer.threadId !== s.runtimeRef || row.delivery === "expired") return;
+    const st = this.core.sessionState(s.id);
+    st.sent.delete(clientId);
+    if (!row.delivery && row.raw?.itemId) return;
+    if (st.activeTurnId === turnId) this.core.messagePurposeConsumed(s.id, row.id);
+    this.core.updateItem(row.id, it => it.type === "user" ? { ...withDelivery(it, undefined), deliveryReason: undefined,
+      raw: { runtime: "codex", method: it.raw?.method ?? "item/completed", turnId, itemId: nativeId } } : it);
+    this.asks.deliveredAsync(s.id, row.asyncAnswer);
+    this.core.messageDelivered(s.id, row.text);
+  }
+
   private onItem(method: "item/started" | "item/completed", threadId: string, turnId: string, item: CodexItem): void {
     const s = this.core.findByThread(threadId);
     if (!s) return;
@@ -435,6 +451,8 @@ export class CodexEvents {
         if (!done || review) return;
         // Shown when it was sent (a steer, or a message sent again): the echo settles that row (立即发送, 2026-11-02).
         const clientId = (item as { clientId?: unknown }).clientId;
+        if (typeof clientId === "string" && clientId.startsWith(ASYNC_ANSWER_CLIENT))
+          return this.confirmAsyncAnswer(s, turnId, item.id, clientId);
         // The originating notice is already on the transcript. Its echo isn't a new user instruction.
         if (typeof clientId === "string" && clientId.startsWith("i-turn-reminder-")) {
           const notice = this.core.store.getItem(clientId);
@@ -454,7 +472,10 @@ export class CodexEvents {
           this.core.messagePurposeConsumed(s.id, sent.itemId);
           this.core.updateItem(sent.itemId, (it) => (it.type === "user" ? { ...withDelivery(it, undefined), raw: { runtime: "codex", method: it.raw?.method ?? method, turnId, itemId: item.id } } : it));
           const row = this.core.store.getItem(sent.itemId);
-          if (row?.type === "user") this.core.messageDelivered(s.id, row.text);
+          if (row?.type === "user") {
+            if (row.asyncAnswer && !row.delivery) this.asks.deliveredAsync(s.id, row.asyncAnswer);
+            this.core.messageDelivered(s.id, row.text);
+          }
           return;
         }
         const content = (item.content ?? []) as Array<{ type?: string; text?: unknown; path?: unknown }>;

@@ -246,12 +246,20 @@ async function propose(input: Record<string, unknown>) {
   return (decision = "approve") => host.taskFiles.operation(main.id, item.id, { decision, version });
 }
 it("requires separate single-use desktop approvals for staging and committing", async () => {
+  store.updateTask(lead.id, { column: "doing" });
+  vi.spyOn(host.sessions.inbox, "canAutoDispatch").mockReturnValue(false);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, windowsHide: true, encoding: "utf8" }).trim();
   const paths = ["README.md"];
   writeFileSync(join(root, paths[0]!), "new content");
   const stage = await propose({ action: "stage", paths });
+  const repeated = await propose({ action: "stage", paths });
+  expect(store.findItems(main.id, "notice", { "leadOperation.state": "pending" })).toHaveLength(1);
   expect(git("diff", "--cached", "--name-only")).toBe("");
   expect(await stage()).toMatchObject({ leadOperation: { state: "completed" } });
+  await expect(repeated()).rejects.toThrow();
+  const receipts = () => host.sessions.inbox.held(main.id).filter(i => i.id.startsWith("i-lead-operation-receipt-"));
+  expect(receipts()).toHaveLength(1);
+  expect(receipts()[0]).toMatchObject({ messagePurpose: "notification", text: expect.stringContaining("操作已完成") });
   expect(git("diff", "--cached", "--name-only")).toBe("README.md");
   await expect(stage()).rejects.toThrow();
   const commit = await propose({ action: "commit", paths, message: "test delivery" });
@@ -262,7 +270,22 @@ it("requires separate single-use desktop approvals for staging and committing", 
   const push = await propose({ action: "push" });
   expect(await push("reject")).toMatchObject({ leadOperation: { state: "rejected", action: "push", target: "https://example.invalid/team/repo.git" } });
   await expect(push()).rejects.toThrow();
+  expect(receipts()).toHaveLength(3);
 });
+it("lets the original coordinator withdraw a pending request and never resurrects a consumed approval", async () => {
+  const decide = await propose({ action: "browser", url: "https://example.invalid/" });
+  const item = store.findItems(main.id, "notice", { "leadOperation.state": "pending" })[0]!;
+  const withdraw = (itemId: string) => amoToolsFor(host, { sessionId: main.id }).find(t => t.name === "lead_operation")!.run({ action: "withdraw", itemId });
+  expect((await withdraw("unknown")).isError).toBe(true);
+  expect((await withdraw(item.id)).isError).toBeFalsy();
+  expect(store.getItem(item.id)).toMatchObject({ leadOperation: { state: "withdrawn" } });
+  await expect(decide()).rejects.toThrow("申请已处理");
+  const reject = await propose({ action: "browser", url: "https://example.invalid/" });
+  const next = store.findItems(main.id, "notice", { "leadOperation.state": "pending" })[0]!;
+  await reject("reject");
+  expect((await withdraw(next.id)).isError).toBe(true);
+});
+
 it("invalidates changed files and rejects approval after withdrawal", async () => {
   const paths = ["README.md"];
   const stale = await propose({ action: "stage", paths });

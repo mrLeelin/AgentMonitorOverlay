@@ -162,7 +162,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     this.verifiedAmoTools(session, options.purpose);
     const blocks = readImages(images);
     const busy = this.running.has(id);
-    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
+    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
     this.enqueue(id, { itemId: item.id, images: blocks, text, options, readOnly: this.readOnly(session, options.purpose) });
     if (options.now && busy) this.running.get(id)?.controller.abort();
     return { mode: busy ? "queue" : "start" };

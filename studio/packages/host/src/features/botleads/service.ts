@@ -1,8 +1,9 @@
+import { CONTACT_KEY, contactFromLead, personalChatContact, rememberContact } from "../../store/responsibility.js";
 import { PendingWork } from "../../core/lifecycle.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { reopenedCompletion, type ModelPrefs, type TaskWorktreeTarget } from "@amo-studio/protocol";
+import { checkingDelivery, reopenedCompletion, type ModelPrefs, type TaskWorktreeTarget } from "@amo-studio/protocol";
 import { botWorkLoads, independentBotReview, inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type BotTopicProposal, type Id, type Session, type SessionOptions, type Task, type TaskHolderView, TASK_PLAN_EXECUTION_PERMISSIONS } from "@amo-studio/protocol";
 import { activeManagementTerm, appointmentRequired, assertManagementSession, assertDistinctLeadChain, GROUP_WORK_INPUT, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
@@ -172,6 +173,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
   }
 
   projectTask(task: Task, term = this.currentTerm(task.id), upgrade = this.records.pendingUpgrade(task.id), promotion = this.f.tasks.leadPromotion.status(task.id)): Task {
+    if (!task.remote && !task.managerTaskId && !task.archivedAt && this.store.cachedKv(CONTACT_KEY + task.id)) task = { ...task, responsibilityLinked: true };
     if (promotion?.local && !term && !upgrade && !task.archivedAt && !task.remote) {
       const { state, local, sourceSessionId } = promotion;
       const id = local.messageId;
@@ -185,11 +187,12 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     const latest = policy && (task.column === "review" || task.column === "done") ? this.f.tasks.latestDelivery(task.id) : undefined;
     if (policy) {
       task = { ...task, finalDelivery: { mode: policy.mode,
-        ...(latest?.state === "submitted" && !latest.managerTaskId && task.column === "review" ? { pendingId: latest.id } : {}),
+        ...(latest?.state === "delivered" ? { delivered: true } : {}),
+        ...(latest?.state === "submitted" && !latest.managerTaskId && task.column === "review" ? checkingDelivery(latest) ? { checking: true as const } : { pendingId: latest.id } : {}),
         ...(latest && task.column === "review" && reopenedCompletion(latest) ? { reopenedId: latest.id } : {}),
         ...(latest?.state === "manual" || (task.lead && task.column === "done" && !latest) ? { manual: true } : {}) } };
     }
-    if (independentBotReview(task) && task.column === "review" && !task.archivedAt) {
+    if ((independentBotReview(task) || task.personalReview) && task.column === "review" && !task.archivedAt && !checkingDelivery(latest)) {
       const result = latest ?? this.f.tasks.latestDelivery(task.id);
       if (result?.state === "submitted" && !result.managerTaskId) return { ...task, commissionedReview: { resultId: result.id, sessionId: result.sessionId } };
     }
@@ -469,12 +472,25 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     const receipt = this.host.transaction(() => {
       const replay = this.records.operation(operationId)?.receipt ?? (initial ? this.acceptance(input.source, source.key) : null);
       if (replay) return this.rememberReceipt(operationId, fingerprint, replay);
+      // Worktree planning can outlive the source chat. Resolve it at commit, even for a ticket with no quoted message.
+      const chat = input.originChat;
+      if (chat) {
+        const bot = this.f.bots.bot(botId);
+        const session = chat.sessionId === null ? undefined : this.store.getSession(chat.sessionId);
+        if (planeJobId || chat.botId !== botId || bot.taskId && !this.f.bots.localPeerTask(bot.taskId) ||
+            chat.sessionId !== null && (!session || session.archivedAt || session.writer !== "workbench" ||
+              session.taskId !== bot.taskId || personalChatContact(this.store, session.id)?.id !== botId))
+          throw new HostError("conflict", "开工单的来源聊天已不可用，请回到机器人的个人聊天重新开单。");
+        this.f.bots.work.assertProject(botId, workspace.id);
+      }
       const topic = existing ?? this.f.topics.createTopic({ title: input.topic.topicTitle, workspaceIds: [workspace.id] });
       const firstMessage = firstMessageAttachments?.length ? { text: input.firstMessage ?? input.description ?? input.title, attachments: firstMessageAttachments } : input.firstMessage;
       this.f.tasks.createTaskRecord({ title: input.title, description: input.description, ...(planeJobId ? {} : { firstMessage }), workspaceId: workspace.id, topicId: topic.id, lead: true, column: input.start === false ? "todo" : "doing" }, (task) => {
         const instruction = input.firstMessage ?? this.f.taskPlans.startInstruction(task);
         const handoff = [instruction, source.material].filter(Boolean).join("\n\n");
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
+        const entry = chat ? { kind: "bot" as const, id: botId, sessionId: chat.sessionId ?? undefined } : contactFromLead(this.store, provenance, botId, task);
+        if (entry) rememberContact(this.store, task.id, entry);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
         if (!planeJobId) {
           if (registerTree) registerTree(task.id);
@@ -689,7 +705,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     if (currentBot) this.assertManagementSession(sessionId);
     if (JSON.stringify(options.mcp) !== JSON.stringify(session.options.mcp)) throw new HostError("read_only", "主控的 MCP 配置在启动后固定。");
     if (options.permission !== session.options.permission) {
-      if (options.permission !== readOnlyBotPermission(session.runtime)) throw new HostError("read_only", "主控只负责管理与验收，不能直接修改项目。");
+      if (options.permission !== readOnlyBotPermission(session.runtime)) throw new HostError("read_only", "主控只负责管理与验收，保留只读权限，不能直接修改项目。");
       if (session.status !== "idle" || session.goal?.status === "active" || this.store.findItems(session.id, "background", { state: "running" }).length) {
         throw new HostError("conflict", "请先等主控空闲、暂停 Goal 并结束后台命令，再切换权限。");
       }

@@ -10,6 +10,7 @@ export * from "./context-usage.js";
 export * from "./communication.js";
 export * from "./task-management.js";
 export * from "./task-workflow.js";
+export * from "./responsibility.js";
 export * from "./team-board.js";
 export * from "./gorilla.js";
 export * from "./shared-context.js";

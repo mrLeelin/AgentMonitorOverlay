@@ -27,6 +27,7 @@ import type { McpRoutes } from "./mcp.js";
 import type { OpenInRoutes } from "./openin.js";
 import type { PromptTemplateRoutes } from "./prompt-templates.js";
 import type { QuestionRoutes } from "./questions.js";
+import type { ResponsibilityRoutes } from "./responsibility.js";
 import type { RemoteRoutes } from "./remote.js";
 import type { TeamBoardBadgeSettings, TeamBoardHostRoutes } from "./team-board.js";
 import type { GorillaRoutes } from "./gorilla.js";
@@ -121,6 +122,8 @@ export interface NewSessionInput {
 
 /** Either file a personal task for later, or start its first session in the selected project. */
 export type NewTaskInput = {
+  /** Desktop opt-in, recorded before opening the first work turn. */
+  requireUserReview?: boolean;
   /** Reference expertise in the task's own sessions, without appointing a holder. */
   capabilityBotIds?: Id[];
   title?: string; description?: string; workspaceId?: Id | null; topicId?: Id | null; managerTaskId?: Id | null;
@@ -691,6 +694,7 @@ export interface SessionForkOptions {
  */
 export interface HostRoutes
   extends CanvasRoutes,
+    ResponsibilityRoutes,
     ChannelRoutes,
     ChatFileRoutes,
     CliRoutes,
@@ -875,7 +879,7 @@ export interface HostRoutes
   "PATCH /api/tasks/:id/network-access": { req: { enabled: boolean }; res: TaskNetworkAccess };
   "GET /api/tasks/:id/workflow": { req: void; res: TaskWorkflow };
   "PATCH /api/tasks/:id/workflow/commissioned-review": { req: { enabled: boolean; pendingResultId?: Id }; res: Task };
-  "PATCH /api/tasks/:id/workflow/delivery-mode": { req: { mode: "delivery" | "strict" }; res: Task };
+  "PATCH /api/tasks/:id/workflow/delivery-mode": { req: { mode: "delivery" | "strict" | "auto"; pendingResultId?: Id }; res: Task };
   "POST /api/tasks/:id/workflow/manual-complete": { req: { resultId: Id }; res: Task };
   /** The task's prerequisites not finished yet (2026-11-17, plans/done/task-dependencies.md). */
   "GET /api/tasks/:id/prerequisites": { req: void; res: Task[] };
@@ -885,7 +889,8 @@ export interface HostRoutes
   "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees" | "unityPlayModeTest"> & ContextSubmissionInput; res: TaskResult };
   "POST /api/tasks/:id/workflow/review": { req: { sessionId: Id; resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };
   /** Studio user only, guarded by the REST credential, never exposed as an AI tool. */
-  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string; continuationIds?: Id[] }; res: TaskResult };
+  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string; continuationIds?: Id[]; dependentIds?: Id[] }; res: TaskResult };
+  "POST /api/tasks/:id/workflow/confirm-delivered": { req: { resultId: Id; review: string; contextExplanation?: string; continuationIds: Id[]; dependentIds: Id[] }; res: TaskResult };
   "GET /api/tasks/:id/context": { req: void; res: SharedContextView };
   "POST /api/shared-context/save": { req: ContextSaveInput & { sessionId: Id }; res: SharedContext };
   "POST /api/shared-context/publish": { req: { sessionId: Id; contextId: Id; baseRevision: number }; res: SharedContext };

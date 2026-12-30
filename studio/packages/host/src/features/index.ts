@@ -44,6 +44,7 @@ import { guideTools } from "./guide/mcp.js";
 import { taskPlansRoutes } from "./taskplans/routes.js";
 import { taskPlansTools } from "./taskplans/mcp.js";
 import { orchestrationRoutes } from "./orchestration/routes.js";
+import { responsibilityRoutes } from "./responsibility/routes.js";
 import { orchestrationTools } from "./orchestration/mcp.js";
 import { sharedContextRoutes } from "./sharedcontext/routes.js";
 import { sharedContextTools } from "./sharedcontext/mcp.js";
@@ -95,6 +96,7 @@ export const FEATURES = attachModuleTools([
   { name: "guide", routes: noRoutes, tools: guideTools },
   { name: "taskplans", routes: taskPlansRoutes, tools: taskPlansTools },
   { name: "orchestration", routes: orchestrationRoutes, tools: orchestrationTools },
+  { name: "responsibility", routes: responsibilityRoutes },
   { name: "sharedcontext", routes: sharedContextRoutes, tools: sharedContextTools },
   { name: "relays", routes: relaysRoutes, tools: relaysTools },
   { name: "chatfiles", routes: chatFilesRoutes },

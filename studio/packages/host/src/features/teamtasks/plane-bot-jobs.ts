@@ -60,7 +60,7 @@ type ApprovalRow = { plan_hash: string; operation_id: string; plan: string; base
 type WritebackRow = { result_id: string; comment_id: string | null; started_at: string; sent_at: string | null };
 type WritebackAttempt = { resultId: string; runId?: string; image?: UnityImageFormat; size?: number; submitStarted: boolean };
 type Item = Pick<PlaneWorkItemDetail, "id" | "number" | "title" | "creator" | "creatorAvatarUrl"> & { scopeHash?: string };
-type WorkerQuestions = Pick<PlaneBotJob, "decisions" | "requests" | "requestTaskIds"> & { awaitingSession?: boolean };
+type WorkerQuestions = Pick<PlaneBotJob, "decisions" | "requests" | "requestTaskIds" | "pendingOperation"> & { awaitingSession?: boolean };
 type WorkerProgress = WorkerQuestions & {
   state: "executing" | "awaiting-user" | "paused";
   systemPauseReason?: string;
@@ -1464,11 +1464,11 @@ export class PlaneBotJobs {
       const bot = bots.get(row.bot_id);
       const linkedId = this.currentTaskId(row);
       if (!bot || (linkedId && this.store.getTask(linkedId)?.archivedAt)) continue;
-      const { item, state, systemPauseReason, taskId, rootTaskId, mode, botSessionId, botTaskId, failureStage, requesterReview, awaitingRequester, unityFailure, unityEnvironment, archiveReason, manualIntake, requestTaskIds, baseDrift } = await this.view(row, true, heads);
+      const { item, state, systemPauseReason, taskId, rootTaskId, mode, botSessionId, botTaskId, failureStage, requesterReview, awaitingRequester, pendingOperation, unityFailure, unityEnvironment, archiveReason, manualIntake, requestTaskIds, baseDrift } = await this.view(row, true, heads);
       const botTask = botTaskId ? this.store.getTask(botTaskId) : undefined;
       if (!botTask || botTask.archivedAt) continue;
       const chat = botSessionId ? this.store.getSession(botSessionId) : undefined;
-      notices.push({ id: row.id, state, ...(systemPauseReason ? { systemPauseReason } : {}), taskId, rootTaskId, mode, item, botName: bot.name, botAvatar: bot.avatar, botTaskId: botTaskId ?? botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, failureStage, requesterReview, ...(awaitingRequester ? { awaitingRequester } : {}), ...(unityFailure ? { unityFailure } : {}), ...(unityEnvironment ? { unityEnvironment } : {}), archiveReason, manualIntake, requestTaskIds, ...(baseDrift ? { baseDrift } : {}) });
+      notices.push({ id: row.id, state, ...(systemPauseReason ? { systemPauseReason } : {}), taskId, rootTaskId, mode, item, botName: bot.name, botAvatar: bot.avatar, botTaskId: botTaskId ?? botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, failureStage, requesterReview, ...(awaitingRequester ? { awaitingRequester } : {}), ...(pendingOperation ? { pendingOperation } : {}), ...(unityFailure ? { unityFailure } : {}), ...(unityEnvironment ? { unityEnvironment } : {}), archiveReason, manualIntake, requestTaskIds, ...(baseDrift ? { baseDrift } : {}) });
     }
     return notices;
   }
@@ -2148,7 +2148,7 @@ export class PlaneBotJobs {
         if (enabled && (!wasEnabled || unityEnabled && !hadUnity)) this.resumeJobs(false);
       }
       if (event.type === "session.upserted" || event.type === "decision.upserted"
-        || ((event.type === "item.appended" || event.type === "item.updated") && (event.item.type === "approval" || event.item.type === "question"))) {
+        || ((event.type === "item.appended" || event.type === "item.updated") && (event.item.type === "approval" || event.item.type === "question" || event.item.type === "notice" && !!event.item.leadOperation))) {
         const taskId = event.type === "session.upserted" ? event.session.taskId
           : event.type === "decision.upserted" ? event.decision.taskId : this.store.getSession(event.item.sessionId)?.taskId;
         const job = taskId ? this.taskJob(taskId) : undefined;
@@ -2371,29 +2371,40 @@ export class PlaneBotJobs {
     return !!task && !task.archivedAt && !this.host.orchestration.results(task.id).length && !orderWorkerSession(this.store, task.id, job.workspace_id);
   }
 
-  private workerQuestions(taskId: string, sessions: readonly Session[]): WorkerQuestions | undefined {
+  /** A one-time operation lives on the original session, often beyond the turn. Keep its contents out of the board and chat. */
+  private pendingPrompts(taskIds: string[], compact: boolean, sessions?: readonly Session[]) {
+    const rows = this.store.db.prepare(`SELECT i.id, i.type, s.task_id, s.id AS session_id FROM sessions s JOIN items i ON i.session_id = s.id
+      WHERE s.task_id IN (SELECT value FROM json_each(?)) AND s.archived_at IS NULL AND s.writer NOT IN ('archived','terminal-handoff') AND s.runtime != 'remote'
+      AND i.type IN ('approval','question','notice') AND instr(i.body, 'pending') > 0
+      AND (CASE WHEN i.type = 'notice' THEN json_extract(i.body, '$.leadOperation.state') ELSE json_extract(i.body, '$.state') END) = 'pending'
+      ORDER BY i.created_at, i.seq`).all(JSON.stringify(taskIds)) as { id: string; type: string; task_id: string; session_id: string }[];
+    const pending = rows.filter(row => {
+      const session = sessions ? sessions.find(s => s.id === row.session_id) : this.store.getSession(row.session_id);
+      return session && !session.holderRetired;
+    });
+    const requests = compact ? [] : pending.filter(row => row.type !== "notice").map(({ id }) => this.store.getItem(id))
+      .filter((item): item is Extract<SessionItem, { type: "approval" | "question" }> => item?.type === "approval" || item?.type === "question");
+    return { requests, requestTaskIds: [...new Set(pending.map(row => row.task_id))], pendingOperation: pending.some(row => row.type === "notice") };
+  }
+
+  private workerQuestions(taskId: string, sessions: readonly Session[], compact = false): WorkerQuestions | undefined {
     const decisions = this.store.listDecisions({ state: "open" }).filter((d) => d.taskId === taskId && sessions.some((s) => s.id === d.sessionId));
-    const requests = sessions.flatMap((s) => this.store.listUnfinishedItems(s.id).filter((item): item is Extract<SessionItem, { type: "approval" | "question" }> =>
-      (item.type === "approval" || item.type === "question") && item.state === "pending"));
+    const { requests, requestTaskIds, pendingOperation } = this.pendingPrompts([taskId], compact, sessions);
     const awaitingSession = sessions.some((s) => s.status === "awaiting-answer" || s.status === "awaiting-approval" || s.status === "awaiting-review");
-    if (decisions.length || requests.length || awaitingSession) {
-      return { decisions, requests, ...(awaitingSession ? { awaitingSession } : {}) };
+    if (decisions.length || requestTaskIds.length || awaitingSession) {
+      return { decisions, requests, ...(pendingOperation ? { pendingOperation: true } : {}), ...(awaitingSession || requestTaskIds.length ? { awaitingSession: true } : {}) };
     }
   }
 
   /** Child business decisions go to their manager. Runtime prompts still need the person who owns the work item. */
   private managedQuestions(job: JobRow, rootId: string, compact: boolean): WorkerQuestions | undefined {
-    const root = this.workerQuestions(rootId, this.store.listSessions({ taskId: rootId }).filter((session) => !session.archivedAt));
+    const root = this.workerQuestions(rootId, this.store.listSessions({ taskId: rootId }).filter((session) => !session.archivedAt), compact);
     if (!job.manual_intake) return root;
     const members = this.activeDescendants(rootId).map((task) => task.id);
     if (!members.length) return root;
-    const pending = this.store.db.prepare(`SELECT i.id, s.task_id FROM sessions s JOIN items i ON i.session_id = s.id
-      WHERE s.task_id IN (SELECT value FROM json_each(?)) AND s.archived_at IS NULL AND i.type IN ('approval', 'question')
-      AND json_extract(i.body, '$.state') = 'pending' ORDER BY i.created_at, i.seq`).all(JSON.stringify(members)) as { id: string; task_id: string }[];
-    if (!pending.length) return root;
-    const requests = compact ? [] : pending.map(({ id }) => this.store.getItem(id)).filter((item): item is Extract<SessionItem, { type: "approval" | "question" }> =>
-      item?.type === "approval" || item?.type === "question");
-    return { ...root, requests: [...(root?.requests ?? []), ...requests], requestTaskIds: [...new Set(pending.map((item) => item.task_id))] };
+    const { requests, requestTaskIds, pendingOperation } = this.pendingPrompts(members, compact);
+    if (!requestTaskIds.length) return root;
+    return { ...root, requests: [...(root?.requests ?? []), ...requests], requestTaskIds, ...(pendingOperation ? { pendingOperation: true } : {}) };
   }
 
   private leadDispatch(job: JobRow, pendingId?: string) {
@@ -2968,7 +2979,7 @@ export class PlaneBotJobs {
       { resultId: acceptance.id, state: "pending", ...(error ? { reason: error } : {}) });
     const questions = progress ?? rootQuestions;
     const awaitingRequester = state === "awaiting-user" && !!questions?.decisions?.length
-      && !questions.requests?.length && !questions.requestTaskIds?.length && !questions.awaitingSession
+      && !questions.requests?.length && !questions.requestTaskIds?.length && !questions.awaitingSession && !questions.pendingOperation
       && questions.decisions.every((d) => d.audience === "plane-requester" && d.planeDelivery?.state === "posted");
     const requesterReceipt = job.manual_intake && state === "sent" ? this.store.db.prepare("SELECT requester_comment_id FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND comment_id IS NOT NULL")
       .get(job.id, job.sent_result_id) : undefined;
@@ -2985,6 +2996,7 @@ export class PlaneBotJobs {
       ...(job.start_branch ? { startBranch: job.start_branch } : {}),
       ...(job.use_worktree && job.checkout_mode ? { checkoutMode: job.checkout_mode } : {}),
       ...(rootQuestions?.requestTaskIds ? { requestTaskIds: rootQuestions.requestTaskIds } : {}),
+      ...(questions?.pendingOperation ? { pendingOperation: true as const } : {}),
       ...(requesterReceipt ? { requesterReview: requesterReceipt.requester_comment_id ? "confirmed" as const : "waiting" as const } : {}),
       ...(awaitingRequester ? { awaitingRequester: true } : {}),
       ...(archiveReason ? { archiveReason } : {}),

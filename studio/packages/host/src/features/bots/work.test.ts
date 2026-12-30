@@ -14,8 +14,9 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { recordRole, roleCard, roleUpdate } from "../guide/role.js";
 import { Store } from "../../store/store.js";
-import { BOT_COMMISSION_PREFIX } from "../../store/kv-keys.js";
+import { BOT_COMMISSION_PREFIX, DELIVERY_MODE_PREFIX } from "../../store/kv-keys.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
+import { botWorkOptions } from "../botdata/data.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of dispose.splice(0)) await close(); });
@@ -65,8 +66,8 @@ it("protects temporary chats while an item or an unarchived assignment still nee
   expect(store.getTask(taskId)).toBeTruthy();
 });
 
-it("limits inherited Codex access to opted-in projects and never widens a read-only review", async () => {
-  const { host, bot, project, root } = fixture();
+it("uses the assigned actor's explicit access, limits legacy inheritance and never widens a read-only review", async () => {
+  const { host, bot, project, root, store } = fixture();
   mkdirSync(join(root, "other"));
   const other = host.projects.addWorkspace({ name: "Other", path: join(root, "other") });
   const grant = { mode: "follow", workspaceIds: [project.id] };
@@ -74,7 +75,10 @@ it("limits inherited Codex access to opted-in projects and never widens a read-o
   const resolve = async (workspaceId: string, executionPermission: "read-only" | "workspace-write") =>
     (await host.taskPlans.holderExecutor(bot.id, { workspaceId, managerTaskId: null, executionPermission }, "person")).options.permission;
   expect(await resolve(project.id, "workspace-write")).toBe("full-auto");
-  expect(await resolve(other.id, "workspace-write")).toBe("workspace-write");
+  // The owner's current choice applies across projects. Old records without that choice still retain the old ceiling.
+  expect(await resolve(other.id, "workspace-write")).toBe("full-auto");
+  const legacy = { ...host.bots.bot(bot.id), executionMode: undefined };
+  expect(botWorkOptions(store, legacy, other.id, "codex").permission).toBe("workspace-write");
   expect(await resolve(project.id, "read-only")).toBe("read-only");
   host.bots.save({ changes: { assignmentPolicy: { mode: "read-only", workspaceIds: [] } } }, bot.id);
   expect(await resolve(project.id, "workspace-write")).toBe("read-only");
@@ -651,7 +655,8 @@ it("keeps a single active subscription per bot and task while a delivery receipt
 });
 
 it("reuses the operation and protects the original execution against duplicate requests and malformed inputs", async () => {
-  const { bot, store, project, work } = fixture();
+  const { bot, store, project, work, host } = fixture();
+  host.bots.save({ changes: { executionMode: "read-only" } }, bot.id);
   const req = { operationId: "first", title: "物品预览", text: "调查物品预览", workspaceId: project.id };
   const one = await work.start(bot.id, req);
   expect(await work.start(bot.id, req)).toMatchObject({ taskId: one.taskId, repeated: true });
@@ -746,7 +751,8 @@ it("enables formal review only on scoped commissions, freezes the declared scope
 it("keeps an independent Bot report without credit when completed manually", async () => {
   const { bot, store, host, project, work } = fixture();
   const { taskId } = await work.start(bot.id, { workspaceId: project.id, operationId: "manual-delivery", title: "整理棋盘", text: "整理验证记录" });
-  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1"); // Pre-simplification, explicitly reviewable commission.
+  store.deleteKv(DELIVERY_MODE_PREFIX + taskId); // No automatic filing policy was recorded on a legacy commission.
+  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1");
   const session = store.listSessions({ taskId })[0]!;
   store.updateSession(session.id, { status: "completed" });
   const api = host.orchestration;
@@ -768,7 +774,8 @@ it("keeps an independent Bot report without credit when completed manually", asy
 it("switches a single commission to chat and back without counting a withdrawal as a review", async () => {
   const { bot, store, host, project, work } = fixture();
   const { taskId } = await work.start(bot.id, { workspaceId: project.id, operationId: "chat", title: "说明", text: "做个说明" });
-  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1"); // Pre-simplification, explicitly reviewable commission.
+  store.deleteKv(DELIVERY_MODE_PREFIX + taskId); // No automatic filing policy was recorded on a legacy commission.
+  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1");
   const session = store.listSessions({ taskId })[0]!;
   store.updateSession(session.id, { status: "completed" });
   const api = host.orchestration;
@@ -844,7 +851,8 @@ it("only lets a person change the review mode of a live independent commission",
 it("lets the person review a standalone assignment without giving it management authority", async () => {
   const { bot, store, host, project, work } = fixture();
   const { taskId } = await work.start(bot.id, { workspaceId: project.id, operationId: "deliver", title: "联调说明", text: "给我说明" });
-  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1"); // Pre-simplification, explicitly reviewable commission.
+  store.deleteKv(DELIVERY_MODE_PREFIX + taskId); // No automatic filing policy was recorded on a legacy commission.
+  store.setKv(BOT_COMMISSION_PREFIX + taskId, "1");
   const session = store.listSessions({ taskId })[0]!;
   store.updateSession(session.id, { status: "completed" });
   const checks = { acceptanceChecks: [{ criterion: "有说明", detail: "已核对", status: "verified" as const }] };

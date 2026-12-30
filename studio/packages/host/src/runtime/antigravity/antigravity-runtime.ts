@@ -748,7 +748,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
           type: "user" as const,
           text,
           ...(options.fromPerson ? { fromPerson: true } : {}),
-          ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}),
+          ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}),
           ...(shown.length ? { images: shown } : {}),
           ...(delivery ? { delivery } : {}),
         };

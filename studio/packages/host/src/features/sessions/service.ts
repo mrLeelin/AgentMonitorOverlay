@@ -1,6 +1,6 @@
 import { cardPermission } from "../botdata/data.js";
 import { collectInFlightWrites, taskExecutionView, codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
-import { executionModeRank, executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode } from "@amo-studio/protocol";
+import { executionModeRank, executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode, storedAnswers } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -348,6 +348,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
 
   /** A purpose change waits durably for an independent native turn and permission boundary. */
   async deferMessage(sessionId: Id, text: string, images: readonly Attachment[], options: SendOptions): Promise<{ mode: SendMode }> {
+    if (options.responsibilityFollowUp && !options.deferredItemId) options.beforeDispatch?.();
     const itemId = options.deferredItemId ?? options.communication?.id ?? newId("i");
     if (options.deferredItemId) {
       const row = this.store.getItem(itemId);
@@ -362,6 +363,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       images: images.map((image) => ({ id: image.id, path: image.path })),
       ...(options.deferredItemId ? {} : {
         fromPerson: options.fromPerson, desktopInput: options.desktopInput, roleIncluded: true, afterTurn: options.afterTurn, queuedFromDevice: options.queuedFromDevice, prepared: options.communication,
+        responsibilityFollowUp: options.responsibilityFollowUp, asyncAnswer: options.asyncAnswer,
         queuedSkillText: options.skillText?.includes("$") || options.skillText?.startsWith("/") ? options.skillText : undefined,
       }),
     });
@@ -921,15 +923,18 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     await Promise.allSettled(actions);
   }
 
+  // The conversation, work order and responsibility panel can all show the same prompt.
+  private readonly answeringQuestions = new Set<Id>();
+
   /**
    * Answers a pending question item. The reply is checked against the item (its source, its questions, its form)
    * before the runtime sends it on.
    */
   async answerQuestion(sessionId: Id, itemId: Id, body: unknown): Promise<void> {
-    this.requireSession(sessionId);
+    const session = this.requireSession(sessionId);
     const item = this.store.getItem(itemId);
     if (!item || item.sessionId !== sessionId || item.type !== "question") throw new HostError("not_found", `question ${itemId} not found`);
-    if (item.state !== "pending") throw new HostError("conflict", `question ${itemId} is no longer pending (${item.state})`);
+    if (item.state !== "pending" || this.answeringQuestions.has(itemId)) throw new HostError("conflict", "这条问题已处理或正在答复，请核对原会话。");
     const reply = questionReply(body);
     const fits =
       reply.action === "dismiss" ||
@@ -941,9 +946,44 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       const checked = formContent(item.form ?? [], reply.values);
       if ("error" in checked) throw new HostError("bad_request", checked.error);
     }
-    await this.wrap(() => this.runtime.answerQuestion(sessionId, itemId, reply), "conflict");
-    // Codex's async questions: the answer is the person's next message (the turn did not wait for it).
-    if (item.source === "codex-async" && reply.action === "answer") await this.sendMessage(sessionId, asyncAnswerText(item.questions ?? [], reply.answers), [], [], { fromPerson: true });
+    this.answeringQuestions.add(itemId);
+    try {
+      if (item.source === "codex-async" && session.runtime === "codex") {
+        // The question stays pending until Codex echoes this exact user message. A held or uncertain
+        // delivery owns the reply across restarts, including when the sender retries from another window.
+        const previousReply = () => {
+          const [row] = this.store.findItems(sessionId, "user", { "asyncAnswer.itemId": itemId }, { newest: true, limit: 1 });
+          return row?.type === "user" && row.delivery !== "expired" ? row : undefined;
+        };
+        const notSent = "这条答复未发送，请恢复原项目和权限后在原会话重新发送原消息。";
+        const prior = previousReply();
+        if (prior) throw new HostError("conflict", prior.delivery !== "unsent" ? "这条答复已登记，请在原会话查看送达状态。"
+          : prior.asyncAnswer?.clientId ? "这条答复未确认送达，请先在原会话核对，确认未送达后可重新发送原消息。" : notSent);
+        if (reply.action === "answer") {
+          const prompts = item.questions ?? [];
+          if (prompts.some(q => q.secret)) throw new HostError("bad_request", "异步问题不能通过会话消息发送保密回答。");
+          const threadId = session.runtimeRef;
+          if (!threadId) throw new HostError("conflict", "找不到提问的 Codex 会话，请先核对原会话。");
+          await this.sendMessage(sessionId, asyncAnswerText(prompts, reply.answers), [], [], {
+            fromPerson: true, asyncAnswer: { itemId, threadId, answers: storedAnswers(prompts, reply.answers) },
+            beforeDispatch: () => {
+              const current = this.store.getSession(sessionId);
+              if (current?.runtime !== "codex" || current.runtimeRef !== threadId || current.profileId !== session.profileId ||
+                  current.taskId !== session.taskId || current.workspaceId !== session.workspaceId || !isDeepStrictEqual(item, this.store.getItem(itemId)))
+                throw new HostError("conflict", "原问题或会话已变化，请核对原会话。");
+            },
+          }).catch((error: unknown) => {
+            if (error instanceof HostError && error.code === "conflict") {
+              const row = previousReply();
+              if (row?.delivery === "unsent" && !row.asyncAnswer?.clientId) throw new HostError(error.code, error.message + notSent, error.details);
+            }
+            throw error;
+          });
+          return;
+        }
+      }
+      await this.wrap(() => this.runtime.answerQuestion(sessionId, itemId, reply), "conflict");
+    } finally { this.answeringQuestions.delete(itemId); }
   }
 
   /**

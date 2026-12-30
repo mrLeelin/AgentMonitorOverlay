@@ -63,15 +63,19 @@ export class TasksFeature extends Feature<TaskDependencies> {
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
   hasPendingCollaboration: (taskId: Id) => boolean = () => false;
 
+  deliveryInProgress(id: Id) {
+    return this.hasStartingSession(id) || hasPendingBotReply(this.store, id) || this.hasPendingCollaboration(id) || this.resourceQueues.some(q => q.holdsTask(id));
+  }
+
   deliveryMode(task: Task, term = task.lead ? new BotLeadStore(this.store).currentTerm(task.id) : null) {
-    if (task.remote || task.archivedAt || task.managerTaskId || (!task.lead && !independentBotReview(task))) return;
+    if (task.remote || task.botId || task.archivedAt || task.managerTaskId || (!task.lead && !independentBotReview(task) && !task.personalReview)) return;
     if (term?.source.kind === "plane" || isWorkOrderTask(this.store, task.id)) return;
-    const kind = !task.lead ? "independent" : term ? "appointed" : task.leadMode === "local" ? "local" : undefined;
+    const kind = !task.lead ? task.personalReview ? "personal" : "independent" : term ? "appointed" : task.leadMode === "local" ? "local" : undefined;
     if (!kind) return;
     const key = DELIVERY_MODE_PREFIX + task.id;
     const saved = this.store.getKv(key)?.value;
     // Only old standalone commissions can retain their explicitly selected manual closing policy.
-    const mode = kind === "independent" && saved === "independent:delivery" ? "delivery" : "strict";
+    const mode = saved === "auto" ? "auto" : kind === "independent" && saved === "independent:delivery" ? "delivery" : "strict";
     return { key, kind, mode } as const;
   }
   readonly leadPromotion = new TaskLeadPromotion(this.host);
@@ -123,7 +127,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       // Root leads only coordinate: a normal question arrives as work too. Starting that conversation is not
       // evidence of new work. Child/ownership/dependency changes still reopen the tree through their own events.
       const final = task?.lead && !task.managerTaskId ? this.latestDelivery(task.id) : undefined;
-      const preserves = (keepsAcceptance(purpose) && !s.botConversation) || (purpose !== "reopen" && !!final && ["submitted", "accepted", "manual"].includes(final.state));
+      const preserves = (keepsAcceptance(purpose) && !s.botConversation) || (purpose !== "reopen" && !!final && ["submitted", "accepted", "manual", "delivered"].includes(final.state));
       const preservedBefore = this.purposeBefore.get(s.id) ?? false;
       this.purposeBefore.set(s.id, preserves);
       if (!s.taskId) return;
@@ -261,8 +265,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
           }
           if (last?.type === "turn" && last.state !== "completed") return;
         }
-        if (this.resourceQueues.some(queue => queue.holdsTask(taskId))) return;
-        if (this.hasStartingSession(taskId) || this.store.listSessions({ taskId }).some(sessionMoving) || hasPendingBotReply(this.store, taskId) || this.hasPendingCollaboration(taskId) || this.hasPendingManagedWork(taskId) || this.planeRootNeedsDelivery(taskId)) return;
+        if (this.deliveryInProgress(taskId) || this.store.listSessions({ taskId }).some(sessionMoving) || this.hasPendingManagedWork(taskId) || this.planeRootNeedsDelivery(taskId)) return;
         this.updateTask(taskId, { column: "review" });
       } catch {
         // The Host is closing (its database already is).
@@ -277,6 +280,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     this.refreshManagerColumns(taskId);
     const task = this.store.getTask(taskId);
     if (!task || task.archivedAt || task.remote) return;
+    if (task.column === "review" && this.latestDelivery(taskId)?.autoFinish) this.publish({ type: "task.upserted", task });
     if (task.lead) this.refreshLeadColumn(taskId);
     else if (this.followsSessions(taskId, "doing")) this.sessionStopped(taskId);
   }
@@ -358,6 +362,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
    * session starts at once; without, the task is only filed (待办 unless another column is given).
    */
   async createTask(input: CreateTaskInput, link?: (task: Task) => void, beforeDispatch?: () => void, fromPerson = false): Promise<{ task: Task; session: Session | null }> {
+    if (input.requireUserReview !== undefined && (typeof input.requireUserReview !== "boolean" || !fromPerson || input.managerTaskId))
+      throw new HostError("bad_request", "本人验收只适用于本人创建的本地独立任务或总主控。");
     // Client disconnects do not cancel Git. Keep the Store alive through registration or rollback.
     const create = () => this.createTaskAndSession(input, link, beforeDispatch, fromPerson);
     if (input.worktree === undefined && !(input.lead && !input.managerTaskId && input.leadWorktree !== false)) return create();
@@ -651,6 +657,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
     // A plain card without a topic also needs its experience version before the first session starts.
     const task = this.host.transaction(() => {
       const created = create();
+      // Existing commissions keep their contract. Only newly created local roots default to filing without human acceptance.
+      if (!created.managerTaskId && !order) this.store.setKv(DELIVERY_MODE_PREFIX + created.id,
+        input.requireUserReview ? created.lead ? "local:strict" : "personal:strict" : "auto");
       if (input.preferredBotGroupId !== undefined) {
         if (!localLead || typeof input.preferredBotGroupId !== "string") throw new HostError("bad_request", "仅本机总主控可指定推荐团队。");
         rememberGroup(this.store, created, input.preferredBotGroupId);
@@ -684,8 +693,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
     const current = this.requireTask(id);
     // Moving the card is a management action, not a recorded human acceptance of the final delivery.
     if (patch.column === "done" && current.managerTaskId && current.column !== "done") throw new HostError("conflict", "下辖任务请交直属主控验收，通过后会自动完成。");
-    const final = (current.lead && !current.managerTaskId || independentBotReview(current)) ? this.latestDelivery(id) : undefined;
-    if (patch.column === "done" && final && final.state !== "manual" && (final.state !== "accepted" || final.reviewedBy !== "user")) throw new HostError("conflict", "最终交付尚未通过用户验收，请在「交付与验收」中明确验收或退回。");
+    const final = (current.lead && !current.managerTaskId || independentBotReview(current) || current.personalReview) ? this.latestDelivery(id) : undefined;
+    if (patch.column === "done" && final && final.state !== "manual" && final.state !== "delivered" && (final.state !== "accepted" || final.reviewedBy !== "user")) throw new HostError("conflict", "最终交付尚未通过用户验收，请在「交付与验收」中明确验收或退回。");
     const onlyTitle = patch.title !== undefined && Object.entries(patch).every(([k, v]) => k === "title" || v === undefined);
     if (current.remote && onlyTitle) {
       const title = String(patch.title).trim();
@@ -724,14 +733,14 @@ export class TasksFeature extends Feature<TaskDependencies> {
         throw new HostError("conflict", "下辖任务请交直属主控验收，通过后会自动完成。");
       }
     }
-    if (patch.column === "done" && independentBotReview(current)) {
+    if (patch.column === "done" && (independentBotReview(current) || current.personalReview)) {
       const result = this.latestDelivery(id);
-      if (result?.state !== "manual" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请先验收这份机器人交付，不能通过移动卡片代替验收。");
+      if (result?.state !== "manual" && result?.state !== "delivered" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请先验收这份交付，不能通过移动卡片代替验收。");
     }
     if (patch.column === "done" && current.lead && !current.managerTaskId && (current.leadMode === "local" || assignments.currentTerm(id))) {
       const result = this.latestDelivery(id);
-      const moveOnly = personMove && !result && !plane && this.deliveryMode(current);
-      if (!moveOnly && result?.state !== "manual" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
+      const moveOnly = personMove && !result && !plane && this.deliveryMode(current) && !this.store.getKv(DELIVERY_MODE_PREFIX + id)?.value.endsWith(":strict");
+      if (!moveOnly && result?.state !== "manual" && result?.state !== "delivered" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
     }
     if (assignments.currentTerm(id) && (patch.lead === false || nextTopic !== current.topicId || nextWorkspace !== current.workspaceId)) {
       throw new HostError("conflict", "已有机器人任期，请在主控卡处理任期后再调整任务范围。");

@@ -13,10 +13,62 @@ import { executionDigest, isTaskEffectivelyReadOnly, relayExecutionStamp } from 
 import { workOrder } from "../../store/work-order.js";
 import { checkFile } from "./task-git.js";
 import { requireQuietTree, type LeadPatchHost } from "./lead-patch-scope.js";
+import type { FeatureHost } from "../../core/feature.js";
+
+export type LeadOperationHost = LeadPatchHost & FeatureHost<"sessions">;
 
 const run = promisify(execFile);
+const APPROVAL_LIFETIME = 30 * 60_000;
+
+function saveOperation(host: LeadOperationHost, row: Extract<SessionItem, { type: "notice" }>) {
+  return host.transaction(() => {
+    const item = host.store.replaceItem(row);
+    host.publish({ type: "item.updated", item });
+    if (row.leadOperation?.state !== "running") {
+      // A notification problem cannot undo a Git action or change its recorded outcome.
+      try { host.sessions.inbox.stageOperationReceipt(item); }
+      catch { host.log("主控单次操作已记录，未能通知原会话 " + row.id); }
+    }
+    return item;
+  });
+}
+
+/** Use the same deadline on the card and in the final operation check. Rebuild timers from requests, never replay operations. */
+export function watchLeadOperations(host: LeadOperationHost) {
+  const timers = new Map<string, NodeJS.Timeout>();
+  const track = (row: SessionItem) => {
+    if (row.type !== "notice" || !row.leadOperation) return;
+    clearTimeout(timers.get(row.id));
+    timers.delete(row.id);
+    if (row.leadOperation.state !== "pending") return;
+    const remaining = Date.parse(row.createdAt) + APPROVAL_LIFETIME - Date.now();
+    if (remaining > 0) {
+      timers.set(row.id, setTimeout(() => {
+        timers.delete(row.id);
+        if (host.stopping || !host.store.db.isOpen) return;
+        const current = host.store.getItem(row.id);
+        if (current) track(current);
+      }, Math.min(remaining, APPROVAL_LIFETIME)).unref());
+      return;
+    }
+    saveOperation(host, { ...row, message: "主控操作申请已过期", level: "warning",
+      leadOperation: { ...row.leadOperation, state: "expired", result: "申请超时，未执行。需要时请重新申请。" } });
+  };
+  host.observe(e => {
+    if (e.type === "item.appended" || e.type === "item.updated") track(e.item);
+  });
+  const rows = host.store.db.prepare("SELECT id FROM items WHERE type='notice' AND instr(body,'leadOperation') > 0 AND json_extract(body,'$.leadOperation.state') IN ('pending','running')").all();
+  for (const row of rows) {
+    const item = host.store.getItem(String(row.id));
+    if (item?.type === "notice" && item.leadOperation?.state === "running") {
+      const result = "上次操作中断，结果未确认。请核对原记录和实际状态，工作台没有重试。";
+      saveOperation(host, { ...item, level: "warning", message: "主控操作结果待核对", leadOperation: { ...item.leadOperation, state: "failed", result } });
+    } else if (item) track(item);
+  }
+  return () => { for (const timer of timers.values()) clearTimeout(timer); timers.clear(); };
+}
 const request = z.object({
-  action: z.enum(["stage", "commit", "merge", "push", "browser", "status"]),
+  action: z.enum(["stage", "commit", "merge", "push", "browser", "status", "withdraw"]),
   paths: z.array(z.string().min(1).max(512)).min(1).max(100).optional(),
   message: z.string().trim().min(1).max(2000).optional(),
   target: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
@@ -29,12 +81,12 @@ const fail = (msg: string) => new HostError("conflict", msg);
 const title = { stage: "暂存", commit: "提交", merge: "快进合并", push: "推送", browser: "Chrome 验收" };
 const locks = new Set<string>();
 
-function context(host: LeadPatchHost, sessionId: string, browser: boolean) {
+function context(host: LeadPatchHost, sessionId: string, browser: boolean, receiptOnly = false) {
   const { store } = host;
   const session = store.getSession(sessionId);
   const task = session?.taskId && store.getTask(session.taskId);
   if (!session || session.archivedAt || !task || !task.lead || task.archivedAt || task.remote || task.workspaceId !== session.workspaceId ||
-      session.writer !== "workbench" || !session.runtimeRef || keepsAcceptance(currentMessagePurpose(store, sessionId)))
+      session.writer !== "workbench" || !session.runtimeRef || !receiptOnly && keepsAcceptance(currentMessagePurpose(store, sessionId)))
     throw fail("只有当前主控的工作回合能申请验收或交付。");
   if (!isLocalLeadSession(store, session)) host.botLeads.assertManagementSession(session.id);
   const ws = store.getWorkspace(task.workspaceId);
@@ -132,16 +184,24 @@ export function leadOperationTools(host: LeadPatchHost, caller: McpCaller | null
   if (!taskId || !host.store.getTask(taskId)?.lead) return [];
   return [{
     name: "lead_operation", title: "主控验收与交付申请", autoApprove: true, readOnly: false, inputSchema: request.shape,
-    description: "Propose one action for explicit desktop approval. browser: supply search (Bing keywords) or a public HTTPS or local test URL in isolated Chrome, optional exact visible text clicks, same-origin GET only. No secrets. Git: stage or commit exact paths, merge a full commit id (fast-forward), or separately push HEAD to the same branch on origin. End the turn after requesting. Later use status with itemId for the result. Never treat a proposal as approval.",
+    description: "Propose one action for explicit desktop approval. browser: supply search (Bing keywords) or a public HTTPS or local test URL in isolated Chrome, optional exact visible text clicks, same-origin GET only. No secrets. Git: stage or commit exact paths, merge a full commit id (fast-forward), or separately push HEAD to the same branch on origin. End the turn after requesting. Use status with itemId for the result or withdraw to cancel your own pending request. Never treat a proposal as approval.",
     run: args => writeAsync(caller, async c => {
       const input = request.safeParse(args);
       if (!input.success) throw fail("请检查操作、文件清单、目标版本或网页地址。");
       const { action, paths, target, message, search, clicks, itemId } = input.data;
       const url = search ? "https://www.bing.com/search?q=" + encodeURIComponent(search) : input.data.url;
-      const base = context(host, c.sessionId, action === "browser" || action === "status");
-      if (action === "status") {
+      const base = context(host, c.sessionId, action === "browser" || action === "status" || action === "withdraw",
+        action === "status" && currentMessagePurpose(host.store, c.sessionId) === "notification");
+      if (action === "status" || action === "withdraw") {
         const row = itemId && host.store.getItem(itemId);
         if (!row || row.sessionId !== c.sessionId || row.type !== "notice" || row.leadOperation?.taskId !== base.taskId) throw fail("找不到该主控的申请。");
+        if (action === "withdraw" && row.leadOperation.state === "pending") {
+          const item = host.store.replaceItem({ ...row, message: title[row.leadOperation.action] + "申请已撤回",
+            leadOperation: { ...row.leadOperation, state: "withdrawn", result: "申请人已撤回，未执行。" } });
+          host.publish({ type: "item.updated", item });
+          return { itemId, state: "withdrawn" };
+        }
+        if (action === "withdraw" && row.leadOperation.state !== "withdrawn") throw fail("只能撤回本会话尚未处理的申请。");
         return { state: row.leadOperation.state, result: row.leadOperation.result };
       }
       let op: LeadOperation;
@@ -155,6 +215,12 @@ export function leadOperationTools(host: LeadPatchHost, caller: McpCaller | null
         const spec = { action, paths: action === "stage" || action === "commit" ? paths : undefined, message: action === "commit" ? message : undefined, target: action === "merge" ? target : undefined };
         op = { ...base, ...spec, action, ...await deliveryVersion(base.cwd, spec), state: "pending" };
       }
+      const previous = host.store.findItems(c.sessionId, "notice", { "leadOperation.state": "pending", "leadOperation.version": op.version },
+        { newest: true, limit: 1 })[0];
+      if (previous?.type === "notice" && previous.leadOperation?.scope === op.scope && previous.leadOperation.action === op.action &&
+          Date.now() < Date.parse(previous.createdAt) + APPROVAL_LIFETIME) {
+        return { itemId: previous.id, state: "pending", note: "同一操作已在等待本人确认，请勿重复申请。" };
+      }
       const item = host.store.appendItem({ id: newId("i"), sessionId: c.sessionId, type: "notice", level: "info", createdAt: new Date().toISOString(),
         message: title[action] + "待确认", leadOperation: op });
       host.publish({ type: "item.appended", item });
@@ -163,25 +229,23 @@ export function leadOperationTools(host: LeadPatchHost, caller: McpCaller | null
   }];
 }
 
-export async function decideLeadOperation(host: LeadPatchHost, sessionId: string, id: string, body: unknown): Promise<SessionItem> {
+export async function decideLeadOperation(host: LeadOperationHost, sessionId: string, id: string, body: unknown): Promise<SessionItem> {
   const input = z.object({ decision: z.enum(["approve", "reject"]), version: z.string() }).strict().safeParse(body);
   const row = host.store.getItem(id);
   if (!input.success || row?.type !== "notice" || row.sessionId !== sessionId || !row.leadOperation ||
       row.leadOperation.state !== "pending" || row.leadOperation.version !== input.data.version) throw fail("申请已处理或内容已变化。");
   const op = row.leadOperation;
-  const save = (state: LeadOperation["state"], result: string, screenshot?: string) => {
-    const item = host.store.replaceItem({ ...row, message: title[op.action] + " · " + result.slice(0, 100),
-      level: state === "failed" ? "warning" : "info", leadOperation: { ...op, state, result, screenshot } });
-    host.publish({ type: "item.updated", item });
-    return item;
-  };
+  const save = (state: LeadOperation["state"], result: string, screenshot?: string) => saveOperation(host, {
+    ...row, message: title[op.action] + " · " + result.slice(0, 100),
+    level: state === "failed" ? "warning" : "info", leadOperation: { ...op, state, result, screenshot },
+  });
   if (input.data.decision === "reject") return save("rejected", "已拒绝");
   if (locks.has(op.cwd)) throw fail("同一工作树有操作正在进行，请稍后核对。");
   locks.add(op.cwd);
   try {
     save("running", "正在执行");
     const check = () => {
-      if (Date.now() - Date.parse(row.createdAt) > 30 * 60_000 || context(host, sessionId, op.action === "browser").scope !== op.scope)
+      if (!(Date.now() < Date.parse(row.createdAt) + APPROVAL_LIFETIME) || context(host, sessionId, op.action === "browser").scope !== op.scope)
         throw fail("申请超时或主控授权已变化。");
     };
     check();
@@ -197,6 +261,8 @@ export async function decideLeadOperation(host: LeadPatchHost, sessionId: string
     if (op.action === "push") await git(op.cwd, "push", "--no-follow-tags", "--recurse-submodules=no", op.target!, op.head + ":refs/heads/" + op.branch);
     return save("completed", "已完成 · " + await git(op.cwd, "rev-parse", "HEAD"));
   } catch (e) {
-    return save("failed", e instanceof HostError ? e.message : "无法确认操作结果。请检查本机 Chrome、访问地址或 Git 工作树。");
+    return save("failed", e instanceof HostError ? e.message : op.action === "browser"
+      ? "无法确认操作结果。请核对 Chrome 能否打开该地址，以及页面是否包含指定的按钮。"
+      : "无法确认操作结果。请核对 Git 工作树和分支，不要重复执行。");
   } finally { locks.delete(op.cwd); }
 }

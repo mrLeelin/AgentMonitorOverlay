@@ -2,10 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { createBotFolder, folderOfBot, moveBotToFolder, removeBotFolder, sanitizeFolders, updateBotFolder, type BotFolder } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import type { HostService } from "../../service.js";
+import type { FeatureHost } from "../../core/feature.js";
 import { assertBotsEnabled } from "../botdata/data.js";
 
 const KEY = "bots.folders";
+type FolderHost = FeatureHost<"bots">;
 const id = z.string().trim().min(1).max(200);
 const name = z.string().trim().min(1).max(24);
 const color = z.string().regex(/^#[a-f\d]{6}$/iu);
@@ -20,7 +21,7 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("move"), botId: id, folderId: id.nullable() }),
 ]);
 
-export function readFolders(host: HostService): { folders: BotFolder[]; imported: boolean } {
+export function readFolders(host: FolderHost): { folders: BotFolder[]; imported: boolean } {
   const row = host.store.getKv(KEY);
   if (!row) return { folders: [], imported: false };
   const data = JSON.parse(row.value);
@@ -31,7 +32,7 @@ export function readFolders(host: HostService): { folders: BotFolder[]; imported
 }
 
 // Apply one operation to the latest Host state. A stale window must never rewrite the entire roster.
-export function changeFolders(host: HostService, raw: unknown): BotFolder[] {
+export function changeFolders(host: FolderHost, raw: unknown): BotFolder[] {
   const parsed = command.safeParse(raw);
   if (!parsed.success) throw new HostError("bad_request", "请核对机器人文件夹的名称、色标和成员。");
   const input = parsed.data;
@@ -87,7 +88,7 @@ function resolve<T extends { id: string; name: string }>(items: T[], ref: string
   return matches[0];
 }
 
-export function folderTool(host: HostService, sessionId: string, action: "list" | "create" | "move", args: Record<string, unknown>) {
+export function folderTool(host: FolderHost, sessionId: string, action: "list" | "create" | "move", args: Record<string, unknown>) {
   if (!host.bots.canCreateFromSession(sessionId)) throw new HostError("read_only", "只能在本机独立任务的主会话里管理机器人文件夹。");
   assertBotsEnabled(host.store);
   const { folders } = readFolders(host);

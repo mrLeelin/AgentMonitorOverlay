@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await servers.close();
   store.close();
 });
@@ -81,6 +82,49 @@ describe("Codex questions", () => {
     await runtime.interrupt(s.id);
     await until(() => status(s.id) === "idle", "idle");
     expect(question(s.id)).toMatchObject({ state: "cancelled" });
+  });
+
+  it("does not answer a native request resolved while preparing the connection", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[form]]" });
+    await until(() => status(s.id) === "awaiting-answer");
+    const q = question(s.id)!;
+    const handle = await servers.ensure("p-ds");
+    const respond = vi.spyOn(handle.client, "respond");
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const preparing = vi.spyOn(servers, "ensure").mockImplementationOnce(async () => { await wait; return handle; });
+    const answer = runtime.answerQuestion(s.id, q.id, { action: "submit", values: { version: "v1", channel: "steam" } });
+    try {
+      await until(() => preparing.mock.calls.length > 0);
+      await runtime.interrupt(s.id);
+      await until(() => question(s.id)?.state === "cancelled");
+    } finally { release(); }
+    await expect(answer).rejects.toThrow(/not pending/);
+    expect(respond).not.toHaveBeenCalled();
+    await until(() => status(s.id) === "idle");
+    expect(question(s.id)).toMatchObject({ state: "cancelled" });
+  });
+
+  it("transfers a live question only with its retained RPC connection and original thread", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[ask]]" });
+    await until(() => status(s.id) === "awaiting-answer" && !!runtime.checkpoint(servers.handles));
+    const q = question(s.id)!;
+    const snapshot = runtime.checkpoint(servers.handles)!;
+    expect(snapshot.asks.questions[0]?.[1]).toMatchObject({ itemId: q.id, threadId: s.runtimeRef });
+    expect(snapshot.asks.questions[0]?.[1]).not.toHaveProperty("client");
+    await runtime.detachObservers();
+    const kept = new CodexRuntime({ store, servers, profiles: PROFILES, kept: { snapshot, handles: servers.handles } });
+    try {
+      const respond = vi.spyOn(servers.handles.get("p-ds")!.client, "respond");
+      const outcomes = await Promise.allSettled([
+        kept.answerQuestion(s.id, q.id, { action: "answer", answers: [{ id: "target", selected: ["测试环境"] }] }),
+        kept.answerQuestion(s.id, q.id, { action: "dismiss" }),
+      ]);
+      expect(outcomes.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
+      expect(respond).toHaveBeenCalledTimes(1);
+      await until(() => status(s.id) === "idle");
+      expect(lastAgent(s.id)).toContain("测试环境");
+    } finally { await kept.detachObservers(); }
   });
 
   it("shows an MCP form's fields and returns the typed values as content", async () => {

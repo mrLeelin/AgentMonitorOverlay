@@ -8,8 +8,9 @@ import { Feature, type FeatureHost } from "../../core/feature.js";
 import type { SessionsFeature } from "./service.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { managesTask } from "../../core/role.js";
-import { activeManagementTerm, GROUP_WORK_INPUT, isLocalLeadSession } from "../../core/bot-lead-access.js";
-import { BotLeadStore } from "../../store/bot-leads.js";
+import { activeManagementTerm, GROUP_WORK_INPUT, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
+import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
+import { taskResults } from "../../store/task-results.js";
 import { ORDER_CHAT_INSTRUCTION, orderChatForRoot } from "../../store/work-order-identity.js";
 import { enabledExecutorBot, isBotHome } from "../botdata/data.js";
 import { acceptsBotMessages, botCanSeeProject } from "@amo-studio/protocol";
@@ -29,6 +30,7 @@ import { recordCommunication } from "../../store/communication.js";
 
 const INBOX_KEY = "sessions.inbox";
 const PAUSED_KEY = "sessions.inbox.paused";
+const LEAD_OPERATION_RECEIPT = "i-lead-operation-receipt-";
 const SYSTEM_PAUSE = "sessions.inbox.systemPause:";
 /** session_send's queue before the inbox (2026-11-01..11-04): session id → texts. Moved into the inbox at start. */
 const PEER_QUEUE_KEY = "sessions.peer-queue";
@@ -55,6 +57,8 @@ interface InboxMessageOptions {
   afterTurn?: boolean;
   queuedSkillText?: string;
   queuedFromDevice?: { account: string; device: string };
+  responsibilityFollowUp?: Extract<SessionItem, { type: "user" }>["responsibilityFollowUp"];
+  asyncAnswer?: Extract<SessionItem, { type: "user" }>["asyncAnswer"];
 }
 
 export class SessionInbox extends Feature<"sharedContext"> {
@@ -201,6 +205,42 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }).id;
   }
 
+  private operationReceiver(row: SessionItem | undefined) {
+    if (row?.type !== "notice" || !row.leadOperation || !["completed", "rejected", "failed", "expired"].includes(row.leadOperation.state)) return;
+    const session = this.store.getSession(row.sessionId);
+    const task = this.store.getTask(row.leadOperation.taskId);
+    if (!task?.lead || task.remote || task.archivedAt || task.holderSwitch || session?.taskId !== task.id ||
+        session.archivedAt || session.holderRetired || session.writer !== "workbench" || session.kind !== "main" ||
+        session.workspaceId !== task.workspaceId || this.host.platformUnavailable(task.id)) return;
+    if (task.column !== "doing") {
+      // A report can be filed before its own request finishes. Only that exact report may receive the late receipt.
+      const report = task.column === "review" ? taskResults(this.store, task.id).at(-1) : undefined;
+      if (report?.state !== "submitted" || report.sessionId !== session.id || !report.submissionBasis?.operationIds?.includes(row.id)) return;
+    }
+    if (isLocalLeadSession(this.store, session, { allowPaused: true })) return session;
+    const term = new BotLeadStore(this.store).currentTerm(task.id);
+    if (term?.state === "active" && term.sessionId === session.id && !leadScopeIssue(this.store, task) &&
+        !leadBotUnavailable(this.store, term.botId) && leadSessionShape(this.store, session, term)) return session;
+  }
+
+  /** Persist a single non-authorizing receipt alongside the original notice. A paused or busy lead keeps it in its inbox. */
+  stageOperationReceipt(row: SessionItem) {
+    const session = this.operationReceiver(row);
+    if (!session || row.type !== "notice" || !row.leadOperation || this.stopped || this.host.stopping) return;
+    const id = LEAD_OPERATION_RECEIPT + row.id;
+    if (this.store.getItem(id)) return;
+    const { state, action } = row.leadOperation;
+    const outcome = state === "completed" ? "本人已单次批准，操作已完成。请核对结果。" :
+      state === "expired" ? "申请已过期，未执行。不要自动重试。" :
+      state === "rejected" ? "本人已拒绝，未执行。不要重复申请或换方式执行该操作。" :
+      "操作未确认成功。先核对实际状态，不要自动重试。";
+    // Keep browser content, paths, command text and other output out of the automatic prompt.
+    const next = this.store.getTask(row.leadOperation.taskId)?.column === "review" ? "本版交付已提交，若有影响请说明，等待确认或退回。" : "请继续原任务范围内不受影响的工作。";
+    const text = "【主控单次操作回执】" + outcome + next + "本条通知不增加任何权限。可用 lead_operation(action=status, itemId=" + row.id + ") 查看本次 " + action + " 回执。";
+    this.stage(session, text, undefined, id, { purpose: "notification", afterTurn: true });
+    queueMicrotask(() => { if (!this.stopped && !this.host.stopping) void this.flush(session.id).catch(() => this.log("主控操作回执暂未送达 " + id)); });
+  }
+
   private stage(s: Session, text: string, relayFromSessionId: Id | undefined, messageId: Id | undefined, options: InboxMessageOptions) {
     const sessionId = s.id;
     // Durable producers may retry after a Host restart: the same inbox row must not start another turn.
@@ -292,6 +332,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }
     const own = splitRoleUpdate(item.text).text;
     if (item.text !== edit.originalText) throw new HostError("conflict", "消息已变化，请重新打开编辑。");
+    if (item.asyncAnswer) throw new HostError("bad_request", "已排队的答复请先删除，再回到原问题重新回答。");
     if (!edit.text.trim()) throw new HostError("bad_request", "消息不能为空。");
     if (item.images?.length || item.queuedSkillText || splitAnnotationRefs(own).refs.length || splitFileRefItems(own).refs.length || /\n\n(?:提到的(?:任务|会话|项目)：|子会话的(?:开法|设定)（|「@快速提交」)|\[AMO_SHARED_CONTEXT:/u.test(own) || !item.text.startsWith(own)) throw new HostError("bad_request", "含附件或特殊引用的排队消息暂不支持编辑。");
     this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, text: edit.text + item.text.slice(own.length) }) });
@@ -563,6 +604,24 @@ export class SessionInbox extends Feature<"sharedContext"> {
   /** Rechecked at actual dispatch, including held messages surviving a Host restart or manual retry. */
   checkSource(item: SessionItem): void {
     this.validateProducerMessage(item);
+    if (item.type === "user" && item.asyncAnswer) {
+      const q = this.store.getItem(item.asyncAnswer.itemId);
+      const session = this.store.getSession(item.sessionId);
+      if (q?.type !== "question" || q.sessionId !== item.sessionId || q.state !== "pending" || q.source !== "codex-async" ||
+          session?.runtime !== "codex" || !session.runtimeRef || session.runtimeRef !== item.asyncAnswer.threadId) {
+        const reason = "原异步问题已处理或会话已变更，未重复发送。";
+        this.expire(item.id, reason);
+        throw new HostError("conflict", reason);
+      }
+    }
+    if (item.id.startsWith(LEAD_OPERATION_RECEIPT)) {
+      const source = this.store.getItem(item.id.slice(LEAD_OPERATION_RECEIPT.length));
+      if (item.type !== "user" || item.messagePurpose !== "notification" || this.operationReceiver(source)?.id !== item.sessionId) {
+        const reason = "申请会话已失效或主控已变化，操作记录保留在原会话。";
+        this.expire(item.id, reason);
+        throw new HostError("read_only", reason);
+      }
+    }
     if (item.id.startsWith(GROUP_WORK_INPUT + "-")) {
       const s = this.store.getSession(item.sessionId);
       const task = s?.taskId && this.store.getTask(s.taskId);
@@ -640,7 +699,8 @@ export class SessionInbox extends Feature<"sharedContext"> {
   private append(s: Session, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): SessionItem {
     const { images, replacesItemId, rebaseOnContextUpgrade, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport } = options;
     const row = this.row(s, { type: "user", text, delivery: "held", messagePurpose: options.purpose ?? "work", images: images?.length ? images : undefined, replacesItemId, rebaseOnContextUpgrade, relayFromSessionId, answersDecisionId, fromPerson, ...(options.desktopInput ? { desktopInput: true } : {}), afterTurn, queuedSkillText, queuedFromDevice, delegationReport, reportSources: options.reportSources, ...(options.botLetter ? { botLetter: options.botLetter } : {}) }, "user/inbox");
-    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}), ...(options.replyRef ? { replyRef: options.replyRef } : {}), ...(options.prepared ? { communication: options.prepared } : {}) });
+    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}), ...(options.replyRef ? { replyRef: options.replyRef } : {}), ...(options.prepared ? { communication: options.prepared } : {}),
+      ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.asyncAnswer ? { asyncAnswer: options.asyncAnswer } : {}) });
     this.publish({ type: "item.appended", item });
     return item;
   }

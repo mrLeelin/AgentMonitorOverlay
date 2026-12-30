@@ -36,7 +36,7 @@ export async function team(host: FeatureHost<"bots" | "orchestration">, taskId: 
     history.push({ taskId: t.id, title: t.title, owner: t.holderBot?.name ?? "本地主控或会话", needs: upstream.map(u => u.title), changed, correction,
       recheck: latest && flow.teamRecheck(latest),
       versions: versions.map(r => ({ id:r.id, owner:name(r.submittedByBotId ?? r.submittedByLead?.botId), basis:r.prerequisiteResultIds ?? [],
-        state: r.recheck?.targetResultId ? "依据已更新" : ({ accepted:"已验收", returned:"已退回", submitted:"待验收", manual:"用户手动完成" })[r.state], summary:r.summary, verification:r.verification,
+        state: r.recheck?.targetResultId ? "依据已更新" : ({ accepted:"已验收", returned:"已退回", submitted:"待验收", manual:"用户手动完成", delivered:"已交付" })[r.state], summary:r.summary, verification:r.verification,
         review: [r.correction?.previousReview, r.reviewedBy === "manager" ? "直属主控" : r.reviewedBy === "user" ? "人工验收" : "", r.review, r.userReview?.review !== r.review && r.userReview?.review].filter(Boolean).join(" · ") })) });
   }
   const board: TeamBoard = { project: w.name, manager: root.holderBot?.name ?? root.title, people, history };

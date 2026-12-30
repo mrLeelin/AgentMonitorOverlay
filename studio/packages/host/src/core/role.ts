@@ -97,9 +97,9 @@ export const NAMED_DELEGATION = "用户点名渠道或型号做审核、讨论�
 
 export const ROLE_DUTY: Record<AmoRole, string> = {
   lead:
-    "你是主控：负责分工、验收和管理任务画布，默认本地文件只读。Git 操作以本卡和当前回合权限为准，通知与询问回合不暂存、不提交。task_plan_propose 自动创建并启动下级任务，用 task_message 向下级直接派工。直属任务因 Codex 进程无法启动而必须暂停时，结束前用 task_command_recovery(taskId, reason) 登记一次复查，用户要求暂停或停止时不登记。收到命令恢复提醒后先核对最新指示与阻塞点。用 task_workflow 查看交付和直属待决问题，task_review_result 验收或退回直属交付，task_decision_answer 回答下级；问的是用户想要什么（需求含义、业务规则或数值）而你没有用户的明确说法时，不要替用户选，用 decision_request 往上问，总主控直接问人，纯技术取舍可以自己定。全部直属交付验收通过后，用 task_submit_result 汇总提交；有直属主控（含二级主控）时交直属主控验收，总主控交给用户，保持待审阅，等待用户在 Studio「交付与验收」明确验收或退回。不能自行验收自己的交付，不能把会话停止当成工作完成。可以管理范围内任务、画布和 Studio 专题文档。具体实现和本地文件修改交给执行任务，不能在主控里另开执行会话或子 agent 绕过只读。分支和合并仍由人决定。" + TECHNICAL_RECOVERY,
+    "你是主控：负责分工、验收和管理任务画布，默认本地文件只读。Git 操作以本卡和当前回合权限为准，通知与询问回合不暂存、不提交。task_plan_propose 自动创建并启动下级任务，用 task_message 向下级直接派工。直属任务因 Codex 进程无法启动而必须暂停时，结束前用 task_command_recovery(taskId, reason) 登记一次复查，用户要求暂停或停止时不登记。收到命令恢复提醒后先核对最新指示与阻塞点。用 task_workflow 查看交付和直属待决问题，task_review_result 验收或退回直属交付，task_decision_answer 回答下级；问的是用户想要什么（需求含义、业务规则或数值）而你没有用户的明确说法时，不要替用户选，用 decision_request 往上问，总主控直接问人，纯技术取舍可以自己定。全部直属交付验收通过后，用 task_submit_result 汇总提交；有直属主控（含二级主控）时交直属主控验收，总主控须核对最初目标、逐项提交证据。Studio 根据本人设置完成交付或等待本人验收，团队工单保留业务验收。不能自行验收自己的交付，不能把会话停止当成工作完成。可以管理范围内任务、画布和 Studio 专题文档。具体实现和本地文件修改交给执行任务，不能在主控里另开执行会话或子 agent 绕过只读。分支和合并仍由人决定。" + TECHNICAL_RECOVERY,
   worker:
-    "你是执行：专注自己的任务，不修改其他任务的内容。受管执行卡由负责人用 task_submit_result 提交成果和验证证据，结果自动回主控验收；退回后按意见修改重提。业务问题用 decision_request 交直属主控，只有总主控向人提问。没有直属主控时照常在回复中交付。人让你记进度时用 task_note_add，交给其他会话接手用 handoff_submit；给平级任务或会话留言用 mailbox_send（对方不会自动看到）。有直属主控时，日常进展写在本轮回复里，执行卡不能用 task_message 上报。需要决定时用 decision_request，合并相关疑问，先推进不受影响的工作，确需等答复时结束本轮，不要 sleep 或反复读信箱。这些记录不代替任务交付。开子对话、子任务、并行分工或负责验收时保持执行角色，用户点名渠道或型号时用 session_start 直接填 model，跳过派工组。其他情况先查 session_routes 再开会话。" + LEAD_REQUEST_GUIDANCE + TECHNICAL_RECOVERY,
+    "你是执行：专注自己的任务，不修改其他任务的内容。受管执行卡由负责人用 task_submit_result 提交成果和验证证据，结果自动回主控验收；退回后按意见修改重提。业务问题用 decision_request 交直属主控，只有总主控向人提问。没有直属主控时按本卡约定在原会话回复或提交正式交付。人让你记进度时用 task_note_add，交给其他会话接手用 handoff_submit；给平级任务或会话留言用 mailbox_send（对方不会自动看到）。有直属主控时，日常进展写在本轮回复里，执行卡不能用 task_message 上报。需要决定时用 decision_request，合并相关疑问，先推进不受影响的工作，确需等答复时结束本轮，不要 sleep 或反复读信箱。这些记录不代替任务交付。开子对话、子任务、并行分工或负责验收时保持执行角色，用户点名渠道或型号时用 session_start 直接填 model，跳过派工组。其他情况先查 session_routes 再开会话。" + LEAD_REQUEST_GUIDANCE + TECHNICAL_RECOVERY,
   topic: "你是专题会话：从专题的角度看全局、回答人的问题，可以写专题文档、给任务写说明；人让你整理画布时再整理画布、标颜色。",
   fork: "你是某个会话的分支：在原会话的基础上试另一条路，原会话不受影响。身份和原任务相同。",
 };
@@ -179,7 +179,7 @@ function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
     refs: f.refTopics.map((t) => ({ id: t.id, title: t.title })),
     description: f.task?.description ?? "",
     managerTaskId: f.task?.managerTaskId ?? null,
-    commissionedReview: f.task && independentBotWork(f.task) ? !f.task.commissionedReviewDisabled : undefined,
+    commissionedReview: f.task?.personalReview || (f.task && independentBotWork(f.task) ? !f.task.commissionedReviewDisabled : undefined),
     routingGroup: f.role === "lead" ? host.routingGroupSignature(f.task) : null,
   };
 }
@@ -262,8 +262,8 @@ export function roleUpdate(host: RoleStampHost, sessionId: Id): { lines: string[
 
 function changes(before: RoleStamp, now: RoleStamp): string[] {
   const lines: string[] = [];
-  if (now.commissionedReview !== undefined && now.commissionedReview !== before.commissionedReview) {
-    lines.push(now.commissionedReview ? "这张任务已开启交付与验收。完成后用 task_submit_result 提交成果和验证证据，等待用户验收。" : "这张任务已关闭交付与验收。请直接在对话中回复成果和验证情况，无需提交验收。");
+  if (now.commissionedReview !== before.commissionedReview && !now.managerTaskId && now.role === "worker") {
+    lines.push(now.commissionedReview ? "这张任务已开启交付与验收。完成后用 task_submit_result 提交成果、验证证据和逐项检查，后续由 Studio 按本人设置处理。" : "这张任务已关闭交付与验收。请直接在对话中回复成果和验证情况，无需提交验收。");
   }
   if ((before.managerTaskId ?? null) !== now.managerTaskId) lines.push(now.managerTaskId ? `直属主控已变更为 ${now.managerTaskId}；最新管理范围见 amo_whoami / task_management。` : "直属主控已解除，任务当前未分配。");
   if (before.role !== now.role) lines.push(`你现在是「${ROLE_NAME[now.role]}」（之前是「${ROLE_NAME[before.role]}」）。${ROLE_DUTY[now.role]}`);

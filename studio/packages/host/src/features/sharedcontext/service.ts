@@ -522,7 +522,7 @@ export class SharedContextFeature extends Feature {
   staleDeliveries(results: readonly TaskResult[]): Id[] {
     const latest = new Map(results.map(result => [result.taskId, result]));
     const evaluation = this.prerequisiteEvaluation();
-    return [...latest.values()].filter(r => (r.state === "accepted" || r.state === "submitted") &&
+    return [...latest.values()].filter(r => (r.state === "accepted" || r.state === "submitted" || r.state === "delivered") &&
       !this.validateResult(r.taskId, r, evaluation, new Set())).map(r => r.id);
   }
 

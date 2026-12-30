@@ -92,6 +92,20 @@ afterAll(async () => {
 });
 
 describe("AMO MCP", () => {
+  it("describes automatic local filing, personal review and team acceptance consistently on the wire", async () => {
+    const client = await connect();
+    try {
+      const { tools } = await client.listTools();
+      const texts = [client.getInstructions(), ...["task_submit_result", "task_review_result"].map(name => tools.find(t => t.name === name)?.description)];
+      for (const text of texts) {
+        expect(text).toContain("automatically completes eligible local root deliveries");
+        expect(text).toContain("If personal review is required");
+        expect(text).toContain("Team tickets still require business acceptance");
+        expect(text).not.toMatch(/root lead's final [^.]+in review until/i);
+      }
+    } finally { await client.close(); }
+  });
+
   it("verifies the configured HTTP catalog and rejects an anonymous or different session's catalog", async () => {
     const session = store.getSession(mainSessionId)!;
     const endpoint = { url: `${http.url}/mcp`, token: MCP_TOKEN };

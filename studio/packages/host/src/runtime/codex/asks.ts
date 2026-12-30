@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { codexAnswers, elicitationForm, formContent, storedAnswers, type ApprovalDecision, type Id, type QuestionReply, type Session, type SessionItem } from "@amo-studio/protocol";
 import type { RuntimePolicy } from "../policy.js";
 import { newId } from "../../store/store.js";
@@ -14,7 +15,7 @@ import { currentMessagePurpose } from "../message-purpose.js";
 
 export interface KeptAsks {
   approvals: [string, Omit<PendingApproval, "client">][];
-  questions: [Id, PendingQuestion][];
+  questions: [Id, Omit<PendingQuestion, "client">][];
 }
 
 // What waits for the person in a Codex session (stage 16 split out of codex-runtime.ts): approvals (broadcast, first
@@ -34,7 +35,7 @@ export class CodexAsks {
   checkpoint(): KeptAsks {
     return {
       approvals: [...this.approvals].map(([key, { client: _connection, ...a }]) => [key, a]),
-      questions: [...this.questions],
+      questions: [...this.questions].map(([key, { client: _connection, ...q }]) => [key, q]),
     };
   }
 
@@ -49,9 +50,11 @@ export class CodexAsks {
     }
     for (const [key, q] of snapshot.questions) {
       const item = this.core.store.getItem(q.itemId);
-      if (!handles.has(q.profileId) || this.core.store.getSession(q.sessionId)?.profileId !== q.profileId ||
-          item?.type !== "question" || item.sessionId !== q.sessionId || item.state !== "pending") throw new Error("接管时提问身份不匹配。");
-      this.questions.set(key, q);
+      const handle = handles.get(q.profileId), session = this.core.store.getSession(q.sessionId);
+      // A pre-upgrade snapshot has no thread id, but still needs the same retained connection.
+      if (!handle || !session?.runtimeRef || session.profileId !== q.profileId || q.threadId && session.runtimeRef !== q.threadId ||
+          key !== q.itemId || item?.type !== "question" || item.sessionId !== q.sessionId || item.state !== "pending") throw new Error("接管时提问身份不匹配。");
+      this.questions.set(key, { ...q, threadId: session.runtimeRef, client: handle.client });
     }
   }
 
@@ -145,7 +148,7 @@ export class CodexAsks {
   private onQuestion(handle: CodexServerHandle, r: ServerRequest): void {
     const params = r.params as { threadId?: string; turnId?: string | null; itemId?: string; questions?: unknown; message?: string; serverName?: string; requestedSchema?: unknown };
     const s = params.threadId ? this.core.findByThread(params.threadId) : undefined;
-    if (!s) return;
+    if (!s || !params.threadId) return;
     // Replayed on resubscribe: the item already stands for it.
     if ([...this.questions.values()].some((q) => q.profileId === handle.profileId && String(q.requestId) === String(r.id))) return;
     const raw = { method: r.method, ...(params.itemId ? { itemId: params.itemId } : {}), ...(params.turnId ? { turnId: params.turnId } : {}) };
@@ -158,7 +161,8 @@ export class CodexAsks {
             { type: "question", source: "mcp-form", message: params.message ?? "", form: elicitationForm(params.requestedSchema)!, ...(params.serverName ? { serverName: params.serverName } : {}), state: "pending" },
             raw,
           );
-    this.questions.set(item.id, { kind: r.method === USER_INPUT ? "input" : "form", sessionId: s.id, itemId: item.id, profileId: handle.profileId, requestId: r.id, questions });
+    this.questions.set(item.id, { kind: r.method === USER_INPUT ? "input" : "form", sessionId: s.id, itemId: item.id,
+      profileId: handle.profileId, requestId: r.id, threadId: params.threadId, client: handle.client, questions });
     clockFor(this.core.sessionState(s.id), params.turnId)?.wait(item.id, true);
     this.core.setStatus(s.id, "awaiting-answer");
   }
@@ -223,8 +227,10 @@ export class CodexAsks {
    */
   async answerQuestion(sessionId: Id, itemId: Id, reply: QuestionReply): Promise<void> {
     const asked = this.core.store.getItem(itemId);
-    if (asked?.type === "question" && asked.source === "codex-async" && asked.sessionId === sessionId) {
-      // Nothing waits on Codex's side: the item records the answer, the sessions service sends it as a message.
+    const stale = () => Object.assign(new Error(`问题已处理或已失效，请刷新原会话（question ${itemId} is not pending）。`), { code: "conflict" });
+    if (asked?.type !== "question" || asked.sessionId !== sessionId || asked.state !== "pending") throw stale();
+    if (asked.source === "codex-async") {
+      // A dismissal needs no message. SessionsFeature sends a card answer through the normal message path.
       if (reply.action !== "answer" && reply.action !== "dismiss") throw new Error(`questions take an answer, not ${reply.action}`);
       this.core.updateItem(itemId, (it) =>
         it.type === "question" && it.state === "pending"
@@ -237,11 +243,20 @@ export class CodexAsks {
       return;
     }
     const pending = this.questions.get(itemId);
-    if (!pending || pending.sessionId !== sessionId) throw new Error(`question ${itemId} is not pending`);
+    if (!pending || pending.sessionId !== sessionId) throw stale();
     const handle = await this.core.handleFor(pending.profileId, sessionId);
     const item = this.core.store.getItem(itemId);
     const session = this.core.store.getSession(sessionId);
-    if (pending.kind === "form" && session?.taskId && this.core.store.getTask(session.taskId)?.lead && (item?.type !== "question" || item.serverName !== "amo")) {
+    // A native resolution, interrupt or reconnect may have won while the RPC connection was being prepared.
+    if (this.questions.get(itemId) !== pending || item?.type !== "question" || !isDeepStrictEqual(asked, item) ||
+        item.source !== (pending.kind === "form" ? "mcp-form" : "codex-input")) throw stale();
+    if (!session || session.archivedAt || session.holderRetired || session.writer === "archived" || session.profileId !== pending.profileId ||
+        session.runtimeRef !== pending.threadId || this.core.findByThread(pending.threadId)?.id !== sessionId || handle.client !== pending.client) {
+      this.closeQuestion(pending, "cancelled");
+      throw stale();
+    }
+    if (!handle.client.isOpen) throw Object.assign(new Error("Codex 连接当前不可用，答复尚未发送，请刷新后重试。"), { code: "conflict" });
+    if (pending.kind === "form" && session.taskId && this.core.store.getTask(session.taskId)?.lead && item.serverName !== "amo") {
       handle.client.respond(pending.requestId, { action: "decline", content: null, _meta: null });
       this.closeQuestion(pending, "dismissed");
       this.afterAnswer(sessionId);
@@ -254,7 +269,7 @@ export class CodexAsks {
       this.closeQuestion(pending, reply.action === "answer" ? "answered" : "dismissed", reply.action === "answer" ? { answers: storedAnswers(pending.questions, answers) } : {});
     } else {
       if (reply.action === "submit") {
-        const form = item?.type === "question" ? (item.form ?? []) : [];
+        const form = item.form ?? [];
         const checked = formContent(form, reply.values);
         if ("error" in checked) throw new Error(checked.error);
         handle.client.respond(pending.requestId, { action: "accept", content: checked.content, _meta: null });
@@ -293,7 +308,14 @@ export class CodexAsks {
         this.core.updateItem(item.id, (it) => it.type === "approval" && it.state === "pending" ? { ...it, state: "resolved-elsewhere" } : it);
       }
       for (const item of this.core.store.findItems(s.id, "question", { state: "pending" })) {
-        if (item.type === "question" && item.state === "pending" && item.source !== "codex-async") this.core.updateItem(item.id, (it) => (it.type === "question" ? { ...it, state: "cancelled" } : it));
+        if (item.type !== "question" || item.state !== "pending") continue;
+        if (item.source !== "codex-async") {
+          this.core.updateItem(item.id, it => it.type === "question" ? { ...it, state: "cancelled" } : it);
+          continue;
+        }
+        // A crash can separate the durable userMessage echo from the question update. Never replay it.
+        const reply = this.asyncReply(s.id, item.id);
+        if (reply?.asyncAnswer && !reply.delivery && reply.raw?.itemId) this.deliveredAsync(s.id, reply.asyncAnswer);
       }
     }
   }
@@ -303,9 +325,28 @@ export class CodexAsks {
     return this.core.store.findItems(sessionId, "question", { source: "codex-async", state: "pending" });
   }
 
-  /** The person wrote: open async questions count as answered by that message. */
+  private asyncReply(sessionId: Id, itemId: Id) {
+    const [reply] = this.core.store.findItems(sessionId, "user", { "asyncAnswer.itemId": itemId }, { newest: true, limit: 1 });
+    return reply?.type === "user" ? reply : undefined;
+  }
+
+  /** Only the matching native userMessage echo confirms a card reply, including one held over a restart. */
+  deliveredAsync(sessionId: Id, reply: NonNullable<Extract<SessionItem, { type: "user" }>["asyncAnswer"]>): void {
+    const question = this.core.store.getItem(reply.itemId);
+    if (question?.type !== "question" || question.sessionId !== sessionId || question.source !== "codex-async" || question.state !== "pending") return;
+    this.core.updateItem(question.id, it => it.type === "question" && it.state === "pending" ? { ...it, state: "answered", answers: reply.answers } : it);
+    if (this.core.sessionState(sessionId).activeTurnId) this.afterAnswer(sessionId);
+    else if (this.core.store.getSession(sessionId)?.status === "awaiting-answer" && !this.waiting(sessionId) && !this.openAsync(sessionId).length &&
+        !this.core.store.findItems(sessionId, "turn", { state: "running" }, { limit: 1 }).length) this.core.setStatus(sessionId, "idle");
+  }
+
+  /** A typed message answers open async questions except those with a card reply already on its way. */
   closeAsync(sessionId: Id): void {
-    for (const q of this.openAsync(sessionId)) this.core.updateItem(q.id, (it) => (it.type === "question" && it.state === "pending" ? { ...it, state: "answered" } : it));
+    for (const q of this.openAsync(sessionId)) {
+      const reply = this.asyncReply(sessionId, q.id);
+      if (reply?.delivery === "held" || reply?.delivery === "waiting") continue;
+      this.core.updateItem(q.id, (it) => (it.type === "question" && it.state === "pending" ? { ...it, state: "answered" } : it));
+    }
   }
 
   /** A request_user_input, MCP form or approval of the session's turn waits for the person. */

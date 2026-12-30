@@ -1,3 +1,4 @@
+import { contactFromRequest, rememberContact } from "../../store/responsibility.js";
 import { modelExecution, sessionExecutionMode, TASK_EXECUTION_CHOICES } from "@amo-studio/protocol";
 import { readExecutionPolicy } from "../../store/execution-policy.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1945,6 +1946,8 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           leads.claimAcceptance(botRequestSourceKey(id), operationId);
         }
         this.store.db.prepare("INSERT INTO studio_bot_workers (request_id, task_id) VALUES (?, ?)").run(id, task.id);
+        const entry = contactFromRequest(this.store, id);
+        if (entry && !target) rememberContact(this.store, task.id, entry);
         target?.link(task);
       };
       const result = await this.f.tasks.createTask({ title, workspaceId: workspace.id, topicId: target?.topicId, worktree: { commit: target?.commit, sparse: false }, description: description.slice(0, TASK_DESCRIPTION_MAX), firstSession, [assignmentContext]: collaboration }, register);

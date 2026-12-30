@@ -67,7 +67,7 @@ export function recordResult(db: DatabaseSync, r: TaskResult): void {
   if (!owner) return;
   if (db.prepare("SELECT 1 FROM tm_detached WHERE task=? AND ref=?").get(r.taskId,r.id)) return;
   const topic = String(owner.topic);
-  const state = r.recheck?.targetResultId ? "依据已更新，待复验" : r.withdrawn ? "已撤回" : { accepted: "已验收", submitted: "已提交，待验收", returned: "已退回", manual: "用户手动完成" }[r.state];
+  const state = r.recheck?.targetResultId ? "依据已更新，待复验" : r.withdrawn ? "已撤回" : { accepted: "已验收", submitted: "已提交，待验收", returned: "已退回", manual: "用户手动完成", delivered: "已交付" }[r.state];
   db.prepare("UPDATE tm_notes SET current=0 WHERE task=? AND source='result' AND current=1").run(r.taskId);
   remember(db, { topic, task: r.taskId, session: r.sessionId, source: "result", ref: r.id, at: r.updatedAt },
     { kind: "progress", text: state + " · " + (r.state === "returned" ? r.review || r.summary : r.summary), evidence: r.state === "accepted" ? r.verification : r.review });

@@ -126,7 +126,14 @@ export interface TaskResult {
   /** Submission is saved even when its declared evidence needs a manager's decision. */
   contextMismatch?: string;
   contextResolution?: ContextResolution;
-  state: "submitted" | "accepted" | "returned" | "manual";
+  state: "submitted" | "accepted" | "returned" | "manual" | "delivered";
+  /** Frozen before asynchronous verification. Changing a review preference must never bind a different turn. */
+  submissionBasis?: {
+    source: "manual" | "agent"; turnItemId?: Id; workspaceId: Id; topicId: Id | null; generation?: number;
+    scope: string; operationIds?: Id[];
+  };
+  /** Only the Host can file a local delivery without awarding acceptance. Never inferred for historical reports. */
+  autoFinish?: { turnItemId?: Id; workspaceId: Id; topicId: Id | null; generation?: number; issue?: string };
   /** Kept on reopen for history. Never counts as a review or an accepted prerequisite. */
   manuallyCompletedAt?: Timestamp;
   /** The task resumed work after this delivery. Older Hosts saved only the system review text. */
@@ -144,6 +151,11 @@ export interface TaskResult {
 }
 
 export const REOPENED_DELIVERY = "交付后任务重新开始，须重新提交验证和验收。";
+
+/** A local coordinator can be finishing its last turn or verifying the snapshot. Neither needs an acceptance click. */
+export function checkingDelivery(result?: Pick<TaskResult, "autoFinish" | "state"> | null) {
+  return result?.state === "submitted" && !!result.autoFinish && !result.autoFinish.issue;
+}
 
 /** Only a previous human/manual completion can be closed again. A user return still needs revision. */
 export function reopenedCompletion(result: TaskResult): boolean {
@@ -175,7 +187,8 @@ export interface TaskWorkflow {
   dispatchHistory?: Record<Id, DispatchHistory>;
   /** Local review only, one accepted instruction per card, shared by its revisions. */
   assignments?: Record<Id, string>;
-  rootReviewGate?: { resultId: Id; blockers: string[]; nextTasks?: Array<{ taskId: Id; title: string }>; continuationIds?: Id[] };
+  rootReviewGate?: { resultId: Id; blockers: string[]; nextTasks?: Array<{ taskId: Id; title: string }>; continuationIds?: Id[];
+    dependentTasks?: Array<{ taskId: Id; title: string }>; supplement?: true };
   /** Only populated by the local workflow endpoint. A stale report still belongs in history. */
   staleResultIds?: Id[];
   rootTaskId: Id | null;
