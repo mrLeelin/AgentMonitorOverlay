@@ -63,7 +63,7 @@ export function reminders(cards: Card[]): Notice[] {
     });
     for (const s of c.pending) add(label(s), s);
     if (c.bot?.waiting) add(c.bot.waiting + " 项待处理");
-    if (!c.pending.length && c.task?.column === "review") add("待审阅", threadFor(c));
+    if (!c.pending.length && c.task?.column === "review" && !c.task.checkingDelivery) add("待审阅", threadFor(c));
   }
   return list;
 }

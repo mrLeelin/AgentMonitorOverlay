@@ -67,6 +67,10 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
   }
   const model=data?.catalog?.profiles.find(p=>p.id===s.profileId)?.name||data?.model||"模型";
   const can=(r:DeviceRight)=>!!data?.rights.includes(r);
+  // Keep the draft readable. A paired device may still review a delivery or a plan on this task.
+  const desktopOnly=!!synced?.desktopExecutionOnly;
+  const canInput=ready&&!!synced&&!desktopOnly;
+  const messageAccess={desktopOnly,busy:busy||!ready||!synced||!!s.readonly};
   const writable=can("send")&&!s.readonly&&!s.archived&&(!card.bot||card.bot.enabled)&&(!(card.task?.lead||card.task?.holder||card.task?.managerId)||can("dispatch"));
   const bottom=useCallback(()=>{
     setUntil(undefined);
@@ -177,7 +181,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
     }catch(e){say(reason(e));}finally{lock(false);}
   }
   async function sendPhone(){
-    if(busy||sending||!ready||unsure)return;
+    if(busy||sending||!canInput||unsure)return;
     lock(true);
     try{
       const token=attachment?await upload(bridge,peer.id,attachment):undefined;
@@ -195,7 +199,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
       if(action.op==="send"){saveDraft("",false);attach(undefined);bottom();}
       if(action.op==="archive")back();
       toggle(undefined);
-    }catch(e){say(reason(e)+"。请先刷新核实结果。");}
+    }catch(e){say(reason(e).replace(/[。！？.!?]+$/,"")+"。请先刷新核实结果。");}
   }
   const doc=(m:DeviceMessage,index:number)=>{toggle(undefined);view({itemId:m.id,index,name:m.documents?.find(d=>d.index===index)?.name||"文件"});};
   const image=(m:DeviceMessage,index:number)=>{toggle(undefined);view({itemId:m.id,index,image:true,name:"图片 "+(index+1)});};
@@ -204,7 +208,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
   const target=pending[0];
   const version=data?.edition===2;
   const botHome=card.bot?.homeSessionId===s.id;
-  const canTune=data?.modelPicker&&s.profileId&&!botHome&&can("manage")&&!s.readonly&&!s.archived&&(!(card.task?.lead||card.task?.holder||card.task?.managerId)||can("dispatch"));
+  const canTune=!!synced&&!desktopOnly&&data?.modelPicker&&s.profileId&&!botHome&&can("manage")&&!s.readonly&&!s.archived&&(!(card.task?.lead||card.task?.holder||card.task?.managerId)||can("dispatch"));
   return <div className="rw-layer rw-chat">
     <Bar title={s.name||card.title} back={desktop?undefined:back} sub={<>{peer.name} · {card.project} · {label(s)}</>}>
       {desktop&&<>
@@ -246,7 +250,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
           if(!desktop&&writable&&!g.ops&&["agent","user"].includes(m.type)){e.preventDefault();append("> "+m.text.slice(0,600).replaceAll("\n","\n> ")+"\n");}
         }}>
           {!desktop&&writable&&["agent","user"].includes(m.type)&&<button className="pt-quote" aria-label="引用消息" disabled={busy||unsure||sending} onClick={()=>append("> "+m.text.slice(0,600).replaceAll("\n","\n> ")+"\n")}><Quote size={14}/></button>}
-          {g.ops?<Operations items={g.items} open={doc} bridge={bridge}/>:<Message target={desktop?peer.name:undefined} m={m} model={model} session={s} can={can} busy={busy||!ready||!!s.readonly} act={a=>void perform(a)} bridge={bridge} open={doc} image={image} child={id=>{const x=card.sessions.find(x=>x.id===id);if(x)open(x);}}/>}
+          {g.ops?<Operations items={g.items} open={doc} bridge={bridge}/>:<Message target={desktop?peer.name:undefined} m={m} model={model} session={s} can={can} {...messageAccess} act={a=>void perform(a)} bridge={bridge} open={doc} image={image} child={id=>{const x=card.sessions.find(x=>x.id===id);if(x)open(x);}}/>}
         </div>;
       })}
       {!desktop&&end<matches.length&&<button className="rw-link" onClick={()=>shift(end+60)}>查看后续消息</button>}
@@ -259,19 +263,20 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
       <div className="rw-composer-meta">{canTune?<button className="rw-model-link" aria-label={"调整模型与推理强度，"+model+" · "+tuningLabel(s.tuning)} disabled={!ready||busy} onClick={()=>modelPanel(true)}>{model} · {tuningLabel(s.tuning)}</button>:<span>{model} · {botHome?"跟随机器人设置":s.archived?"已归档":s.readonly?"只读会话":!can("send")?"只读权限":ready?active(s)?"正在处理":"已连接":"离线草稿"}</span>}
         {active(s)&&can("stop")&&!s.readonly&&<button className="danger" disabled={busy||!ready} onClick={()=>{if(confirm("停止 "+peer.name+" 上的当前会话？"))void perform({op:"stop",sessionId:s.id,requestId:requestId()});}}><Square size={13}/>停止</button>}
       </div>
+      {writable&&desktopOnly&&<small>此任务的消息只能在工作电脑上发送。</small>}
       {writable&&!desktop&&shared&&<button className="rw-link" disabled={busy||unsure||sending} onClick={()=>void input("shared")}>导入分享</button>}
       {attachment&&<button className="rw-link" disabled={busy||sending} onClick={()=>attach(undefined)}><Paperclip size={16}/>{attachment.name} · 移除</button>}
       {writable&&<div className="rw-compose">
         {!desktop&&<button className="pt-more" aria-label="附件与快捷指令" disabled={busy||unsure||sending} onPointerDown={()=>{held.current=false;micTimer.current=window.setTimeout(()=>{held.current=true;void input("voice");},550);}}
           onPointerUp={()=>clearTimeout(micTimer.current)} onPointerCancel={()=>clearTimeout(micTimer.current)}
           onContextMenu={e=>e.preventDefault()} onClick={()=>{if(!held.current)actionMenu("input");held.current=false;}}><Plus size={21}/></button>}
-        <textarea ref={field} aria-label="消息" rows={1} maxLength={12000} disabled={busy||unsure||sending} value={draft} placeholder={!ready?"离线草稿 · 重连后请手动发送":desktop?"向 "+peer.name+" 发送消息":"发送消息到电脑"} onChange={e=>saveDraft(e.target.value,false)}
+        <textarea ref={field} aria-label="消息" rows={1} maxLength={12000} disabled={busy||unsure||sending} value={draft} placeholder={desktopOnly?"在此编辑草稿":!ready?"离线草稿 · 重连后请手动发送":desktop?"向 "+peer.name+" 发送消息":"发送消息到电脑"} onChange={e=>saveDraft(e.target.value,false)}
           onKeyDown={e=>{
             if(!desktop||e.nativeEvent.isComposing||e.key!=="Enter"||e.shiftKey||e.altKey)return;
             e.preventDefault();
-            if(!e.repeat&&ready&&!busy&&!unsure&&draft.trim())void perform({op:"send",sessionId:s.id,text:draft,requestId:requestId()});
+            if(!e.repeat&&canInput&&!busy&&!unsure&&draft.trim())void perform({op:"send",sessionId:s.id,text:draft,requestId:requestId()});
           }}/>
-        <button aria-label="发送" title={desktop?"发送到 "+peer.name+"（Enter 发送，Shift+Enter 换行）":undefined} disabled={busy||sending||!ready||unsure||(!draft.trim()&&!attachment)} onClick={()=>void sendPhone()}>{desktop?<span>{"发送到 "+peer.name}</span>:<ArrowUp size={20}/>}</button>
+        <button aria-label="发送" title={desktopOnly?"请在工作电脑上发送消息":desktop?"发送到 "+peer.name+"（Enter 发送，Shift+Enter 换行）":undefined} disabled={busy||sending||!canInput||unsure||(!draft.trim()&&!attachment)} onClick={()=>void sendPhone()}>{desktop?<span>{"发送到 "+peer.name}</span>:<ArrowUp size={20}/>}</button>
       </div>}
     </div>
     {tools&&<Sheet title={tools==="input"?"附件与快捷指令":tools==="spot"?"电脑阅读位置":"执行时间线"} close={()=>actionMenu(undefined)}>
@@ -291,7 +296,7 @@ export function Chat({shared,consumed,batch,focus,card,session:s,bridge,prefs,ba
     </Sheet>}
     {editModel&&canTune&&<ChangeModel session={s} bridge={bridge} card={card} back={()=>modelPanel(false)} refresh={refresh}/>}
     {menu==="pending"&&<Sheet title="等待处理" close={()=>toggle(undefined)}>
-      <div className="rw-log">{pending.map(m=><Message key={m.id} target={desktop?peer.name:undefined} m={m} model={model} session={s} can={can} busy={busy||!ready||!!s.readonly} act={a=>void perform(a)} bridge={bridge} open={doc} image={image} child={()=>{}}/>)}{!pending.length&&<p>此请求已处理。</p>}</div>
+      <div className="rw-log">{pending.map(m=><Message key={m.id} target={desktop?peer.name:undefined} m={m} model={model} session={s} can={can} {...messageAccess} act={a=>void perform(a)} bridge={bridge} open={doc} image={image} child={()=>{}}/>)}{!pending.length&&<p>此请求已处理。</p>}</div>
     </Sheet>}
     {menu&&menu!=="pending"&&<Sheet title={menu==="files"?"会话文件":menu==="rename"?"重命名会话":"会话操作"} close={()=>toggle(undefined)}>
       {menu==="actions"?<>

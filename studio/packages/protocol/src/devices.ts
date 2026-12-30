@@ -93,6 +93,8 @@ export interface DeviceMessage {
   usage?: { input: number; output: number; duration?: number };
 }
 export interface DeviceResult {
+  /** History only. Commands and new model input need the task's own computer. Delivery review is independent. */
+  desktopExecutionOnly?: true;
   mobileTools?:boolean;spot?:ReadingSpot;screenState?:"waiting"|"denied"|"ready";
   hits?:{session:string;item:string;text:string;time:string}[];
   entries?:{name:string;directory:boolean;state?:string}[];content?:string;board?:MobileCard[];

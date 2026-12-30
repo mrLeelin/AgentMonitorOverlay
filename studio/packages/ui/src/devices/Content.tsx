@@ -85,7 +85,7 @@ function Questions({msg,disabled,submit}:{msg:DeviceMessage;disabled:boolean;sub
     {(q.other || !q.options.length) && <input aria-label="自定义回答" placeholder="输入回答" value={rows[i]!.other || ""} onChange={e => edit(i,{other:e.target.value,selected:[]})}/>}
   </fieldset>)}<button className="rw-primary" disabled={disabled || rows.some(r=> !r.selected.length && !r.other?.trim())} onClick={() => submit(rows)}>提交回答</button></div>;
 }
-export function Message({m,model,bridge,session,can,busy,act,open,image,child,target}:{target?:string;m:DeviceMessage;model:string;bridge:Bridge;session:DeviceSession;can:(right:DeviceRight)=>boolean;busy:boolean;act:(action:RemoteAction)=>void;open:(item:DeviceMessage,index:number)=>void;image:(item:DeviceMessage,index:number)=>void;child:(id:string)=>void}) {
+export function Message({m,model,bridge,session,can,busy,act,open,image,child,target,desktopOnly}:{target?:string;desktopOnly?:boolean;m:DeviceMessage;model:string;bridge:Bridge;session:DeviceSession;can:(right:DeviceRight)=>boolean;busy:boolean;act:(action:RemoteAction)=>void;open:(item:DeviceMessage,index:number)=>void;image:(item:DeviceMessage,index:number)=>void;child:(id:string)=>void}) {
   const [extra,more]=useState(false),[feedback,edit]=useState("");
   const ref={sessionId:session.id,itemId:m.id};
   let content:ReactNode;
@@ -97,13 +97,14 @@ export function Message({m,model,bridge,session,can,busy,act,open,image,child,ta
   if(m.type==="approval"||m.plan)content=<>
     {m.plan?<RichText text={m.text} bridge={bridge}/>:<pre className={extra?"":"clamped"}>{m.text}</pre>}
     {!m.plan&&(m.text.length>66||m.text.split("\n").length>3)&&<button className="rw-link" onClick={()=>more(!extra)}>{extra?"收起":"查看完整操作"}</button>}
-    {m.pending&&(can("approve")?<>{m.plan&&<textarea aria-label="修改意见" placeholder="需要调整时填写修改意见" value={feedback} onChange={e=>edit(e.target.value)}/>}
+    {m.pending&&(desktopOnly&&!m.plan?<small>请在工作电脑上审批</small>:can("approve")?<>{m.plan&&<textarea aria-label="修改意见" placeholder="需要调整时填写修改意见" value={feedback} onChange={e=>edit(e.target.value)}/>}
       <div className="rw-actions">
         <button disabled={busy||!!m.plan&&!feedback.trim()} onClick={()=>act(m.plan?{...ref,op:"review",decision:"revise",feedback,requestId:requestId()}:{...ref,op:"approve",decision:"decline",requestId:requestId()})}>{m.plan?"要求修改":"拒绝"}</button>
         <button disabled={busy} className="rw-primary" onClick={()=>{if(confirm("确认允许"+(target?"「"+target+"」":"工作电脑")+"执行下列内容？\n"+m.text))act(m.plan?{...ref,op:"review",decision:"approve",requestId:requestId()}:{...ref,op:"approve",decision:"accept",requestId:requestId()});}}>{target?"允许在 "+target+" 执行":"允许执行"}</button>
       </div></>:<small>请在电脑上审批</small>)}
   </>;
-  if(m.type==="question"&&!m.plan)content=m.pending&&m.questions?.length&&can("send")?<Questions msg={m} disabled={busy} submit={answers=>act({...ref,op:"answer",answers,requestId:requestId()})}/>:<p>{m.text}</p>;
+  if(m.type==="question"&&!m.plan)content=m.pending&&m.questions?.length&&can("send")?
+    desktopOnly?<><p>{m.text}</p><small>请在工作电脑上答复</small></>:<Questions msg={m} disabled={busy} submit={answers=>act({...ref,op:"answer",answers,requestId:requestId()})}/>:<p>{m.text}</p>;
   return <article data-kind={m.type} data-pending={m.pending}>
     <div className="rw-by"><b>{m.type==="user"?"你":m.type==="agent"?model:m.type==="approval"?"审批请求":m.plan?"审核计划":"模型提问"}</b><time>{when(m.time)}</time>
       {!m.pending&&m.state&&m.type!=="user"&&<small>{states[m.state]}</small>}

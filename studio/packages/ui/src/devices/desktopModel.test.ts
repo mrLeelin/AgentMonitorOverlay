@@ -97,4 +97,20 @@ describe("Studio desktop device boundaries", () => {
     for(let i=0;i<100;i++)many=visit(many,{card:String(i)});
     expect(many.places).toHaveLength(50);
   });
+
+  it("skips only the automatic check reminder and keeps manual review and native prompts visible", () => {
+    const peer = computer("A");
+    const task = { id: "task", column: "review" as const, title: session.title, workspaceId: "one", updatedAt: session.updatedAt };
+    peer.data!.directory = { personal: true, botsEnabled: false, bots: [], groups: [], tasks: [task] };
+    const notices = () => reminders(cardsFor([peer]));
+    expect(notices()).toMatchObject([{ title: task.title, detail: expect.stringContaining("待审阅") }]);
+    peer.data!.directory.tasks = [{ ...task, checkingDelivery: true }];
+    expect(notices()).toEqual([]);
+    expect(boardColumn(cardsFor([peer])[0]!)).toBe("review");
+    peer.data!.sessions = [{ ...session, waiting: "approval" }];
+    expect(notices()).toMatchObject([{ detail: expect.stringContaining("待审批") }]);
+    peer.data!.sessions = [session];
+    peer.data!.directory.tasks = [{ ...task, reviewId: "current" }];
+    expect(notices()).toMatchObject([{ detail: expect.stringContaining("待审阅") }]);
+  });
 });

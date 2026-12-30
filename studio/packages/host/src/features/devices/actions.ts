@@ -118,7 +118,9 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     view.extended=action.edition===2;
     if (!view.extended && (child(s)||archived(s))) throw denied();
     if (rights.includes("details")) for (const other of related()) if (canSee(other,task)) view.children.add(other.id);
-    return {...base,...history(host.store,s.id,action,view)};
+    // A device can have the approve grant while an individual task still requires its own desktop.
+    const desktopExecutionOnly=view.extended&&task&&usesDesktopExecution(host.store,task)?true:undefined;
+    return {...base,desktopExecutionOnly,...history(host.store,s.id,action,view)};
   }
   if (action.op==="document"||action.op==="image") {
     need(action.op==="document"?"documents":"files");

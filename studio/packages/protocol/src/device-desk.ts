@@ -2,6 +2,8 @@ import type { BotItemStatus, BotRequest } from "./bots.js";
 import type { TaskColumn } from "./entities.js";
 
 export interface DirectTask {
+  /** A review-column card can still be in the Host's automatic check, without requiring a human decision. */
+  checkingDelivery?:true;
   reviewId?:string; decisionIds?:string[];
   id:string; title:string; workspaceId:string; topicId?:string; column:TaskColumn; updatedAt:string;
   description?:string; lead?:boolean; managerId?:string; holder?:{id:string;name:string}; archived?:boolean;

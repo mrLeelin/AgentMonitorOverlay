@@ -10,7 +10,10 @@ import { StaticCredentialReader } from "../../runtime/credentials.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { exchange, privateIP } from "./transport.js";
-import type { DeviceRight, ModelProfile, RemoteAction } from "@amo-studio/protocol";
+import type { DeviceRight, ModelProfile, RemoteAction, TaskResult } from "@amo-studio/protocol";
+import { RESULTS_KEY } from "../../store/task-results.js";
+import { directory, scope } from "./catalog.js";
+import { executeDesk } from "./desk.js";
 
 const hosts: HostService[] = [];
 const profiles: ModelProfile[] = [{ id: "test", label: "测试模型", model: "mock", provider: "mock", runtime: "codex" }];
@@ -24,6 +27,41 @@ function setup() {
 afterEach(async () => {
   for (const h of hosts.splice(0)) { await h.stopWorkflows(); h.store.close(); }
   vi.restoreAllMocks();
+});
+
+it("keeps the personal directory, Focus poll and workflow aligned during automatic delivery checks", async () => {
+  const host = setup();
+  const workspaceId = host.store.addWorkspace({ path: "test", name: "本机项目" }).id;
+  const task = host.store.createTask({ title: "最终交付", workspaceId, lead: true, column: "review" });
+  const rights: DeviceRight[] = ["reviewWork", "board", "details"];
+  const access = scope(host, { mode: "personal", workspaceId, profileId: "test", rights });
+  const readOnly = scope(host, { mode: "personal", workspaceId, profileId: "test", rights: ["details"] });
+  const base = { name: "设备", project: "本机项目", model: "模拟", rights };
+  const report: TaskResult = { id: "latest", taskId: task.id, sessionId: "lead", managerTaskId: null, state: "submitted",
+    summary: "本版摘要", verification: "已验证", createdAt: task.createdAt, updatedAt: task.updatedAt };
+  const remember = vi.fn();
+  async function check(result: TaskResult, reviewable: boolean, checking = false) {
+    host.store.setKv(RESULTS_KEY + task.id, JSON.stringify([{ ...report, id: "previous" }, result]));
+    for (const focus of [true, false]) {
+      const row = directory(host, access, [], focus).tasks.find(t => t.id === task.id);
+      expect(row?.reviewId).toBe(reviewable ? result.id : undefined);
+      expect(row?.checkingDelivery).toBe(checking ? true : undefined);
+      const limited = directory(host, readOnly, [], focus).tasks.find(t => t.id === task.id);
+      expect(limited?.checkingDelivery).toBe(checking ? true : undefined);
+      expect(limited?.reviewId).toBeUndefined();
+    }
+    const detail = await executeDesk(host, access, base, { op: "desk", command: { type: "workflow", id: task.id } }, remember);
+    expect(detail.workflow?.results.map(r => r.reviewable)).toEqual([reviewable, false]);
+  }
+  const autoFinish = { workspaceId, topicId: null };
+  await check(report, true);
+  await check({ ...report, autoFinish }, false, true);
+  await expect(executeDesk(host, access, base, { op: "desk", requestId: randomUUID(),
+    command: { type: "reviewDelivery", taskId: task.id, id: report.id, accept: true, text: "确认" } }, remember)).rejects.toThrow("交付已变化");
+  expect(remember).not.toHaveBeenCalled();
+  await check({ ...report, autoFinish: { ...autoFinish, issue: "请核对录屏" } }, true);
+  await check({ ...report, autoFinish, state: "delivered" }, false);
+  await check({ ...report, verification: "长".repeat(10001) }, false);
 });
 
 async function connect(rights: DeviceRight[]) {
@@ -241,6 +279,36 @@ it("prevents duplicate writes and rejects cross-session approvals", async () => 
   await command({ ...op, sessionId: a.id, requestId: randomUUID() });
   expect(approve).toHaveBeenCalledWith(a.id, "req", "accept");
   await expect(command({ op: "stop", sessionId: a.id, requestId: randomUUID() })).rejects.toThrow("未授权");
+});
+
+it("shows desktop-only execution in live history without removing pending requests or granting device replies", async () => {
+  const { command, server, store, seed } = await connect(["approve", "send", "manage"]);
+  const s = seed(), ordinary = seed();
+  const approve = vi.spyOn(server.sessions, "respondApproval").mockResolvedValue();
+  const base = { sessionId: s.id, createdAt: s.createdAt, state: "pending" } as const;
+  store.appendItem({ ...base, type: "approval", id: "approval", approvalId: "command", kind: "command", summary: "检查" });
+  store.appendItem({ ...base, type: "question", source: "codex-input", id: "question", questions: [{ id: "target", question: "选择项目", options: [] }] });
+  const history = (sessionId = s.id) => command({ op: "history", sessionId, edition: 2 });
+  const requests = async (focus: boolean) => (await command({ op: "list", directory: true, edition: 2, focus })).sessions!.find(v => v.id === s.id)!.requests!;
+  expect((await history()).desktopExecutionOnly).toBeUndefined();
+  expect((await requests(true)).find(q => q.id === "question")?.reply).toBe("target");
+  store.updateSession(s.id, { options: { ...s.options, executionMode: "standard", permission: "workspace-write" } });
+  const locked = await history();
+  expect(locked.desktopExecutionOnly).toBe(true);
+  expect(locked.outstanding?.map(q => q.id).sort()).toEqual(["approval", "question"]);
+  expect((await history(ordinary.id)).desktopExecutionOnly).toBeUndefined();
+  for (const focus of [false, true]) {
+    const rows = await requests(focus);
+    expect(rows.find(q => q.id === "question")).toEqual({ id: "question", type: "question" });
+    expect(rows.find(q => q.id === "approval")).toBeDefined();
+  }
+  const attempt = () => command({ op: "approve", sessionId: s.id, itemId: "approval", decision: "accept", requestId: randomUUID() });
+  await expect(attempt()).rejects.toThrow("电脑端的执行授权");
+  expect(approve).not.toHaveBeenCalled();
+  store.updateSession(s.id, { options: s.options });
+  expect((await history()).desktopExecutionOnly).toBeUndefined();
+  await attempt();
+  expect(approve).toHaveBeenCalledWith(s.id, "command", "accept");
 });
 
 it("keeps independent request IDs, prioritizing a notification outside the normal history window",async()=>{

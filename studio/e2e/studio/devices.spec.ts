@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import type { DeviceState, Workspace } from "@amo-studio/protocol";
+import type { DeviceResult, DeviceState, SessionItem, Workspace } from "@amo-studio/protocol";
+import { defaultScript, type MockScript } from "@amo-studio/testkit";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { selectSettingsPage, useWorkbenchSkin } from "../support/settings.js";
 
@@ -380,16 +382,110 @@ test("two isolated Studios use manual pairing in both directions and can revoke 
   }finally{await b?.close();await a.close();}
 });
 
+// A plain echo can complete inside the sandbox. Explicitly request a single approval for this harmless test command.
+const approvalText = "请核对这次回显操作";
+const deviceApprovalScript: MockScript = req => {
+  if (req.afterToolOutput || !req.lastUserText.includes(approvalText)) return defaultScript(req);
+  const exec = req.tools.includes("exec_command"), command = "cmd /c echo studio-direct-check";
+  return { kind: "function_call", name: exec ? "exec_command" : "shell_command", arguments: {
+    ...(exec ? { cmd: command } : { command }), sandbox_permissions: "require_escalated", justification: "仅核对临时项目的一次回显",
+  } };
+};
+
+async function desktopApproval(studio: Studio, workspace: Workspace, title: string) {
+  const { session } = await studio.api<{ session: { id: string } }>("POST", "/api/tasks", {
+    title, workspaceId: workspace.id, executionSetting: { mode: "standard" }, firstSession: { profileId: "codex-mock", text: approvalText },
+  });
+  const prompt = async () => (await studio.api<SessionItem[]>("GET", "/api/sessions/" + session.id + "/items")).find(i => i.type === "approval");
+  await expect.poll(prompt, { timeout: 25_000 }).toMatchObject({ type: "approval", state: "pending" });
+  return { sessionId: session.id, prompt };
+}
+
+async function pairDesktop(host: Studio, client: Studio) {
+  const change = (input: unknown) => host.api<DeviceState>("POST", "/api/devices", input);
+  await change({op:"enable",address:"127.0.0.1"});
+  const invite = (await change({op:"invite"})).invitation!;
+  const peer = (await client.api<DeviceState>("POST","/api/devices", {op:"pair",name:"笔记本 B",address:invite.link.split("/")[3],code:invite.code,pin:invite.link.split("/")[4]})).peers[0]!;
+  const id = (await host.api<DeviceState>("GET","/api/devices")).pending!.id;
+  const grant={mode:"personal",workspaceId:"",profileId:"",rights:["send","create","manage","approve","organize","details"]};
+  await change({op:"allow",check:peer.check,id,personalConfirmed:true,grant});
+  return { change, peer };
+}
+
+async function openPairedBoard(client: Studio) {
+  const manager = await devicePage(client);
+  await manager.getByText("连接其他电脑",{exact:true}).click();
+  await manager.getByRole("button",{name:"管理",exact:true}).click();
+  await manager.getByLabel("备注名称").fill("工作电脑 A");
+  await manager.getByText("保存备注").click();
+  await manager.getByRole("button",{name:"打开看板"}).click({timeout:15000});
+  return manager;
+}
+
+test("desktop directs computer-only approvals to the host even when the peer can approve ordinary commands", async () => {
+  test.setTimeout(100000);
+  const host = await launchStudio({ mockScript: deviceApprovalScript });
+  let client: Studio | undefined;
+  try {
+    client = await launchStudio();
+    const project = await host.api<Workspace>("POST", "/api/workspaces", { path: host.workspace("DesktopOnly") });
+    const title = "在工作电脑核对本次命令";
+    const { sessionId, prompt } = await desktopApproval(host, project, title);
+    const { peer } = await pairDesktop(host, client);
+    await openPairedBoard(client);
+    const desk = deskOf(client);
+    const task = desk.locator(".pc-card").filter({ hasText: title });
+    await expect(task).toContainText("待审批");
+    await task.locator("button").first().click();
+    const card = desk.locator('article[data-kind="approval"]');
+    await expect(card).toContainText("请在工作电脑上审批");
+    await expect(card.getByRole("button", { name: /允许.*执行|拒绝/ })).toHaveCount(0);
+    const field = desk.getByLabel("消息", { exact: true }), send = desk.getByRole("button", { name: "发送", exact: true });
+    const draft = "保存在个人设备上的草稿";
+    const messages = async () => (await host.api<SessionItem[]>("GET", "/api/sessions/" + sessionId + "/items")).filter(i => i.type === "user");
+    let sends = 0;
+    client.page.on("request", request => {
+      if (request.method() === "POST" && request.url().endsWith("/api/devices/command") && request.postDataJSON()?.action?.op === "send") sends++;
+    });
+    await expect(field).toBeEditable();
+    await field.fill(draft);
+    await expect(send).toBeDisabled();
+    await field.press("Enter");
+    await expect(field).toHaveValue(draft);
+    await screenshot(client.app, "studio", "desktop-computer-only-approval", client.page);
+    const item = await prompt();
+    expect(item).toMatchObject({ state: "pending" });
+    await expect(client.api("POST", "/api/devices/command", {
+      id: peer.id, action: { op: "approve", sessionId, itemId: item!.id, decision: "decline", requestId: randomUUID() },
+    })).rejects.toThrow("电脑端的执行授权");
+    expect(await prompt()).toMatchObject({ id: item!.id, state: "pending" });
+    expect(sends).toBe(0);
+    expect(await messages()).toMatchObject([{ text: approvalText }]);
+    await host.page.getByTestId("task-card").filter({ hasText: title }).click();
+    await host.page.locator('[data-testid="approval"][data-state="pending"]:visible').getByRole("button", { name: "拒绝", exact: true }).click();
+    await expect.poll(prompt).toMatchObject({ id: item!.id, state: "declined" });
+    await expect(card).toContainText("已拒绝", { timeout: 20000 });
+    await expect(card).not.toContainText("请在工作电脑上审批");
+    await expect(field).toHaveValue(draft);
+    await expect(send).toBeDisabled();
+    expect(sends).toBe(0);
+    expect(await messages()).toMatchObject([{ text: approvalText }]);
+    await desk.getByRole("button", { name: "跨设备待处理" }).click();
+    await expect(client.page.getByRole("region", { name: "跨设备待处理" })).toContainText("暂无待处理事项", { timeout: 16000 });
+  } finally {
+    await client?.close(); await host.close();
+  }
+});
+
 test("desktop keeps the local editor and remote drafts separate, handles approvals on the correct computer and never auto-sends after reconnect", async () => {
   test.setTimeout(175000);
-  const host = await launchStudio();
+  const host = await launchStudio({ mockScript: deviceApprovalScript });
   let other: Studio | undefined;
   try {
-    const client = other = await launchStudio();
+    const client = other = await launchStudio({ mockScript: deviceApprovalScript });
     const pc = client.page;
     await useWorkbenchSkin(pc, "dark");
     const desk = deskOf(client);
-    const change = (input:unknown) => host.api<DeviceState>("POST","/api/devices",input);
     const work = async (s: Studio, name: string) => s.api<Workspace>("POST","/api/workspaces",{path:s.workspace(name)});
     const demo = await work(host,"PhoneDemo"), design = await work(host,"PhoneDesign"), qa = await work(host,"PhoneQA");
     const topic = await host.api<{id:string}>("POST","/api/topics",{title:"手机协作验收"});
@@ -398,29 +494,25 @@ test("desktop keeps the local editor and remote drafts separate, handles approva
       s.api<{task:{id:string};session?:{id:string}}>("POST","/api/tasks", {title, workspaceId:ws.id, column, topicId:ws===demo?topic.id:undefined,
         ...(text ? {firstSession:{profileId:"codex-mock",text}} : {})});
     await task(client,local,"笔记本上的验收记录","整理我自己的验收记录");
-    await task(client,local,"本机权限核验","[[shell: cmd /c echo local-only]]");
+    await desktopApproval(client, local, "本机权限核验");
     await pc.getByTestId("task-card").filter({hasText:"笔记本上的验收记录"}).click();
     await pc.getByLabel("输入消息").fill("B 本机未发送的文稿");
-    const remote = await task(host,demo,"验证手机与电脑的连接","检查会话和项目权限。");
     await task(host,design,"整理浅色主题反馈","","todo");
     await task(host,qa,"补齐跨设备验收清单","","todo");
     await task(host,design,"更新下载进度提示","","doing");
-    await task(host,qa,"核对发布包的文件清单","[[shell: cmd /c echo studio-direct-check]]");
     await task(host,demo,"完成设备配对","","done");
     await task(host,qa,"整理测试说明","","done");
     await host.api("POST","/api/bots",{name:"验收助手",profileId:"codex-mock",purpose:"核对任务和设备配对",memory:"",workspaceId:demo.id,enabled:true});
-    await change({op:"enable",address:"127.0.0.1"});
-    const invite = (await change({op:"invite"})).invitation!;
-    const peer = (await client.api<DeviceState>("POST","/api/devices", {op:"pair",name:"笔记本 B",address:invite.link.split("/")[3],code:invite.code,pin:invite.link.split("/")[4]})).peers[0]!;
-    const id = (await host.api<DeviceState>("GET","/api/devices")).pending!.id;
-    const grant={mode:"personal",workspaceId:"",profileId:"",rights:["send","create","manage","approve","organize","details"]};
-    await change({op:"allow",check:peer.check,id,personalConfirmed:true,grant});
-    const manager = await devicePage(client);
-    await manager.getByText("连接其他电脑",{exact:true}).click();
-    await manager.getByRole("button",{name:"管理",exact:true}).click();
-    await manager.getByLabel("备注名称").fill("工作电脑 A");
-    await manager.getByText("保存备注").click();
-    await manager.getByRole("button",{name:"打开看板"}).click({timeout:15000});
+    const { change, peer } = await pairDesktop(host, client);
+    // Remote drafts and approvals belong to tasks created by this peer. Desktop execution consent stays on its own computer.
+    const create = (ws: Workspace, title: string, text: string) => client.api<DeviceResult>("POST", "/api/devices/command", {
+      id: peer.id, action: { op: "create", requestId: randomUUID(), workspaceId: ws.id, topicId: ws === demo ? topic.id : undefined,
+        profileId: "codex-mock", title, text },
+    });
+    const remote = await create(demo, "验证手机与电脑的连接", "检查会话和项目权限。");
+    expect(remote.sessionId).toBeTruthy();
+    await create(qa, "核对发布包的文件清单", approvalText);
+    const manager = await openPairedBoard(client);
     await expect(desk.locator(".pc-card")).toHaveCount(7);
     await expect(desk.locator(".pc-column")).toHaveCount(4);
     await expect(desk.locator(".pc-card").filter({hasText:"核对发布包的文件清单"})).toContainText("待审批",{timeout:30000});
@@ -482,7 +574,7 @@ test("desktop keeps the local editor and remote drafts separate, handles approva
     }
     await expect(send).toBeEnabled({timeout:18000});
     await expect(field).toHaveValue("重新连接后只发送一次");
-    const count = async () => (await host.api<{type:string}[]>("GET","/api/sessions/"+remote.session!.id+"/items")).filter(i=>i.type==="user").length;
+    const count = async () => (await host.api<{type:string}[]>("GET","/api/sessions/"+remote.sessionId+"/items")).filter(i=>i.type==="user").length;
     expect(await count()).toBe(1);
     await send.click();
     await expect.poll(count,{timeout:20000}).toBe(2);

@@ -167,7 +167,7 @@ export type Feed = ReturnType<typeof useFeed>;
 export function useFeed(bridge:Bridge,conn:Connection,sessionId:string,cache:boolean,refresh:()=>void,focusItem?:string) {
   const [rows,setRows]=useState<DeviceMessage[]>([]);
   const [outstanding,setOutstanding]=useState<DeviceMessage[]>([]);
-  const [synced,setSynced]=useState<{item?:string}>();
+  const [synced,setSynced]=useState<{item?:string;desktopExecutionOnly?:true}>();
   const [older,setOlder]=useState(false);
   const [loaded,setLoaded]=useState(false);
   const [error,setError]=useState("");
@@ -198,10 +198,12 @@ export function useFeed(bridge:Bridge,conn:Connection,sessionId:string,cache:boo
       const previous=current.current;
       let after=version===2?replayAfter(previous):undefined;
       let changed=previous;
+      let desktopExecutionOnly:DeviceResult["desktopExecutionOnly"];
       for(let pages=0;pages<50;pages++){
         const result:DeviceResult=await bridge.run(id,{op:"history",sessionId,edition:2,after,focusItem});
         if(epoch.current!==seq)return;
         if(result.scope!==scope){refresh();return;}
+        desktopExecutionOnly=result.desktopExecutionOnly;
         changed=combine(changed,result.messages??[]);
         if(result.outstanding)setOutstanding(old=>JSON.stringify(old)===JSON.stringify(result.outstanding)?old:result.outstanding!);
         if(!previous.length)setOlder(!!result.older);
@@ -209,7 +211,7 @@ export function useFeed(bridge:Bridge,conn:Connection,sessionId:string,cache:boo
         after=result.cursor;
       }
       store(changed);
-      setSynced(old=>old&&old.item===focusItem?old:{item:focusItem});setLoaded(true);setError("");
+      setSynced(old=>old&&old.item===focusItem&&old.desktopExecutionOnly===desktopExecutionOnly?old:{item:focusItem,desktopExecutionOnly});setLoaded(true);setError("");
     }catch(err){if(seq===epoch.current)setError(reason(err));}
     finally{if(seq===epoch.current)pulling.current=false;}
   },[bridge,id,sessionId,scope,version,store,connected,refresh,focusItem]);

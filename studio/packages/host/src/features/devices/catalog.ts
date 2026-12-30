@@ -1,5 +1,6 @@
-import { supportsBotRuntime, topicWorkspaceIds, type DeviceCatalog, type DeviceGrant, type DeviceSession, type DirectDirectory, type Session, type Task } from "@amo-studio/protocol";
+import { checkingDelivery, supportsBotRuntime, topicWorkspaceIds, type DeviceCatalog, type DeviceGrant, type DeviceSession, type DirectDirectory, type Session, type Task, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
+import { usesDesktopExecution } from "../../store/execution-policy.js";
 import { DeviceError } from "./transport.js";
 
 export type DirectHost=FeatureHost<"config" | "sessions" | "tasks" | "attachments" | "topics" | "bots" | "orchestration" | "canvases">;
@@ -52,6 +53,10 @@ export function scope(host:DirectHost,grant:DeviceGrant) {
   return {personal,review:grant.rights.includes("reviewWork"),send:grant.rights.includes("send"),enabled,workspaces,models,project,model,options,canSee,canSeeTask,tasks,bots};
 }
 export type Access=ReturnType<typeof scope>;
+/** The periodic directory, detail and final write must agree on which complete report can be reviewed. */
+export function reviewableDelivery(task:Task,result:TaskResult) {
+  return !task.managerTaskId&&!task.archivedAt&&result.state==="submitted"&&!checkingDelivery(result)&&result.summary.length<=16000&&result.verification.length<=10000;
+}
 export function directory(host:DirectHost, access:Access, sessions:Session[], focus=false):DirectDirectory {
   const {personal,enabled,bots,tasks,canSee,canSeeTask,options}=access;
   const taskIndex=new Map(tasks.map(t=>[t.id,t]));
@@ -67,11 +72,14 @@ export function directory(host:DirectHost, access:Access, sessions:Session[], fo
     personal,botsEnabled:enabled,
     tasks:tasks.filter(t=>!t.botId&&canSeeTask(t)&&(personal||!known.has(t.id)||visible.has(t.id))).map(t=>{
       const b=t.holderBot??t.executorBot;
-      const canReview=personal&&access.review&&!t.managerTaskId&&!t.archivedAt;
-      const delivery=canReview?host.orchestration.results(t.id).at(-1):undefined;
+      const root=!t.managerTaskId&&!t.archivedAt;
+      const canReview=personal&&access.review&&root;
+      // Read-only peers also show review-column reminders. Only the flag is shared without the right to review.
+      const delivery=root&&(canReview||t.column==="review")?host.orchestration.results(t.id).at(-1):undefined;
       return {id:t.id,title:(t.title||t.firstMessage||"未命名任务").slice(0,180),workspaceId:t.workspaceId,
         topicId:t.topicId&&options.topics.some(topic=>topic.id===t.topicId)?t.topicId:undefined,
-        reviewId:delivery?.state==="submitted"&&delivery.summary.length<=16000&&delivery.verification.length<=10000?delivery.id:undefined,
+        checkingDelivery:checkingDelivery(delivery)?true as const:undefined,
+        reviewId:canReview&&delivery&&reviewableDelivery(t,delivery)?delivery.id:undefined,
         decisionIds:canReview&&access.send?decisions.get(t.id):undefined,
         archived:!!t.archivedAt,column:t.column,updatedAt:t.updatedAt,lead:personal&&!!t.lead,
         managerId:personal?t.managerTaskId??undefined:undefined,description:personal&&!focus?t.description?.slice(0,600):undefined,
@@ -114,7 +122,8 @@ export function list(host:DirectHost, access:Access, extended:boolean, withDirec
     const parent=s.parentId||s.startedBy;
     const requests=archived(s)?[]:pending.all(s.id) as NonNullable<DeviceSession["requests"]>;
     const waiting=requests[0]?.type;
-    if(access.send&&!child(s)&&!s.holderRetired&&s.writer==="workbench"&&!t?.archivedAt)for(const r of requests){
+    if(access.send&&!child(s)&&!s.holderRetired&&s.writer==="workbench"&&!t?.archivedAt&&requests.some(r=>r.type==="question")&&
+        !(t&&usesDesktopExecution(host.store,t)))for(const r of requests){
       if(r.type!=="question")continue;
       const item=host.store.getItem(r.id);
       if(item?.type!=="question"||item.form||item.plan||item.questions?.length!==1)continue;

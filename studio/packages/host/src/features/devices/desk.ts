@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_BOT_PREFERENCES, supportsFast, supportsReadOnlyBotRuntime, type DeviceResult, type DeviceRight, type DirectBotConfig, type StudioBot } from "@amo-studio/protocol";
-import type { Access, DirectHost } from "./catalog.js";
+import { reviewableDelivery, type Access, type DirectHost } from "./catalog.js";
 import { DeviceError, hash } from "./transport.js";
 import { forNewSession, tuningSchema } from "./models.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -113,7 +113,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         const workflow=host.orchestration.workflow(t.id);
         const results=workflow.results.filter(r=>r.taskId===t.id).slice(-6).reverse().map((r,i)=>({
           id:r.id,summary:r.summary.slice(0,16000),verification:r.verification.slice(0,10000),state:r.state,review:r.review?.slice(0,4000),
-          reviewable:!i&&!t.managerTaskId&&!t.archivedAt&&r.state==="submitted"&&can("reviewWork")&&r.summary.length<=16000&&r.verification.length<=10000,
+          reviewable:!i&&can("reviewWork")&&reviewableDelivery(t,r),
         }));
         const decisions=host.store.listDecisions({state:"open"}).filter(d=>d.taskId===t.id&&d.state==="open"&&!d.routedToTaskId&&!t.managerTaskId).map(d=>({id:d.id,question:d.question,options:d.options,detail:d.detail?.slice(0,12000)}));
         return {...base,workflow:{decisions,results}};
@@ -121,7 +121,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
       case "reviewDelivery": {
         const t=task(command.taskId);
         const latest=host.orchestration.workflow(t.id).results.filter(r=>r.taskId===t.id).at(-1);
-        if(!latest||latest.id!==command.id||latest.state!=="submitted"||latest.summary.length>16000||latest.verification.length>10000)throw new DeviceError("交付已变化或内容过长，请在电脑上核对完整结果");
+        if(!latest||latest.id!==command.id||!reviewableDelivery(t,latest))throw new DeviceError("交付已变化或内容过长，请在电脑上核对完整结果");
         write("reviewWork");
         host.orchestration.reviewByUser(t.id,command.id,command.accept,command.text);
         return base;
