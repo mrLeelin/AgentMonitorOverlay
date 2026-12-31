@@ -1194,7 +1194,6 @@ ${d}` : restored));
           )}
           <BackgroundTasks link={link} sessionId={session.id} items={items} readOnly={readOnly || isRemote} onError={(text) => onError?.(text)} />
           {!readOnly && !isRemote && <WakeBar link={link} session={session} />}
-          {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}
           {!archived && onDelivery && !readOnly && !blocked && <MessageQueue key={"queue:" + session.id} items={items} sessionId={session.id} link={link} remote={isRemote} onSend={id => deliver(id, "now")} onError={onError} />}
           {composerNotice}
           {draftOnly && paused && task && <div className="wake-bar lead-change" data-kind="limit" role="group" aria-label="主控已暂停">
@@ -1354,7 +1353,9 @@ ${d}` : restored));
             </div>
           </div>
           )}
-          <ComposerStats stats={stats} partial={!!earlier} canCompact={!readOnly && session?.runtime !== "dsh" && session?.runtime !== "deepseek" && !isRemote} busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
+          <ComposerStats stats={stats} partial={!!earlier} canCompact={!readOnly && session.runtime !== "dsh" && session.runtime !== "deepseek" && !isRemote}
+            contextHint={!readOnly && !isRemote && <ContextHint key={session.id} link={link} session={session} context={stats.context} items={items} />}
+            busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
         </div>
       )}
       {finding && session && (

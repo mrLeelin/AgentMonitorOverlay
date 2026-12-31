@@ -535,7 +535,20 @@
 .round-btn.stop:hover { background: color-mix(in srgb, var(--chat-label) 18%, transparent); }
 /* 停止 pressed, the turn not ended yet (问题 #16): greyed and breathing until it does. */
 .round-btn.stop.stopping, .round-btn.stop.stopping:hover { background: var(--chat-hover); cursor: default; color: var(--chat-caption); animation: msg-delivery-pulse 1.4s ease-in-out infinite; }
-.composer-stats { display: flex; gap: 12px; font-size: 11.5px; color: var(--chat-caption); font-variant-numeric: tabular-nums; }
+.composer-stats {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 10px; max-width: 100%;
+  font-size: var(--fs-cap); color: var(--chat-dim); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.composer-compaction { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.composer-compaction:empty { display: none; }
+.composer-compaction .compact-btn { flex: none; }
+.context-hint { display: inline-flex; align-items: center; gap: 2px; min-width: 0; color: var(--chat-dim-hover); }
+.context-hint-text { min-width: 0; cursor: help; }
+.context-hint button {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; border: 0; padding: 0;
+  border-radius: 50%; background: transparent; color: var(--chat-dim); cursor: pointer;
+}
+.context-hint button:hover { color: var(--chat-label); background: var(--chat-hover); }
 .pr-review { font-size: 13px; line-height: 21px; color: var(--chat-dim-hover); white-space: pre-wrap; border-left: 2px solid var(--chat-hairline); padding-left: 12px; margin-left: 7px; }
 
 /* ---- speed and context (stage 11) ------------------------------------------------------------------------------- */
@@ -574,20 +587,5 @@
 .wake-bar-check { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); cursor: pointer; }
 .wake-bar .btn-ghost { flex: none; }
 
-.context-hint {
-  display: flex; align-items: center; gap: 4px; max-width: min(100%, var(--chat-width));
-  font-size: var(--fs-cap); line-height: 1.5; color: var(--chat-dim-hover); font-variant-numeric: tabular-nums;
-}
-.context-hint::before { content: ""; flex: none; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: var(--attention); }
-.context-hint-text { min-width: 0; }
-.context-hint-text b { color: var(--chat-label); font-weight: 500; }
-.context-hint-text > * { white-space: nowrap; }
-.context-hint button {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; min-height: 26px;
-  padding: 0 6px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--chat-brand); font: inherit; cursor: pointer;
-}
-.context-hint button:last-child { color: var(--chat-dim); }
-.context-hint button:disabled { color: var(--chat-caption); cursor: default; }
-.context-hint button:enabled:hover { color: var(--chat-label); background: var(--chat-hover); }
 .tree-wake { flex: none; font-size: 11px; color: var(--running-text); white-space: nowrap; }
 .tree-wake[data-kind="limit"] { color: var(--attention); }

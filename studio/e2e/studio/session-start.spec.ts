@@ -230,7 +230,8 @@ test("a question in a delegated session can be opened from the caller's summary"
     : request) });
   const { page } = studio;
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-question]]", title: "动画参数", model: "claude-mock", permission: "read-only", report: true })}]]`;
+  // The read-only workflow omits AskUserQuestion. Match the mock caller's execution mode.
+  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-question]]", title: "动画参数", model: "claude-mock", permission: "full", report: true })}]]`;
   await studio.api("POST", "/api/tasks", { title: "对齐动画参数", workspaceId: workspace.id, firstSession: { profileId: "codex-mock", text } });
 
   await page.getByTestId("task-card").first().click();

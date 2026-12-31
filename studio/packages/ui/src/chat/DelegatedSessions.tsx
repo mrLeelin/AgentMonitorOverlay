@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ModelProfile } from "@amo-studio/protocol";
 import { effortLabel, sessionModel, sessionModelName, storedChoices } from "../lib/choices.js";
-import { IconChevronDown, IconChevronRight, IconChevronUp } from "./icons.js";
+import { IconBranch, IconChevronDown, IconChevronRight, IconChevronUp } from "./icons.js";
 import { Mark } from "./pickers.js";
 import { reportText, type DelegatedSession, type DelegationSummary } from "./delegations.js";
 import "./delegations.css";
@@ -9,7 +9,7 @@ import "./delegations.css";
 export const DelegationRows = createContext<{ rows: ReadonlyMap<string, DelegatedSession>; profiles: readonly ModelProfile[] }>({ rows: new Map(), profiles: [] });
 const expandedRows = new Set<string>();
 
-function Identity({ row, profiles }: { row: DelegatedSession; profiles: readonly ModelProfile[] }) {
+function Identity({ row, profiles, dock = false }: { row: DelegatedSession; profiles: readonly ModelProfile[]; dock?: boolean }) {
   const profile = profiles.find((candidate) => candidate.id === (row.session?.profileId ?? row.item.profileId));
   const title = row.session?.title || row.item.title || "未命名子会话";
   const choices = row.session ? storedChoices(row.session.profileId) : null;
@@ -18,8 +18,13 @@ function Identity({ row, profiles }: { row: DelegatedSession; profiles: readonly
   const effort = row.session?.options.effort ?? selected?.defaultEffort;
   const strength = !row.session ? "思考强度未知" : selected && !selected.efforts.length ? "不支持思考强度" : effort ? `思考强度 ${effortLabel(effort)}` : "默认思考强度";
   const name = model || profile?.label || "子会话";
+  const mark = <span className="delegation-model-mark" aria-hidden="true"><Mark profile={profile} small /></span>;
+  if (dock) return <span className="delegation-identity" title={`${title} · ${name} · ${strength}`}>
+    <strong>{title}</strong>
+    <span className="delegation-model">{mark}<span>{name}</span><span>· {strength}</span></span>
+  </span>;
   return <>
-    <span className="delegation-model-mark" aria-hidden="true"><Mark profile={profile} small /></span>
+    {mark}
     <span className="delegation-name" title={`${name} · ${strength} · ${title}`}><strong>{name}</strong><span> · {strength} · {title}</span></span>
   </>;
 }
@@ -66,6 +71,8 @@ export function DelegationDock({ summary, profiles, onOpen }: { summary: Delegat
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const delivered = summary.rows.filter((row) => row.delivered).length;
+  const first = summary.rows[0];
+  const sharedStatus = first && summary.rows.length > 1 && summary.rows.every(row => row.status === first.status);
   useEffect(() => {
     if (!open) return;
     // Close on the completed click so a child action or the composer still receives it.
@@ -83,13 +90,18 @@ export function DelegationDock({ summary, profiles, onOpen }: { summary: Delegat
   }}>
     <span className="delegation-live" role="status" aria-atomic="true">{summary.label}</span>
     <button ref={trigger} type="button" className="delegation-toggle" data-testid="delegation-summary" data-tone={summary.tone} aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
-      <span className="delegation-grid" aria-hidden="true" />{summary.label}<span aria-hidden="true">{open ? <IconChevronDown /> : <IconChevronUp />}</span>
+      <IconBranch />{summary.label}<span aria-hidden="true">{open ? <IconChevronDown /> : <IconChevronUp />}</span>
     </button>
-    <div id={listId} className="delegation-summary" data-testid="delegation-summary-list" hidden={!open}>
-      <div className="delegation-summary-head"><strong>子会话进度</strong><span>已回传 {delivered} / {summary.rows.length}</span></div>
+    <div id={listId} className="delegation-summary" data-testid="delegation-summary-list" data-shared={sharedStatus || undefined} hidden={!open}>
+      <div className="delegation-summary-head">
+        <strong>子会话进度</strong>
+        {sharedStatus && <Status row={first} />}
+        <span>已回传 {delivered} / {summary.rows.length}</span>
+      </div>
       {summary.rows.map((row) => <div className="delegation-summary-line" key={row.item.id}>
         <button type="button" className="delegation-entry" disabled={!row.session} onClick={() => onOpen(row.item.childSessionId)}>
-          <Identity row={row} profiles={profiles} /><Status row={row} />
+          <Identity row={row} profiles={profiles} dock />
+          {!sharedStatus && <Status row={row} />}
           <span className="delegation-chevron" aria-hidden="true"><IconChevronRight /></span>
         </button>
         {row.session && (row.session.status === "awaiting-answer" || row.session.status === "awaiting-review" || row.session.status === "awaiting-approval") && <button className="delegation-review" type="button" onClick={() => onOpen(row.item.childSessionId)}>{row.session.status === "awaiting-answer" ? "查看问题" : row.session.status === "awaiting-review" ? "查看审阅" : "查看确认"}</button>}

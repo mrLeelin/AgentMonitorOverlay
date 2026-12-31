@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Annotation } from "@amo-studio/protocol";
 import { formatTokens, type sessionStats } from "../chat/turns.js";
 import { flashAnnotation } from "../review/highlights.js";
@@ -41,6 +42,7 @@ export function ComposerStats({
   stats,
   partial,
   canCompact,
+  contextHint,
   busy,
   compacting,
   onCompact,
@@ -48,6 +50,7 @@ export function ComposerStats({
   stats: ReturnType<typeof sessionStats>;
   partial: boolean;
   canCompact: boolean;
+  contextHint?: ReactNode;
   busy: boolean;
   compacting: boolean;
   onCompact(): void;
@@ -71,11 +74,14 @@ export function ComposerStats({
           {stats.context.window ? ` / ${formatTokens(stats.context.window)} · ${stats.context.percent}%` : ""}
         </span>
       )}
-      {canCompact && (
-        <button type="button" className="link-btn compact-btn" data-testid="compact-button" disabled={busy} title="压缩上下文：把之前的对话总结成摘要，腾出上下文空间（等这一轮结束后可用）" onClick={onCompact}>
-          {compacting ? "压缩中…" : "压缩"}
-        </button>
-      )}
+      <span className="composer-compaction">
+        {contextHint}
+        {canCompact && (
+          <button type="button" className="link-btn compact-btn" data-testid="compact-button" disabled={busy} title="压缩上下文：把之前的对话总结成摘要，腾出上下文空间（等这一轮结束后可用）" onClick={onCompact}>
+            {compacting ? "压缩中…" : "压缩"}
+          </button>
+        )}
+      </span>
     </div>
   );
 }

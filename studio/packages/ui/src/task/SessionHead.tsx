@@ -14,6 +14,7 @@ import { EditableName } from "./EditableName.js";
 import { PopMenu, STATUS_DOT, below, type Anchor } from "./TaskHead.js";
 import { SessionSwitcher } from "./SessionSwitcher.js";
 import { sessionSurface } from "../board/botMaterials.js";
+import { ChatDeadline } from "../bots/BotChatHeader.js";
 
 // The bar over a session's conversation and the banners under it (stage 16 split out of TaskPage.tsx).
 
@@ -338,6 +339,7 @@ export function SessionBanners({ session, taskArchived, busy, onRestore, onRecla
           {/* Bot 持卡 step 3 (2026-12-11): a session archived by a holder switch spoke for the old holder; the Host refuses restoring it. */}
           <span className="archived-banner-text">
             <b>已归档 · 只读</b>
+            {!session.holderRetired && <ChatDeadline sessionId={session.id} />}
             <span>{session.holderRetired ? `${formatDay(session.archivedAt)} 交接时归档。它是原负责机器人的会话，只能查看，不能恢复。` : `${formatDay(session.archivedAt)} 归档。这个会话只能查看，恢复后才能继续。`}</span>
           </span>
           {!session.holderRetired && (
