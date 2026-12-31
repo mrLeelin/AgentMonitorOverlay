@@ -202,7 +202,21 @@ export interface SparseWorktreeSearch {
   truncated: boolean;
 }
 
+/** A topic can span several checkouts of the same project. Only materialized trees count. */
+export interface TopicWorktree {
+  id: Id;
+  workspaceId: Id;
+  kind: "tree" | "project" | "pending" | "unavailable";
+  taskIds: Id[];
+  path?: string;
+  branch?: string | null;
+  head?: string;
+  mode?: WorktreeCheckoutMode;
+  changes?: { total: number; conflicts: number; files: string[] } | null;
+}
+
 export interface WorktreeRoutes {
+  "GET /api/topics/:id/worktrees": { req: void; res: TopicWorktree[] };
   "GET /api/worktrees": { req: void; res: StudioWorktreeEntry[] };
   "GET /api/worktrees/removals": { req: void; res: StudioWorktreeRemoval[] };
   "DELETE /api/worktrees/:id": { req: void; res: { ok: true; queued?: true } };

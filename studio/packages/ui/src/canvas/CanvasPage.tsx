@@ -57,6 +57,7 @@ import { taskSurface } from "../board/botMaterials.js";
 import { HolderSwitchDialog } from "../task/HolderTag.js";
 import { holderSwitchBlock } from "../task/holder.js";
 import { CanvasEdgeBeacons, CanvasMinimap, CanvasRadarPill } from "./CanvasStatusRadar.js";
+import { CanvasWorktrees } from "./CanvasWorktrees.js";
 import { classifyRadarCard, computeEdgeBeacons, isRectInViewport, type MinimapCard, type RadarBeacon, type RadarItem, type RadarKind } from "./radar.js";
 
 export { CARD_H, CARD_W, NOTE_H, NOTE_W } from "./cards.js";
@@ -142,7 +143,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const returns = useCanvasReturns(link, topic.id);
   const returnReceipts = useMemo(() => new Map(returns.status.receipts.map((r) => [r.itemId, r])), [returns.status.receipts]);
   const viewKey = compact ? MINI_VIEW_KEY : VIEW_KEY;
-  const [view, setView] = useState<View>(() => loadView(viewKey));
+  const [cameraView, setView] = useState<View>(() => loadView(viewKey));
   const [drag, setDrag] = useState<Drag | null>(null);
   const [preview, setPreviewState] = useState<CanvasDoc | null>(null);
   const shown = preview ?? doc;
@@ -208,6 +209,25 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   };
   const [spotlight, setSpotlight] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
+  const [treesOpen, setTreesOpen] = useState(false);
+  const [treePanelBottom, setTreePanelBottom] = useState(0);
+  const [treeHover, setTreeHover] = useState<readonly Id[] | null>(null);
+  const [treeFocus, setTreeFocus] = useState<{ ids: readonly Id[]; label: string; home: View } | null>(null);
+  const toggleTrees = useCallback((open: boolean) => {
+    setTreeHover(null);
+    setTreesOpen(open);
+    if (!open) setTreePanelBottom(0);
+    if (open) setRadarOpen(false);
+  }, []);
+  const returnFromTree = useCallback(() => {
+    if (treeFocus) setView(treeFocus.home);
+    setTreeFocus(null);
+    toggleTrees(false);
+  }, [treeFocus, toggleTrees]);
+  const treeScope = useMemo(() => {
+    const ids = treeHover ?? treeFocus?.ids;
+    return ids && new Set(ids);
+  }, [treeHover, treeFocus]);
   const [radarCycle, setRadarCycle] = useState<{ running: number; review: number }>({ running: -1, review: -1 });
   const [pingCard, setPingCard] = useState<{ id: Id; kind: RadarKind } | null>(null);
   const pingTimer = useRef<number | undefined>(undefined);
@@ -286,12 +306,28 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
 
   const movingCards = drag?.kind === "node" || drag?.kind === "group-move";
   useEffect(() => {
-    if (!movingCards) saveView(viewKey, view);
-  }, [view, viewKey, movingCards]);
+    if (!movingCards && !treeFocus) saveView(viewKey, cameraView);
+  }, [cameraView, viewKey, movingCards, treeFocus]);
 
   // The viewport's size, for the 详情框 to stay inside it (the sidebar's width and the window change it).
   const [area, setArea] = useState({ w: 0, h: 0, pageWidth: 0 });
+  const [radarCrowded, setRadarCrowded] = useState(false);
   const taskList = !compact && (listChoice ?? (area.pageWidth > 0 && area.pageWidth < 760));
+  useEffect(() => {
+    toggleTrees(false);
+    setTreeFocus(null);
+  }, [topic.id, taskList, toggleTrees]);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    const tools = el?.querySelector<HTMLElement>(".canvas-tools");
+    const pill = el?.querySelector<HTMLElement>(".canvas-radar-pill");
+    if (!el || !tools || !pill) return;
+    const measure = () => setRadarCrowded(tools.getBoundingClientRect().right + 12 > pill.getBoundingClientRect().left);
+    const observer = new ResizeObserver(measure);
+    for (const target of [tools, pill, el]) observer.observe(target);
+    measure();
+    return () => observer.disconnect();
+  }, [taskList, compact]);
   useLayoutEffect(() => {
     const el = viewport.current;
     if (!el) return;
@@ -348,6 +384,19 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     return source ? [source.profileId] : [];
   }));
   const nodeSize = useCallback((n: CanvasNode) => n.kind === "task" ? taskCardSize(n, anyTaskById.get(n.taskId)) : n.kind === "ref" ? refCardSize(n, anyTaskById.get(n.taskId)) : n.size ?? (n.kind === "note" ? { w: NOTE_W, h: NOTE_H } : ITEM_CARD), [anyTaskById]);
+  // Keep the visible part of the canvas below the overview. Closing it restores the untouched camera.
+  const view = useMemo(() => {
+    if (!treePanelBottom || !shown) return cameraView;
+    const nodes = shown.nodes.filter(n => n.kind === "task" && isRectInViewport({ ...n.pos, ...nodeSize(n) }, cameraView, area));
+    if (!nodes.length) return cameraView;
+    const bounds = contentBounds({ ...shown, groups: [], nodes }, nodeSize);
+    if (!bounds) return cameraView;
+    const top = treePanelBottom + 52, bottom = area.h - 60;
+    if (bottom <= top || bounds.y * cameraView.k + cameraView.y >= top) return cameraView;
+    const width = area.w - (minimapOpen ? 244 : 36);
+    const k = Math.min(cameraView.k, Math.max(MIN_K, Math.min((bottom - top) / bounds.h, width / bounds.w)));
+    return { k, x: 18 + (width - bounds.w * k) / 2 - bounds.x * k, y: top - bounds.y * k };
+  }, [treePanelBottom, shown, nodeSize, area, cameraView, minimapOpen]);
   const rectOf = useCallback((n: CanvasNode) => ({ ...n.pos, ...(n.kind === "note" && !n.size ? { w: NOTE_W, h: noteHeights.get(n.id) ?? NOTE_H } : nodeSize(n)) }), [nodeSize, noteHeights]);
   const minSize = (n: CanvasNode) => (n.kind === "note" ? NOTE_MIN : n.kind === "item" ? ITEM_MIN : n.kind === "task" ? { ...CARD_MIN, h: CARD_MIN.h + managementHeight(anyTaskById.get(n.taskId)) } : CARD_MIN);
   const expandedItem = expandedDiscussion?.topicId === topic.id ? expandedDiscussion.itemId : null;
@@ -380,6 +429,11 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
         return;
       }
       if (e.key === "Escape") {
+        if (!typing && !overlayOpen && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]') && (treesOpen || treeFocus)) {
+          e.preventDefault();
+          if (treesOpen) toggleTrees(false); else returnFromTree();
+          return;
+        }
         if (!typing && !overlayOpen && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]') && (selectedIds.size || selectedLines.size || drag?.kind === "marquee")) {
           e.preventDefault();
           setSelectedIds(new Set());
@@ -416,7 +470,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- askDeleteGroup reads the latest document itself
-  }, [doc, selection, selectedIds, selectedLines, drag, persist, linkFrom, deletingGroup, overlayOpen, callouts, compact]);
+  }, [doc, selection, selectedIds, selectedLines, drag, persist, linkFrom, deletingGroup, overlayOpen, callouts, compact, treesOpen, treeFocus, toggleTrees, returnFromTree]);
 
   const zoomAt = useCallback((px: number, py: number, factor: number) => {
     setView((v) => {
@@ -655,9 +709,23 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     for (const id of foldedBranches) for (const child of taskManagement(tasks, id).descendants) hidden.add(child.id);
     return hidden;
   }, [collapsedTree, collapsedManagerId, foldedBranches, tasks]);
-  const visibleNode = useCallback((n: CanvasNode) => !(n.kind === "task" && hiddenTasks.has(n.taskId)), [hiddenTasks]);
+  const visibleNode = useCallback((n: CanvasNode) => n.kind !== "task" || !hiddenTasks.has(n.taskId) || !!treeScope?.has(n.taskId), [hiddenTasks, treeScope]);
+  const locateWorktree = (ids: readonly Id[], label: string) => {
+    toggleTrees(false);
+    if (!shown || !ids.length) return;
+    const nodes = shown.nodes.filter(n => n.kind === "task" && ids.includes(n.taskId));
+    const bounds = contentBounds({ ...shown, groups: [], nodes }, nodeSize);
+    if (!bounds) { onOpenTask(ids[0]!); return; }
+    const top = 154, bottom = 72;
+    const k = Math.max(MIN_K, Math.min(1.2, (area.w - 100) / bounds.w, (area.h - top - bottom) / bounds.h));
+    setSelection(null);
+    setHoveredTaskId(null);
+    setTreeFocus({ ids, label, home: treeFocus?.home ?? cameraView });
+    setView({ k, x: (area.w - bounds.w * k) / 2 - bounds.x * k, y: (area.h + top - bottom - bounds.h * k) / 2 - bounds.y * k });
+  };
   const visibleLinks = shown?.links ?? [];
   const locateTask = (id: Id, takeFocus = true) => {
+    setTreeFocus(null);
     const node = shown?.nodes.find((n) => n.kind === "task" && n.taskId === id);
     if (node) {
       setAllLevels(true);
@@ -1126,7 +1194,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     return curves;
   }, [relations.management, shown?.nodes, tasks, cardOf, visibleNode, rectOf]);
   // 星云脉冲 hover lineage focus: isolates direct upstream/downstream tasks & edges without overriding explicit tree focus.
-  const hoverFocusId = !selectedScope && !drag && !linkFrom && !drawing ? hoveredTaskId : null;
+  const hoverFocusId = !treeScope && !selectedScope && !drag && !linkFrom && !drawing ? hoveredTaskId : null;
   const hoverConnected = useMemo(() => {
     if (!hoverFocusId) return null;
     const connected = new Set<Id>([hoverFocusId]);
@@ -1247,7 +1315,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         if (e.key === "1") { e.preventDefault(); cycleRadar("running", 1); return; }
         if (e.key === "2") { e.preventDefault(); cycleRadar("review", 1); return; }
-        if (e.key === "f" || e.key === "F") { e.preventDefault(); setSpotlight((v) => !v); return; }
+        if (e.key === "f" || e.key === "F") { e.preventDefault(); returnFromTree(); setSpotlight((v) => !v); return; }
       }
       if (e.key === "Escape") {
         if (radarOpen) { e.preventDefault(); setRadarOpen(false); return; }
@@ -1259,7 +1327,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     };
     window.addEventListener("keydown", onRadarKey);
     return () => window.removeEventListener("keydown", onRadarKey);
-  }, [compact, taskList, overlayOpen, cycleRadar, radarOpen, spotlight, selection, selectedIds.size, selectedLines.size, linkFrom]);
+  }, [compact, taskList, overlayOpen, cycleRadar, radarOpen, spotlight, selection, selectedIds.size, selectedLines.size, linkFrom, returnFromTree]);
   const describedTask = describing ? anyTaskById.get(describing) : undefined;
   const holderTask = holderOf ? anyTaskById.get(holderOf) : undefined;
   // The 详情框's card (or group) in the viewport's pixels: the box sits beside it wherever the view has put it.
@@ -1402,7 +1470,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
         data-linking={linkFrom ? "true" : undefined}
         data-connecting={drawing ? "true" : undefined}
         data-animate-flow={animateFlow ? "true" : "false"}
-        data-spotlight={spotlight ? "true" : undefined}
+        data-spotlight={spotlight && !treeScope ? "true" : undefined}
+        data-tree-focus={treeScope ? "true" : undefined}
       >
         <div className="canvas-world" ref={world} data-testid="canvas-world" data-management={selectedScope ? "selected" : undefined} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }} onMouseDownCapture={(e) => {
           // 中键优先平移，避免卡片、连线或编辑框截走拖动事件；工具栏和详情框不在 world 内。
@@ -1487,7 +1556,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               const to = cardOf.get(t.id);
               if (d === undefined || !to) return null;
               const flow = deliveries.get(t.id)?.flow ?? null;
-              const hoverDim = !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
+              const hoverDim = treeScope ? !treeScope.has(t.id) || !treeScope.has(t.managerTaskId!) : !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
               return <g key={`management-${t.id}`} className={`${selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-flow-task-id={t.id} data-radar-active={radarActiveTaskIds.has(t.id) || (t.managerTaskId && radarActiveTaskIds.has(t.managerTaskId)) ? "true" : undefined}>
                 <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd={flow ? undefined : "url(#amo-management-arrow)"} data-testid="canvas-management-line" />
                 <FlowOverlay d={d} at={{ x: to.x + to.w / 2, y: to.y - 23 }} flow={flow} animate={animateFlow} />
@@ -1526,7 +1595,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               const { d, mid } = nebulaDependencyCurve(from, to);
               const source = anyTaskById.get(e.from), target = anyTaskById.get(e.to);
               const flow = source && target ? dependencyFlow(source, target, flowStatus.get(e.to) ?? null, prerequisites ? (prerequisites[e.to] ?? []).includes(e.from) : undefined) : null;
-              const hoverDim = !!hoverFocusId && e.from !== hoverFocusId && e.to !== hoverFocusId;
+              const hoverDim = treeScope ? !treeScope.has(e.from) || !treeScope.has(e.to) : !!hoverFocusId && e.from !== hoverFocusId && e.to !== hoverFocusId;
               return (
                 <g key={e.id} className={`${!selectedLines.has(`edge:${e.id}`) && selectedScope && !(selectedScope.has(e.from) && selectedScope.has(e.to)) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-radar-active={radarActiveTaskIds.has(e.from) || radarActiveTaskIds.has(e.to) ? "true" : undefined}>
                   <path d={d} fill="none" className={`canvas-edge${selectedLines.has(`edge:${e.id}`) ? " selected" : ""}`} markerEnd={flow ? undefined : "url(#amo-arrow)"} data-testid="canvas-edge" data-edge-id={e.id} />
@@ -1631,9 +1700,9 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 manager={task.managerTaskId ? anyTaskById.get(task.managerTaskId) : undefined}
                 management={tree ? { directLeadCount: tree.directLeadCount, workerCount: tree.workerCount, pending, toggle: tree.descendants.length || folded ? () => toggleFold(task.id) : undefined, progress: folded ? { done, total: workers.length } : undefined } : undefined}
                 contextHint={contextHints.hints.get(task.id)}
-                dimmed={!!selectedScope && !selectedScope.has(task.id)}
-                hoverDimmed={!!hoverConnected && !hoverConnected.has(task.id)}
-                hoverFocused={hoverFocusId === task.id}
+                dimmed={!treeScope && !!selectedScope && !selectedScope.has(task.id)}
+                hoverDimmed={treeScope ? !treeScope.has(task.id) : !!hoverConnected && !hoverConnected.has(task.id)}
+                hoverFocused={treeScope ? treeScope.has(task.id) : hoverFocusId === task.id}
                 radarActive={radarActiveTaskIds.has(task.id)}
                 pingKind={pingCard?.id === node.id ? pingCard.kind : undefined}
                 flowState={delivery?.flow?.state}
@@ -1721,16 +1790,19 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
           <>
             <CanvasEdgeBeacons beacons={edgeBeacons} onSelect={selectBeacon} />
             <CanvasRadarPill
+              worktrees={<CanvasWorktrees key={topic.id} link={link} topicId={topic.id} tasks={tasks} bots={bots} workspaces={workspaces}
+                world={world} cards={cardOf} scope={treeScope} radar={radarItems} status={flowStatus} open={treesOpen} focus={treeFocus?.label} onOpen={toggleTrees}
+                onHover={setTreeHover} onLocate={locateWorktree} onReturn={returnFromTree} onPanelBottom={setTreePanelBottom} />}
               running={radarRunning}
               review={radarReview}
               cycleIndex={radarCycle}
               selectedTaskId={selectedTask?.id}
               popoverOpen={radarOpen}
               spotlight={spotlight}
-              offsetDown={!!linkFrom || (area.w > 0 && area.w < 1180)}
+              offsetDown={!!linkFrom || radarCrowded}
               onCycle={cycleRadar}
-              onTogglePopover={() => setRadarOpen((v) => !v)}
-              onToggleSpotlight={() => setSpotlight((v) => !v)}
+              onTogglePopover={() => { toggleTrees(false); setRadarOpen((v) => !v); }}
+              onToggleSpotlight={() => { returnFromTree(); setSpotlight((v) => !v); }}
               onLocate={locateRadarItem}
               onOpenTask={(taskId) => onOpenTask(taskId)}
             />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Id } from "@amo-studio/protocol";
 import { computeMinimapLayout, minimapPointToWorld, type CanvasCamera, type MinimapCard, type RadarBeacon, type RadarItem, type RadarKind, type ViewportSize } from "./radar.js";
 
@@ -6,6 +6,7 @@ const MINIMAP_W = 208;
 const MINIMAP_H = 124;
 
 export interface CanvasRadarPillProps {
+  worktrees?: ReactNode;
   running: readonly RadarItem[];
   review: readonly RadarItem[];
   cycleIndex: { running: number; review: number };
@@ -21,6 +22,7 @@ export interface CanvasRadarPillProps {
 }
 
 export function CanvasRadarPill({
+  worktrees,
   running,
   review,
   cycleIndex,
@@ -99,6 +101,7 @@ export function CanvasRadarPill({
         </div>
 
         <span className="canvas-radar-sep" aria-hidden="true" />
+        {worktrees}
 
         <button
           type="button"

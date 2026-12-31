@@ -194,6 +194,13 @@ export class TaskPlanWorktrees {
     return JSON.parse(this.store.getKv(KEY + key)?.value ?? "null") as WorktreeSpec | null;
   }
   private spec(taskId: Id): WorktreeSpec | null { return this.read(this.owner(taskId)); }
+  /** The canvas reads the live assignment without preparing a checkout or evaluating delivery gates. */
+  canvasAssignment(taskId: Id) {
+    const spec = this.spec(taskId);
+    if (!spec) return;
+    return { id: spec.id, workspaceId: spec.workspaceId, cwd: spec.ready && !spec.reclamation?.removed ? spec.target?.cwd : undefined,
+      mode: spec.mode ?? (spec.sparsePaths ? "sparse" as const : "full" as const) };
+  }
   private save(key: Id, spec: WorktreeSpec): void { this.store.setKv(KEY + key, JSON.stringify(spec)); }
   hasSparse(taskId: Id): boolean { return !!this.spec(taskId)?.sparsePaths; }
 
@@ -1148,7 +1155,7 @@ export class TaskPlanWorktrees {
     const jobs: Array<{ target: TaskWorktreeTarget; kind: PreparedDiffKind }> = [];
     const plane = workOrder(this.store, task.id);
     if (plane) {
-      const exact = task.id === plane.rootTaskId || !plane.sharedTree;
+      const exact = task.id === plane.rootTaskId || !plane.sharedTree || !!result.earlyUnity;
       const evidence = { includeCompletedArchives: true };
       for (const row of result.worktrees ?? []) {
         const spec = this.spec(row.taskId);

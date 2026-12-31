@@ -22,8 +22,8 @@ import { searchSparseCheckout } from "../checkout/sparse-search.js";
 import { localGit, missingPath } from "../checkout/snapshot.js";
 import { botTreeDecision, type BotTreeDecision } from "../checkout/bot-delivery-state.js";
 import { verifyBotTreeArchive } from "../checkout/bot-archive.js";
+import { parseCheckouts, topicWorktrees, type Checkout } from "./topic.js";
 
-type Checkout = { path: string; head: string; branch: string | null; locked: boolean };
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
 type Project = Pick<Workspace, "id" | "path" | "name">;
 type Registration = { path: string; workspace: Project; taskId?: Id; kind: StudioWorktreeKind; managed?: ManagedCheckout; direct?: DirectWorktree; unity?: UnityCheckout; cwd: string };
@@ -71,15 +71,6 @@ async function defaultBranchRef(repo: string): Promise<string | null> {
 function contains(root: string, path: string): boolean {
   const child = relative(root, path);
   return !isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep);
-}
-
-function parseCheckouts(list: string): Checkout[] {
-  return list.split("\0\0").flatMap((record) => {
-    const fields = record.split("\0"), path = fields.find((line) => line.startsWith("worktree "))?.slice(9);
-    const head = fields.find((line) => line.startsWith("HEAD "))?.slice(5);
-    if (!path || !isAbsolute(path) || !isObjectId(head)) return [];
-    return [{ path, head, branch: fields.find((line) => line.startsWith("branch "))?.slice(7) ?? null, locked: fields.some((line) => /^(locked|prunable)( |$)/.test(line)) }];
-  });
 }
 
 function isStudioSibling(primary: string, checkout: string): boolean {
@@ -444,6 +435,10 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       if (!release && "busy" in entry && !entry.busy && "checkout" in entry && missingPath(path)) continue;
       if (release || !listed.has(worktreePathKey(await realpath(path).catch(() => path)))) throw busy(path);
     }
+  }
+
+  forTopic(topicId: Id, detail: Id | null) {
+    return topicWorktrees(this.store, topicId, id => this.f.taskPlans.worktrees.canvasAssignment(id), detail);
   }
 
   async list(workspaceId?: Id): Promise<StudioWorktreeEntry[]> {
