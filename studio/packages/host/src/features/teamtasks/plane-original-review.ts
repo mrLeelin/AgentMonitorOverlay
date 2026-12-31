@@ -76,7 +76,7 @@ async function recoveredComparison(scope: Scope, resultId: string, target: strin
   return [];
 }
 
-function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
+export function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
   const layout = resolveUnityLayout(scope.path, scope.base, target);
   const files = changedPaths(result);
   const ordinary = !!result.independentVerification && independentChanges(scope.path, scope.base, files, target);

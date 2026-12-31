@@ -12,6 +12,9 @@ const filters = { projectIds: z.array(z.string()), requesters: z.array(z.string(
 const conditions = z.object({
   enabled: z.boolean(), ...filters, keywords: z.array(z.string()), startBranch: z.string().optional(), allowCardBranch: z.boolean().optional(),
 }).strict();
+const scopeConditions = conditions.extend({
+  delivery: z.object({ branch: z.string(), mode: z.enum(["auto", "manual"]) }).strict().optional(),
+});
 const optionalId = z.string().trim().max(128);
 const legacySchema = z.object({
   enabled: z.boolean(),
@@ -20,7 +23,7 @@ const legacySchema = z.object({
 }).strict();
 const schema = z.object({
   version: z.literal(2), enabled: z.boolean(),
-  scopes: z.array(z.object({ id, workspaceId: optionalId, conditions }).strict()),
+  scopes: z.array(z.object({ id, workspaceId: optionalId, conditions: scopeConditions }).strict()),
   assignments: z.array(z.object({
     scopeId: id, routes: z.array(z.object({ keywords: z.array(z.string()), botId: id }).strict()),
     fallback: z.enum(["fixed", "manual", "smart"]), botId: optionalId, dispatcherBotId: optionalId, candidateBotIds: z.array(id),
@@ -34,9 +37,24 @@ function readSettings(value: unknown): IntakeCenter {
   const ids = new Set(next.scopes.map((scope) => scope.id));
   if (ids.size !== next.scopes.length || new Set(next.assignments.map((a) => a.scopeId)).size !== next.assignments.length ||
       next.assignments.some((a) => !ids.has(a.scopeId))) throw new HostError("bad_request", "接单范围重复或不存在。");
+  const boundProjects = new Set<string>();
   for (const scope of next.scopes) {
+    const { delivery } = scope.conditions;
     scope.conditions = autoIntakeRules(scope.conditions).autoIntake!;
     if (scope.conditions.enabled && !scope.workspaceId) throw new HostError("bad_request", "请为接单范围选择本地项目。");
+    if (delivery) {
+      const { branch } = delivery;
+      const { projectIds, startBranch, allowCardBranch, enabled } = scope.conditions;
+      if (projectIds.length !== 1 || !scope.workspaceId) throw new HostError("bad_request", "绑定验收分支时，请选择一个猩球看板和一个本地项目。");
+      if (!branch || branch.length > 255 || /[\s\x00-\x1f\x7f~^:?*\[\\]|\.\.|@\{|^(-|refs\/|amo\/review\/)|\.$/u.test(branch)
+        || branch === "HEAD" || branch === "@" || branch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))) {
+        throw new HostError("bad_request", "请指定有效的验收分支。");
+      }
+      if (allowCardBranch || (startBranch && startBranch !== branch)) throw new HostError("bad_request", "绑定验收分支后，起始分支必须与其相同，工单说明不能指定分支。");
+      if (enabled && boundProjects.has(projectIds[0]!)) throw new HostError("bad_request", "同一个猩球看板只能启用一条验收分支绑定。");
+      if (enabled) boundProjects.add(projectIds[0]!);
+      scope.conditions = { ...scope.conditions, startBranch: branch, delivery };
+    }
   }
   for (const a of next.assignments) {
     for (const route of a.routes) {
@@ -52,6 +70,10 @@ function readSettings(value: unknown): IntakeCenter {
 
 type Host = PlatformHost<"bots">;
 const empty = (): IntakeCenter => ({ version: 2, enabled: false, scopes: [], assignments: [] });
+export function readIntakeSettings(store: Pick<Host["store"], "getKv">): IntakeCenter {
+  const stored = store.getKv(INTAKE_CENTER_KEY);
+  return stored ? readSettings(JSON.parse(stored.value)) : empty();
+}
 function members(host: Host) {
   const rows = host.store.db.prepare("SELECT id, data FROM studio_bots WHERE json_extract(data, '$.deletedAt') IS NULL ORDER BY rowid").all() as { id: string; data: string }[];
   return rows.map(({ id, data }) => ({ id, bot: JSON.parse(data) as BotInput }));
@@ -126,7 +148,7 @@ export function saveIntakeCenter(host: Host, body: unknown): void {
   if (request.data.revision !== current.revision) throw new HostError("conflict", "接单设置或机器人已变化，请重新加载后再保存。");
   const next = readSettings(request.data.settings);
   for (const scope of next.scopes) {
-    if (next.enabled && scope.conditions.enabled && !usable(host, scope.workspaceId)) throw new HostError("bad_request", "请选择可用的本地项目。");
+    if ((next.enabled || scope.conditions.delivery) && scope.conditions.enabled && !usable(host, scope.workspaceId)) throw new HostError("bad_request", "请选择可用的本地项目。");
   }
   for (const a of next.assignments) {
     if (current.settings.assignments.some((old) => JSON.stringify(old) === JSON.stringify(a))) continue;

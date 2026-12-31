@@ -29,6 +29,20 @@ test("Plane review separates frozen formal files from acceptance files in chat a
     let job = makeJob(data.formal, data.fixtures, true);
     const requested: string[] = [];
     const context = app.context();
+    await page.evaluate(() => {
+      localStorage.setItem("amo.skin.active","carbon-cyan");
+      window.dispatchEvent(new StorageEvent("storage", {key:"amo.skin.active"}));
+    });
+    await context.route(`**/api/tasks/${task.id}/workflow?view=delivery`, route => {
+      const now = new Date().toISOString();
+      const record = { taskId: task.id, sessionId: home.id, managerTaskId: null, verification: "已验证", createdAt: now, updatedAt: now };
+      return route.fulfill({json:{rootTaskId:task.id,decisions:[],deliveryIssues:[],results:[
+        {...record,id:"prior",state:"returned",summary:"初稿",deliveryBody:"## 界面说明\n仅调整首页。"},
+        {...record,id:"result",state:job.delivery?.state,summary:"调整显示",deliveryBody:"## 界面说明\n同时调整首页和奖励页。",acceptanceChecks:[
+          {criterion:"首页展示完整",status:"verified",detail:"已覆盖默认尺寸与窄窗。"}
+        ]}
+      ]}});
+    });
     await context.route(`**/api/team-board/local/${task.id}/bot`, route => route.fulfill({ json: job }));
     await context.route(`**/api/team-board/bots/${bot.id}/jobs*`, route => route.fulfill({ json: [job] }));
     await context.route(`**/api/workspaces/${ws.id}/git/status*`, route => route.fulfill({ json: { repo: true, root: dirname(ws.path), branch: "main", head: base } }));
@@ -50,7 +64,27 @@ test("Plane review separates frozen formal files from acceptance files in chat a
     const check = async (name: string, shot: string) => {
       const dialog = page.getByRole("dialog", { name });
       const { formal, fixtures } = data;
-      await dialog.getByRole("tab", { name: `2. 查代码 正式 ${formal.length} · 验收专用 ${fixtures.length}` }).click();
+      await expect(dialog.getByRole("navigation",{name:"交付章节"})).toContainText("核验结果");
+      await expect(dialog.locator(".order-ticket")).toHaveText("TEAM-1");
+      await screenshot(app,"studio","order-delivery-"+shot,page);
+      await dialog.getByRole("tab",{name:/版本对照/}).click();
+      await expect(dialog.locator(".delivery-compare")).toContainText("仅调整首页");
+      await expect(dialog.locator(".delivery-compare")).toContainText("同时调整首页和奖励页");
+      await screenshot(app,"studio","order-compare-"+shot,page);
+      await dialog.getByRole("button",{name:"单独查看"}).click();
+      await expect(page.getByTestId("order-history").getByRole("article")).toContainText("仅调整首页");
+      await expect(page.getByTestId("order-history").getByRole("button",{name:"验收通过"})).toHaveCount(0);
+      await page.getByRole("button",{name:"关闭历史交付"}).click();
+      await dialog.getByRole("tab", { name: `查代码 Review 正式 ${formal.length} · 验收专用 ${fixtures.length}` }).click();
+      const inline = dialog.getByRole("region", { name: "工单 Git Review" });
+      await expect(inline.getByTestId("diff-lines")).toContainText(formal[0]!);
+      await expect(inline.locator(".delivery-paths button")).toHaveCount(formal.length);
+      await expect(inline.getByTestId("add-comment")).toHaveCount(0);
+      await inline.getByRole("button", {name:/验收专用/}).click();
+      await expect(inline.getByTestId("diff-lines")).toContainText(fixtures[0]!);
+      await expect(inline.locator(".delivery-paths button")).toHaveCount(fixtures.length);
+      await inline.getByRole("button", {name:/正式改动/}).click();
+      await expect(inline.getByTestId("diff-lines")).toContainText(formal[0]!);
       const card = dialog.locator(".plane-bot-delivery-files");
       await expect(card.locator("strong")).toHaveText(`正式改动 · ${formal.length} 个文件`);
       await expect(card.locator("li")).toHaveText(formal.map(repositoryPath));
@@ -111,11 +145,20 @@ test("Plane review separates frozen formal files from acceptance files in chat a
     await expect(dialog.locator(".plane-bot-delivery-files")).toHaveCount(0);
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     job = { ...job, useWorktree: false };
-    await context.route(`**/api/team-board/local/${task.id}/bot/review-files/result*`, route => route.fulfill({ json: [] }));
+    let withPatch = true;
+    await context.route(`**/api/team-board/local/${task.id}/bot/review-files/result*`, route => route.fulfill({ json: withPatch ? [
+      { path:"Assets/Board.cs", change:"update", added:1, removed:1, diff:"@@ -12 +12 @@\n-Refresh();\n+RefreshSelection();" }
+    ] : [] }));
     await page.reload();
     await chat.click();
     await accept.click();
-    await dialog.getByRole("tab", { name: /查代码/ }).click();
+    await dialog.getByRole("tab", { name: /查代码.*编辑记录/ }).click();
+    await expect(dialog.getByTestId("diff-lines")).toContainText("RefreshSelection");
+    await expect(dialog.getByTestId("add-comment")).toHaveCount(0);
+    await dialog.getByRole("button", {name:"双栏"}).click();
+    await expect(dialog.getByTestId("diff-split")).toContainText("RefreshSelection");
+    await screenshot(app,"studio","order-delivery-original-code",page);
+    withPatch = false;
     const pending = app.waitForEvent("window");
     await dialog.getByRole("button", { name: "打开专题 Review" }).click();
     const recorded = await pending;

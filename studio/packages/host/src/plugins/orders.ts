@@ -28,6 +28,8 @@ export type OrderDispatchInput = {
 export type OrderDeliveryInput = Pick<TaskResult, "summary" | "verification" | "acceptanceChecks"> & {
   limit: number;
   pushed?: { branch: string; commit: string };
+  bound?: { automatic: boolean; branch: string };
+  incompleteReport?: boolean;
   integrated?: { commit?: string; evidence: Pick<NonNullable<PlaneOriginalReview["evidence"]>, "environment" | "tested" | "untested" | "artifacts"> };
 };
 

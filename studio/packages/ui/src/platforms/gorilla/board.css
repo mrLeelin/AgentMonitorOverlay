@@ -18,7 +18,9 @@
 .gorilla-link-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border)); background: var(--panel); color: var(--primary); font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
 .gorilla-link-chip:hover { background: var(--primary); color: var(--on-primary, #ffffff); border-color: var(--primary); }
 .gorilla-link-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
-.gorilla-native-region { flex: 1; min-height: 0; min-width: 0; }
+.gorilla-native-region { flex: 1; min-height: 0; min-width: 0; position: relative; background-size: 100% 100%; }
+/* The column resize handle extends 3px into the board. It should not count as a floating panel. */
+.gorilla-visibility { position: absolute; inset: 0 0 0 4px; }
 .modal-backdrop.gorilla-card-backdrop { align-items: center; padding: 16px; backdrop-filter: none; }
 .modal.gorilla-card-status { width: 380px; max-height: 100%; }
 .modal.gorilla-card-status p { margin: 0; }

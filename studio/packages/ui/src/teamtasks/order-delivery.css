@@ -1,0 +1,43 @@
+/* 工单和任务共用阅读器。审批、复测和回写仍留在工单自己的操作区。 */
+.order-review-modal .order-ticket {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-s); padding: 4px 9px;
+  font: 600 var(--fs-sm) var(--font-code); color: var(--primary); background: var(--tint); overflow-wrap: anywhere;
+}
+.order-review-modal .plane-bot-review-heading:has(.plane-remote-notice) .plane-remote-notice { grid-column: 1 / -1; }
+.order-review-modal .plane-bot-review-heading[data-split=true] .plane-bot-review-title-row { gap: 6px 12px; }
+.order-review-modal .plane-bot-review-layout[data-review-view=runtime] .task-workflow { display: block; }
+.order-review-modal .plane-bot-review-body .workflow-result[open] { padding: 0; border: 0; }
+.order-review-modal .plane-bot-review-body .workflow-result[open] > summary { display: none; }
+.order-review-modal .workflow-result > :not(.delivery-reader,summary), .order-review-modal .task-workflow > :not(.workflow-result,.delivery-reader), .order-review-modal .plane-bot-runtime-tools { margin: 12px 20px; }
+.order-review-modal .delivery-article > * + * { margin-top: 22px; }
+.order-review-modal .delivery-article .workflow-summary-text { font-size: var(--delivery-size); white-space: normal; }
+.order-review-modal .delivery-article .md { font-size: inherit; line-height: 1.8; }
+.order-review-modal .delivery-article .root-review-body-heading { margin-bottom: 12px; }
+.order-review-modal .root-review-body-heading time { font-size: var(--fs-cap); color: var(--text-dim); }
+.order-long-report { margin-top: 17px; padding-top: 16px; border-top: 1px solid var(--divider); }
+.order-long-report > strong { display: block; color: var(--text-dim); font-size: var(--fs-cap); margin-bottom: 10px; }
+.order-checks { border-block: 1px solid var(--border); padding: 16px 0; }
+.order-checks .acceptance-checks { margin: 0; }
+.order-jumps { display: grid; gap: 8px; }
+.order-jumps .root-review-jump { justify-content: flex-start; align-items: center; padding: 11px 14px; font-size: var(--fs-sm); }
+.order-jumps button span:first-of-type { color: var(--text); text-align: left; }
+.order-jumps button span:last-child { margin-left: auto; flex: none; }
+.order-review-modal .plane-bot-review-layout[data-review-view=source] .plane-bot-review-body { display: flex; flex-direction: column; gap: 16px; padding-bottom: 16px; }
+.order-review-modal .plane-bot-review-layout[data-review-view=source] .plane-bot-source-tools { order: -1; margin: 0; border: 0; border-radius: 0; padding: 0; background: var(--panel); }
+.order-review-modal .plane-bot-review-layout[data-review-view=source] .plane-bot-review-body > * { flex: none; }
+.order-review-modal .plane-bot-source-tools > :not(.delivery-git), .order-review-modal .plane-bot-source-records { margin-inline: 20px; }
+.order-review-modal .plane-bot-review-layout[data-review-view=source] .plane-bot-source-tools > :first-child:not(.delivery-git) { margin-top: 18px; }
+.order-review-modal .plane-bot-review-layout[data-review-view=diagnostics] .plane-bot-review-body { padding: 18px 20px; }
+.order-review-modal .plane-bot-review-layout[data-review-view=diagnostics] .plane-bot-review-body > [data-review-pane=diagnostics] { padding: 0; }
+.order-review-modal .plane-bot-review-layout[data-review-view=compare] .plane-bot-review-body > :not([data-review-pane=compare],.form-error) { display: none; }
+.order-review-modal .plane-bot-review-actions { background: var(--bg-header); }
+.order-review-modal .workflow-unified-bar .workflow-review-actions button { min-height: var(--ctl-l); }
+.order-file-tabs { display: inline-flex; gap: 4px; padding: 3px; background: var(--bg-nav); border-radius: var(--r-m); }
+.order-file-tabs button { border: 0; border-radius: var(--r-btn); background: transparent; color: var(--text-dim); cursor: pointer; font: inherit; min-height: var(--ctl-s); padding: 4px 10px; }
+.order-file-tabs button[aria-pressed=true] { color: var(--primary); background: var(--tint); }
+.order-file-tabs button:hover { background: var(--chip); }
+.order-review-modal .plane-bot-feedback { padding: 10px 20px; }
+@container delivery (max-width:620px) {
+  .order-jumps button span:first-of-type { font-size: var(--fs-cap); }
+  .order-review-modal .plane-bot-review-layout[data-review-view=diagnostics] .plane-bot-review-body { padding: 12px; }
+}

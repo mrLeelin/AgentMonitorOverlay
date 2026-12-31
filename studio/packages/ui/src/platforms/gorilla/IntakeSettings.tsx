@@ -132,7 +132,8 @@ function validateIntake(settings: IntakeCenter, workspaces: readonly Workspace[]
   return null;
 }
 
-function Branches({ link, workspaceId, rule, update }: {
+function Branches({ link, workspaceId, rule, update, conflict }: {
+  conflict: boolean;
   link: HostLink; workspaceId: string; rule: BotAutoIntake; update(fields: Partial<BotAutoIntake>, immediate?: boolean): void;
 }) {
   const [branches, setBranches] = useState<string[] | null>();
@@ -143,28 +144,60 @@ function Branches({ link, workspaceId, rule, update }: {
     }, () => { if (live) setBranches(null); });
     return () => { live = false; };
   }, [link, workspaceId]);
+  const delivery = rule.delivery;
+  const branch = delivery?.branch ?? rule.startBranch;
+  const label = delivery ? "验收分支" : "起始分支";
+  const issue = rule.projectIds.length !== 1 ? "请先在上方选择一个猩球项目。"
+    : conflict ? "这个猩球项目已有验收分支，请在原规则中修改。"
+    : !branch ? "先选择固定的起始分支，再开启推送。"
+    : !branches?.includes(branch) ? "请确认本地分支可用。"
+    : rule.allowCardBranch ? "先关闭工单说明指定分支，避免工单改变推送目标。" : null;
   return <>
     <div className="gc-row">
       <div className="gc-row-label">
-        <strong>起始分支</strong>
+        <strong>{label}</strong>
+        {delivery && <p>同时用作起始分支</p>}
         {branches === null && <p className="gc-warn">无法读取本地分支，请检查默认项目</p>}
       </div>
       <div className="intake-select-wrap">
-        <select className="field" aria-label="起始分支" value={rule.startBranch ?? ""} disabled={!branches}
-          onChange={(event) => update({ startBranch: event.currentTarget.value || undefined }, true)}>
-          <option value="">跟随项目当前分支（HEAD）</option>
-          {rule.startBranch && !branches?.includes(rule.startBranch) && <option disabled value={rule.startBranch}>{rule.startBranch}{branches ? "（已不存在）" : ""}</option>}
+        <select className="field" aria-label={label} value={branch ?? ""} disabled={!branches}
+          onChange={(event) => {
+            const name = event.currentTarget.value;
+            update({ startBranch: name || undefined, delivery: delivery && { ...delivery, branch: name } }, true);
+          }}>
+          {!delivery && <option value="">跟随项目当前分支（HEAD）</option>}
+          {branch && !branches?.includes(branch) && <option disabled value={branch}>{branch}{branches ? "（已不存在）" : ""}</option>}
           {branches?.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
         </select>
       </div>
     </div>
-    <div className="gc-row">
+    {!delivery && <div className="gc-row">
       <div className="gc-row-label">
         <strong>允许工单说明指定分支</strong>
         <p>说明中单独一行「起始分支：release/1.0」优先；分支无效、重复或不存在时不接单</p>
       </div>
       <SettingSwitch ariaLabel="允许工单说明指定分支" checked={!!rule.allowCardBranch} onChange={(allowCardBranch) => update({ allowCardBranch }, true)} />
+    </div>}
+    <div className="gc-row">
+      <div className="gc-row-label">
+        <strong>推送到验收分支</strong>
+        <p>{issue ?? <>有代码改动时，验证通过后推送到 <code className="intake-target">origin/{branch}</code>，再提交猩球审核。请确保远端分支已存在。</>}</p>
+      </div>
+      <SettingSwitch ariaLabel="推送到验收分支" checked={!!delivery} disabled={!delivery && !!issue}
+        onChange={(enabled) => update({ delivery: enabled && branch ? { branch, mode: "manual" } : undefined }, true)} />
     </div>
+    {delivery && <div className="gc-sub-band intake-delivery">
+      <fieldset>
+        <legend>推送前的 Studio 验收</legend>
+        {(["manual", "auto"] as const).map((mode) => <label key={mode}>
+          <input type="radio" name="delivery-mode" checked={delivery.mode === mode}
+            onChange={() => update({ delivery: { ...delivery, mode } }, true)} />
+          <span>{mode === "manual" ? "人工验收" : "自动核验"}</span>
+        </label>)}
+      </fieldset>
+      <span>{delivery.mode === "auto" ? "全部验收项通过且验证证据齐全时自动交付，否则转人工验收。" : "由你在 Studio 确认后，才会合入并推送。"}</span>
+      <span>启用本规则后，该猩球项目的手动接单也使用此分支和独立工作树。暂停自动接单不影响绑定。</span>
+    </div>}
   </>;
 }
 
@@ -501,7 +534,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
         !settings ? <div className="gc-empty">正在读取接单设置…</div> : <section className="gc-section" aria-label="自动接单设置">
           <div className="gc-section-head">
             <h2>接单与分配规则</h2>
-            <span>从上到下匹配第一条启用的规则；点「配置 ›」一步配完接单条件、本地项目与主控分配</span>
+            <span>已绑定验收分支的项目只用对应规则。其余项目按顺序匹配第一条启用的规则。</span>
           </div>
 
           <div className="gc-card">
@@ -516,7 +549,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
                   <div className="gc-project-meta">
                     <strong>{scopeSummary(scope)}{!cond.enabled && <span className="intake-pill">已停用</span>}</strong>
                     <span>
-                      分支：{cond.startBranch || "当前分支"}
+                      {cond.delivery ? <>验收 <code className="intake-target">origin/{cond.delivery.branch}</code> · {cond.delivery.mode === "auto" ? "自动核验" : "人工验收"}</> : <>分支：{cond.startBranch || "当前分支"}</>}
                       {" · "}关键词：{cond.keywords.join("、") || "不限"}
                       {cond.requesters.length ? ` · 提单人：${cond.requesters.join("、")}` : ""}
                       {routeCount ? ` · ${routeCount} 条分流` : ""}
@@ -579,7 +612,8 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
         <header className="gc-drawer-head">
           <div>
             <h3>{scopeSummary(activeScope)}</h3>
-            <span>所有规则与分配改动均会自动保存</span>
+            {saveState.kind === "warn" || saveState.kind === "error" ? <span role="alert" className="gc-warn">{saveState.text}</span>
+              : <span role="status">{saveState.kind === "saving" ? "正在保存…" : saveState.kind === "saved" ? "已自动保存" : "所有规则与分配改动均会自动保存"}</span>}
           </div>
           <button type="button" className="btn-ghost small" onClick={() => setDrawerId(null)} aria-label="关闭配置">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -593,16 +627,16 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
               <div className="gc-row gc-row-stack">
                 <div className="gc-row-label">
                   <strong>猩球项目</strong>
-                  <p>都不选表示接收全部已授权看板</p>
+                  <p>{activeScope.conditions.delivery ? "如需更换猩球项目或本地项目，请先关闭推送到验收分支。" : "都不选表示接收全部已授权看板"}</p>
                 </div>
                 <div className="gc-chips">
                   {(board?.projects ?? []).map((project) => {
                     const selected = activeScope.conditions.projectIds.includes(project.id);
-                    return <button key={project.id} type="button" className={`gc-chip${selected ? " selected" : ""}`} aria-pressed={selected}
+                    return <button key={project.id} type="button" className={`gc-chip${selected ? " selected" : ""}`} aria-pressed={selected} disabled={!!activeScope.conditions.delivery}
                       onClick={() => updateConditions(activeScope, { projectIds: toggleId(activeScope.conditions.projectIds, project.id) }, true)}>{project.name}</button>;
                   })}
                   {activeScope.conditions.projectIds.filter((id) => !(board?.projects ?? []).some((p) => p.id === id)).map((missingId) => (
-                    <button key={missingId} type="button" className="gc-chip selected" aria-pressed="true" disabled={!board?.robot || !!board.error}
+                    <button key={missingId} type="button" className="gc-chip selected" aria-pressed="true" disabled={!board?.robot || !!board.error || !!activeScope.conditions.delivery}
                       onClick={() => updateConditions(activeScope, { projectIds: toggleId(activeScope.conditions.projectIds, missingId) }, true)}>{missingId}（不可见）</button>
                   ))}
                   {!(board?.projects.length) && !activeScope.conditions.projectIds.length && (
@@ -632,12 +666,12 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
           </div>
 
           <div className="gc-drawer-group">
-            <div className="intake-step-title"><span className="intake-step-num">2</span>在哪里开工</div>
+            <div className="intake-step-title"><span className="intake-step-num">2</span>开发与交付</div>
             <div className="gc-card">
               <div className="gc-row">
                 <div className="gc-row-label"><strong>本地项目</strong></div>
                 <div className="intake-select-wrap">
-                  <select aria-label="本地项目" className="field" value={activeScope.workspaceId}
+                  <select aria-label="本地项目" className="field" value={activeScope.workspaceId} disabled={!!activeScope.conditions.delivery}
                     onChange={(event) => updateScope(activeScope.id, { workspaceId: event.target.value, conditions: { ...activeScope.conditions, startBranch: undefined } }, true)}>
                     <option value="">选择本地 Git 项目</option>
                     {activeScope.workspaceId && !projects.some((w) => w.id === activeScope.workspaceId) && <option value={activeScope.workspaceId} disabled>项目不可用，请重新选择</option>}
@@ -646,6 +680,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
                 </div>
               </div>
               {activeScope.workspaceId && <Branches key={activeScope.workspaceId} link={link} workspaceId={activeScope.workspaceId} rule={activeScope.conditions}
+                conflict={scopes.some((s) => s.id !== activeScope.id && s.conditions.enabled && s.conditions.delivery && s.conditions.projectIds.some((id) => activeScope.conditions.projectIds.includes(id)))}
                 update={(fields, immediate = true) => updateConditions(activeScope, fields, immediate)} />}
             </div>
           </div>

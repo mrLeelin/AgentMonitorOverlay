@@ -29,11 +29,11 @@ function fixture() {
   const host = {
     store, transaction: <T>(fn: () => T) => store.transaction(fn), requireTeamTasks: () => {}, teamTasksEnabled: () => true,
     publish: vi.fn(), botLeads: { currentTerm: () => ({ termId: "term", generation: 1, botId: "bot" }), appoint: vi.fn() },
-    orchestration: { currentUserAcceptance: () => stage === "accepted", results: () => [{ id: "r1", state: stage }],
+    orchestration: { currentPlaneAcceptance: () => stage === "accepted", results: () => [{ id: "r1", state: stage }],
       reviewByUser: vi.fn() },
     tasks: { updateTask: () => { stage = "returned"; store.updateTask(task.id, { column: "doing" }); } },
   };
-  const read = vi.fn<() => Promise<{ status: "waiting" | "confirmed"; commentId?: string }>>().mockResolvedValue({ status: "waiting" });
+  const read = vi.fn<TeamBoardHost["readPlaneBotFeedback"]>().mockResolvedValue({ status: "waiting" });
   const start = vi.fn(async () => ({ number: "D-1", comments: [{ id: "old", author: "李四", text: "旧反馈" },
     { id: "receipt", author: "本人", text: "本轮交付" }, { id: "new", author: "李四", text: "点击按钮没反应" },
     { id: "system", author: "本人", text: "接单回执", isBotWorkflow: true }] }));
@@ -66,7 +66,44 @@ it("reopens once on demand, with current comments and a stable operation on the 
   expect(JSON.stringify(host.botLeads.appoint.mock.calls)).not.toContain("接单回执");
 });
 
-it("never dispatches work just because feedback is polled and records requester confirmation for this result", async () => {
+it("reopens a board rejection once on the original lead without treating comments as instructions", async () => {
+  const { service, read, host, store, task } = fixture();
+  read.mockResolvedValue({ status: "returned", note: "请补充 scripts", at: undefined });
+  await Promise.all([service.check(), service.check()]);
+  service.resumePlugin();
+  await service.check();
+  expect(host.botLeads.appoint).toHaveBeenCalledOnce();
+  expect(host.botLeads.appoint).toHaveBeenCalledWith(expect.objectContaining({
+    operationId: "plane-feedback:job:r1", taskId: task.id, purpose: "reopen", text: expect.stringContaining("请补充 scripts"),
+  }));
+  expect(JSON.stringify(host.botLeads.appoint.mock.calls)).not.toContain("点击按钮没反应");
+  expect(store.getTask(task.id)?.column).toBe("doing");
+  expect(store.db.prepare("SELECT * FROM plane_bot_run_queue").all()).toHaveLength(0);
+});
+
+it("rechecks a queued board rejection before claiming the card", async () => {
+  const { service, read, start, store, host } = fixture();
+  service.canResumeRework = () => false;
+  read.mockResolvedValue({ status: "returned", note: "补充说明", at: undefined });
+  await service.check();
+  expect(store.db.prepare("SELECT result_id FROM plane_bot_run_queue").get()).toMatchObject({ result_id: "r1" });
+  read.mockResolvedValue({ status: "waiting" });
+  service.canResumeRework = () => true;
+  await service.resume("bot", "job", "r1");
+  expect(start).not.toHaveBeenCalled();
+  expect(host.botLeads.appoint).not.toHaveBeenCalled();
+  expect(store.db.prepare("SELECT * FROM plane_bot_run_queue").all()).toHaveLength(0);
+});
+
+it("ignores a card snapshot older than this delivery", async () => {
+  const { service, read, start, store } = fixture();
+  store.db.prepare("UPDATE plane_bot_writebacks SET started_at = ?").run(new Date().toISOString());
+  read.mockResolvedValue({ status: "returned", note: "旧意见", at: 1 });
+  await service.check();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("records requester confirmation for this result without dispatching", async () => {
   const { store, read, start, service, host } = fixture();
   read.mockResolvedValue({ status: "confirmed", commentId: "creator-id" });
   service.refresh();

@@ -38,7 +38,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
   const [editor, setEditor] = useState<"evidence" | "return" | null>(null);
   const [evidence, setEvidence] = useState<PlaneReviewEvidence>(review?.evidence ?? noEvidence);
   const [reason, setReason] = useState("");
-  const remote = usePlaneRemotePush(review, !hidePrimaryDecision && !!review?.evidence && job.delivery?.resultId === review.resultId && editor !== "return", busy);
+  const remote = usePlaneRemotePush(review, !job.deliveryTarget && !hidePrimaryDecision && !!review?.evidence && job.delivery?.resultId === review.resultId && editor !== "return", busy);
   if (!review || !job.rootTaskId) return null;
   const taskId = job.rootTaskId, { resultId, commit } = review;
   const botVerifies = !!review.unity?.botVerification;
@@ -136,7 +136,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
     {(() => {
       const showSwitch = canTest && !review.preserveLocal && !review.canReturn && !review.unity?.requiresRecording && !review.unity?.requiresVisual;
       const showBack = review.canReturn && review.state !== "integrating" && !!commit;
-      const showIntegrate = !hidePrimaryDecision && !waitingForBot && !!review.evidence && (canTest || review.state === "integrating") && !!commit;
+      const showIntegrate = !job.deliveryTarget && !hidePrimaryDecision && !waitingForBot && !!review.evidence && (canTest || review.state === "integrating") && !!commit;
       const showReturn = !hidePrimaryDecision && canReturnDelivery && editor !== "return";
       const showCheckbox = (!review.preserveLocal && !hidePrimaryDecision && (!waitingForBot && canTest || review.state === "integrating" && confirmGit)) || showSwitch || showBack;
       const hasAnyAction = (onOpen && !!selfTest?.taskId) || (canRecord && selfTestBlocked && !review.unity?.usesSharedRunner) || canPrepare || showSwitch || showBack || (canRecord && editor !== "evidence") || showReturn || showIntegrate;

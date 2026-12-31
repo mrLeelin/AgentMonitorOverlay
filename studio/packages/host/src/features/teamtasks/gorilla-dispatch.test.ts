@@ -47,6 +47,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
   let files: Array<typeof file> = [];
   const remoteCalls: string[] = [];
   let role = "todo";
+  let review: { status?: string; note: string } | undefined;
   let assignee = { id: "rb_other", name: "其他机器人", kind: "robot" };
   let submittedSummary = "";
   type FixtureComment = { id: string; author: { id: string; kind: string; name: string }; text: string; mentions: string[]; createdAt: string };
@@ -110,6 +111,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
           key: "#12",
           title: "接入 Bot 工单",
           description: "从猩球卡片进入标准 Bot 工单。",
+          review,
           role,
           assignee,
           creator: { name: "策划同学" },
@@ -360,7 +362,14 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     expect(receipt).toBe("gorilla-review-1");
     expect(submittedSummary).toBe("交付摘要内容");
     expect(role).toBe("review");
+    review = { status: "rejected", note: " 补充验证 " };
     expect(await host.teamTasks.board.readPlaneBotFeedback(source, itemId, "rb_fixture", "res-1")).toEqual({ status: "waiting" });
+    for (role of ["todo", "doing"]) {
+      expect(await host.teamTasks.board.readPlaneBotFeedback(source, itemId, "rb_fixture", "res-1")).toMatchObject({ status: "returned", note: "补充验证" });
+    }
+    review = { status: "approved", note: "通过" };
+    expect(await host.teamTasks.board.readPlaneBotFeedback(source, itemId, "rb_fixture", "res-1")).toEqual({ status: "waiting" });
+    review = undefined;
     const rootTaskId = job.rootTaskId!;
     const now = new Date().toISOString();
     const { approved_plan_hash } = store.db.prepare("SELECT approved_plan_hash FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)!;

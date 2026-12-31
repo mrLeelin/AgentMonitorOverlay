@@ -39,6 +39,7 @@ export class TeamTasksFeature extends PlatformFeature<TeamDependencies> {
     this.poller = new TeamBoardPoller(() => this.store.db.isOpen && pluginEnabled(this.store, "orders") && host.teamTasksEnabled(),
       message => host.log(message), undefined, pass => withPluginWork(this.store, "orders", pass));
     this.planeQuestions = new PlaneBotQuestions(host, this.board, this.poller);
+    this.poller.add("bot-feedback", () => this.planeFeedback.check());
     this.planeAutoIntake = new PlaneBotAutoIntake(host, gorilla, this.planeBots, this.poller);
   }
 

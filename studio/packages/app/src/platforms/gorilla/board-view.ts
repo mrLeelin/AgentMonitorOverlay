@@ -568,6 +568,13 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     catch { if (guest === current) close(); return false; }
   });
 
+  // Keep the board visible behind Studio overlays without giving the remote page access to Studio.
+  ipcMain.handle("amo:gorilla-preview", async (event, id: string) => {
+    const current = guest;
+    if (!current || current.owner !== ownerOf(event) || current.id !== id || !current.view.getVisible()) return;
+    const image = await current.view.webContents.capturePage(undefined, { stayHidden: true });
+    if (guest === current && current.id === id && !image.isEmpty()) return image.toDataURL();
+  });
   ipcMain.on("amo:gorilla-position", (event, id: string, region: Rectangle, visible: boolean, theme: Theme) => {
     const owner = ownerOf(event);
     if (!owner || guest?.id !== id || guest.owner !== owner) return;

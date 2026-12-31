@@ -70,10 +70,30 @@ test("Studio intake center auto-saves rules and retains them when paused", async
     await team.getByRole("button", { name: "添加接单范围" }).click();
     const drawer = page.getByRole("dialog", { name: /配置 .*AutoIntakeProject/ });
     await expect(drawer).toBeVisible();
+    const push = drawer.getByRole("switch", { name: "推送到验收分支" });
+    await expect(push).toBeDisabled();
     await drawer.getByRole("button", { name: "验证项目" }).click();
     await drawer.getByLabel("标题关键词").fill("发布，  说明");
     await drawer.getByRole("combobox", { name: "起始分支" }).selectOption("release/demo");
+    await push.check();
+    await expect(drawer.getByRole("radio", { name: "人工验收" })).toBeChecked();
+    await expect(drawer.getByRole("combobox", { name: "验收分支" })).toHaveValue("release/demo");
+    await expect(drawer.getByRole("combobox", { name: "本地项目" })).toBeDisabled();
+    await drawer.getByRole("radio", { name: "自动核验" }).check();
+    await expect.poll(async () => (await saved()).scopes[0]?.conditions.delivery).toEqual({ branch: "release/demo", mode: "auto" });
+    await drawer.locator(".intake-delivery").evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      await capture(own, info, `studio-intake-delivery-${theme}`);
+    }
+    await page.setViewportSize({ width: 375, height: 900 });
+    await expect.poll(() => drawer.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1)).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await push.uncheck();
+    await expect.poll(async () => (await saved()).scopes[0]?.conditions.delivery).toBeUndefined();
     await drawer.getByRole("switch", { name: "允许工单说明指定分支" }).check();
+    await expect(push).toBeDisabled();
     await drawer.getByRole("button", { name: "完成", exact: true }).click();
     await expect(drawer).toHaveCount(0);
 

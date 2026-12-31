@@ -106,9 +106,17 @@ export class TeamBoardHost {
 
   async readPlaneBotFeedback(source: string, itemId: string, viewerId: string, resultId: string) {
     const { detail } = await this.gorilla.readCardForRobot(itemId, requireGorillaProject(source), viewerId);
-    return detail.card.role === "done"
-      ? { status: "confirmed" as const, commentId: `gorilla-done:${resultId}` }
-      : { status: "waiting" as const };
+    const { role, review, assignee, archived, updatedAt } = detail.card;
+    if (role === "done") return { status: "confirmed" as const, commentId: `gorilla-done:${resultId}` };
+    // Gorilla returns rejected reviews to todo. Older boards leave the card in doing.
+    const note = review?.note?.trim();
+    const status = review?.status?.trim().toLowerCase();
+    if (!archived && (role === "todo" || role === "doing") && assignee?.kind === "robot" && assignee.id === viewerId
+      && note && (!status || ["rejected", "returned", "reject", "back", "changes_requested"].includes(status))) {
+      const at = typeof updatedAt === "string" ? Date.parse(updatedAt) : updatedAt;
+      return { status: "returned" as const, note, at };
+    }
+    return { status: "waiting" as const };
   }
 
   /** Persist each attempt before sending, and confirmation before checking the reply, so recovery never loses either fact. */

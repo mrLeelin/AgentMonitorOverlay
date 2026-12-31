@@ -6,6 +6,15 @@
 .intake-step-num { width: 18px; height: 18px; border-radius: 50%; background: var(--tint); color: var(--primary); font-size: 11px; font-weight: 700; display: grid; place-items: center; flex: none; }
 .intake-select-wrap { min-width: 0; width: min(210px, 100%); }
 .intake-select-wrap .field { width: 100%; }
+.intake-target { color: var(--text); font: 500 12px var(--font-code); overflow-wrap: anywhere; }
+.gc-sub-band.intake-delivery { gap: 6px; line-height: 1.5; padding-block: 12px; }
+.intake-delivery fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 8px; }
+.intake-delivery legend { padding: 0; margin-bottom: 6px; color: var(--text); font-size: 13px; font-weight: 500; }
+.intake-delivery label { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--settings-border); border-radius: var(--r-m); min-height: 44px; color: var(--text); background: var(--panel); cursor: pointer; }
+.intake-delivery label:hover, .intake-delivery label:has(:checked) { border-color: var(--primary); background: var(--tint); }
+.intake-delivery label:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.intake-delivery input { margin: 0; accent-color: var(--primary); }
+.intake-drawer .gc-drawer-head > div { min-width: 0; overflow-wrap: anywhere; }
 .intake-pending-select { width: auto; min-width: 150px; }
 .intake-route-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--settings-divider); }
 .intake-route-row:last-child { border-bottom: 0; }

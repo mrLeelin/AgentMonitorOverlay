@@ -259,6 +259,33 @@ it("takes matching Gorilla cards once, in Bot creation order, and rereads a skip
   expect(calls).not.toContain("POST tasks/cd_searchjump/claim");
 }, 20_000);
 
+it("notifies open manual previews of binding changes while automatic intake is paused", async () => {
+  const { auto, projectId, workspace, host } = await setup();
+  const changed = vi.fn();
+  host.on("event", event => { if (event.type === "gorilla.intake.changed") changed(); });
+  const settings: IntakeCenter = { version: 2, enabled: false, assignments: [],
+    scopes: [{ id: "bound", workspaceId: workspace.id, conditions: rules({ projectIds: [projectId], delivery: { branch: "release/demo", mode: "manual" } }) }] };
+  auto.save({ revision: auto.view().revision, settings });
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it("pins automatic handoff to the board's delivery settings ahead of a catch-all or a branch in the card", async () => {
+  const { projectId, intake, auto, save, workspace } = await setup();
+  const lead = save("交付主控");
+  const delivery = { branch: "feature/merge", mode: "manual" } as const;
+  const scopes = [{ id: "any", workspaceId: workspace.id, conditions: rules({ allowCardBranch: true }) },
+    { id: "bound", workspaceId: workspace.id, conditions: rules({ projectIds: [projectId], delivery, keywords: ["搜索"] }) }];
+  const settings: IntakeCenter = { version: 2, enabled: true, scopes,
+    assignments: scopes.map(s => ({ ...manualAssignment(s.id), fallback: "fixed", botId: lead.id })) };
+  const saved = auto.save({ revision: auto.view().revision, settings });
+  expect(saved.settings.scopes[1]?.conditions).toMatchObject({ startBranch: delivery.branch, delivery });
+  intake.mockRejectedValue(new Error("stop before checkout"));
+  await auto.check();
+  expect(intake).toHaveBeenCalledOnce();
+  expect(intake.mock.calls[0]?.[0]).toBe("cd_searchjump");
+  expect(intake.mock.calls[0]?.[1]).toMatchObject({ botId: lead.id, startBranch: delivery.branch, expectedDelivery: delivery });
+});
+
 it("adopts the previous order, pauses all automatic work, and never reimports old Bot rules after a center save", async () => {
   const { calls, auto, save, intake, migrate, workspace, host } = await setup();
   const old = save("旧规则", rules({ keywords: ["发布"], allowCardBranch: true, startBranch: "release/demo" }));

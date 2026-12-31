@@ -1,4 +1,5 @@
 import { MAX_ATTACHMENT_BYTES, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlaneUnityReviewInput } from "@amo-studio/protocol";
+import type { PlaneReportDecision } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { bytes, FileReply, obj, route, type Route } from "../../http/route.js";
 import type { ModuleRouteHost } from "../../module-ports.js";
@@ -45,6 +46,7 @@ export function teamTasksRoutes(service: ModuleRouteHost<"teamtasks">): Route[] 
     route("GET /api/team-board/local/:id/bot", ({ params }) => bots().forTask(params.id)),
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots().retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots().check(params.id, obj(body).resultId)),
+    route("POST /api/team-board/local/:id/bot/report-decision", ({ params, body }) => bots().decideReport(params.id, obj(body) as PlaneReportDecision)),
     route("POST /api/team-board/local/:id/bot/original-review", ({ params, body }) => bots().originalReview(params.id, obj(body) as PlaneOriginalReviewAction)),
     ...(service.modules.unity ? unityRoutes(service) : []),
     route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots().reviewFiles(params.id, params.resultId, query.get("workspace"))),

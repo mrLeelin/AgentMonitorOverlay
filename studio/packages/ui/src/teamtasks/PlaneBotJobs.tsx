@@ -32,7 +32,7 @@ export function usePlaneJobs(link: HostLink, botId: string, enabled = true) {
 function priority(job: PlaneBotJob) {
   if (job.state === "archived") return 3;
   if (planeBotNeedsAttention(job)) return 0;
-  return job.state === "sent" || job.state === "declined" ? 2 : 1;
+  return job.state === "sent" || job.state === "reported" || job.state === "declined" ? 2 : 1;
 }
 
 export function BotJobSummary({ source, workspaces, onOpen, onSetup }: {

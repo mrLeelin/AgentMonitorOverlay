@@ -34,6 +34,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
 }) {
   const api = window.amo?.teamGorilla;
   const region = useRef<HTMLDivElement>(null);
+  const visibilityTarget = useRef<HTMLDivElement>(null);
   const [id] = useState(() => crypto.randomUUID());
   const [session, setSession] = useState<SessionState>(api ? "loading" : "unavailable");
   const [loaded, setLoaded] = useState(false);
@@ -118,9 +119,13 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
 
   useLayoutEffect(() => {
     const node = region.current;
-    if (!node || !api || session !== "ready") return;
+    const probe = visibilityTarget.current;
+    if (!node || !probe || !api || session !== "ready") return;
     let live = true;
     let ready = false;
+    let unobscured = false;
+    let showing = false;
+    let previewSeq = 0;
     let lastFrame = "";
     const scheme = () => getComputedStyle(document.documentElement).colorScheme === "dark" ? "dark" : "light";
     const frame = (): TeamBoardRegion => {
@@ -130,19 +135,38 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
     const resize = () => {
       if (!live || !ready) return;
       const box = node.getBoundingClientRect();
-      const blocked = [...document.querySelectorAll(".modal-backdrop, .ctx-menu, :popover-open")].some((overlay) => {
+      // Standard menus and dialogs need to take input immediately, before Chromium's visibility callback.
+      const visible = unobscured && ![...document.querySelectorAll(".modal-backdrop, .ctx-menu, :popover-open")].some((overlay) => {
+        if (!overlay.checkVisibility({ visibilityProperty: true })) return false;
         const other = overlay.getBoundingClientRect();
         return other.width > 0 && other.height > 0 && box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top;
       });
       const theme = scheme();
-      const value = JSON.stringify([box.x, box.y, box.width, box.height, !blocked, theme]);
+      const value = JSON.stringify([box.x, box.y, box.width, box.height, visible, theme]);
       if (value === lastFrame) return;
       lastFrame = value;
-      api.position(id, frame(), !blocked, theme);
+      if (showing !== visible) {
+        showing = visible;
+        // Keep one frame in memory while covered. A late capture must not survive a reopen.
+        const seq = ++previewSeq;
+        if (showing) node.style.removeProperty("background-image");
+        else void api.preview?.(id).then(image => {
+          if (live && seq === previewSeq && image) node.style.backgroundImage = `url("${image}")`;
+        }).catch(() => undefined);
+      }
+      api.position(id, frame(), visible, theme);
     };
     const failed = () => { if (live) { api.hide(id); setSession("unavailable"); } };
     const offError = api.onViewError((reported) => { if (reported === id) failed(); });
     const observer = new ResizeObserver(resize);
+    // The native view always paints above HTML. Observe what Chromium actually paints over its
+    // placeholder, including floating elements moved by CSS without any DOM mutations.
+    const visibility = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1] as IntersectionObserverEntry & { isVisible?: boolean };
+      unobscured = entry.isIntersecting && entry.isVisible !== false;
+      resize();
+    }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit);
+    visibility.observe(probe);
     const overlayObserver = new MutationObserver(resize);
     const appearance = new MutationObserver(resize);
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -162,6 +186,8 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
     }, failed);
     return () => {
       live = false;
+      visibility.disconnect();
+      node.style.removeProperty("background-image");
       observer.disconnect(); overlayObserver.disconnect(); appearance.disconnect(); offError(); offScale?.();
       systemTheme.removeEventListener("change", resize);
       window.removeEventListener("resize", resize);
@@ -277,7 +303,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
           </div>
         );
       })()}
-      {session === "ready" && <div ref={region} className="gorilla-native-region" aria-label="猩球办公原生页面" />}
+      {session === "ready" && <div ref={region} className="gorilla-native-region" aria-label="猩球办公原生页面"><div ref={visibilityTarget} className="gorilla-visibility" aria-hidden="true" /></div>}
 
       {todo && <GorillaTodoDialog link={link} card={todo} projects={localProjects} topics={topics} onClose={() => setTodo(null)}
         onOpen={(taskId) => {
@@ -295,10 +321,11 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
           projects={localProjects}
           profiles={profiles}
           projectId={scopeProjectId}
-          beforeStart={async ({ botId, workspaceId, useWorktree, startBranch, checkoutMode }) => {
+          beforeStart={async ({ botId, workspaceId, useWorktree, startBranch, checkoutMode, expectedDelivery }) => {
             const checkResult = await call(link, "POST /api/team-board/gorilla/cards/:itemId/validate", { itemId: cardIntake.card.itemId }, {
               projectId: cardIntake.card.projectId,
               robotId: cardIntake.robot.id,
+              expectedDelivery,
               botId,
               workspaceId,
               useWorktree,

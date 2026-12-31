@@ -8,6 +8,7 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
+import { pausedLead, ResumeLeadButton } from "../task/ResumeLead.js";
 import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
 import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus, planeReviewTabMeta } from "./PlaneBot.js";
 import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
@@ -103,12 +104,19 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
   const canArchiveTopic = topicTaskCount > 0;
   const plan = job.state === "awaiting-approval";
   const identity = <span className="plane-job-identity"><BotAvatar botId={job.botId} name={botName} avatar={botAvatar} size={job.delivery ? 18 : 24} />{botName}</span>;
-  const ticketLabel = <>{job.item.number} · {identity}</>;
-  const status = task?.archivedAt ? "工单已归档" : planeBotStatus(job, task?.column === "done");
+  const ticketLabel = <>{job.project?.name && <>{job.project.name} · </>}{identity}</>;
+  const workers = job.state === "paused" && !archiveReason && !task?.archivedAt ? job.pausedWorkers ?? [] : [];
+  const paused = !workers.length && rootTaskId && !archiveReason && !job.systemPauseReason && job.state === "paused" ? pausedLead(task) : undefined;
+  const openWorker = (worker: typeof workers[number]) => { close(); onOpen(worker.taskId, worker.sessionId); };
+  const resume = paused && paused.botId === job.botId && rootTaskId
+    ? <ResumeLeadButton link={link} taskId={rootTaskId} term={paused} onRefresh={onReload} /> : null;
+  const status = task?.archivedAt ? "工单已归档" : workers.length ? `${workers.length} 张执行卡已暂停`
+    : resume ? job.queuedInstructions ? `主控已暂停 · ${job.queuedInstructions} 条要求待发送` : "主控已暂停"
+    : planeBotStatus(job, task?.column === "done");
   const decisionPreview = job.decisions?.[0]?.question;
   const needsReplan = planeBotNeedsReplan(job);
   const needsUser = job.state === "awaiting-user" && !job.awaitingRequester;
-  const next = canArchiveTopic ? "查看工单" : needsReplan ? "处理基准变化" : plan ? "查看计划" : needsUser ? "答复 Bot" : job.state === "review" ? "验收交付" : "查看工单";
+  const next = canArchiveTopic ? "查看工单" : needsReplan ? "处理基准变化" : plan ? "查看计划" : needsUser ? "答复 Bot" : job.delivery?.reportOnly ? "查看报告" : job.state === "review" ? "验收交付" : "查看工单";
   const act = async (operation: () => Promise<PlaneBotJob | { ok: true }>) => {
     setError(""); setBusy(true);
     try {
@@ -151,7 +159,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
     aria-haspopup="dialog" onClick={requestFailedArchive}>归档工单</button>;
   const failedArchiveDialogButton = job.canArchiveFailed && <button type="button" className="btn-ghost small plane-bot-btn-danger-outline" disabled={busy}
     aria-haspopup="dialog" onClick={requestFailedArchive}>归档工单</button>;
-  const splitDelivery = !!job.delivery && job.mode === "managed";
+  const splitDelivery = !!job.delivery && (job.mode === "managed" || !!task && !task.managerTaskId);
   const awaitingReview = !canArchiveTopic && !task?.archivedAt && job.state === "review";
   const alertMessage = error || job.error || (!job.originalReview && job.unityFailure?.message) || "";
   const isRunningState = job.state === "queued" || job.state === "planning" || job.state === "starting" || job.state === "executing" || job.state === "sending";
@@ -165,13 +173,17 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
     ? { tone: "error", text: alertMessage }
     : canArchiveTopic
       ? { tone: isSuccessArchive ? "success" : "pending", text: `${status}。可点击下方「归档工单专题」清理本地专题、画布与会话，猩球原单会保留。` }
+    : workers.length
+      ? { tone: "pending", text: "主控可以接收消息。请打开暂停的执行卡，发送要求后继续原任务。" }
     : job.state === "paused"
-      ? { tone: "pending", text: job.systemPauseReason ? `执行已暂停：${job.systemPauseReason}。请打开工单聊天处理后继续。` : "执行已暂停，可打开工单聊天查看原因或继续处理。" }
+      ? { tone: "pending", text: job.systemPauseReason || (resume
+        ? job.queuedInstructions ? "恢复主控后会自动发送排队的要求，无需重发。" : "恢复后可在原主控会话发送要求。也可以先在工单聊天中请机器人转达，恢复后再执行。"
+        : "执行已暂停，请打开原任务查看暂停原因。") }
     : isRunningState && !plan && !needsReplan
       ? { tone: "running", text: job.state === "queued" ? "工单已进入队列，有可用执行名额后会自动开工。"
         : job.state === "planning" ? "机器人正在分析需求与项目代码，完成后会提交计划。"
         : job.state === "starting" ? "正在初始化执行环境并启动任务，请稍候。"
-        : job.state === "sending" ? "交付已验收，正在将结果回写到猩球原单。"
+        : job.state === "sending" ? (job.delivery?.reportOnly ? "正在将核对报告提交猩球审核，不推送代码。" : job.deliveryTarget ? `正在处理 origin/${job.deliveryTarget.branch} 的交付，完成后将提交猩球审核。` : "交付已验收，正在将结果回写到猩球原单。")
         : job.manualIntake ? "机器人正在处理这张工单，可打开工单聊天或执行画布查看实时进展。" : "机器人正在独立工作树中执行任务。" }
     : job.state === "sent" && job.requesterReview === "waiting" && !task?.archivedAt && !archiveReason
       ? { tone: "neutral", text: "已将交付提交到猩球，正在等待发起人验收。如需补充处理，可在下方给机器人留言。" }
@@ -190,16 +202,22 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
     </div>
     <div className="plane-bot-conversation-actions">
       {failedArchiveButton}
+      {resume}
+      {workers.length === 1 && <button type="button" className="btn-primary small" title={workers[0]!.title} onClick={() => openWorker(workers[0]!)}>打开执行卡</button>}
       <button type="button" className={`btn-${needsReplan || plan || needsUser || job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{next}</button>
     </div></li>}
     {open && <PlaneBotReviewDialog label="Bot 工单" title={job.delivery ? job.item.title : identity} badge={job.delivery ? undefined : job.item.number} subtitle={job.delivery ? ticketLabel : job.item.title} status={status} statusTone={statusTone}
-      hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={awaitingReview} tabMeta={splitDelivery ? planeReviewTabMeta(job) : undefined} onClose={close}
+      hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={awaitingReview}
+      tabMeta={splitDelivery ? { ...planeReviewTabMeta(job), order: { job, link, tasks, open: id => { close(); onOpen(id); } } } : undefined} onClose={close}
       footerLeft={!splitDelivery && hasCanvasLink ? <PlaneBotCanvasLink job={job} /> : undefined}
       footer={<>
         {splitDelivery && <PlaneBotCanvasLink job={job} />}
         {job.jobId && (job.rootTaskId || job.taskId) && job.state !== "archived" &&
           <ResponsibilityHub kind="order" id={job.jobId} link={link} tasks={tasks} profiles={[]} onOpen={(id, sessionId) => { close(); onOpen(id, sessionId); }}/>}
         {failedArchiveDialogButton}
+        {job.state === "paused" && !archiveReason && task && !task.archivedAt && <button type="button" className="btn-ghost small"
+          onClick={() => { close(); onOpen(task.id, task.botLead?.kind === "appointed" ? task.botLead.term.sessionId ?? undefined : undefined); }}>{rootTaskId ? "打开主控" : "打开任务"}</button>}
+        {resume}
         {showOpenChat && <button type="button" className={`btn-${openChatPrimary ? "primary" : "ghost"} small plane-bot-chat-btn`}
           onClick={() => { close(); onOpen(job.botTaskId!, job.botSessionId!); }}>
           {openChatPrimary && <svg className="plane-bot-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
@@ -208,7 +226,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
         {canArchiveTopic && <button type="button" className="btn-primary small" disabled={busy} onClick={() => setArchiving({ kind: "topic", taskCount: topicTaskCount, status })}>归档工单专题</button>}
         {job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={retry}>{job.failureStage === "writeback" ? job.rootTaskId ? "核对并重试回写" : "重试回写" : job.taskId ? "重试执行" : "重试接单"}</button>}
       </>}>
-      {(reviewTarget, openTab) => <>
+      {(reviewTarget, openTab, view, orderResource) => <>
         {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="btn-ghost small" onClick={onReload}>重试</button></p>}
         {!splitDelivery && stateBanner && <div className="plane-bot-alert-card" data-tone={stateBanner.tone} role={stateBanner.tone === "error" ? "alert" : "status"}>
           {stateBanner.tone === "running"
@@ -222,9 +240,11 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
                   : <svg className="plane-bot-alert-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>}
           <p className="plane-bot-alert-text">{stateBanner.text}</p>
         </div>}
-        {task && job.delivery && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={onOpen} planeBot={job.manualIntake ? "manual" : true}
+        {workers.map(worker => <button type="button" className="btn-ghost small" key={worker.taskId} onClick={() => openWorker(worker)}>打开执行卡 · {worker.title}</button>)}
+        {task && job.delivery && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={id => { close(); onOpen(id); }} planeBot={job.manualIntake ? "manual" : true}
+          orderResource={orderResource} onOpenSource={() => openTab("source")}
           separatePlaneReview={!!job.originalReview} waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} unityRun={job.originalReview?.unity?.current} splitDelivery={splitDelivery}
-          originalReview={job.originalReview} onJobChange={onUpdate} onOpenDiagnostics={() => openTab("diagnostics")} />}
+          deliveryTarget={job.deliveryTarget} reportJob={job} originalReview={job.originalReview} onJobChange={onUpdate} onOpenDiagnostics={() => openTab("diagnostics")} />}
         {!splitDelivery && <PlaneJobActivity job={job} />}
         {!splitDelivery && <PlaneBotExecutionLocation job={job} layout="grid" />}
         {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note plane-bot-diag-aside-item plane-bot-policy-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>
@@ -243,7 +263,8 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
           ? <ApprovalCard key={item.id} item={item} busy={busy} onApprove={(_, decision) => void act(() => call(link, "POST /api/approvals/:approvalId", { approvalId: item.approvalId }, { sessionId: item.sessionId, decision }))} />
           : activeQuestion === item.id ? <QuestionCard key={item.id} link={link} sessionId={item.sessionId} item={item} onClose={() => setActiveQuestion(null)} />
           : <button key={item.id} type="button" className="btn-ghost small" onClick={() => setActiveQuestion(item.id)}>答复「{item.questions?.[0]?.question || "需要确认"}」</button>)}
-        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={onUpdate} onReload={onReload} onOpen={(id, sessionId) => { close(); onOpen(id, sessionId); }} compact={!!task} splitDelivery={splitDelivery} onOpenTab={openTab} />}
+        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={onUpdate} onReload={onReload} onOpen={(id, sessionId) => { close(); onOpen(id, sessionId); }} compact={!!task} splitDelivery={splitDelivery} onOpenTab={openTab}
+          reviewActive={view === "source"} tasks={tasks} workflow={orderResource?.workflow}/>}
         {job.originalReview && (job.originalReview.canReturn || job.unityFailure) && !job.delivery && <PlaneOriginalReview link={link} job={job} onJobChange={onUpdate} onReload={onReload} />}
         {job.state === "sent" && job.requesterReview === "waiting" && !task?.archivedAt && <form className="plane-bot-feedback" onSubmit={(event) => { event.preventDefault(); void sendFeedback(); }}>
           <label className="stack-field">给机器人留言<textarea className="field" value={feedback} onChange={(event) => setFeedback(event.target.value)} disabled={busy} maxLength={6000}

@@ -71,8 +71,27 @@ const plugin: InternalPlugin<"orders.intake" | "orders.dispatch" | "orders.deliv
       }
       return { ready: fifo.slice(0, Math.max(0, capacity - running)) };
     },
-    "orders.delivery"({ summary, verification, acceptanceChecks, limit, pushed, integrated }) {
+    "orders.delivery"({ summary, verification, acceptanceChecks, limit, pushed, integrated, bound, incompleteReport }) {
       const labels = { verified: "已验证", failed: "未通过", unverified: "未验证", "needs-human": "需人工验证" };
+      if (bound || incompleteReport) {
+        const clean = (value: string) => value.replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:Users|home|tmp)\/)[^\s，。；]+/gu, "（本地路径）")
+          .replace(/(?:https?:\/\/)[^\s/@]+@/gi, "https://").replace(/\b(?:Bearer\s+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*)\S+/gi, "（已隐藏）");
+        if (incompleteReport) {
+          const rows = acceptanceChecks ?? [];
+          const remaining = rows.filter(row => row.status !== "verified");
+          return { text: deliveryText([
+            `AMO Studio · 存在未完成事项，提交发起人审核\n已验证 ${rows.length - remaining.length}/${rows.length} 项。未通过整体验收，未推送代码。`,
+            ...[...remaining, ...rows.filter(row => row.status === "verified")].map(row => `【${labels[row.status]}】${clean(row.criterion)}`),
+            `核对摘要\n${clean(summary)}`,
+          ], limit) };
+        }
+        if (!bound) throw new Error("缺少项目绑定。");
+        return { text: deliveryText([
+          bound.automatic ? "AMO Studio · 自动核验通过，待发起人验收" : "AMO Studio · 人工验收通过",
+          pushed ? `验收分支：origin/${pushed.branch}\n验收版本：${pushed.commit}\n请更新该分支至上述版本后验证。` : `验收分支：${bound.branch}\n本次仅交付结果，无代码推送。`,
+          `交付摘要\n${clean(summary)}`, ...(acceptanceChecks ?? []).map(row => `【${labels[row.status]}】${clean(row.criterion)}`),
+        ], limit) };
+      }
       const checks = acceptanceChecks?.length ? ["逐项验证（提交时）", ...acceptanceChecks.map(({ criterion, status, detail }) =>
         `【${labels[status]}】${criterion}\n${detail}`)].join("\n") : "";
       const evidence = integrated?.evidence;

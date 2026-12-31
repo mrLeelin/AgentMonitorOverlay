@@ -3,11 +3,11 @@ import { expect, test, type Route, type WebSocketRoute } from "@playwright/test"
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gorillaBoardSource, planeTicketChatId, type GorillaChatPolicy, type GorillaChatStatus, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
+import { gorillaBoardSource, planeTicketChatId, type GorillaChatPolicy, type GorillaChatStatus, type IntakeCenterView, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange } from "@amo-studio/testkit";
 import { screenshot, studioRoot, type Studio } from "../support/studio.js";
 import { launchStudio, moduleReader } from "../support/module-studio.js";
-import { holdRequest, items, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { holdRequest, items, leadState, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
 function initGitWorkspace(dir: string) {
   const run = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, stdio: "ignore" });
@@ -739,6 +739,57 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await expect.poll(guestState).toMatchObject({ lane: "doing" });
     await captureGuest("gorilla-native-board");
 
+    // The collapsed rail renders its labels outside the regular menu and popover system.
+    const region = page.locator(".gorilla-native-region");
+    await page.getByTestId("nav-collapse").click();
+    const avatar = page.getByRole("group", { name: "机器人聊天" }).getByRole("button", { name: "派工演练 Bot" });
+    await expect(avatar).toBeVisible();
+    await page.locator(".scope-nav.collapsed").evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+    });
+    await page.keyboard.down("Alt");
+    const label = page.locator(".nav-rail-dock-pill.is-peek").filter({ hasText: "派工演练 Bot" });
+    await expect(label).toBeVisible();
+    await expect.poll(guestState).toBeNull();
+    await expect(region).toHaveCSS("background-image", /^url\("data:image\/png/);
+    await screenshot(app, "studio", "gorilla-layer-alt", page);
+    // Move the same label above the board and back without mounting or removing any nodes.
+    const motion = await label.evaluateHandle(node => {
+      const offset = 24 - node.getBoundingClientRect().top;
+      return node.animate([{ translate: `0 ${offset}px` }], { duration: 80, fill: "forwards" });
+    });
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await expect(region).toHaveCSS("background-image", "none");
+    await motion.evaluate(animation => animation.cancel());
+    await motion.dispose();
+    await expect.poll(guestState).toBeNull();
+    await avatar.click({ button: "right" });
+    await page.keyboard.up("Alt");
+    const menu = page.getByRole("menu", { name: "Bot 操作" });
+    await expect(menu).toBeVisible();
+    await expect.poll(guestState).toBeNull();
+    await expect(region).toHaveCSS("background-image", /^url\("data:image\/png/);
+    await screenshot(app, "studio", "gorilla-layer-menu", page);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await page.mouse.move(720, 36);
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await expect(region).toHaveCSS("background-image", "none");
+    await avatar.hover();
+    await expect(page.locator(".nav-rail-dock-pill").filter({ hasText: "派工演练 Bot" })).toBeVisible();
+    await expect.poll(guestState).toBeNull();
+    await expect(region).toHaveCSS("background-image", /^url\("data:image\/png/);
+    await screenshot(app, "studio", "gorilla-layer-hover", page);
+    await page.mouse.move(720, 36);
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await expect(region).toHaveCSS("background-image", "none");
+    await page.getByTestId("nav-expand").click();
+    await page.locator(".scope-nav:not(.collapsed)").evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+    });
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await captureGuest("gorilla-layer-restored");
+
     // 从本地任务跳回原单详情
     await page.getByTestId("scope-ws-GorillaSource").click();
     await page.getByText("猩球原单关联", { exact: true }).click();
@@ -841,6 +892,22 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await expect(intake.getByText("核对承接说明")).toBeVisible();
     await intake.getByRole("group", { name: "接单机器人" }).locator("button").filter({ hasText: "派工演练 Bot" }).click();
     await intake.getByRole("button", { name: "下一步" }).click();
+    const branch = "feature/merge";
+    execFileSync("git", ["branch", branch], { cwd: repoPath, windowsHide: true });
+    const endpoint = "/api/team-board/intake-center";
+    const { settings, revision } = await studio.api<IntakeCenterView>("GET", endpoint);
+    const configured = await studio.api<IntakeCenterView>("PUT", endpoint, { revision, settings: { ...settings, enabled: false, scopes: [
+      { id: "board-delivery", workspaceId: workspace.id, conditions: { enabled: true, projectIds: [projectId], keywords: [], requesters: [],
+        startBranch: branch, delivery: { branch, mode: "auto" } } },
+    ] } });
+    const preview = intake.getByRole("region", { name: "项目交付设置" });
+    await expect(preview).toContainText("origin/feature/merge");
+    await expect(preview).toContainText("自动核验");
+    await expect(intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" })).toBeDisabled();
+    await expect(intake.getByRole("button", { name: "开始接单" })).toBeEnabled();
+    await expect(page.getByText("已在「GorillaSource」创建待办。", { exact: true })).toBeHidden({ timeout: 10_000 });
+    await screenshot(app, "studio", "gorilla-card-delivery", page);
+    await studio.api("PUT", endpoint, { revision: configured.revision, settings });
     await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /GorillaSource/ }).click();
     const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });
     await expect(worktree).toBeChecked();
@@ -886,6 +953,78 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await composer.press("Control+Enter");
     await expect(page.getByText("MOCK: 核对 #1 工单现在的进度", { exact: true })).toBeVisible();
     await screenshot(app, "studio", "gorilla-ticket-chat", page);
+
+    const currentLead = async () => {
+      const { state } = await leadState(studio, job.rootTaskId!);
+      return state?.kind === "appointed" ? state.term : undefined;
+    };
+    await expect.poll(async () => (await currentLead())?.runState).toBe("idle");
+    const leadId = (await currentLead())!.sessionId!;
+    const ticket = page.getByTestId("plane-bot-conversation-job");
+    // The offline module fixture uses an echo-only server for the lead. The standard mock exercises real MCP dispatch.
+    if (moduleReader === "codex-mock") {
+      const split = { summary: "复核承接说明", operationKey: "ticket-pause-worker", tasks: [
+        { key: "verify", title: "核对启动入口", firstMessage: "只读核对入口", execution: { kind: "project" } },
+      ] };
+      await submitMessage(studio, leadId, `[[mcp: task_plan_propose ${JSON.stringify(split)}]]`);
+      const worker = async () => {
+        const state = await snapshot(studio);
+        const child = state.tasks.find(t => t.managerTaskId === job.rootTaskId && t.title === "核对启动入口");
+        return child && state.sessions.find(s => s.taskId === child.id && s.kind === "main" && !s.archivedAt);
+      };
+      await expect.poll(async () => (await worker())?.status, { timeout: 25000 }).toBe("idle");
+      const workerId = (await worker())!.id;
+      await studio.api("POST", `/api/sessions/${workerId}/interrupt`);
+      await expect(ticket.getByRole("button", { name: "打开执行卡" })).toBeVisible({ timeout: 15000 });
+      await expect(ticket).toContainText("1 张执行卡已暂停");
+      await expect(ticket.getByRole("button", { name: "恢复主控" })).toHaveCount(0);
+      await screenshot(app, "studio", "gorilla-ticket-paused-worker", page);
+      await ticket.getByRole("button", { name: "打开执行卡" }).click();
+      await expect(page.getByTestId("task-title")).toHaveText("核对启动入口");
+      await composer.fill("继续核对承接说明");
+      await composer.press("Control+Enter");
+      await expect.poll(async () => (await items(studio, workerId)).some(row => row.type === "agent" && row.markdown.includes("继续核对承接说明")), { timeout: 25000 }).toBe(true);
+      await page.getByRole("button", { name: "后退", exact: true }).click();
+      await expect(ticket).toBeVisible();
+      await expect(ticket).not.toContainText("执行卡已暂停");
+      await expect.poll(async () => (await currentLead())?.runState).toBe("idle");
+    }
+    const stopLead = async () => {
+      await studio.api("POST", `/api/sessions/${leadId}/interrupt`);
+      await expect(ticket.getByRole("button", { name: "恢复主控" })).toBeVisible();
+      await expect(composer).toBeEditable();
+    };
+    await stopLead();
+    await screenshot(app, "studio", "gorilla-ticket-paused", page);
+    const leadTurns = async () => (await items(studio, leadId)).filter(row => row.type === "turn");
+    const beforeResume = (await leadTurns()).length;
+    await ticket.getByRole("button", { name: "恢复主控" }).click();
+    await expect.poll(async () => (await leadTurns()).length, { timeout: 15000 }).toBe(beforeResume + 1);
+    await expect.poll(async () => (await leadTurns()).at(-1)?.state).toBe("completed");
+    await expect.poll(async () => (await currentLead())?.runState).toBe("idle");
+    await expect(ticket.getByRole("button", { name: "恢复主控" })).toHaveCount(0);
+    await expect(page.getByText(/已提交续办要求/)).toBeHidden({ timeout: 10000 });
+    await stopLead();
+    await ticket.getByRole("button", { name: "查看工单" }).click();
+    const dialog = page.getByRole("dialog", { name: "Bot 工单" });
+    await expect(dialog.getByRole("button", { name: "恢复主控" })).toBeVisible();
+    await screenshot(app, "studio", "gorilla-ticket-paused-details", page);
+    await dialog.getByRole("button", { name: "打开主控" }).click();
+    const paused = page.getByRole("group", { name: "主控已暂停" });
+    await expect(paused).toBeVisible();
+    const request = "按现有记录整理这次检查并提交交付";
+    await composer.fill(request);
+    await composer.press("Control+Enter");
+    expect((await currentLead())?.runState).toBe("paused");
+    await screenshot(app, "studio", "gorilla-ticket-paused-lead", page);
+    await paused.getByRole("button", { name: "恢复主控" }).click();
+    await expect.poll(async () => (await currentLead())?.runState).toBe("idle");
+    await expect(paused).toHaveCount(0);
+    expect(await leadTurns()).toHaveLength(beforeResume + 1);
+    await composer.press("Control+Enter");
+    await expect(page.getByText("MOCK: " + request, { exact: true })).toBeVisible();
+    expect((await currentLead())?.sessionId).toBe(leadId);
+    expect((await items(studio, leadId)).filter(row => row.type === "user" && row.text.includes(request))).toHaveLength(1);
   } finally {
     await studio.close();
     fixture.close();

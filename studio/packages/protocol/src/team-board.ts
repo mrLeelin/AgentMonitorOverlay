@@ -1,5 +1,5 @@
 import type { DecisionRequest, FileDiff, Session, SessionItem, Task } from "./entities.js";
-import type { BotAutoIntake, BotRequest } from "./bots.js";
+import type { BotAutoIntake, BotRequest, IntakeDelivery } from "./bots.js";
 import type { BotLeadTopicTarget } from "./bot-leads.js";
 import type { TaskWorktreeEvidence } from "./worktree-integrations.js";
 import type { WorktreeCheckoutMode } from "./worktrees.js";
@@ -19,7 +19,7 @@ export function planeBotTopicTaskCount(tasks: readonly Task[], rootTaskId: strin
   return members.length === treeSize ? treeSize : 0;
 }
 export type PlaneTaskReference = { url: string; number?: string; title?: string; creator?: string; creatorAvatarUrl?: string | null };
-export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string; checkoutMode?: WorktreeCheckoutMode };
+export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string; checkoutMode?: WorktreeCheckoutMode; expectedDelivery?: IntakeDelivery | null };
 /** Missing selection preserves the independent workflow for existing clients and approved work. */
 export type PlaneBotExecutionChoice =
   | { mode: "independent" }
@@ -30,7 +30,8 @@ export type PlaneBotPlanChoice = { planHash: string } & (
   | { approve: true; execution?: PlaneBotExecutionChoice }
   | { approve: false; execution?: never }
 );
-export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted"; summary: string; verification: string; acceptanceChecks?: TaskAcceptanceCheck[]; sessionId: string | null; baseCommit?: string };
+export type PlaneReportDecision = { resultId: string; action: "submit" | "local" | "reopen"; text?: string };
+export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted" | "manual"; summary: string; verification: string; acceptanceChecks?: TaskAcceptanceCheck[]; sessionId: string | null; baseCommit?: string; reportOnly?: true };
 export type PlaneReviewEvidence = { environment: string; tested: string; untested: string; artifacts: string; commandLog?: string };
 export type PlaneUnityBotReport = { docId: string; passed: boolean; verdict: string };
 export const UNITY_PLAYMODE_TEST_NAME = /^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/;
@@ -135,10 +136,14 @@ export type PlaneWorkerActivity = {
 };
 export type PlaneBotJob = {
   jobId?: string; botId: string; workspaceId: string; itemId: string; botTaskId: string | null; botSessionId: string | null;
-  state: "planning" | "awaiting-approval" | "queued" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed" | "archived";
+  state: "planning" | "awaiting-approval" | "queued" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "reported" | "sending" | "sent" | "failed" | "archived";
   item: { number: string; title: string }; check?: PlaneBotCheck;
   /** Absent for a manual stop and for older Hosts that did not track the cause. */
   systemPauseReason?: string;
+  /** Instructions from the dedicated ticket chat waiting for the person to resume this lead. */
+  queuedInstructions?: number;
+  /** Stopped execution owners. A lead resume cannot stand in for the person's instruction to each worker. */
+  pausedWorkers?: { taskId: string; sessionId: string; title: string }[];
   plan?: string; planHash?: string; baseCommit?: string; behind?: number;
   project?: { name: string; path: string };
   originalReview?: PlaneOriginalReview;
@@ -159,6 +164,7 @@ export type PlaneBotJob = {
   /** Managed tasks with a native prompt or personal operation covered by this work item's reminder. */
   requestTaskIds?: string[];
   manualIntake?: boolean;
+  deliveryTarget?: IntakeDelivery;
   useWorktree?: boolean;
   startBranch?: string;
   checkoutMode?: WorktreeCheckoutMode;
@@ -180,7 +186,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "systemPauseReason" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "pendingOperation" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "systemPauseReason" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "pendingOperation" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { reportOnly?: true; id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlanePriority = "urgent" | "high" | "medium" | "low" | "none";
 export type PlaneWorkItem = {
   id: string; number: string; title: string; stateId: string | null; priority: PlanePriority;
@@ -464,6 +470,12 @@ export interface IntakeCenter {
   assignments: IntakeAssignment[];
 }
 
+/** Pausing automatic intake does not change the branch for an explicit manual handoff. */
+export function intakeDeliveryForProject(settings: IntakeCenter, projectId: string): (IntakeDelivery & { workspaceId: string }) | undefined {
+  const scope = settings.scopes.find(({ conditions: c }) => c.enabled && c.delivery && c.projectIds.length === 1 && c.projectIds[0] === projectId);
+  if (scope?.conditions.delivery) return { workspaceId: scope.workspaceId, ...scope.conditions.delivery };
+}
+
 export function manualAssignment(scopeId: string): IntakeAssignment {
   return { scopeId, routes: [], fallback: "manual", botId: "", dispatcherBotId: "", candidateBotIds: [] };
 }
@@ -491,6 +503,7 @@ export interface GorillaCardSelection {
 
 export interface GorillaCardIntakeCheck {
   projectId: string;
+  expectedDelivery?: IntakeDelivery | null;
   robotId: string;
   botId: string;
   workspaceId: string;
@@ -534,6 +547,7 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/local/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/local/:id/bot/retry": { req: void; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/check": { req: { resultId: string }; res: PlaneBotJob };
+  "POST /api/team-board/local/:id/bot/report-decision": { req: PlaneReportDecision; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/original-review": { req: PlaneOriginalReviewAction; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/unity-review": { req: PlaneUnityReviewInput; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/unity-review/:runId/record": { req: void; res: PlaneBotJob | null };

@@ -25,7 +25,13 @@ export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks"
   };
   const summary = (job: PlaneBotJob, full = false) => ({
     jobId: job.jobId, ...job.item, state: job.state, requesterReview: job.requesterReview, archiveReason: job.archiveReason,
+    ...(job.state === "paused" && { systemPauseReason: job.systemPauseReason, queuedInstructions: job.queuedInstructions,
+      ...(job.pausedWorkers?.length ? { pausedWorkers: job.pausedWorkers, nextStep: "主控已恢复收件。执行卡单独暂停，请用户点「打开执行卡」，在原卡发消息继续。不要重复派工。" }
+        : !job.systemPauseReason && job.mode === "managed" && { nextStep: "主控已暂停。可在本单专属聊天用 team_bot_feedback 转达明确的工作要求，由用户点「恢复主控」后送达。" }) }),
     resultId: job.delivery?.resultId,
+    ...(job.delivery?.reportOnly && { reportOnly: true, nextStep: job.state === "reported" ? "仅本地结束，用户可补交猩球或重新开启。"
+      : job.state === "sent" ? "已将未完成事项提交猩球，未通过游戏验收。" : job.state === "sending" ? "正在提交含未完成事项的报告。"
+      : job.state === "failed" ? "报告处理失败，请查看工单错误。" : "由用户决定退回继续执行、仅本地结束或带未完成说明提交猩球。" }),
     summary: !full && job.delivery?.summary ? businessPreview(job.delivery.summary, 180) : job.delivery?.summary,
     verification: !full && job.delivery?.verification ? businessPreview(job.delivery.verification, 180) : job.delivery?.verification,
     ...(!full && job.delivery && (job.delivery.summary.length > 180 || job.delivery.verification.length > 180) ? { more: "用 jobId 和 details=true 核对完整交付。" } : {}),
@@ -61,7 +67,7 @@ export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks"
     }),
   }, {
     name: PLANE_BOT_FEEDBACK_TOOL, title: "把用户反馈交回这张机器人工单", readOnly: false, autoApprove: true,
-    description: "Only when the person explicitly requests changes, relay their exact message. In the dedicated ticket chat omit resultId to relay additional work to the running lead, or provide the current resultId to return a delivery for rework. In the home chat provide jobId and resultId. Use team_bot_orders for inquiries. Acceptance and archival are human actions.",
+    description: "Only when the person explicitly requests work, changes, continuation or submission for review, relay their exact message. In the dedicated ticket chat omit resultId to relay work to the current lead, or provide the current resultId to return a delivery for rework. A paused lead can queue a request. If paused, tell the person to click 恢复主控 in the ticket chat. Queued does not mean executed. In the home chat provide jobId and resultId. Use team_bot_orders for inquiries. Acceptance and archival are human actions.",
     inputSchema: { jobId: z.string().min(1).max(100).optional(), resultId: z.string().min(1).max(100).optional(), request: z.string().trim().min(1).max(6000) },
     run: (args) => writeAsync(caller, async ({ sessionId }) => {
       const { bot, ticket } = owner(sessionId);

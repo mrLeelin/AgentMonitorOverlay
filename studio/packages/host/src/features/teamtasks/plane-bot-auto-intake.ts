@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { gorillaBoardSource, isCommon, type IntakeScope, type IntakeCenterView } from "@amo-studio/protocol";
+import { gorillaBoardSource, isCommon, type IntakeScope, type IntakeCenterView, type IntakeDelivery } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { intakeCenter, migrateIntake, saveIntakeCenter } from "./intake-center.js";
@@ -18,7 +18,7 @@ const PROJECTS_CACHE_MS = 5 * 60_000;
 
 type Target = { botId: string };
 // Keep only the routing decision and a fingerprint, never a copy of comments, files or card text in the inbox.
-type Admission = { projectId: string; itemId: string; key: string; robotId: string; scopeId: string; workspaceId: string; startBranch?: string; fingerprint: string };
+type Admission = { projectId: string; itemId: string; key: string; robotId: string; scopeId: string; workspaceId: string; startBranch?: string; expectedDelivery?: IntakeDelivery; fingerprint: string };
 type Pending = IntakeCenterView["pending"][number] & Admission & { revision: string };
 function fingerprint(detail: GorillaCardDetail) {
   return createHash("sha256").update(JSON.stringify([detail.card.title, detail.card.description, gorillaReviewer(detail)])).digest("hex");
@@ -123,7 +123,10 @@ export class PlaneBotAutoIntake {
 
   save(input: unknown): IntakeCenterView {
     saveIntakeCenter(this.host, input);
+    const attention = this.attention;
     this.refresh();
+    // Manual previews depend on the binding even when automatic intake is paused and no attention badge changes.
+    if (attention === this.attention) this.host.publish({ type: "gorilla.intake.changed" });
     return this.view();
   }
 
@@ -228,6 +231,9 @@ export class PlaneBotAutoIntake {
     for (const projectId of projects) {
       if (!active()) return;
       if (this.skipped.has(projectId)) continue;
+      // Catch-all rules must not redirect a bound board to a different checkout or bypass its admission filters.
+      const bound = scopes.find(({ conditions }) => conditions.delivery && conditions.projectIds.includes(projectId));
+      const projectScopes = bound ? [bound] : scopes;
       const warn = (message: string) => { if (active()) this.report(message, targets); };
       let cards: { id: string; role?: string }[];
       try { cards = await this.gorilla.robotCards(projectId); }
@@ -265,14 +271,14 @@ export class PlaneBotAutoIntake {
         const valid = () => active() && this.gorilla.cachedIdentity()?.id === robot.id && !this.taken(projectId, id) && intakeCenter(this.host).revision === current.revision;
         if (!valid()) return;
         const selection = await callPlugin(this.host.store, "orders", "orders.intake", () => ({
-          scopes: scopes.map(({ id, conditions: { projectIds, keywords, requesters, allowCardBranch, startBranch } }) =>
+          scopes: projectScopes.map(({ id, conditions: { projectIds, keywords, requesters, allowCardBranch, startBranch } }) =>
             ({ id, conditions: { projectIds, keywords, requesters, allowCardBranch, startBranch } })),
           assignments, bots: bots.map(({ id, blocked, canDispatch }) => ({ id, blocked: !!blocked, canDispatch })),
           card: { ...facts, description: detail.card.description },
         }));
         if (!valid()) return;
         if (selection.kind === "skip") { this.failures.delete(key); skip(key); continue; }
-        const scope = scopes.find(entry => entry.id === selection.scopeId);
+        const scope = projectScopes.find(entry => entry.id === selection.scopeId);
         if (!scope) throw new HostError("conflict", "接单范围已变化，请刷新。");
         const workspace = this.host.store.getWorkspace(scope.workspaceId);
         if (!workspace || workspace.archivedAt || isCommon(workspace)) {
@@ -280,7 +286,7 @@ export class PlaneBotAutoIntake {
           this.failed(key, message, projectId, id); warn(message); skip(key); continue;
         }
         if (selection.kind === "bad-branch") { this.failed(key, `${detail.card.key} 起始分支填写有误`, projectId, id); warn(`${detail.card.key} 未接单：${selection.message}`); skip(key); continue; }
-        const ticket: Admission = { projectId, itemId: id, key: detail.card.key, robotId: robot.id, scopeId: scope.id, workspaceId: workspace.id, startBranch: selection.startBranch, fingerprint: fingerprint(detail) };
+        const ticket: Admission = { projectId, itemId: id, key: detail.card.key, robotId: robot.id, scopeId: scope.id, workspaceId: workspace.id, startBranch: selection.startBranch, expectedDelivery: scope.conditions.delivery, fingerprint: fingerprint(detail) };
         if (previous && previous.fingerprint === ticket.fingerprint && previous.scopeId === scope.id && previous.revision === current.revision) {
           // Keep an unresolved recommendation for the human. Do not charge the model again on each poll.
           this.pending.set(previous.id, previous);
@@ -343,7 +349,7 @@ export class PlaneBotAutoIntake {
     };
     const generation = this.generation;
     try {
-      const job = await this.jobs.intake(itemId, { source: gorillaBoardSource(projectId), viewerId: robotId, botId, workspaceId, startBranch }, { check, checkCard });
+      const job = await this.jobs.intake(itemId, { source: gorillaBoardSource(projectId), viewerId: robotId, botId, workspaceId, startBranch, expectedDelivery: ticket.expectedDelivery ?? null }, { check, checkCard });
       if (generation === this.generation && this.poller.running) {
         this.failures.delete(`${projectId}:${itemId}`);
         const bot = intakeCenter(this.host).bots.find(({ id }) => id === job.botId);

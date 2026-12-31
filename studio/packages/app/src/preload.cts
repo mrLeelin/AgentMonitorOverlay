@@ -47,6 +47,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
     closeCard: (id: string): void => electron.ipcRenderer.send("amo:gorilla-close-card", id),
     onCardClosed: (cb: (id: string) => void): (() => void) => onDesktopEvent("amo:gorilla-card-closed", cb),
     show: (id: string, target: GorillaTarget, region: TeamBoardRegion, theme: TeamBoardTheme): Promise<boolean> => electron.ipcRenderer.invoke("amo:gorilla-show", id, target, region, theme),
+    preview: (id: string): Promise<string | undefined> => electron.ipcRenderer.invoke("amo:gorilla-preview", id),
     position: (id: string, region: TeamBoardRegion, visible: boolean, theme: TeamBoardTheme): void => electron.ipcRenderer.send("amo:gorilla-position", id, region, visible, theme),
     reload: (id: string): void => electron.ipcRenderer.send("amo:gorilla-reload", id),
     hide: (id: string): void => electron.ipcRenderer.send("amo:gorilla-hide", id),

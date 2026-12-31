@@ -27,7 +27,7 @@ test("Plane requires explicit remote-only approval in the review dialog and tick
     ] };
     const posted: unknown[] = [];
     let response = baseJob;
-    await page.route(`**/api/tasks/${task.id}/workflow`, route => route.fulfill({ json: workflow }));
+    await page.route(`**/api/tasks/${task.id}/workflow?view=delivery`, route => route.fulfill({ json: workflow }));
     let taskJob = baseJob;
     await page.route(`**/api/team-board/local/${task.id}/bot`, route => route.fulfill({ json: taskJob }));
     await page.route(`**/api/team-board/bots/${bot.id}/jobs*`, route => route.fulfill({ json: [baseJob] }));
