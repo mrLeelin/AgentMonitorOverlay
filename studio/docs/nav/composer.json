@@ -14,6 +14,9 @@
         { "label": "待办首次开启新会话、补充指令和首条消息", "path": "studio/packages/ui/src/task/TodoComposer.tsx", "anchor": "export function useTodoComposer" },
         { "label": "输入框添加菜单", "path": "studio/packages/ui/src/attach/ComposerAddMenu.tsx", "anchor": "export function ComposerAddMenu" },
         { "label": "Bot 新聊天的首条消息与职责摘要", "path": "studio/packages/ui/src/bots/BotWorkspaceChat.tsx", "anchor": "export function BotWorkspaceChat" },
+        { "label": "团队输入框和分项目发送", "path": "studio/packages/ui/src/bots/BotGroupComposer.tsx", "anchor": "export function BotGroupComposer" },
+        { "label": "跨团队提及和临时讨论参与名单", "path": "studio/packages/ui/src/bots/groupInvitations.ts", "anchor": "export function groupInvitation(" },
+        { "label": "机器人和团队共用的引用、文件选择与模板", "path": "studio/packages/ui/src/bots/useBotComposerReferences.tsx", "anchor": "export function useBotComposerReferences" },
         { "label": "@ 提及、文件搜索与提示词模板", "path": "studio/packages/ui/src/attach/useMentions.tsx", "anchor": "export function useComposerMentions" },
         { "label": "按组名搜索并生成派工组引用", "path": "studio/packages/ui/src/attach/mentions.ts", "anchor": "export function routingMentions" },
         { "label": "提及 Bot 的目标聊天与直接发送", "path": "studio/packages/ui/src/attach/useBotRecipients.tsx", "anchor": "export function useBotRecipients" },
@@ -23,7 +26,7 @@
         { "label": "对话图片在独立查看器打开", "path": "studio/packages/ui/src/attach/MessageAttachments.tsx", "anchor": "export function MessageImages" }
       ],
       "related": ["ui.chat", "studio.files", "studio.sessions", "studio.bots", "runtime.goals"],
-      "next": ["studio/e2e/studio/composer-tools.spec.ts", "studio/e2e/studio/bot-new-chat-composer.spec.ts", "studio/e2e/studio/inline-resources.spec.ts", "studio/packages/ui/src/attach/useAttachments.ts"]
+      "next": ["studio/e2e/studio/composer-tools.spec.ts", "studio/e2e/studio/bot-new-chat-composer.spec.ts", "studio/e2e/studio/bot-group-composer.spec.ts", "studio/e2e/studio/inline-resources.spec.ts", "studio/packages/ui/src/attach/useAttachments.ts"]
     }
   ]
 }

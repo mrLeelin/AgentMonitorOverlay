@@ -108,8 +108,8 @@
     },
     {
       "id": "studio.robotOffice",
-      "label": "3D 机器人办公室、团队房间与主工位",
-      "aliases": ["办公室", "robot-office", "团队工位", "跟拍", "漫游", "office.layout", "沙发", "休闲区", "乒乓球", "街机"],
+      "label": "3D 机器人办公室、老板办公室、团队房间与主工位",
+      "aliases": ["办公室", "robot-office", "团队工位", "跟拍", "漫游", "office.layout", "沙发", "休闲区", "乒乓球", "街机", "逗猫", "午餐", "餐厅", "荣誉墙", "夜景", "性格"],
       "category": "ui",
       "purpose": "设置 → 插件管理 → 内部插件，启用 3D 机器人办公室。从机器人团队总览进入，群成员可重叠，每人仅分配一个主工位。",
       "steps": [
@@ -123,6 +123,10 @@
         {"label":"分区和行走路线","path":"studio/packages/ui/src/bots/office/layout.ts","anchor":"function planTrips"},
         {"label":"工位岛与避障网格","path":"studio/packages/ui/src/bots/office/floor.ts","anchor":"function floorGrid"},
         {"label":"楼层与家具","path":"studio/packages/ui/src/bots/office/room.ts","anchor":"function furnish"},
+        {"label":"老板办公室与接待区","path":"studio/packages/ui/src/bots/office/boss.ts","anchor":"function furnishBoss"},
+        {"label":"橘猫、键盘和抛球","path":"studio/packages/ui/src/bots/office/cat.ts","anchor":"function officeCat"},
+        {"label":"餐厅、荣誉墙、城市夜景和台灯","path":"studio/packages/ui/src/bots/office/amenities.ts","anchor":"function dining"},
+        {"label":"本机时间、性格与完成里程碑","path":"studio/packages/ui/src/bots/office/life.ts","anchor":"function companyProgress"},
         {"label":"沙发聊天、乒乓球与街机动画","path":"studio/packages/ui/src/bots/office/leisure.ts","anchor":"function furnishLeisure"},
         {"label":"机器人模型与表情","path":"studio/packages/ui/src/bots/office/robot.ts","anchor":"function robotFactory"},
         {"label":"原型镜头、平移与缓动","path":"studio/packages/ui/src/bots/office/orbit.ts","anchor":"class OfficeOrbit"},
@@ -130,7 +134,7 @@
         {"label":"交付依据","path":"studio/packages/ui/src/bots/office/evidence.ts","anchor":"function useOfficeEvidence"}
       ],
       "related":["host.internalPlugins","studio.bots"],
-      "next":["studio/plans/done/robot-office.md","studio/e2e/studio/robot-office.spec.ts"]
+      "next":["studio/plans/done/robot-office.md","studio/e2e/studio/robot-office.spec.ts","studio/e2e/studio/robot-office-boss.spec.ts","studio/e2e/studio/robot-office-life.spec.ts"]
     },
     {
       "id": "host.structure",
@@ -961,12 +965,14 @@
       "label": "Focus 窗口（浮窗）",
       "aliases": ["Focus", "FocusApp", "置顶", "pin", "机器人", "bot", "等你", "任务栏", "角标", "badge", "集中处理", "检查提醒", "待决定", "待验收"],
       "category": "ui",
-      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。Bot 主聊天有未读回复时，顶栏显示未读数量，对应机器人标注「有新回复」，可点击打开聊天。点击顶栏「需要你」在工作台打开第一个待处理项；右键打开 Focus 设置。",
+      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。团队消息按团队合并，与 Bot 主聊天共用顶栏未读数，点数字打开最新聊天，点团队行直达群聊。点击顶栏「需要你」在工作台打开第一个待处理项；右键打开 Focus 设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
         { "label": "运行中的子任务先按直属主控折叠，再按顶层任务区分机器人和普通任务", "path": "studio/packages/ui/src/focus/workingTasks.ts", "anchor": "export function groupWorkingTasks" },
         { "label": "主控卡从冻结的来源记录打开发起会话", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "const leadOrigin =" },
         { "label": "机器人任务、专题和会话提醒按任务合并，不增加待处理计数", "path": "studio/packages/ui/src/focus/botReminders.ts", "anchor": "export function useBotReminders" },
+        { "label": "团队消息未读、侧栏同步与跨窗口打开团队", "path": "studio/packages/ui/src/bots/groupInbox.ts", "anchor": "export function useGroupInbox" },
+        { "label": "按团队查最近成员消息和回复时间", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "groupsWithActivity()" },
         { "label": "只读可见项目的未读任务提醒", "path": "studio/packages/host/src/features/bots/work.ts", "anchor": "reminders(): BotReminder[]" },
         { "label": "Focus 与任务栏按检查事件和正式交付版本去重", "path": "studio/packages/ui/src/focus/checkAttention.tsx", "anchor": "export function checkGroups" },
         { "label": "Focus 与任务栏的工单提醒（含等发起人回复）和本地提问去重", "path": "studio/packages/ui/src/focus/managedAttention.ts", "anchor": "export function focusTicketWord" },

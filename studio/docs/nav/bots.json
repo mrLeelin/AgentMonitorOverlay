@@ -99,7 +99,7 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、团队、值守）",
-      "aliases": ["临时聊天", "聊天归档", "长期保留", "自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "原卡与验收记录", "旧卡复验", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
+      "aliases": ["临时聊天", "聊天归档", "长期保留", "自动建卡", "主聊天意图", "自动带队", "开工授权", "任务产出", "项目产出库", "任务成果", "项目成果库", "AI 员工", "负责", "添加协作", "交办任务", "让它带队", "机器人提醒", "协作履历", "原卡与验收记录", "旧卡复验", "独立检查", "机器人工作清单", "机器人跟进", "主动检查", "每日摘要", "连续失败", "界面改动缺截图", "授权执行", "并行修改", "bot_work_find", "bot_work_follow", "bot_work_start", "独立交办", "用这版", "最近成果", "成果快照", "换人继续", "经验档案", "跨项目复用", "图文交办", "交办预览", "同名任务", "多人交办", "验收后开工", "机器人团队总览", "Bots 工作台", "机器人工位", "协作概览", "邀请草稿", "工位星图", "口袋", "成长工坊", "技能星盘", "星图", "工位通知", "机器人配置", "Bot", "机器人头像", "常用团队", "成员星盘", "团队星盘", "星轨", "框选截图", "机器人截图", "窗外取材", "桌面助手", "贴图取景", "多机器人", "共同持卡", "参与机器人", "引用机器人能力", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "主聊天切换模型", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与团队。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。机器人团队总览铺满工作区，左侧头像列表和侧栏共用状态，支持按名称、职责、模型或团队搜索。点击成员直接切换右侧工位，保留所在分区。每张任务最多由一个机器人负责，也可直接用模型。添加协作可借用多位机器人的职责、项目经验和技能，保持当前模型，不发消息，不单独开工。点 @ 名字发消息，点右侧添加协作。",
       "steps": [
@@ -177,6 +177,9 @@
         { "label": "主页与工位共用的工单摘要", "path": "studio/packages/ui/src/teamtasks/PlaneBotJobs.tsx", "anchor": "export function BotJobSummary" },
         { "label": "机器人工位、工作清单、资料收集、记忆管理与协作", "path": "studio/packages/ui/src/bots/LabPanel.tsx", "anchor": "export function LabPanel" },
         { "label": "资料分类、工作契约和交付包", "path": "studio/packages/ui/src/bots/briefContent.ts", "anchor": "export function briefText" },
+        { "label": "收起左栏的通讯录、常用机器人、常用团队及未读会话", "path": "studio/packages/ui/src/bots/BotContacts.tsx", "anchor": "export function BotContacts" },
+        { "label": "常用团队悬停展开成员星盘、星轨皮肤与分页", "path": "studio/packages/ui/src/bots/BotRailOrbit.tsx", "anchor": "export function MemberOrbit" },
+        { "label": "通讯录拖出隐藏、停留展开、常用排序和文件夹落点", "path": "studio/packages/ui/src/bots/contactDrag.ts", "anchor": "export function contactDrag" },
         { "label": "机器人头像拖动、收集和圈选", "path": "studio/packages/ui/src/bots/botDrag.ts", "anchor": "export function startBotDrag" },
         { "label": "落点编号和对象", "path": "studio/packages/ui/src/bots/botSurface.ts", "anchor": "export const surfaceNumbers" },
         { "label": "拖动预览和工位弹窗", "path": "studio/packages/ui/src/bots/BotActions.tsx", "anchor": "export function BotActions" },

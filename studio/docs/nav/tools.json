@@ -4,7 +4,7 @@
     {
       "id": "tool.reviewer",
       "label": "AMO Reviewer（Git Review 和查看器）",
-      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "Markdown 渲染", "视频播放", "HTML 批注", "位置批注", "amo-review", "ReviewApp", "ViewerApp", "按会话隔离预览窗口", "平铺", "目录树", "工作树列表", "组合选稿", "区域批注", "滑动对比", "退回对比", "按任务预演", "标题栏", "Reviewer 启动", "Reviewer Host"],
+      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "Markdown 渲染", "视频播放", "HTML 批注", "位置批注", "amo-review", "交付报告", "未检测到 AMO", "report-links", "ReviewApp", "ViewerApp", "按会话隔离预览窗口", "平铺", "目录树", "工作树列表", "组合选稿", "区域批注", "滑动对比", "退回对比", "按任务预演", "标题栏", "Reviewer 启动", "Reviewer Host"],
       "category": "tool",
       "purpose": "Git Review 和文件查看器，支持 HTML 位置批注和本地视频播放。可以单独用，Studio 里也带着同一份（AGENTS.md 架构约束第 4 条：只有一份）。独立程序使用 host/reviewer 入口，共用 Git、预览、查看包和项目批注。任务预演、会话回传和模型服务仅由 Studio 提供。",
       "anchors": [
@@ -13,6 +13,12 @@
         { "label": "本地 Git 操作及批注", "path": "studio/packages/host/src/features/gitreview/local.ts", "anchor": "export class LocalGitReview" },
         { "label": "标题栏最小宽度", "path": "studio/packages/ui/src/lib/fitWidth.ts", "anchor": "export function neededWidth" },
         { "label": "Review 窗口", "path": "studio/packages/reviewer/src/review-window.ts", "anchor": "export function setupReviewWindows" },
+        { "label": "HTML 交付报告链接和快照校验", "path": "studio/packages/reviewer/src/report.ts", "anchor": "export function readReport" },
+        { "label": "Windows 交付报告优先使用 Studio", "path": "studio/packages/reviewer/src/report-routing.ts", "anchor": "export async function registerReports" },
+        { "label": "源码版手动管理浏览器关联", "path": "studio/scripts/report-links.mjs", "anchor": "manageReportLinks" },
+        { "label": "源码版接收报告链接", "path": "studio/scripts/open-report.mjs", "anchor": "reportRequest(link)" },
+        { "label": "独立 Reviewer 转交报告到 Studio", "path": "studio/packages/reviewer/src/report-transfer.ts", "anchor": "export async function sendToStudio" },
+        { "label": "交付报告只读差异", "path": "studio/packages/ui/src/gitreview/ReportReview.tsx", "anchor": "export function ReportReview" },
         { "label": "查看器窗口", "path": "studio/packages/reviewer/src/viewer-window.ts", "anchor": "export function setupViewerWindows" },
         { "label": "按会话隔离预览窗口", "path": "studio/packages/reviewer/src/viewer-rules.ts", "anchor": "viewerPreviewKey" },
         { "label": "Review 界面", "path": "studio/packages/ui/src/gitreview/ReviewApp.tsx", "anchor": "export function ReviewApp" },
