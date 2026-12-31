@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DragActivation, EatenClicks } from "./focus-clicks.js";
 import { HTCLIENT, onWindowMessage, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE } from "./window-messages.js";
-import { placeFocus, placeMain, refitFocus, type DisplayInfo, type Point, type Rect, type Size } from "./placement.js";
+import { clampInto, placeFocus, placeMain, refitFocus, type DisplayInfo, type Point, type Rect, type Size } from "./placement.js";
 
 // The Focus window: a small frameless, transparent, always-on-top panel in a corner of the screen that answers one
 // question, "what needs me right now". It never takes focus. The window's shape is only what the page draws (panel,
@@ -105,6 +105,7 @@ interface PrefsData {
   focus?: boolean;
   focusPos?: Point;
   main?: { bounds: Rect; maximized: boolean };
+  dialogs?: Partial<Record<"gorillaCard" | "gorillaLogin", Rect>>;
   /** 界面大小 (2026-10-15): the zoom of every Studio page. */
   uiScale?: number;
   /** HDR 显示 (2026-12-15): pass --force-color-profile=scrgb-linear before app.whenReady() on Windows HDR monitors. */
@@ -149,6 +150,25 @@ export class ShellPrefs {
 
   setMain(main: NonNullable<PrefsData["main"]>): void {
     this.save({ main });
+  }
+
+  rememberDialog(win: BrowserWindow, key: keyof NonNullable<PrefsData["dialogs"]>, testMode: boolean): void {
+    const saved = this.data.dialogs?.[key];
+    if (saved && [saved.x, saved.y, saved.width, saved.height].every(Number.isSafeInteger) && saved.width > 0 && saved.height > 0) {
+      // 验证窗口跟随隐藏的主窗口。正常使用时，显示器拔掉后也要能看到标题和关闭按钮。
+      const bounds = { x: saved.x, y: saved.y, width: saved.width, height: saved.height };
+      win.setBounds(testMode ? bounds : clampInto(bounds, screen.getDisplayMatching(bounds).workArea));
+    }
+    // 原单可由父窗口直接 destroy，届时没有 close 事件，也无法再从 closed 读取窗口尺寸。
+    let latest: Rect | undefined;
+    const track = () => {
+      if (win.isVisible() && !win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) latest = win.getBounds();
+    };
+    win.on("move", track);
+    win.on("resize", track);
+    win.once("closed", () => {
+      if (latest) this.save({ dialogs: { ...this.data.dialogs, [key]: latest } });
+    });
   }
 
   uiScale(): number {

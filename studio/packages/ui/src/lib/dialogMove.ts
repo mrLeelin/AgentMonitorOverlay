@@ -50,7 +50,10 @@ export function movableDialog(box: HTMLElement | null, placementKey?: string) {
     observer.observe(panel);
     if (bounds) observer.observe(bounds);
     window.addEventListener("resize", fit);
+    panel.addEventListener("animationend", afterOpen);
   }
+  // 入场动画的位移会改变测到的边界，动画结束后再贴合一次。
+  function afterOpen(event: AnimationEvent) { if (event.target === panel) fit(); }
   function end(event?: PointerEvent) {
     if (!drag || (event && event.pointerId !== drag.id)) return;
     const { id, handle, moved } = drag;
@@ -65,6 +68,7 @@ export function movableDialog(box: HTMLElement | null, placementKey?: string) {
     observer?.disconnect();
     observer = undefined;
     window.removeEventListener("resize", fit);
+    panel.removeEventListener("animationend", afterOpen);
     offset = { x: 0, y: 0 };
     panel.style.removeProperty("--dialog-dx");
     panel.style.removeProperty("--dialog-dy");

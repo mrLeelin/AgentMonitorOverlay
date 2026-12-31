@@ -80,15 +80,29 @@ test("settings stays reachable on window resize and the native drawing dialog ke
     await move(settings, settings.locator(".settings-sidebar-title-row"), 160, 55);
     const search = settings.getByLabel("搜索设置", { exact: true });
     await search.fill("外观");
-    await move(settings, settings.locator(".settings-page-head"), -25, -20);
+    const moved = await move(settings, settings.locator(".settings-page-head"), -25, -20);
     await expect(search).toHaveValue("外观");
+    await drag(settings.getByTestId("settings-grip"), 24, -30);
+    const placed = (await settings.boundingBox())!;
+    expect(placed.width).toBe(Math.round(moved.width + 48));
+    expect(placed.height).toBe(Math.round(moved.height - 30));
+    await screenshot(app, "studio", "dialog-settings-placed", page);
     const window = await app.browserWindow(page);
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     await window.evaluate(win => win.setSize(1000, 720));
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(1100);
     await expect(settings).toBeInViewport({ ratio: .999 });
     await screenshot(app, "studio", "dialog-settings-narrow", page);
     await settings.getByRole("button", { name: "关闭设置" }).click();
-    await window.evaluate(win => win.setSize(1440, 900));
+    // Electron 的外框尺寸在 Windows 下可能包含隐藏边框。用相同的内容区比较恢复结果。
+    await window.evaluate((win, size) => win.setContentSize(size.width, size.height), viewport);
+    await page.setViewportSize(viewport);
+    await page.reload();
+    expect(await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual(viewport);
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await expect.poll(() => settings.boundingBox()).toEqual(placed);
+    await screenshot(app, "studio", "dialog-settings-reloaded", page);
+    await settings.getByRole("button", { name: "关闭设置" }).click();
     await page.getByRole("button", { name: "+ 新任务" }).click();
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("menuitem", { name: /绘图/ }).click();
@@ -100,5 +114,8 @@ test("settings stays reachable on window resize and the native drawing dialog ke
     await screenshot(app, "studio", "dialog-sketch-moved", page);
     await sketch.getByRole("button", { name: "关闭绘图" }).click();
     await expect(sketch).toHaveCount(0);
+    await page.getByRole("button", { name: "添加", exact: true }).click();
+    await page.getByRole("menuitem", { name: /绘图/ }).click();
+    await expect.poll(() => sketch.boundingBox()).toEqual(position);
   } finally { await studio.close(); }
 });

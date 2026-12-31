@@ -3,6 +3,7 @@ import { countGorillaBadge, GORILLA_BOARD_ORIGIN, GORILLA_BOARD_PATH, GORILLA_GU
 import { answerLinkedRead } from "./linked-read.js";
 import { createGorillaCardWindow } from "./card-window.js";
 import type { HostConnection } from "../../host-link.js";
+import type { ShellPrefs } from "../../focus-window.js";
 
 const officialOrigin = GORILLA_BOARD_ORIGIN;
 const authOrigin = "https://oa-platform.dxx.cn";
@@ -146,7 +147,7 @@ function applyBoardTheme(contents: Electron.WebContents, theme: Theme) {
   })()` }]).catch(() => undefined);
 }
 
-export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, host: () => HostConnection | null): void {
+export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, host: () => HostConnection | null, prefs: ShellPrefs): void {
   const testMode = !app.isPackaged && process.env.AMO_STUDIO_TEST === "1";
   const testOrigin = testMode ? URL.parse(process.env.AMO_STUDIO_TEST_GORILLA_ORIGIN ?? "") : null;
   const origin = testOrigin?.hostname === "127.0.0.1" && testOrigin.protocol === "http:" ? testOrigin.origin : officialOrigin;
@@ -401,6 +402,7 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     if (!owner || (testMode && origin === officialOrigin)) return;
     if (login && !login.isDestroyed()) { login.focus(); return; }
     const window = new BrowserWindow({ parent: owner, modal: true, width: 880, height: 720, title: "登录猩球办公", show: false, webPreferences: webPreferences() });
+    prefs.rememberDialog(window, "gorillaLogin", testMode);
     login = window;
     const allowed = (navigation: Electron.Event<Electron.WebContentsWillNavigateEventParams>) => {
       const target = URL.parse(navigation.url)?.origin;
@@ -432,6 +434,7 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     url.searchParams.set("card", target.itemId);
     cardWindow?.close();
     const child = createGorillaCardWindow(owner, url, webPreferences(), testMode);
+    prefs.rememberDialog(child.win, "gorillaCard", testMode);
     cardWindow = { id, close: child.close };
     let opened = false;
     child.win.webContents.once("did-finish-load", () => void applyBoardTheme(child.win.webContents, theme === "dark" ? "dark" : "light"));

@@ -366,7 +366,7 @@ async function rotatePreviewHost({ page, app, api }: Studio, endpoint: string, t
   return { path, headers, reconnect, nextRead };
 }
 
-test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩放和关闭后保留原页面", async () => {
+test("看板卡片和任务顶栏共用猩球原单窗口，首次居中，重开保留位置和大小", async () => {
   const cards = [
     { projectId: "pj_alphatest", itemId: "cd_firstcard", key: "#28", title: "核对任务说明", description: "确认首次登录流程" },
     { projectId: "pj_betatest", itemId: "cd_secondcard", key: "#73", title: "检查结算界面", description: "补充奖励明细" },
@@ -422,6 +422,7 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
     await expect.poll(() => sockets.length).toBe(1);
     const button = page.getByTestId("session-gorilla-link");
     const preview = page.getByRole("dialog", { name: /猩球原单/ });
+    let placement: { x: number; y: number; width: number; height: number } | undefined;
     for (const [index, card] of cards.entries()) {
       const { itemId, ...input } = card;
       const { taskId } = await studio.api<{ taskId: string }>("POST", `/api/team-board/gorilla/cards/${itemId}/todo`, { ...input, workspaceId: workspace.id });
@@ -455,9 +456,12 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
           bounds: w.getContentBounds(), parent: w.getParentWindow()!.getContentBounds(), movable: w.isMovable(), resizable: w.isResizable(),
         }));
         expect(info.movable && info.resizable).toBe(true);
-        expect(info.bounds.width).toBe(820);
-        expect(info.bounds.x - info.parent.x).toBe(Math.round((info.parent.width - info.bounds.width) / 2));
-        expect(info.bounds.y - info.parent.y).toBe(Math.round((info.parent.height - info.bounds.height) / 2));
+        if (placement) expect(info.bounds).toEqual(placement);
+        else {
+          expect(info.bounds.width).toBe(820);
+          expect(info.bounds.x - info.parent.x).toBe(Math.round((info.parent.width - info.bounds.width) / 2));
+          expect(info.bounds.y - info.parent.y).toBe(Math.round((info.parent.height - info.bounds.height) / 2));
+        }
         return { child, win, info };
       };
       const localCard = page.getByTestId("task-card").filter({ hasText: card.title });
@@ -544,15 +548,17 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
         await expect(child.getByRole("textbox", { name: "评论" })).toHaveValue("保留未提交内容");
         expect(reads).toEqual(["GET", "GET"]);
       }
-      await win.evaluate(w => {
+      await win.evaluate((w, second) => {
         const { x, y } = w.getContentBounds();
-        w.setContentBounds({ x: x + 60, y: y - 40, width: 540, height: 590 });
-      });
+        w.setContentBounds({ x: x + 60, y: y - 40, width: second ? 686 : 540, height: second ? 492 : 590 });
+      }, !!index);
       // Windows can include its invisible resize borders in a frameless window's bounds.
       const resized = await win.evaluate(w => w.getContentBounds());
+      placement = resized;
       expect(resized.x).toBeGreaterThan(info.bounds.x + 40);
       expect(resized.y).toBeLessThan(info.bounds.y - 20);
-      expect(resized.width).toBeLessThan(info.bounds.width - 240);
+      if (index) expect(resized.width).toBeGreaterThan(info.bounds.width + 120);
+      else expect(resized.width).toBeLessThan(info.bounds.width - 240);
       expect(resized.height).toBeLessThan(info.bounds.height - 80);
       await expect(child.locator(".bd-panel")).toHaveCSS("width", `${resized.width}px`);
       await expect(child.locator(".bd-panel")).toHaveCSS("height", `${resized.height}px`);

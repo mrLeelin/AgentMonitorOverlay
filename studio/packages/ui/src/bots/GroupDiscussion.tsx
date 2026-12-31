@@ -49,7 +49,7 @@ function DiscussionDialog({link,origin,original,image,close}:{link:HostLink;orig
     } catch (e) { fail(e instanceof Error ? e.message : String(e)); confirm(undefined); }
     finally { block(false); }
   }
-  return <Modal portal label="发到群里讨论" backdropClassName="gw-over-outcome" className="gw-dialog gw-work-studio" busy={busy} closeOnBackdrop={false} onClose={close}>
+  return <Modal portal placementKey="group-discussion" label="发到群里讨论" backdropClassName="gw-over-outcome" className="gw-dialog gw-work-studio" busy={busy} closeOnBackdrop={false} onClose={close}>
     <header className="gw-studio-head">
       <span className="gw-head-badge" aria-hidden="true"><MessagesSquare size={17}/></span>
       <div className="gw-head-text">

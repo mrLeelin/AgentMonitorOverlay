@@ -53,7 +53,7 @@ export default function VideoNote({ link, player, name }: { link: HostLink; play
       {error && <small role="alert">{error}</small>}
       <button type="button" className="btn-primary" disabled={busy || !note.trim()} onClick={() => void capture()}>截帧加入草稿</button>
     </div>
-    {frame && <Modal portal className={bot ? "bot-action" : "bot-action fp-video-picker"} backdropClassName="bot-action-layer" label="视频批注草稿" onClose={close}>
+    {frame && <Modal portal placementKey="video-note" className={bot ? "bot-action" : "bot-action fp-video-picker"} backdropClassName="bot-action-layer" label="视频批注草稿" onClose={close}>
       <header className="bot-action-head">
         <h2>{bot ? <><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22}/> {bot.name}</> : "选择接收批注的机器人"}</h2>
         <button type="button" className="btn-ghost small" onClick={close}>{bot ? "关闭草稿" : "取消"}</button>

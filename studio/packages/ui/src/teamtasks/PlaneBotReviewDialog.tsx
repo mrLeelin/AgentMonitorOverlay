@@ -83,7 +83,8 @@ export function PlaneBotReviewDialog({ label, title, badge, subtitle, status, st
     }
     setView(next);
   };
-  return <Modal movable={!expanded} portal label={label} className={`plane-bot-review${hasDelivery ? " plane-bot-review-wide" : ""}${splitDelivery ? " plane-bot-review-split" : ""}${expanded ? " review-expanded" : ""}${order ? " root-review-modal order-review-modal" : ""} ${className}`} backdropClassName={`plane-bot-review-backdrop ${backdropClassName}`} testId={testId} busy={busy} onClose={onClose}>
+  const placementKey = order ? "order-review" : className === "root-review-modal" ? "root-review" : splitDelivery ? "plane-review-split" : hasDelivery ? "plane-review-wide" : "plane-review";
+  return <Modal movable={!expanded} placementKey={placementKey} portal label={label} className={`plane-bot-review${hasDelivery ? " plane-bot-review-wide" : ""}${splitDelivery ? " plane-bot-review-split" : ""}${expanded ? " review-expanded" : ""}${order ? " root-review-modal order-review-modal" : ""} ${className}`} backdropClassName={`plane-bot-review-backdrop ${backdropClassName}`} testId={testId} busy={busy} onClose={onClose}>
     <header className="plane-bot-review-heading" data-split={splitDelivery ? "true" : undefined}>
       <div className="plane-bot-review-head-top">
         <div className="plane-bot-review-title-block">

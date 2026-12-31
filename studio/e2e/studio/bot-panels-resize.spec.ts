@@ -222,8 +222,10 @@ test("bot station moves and shares its size across tabs and entry points in both
       window.dispatchEvent(new CustomEvent("amo:bot-action", { detail: { serial: 2, number: "lab", ids: [id], items: [] } }));
     }, mint.id);
     await expect(panel).toBeVisible();
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
     const reopenedLab = await panel.boundingBox();
     expect(reopenedLab).toEqual(placed);
+    await screenshot(app, "studio", "dialog-station-reopened", page);
     expect(Math.abs(reopenedLab!.width - afterLab!.width)).toBeLessThan(6);
     expect(Math.abs(reopenedLab!.height - afterLab!.height)).toBeLessThan(6);
   } finally {

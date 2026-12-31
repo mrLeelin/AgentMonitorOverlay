@@ -23,19 +23,30 @@ export function rememberNativeSize(panel: HTMLElement, key: string) {
   if (saved?.width && Number.isFinite(saved.width) && saved.width > 0) style.width = saved.width + "px";
   if (saved?.height && Number.isFinite(saved.height) && saved.height > 0) style.height = saved.height + "px";
   let { width, height } = style;
+  let pending: number | undefined;
   function save() {
-    if (width === style.width && height === style.height) return;
-    ({ width, height } = style);
+    window.clearTimeout(pending);
+    pending = undefined;
     if (width || height) writeStoredJson(name, { width: parseFloat(width) || undefined, height: parseFloat(height) || undefined });
     else writeStored(name, null);
   }
-  const observer = new MutationObserver(save);
+  function changed() {
+    if (width === style.width && height === style.height) return;
+    ({ width, height } = style);
+    window.clearTimeout(pending);
+    pending = window.setTimeout(save, 120);
+  }
+  const observer = new MutationObserver(changed);
   observer.observe(panel, { attributes: true, attributeFilter: ["style"] });
   return {
-    reset() { style.width = style.height = ""; save(); },
+    reset() {
+      width = height = style.width = style.height = "";
+      save();
+    },
     detach() {
       observer.disconnect();
-      save();
+      changed();
+      if (pending !== undefined) save();
       style.width = style.height = "";
     },
   };

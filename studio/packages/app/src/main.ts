@@ -467,7 +467,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
     if (!appQuitting && host && host.url === url && mainWindow?.webContents === event.sender && event.senderFrame === event.sender.mainFrame) writeShellFile(true);
   });
   installVersionIpc();
-  installTeamGorillaView(() => mainWindow, () => host);
+  installTeamGorillaView(() => mainWindow, () => host, prefs);
   // The pages draw the title bar and its window buttons (minimise, maximise / restore, close), each for its own window
   // (2026-10-29: 书签, the 画布小窗, Git Review, the viewer and the setup too). The workbench's × only hides it: its
   // close handler (createMainWindow) does that.

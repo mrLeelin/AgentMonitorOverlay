@@ -461,7 +461,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/gorilla/cards/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
   const selectedBot = available.find((bot) => bot.id === botId);
   const selectedProject = projects.find((project) => project.id === workspaceId);
-  return <Modal portal label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing plane-intake-wizard" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
+  return <Modal portal placementKey="plane-bot-intake" label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing plane-intake-wizard" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
     {!choosing && <><h2 className="modal-title">交给 Bot</h2><p>{item.number} · {item.title}</p></>}
     {choosing && <>
       <header data-dialog-grip="" className="plane-intake-heading">

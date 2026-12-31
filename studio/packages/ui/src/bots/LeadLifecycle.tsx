@@ -36,7 +36,7 @@ export function ReplaceLeadDialog({ directory, task, term, canReopen, onClose }:
     finally { setBusy(false); }
   }
   const selectedBot = bots.find((bot) => bot.id === botId);
-  return <Modal portal className="lead-appointment" labelledBy={heading} onClose={onClose}>
+  return <Modal portal placementKey="lead-replace" className="lead-appointment" labelledBy={heading} onClose={onClose}>
     <h2 className="modal-title" id={heading}>更换负责机器人</h2>
     <p className="side-note lead-current-bot">{task.title} · 当前由 <BotAvatar botId={term.botId} name={term.name} avatar={directory.bots.find((b) => b.id === term.botId)?.avatar} size={16} /> {term.name} 负责。原任务、画布位置和交付记录会保留。</p>
     <label className="lead-field">接任机器人
@@ -96,7 +96,7 @@ export function LegacyLeadBindingDialog({ directory, task, onClose }: { director
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   }
-  return <Modal portal className="lead-appointment" labelledBy={heading} onClose={onClose}>
+  return <Modal portal placementKey="lead-bind" className="lead-appointment" labelledBy={heading} onClose={onClose}>
     <h2 className="modal-title" id={heading}>绑定旧主控树</h2>
     <p className="side-note">{root?.title ?? task.title} · 按原管理关系逐项选择机器人，同一条上下级链使用不同机器人。</p>
     {!root && <p className="form-error">请先从任务的「管理关系」修正直属主控。</p>}
@@ -131,7 +131,7 @@ export function LeadHistory({ directory, task, onClose }: { directory: LeadDirec
   const [view, , refresh] = useLiveResource<BotLeadTaskView | null>({ initial: null, load: () => call(directory.link, "GET /api/tasks/:id/bot-lead", { id: task.id }) }, [directory.link.url, directory.link.token, task.id]);
   const [term, setTerm] = useState<BotLeadTerm>();
   const [error, setError] = useState("");
-  return <Modal portal className="lead-appointment" labelledBy={heading} onClose={onClose}>
+  return <Modal portal placementKey="lead-history" className="lead-appointment" labelledBy={heading} onClose={onClose}>
     <h2 id={heading} className="modal-title">主控任期记录</h2>
     <p className="side-note">{task.title}</p>
     {!view && <button type="button" className="btn-ghost" onClick={refresh}>读取任期</button>}
@@ -157,7 +157,7 @@ export function LegacyLeadIssues({ link, onTask, onClose }: { link: HostLink; on
   const [issues, , refresh] = useLiveResource<BotLeadLegacyIssue[] | null>({
     initial: null, load: () => call(link, "GET /api/bot-leads/legacy-issues", {}),
   }, [link.url, link.token]);
-  return <Modal portal className="lead-appointment" labelledBy={heading} onClose={onClose}>
+  return <Modal portal placementKey="lead-issues" className="lead-appointment" labelledBy={heading} onClose={onClose}>
     <h2 id={heading} className="modal-title">管理关系异常</h2>
     {issues === null ? <button type="button" className="btn-ghost" onClick={refresh}>读取管理链</button>
       : !issues.length ? <p className="side-note">当前没有需要修复的管理链。</p> : <ul className="lead-handoff-blockers">
