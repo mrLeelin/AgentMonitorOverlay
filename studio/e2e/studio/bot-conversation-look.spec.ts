@@ -26,7 +26,12 @@ test("team and direct conversations keep the correct speaker, message and contro
     }
     const group = await studio.api<BotGroup>("POST", "/api/bot-groups", {name:"战斗体验组",ownerId:bots[0]!.id,memberIds:bots.map(b=>b.id),policy:{workspaceId:w.id,mode:"plan"}});
     const openTeam = () => page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
-    const openBot = (bot:StudioBot) => page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
+    const openBot = async (bot:StudioBot) => {
+      await page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
+      // 侧栏先选中，主聊天在 Host 建好会话后才切换，等当前会话的身份更新后再输入。
+      await expect(page.getByTestId("thread-head").locator(".bot-chat-identity")).toHaveText(bot.name);
+      await expect(page.getByRole("textbox",{name:"输入消息",exact:true})).toBeEditable();
+    };
     const capture = (name:string) => screenshot(app,"studio","conversation-look/"+name,page);
     await openTeam();
     const room=page.getByRole("region",{name:"Bot 团队"});
@@ -109,9 +114,12 @@ test("team and direct conversations keep the correct speaker, message and contro
     await expect(input).toBeFocused();
     await capture("quote");
     await openBot(bots[1]!);
+    await expect(page.getByText("开始与 小乔 聊天")).toBeVisible();
     await input.fill(cases[1][0]);
     await input.press("Enter");
+    await expect(thread.getByTestId("msg-user")).toContainText(cases[1][0]);
     await expect(avatars).toHaveCount(1,{timeout:18000});
+    await expect(thread.getByTestId("turn-foot")).toBeAttached();
     await checkAnswers("小乔","357",[1]);
     await capture("direct-second");
     await openBot(bots[0]!);
