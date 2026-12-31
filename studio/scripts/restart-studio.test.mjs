@@ -93,6 +93,7 @@ async function fixture({ running = 0, buildExit = 0 } = {}) {
   const studio = join(root, "含空格 Studio");
   for (const path of ["scripts", ".data", "bin", "node_modules/electron/dist"]) mkdirSync(join(studio, path), { recursive: true });
   copyFileSync(new URL("./restart-studio.mjs", import.meta.url), join(studio, "scripts/restart-studio.mjs"));
+  copyFileSync(new URL("./runtime-handover.mjs", import.meta.url), join(studio, "scripts/runtime-handover.mjs"));
   writeFileSync(join(studio, "node_modules/electron/dist/electron.exe"), "");
   copyFileSync(new URL("./restart-files.mjs", import.meta.url), join(studio, "scripts/restart-files.mjs"));
   writeFileSync(join(studio, "scripts/restart-build.mjs"), `
@@ -132,12 +133,12 @@ async function fixture({ running = 0, buildExit = 0 } = {}) {
   writeFileSync(join(studio, ".data/host.json"), JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, pid: process.pid, restartSignature: "same" }));
   return {
     studio, shutdowns,
-    run: () => new Promise((done, reject) => {
-      const child = spawn(process.execPath, [join(studio, "scripts/restart-studio.mjs")], {
+    run: (args = [], observe) => new Promise((done, reject) => {
+      const child = spawn(process.execPath, [join(studio, "scripts/restart-studio.mjs"), ...args], {
         cwd: root, env: { ...process.env, PATH: `${join(studio, "bin")};${process.env.PATH}` }, windowsHide: true,
       });
       let output = "";
-      child.stdout.on("data", (chunk) => { output += chunk; });
+      child.stdout.on("data", (chunk) => { output += chunk; observe?.(output); });
       child.stderr.on("data", (chunk) => { output += chunk; });
       child.once("error", reject);
       child.once("exit", (code) => done({ code, output }));
@@ -146,6 +147,20 @@ async function fixture({ running = 0, buildExit = 0 } = {}) {
 }
 
 describe.skipIf(process.platform !== "win32")("源码版双击重启", () => {
+  it("明确等待空闲时不切换忙碌的窗口，后台身份变化立即取消等待", async () => {
+    const { studio, shutdowns, run } = await fixture({ running: 1 });
+    const data = join(studio, ".data");
+    const exe = join(studio, "node_modules/electron/dist/electron.exe");
+    writeFileSync(join(data, "shell.json"), JSON.stringify({ pid: process.pid, hostPid: process.pid, desktopRestart: true, exe }));
+    const result = await run(["--wait-idle"], output => {
+      if (output.includes("还有 1 个会话或后台任务")) writeFileSync(join(data, "host.json"), JSON.stringify({ pid: -1 }));
+    });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("等待期间窗口或后台已切换");
+    expect(shutdowns).toEqual([]);
+    expect(readFileSync(join(studio, "packages/app/dist/main.js"), "utf8")).toBe("old");
+  }, 15000);
+
   it("已退出桌面时直接接回忙碌的后台，不要求旧窗口，也不请求关闭", async () => {
     const { studio, shutdowns, run } = await fixture({ running: 1 });
     const data = join(studio, ".data");

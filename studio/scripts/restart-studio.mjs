@@ -205,6 +205,7 @@ async function launch(kept, preferredPort, attempt, signature) {
 }
 
 async function restart() {
+  const waitIdle = process.argv.includes("--wait-idle");
   if (!existsSync(electron)) throw new Error("缺少 Electron，请先运行 studio/start-studio.cmd 安装依赖。");
   const host = currentHost();
   const shell = currentShell();
@@ -230,15 +231,18 @@ async function restart() {
     // An incompatible change has a different owner. Prepare it while the old version
     // serves all sessions, then hand over the data directory once the last job settles.
     const transfer = hostRunning && host.handover === 1 && host.restartSignature && signature !== host.restartSignature;
-    if (transfer) {
+    // A supervised restart can wait for all work, including transferable sessions. The server
+    // closes admission atomically and returns 409 if a new turn arrived after the health check.
+    const waitForShutdown = transfer || (waitIdle && hostRunning);
+    if (waitForShutdown) {
       const { prepareRuntime, retireWhenIdle } = await import("./runtime-handover.mjs");
-      note("正在预检新版执行服务和数据库副本。原会话继续运行，按 Ctrl+C 可取消等待。");
+      note(transfer ? "正在预检新版执行服务和数据库副本。原会话继续运行，按 Ctrl+C 可取消等待。" : "仅在后台空闲后重启，按 Ctrl+C 可取消等待。");
       const controller = new AbortController();
       const cancel = () => controller.abort(new Error("已取消等待，原执行服务仍在运行。"));
       process.on("SIGINT", cancel);
       try {
-        successor = await prepareRuntime({ root: studioRoot, stage, electron, env: launchEnvironment(), port: host.port, signature, business: business.signature });
-        const canTransfer = host.relay && host.relay === successor.relay && alive(host.relayPid) &&
+        if (transfer) successor = await prepareRuntime({ root: studioRoot, stage, electron, env: launchEnvironment(), port: host.port, signature, business: business.signature });
+        const canTransfer = !waitIdle && successor && host.relay && host.relay === successor.relay && alive(host.relayPid) &&
           successor.originalRelay?.pid === host.relayPid && successor.originalRelay.version === host.relay;
         await retireWhenIdle({
           signal: controller.signal,
@@ -246,15 +250,15 @@ async function restart() {
           shutdown: () => requestShutdown(host),
           transfer: canTransfer ? () => requestShutdown(host, successor) : undefined,
           check() {
-            successor.check();
+            successor?.check();
             checkOwner(host);
             if (shell?.pid !== currentShell()?.pid || (busy && !canReopen()) || !sameHost(host, currentHost())) throw new Error("等待期间窗口或后台已切换，未关闭后台。");
           },
-          progress: (count) => note(count ? canTransfer ? "正在等尚不能交接的请求或其他模型任务结束，已托管的 Codex 会话可以继续。" : `当前版本不支持在线交接，还有 ${count} 个会话或后台任务，空闲后继续更新。` : "正在等待已受理的请求处理完。"),
+          progress: (count) => note(count ? canTransfer ? "正在等尚不能交接的请求或其他模型任务结束，已托管的 Codex 会话可以继续。" : `还有 ${count} 个会话或后台任务，空闲后继续更新。` : "正在等待已受理的请求处理完。"),
         });
       } finally { process.off("SIGINT", cancel); }
     }
-    let kept = !transfer && hostRunning && (busy || !await requestShutdown(host)) ? host : null;
+    let kept = !waitForShutdown && hostRunning && (busy || !await requestShutdown(host)) ? host : null;
     const install = !kept || (!!signature && signature === kept.restartSignature);
     const swapHost = install && kept?.bridge === 1 && !!kept.runtimePid;
     let changed = [];
