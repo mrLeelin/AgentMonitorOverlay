@@ -51,7 +51,7 @@ export function ArchiveChildren({ taskId, link }: { taskId: string; link: HostLi
   return <>
     <button type="button" className="archived-toggle" onClick={preview}><ArchiveIcon size={14} />批量归档子会话</button>
     {open && <Modal portal label="批量归档子会话" className="archive-children" busy={busy} onClose={close}>
-      <div className="archived-dialog-head"><ArchiveIcon size={18} /><span className="modal-title">批量归档子会话</span></div>
+      <div data-dialog-grip="" className="archived-dialog-head"><ArchiveIcon size={18} /><span className="modal-title">批量归档子会话</span></div>
       {message ? <p className="archived-dialog-body" role="status">{message}</p> : <>
         <p className="archived-dialog-body">只列出本任务中已结束且没有下级的子会话和委派会话。运行中、待唤醒、有待处理消息或未完成目标的会话会保留。</p>
         <div className="archive-child-filters">

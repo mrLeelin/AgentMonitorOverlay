@@ -281,7 +281,7 @@ export function UnityRunPanel({ link, run, onClose, initialTab = "overview", ini
 
     {/* 右侧宽屏主内容区 */}
     <section className="uv-p2-main">
-      <header className="uv-p2-head">
+      <header data-dialog-grip="" className="uv-p2-head">
         <div className="uv-p2-head-titles">
           <div className="uv-p2-eyebrow">
             {projName && <strong>{projName}</strong>}

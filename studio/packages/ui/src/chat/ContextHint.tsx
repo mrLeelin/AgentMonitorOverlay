@@ -4,6 +4,7 @@ import type { HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
 import { formatTokens, type ContextUse } from "./turns.js";
 import { readStored, writeStored } from "../lib/stored.js";
+import { IconX } from "./icons.js";
 
 // Above the composer (2026-10-17): a session whose context has grown large, where every model call reads the whole of
 // it again. A 2-day Claude session grew to 460k and spent ~450k per call; after more than about an hour away its cache
@@ -54,24 +55,22 @@ export function ContextHint({
     setDismissed(context.used);
   };
   return (
-    <div className="wake-bar context-hint" data-kind="limit" data-testid="context-hint" role="group" aria-label="上下文很大">
-      <span className="wake-bar-dot" aria-hidden="true" />
+    <div className="context-hint" data-testid="context-hint" role="group" aria-label="上下文很大">
       <span
-        className="wake-bar-text"
-        title={`每次模型调用都要把整个上下文读一遍：上下文越大，每一步越贵。${auto ? (dsh ? `DSH 到 ${formatTokens(auto)}（窗口的 80%）会自动压缩。` : `到 ${formatTokens(auto)} 会自动压缩（设置 → 模型）。`) : ""}换阶段时开新会话最省。`}
+        className="context-hint-text"
+        title={`每次模型调用都要把整个上下文读一遍，上下文越大，每一步越贵。${cacheGone ? `距上次回复 ${since(idle)}，缓存可能已过期，下一条可能需要全价重读。` : ""}${auto ? (dsh ? `DSH 到 ${formatTokens(auto)}（窗口的 80%）会自动压缩。` : `到 ${formatTokens(auto)} 会自动压缩（设置 → 模型）。`) : ""}换阶段时开新会话最省。`}
       >
         <b>上下文 {formatTokens(context.used)}</b>
-        {cacheGone ? ` · 距上次回复 ${since(idle)}，缓存多半已过期，下一条要全价重读` : " · 每一步都要整个重读"}
-        {auto && context.used < auto ? ` · 到 ${formatTokens(auto)} 自动压缩` : ""}
-        {" · 换阶段可开新会话"}
+        {auto && context.used < auto && <span> · 到 {formatTokens(auto)} 自动压缩</span>}
+        {cacheGone && <span> · 缓存可能已过期</span>}
       </span>
       {!dsh && session.runtime !== "deepseek" && session.runtime !== "antigravity" && (
-        <button type="button" className="btn-ghost small" disabled={busy} onClick={onCompact} data-testid="context-hint-compact">
+        <button type="button" disabled={busy} onClick={onCompact} data-testid="context-hint-compact">
           现在压缩
         </button>
       )}
-      <button type="button" className="btn-ghost small" onClick={dismiss} data-testid="context-hint-dismiss">
-        知道了
+      <button type="button" aria-label="关闭上下文提示" title="关闭上下文提示" onClick={dismiss} data-testid="context-hint-dismiss">
+        <IconX />
       </button>
     </div>
   );

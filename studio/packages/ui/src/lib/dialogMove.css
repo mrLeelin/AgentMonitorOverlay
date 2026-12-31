@@ -1,0 +1,16 @@
+[data-movable-dialog] > :is(header, .modal-title, .modal-head, h2), [data-movable-dialog] [data-dialog-grip],
+.tool-update-dialog .version-list > .version-flex:first-child, .outcome-fallback .outcome-heading, .unity-quick-popover .unity-quick-head {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+[data-moved-dialog] {
+  translate: var(--dialog-dx) var(--dialog-dy);
+}
+.modal[data-moved-dialog], .folder-picker[data-moved-dialog], .quick[data-moved-dialog], .ns-dialog[data-moved-dialog], .lead-cmd-modal[data-moved-dialog], .uv-drawer-panel[data-moved-dialog] {
+  position: relative;
+  left: var(--dialog-dx);
+  top: var(--dialog-dy);
+  translate: none;
+}

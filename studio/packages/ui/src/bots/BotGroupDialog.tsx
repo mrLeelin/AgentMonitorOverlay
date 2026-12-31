@@ -60,7 +60,7 @@ export function BotGroupDialog({ link, bots, group, initialName, initialMemberId
     } finally { setBusy(false); }
   }
 
-  return <Modal portal label={title} className="bot-dialog" backdropClassName="bot-backdrop" busy={busy} onClose={onClose} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+  return <Modal portal placementKey="bot-group" label={title} className="bot-dialog" backdropClassName="bot-backdrop" busy={busy} onClose={onClose} onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <BotDialogHeader title={title} busy={busy} onClose={onClose} />
     <label className="bot-form-field">团队名称<input className="field" autoFocus required maxLength={40} placeholder="为团队命名" value={name} disabled={busy} onChange={(event) => { setError(""); setName(event.target.value); }} /></label>
     <fieldset className="bot-member-list">

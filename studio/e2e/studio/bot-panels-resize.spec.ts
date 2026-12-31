@@ -45,7 +45,16 @@ test("bot home confirmation keeps the chosen size and its actions within the win
       return size;
     });
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(750);
+    expect(await dialog.locator("blockquote").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
     await screenshot(app, "studio", "bot-home-confirm-dark", page);
+    const projectPath = dialog.locator(".bot-home-project code");
+    await expect(projectPath).toBeHidden();
+    await button("完整路径").click();
+    await expect(projectPath).toBeVisible();
+    await expect(projectPath).toHaveText(ws.path);
+    await screenshot(app, "studio", "bot-home-confirm-path", page);
+    await button("收起路径").click();
+    await expect(projectPath).toBeHidden();
     await win.evaluate((main, [width, height]) => main.setSize(width!, height!), original);
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThan(900);
 
@@ -202,7 +211,11 @@ test("bot station moves and shares its size across tabs and entry points in both
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await screenshot(app, "studio", "bot-lab-resized-light", page);
 
-    // 关闭重开，验证工位尺寸已持久化
+    // 换入口重开，验证工位位置和尺寸都已持久化。
+    await dragBy(page, panel.locator(".bot-action-head h2"), -32, 16);
+    const placed = (await panel.boundingBox())!;
+    expect(placed.x).toBeCloseTo(afterLab!.x - 32, 0);
+    expect(placed.y).toBeCloseTo(afterLab!.y + 16, 0);
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
     await page.evaluate((id) => {
@@ -210,6 +223,7 @@ test("bot station moves and shares its size across tabs and entry points in both
     }, mint.id);
     await expect(panel).toBeVisible();
     const reopenedLab = await panel.boundingBox();
+    expect(reopenedLab).toEqual(placed);
     expect(Math.abs(reopenedLab!.width - afterLab!.width)).toBeLessThan(6);
     expect(Math.abs(reopenedLab!.height - afterLab!.height)).toBeLessThan(6);
   } finally {

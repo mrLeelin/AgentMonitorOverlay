@@ -126,7 +126,7 @@ function Tasks(props: Props & { side: ReactNode; go(page: StationPage): void }) 
       <WorkThread.Provider value={{ link, botId: bot.id, tasks, sessions, workspaces, topics: props.context.state.topics, cards: work.board?.cards ?? [],
         enabled: props.live && bot.enabled, reload: work.reload, open: onTask, show: onTask, start: () => props.go("待办与任务") }}>
       <BotWorkList station focus={props.embedded?.report} work={work} link={link} bot={bot} items={items ?? []} online={props.context.online} onOpen={onTask}
-        directory={{ link, bots: props.bots, tasks, topics: props.context.state.topics, profiles: props.context.state.profiles, workspaces, onCanvas: props.onCanvas, onTask }} />
+        directory={{ link, bots: props.bots, tasks, topics: props.context.state.topics, profiles: props.context.state.profiles, workspaces, decisions: props.context.data.openDecisions, onCanvas: props.onCanvas, onTask }} />
       </WorkThread.Provider>
       <section><details open={items?.some(item => item.status === "needs_you") || undefined}>
         <summary><ListChecks size={18}/> 备忘和问题 · {items?.filter(i => !botItemClosed(i.status)).length ?? 0}</summary>

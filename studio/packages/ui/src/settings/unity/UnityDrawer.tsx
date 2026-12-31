@@ -1,3 +1,4 @@
+import { useMovableRef } from "../../lib/dialogMove.js";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -16,6 +17,7 @@ export function UnityDrawer({ title, subtitle, ariaLabel, variant = "modal", onC
 }) {
   const headingId = useId();
   const panelRef = useRef<HTMLElement>(null);
+  const movableRef = useMovableRef(panelRef);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -45,7 +47,7 @@ export function UnityDrawer({ title, subtitle, ariaLabel, variant = "modal", onC
   return createPortal(
     <div className="uv-drawer-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <aside
-        ref={panelRef}
+        ref={movableRef}
         className={`uv-drawer-panel${variant === "wide" ? " is-wide" : ""}`}
         role="dialog"
         aria-modal="true"

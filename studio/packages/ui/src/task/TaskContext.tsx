@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { taskManagement, type ContextSource, type Session, type SharedContext, type SharedContextView, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
@@ -182,8 +183,8 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
         共同需求 · {error ? "暂不可读" : pending ? "待处理更新" : root ? (view.context?.currentVersion ? `已发布第 ${view.context.currentVersion} 版` : "未启用") : view.binding ? `要求第 ${version} 版` : "未绑定"}
       </button>
     ))}
-    {open && <Modal className={`task-context-dialog${resizing ? " is-resizing" : ""}`} style={dialogStyle} boxRef={boxRef} label="共同需求" testId="task-context" portal onClose={dismiss}>
-      <div className="context-heading">
+    {open && <Modal movable={!maximized} className={`task-context-dialog${resizing ? " is-resizing" : ""}`} style={dialogStyle} boxRef={boxRef} label="共同需求" testId="task-context" portal onClose={dismiss}>
+      <div data-dialog-grip="" className="context-heading">
         <div className="context-heading-left">
           <div className="context-heading-icon"><IconDoc /></div>
           <div className="context-heading-text">
@@ -370,8 +371,8 @@ export function TaskContext({ link, task, tasks, session, onDismiss, variant = "
               {editing && (
                 <>
                   <div className="context-drawer-backdrop" onClick={() => setEditing(false)} />
-                  <div className="context-drawer" role="region" aria-label="查看与维护草稿">
-                    <div className="context-drawer-head">
+                  <div ref={movableDialog} className="context-drawer" role="region" aria-label="查看与维护草稿">
+                    <div data-dialog-grip="" className="context-drawer-head">
                       <div>
                         <span className="context-drawer-eyebrow">高级 · 手动介入</span>
                         <h3>查看与维护共同需求草稿</h3>

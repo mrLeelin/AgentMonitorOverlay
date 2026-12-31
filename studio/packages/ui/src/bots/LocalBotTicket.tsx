@@ -11,10 +11,13 @@ import { useAttachments } from "../attach/useAttachments.js";
 import { IconSearch } from "../chat/icons.js";
 import { call } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
+import { readDialogOffset, saveDialogOffset } from "../lib/dialogPlacement.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { type LeadDirectory } from "./LeadAppointment.js";
 import "../teamtasks/plane-bot.css";
 import "./local-bot-ticket.css";
+
+const placementKey = "local-bot-ticket";
 
 export interface LocalBotTicketSeed {
   text?: string;
@@ -54,8 +57,8 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [started, setStarted] = useState(false);
   const attempt = useRef<{ body: string; id: string }>(null);
   const pending = useRef(false);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const drag = useRef<{ startX: number; startY: number; x: number; y: number }>(null);
+  const [offset, setOffset] = useState(() => readDialogOffset(placementKey));
+  const drag = useRef<{ startX: number; startY: number; x: number; y: number; next?: typeof offset }>(null);
   const project = projects.find((item) => item.id === projectId);
   const instruction = replaceResources(text, () => " ").trim() || title;
   const lead = botTaskExecution(instruction, project) === "lead";
@@ -83,8 +86,15 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
     const rect = box.current?.getBoundingClientRect();
     if (!rect) return;
     const clamp = (value: number, min: number, max: number) => min <= max ? Math.max(min, Math.min(max, value)) : 0;
-    setOffset({ x: clamp(x, offset.x + 8 - rect.left, offset.x + innerWidth - rect.right - 8),
-      y: clamp(y, offset.y + 8 - rect.top, offset.y + innerHeight - rect.bottom - 8) });
+    const next = { x: clamp(x, offset.x + 8 - rect.left, offset.x + innerWidth - rect.right - 8),
+      y: clamp(y, offset.y + 8 - rect.top, offset.y + innerHeight - rect.bottom - 8) };
+    setOffset(next);
+    return next;
+  }
+  function resetPosition() {
+    const origin = { x: 0, y: 0 };
+    setOffset(origin);
+    saveDialogOffset(placementKey, origin);
   }
 
   useLayoutEffect(() => {
@@ -133,17 +143,21 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   }
 
   const showProject = () => { if (!busy && title.trim() && !editIssue) { setError(""); setStep("project"); } };
-  return <Modal portal labelledBy={heading} boxRef={box} testId="local-bot-ticket" busy={busy} closeOnBackdrop={false} onClose={onClose}
+  return <Modal movable={false} portal labelledBy={heading} boxRef={box} testId="local-bot-ticket" busy={busy} closeOnBackdrop={false} onClose={onClose}
     className="team-return-modal plane-bot-intake-choosing local-bot-ticket" style={{ translate: `${offset.x}px ${offset.y}px` }}>
     <header className="local-bot-ticket-bar">
       <div className="local-bot-ticket-grip" tabIndex={0} aria-label="移动任务窗口" title="拖动移动，双击居中"
         onPointerDown={(event) => { if (event.button !== 0 || !event.isPrimary) return; event.currentTarget.setPointerCapture(event.pointerId); drag.current = { startX: event.clientX, startY: event.clientY, ...offset }; }}
-        onPointerMove={(event) => { const from = drag.current; if (from) move(from.x + event.clientX - from.startX, from.y + event.clientY - from.startY); }}
-        onLostPointerCapture={() => { drag.current = null; }} onDoubleClick={() => setOffset({ x: 0, y: 0 })}
+        onPointerMove={(event) => { const from = drag.current; if (from) from.next = move(from.x + event.clientX - from.startX, from.y + event.clientY - from.startY); }}
+        onLostPointerCapture={() => { if (drag.current?.next) saveDialogOffset(placementKey, drag.current.next); drag.current = null; }} onDoubleClick={resetPosition}
         onKeyDown={(event) => {
           const delta = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[event.key];
-          if (delta) { event.preventDefault(); move(offset.x + delta[0]!, offset.y + delta[1]!); }
-          if (event.key === "Home") { event.preventDefault(); setOffset({ x: 0, y: 0 }); }
+          if (delta) {
+            event.preventDefault();
+            const next = move(offset.x + delta[0]!, offset.y + delta[1]!);
+            if (next) saveDialogOffset(placementKey, next);
+          }
+          if (event.key === "Home") { event.preventDefault(); resetPosition(); }
         }}>
         <span className="local-bot-ticket-dots" aria-hidden="true" /><h2 id={heading}>创建任务</h2>
       </div>

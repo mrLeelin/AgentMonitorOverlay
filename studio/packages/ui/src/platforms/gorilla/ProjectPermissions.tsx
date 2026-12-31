@@ -1,3 +1,4 @@
+import { movableDialog } from "../../lib/dialogMove.js";
 import { useEffect, useId, useState } from "react";
 import { GORILLA_CHAT_READS, GORILLA_CHAT_WRITES, type GorillaChatRead, type GorillaChatWrite, type GorillaChatWriteMode, type GorillaProjectPermissions, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../../bots/BotAvatar.js";
@@ -226,7 +227,7 @@ export function ProjectPermissions({ projects, workspaces, peers, busy, onChange
 
     {active && <>
       <div className="gc-drawer-backdrop" onClick={() => setDrawerId(null)} />
-      <aside className="gc-drawer" role="dialog" aria-label={`${projectLabel(active.workspaceId)}权限`}>
+      <aside ref={movableDialog} className="gc-drawer" role="dialog" aria-label={`${projectLabel(active.workspaceId)}权限`}>
         <header className="gc-drawer-head">
           <div>
             <h3>{projectLabel(active.workspaceId)}</h3>

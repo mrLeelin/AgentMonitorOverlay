@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { workbenchEntries } from "../shell/entries.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { isCommon, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
@@ -196,11 +197,11 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
 
   return (
     <div className="modal-backdrop settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal settings-modal" role="dialog" aria-modal="true" aria-label="设置" style={size.style}>
+      <div ref={movableDialog} className="modal settings-modal" role="dialog" aria-modal="true" aria-label="设置" style={size.style}>
         <div className="settings-body">
           <div className="settings-sidebar">
             <div className="settings-sidebar-head">
-              <div className="settings-sidebar-title-row">
+              <div data-dialog-grip="" className="settings-sidebar-title-row">
                 <span className="settings-title" aria-hidden="true">设置</span>
                 {searching && <span className="settings-pill brand" aria-hidden="true">匹配 {results.length}</span>}
               </div>
@@ -313,7 +314,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
             </div>
           </div>
           <div className="settings-page" id="settings-page" role={activeMeta?.group === null ? "region" : page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
-            <header className="settings-page-head">
+            <header data-dialog-grip="" className="settings-page-head">
               <div className="settings-page-titles">
                 {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
                 <div className="settings-page-title-row">

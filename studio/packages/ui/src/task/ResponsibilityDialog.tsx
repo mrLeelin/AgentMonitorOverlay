@@ -87,7 +87,7 @@ export function ResponsibilityDialog({ project, description, graph, split, onBac
     aria-valuenow={frame[handle]} aria-valuemin={min} aria-valuemax={max} aria-valuetext={frame[handle] + " 像素"}
     title={"拖动或按方向键调整" + label + "，双击恢复默认"} {...grip(handle)} onKeyDown={e => keySize(e, handle)} onDoubleClick={() => reset(handle)}/>;
   const style = { left: x, top: y, width, height, "--rc-map": map + "px", "--rc-tree": tree + "px", "--rc-timeline": timeline + "px" } as CSSProperties;
-  return <Modal portal label="责任链" onClose={onClose} className="rc-modal" backdropClassName="rc-backdrop" testId="responsibility-dialog" boxRef={box} style={style}>
+  return <Modal movable={false} portal label="责任链" onClose={onClose} className="rc-modal" backdropClassName="rc-backdrop" testId="responsibility-dialog" boxRef={box} style={style}>
     <header className="rc-bar" {...grip("move")} onDoubleClick={e => { if (!(e.target as Element).closest("button")) maximize(!full); }}>
       <GitFork size={18}/><h2>{onBack ? "主控系统" : "责任链"}</h2>
       {!onBack && project && <span className="rc-project" title={project}><Folder size={15}/><span>{project}</span></span>}

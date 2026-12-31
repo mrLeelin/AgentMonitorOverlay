@@ -55,9 +55,9 @@ export function CreateTopicDialog({ link, workspaces, onClose, onCreate }: { lin
 
   return (
     <>
-      <Modal portal labelledBy="create-topic-title" className="create-dialog" backdropClassName="create-dialog-backdrop" style={size.style} busy={saving} testId="create-topic" onClose={onClose}
+      <Modal portal placementKey="create-topic" labelledBy="create-topic-title" className="create-dialog" backdropClassName="create-dialog-backdrop" style={size.style} busy={saving} testId="create-topic" onClose={onClose}
         onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <div className="create-dialog-head">
+        <div data-dialog-grip="" className="create-dialog-head">
           <h2 id="create-topic-title">新建专题</h2>
           <button type="button" className="create-dialog-close" aria-label="关闭" disabled={saving} onClick={onClose}><IconX /></button>
         </div>

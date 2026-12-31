@@ -38,10 +38,9 @@
 .mail-empty-filtered { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--border); font-size: 12px; color: var(--text-dim); }
 
 /* Decision requests (S5-04) */
-.decision-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-l); border: 1px solid var(--attention-border); background: var(--attention-bg); min-width: 0; }
-.decision-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.decision-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); min-width: 0; }
+.decision-card .decision-from { color: var(--text-dim); white-space: normal; overflow-wrap: anywhere; }
 .decision-from { min-width: 0; font-size: var(--fs-cap); font-weight: 600; color: var(--attention); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.decision-hint { flex: none; margin-left: auto; font-size: var(--fs-cap); color: var(--text-faint); }
 .decision-kind { flex: none; color: var(--text-dim); font-size: 11px; line-height: 18px; white-space: nowrap; }
 .decision-question { font-size: var(--fs-body); line-height: var(--lh); font-weight: 600; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Evidence under the question (2026-11-17): folded; opened, it scrolls on its own so the options stay in reach. */
@@ -51,12 +50,31 @@
 .decision-detail[open] > summary { margin-bottom: 6px; }
 .decision-detail-body { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg); overflow-wrap: anywhere; }
 /* Options: whole rows with a number, long text wraps (agents write sentences, not words). */
-.decision-options { display: flex; flex-direction: column; gap: 4px; }
-.decision-option { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--attention-border); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.5; text-align: left; cursor: pointer; }
-.decision-option:hover:not(:disabled) { border-color: var(--attention); background: var(--panel-raised); }
-.decision-option:disabled { opacity: 0.6; cursor: default; }
-.decision-num { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: var(--r-s); background: var(--attention-bg); color: var(--attention); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
-.decision-option-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.decision-card .decision-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-dim); font-size: var(--fs-cap); }
+.decision-card .decision-context > span { margin-inline-start: auto; }
+.decision-card .decision-detail[open] { flex-basis: 100%; }
+.decision-card .decision-detail-body { border-radius: 8px; }
+.decision-card .decision-detail > summary { width: fit-content; }
+.decision-card .decision-detail > summary:hover { color: var(--text); }
+.decision-card .decision-options { display: flex; flex-direction: column; gap: 7px; }
+.decision-card .decision-option-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.decision-card .decision-option { display: flex; width: 100%; font: inherit; font-size: var(--fs-sm); cursor: pointer; text-align: left; color: var(--text); align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-raised); }
+.decision-card .decision-num { flex: none; font-weight: 600; text-align: center; font-size: var(--fs-cap); width: 20px; height: 20px; line-height: 20px; border-radius: 5px; background: var(--chip); color: var(--text-dim); }
+.decision-card .decision-option svg { flex: none; margin-inline-start: auto; color: var(--text-dim); }
+.decision-card .decision-option:is(:hover, :focus-visible):enabled svg { color: var(--primary); }
+.decision-card .decision-option:is(:hover, :focus-visible):enabled { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 7%, var(--panel)); }
+.decision-card .decision-option:is(:hover, :focus-visible):enabled .decision-num { color: var(--on-primary); background: var(--action-fill); }
+.decision-card .decision-answer :is(.field, button) { min-height: 36px; border-radius: 8px; }
+.decision-card .decision-answer .field::placeholder { color: var(--text-dim); opacity: 1; }
+.decision-card .decision-caption { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; margin-top: -4px; color: var(--text-dim); font-size: var(--fs-cap); }
+.decision-card .decision-option:disabled { opacity: .6; cursor: default; }
+.decision-card .decision-answer { align-items: center; gap: 10px; }
+.decision-card .decision-answer button { padding-inline: 16px; }
+.decision-card .decision-answer button:enabled { color: var(--on-primary); background: var(--action-fill); border-color: transparent; }
+.decision-card .decision-answer button:enabled:hover { background: var(--action-fill-hover); }
+.employee-detail .decision-card { padding: 12px; gap: 9px; }
+.employee-detail .decision-option { padding: 8px; gap: 7px; }
+.employee-detail .decision-answer button { padding-inline: 10px; }
 .decision-answer { display: flex; gap: 6px; }
 .decision-answer .field { flex: 1; min-width: 0; }
 /* Compact pending rows; the question/options are in the shared popup over the conversation. */

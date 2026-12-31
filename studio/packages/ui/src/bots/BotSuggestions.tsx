@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { BotSuggestion, StudioBot } from "@amo-studio/protocol";
@@ -125,6 +126,7 @@ export function BotSuggestionSection({
   const [expanded, setExpanded] = useState(false);
   const [resizing, setResizing] = useState<"w" | "h" | "both" | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(cardRef, !expanded);
 
   const activeIndex = activeId ? rows.findIndex((entry) => entry.id === activeId) : -1;
   const active = activeIndex >= 0 ? rows[activeIndex]! : null;
@@ -280,7 +282,7 @@ export function BotSuggestionSection({
         onMouseDown={(event) => { if (event.target === event.currentTarget) setActiveId(null); }}
       >
         <div
-          ref={cardRef}
+          ref={movableRef}
           role="dialog"
           aria-label={active.title}
           className={`bot-suggestion-popover${resizing ? ` is-resizing-${resizing}` : ""}`}

@@ -775,7 +775,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     {selected && dialog?.mode === "details" && <Modal portal backdropClassName={showSparse ? "confirm-backdrop wt-sparse-layer" : "confirm-backdrop"}
       className={showSparse ? "confirm-modal wt-sparse-dialog" : "confirm-modal"} busy={working}
       label="工作树详情" onClose={() => setDialog(undefined)}>
-      {showSparse ? <div className="wt-sparse-modal-head">
+      {showSparse ? <div data-dialog-grip="" className="wt-sparse-modal-head">
         <div className="wt-sparse-modal-lead">
           <span className="sparse-head-badge" aria-hidden="true"><GitBranch size={16} /></span>
           <div className="sparse-header-titles">

@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { IndependentToolUpdate } from "../settings/ToolUpdate.js";
 import { createPortal as renderUpdateDialog } from "react-dom";
 import { GIT_RANGES, type GitChangedFile, type GitCommitChanges, type GitRange, type GitStatus } from "@amo-studio/protocol";
@@ -37,7 +38,7 @@ function ReviewerUpdates() {
   return <>
     <button type="button" className="btn-ghost small" onClick={() => setOpen(true)}>版本更新</button>
     {open && renderUpdateDialog(<dialog className="tool-update-dialog" aria-label="Reviewer 版本更新" onClose={() => setOpen(false)}
-      ref={el => { if (el && !el.open) el.showModal(); }}>
+      ref={el => { if (el && !el.open) el.showModal(); return movableDialog(el); }}>
       <IndependentToolUpdate />
       <div className="version-flex"><span className="spacer" /><button className="btn-ghost small" onClick={() => setOpen(false)}>关闭</button></div>
     </dialog>, document.body)}

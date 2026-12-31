@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ITEM_LABEL, needsYou, toPanorama, type ItemStatus, type PanoramaData, type PanoramaDoc, type PanoramaInput, type PanoramaItem } from "./datalayer.js";
 import { DEFAULT_THEME, type PanoramaTheme } from "./themes.js";
@@ -263,8 +264,8 @@ function PanoramaWindow({ item, from, laneTitle, next, onOpenTask, onClose }: { 
   const forkRound = item.forkFrom ? (from?.round ?? 0) : undefined;
   const need = item.status === "needs_you";
   return (
-    <div className={`pn-win${need ? " need" : ""}`} role="dialog" aria-label={`#${item.num} ${item.title}`} data-testid="panorama-window" style={{ width: WIN_W }}>
-      <div className="pn-bar">
+    <div ref={movableDialog} className={`pn-win${need ? " need" : ""}`} role="dialog" aria-label={`#${item.num} ${item.title}`} data-testid="panorama-window" style={{ width: WIN_W }}>
+      <div data-dialog-grip="" className="pn-bar">
         <span>#{item.num} · {item.round !== null ? `第 ${item.round} 轮` : item.ref.how === "fork" ? "分支会话" : "分支"}</span>
         <span className="pn-st">
           {SYM[item.status]} {item.ref.statusLabel}
@@ -316,8 +317,8 @@ function PanoramaWindow({ item, from, laneTitle, next, onOpenTask, onClose }: { 
 function PointWindow({ item, of, where, next, onOpenTask, onClose }: { item: PanoramaItem; of: PanoramaItem | undefined; where: string; next: (() => void) | null; onOpenTask: (() => void) | null; onClose(): void }) {
   const need = item.status === "needs_you";
   return (
-    <div className={`pn-win${need ? " need" : ""}`} role="dialog" aria-label={`${ITEM_LABEL[item.type]} ${item.title}`} data-testid="panorama-point" style={{ width: WIN_W }}>
-      <div className="pn-bar">
+    <div ref={movableDialog} className={`pn-win${need ? " need" : ""}`} role="dialog" aria-label={`${ITEM_LABEL[item.type]} ${item.title}`} data-testid="panorama-point" style={{ width: WIN_W }}>
+      <div data-dialog-grip="" className="pn-bar">
         <span>{ITEM_LABEL[item.type]}</span>
         <span className="pn-st">
           {SYM[item.status]} {need ? "等你" : item.summary}
@@ -361,8 +362,8 @@ function PointWindow({ item, of, where, next, onOpenTask, onClose }: { item: Pan
 /** 0.3: the popup of a document on a topic's shelf: its first lines (the preview has no way to open it in full yet). */
 function DocWindow({ doc, topic, projects, onClose }: { doc: PanoramaDoc; topic: string; projects: string[]; onClose(): void }) {
   return (
-    <div className="pn-win" role="dialog" aria-label={doc.title} data-testid="panorama-doc" style={{ width: WIN_W }}>
-      <div className="pn-bar">
+    <div ref={movableDialog} className="pn-win" role="dialog" aria-label={doc.title} data-testid="panorama-doc" style={{ width: WIN_W }}>
+      <div data-dialog-grip="" className="pn-bar">
         <span>{doc.kind === "spec" ? "专题规范" : "专题文档"}</span>
         <span className="pn-st">更新 {timeText(doc.updatedAt)}</span>
         <button type="button" className="pn-x" onClick={onClose} title="Esc">

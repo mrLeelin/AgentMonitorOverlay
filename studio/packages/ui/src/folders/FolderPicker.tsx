@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { FolderListing, FolderResult } from "../host/client.js";
@@ -205,8 +206,8 @@ export function FolderPicker({ start, onDone, allowTypedPath }: { start: string 
         }
       }}
     >
-      <div className="folder-picker" role="dialog" aria-modal="true" aria-label="选择文件夹" data-testid="folder-picker">
-        <div className="folder-picker-head">
+      <div ref={movableDialog} className="folder-picker" role="dialog" aria-modal="true" aria-label="选择文件夹" data-testid="folder-picker">
+        <div data-dialog-grip="" className="folder-picker-head">
           <span className="modal-title">选择文件夹</span>
           <div className="folder-drives" role="group" aria-label="磁盘">
             {drives.map((d) => (

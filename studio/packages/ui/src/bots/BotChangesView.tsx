@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isCommon, type Session, type SessionItem, type Workspace } from "@amo-studio/protocol";
 import { IconChevronDown, IconOpenWindow } from "../chat/icons.js";
@@ -163,7 +164,7 @@ export function BotChangesView({ link, session, summary, workspaces, variant, on
   return (
     <div className={`bot-changes-view is-${variant}`} data-testid={`bot-changes-${variant}`}>
       {variant === "popover" && (
-        <div className="bot-changes-head">
+        <div data-dialog-grip="" className="bot-changes-head">
           <span className="bot-changes-title">
             <IconDiffFile />
             <span>会话改动</span>
@@ -445,7 +446,7 @@ export function BotReviewCapsule({
       </button>
 
       {open && (
-        <div className="bot-review-popover" role="dialog" aria-label="机器人改动速览" data-testid="bot-review-popover">
+        <div ref={movableDialog} className="bot-review-popover" role="dialog" aria-label="机器人改动速览" data-testid="bot-review-popover">
           <BotChangesView
             link={link}
             session={session}

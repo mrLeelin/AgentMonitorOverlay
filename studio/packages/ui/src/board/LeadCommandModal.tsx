@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ModelProfile, ProfileChoices, Task } from "@amo-studio/protocol";
 import { relativeTime } from "../lib/status.js";
@@ -50,6 +51,7 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
 
   const scrimRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(modalRef);
   const flightLayerRef = useRef<HTMLDivElement>(null);
   const openFlightRef = useRef<FlightController | null>(null);
   const closeFlightRef = useRef<CloseFlightController | null>(null);
@@ -216,7 +218,7 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
   return (
     <div className={`lead-cmd-backdrop${closing ? " is-closing" : ""}`} data-testid="lead-command-modal" data-motion-state={closing ? "closing" : "open"} role="dialog" aria-modal="true" aria-label={`总主控指挥舱：${summary.root.title || "未命名任务"}`}>
       <div ref={scrimRef} className="lead-cmd-scrim" onClick={requestClose} />
-      <div ref={modalRef} className="lead-cmd-modal" onClick={(e) => e.stopPropagation()}>
+      <div ref={movableRef} className="lead-cmd-modal" onClick={(e) => e.stopPropagation()}>
         <header className="lead-cmd-head">
           <div className="lead-cmd-head-top">
             <div className="lead-cmd-title-group">

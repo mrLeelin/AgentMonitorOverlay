@@ -1,5 +1,6 @@
-import { useEffect, useRef, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { movableDialog } from "./dialogMove.js";
 
 // One dialog shell (2026-11-04, plans/done/cleanup-2026-11.md 第 7 步): some twenty dialogs wrote the backdrop and Escape out by
 // hand, some with Escape on the backdrop (only while focus was inside), some on the window (closing the dialog under
@@ -30,6 +31,8 @@ export function Modal({
   onBackdrop,
   portal = false,
   boxRef,
+  movable = true,
+  placementKey,
   onSubmit,
   onKeyDown,
   onClose,
@@ -54,6 +57,10 @@ export function Modal({
   /** Into document.body (a dialog opened from inside another view's stacking context). */
   portal?: boolean;
   boxRef?: RefObject<HTMLElement | null>;
+  /** Disable while maximized or when the window already manages its own position. */
+  movable?: boolean;
+  /** Stable identity for different dialogs sharing the same layout classes. */
+  placementKey?: string;
   /** The dialog is a form (编辑项目…): Enter in a field submits it. */
   onSubmit?: (e: FormEvent<HTMLFormElement>) => void;
   /** The dialog's own keys (QuickCommit's 1 / 2); Escape is taken first. */
@@ -63,6 +70,7 @@ export function Modal({
 }) {
   const own = useRef<HTMLElement>(null);
   const box = boxRef ?? own;
+  useLayoutEffect(() => movable ? movableDialog(box.current, placementKey) : undefined, [box, movable, placementKey]);
   const close = useRef(() => undefined as void);
   close.current = () => {
     if (!busy) onClose();

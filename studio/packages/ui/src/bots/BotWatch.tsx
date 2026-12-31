@@ -122,7 +122,7 @@ function Guard({ watch, bot, rows, onTask }: { watch: Watch; bot: StudioBot; row
       {world && <WatchTrail world={world} rows={related} bot={bot} />}
     </>}
     {open && <Modal portal label={heading} className="bot-watch-detail" onClose={() => setOpen(false)} testId="bot-watch-detail">
-      <div className="bot-watch-head"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={32} /><strong>{heading}</strong>
+      <div data-dialog-grip="" className="bot-watch-head"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={32} /><strong>{heading}</strong>
         <button className="btn-ghost small" type="button" onClick={() => setOpen(false)}>关闭</button></div>
       <div className="bot-watch-filter">
         <button type="button" aria-pressed={!onlyRelated} onClick={() => setRelated(false)}>专题任务 {rows.length}</button>

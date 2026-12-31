@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "../settings/useSettings.js";
 import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, modelExecution, sessionExecutionMode, type TaskExecutionMode } from "@amo-studio/protocol";
@@ -141,8 +142,8 @@ export function QuickStart({
 
   return (
     <div className="quick-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="quick" role="dialog" aria-label="快速新任务">
-        <div className="quick-in">
+      <div ref={movableDialog} className="quick" role="dialog" aria-label="快速新任务">
+        <div data-dialog-grip="" className="quick-in">
           <span className="quick-spark" aria-hidden="true">
             ✳
           </span>

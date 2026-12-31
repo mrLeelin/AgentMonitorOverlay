@@ -525,7 +525,8 @@
 @keyframes nav-rail-dock-in { from { opacity: 0; transform: translateY(-50%) translateX(-6px); } to { opacity: 1; transform: translateY(-50%) translateX(0); } }
 @keyframes nav-rail-drawer-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
 /* 收起态机器人名称提示：V10 Dock 药丸 + Alt 全员亮牌 & V3 悬停浮层抽屉（2026-12-16 用户定，可在皮肤设置切换） */
-.nav-rail-dock-layer { position: fixed; inset: 0; pointer-events: none; z-index: 65; }
+/* 只有名牌本身遮挡页面，空容器铺满窗口会让原生看板误判整页被覆盖。 */
+.nav-rail-dock-layer { position: fixed; inset: 0 auto auto 0; pointer-events: none; z-index: 65; }
 .nav-rail-dock-pill {
   position: fixed; transform: translateY(-50%);
   display: inline-flex; flex-direction: column; justify-content: center;

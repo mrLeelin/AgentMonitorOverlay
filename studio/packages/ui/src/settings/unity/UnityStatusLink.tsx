@@ -1,3 +1,4 @@
+import { useMovableRef } from "../../lib/dialogMove.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Box, Pause, RefreshCw, Unplug } from "lucide-react";
 import type { UnityConsole, UnityControl, UnitySummary, Workspace } from "@amo-studio/protocol";
@@ -347,6 +348,7 @@ function UnityQuickPopover({
   children: ReactNode;
 }) {
   const box = useRef<HTMLElement>(null);
+  const movableRef = useMovableRef(box);
   useMenuDismiss(box, onClose, { trigger: trigger ?? undefined });
   const style = {
     left: anchor.left,
@@ -355,7 +357,7 @@ function UnityQuickPopover({
   } as CSSProperties;
   return (
     <section
-      ref={box}
+      ref={movableRef}
       className="usage-panel-nav usage-rail-popover unity-quick-popover"
       role="dialog"
       aria-label="后台 Unity 快捷状态"

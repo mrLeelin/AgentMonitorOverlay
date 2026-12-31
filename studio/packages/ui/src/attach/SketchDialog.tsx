@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ComposerToolIcon } from "./ComposerToolIcon.js";
@@ -28,6 +29,7 @@ const offset = (from: Point, to: Point): Point => ({ x: to.x - from.x, y: to.y -
 
 export function SketchDialog({ onClose, onAttach }: { onClose(): void; onAttach(file: File): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const movableRef = useMovableRef(dialog);
   const canvas = useRef<HTMLCanvasElement>(null);
   const nextId = useRef(0);
   const gesture = useRef<Gesture | null>(null);
@@ -233,7 +235,7 @@ export function SketchDialog({ onClose, onAttach }: { onClose(): void; onAttach(
   const toolSize = erasing ? eraserSize : size;
 
   return createPortal(
-    <dialog ref={dialog} className="composer-sketch" aria-label="绘图" onKeyDown={keys} onKeyUp={shiftShape} onCancel={(event) => {
+    <dialog ref={movableRef} className="composer-sketch" aria-label="绘图" onKeyDown={keys} onKeyUp={shiftShape} onCancel={(event) => {
       event.preventDefault();
       if (writing) setWriting(null);
       else if (showShapes) setShowShapes(false);

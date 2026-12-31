@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { IndependentToolUpdate } from "../settings/ToolUpdate.js";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { DEFAULT_SCRATCHPAD_SHORTCUT, SCRATCHPAD_MAX_PAGES, TODO_KEEP_CHOICES, type TodoView } from "@amo-studio/protocol";
@@ -396,7 +397,7 @@ function MoveDialog({ from, to, busy, error, onCancel, onConfirm }: { from: stri
   const [move, setMove] = useState(true);
   return (
     <div className="ns-scrim" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="ns-dialog" role="dialog" aria-label="更换工作文件夹" data-testid="ns-move">
+      <div ref={movableDialog} className="ns-dialog" role="dialog" aria-label="更换工作文件夹" data-testid="ns-move">
         <header className="pad-head">
           <span className="pad-name">更换工作文件夹</span>
           <span className="spacer" />

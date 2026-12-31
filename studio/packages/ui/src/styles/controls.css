@@ -8,6 +8,19 @@
  */
 
 /* Buttons, the text field and the form's error line (were in shell/shell.css) */
+input.worktree-switch[type="checkbox"] {
+  appearance: none; position: relative; flex: none; inline-size: 34px; block-size: 20px; margin: 0; border: 1px solid var(--border-strong);
+  border-radius: 12px; background: var(--chip); color: var(--text-dim); cursor: pointer;
+}
+input.worktree-switch[type="checkbox"]::before { content: ""; position: absolute; inset: 2px auto auto 2px; width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+input.worktree-switch[type="checkbox"]:checked { background: var(--action-fill); border-color: transparent; color: var(--on-primary); }
+input.worktree-switch[type="checkbox"]:checked::before { transform: translateX(14px); }
+input.worktree-switch[type="checkbox"]:disabled { cursor: default; opacity: .65; }
+@media (forced-colors: active) {
+  input.worktree-switch[type="checkbox"] { appearance: auto; inline-size: 18px; block-size: 18px; }
+  input.worktree-switch[type="checkbox"]::before { content: none; }
+}
+
 .btn-primary {
   height: var(--ctl); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: 1px solid var(--primary);
   background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: var(--fs-sm);

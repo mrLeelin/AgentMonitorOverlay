@@ -1,3 +1,4 @@
+import { movableDialog } from "../../lib/dialogMove.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isCommon, manualAssignment, type BotAutoIntake, type GorillaRobotStatus, type IntakeAssignment, type IntakeCenter, type IntakeCenterView, type IntakeScope, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, type BoardReplySettings } from "@amo-studio/protocol";
@@ -608,7 +609,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
 
     {activeScope && activeAssignment && <>
       <div className="gc-drawer-backdrop" onClick={() => setDrawerId(null)} />
-      <aside className="gc-drawer intake-drawer" role="dialog" aria-label={`配置 ${scopeSummary(activeScope)}`}>
+      <aside ref={movableDialog} className="gc-drawer intake-drawer" role="dialog" aria-label={`配置 ${scopeSummary(activeScope)}`}>
         <header className="gc-drawer-head">
           <div>
             <h3>{scopeSummary(activeScope)}</h3>

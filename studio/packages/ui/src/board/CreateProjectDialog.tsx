@@ -73,9 +73,9 @@ export function CreateProjectDialog({ link, onClose, onCreate }: { link: HostLin
   }
 
   return (
-    <Modal portal labelledBy="create-project-title" className="create-dialog" backdropClassName="create-dialog-backdrop" style={size.style} busy={busy} onClose={onClose}
+    <Modal portal placementKey="create-project" labelledBy="create-project-title" className="create-dialog" backdropClassName="create-dialog-backdrop" style={size.style} busy={busy} onClose={onClose}
       onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <div className="create-dialog-head">
+      <div data-dialog-grip="" className="create-dialog-head">
         <h2 id="create-project-title">新建项目</h2>
         <button type="button" className="create-dialog-close" aria-label="关闭" disabled={busy} onClick={onClose}><IconX /></button>
       </div>

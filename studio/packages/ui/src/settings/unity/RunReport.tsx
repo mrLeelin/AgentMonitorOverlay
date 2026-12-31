@@ -1,3 +1,4 @@
+import { useMovableRef } from "../../lib/dialogMove.js";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Columns2, Download, Maximize2, X } from "lucide-react";
 import type { UnityCheckState, UnityConsoleRun, UnityRunDetail, UnityRunReport } from "@amo-studio/protocol";
@@ -100,6 +101,7 @@ export function RunPictures({ link, taskId, runId, pictures, gallery }: {
   const [pinned, setPinned] = useState<number>();
   const [broken, setBroken] = useState<number[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
+  const movableRef = useMovableRef(dialog);
   const src = (i: number) => artifact(link, taskId, runId, "picture-" + i);
   const current = pictures[index];
   if (!current) return null;
@@ -143,7 +145,7 @@ export function RunPictures({ link, taskId, runId, pictures, gallery }: {
         <span>{picture.label}<Maximize2 size={12} aria-hidden /></span>
       </button>)}
     </div>
-    <dialog className="uv-picture-dialog" aria-label="查看运行图片" ref={dialog} onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}
+    <dialog className="uv-picture-dialog" aria-label="查看运行图片" ref={movableRef} onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}
       onKeyDown={e => {
         e.stopPropagation();
         if (e.key === "Escape") { e.preventDefault(); dialog.current?.close(); }
@@ -151,7 +153,7 @@ export function RunPictures({ link, taskId, runId, pictures, gallery }: {
         if (e.key === "ArrowLeft") shift(-1);
       }}>
       <div className="uv-image-shell">
-        <div><strong>{pinned === undefined ? current.label : navigate ? "固定左图，左右方向键切换右图" : "并排对比"}</strong>
+        <div data-dialog-grip=""><strong>{pinned === undefined ? current.label : navigate ? "固定左图，左右方向键切换右图" : "并排对比"}</strong>
           {pictures.length > 1 && <button type="button" className="uv-compare" onClick={toggleCompare} aria-pressed={pinned !== undefined}>{pinned === undefined ? "并排对比" : "返回单图"}</button>}
           <span>{index + 1} / {pictures.length}</span>
           <a href={src(index)} download={current.label} aria-label={pinned === undefined ? "保存原图" : "保存右图"} title={pinned === undefined ? "保存原图" : "保存右图"}><Download size={18} aria-hidden /></a>

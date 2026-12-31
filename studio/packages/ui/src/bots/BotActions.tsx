@@ -85,7 +85,7 @@ function ActionDialog({ action, onClose, ...props }: Props & { action: BotAction
   const size = useDialogSize(`amo.botAction.size.${layout ? "brief." + layout : mode}.v2`, station ? 560 : 380, station ? 410 : 300, true);
   const title = station ? "机器人工位 · " + (bot?.name ?? "") : titles[action.number] || "机器人操作";
   const dialogClass = ["bot-action", `bot-action--${mode}`, station ? "station-dialog" : "brief-" + layout, full ? "is-full" : "", size.customized ? "is-resized" : "", size.resizing ? "is-resizing" : ""].filter(Boolean).join(" ");
-  function reset() { setFull(false); size.reset(); move.reset(); }
+  function reset() { setFull(false); size.reset(); if (station) move.reset(); }
   function header(navigation?: ReactNode) {
     return <header className="bot-action-head" {...(station && !full ? move.handle : {})} onDoubleClick={event => { if (station && !(event.target as Element).closest("button")) reset(); }}>
       {!station && bot && action.ids.length === 1 ? <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={36} /> : <Bot className="station-icon" aria-hidden="true" />}
@@ -96,12 +96,12 @@ function ActionDialog({ action, onClose, ...props }: Props & { action: BotAction
         {station && <button className="bot-icon-button" type="button" aria-label={full ? "还原" : "最大化"} title={full ? "还原" : "最大化"} onClick={() => setFull(!full)}>
           {full ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
         </button>}
-        {(size.customized || move.moved) && <button className="bot-icon-button" type="button" aria-label="恢复默认大小" title="恢复默认大小" onClick={reset}><IconResetSize /></button>}
+        {(size.customized || (station && move.moved)) && <button className="bot-icon-button" type="button" aria-label="恢复默认大小" title="恢复默认大小" onClick={reset}><IconResetSize /></button>}
         <button className="bot-icon-button" type="button" aria-label="关闭" disabled={busy} onClick={close}><IconX /></button>
       </div>
     </header>;
   }
-  return <Modal portal testId="bot-action" className={dialogClass} style={station ? { ...size.style, ...move.style } : size.style} backdropClassName={station ? "bot-action-layer station-layer" : "bot-action-layer"} label={title} onClose={close} busy={busy}>
+  return <Modal movable={!station} portal testId="bot-action" className={dialogClass} style={station ? { ...size.style, ...move.style } : size.style} backdropClassName={station ? "bot-action-layer station-layer" : "bot-action-layer"} label={title} onClose={close} busy={busy}>
     {(!station || !bot) && header()}
     {confirmation}
     <div ref={body} className="bot-action-body">

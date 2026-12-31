@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, Box, ChevronRight, Clock, Hourglass, Play, RotateCcw, X, Zap } from "lucide-react";
 import type { ResourceQueueEntry as Entry } from "@amo-studio/protocol";
@@ -138,6 +139,7 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
   target: Entry; entries: Entry[]; link: HostLink; close(): void; reload(): void; onOpenTask?: (entry: Entry) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const movableRef = useMovableRef(ref);
   const [selectedGroup, setSelectedGroup] = useState(() => JSON.stringify([target.provider, target.resourceId]));
   const [busy, setBusy] = useState<{ id: string; action: "retry" | "cancel" } | null>(null);
   const [error, setError] = useState("");
@@ -187,10 +189,10 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
     } finally { reload(); setBusy(null); }
   };
   const isTarget = (e: Entry) => e.provider === target.provider && e.resourceId === target.resourceId && e.sessionId === target.sessionId;
-  return <dialog ref={ref} className="rq-dialog" aria-label={title} data-testid="resource-dialog"
+  return <dialog ref={movableRef} className="rq-dialog" aria-label={title} data-testid="resource-dialog"
     onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="rq-modal">
-      <div className="rq-heading">
+      <div data-dialog-grip="" className="rq-heading">
         <div className="rq-head-text">
           <div className="rq-head-title">
             <Box size={18}/>

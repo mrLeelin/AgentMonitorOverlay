@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { SendHorizontal } from "lucide-react";
 import { answerValues, type CollaborationDecisionTarget, type DecisionRequest, type QuestionReply, type SessionItem, type Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { keepWhere, useLiveResource } from "../host/live.js";
@@ -75,6 +76,7 @@ export function DecisionCard({
   decision,
   sessionTitle,
   className = "decision-card",
+  workOrder = false,
   checking = false,
   onAnswer,
 }: {
@@ -82,6 +84,7 @@ export function DecisionCard({
   decision: DecisionRequest;
   sessionTitle?: string;
   className?: string;
+  workOrder?: boolean;
   checking?: boolean;
   onAnswer?(value: string): Promise<void>;
 }) {
@@ -102,13 +105,13 @@ export function DecisionCard({
   };
   return (
     <div className={className} data-testid="decision-card">
-      <div className="decision-head">
-        <span className="decision-from">{decision.audience === "plane-requester" ? decisionAudienceLabel(decision) : sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}</span>
-        <span className="decision-kind">AMO MCP · 非阻断</span>
-        <span className="decision-hint">回答会作为留言发回</span>
-      </div>
+      {(!workOrder || decision.audience === "plane-requester") && <span className="decision-from">
+        {decision.audience === "plane-requester" ? decisionAudienceLabel(decision) : sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}
+      </span>}
       <div className="decision-question">{decision.question}</div>
-      <DecisionDetail detail={decision.detail} />
+      {decision.options.length > 0
+        ? <div className="decision-context"><DecisionDetail detail={decision.detail} /><span>点击选项直接发送</span></div>
+        : <DecisionDetail detail={decision.detail} />}
       {decision.options.length > 0 && (
         <div className="decision-options" role="group" aria-label="选项">
           {decision.options.map((o, i) => (
@@ -117,6 +120,7 @@ export function DecisionCard({
                 {i + 1}
               </span>
               <span className="decision-option-text">{o}</span>
+              <SendHorizontal size={15} strokeWidth={1.7} aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -128,11 +132,12 @@ export function DecisionCard({
           void answer(text);
         }}
       >
-        <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="或者写下你的决定" aria-label="决定" disabled={busy || checking} />
+        <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder={decision.options.length ? "或输入其他答复" : "输入答复"} aria-label="决定" disabled={busy || checking} />
         <button type="submit" className="btn-ghost small" disabled={busy || checking || !text.trim()}>
           回答
         </button>
       </form>
+      <div className="decision-caption"><span>回答会作为留言发回</span><span>AMO MCP · 非阻断</span></div>
       {error && (
         <span className="form-error" role="alert">
           {error}

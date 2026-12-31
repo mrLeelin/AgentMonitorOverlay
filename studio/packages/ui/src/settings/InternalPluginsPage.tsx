@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InternalPluginChange, InternalPluginStatus } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -452,8 +453,8 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
 
   return (
     <div className="ip-drawer-backdrop" onClick={onClose} data-testid="internal-plugin-drawer-backdrop">
-      <aside className="ip-drawer" aria-label={`${plugin.name} 详情与配置`} data-testid="internal-plugin-drawer" onClick={e => e.stopPropagation()}>
-        <div className="ip-drawer-head">
+      <aside ref={movableDialog} className="ip-drawer" aria-label={`${plugin.name} 详情与配置`} data-testid="internal-plugin-drawer" onClick={e => e.stopPropagation()}>
+        <div data-dialog-grip="" className="ip-drawer-head">
           <div className="ip-card-identity">
             <SettingIconBadge icon={visual.icon} tone={visual.tone} size="lg" />
             <div className="ip-card-titles">

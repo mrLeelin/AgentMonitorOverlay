@@ -77,7 +77,7 @@ function TestImage({ step }: { step: UnitySelfTest["steps"][number] }) {
       <img src={image} alt={name} onError={() => mark(image)} />
     </button>
     {expanded && <Modal portal label={name} className="uv-self-viewer" backdropClassName="confirm-backdrop" onClose={() => show(false)}>
-      <div className="uv-section-title"><strong>{name}</strong><button type="button" className="btn-ghost small" aria-label="关闭截图" onClick={() => show(false)}><X size={15} /></button></div>
+      <div data-dialog-grip="" className="uv-section-title"><strong>{name}</strong><button type="button" className="btn-ghost small" aria-label="关闭截图" onClick={() => show(false)}><X size={15} /></button></div>
       <img src={image} alt={name} />
     </Modal>}
   </>;

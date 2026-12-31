@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Blocks, Bug, ChevronDown, CircleDot, ClipboardCheck, CodeXml, Ellipsis, Files, FileSearch, Gauge, GitPullRequest, Inbox, LibraryBig, PanelsTopLeft, Plus, Sparkles, Star } from "lucide-react";
 import {
@@ -68,13 +69,14 @@ function routeBotIssue(bot: StudioBot | undefined, profiles: readonly ModelProfi
 function showModelDialog(dialog: HTMLDialogElement | null) {
   if (!dialog) return;
   dialog.showModal();
-  return () => dialog.close();
+  const detach = movableDialog(dialog);
+  return () => { detach?.(); dialog.close(); };
 }
 
 function Panel({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
   return <dialog className="rg-modal rg-panel" ref={showModelDialog} aria-label={title} closedby="any"
     onKeyDown={e => e.stopPropagation()} onClose={e => { if (!e.currentTarget.open) close(); }}>
-    <div className="rg-modal-head">
+    <div data-dialog-grip="" className="rg-modal-head">
       <h3>{title}</h3>
       <button type="button" className="btn-ghost small" aria-label="关闭" onClick={close}><IconX /></button>
     </div>
@@ -593,7 +595,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
           onKeyDown={(e) => e.stopPropagation()}
           onClose={(e) => { if (!e.currentTarget.open) setModelDialogLaneId(null); }}>
           <div className="rg-modal-content">
-            <div className="rg-modal-head">
+            <div data-dialog-grip="" className="rg-modal-head">
               <h3 id="rg-model-dialog-title">选择模型</h3>
               <button type="button" className="btn-ghost small" aria-label="关闭模型选择" onClick={() => setModelDialogLaneId(null)}><IconX /></button>
             </div>

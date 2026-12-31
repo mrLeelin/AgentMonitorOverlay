@@ -1,3 +1,4 @@
+import { movableDialog } from "../../lib/dialogMove.js";
 import { shellColor } from "./robot.js";
 import { bays, seatsPerBay } from "./floor.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -274,8 +275,8 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
       </div>
     </>}
     {(person||drawer)&&<><div className="ro-mask" onClick={close}/>
-      <aside className="ro-panel" role="dialog" aria-label={person?"机器人工位":"团队与工位"}>
-        <div className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"团队与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
+      <aside ref={movableDialog} className="ro-panel" role="dialog" aria-label={person?"机器人工位":"团队与工位"}>
+        <div data-dialog-grip="" className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"团队与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
         {person?<><h2>{face(person,38)}{person.name}<small>{statusLabels[directory.get(person.id)!.status]}</small></h2>
           <p>{person.purpose||"暂无职责说明"}</p>
           <TaskModelPill model={modelBadge({profileId:person.profileId,options:{model:person.model??undefined,effort:person.effort??undefined,fast:person.fast??undefined}},state.profiles)}/>

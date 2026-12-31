@@ -515,6 +515,7 @@ export function DutyDialog({
 
   return (
     <Modal
+      movable={!maximized}
       portal
       boxRef={boxRef}
       style={dialogStyle}
@@ -533,7 +534,7 @@ export function DutyDialog({
         </svg>
       </div>
 
-      <div className="duty-dialog-head">
+      <div data-dialog-grip="" className="duty-dialog-head">
         <div className="duty-dialog-head-left">
           <span className="modal-title">值守</span>
           {duty && <span className="duty-dialog-count">{enabledCount} / {entries.length} 开启</span>}

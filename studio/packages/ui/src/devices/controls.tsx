@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronRight, LoaderCircle, X, type LucideIcon } from "lucide-react";
 import type { DeviceSession } from "@amo-studio/protocol";
@@ -22,6 +23,7 @@ export function Empty({icon:Icon,title,hint,children}:{icon:LucideIcon;title:str
 }
 export function Sheet({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
   const dialog=useRef<HTMLDialogElement>(null);
+  const movableRef = useMovableRef(dialog);
   const onClose=useRef(close); onClose.current=close;
   useEffect(()=>{
     const el=dialog.current!;
@@ -30,8 +32,8 @@ export function Sheet({title,close,children}:{title:string;close:()=>void;childr
     window.addEventListener("studio-back",handler,true);
     return ()=>{el.close();window.removeEventListener("studio-back",handler,true);};
   },[]);
-  return <dialog ref={dialog} aria-label={title} className="rw-sheet" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===e.currentTarget)close();}}>
-    <section><header><h2>{title}</h2><IconButton name="关闭" icon={X} onClick={close}/></header>{children}</section>
+  return <dialog ref={movableRef} aria-label={title} className="rw-sheet" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===e.currentTarget)close();}}>
+    <section><header data-dialog-grip=""><h2>{title}</h2><IconButton name="关闭" icon={X} onClick={close}/></header>{children}</section>
   </dialog>;
 }
 export function Row({icon:Icon,title,sub,action,value,danger=false}:{icon:LucideIcon;title:string;sub?:ReactNode;action?:()=>void;value?:ReactNode;danger?:boolean}) {

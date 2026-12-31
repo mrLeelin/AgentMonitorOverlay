@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { AccountUsage, ModelProfile, Session } from "@amo-studio/protocol";
@@ -293,6 +294,7 @@ function RailUsagePopover({
   children: ReactNode;
 }) {
   const box = useRef<HTMLElement>(null);
+  const movableRef = useMovableRef(box);
   useMenuDismiss(box, onClose, { trigger: trigger ?? undefined });
   const style = {
     left: anchor.left,
@@ -301,7 +303,7 @@ function RailUsagePopover({
   } as CSSProperties;
   return (
     <section
-      ref={box}
+      ref={movableRef}
       className="usage-panel-nav usage-rail-popover"
       id="nav-usage-panel"
       role="dialog"

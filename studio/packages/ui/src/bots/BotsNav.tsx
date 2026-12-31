@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
@@ -163,6 +164,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const railListRef = useRef<HTMLDivElement>(null);
   const railGroupsBtnRef = useRef<HTMLButtonElement>(null);
   const railGroupsPopRef = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(railGroupsPopRef);
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerTimer = useRef<number | null>(null);
   const [drawerBox, setDrawerBox] = useState<{ left: number; top: number; height: number; scrollTop: number } | null>(null);
@@ -455,7 +457,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       </button>
       {railGroupsAnchor && createPortal(
         <div
-          ref={railGroupsPopRef}
+          ref={movableRef}
           className="nav-rail-groups-popover"
           role="dialog"
           aria-label="机器人团队"

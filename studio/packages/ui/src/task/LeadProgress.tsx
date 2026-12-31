@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Id, Session } from "@amo-studio/protocol";
@@ -179,6 +180,7 @@ export function LeadProgressCapsule({
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 48, maxHeight: 420 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(popoverRef);
   const summary = leadProgressSummary(delivery, sessions, waiting);
 
   useLayoutEffect(() => {
@@ -269,7 +271,7 @@ export function LeadProgressCapsule({
     </button>
     {open && createPortal(
       <section
-        ref={popoverRef}
+        ref={movableRef}
         className="lead-progress-popover"
         data-testid="lead-progress-popover"
         role="dialog"

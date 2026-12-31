@@ -53,7 +53,7 @@ export function SparsePolicyDialog({ policy, projectName, disabled, onClose, onS
 
   return <Modal label="按需检出规则" className="sparse-policy-dialog" backdropClassName="confirm-backdrop sparse-policy-layer"
     busy={disabled} portal closeOnBackdrop={false} onClose={onClose} onSubmit={e => { e.preventDefault(); e.stopPropagation(); void submit(); }}>
-    <div className="sparse-policy-header">
+    <div data-dialog-grip="" className="sparse-policy-header">
       <div className="sparse-policy-header-lead">
         <span className="sparse-head-badge" aria-hidden="true"><SlidersHorizontal size={16} /></span>
         <div className="sparse-header-titles">
