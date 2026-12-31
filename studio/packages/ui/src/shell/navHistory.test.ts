@@ -7,6 +7,12 @@ const board: Place = { view: { kind: "board" }, scope: all };
 const alive = () => true;
 
 describe("后退 / 前进 history", () => {
+  it("does not replay a delivery jump on back or forward", () => {
+    const s = visit(visit(EMPTY, board), { view: { kind: "task", taskId: "t", sessionId: "home", deliveryId: "r" }, scope: all });
+    const back = step(s, -1, alive)!;
+    expect(step(back.state, 1, alive)?.place).toEqual(task("t", "home"));
+  });
+
   it("puts the place left on the back list; the same place again is not a step", () => {
     let s: NavState = visit(EMPTY, board);
     s = visit(s, task("t1", "s1"));

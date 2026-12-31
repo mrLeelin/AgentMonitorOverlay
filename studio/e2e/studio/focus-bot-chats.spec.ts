@@ -43,7 +43,12 @@ test("Focus shows unread Bot home replies and clears them when their chats are o
     await focus.getByTestId("focus-compact").click();
     await expect(replies).toHaveCount(0);
     await expect(count).toBeVisible();
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    await page.getByTestId("topbar-duty").click();
+    const duty = page.getByRole("dialog", { name: "值守", exact: true });
+    await expect(duty).toBeVisible();
     await count.click();
+    await expect(duty).toBeHidden();
     await expect(page.getByTestId("msg-agent").getByText("收到：核对回归用例", { exact: true })).toBeVisible();
     await expect(count).toHaveAccessibleName("有新回复 1");
     await expect(penguinNav).toHaveAccessibleDescription("空闲");

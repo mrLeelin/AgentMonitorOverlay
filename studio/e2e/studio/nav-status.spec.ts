@@ -100,6 +100,39 @@ test("scope dots follow live task columns, sit beside names and update without a
   await expect(page.getByTestId("scope-all").locator(".nav-task-dot")).toHaveCount(0);
 });
 
+test("collapsed rail gives the shortcuts space back to robot avatars", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("rail") });
+  for (let i = 0; i < 20; i++) {
+    await studio.api("POST", "/api/bots", { name: `助手${i + 1}`, avatar: `mascot:V${101 + i}`, purpose: "核对界面", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true });
+  }
+  await page.getByTestId("nav-collapse").click();
+  const toggle = page.getByRole("button", { name: /快捷入口/ });
+  const avatars = page.locator(".nav-rail-bots .nav-rail-btn");
+  await expect(avatars).toHaveCount(20);
+  const first = avatars.first();
+  const before = await first.boundingBox();
+  const visibleCount = () => avatars.evaluateAll(buttons => {
+    const bounds = buttons[0]!.closest(".nav-rail-bots")!.getBoundingClientRect();
+    return buttons.filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    }).length;
+  });
+  const visibleBefore = await visibleCount();
+  await screenshot(app, "studio", "nav-rail-bots-expanded", page);
+  await toggle.click();
+  await expect(page.getByTestId("nav-rail-team")).toHaveCount(0);
+  await expect(toggle.locator(".nav-rail-dot")).toHaveCount(0);
+  await expect.poll(async () => (await first.boundingBox())!.y).toBeLessThan(before!.y - 80);
+  await expect.poll(visibleCount).toBeGreaterThan(visibleBefore);
+  await screenshot(app, "studio", "nav-rail-bots-folded", page);
+  await toggle.click();
+  await expect.poll(visibleCount).toBe(visibleBefore);
+});
+
 test("collapsed rail shows running/inbox triage and project/topic doing & review dots", async () => {
   studio = await launchStudio();
   const { page } = studio;
@@ -137,6 +170,31 @@ test("collapsed rail shows running/inbox triage and project/topic doing & review
   await expect(projectsBtn.locator('.nav-task-dot[data-status="review"]')).toBeVisible();
   await expect(topicsBtn.locator('.nav-task-dot[data-status="doing"]')).toHaveCount(0);
   await expect(topicsBtn.locator('.nav-task-dot[data-status="review"]')).toBeVisible();
+
+  const rail = page.locator("nav.scope-nav.collapsed");
+  const toggle = rail.getByRole("button", { name: /快捷入口/ });
+  await expect(rail.getByRole("button", { name: "最近会话" })).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle.locator(".nav-rail-dot")).toBeVisible();
+  await expect(triageBtn).toHaveCount(0);
+  await expect(page.getByTestId("nav-rail-all")).toHaveCount(0);
+  for (const picker of [projectsBtn, topicsBtn]) {
+    await expect(picker.locator('.nav-task-dot[data-status="review"]')).toBeVisible();
+    await picker.click();
+    await expect(page.getByTestId("nav-rail-menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("nav-rail-menu")).toBeHidden();
+  }
+  await expect(rail.getByRole("button", { name: "机器人团队总览" })).toBeVisible();
+  await expect(page.getByTestId("nav-rail-groups")).toBeVisible();
+  await screenshot(studio.app, "studio", "nav-rail-shortcuts-folded", page);
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(triageBtn).toBeVisible();
+  await screenshot(studio.app, "studio", "nav-rail-shortcuts-open", page);
 
   // Open running/inbox popover and verify dark/light screenshots.
   await triageBtn.click();

@@ -29,7 +29,7 @@ export type View =
    * `created`: opened right after the task was made (its session list starts folded). `passage`: a bookmarked passage
    * of `sessionId` to scroll to and flash (书签). `scroll`: where its conversation was read (后退 back to it).
    */
-  | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; scroll?: ReadPlace; botWorkspace?: string };
+  | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; deliveryId?: string; scroll?: ReadPlace; botWorkspace?: string };
 
 const BACK_LABEL: Partial<Record<View["kind"], string>> = { board: "看板", bots: "Bots", team: "团队任务", canvas: "画布", panorama: "全景" };
 

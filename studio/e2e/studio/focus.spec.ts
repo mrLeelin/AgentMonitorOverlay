@@ -33,8 +33,17 @@ test("Focus cycles running sessions on repeated clicks", async () => {
     await pill.click();
     await expect(page.getByTestId("task-title")).toHaveText(title);
   };
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  await expect(settings).toBeVisible();
   await jump("检查配置");
+  await expect(settings).toBeHidden();
+  await screenshot(app, "studio", "focus-jump-dismiss-settings", page);
+  await page.keyboard.press("Control+n");
+  const quick = page.getByRole("dialog", { name: "快速新任务" });
+  await expect(quick).toBeVisible();
   await jump("检查资源");
+  await expect(quick).toBeHidden();
   await jump("检查配置");
   await focus.waitForTimeout(3100);
   await jump("检查配置");

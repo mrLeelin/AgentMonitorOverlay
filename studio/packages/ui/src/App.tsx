@@ -34,6 +34,7 @@ import { useChecklist } from "./collab/ChecklistPanel.js";
 import { usePendingProposals } from "./planning/ProposalsPanel.js";
 import { useTodos } from "./planning/useTodos.js";
 import { SettingsDialog } from "./settings/SettingsDialog.js";
+import { closeModalsForNavigation } from "./lib/Modal.js";
 import { ToolVersionContext, TopBarUpdate, UpdateNotice, useToolVersions } from "./settings/ToolVersions.js";
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
@@ -291,6 +292,10 @@ export function App() {
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
       window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId, responsibility }) => {
+        closeModalsForNavigation();
+        // 设置和快速新任务使用独立的遮罩，不在 Modal 栈里。
+        dismissSettings();
+        setQuickOpen(false);
         if (taskId && responsibility) {
           computers.choose("");
           setResponsibilityRequest(taskId);
@@ -635,9 +640,6 @@ export function App() {
           shortcuts={<>
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" />
             {paired && <PendingButton mode="sidebar"/>}
-          </>}
-          railShortcuts={<>
-            <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" rail />
           </>}
           onScope={(s) => transitionOut("wb-page", () => {
             computers.setInbox(false);

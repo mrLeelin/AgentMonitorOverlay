@@ -435,7 +435,7 @@ function BoardDelivery({ link, task, tasks, profiles, workspaces, onOpen, onClos
   useMarkReviewSeen(task);
   const delivery = useRootDelivery(link, task, tasks, true, true);
   return <RootDeliveryReviewDialog link={link} task={task} tasks={tasks} delivery={delivery} workspaceName={workspaces.find(w => w.id === task.workspaceId)?.name} profiles={profiles} onClose={onClose}
-    onOpenTask={id => { const target = tasks.find(t => t.id === id); if (target) onOpen(target); }} />;
+    onOpenTask={(id, sessionId) => { const target = tasks.find(t => t.id === id); if (target) onOpen(target, sessionId); }} />;
 }
 
 function cardBots(task: Task, botsById: ReadonlyMap<string, StudioBot>) {

@@ -41,6 +41,11 @@ export const EMPTY: NavState = { back: [], current: null, forward: [] };
 
 /** Going somewhere: the place left goes on the back list (the forward list is dropped, as in a browser). */
 export function visit(s: NavState, arriving: Place): NavState {
+  // Back and forward restore the reading position without replaying a delivery jump.
+  if (arriving.view.kind === "task" && arriving.view.deliveryId) {
+    const { deliveryId, ...view } = arriving.view;
+    arriving = { ...arriving, view };
+  }
   const { picked, ...rest } = s;
   s = rest;
   const place =

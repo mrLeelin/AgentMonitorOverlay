@@ -15,7 +15,6 @@ import { NavTaskRows } from "./NavTaskRows.js";
 import { navTasks, type NavTask } from "./navTasks.js";
 import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
-import { LibraryEntryPoint } from "../bots/BotLibrary.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { CreateProjectDialog, registerProject } from "./CreateProjectDialog.js";
@@ -36,6 +35,7 @@ import { readStored, writeStored, readStoredJson, writeStoredJson } from "../lib
 
 /** The left column folded to a strip (2026-10-14), remembered per window. */
 const NAV_FOLD_KEY = "amo.navCollapsed";
+const RAIL_FOLD_KEY = "amo.navRailShortcutsFolded";
 const readNavFolded = (): boolean => readStored(NAV_FOLD_KEY) === "1";
 import { showToast } from "../lib/toast.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
@@ -72,8 +72,6 @@ interface ScopeNavProps {
   teamBoard?: { open: boolean; toggle(): void; badge?: { total: number; mine: number; robot: number } };
   bots?: BotsNavActions;
   shortcuts?: ReactNode;
-  /** Icon-only shortcuts for the 48px collapsed rail (2026-12-04). */
-  railShortcuts?: ReactNode;
   onScope(scope: Scope): void;
   /** Opens a session from the sidebar inbox / running group. */
   activeSession?: { pending?: readonly import("../shell/WorkbenchShortcuts.js").ShortcutItem[]; taskId?: string; sessionId?: string; onTask(id: string): void; onOpen(session: Session): void };
@@ -97,7 +95,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decisions = [], profiles, scope, live, onScope, activeSession, onSettings, hasUpdate, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decisions = [], profiles, scope, live, onScope, activeSession, onSettings, hasUpdate, onOpenWorktrees, teamBoard, bots, shortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState(false);
   const [error, setError] = useState("");
@@ -112,6 +110,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
   const [editing, setEditing] = useState<string | null>(null);
   const [editingTopicId, setEditingTopic] = useState<string | null>(null);
   const [collapsed, setCollapsedState] = useState(readNavFolded);
+  const [railFolded, setRailFolded] = useState(() => readStored(RAIL_FOLD_KEY) === "1");
   const settingsTitle = hasUpdate ? "设置 · 工具版本有更新" : "设置：界面主题、公共目录、模型、便签、功能、数据管理";
   // The column's width, dragged at its right edge (2026-10-15); it also lines up the brand in the title bar.
   const navW = useDragWidth("amo.navWidth", 224, 180, 420);
@@ -493,79 +492,96 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
     const topicBaseTitle = scope.kind === "topic" ? `当前专题：${currentTopic?.title ?? "专题"}（点击切换）` : `专题（${liveTopics.length}）`;
     const projectTitle = [projectBaseTitle, statusHint(projectDoing, projectReview)].filter(Boolean).join(" · ");
     const topicTitle = [topicBaseTitle, statusHint(topicDoing, topicReview)].filter(Boolean).join(" · ");
+    const railAttention = railFolded && (teamBadgeTotal > 0 || !!activeSession?.pending?.length || waiting.project.size > 0 || waiting.topic.size > 0 || projectReview || topicReview);
+    const foldLabel = railFolded ? `展开快捷入口${railAttention ? "（有待处理事项）" : ""}` : "收起快捷入口";
 
     return (
       <>
       <nav className="scope-nav collapsed" aria-label="范围">
-        {teamButton}
-        <button
-          type="button"
-          className="nav-rail-btn"
-          data-testid="nav-rail-all"
-          aria-label={`全部任务（${liveTasks.length}）`}
-          title={`全部任务（${liveTasks.length}）`}
-          aria-current={scope.kind === "all" && !teamBoard?.open && !panorama?.current && !bots?.current}
-          onClick={() => onScope({ kind: "all" })}
-        >
-          <BoardGlyph />
-          {liveTasks.length > 0 && <span className="nav-rail-pip">{liveTasks.length > 99 ? "99+" : liveTasks.length}</span>}
+        <button type="button" className="nav-rail-toggle" aria-expanded={!railFolded} aria-label={foldLabel} title={foldLabel}
+          onClick={() => {
+            setRailPicker(null);
+            setRailFolded(!railFolded);
+            writeStored(RAIL_FOLD_KEY, railFolded ? "0" : "1");
+          }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M1 13h4m14 0h4" opacity=".55" />
+            <path d="m7 14 5-5 5 5" />
+          </svg>
+          {railAttention && <span className="nav-rail-dot" aria-hidden="true" />}
         </button>
-        {railShortcuts}
-        {activeSession && (
-          <AgentInboxNav
-            sessions={sessions}
-            tasks={tasks}
-            workspaces={workspaces}
-            topics={topics}
-            currentTaskId={activeSession.taskId}
-            currentSessionId={activeSession.sessionId}
-            onOpen={activeSession.onOpen}
-            pending={activeSession.pending}
-            rail
-          />
-        )}
-        <div className="nav-rail-sep" aria-hidden="true" />
-        <button
-          type="button"
-          className="nav-rail-btn"
-          data-testid="nav-rail-projects"
-          aria-label="切换项目"
-          aria-haspopup="menu"
-          aria-expanded={railPicker?.kind === "project"}
-          aria-current={scope.kind === "workspace" && !teamBoard?.open && !panorama?.current && !bots?.current}
-          title={projectTitle}
-          onClick={(e) => openRailPicker("project", e.currentTarget)}
-        >
-          <NavKindIcon kind="project" />
-          {(projectDoing || projectReview || waiting.project.size > 0) && (
-            <span className="nav-rail-dots" aria-hidden="true">
-              {projectDoing && <span className="nav-task-dot" data-status="doing" />}
-              {projectReview && <span className="nav-task-dot" data-status="review" />}
-              {!projectReview && waiting.project.size > 0 && <span className="nav-task-dot" data-status="attention" />}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          className="nav-rail-btn"
-          data-testid="nav-rail-topics"
-          {...(currentTopic && topicSurface(currentTopic, topicTasks))}
-          aria-label="切换专题"
-          aria-haspopup="menu"
-          aria-expanded={railPicker?.kind === "topic"}
-          aria-current={scope.kind === "topic" && !teamBoard?.open && !panorama?.current && !bots?.current}
-          title={topicTitle}
-          onClick={(e) => openRailPicker("topic", e.currentTarget)}
-        >
-          <NavKindIcon kind="topic" />
-          {(topicDoing || topicReview || waiting.topic.size > 0) && (
-            <span className="nav-rail-dots" aria-hidden="true">
-              {topicDoing && <span className="nav-task-dot" data-status="doing" />}
-              {topicReview && <span className="nav-task-dot" data-status="review" />}
-              {!topicReview && waiting.topic.size > 0 && <span className="nav-task-dot" data-status="attention" />}
-            </span>
-          )}
-        </button>
+        <div className="nav-rail-shortcuts">
+          {!railFolded && <>
+            {teamButton}
+            <button
+              type="button"
+              className="nav-rail-btn"
+              data-testid="nav-rail-all"
+              aria-label={`全部任务（${liveTasks.length}）`}
+              title={`全部任务（${liveTasks.length}）`}
+              aria-current={scope.kind === "all" && !teamBoard?.open && !panorama?.current && !bots?.current}
+              onClick={() => onScope({ kind: "all" })}
+            >
+              <BoardGlyph />
+              {liveTasks.length > 0 && <span className="nav-rail-pip">{liveTasks.length > 99 ? "99+" : liveTasks.length}</span>}
+            </button>
+            {activeSession && (
+              <AgentInboxNav
+                sessions={sessions}
+                tasks={tasks}
+                workspaces={workspaces}
+                topics={topics}
+                currentTaskId={activeSession.taskId}
+                currentSessionId={activeSession.sessionId}
+                onOpen={activeSession.onOpen}
+                pending={activeSession.pending}
+                rail
+              />
+            )}
+            <div className="nav-rail-sep" aria-hidden="true" />
+          </>}
+          <button
+            type="button"
+            className="nav-rail-btn"
+            data-testid="nav-rail-projects"
+            aria-label="切换项目"
+            aria-haspopup="menu"
+            aria-expanded={railPicker?.kind === "project"}
+            aria-current={scope.kind === "workspace" && !teamBoard?.open && !panorama?.current && !bots?.current}
+            title={projectTitle}
+            onClick={(e) => openRailPicker("project", e.currentTarget)}
+          >
+            <NavKindIcon kind="project" />
+            {(projectDoing || projectReview || waiting.project.size > 0) && (
+              <span className="nav-rail-dots" aria-hidden="true">
+                {projectDoing && <span className="nav-task-dot" data-status="doing" />}
+                {projectReview && <span className="nav-task-dot" data-status="review" />}
+                {!projectReview && waiting.project.size > 0 && <span className="nav-task-dot" data-status="attention" />}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="nav-rail-btn"
+            data-testid="nav-rail-topics"
+            {...(currentTopic && topicSurface(currentTopic, topicTasks))}
+            aria-label="切换专题"
+            aria-haspopup="menu"
+            aria-expanded={railPicker?.kind === "topic"}
+            aria-current={scope.kind === "topic" && !teamBoard?.open && !panorama?.current && !bots?.current}
+            title={topicTitle}
+            onClick={(e) => openRailPicker("topic", e.currentTarget)}
+          >
+            <NavKindIcon kind="topic" />
+            {(topicDoing || topicReview || waiting.topic.size > 0) && (
+              <span className="nav-rail-dots" aria-hidden="true">
+                {topicDoing && <span className="nav-task-dot" data-status="doing" />}
+                {topicReview && <span className="nav-task-dot" data-status="review" />}
+                {!topicReview && waiting.topic.size > 0 && <span className="nav-task-dot" data-status="attention" />}
+              </span>
+            )}
+          </button>
+        </div>
         {bots && <>
           <div className="nav-rail-sep" aria-hidden="true" />
           <button type="button" className="nav-rail-btn" aria-label="机器人团队总览" title="机器人团队总览"
@@ -573,7 +589,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
             <IconPeople />
           </button>
           <BotsNav rail link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />
-          <LibraryEntryPoint rail link={link} workspaceId={scope.kind==="workspace" && projects.some(w=>w.id===scope.id&&!w.builtin)?scope.id:undefined}/>
         </>}
         <span className="spacer" />
         <div className="nav-rail-foot">
@@ -670,7 +685,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], decis
         onDropCapture={dropFolders}
       >
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
-        {bots && <LibraryEntryPoint link={link} workspaceId={scope.kind==="workspace" && projects.some(w=>w.id===scope.id&&!w.builtin)?scope.id:undefined}/>}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
           {head("topic", "专题", liveTopics.length, () => setNewTopic(true), "新专题")}
