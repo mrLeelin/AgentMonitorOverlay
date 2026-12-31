@@ -236,18 +236,30 @@
 .lead-open-hint:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); }
 
 /* 二级指挥舱模态窗：分离遮罩、弹窗壳与飞行卡层，确保卡片飞出/回收不被裁切且不重算模糊背景 */
-.lead-cmd-backdrop { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; }
+.lead-cmd-backdrop { position: fixed; inset: 0; z-index: 90; }
 .lead-cmd-backdrop.is-closing { pointer-events: none; }
 .lead-cmd-scrim { position: fixed; inset: 0; z-index: 0; background: rgba(6, 8, 12, 0.72); backdrop-filter: blur(3px); }
-.lead-cmd-modal { position: relative; z-index: 1; width: min(1240px, 95vw); height: min(800px, 90vh); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 24px 64px var(--shadow); color: var(--text); }
+.lead-cmd-modal { position: absolute; z-index: 1; container: lead-command / size; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 24px 64px var(--shadow); color: var(--text); }
+.lead-cmd-edge { position: absolute; z-index: 2; padding: 0; background: transparent; border: 0; touch-action: none; user-select: none; }
+.lead-cmd-edge[data-edge^=n] { top: 0; }
+.lead-cmd-edge[data-edge^=s] { bottom: 0; }
+.lead-cmd-edge[data-edge$=w] { left: 0; }
+.lead-cmd-edge[data-edge$=e] { right: 0; }
+.lead-cmd-edge:is([data-edge=n],[data-edge=s]) { left: 18px; right: 18px; height: 6px; cursor: ns-resize; }
+.lead-cmd-edge:is([data-edge=w],[data-edge=e]) { top: 18px; bottom: 18px; width: 6px; cursor: ew-resize; }
+.lead-cmd-edge:is([data-edge=nw],[data-edge=se]) { width: 18px; height: 18px; cursor: nwse-resize; }
+.lead-cmd-edge:is([data-edge=ne],[data-edge=sw]) { width: 18px; height: 18px; cursor: nesw-resize; }
+.lead-cmd-edge[data-edge=se]::after { content: ""; position: absolute; inset: 1px 3px 3px 1px; color: var(--text-dim); background: linear-gradient(135deg, transparent 43%, currentColor 44% 51%, transparent 52% 65%, currentColor 66% 73%, transparent 74%); }
+.lead-cmd-edge:is(:hover,:active,:focus-visible) { background: var(--tint); outline-offset: -2px; }
 .lead-cmd-flight-layer { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
 .lead-flight-card { box-sizing: border-box; pointer-events: none; contain: layout style paint; will-change: transform, opacity; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42), 0 3px 10px rgba(0, 0, 0, 0.25); }
 .lead-flight-card .dot.is-running { animation: none; }
 :root[data-theme="light"] .lead-flight-card { box-shadow: 0 12px 26px rgba(34, 32, 28, 0.16), 0 3px 8px rgba(34, 32, 28, 0.1); }
-.lead-cmd-head { padding: 14px 18px 12px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; flex: none; }
+.lead-cmd-head { padding: 14px 18px 12px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; flex: none; cursor: move; touch-action: none; user-select: none; -webkit-app-region: no-drag; }
 .lead-cmd-head-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.lead-cmd-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.lead-cmd-title { margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--text); }
+.lead-cmd-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.lead-cmd-title { margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-cmd-title-group > :is(.lead-badge, .lead-headline) { flex: none; }
 .lead-headline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .lead-cmd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -326,7 +338,33 @@
 .lead-exec-time { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
 .lead-empty { grid-column: 1 / -1; padding: 36px 16px; text-align: center; color: var(--text-faint); font-size: 13px; }
 
-@media (max-width: 820px) {
-  .lead-v3-body { grid-template-columns: 1fr; }
-  .lead-v3-nav { border-right: 0; border-bottom: 1px solid var(--border); max-height: 180px; }
+@container lead-command (max-width: 820px) {
+  .lead-cmd-head { padding: 10px 14px; gap: 7px; }
+  .lead-cmd-head-top, .lead-cmd-actions { gap: 6px; }
+  .lead-cmd-actions { width: 100%; }
+  .lead-view-switch { margin-right: auto; }
+  .lead-cmd-toolbar { padding: 7px 14px; gap: 6px; }
+  .lead-cmd-search { flex: 1; order: -2; min-width: calc(100% - 145px); }
+  .lead-cmd-sort { order: -1; }
+  .lead-filter-chip { flex: 1; padding-inline: 4px; white-space: nowrap; }
+  .lead-v3-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .lead-v3-nav { flex-direction: row; align-items: stretch; padding: 8px 14px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .lead-nav-sec { display: none; }
+  .lead-group-btn { flex: 0 0 auto; width: auto; min-width: 140px; max-width: 230px; padding: 6px 10px; justify-content: center; }
+  .lead-group-meta { gap: 10px; }
+  .lead-v3-grid, .lead-lane-grid { grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
+  .lead-sublead-bar-info { min-width: 0; }
+  .lead-sublead-bar-info strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lead-sublead-bar .bar-btn { flex: none; }
+}
+@container lead-command (max-height: 460px) and (max-width: 820px) {
+  .lead-cmd-head { padding-block: 8px; gap: 5px; }
+  .lead-cmd-toolbar, .lead-v3-nav { padding-block: 5px; }
+  .lead-group-btn { gap: 3px; padding-block: 4px; }
+  .lead-v3-grid { padding-block: 8px; }
+}
+@container lead-command (max-height: 370px) or (max-width: 485px) {
+  .lead-cmd-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+  .lead-cmd-search { min-width: 155px; }
+  .lead-filter-chip { flex: none; white-space: nowrap; }
 }

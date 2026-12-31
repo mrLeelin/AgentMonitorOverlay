@@ -8,7 +8,7 @@
 [data-moved-dialog] {
   translate: var(--dialog-dx) var(--dialog-dy);
 }
-.modal[data-moved-dialog], .folder-picker[data-moved-dialog], .quick[data-moved-dialog], .ns-dialog[data-moved-dialog], .lead-cmd-modal[data-moved-dialog], .uv-drawer-panel[data-moved-dialog] {
+.modal[data-moved-dialog], .folder-picker[data-moved-dialog], .quick[data-moved-dialog], .ns-dialog[data-moved-dialog], .uv-drawer-panel[data-moved-dialog] {
   position: relative;
   left: var(--dialog-dx);
   top: var(--dialog-dy);

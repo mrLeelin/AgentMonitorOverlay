@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { launchStudio, screenshot } from "../support/studio.js";
+import type { Task, Topic } from "@amo-studio/protocol";
 
 async function drag(grip: Locator, dx: number, dy: number, start = .5) {
   const mouse = grip.page().mouse;
@@ -20,6 +21,96 @@ async function move(panel: Locator, grip: Locator, dx: number, dy: number, start
   expect(await panel.boundingBox()).toEqual(moved);
   return moved;
 }
+
+test("指挥舱缩放时对边固定，移动后重开保留，双击标题复位", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    const topic = await studio.api<Topic>("POST", "/api/topics", { title: "发布检查" });
+    const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "检查项目 Unity 版本", topicId: topic.id, lead: true, leadMode: "local" });
+    await studio.api("POST", "/api/tasks", { title: "核对 ProjectVersion.txt 的 Unity 版本", column: "done", managerTaskId: task.id, topicId: topic.id });
+    const command = page.getByRole("button", { name: "打开指挥舱" });
+    const box = page.locator(".lead-cmd-modal");
+    const title = box.locator(".lead-cmd-title");
+    await command.click();
+    await expect(box.getByTestId("lead-exec-card")).toHaveCount(1);
+    await screenshot(app, "studio", "lead-frame-default", page);
+    const start = (await box.boundingBox())!;
+    await page.mouse.move(start.x + start.width - 7, start.y + start.height - 7);
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width - 507, start.y + start.height - 247, { steps: 12 });
+    await page.mouse.up();
+    await screenshot(app, "studio", "lead-frame-smaller", page);
+    expect(await box.boundingBox()).toEqual({ ...start, width: start.width - 500, height: start.height - 240 });
+    const moved = await move(box, title, 150, 85);
+    await screenshot(app, "studio", "lead-frame-moved", page);
+    expect(await box.locator(".lead-v3-nav").evaluate(el => getComputedStyle(el).flexDirection)).toBe("row");
+    const search = box.getByTestId("lead-cmd-search");
+    await search.fill("ProjectVersion");
+    await box.getByTestId("lead-view-v8").click();
+    await expect(box.getByTestId("lead-lane-done")).toContainText("1 张");
+    await box.getByTestId("lead-view-v3").click();
+    await expect(search).toHaveValue("ProjectVersion");
+    expect(await box.boundingBox()).toEqual(moved);
+    await box.getByTestId("lead-cmd-close").click();
+    await expect(box).toHaveCount(0);
+    await command.click();
+    await expect(title).toBeVisible();
+    await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    expect(await box.boundingBox()).toEqual(moved);
+    for (const edge of ["n", "w", "s", "e", "nw", "ne", "se", "sw"]) {
+      const before = (await box.boundingBox())!;
+      await drag(box.locator(`[data-edge="${edge}"]`), 16, 12);
+      const dx = edge.includes("w") ? 16 : 0, dy = edge.includes("n") ? 12 : 0;
+      expect(await box.boundingBox(), edge).toEqual({
+        x: before.x + dx, y: before.y + dy,
+        width: before.width - dx + (edge.includes("e") ? 16 : 0),
+        height: before.height - dy + (edge.includes("s") ? 12 : 0),
+      });
+    }
+    const grip = box.getByRole("button", { name: "调整指挥舱大小" });
+    const resized = (await box.boundingBox())!;
+    await grip.press("ArrowLeft");
+    expect(await box.boundingBox()).toEqual({ ...resized, width: resized.width - 12 });
+    await drag(grip, -420, -260);
+    await expect(box).toBeInViewport({ ratio: 1 });
+    expect(await box.locator(".lead-cmd-toolbar").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(box.getByTestId("lead-exec-card")).toBeInViewport({ ratio: .99 });
+    await screenshot(app, "studio", "lead-frame-min", page);
+    await drag(title, -480, -340);
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("board-selection-box")).toHaveCount(0);
+    await title.dblclick();
+    expect(await box.boundingBox()).toEqual(start);
+    const win = await app.browserWindow(page);
+    await win.evaluate(w => w.webContents.setZoomFactor(1.5));
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(start.width);
+    await expect(box).toBeInViewport({ ratio: .999 });
+    await screenshot(app, "studio", "lead-frame-zoom", page);
+    await win.evaluate(w => w.webContents.setZoomFactor(1));
+    await expect.poll(() => box.boundingBox()).toEqual(start);
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    await studio.api("POST", "/api/tasks", { title: "复核安装路径", column: "doing", managerTaskId: task.id, topicId: topic.id });
+    await page.reload();
+    await command.click();
+    await expect(box.getByTestId("lead-exec-card")).toHaveCount(2);
+    await expect(box.getByTestId("lead-filter-doing")).toHaveText("进行中 (1)");
+    await expect(box.getByTestId("lead-filter-done")).toHaveText("已完成 (1)");
+    await expect(box.getByTestId("lead-exec-card").first()).toContainText("复核安装路径");
+    await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    expect(await box.boundingBox()).toEqual(start);
+    await box.getByTestId("lead-view-v8").click();
+    await drag(grip, -500, -240);
+    await expect(box.getByTestId("lead-lane-doing")).toContainText("1 张");
+    await expect(box.getByTestId("lead-lane-done")).toContainText("1 张");
+    await screenshot(app, "studio", "lead-frame-lanes", page);
+    await grip.press("Enter");
+    expect(await box.boundingBox()).toEqual(start);
+  } finally {
+    await studio.close();
+  }
+});
 
 test("drag nested forms and the folder picker without moving the underlying dialog or losing text", async () => {
   const studio = await launchStudio({ mockModel: false });

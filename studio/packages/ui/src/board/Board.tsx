@@ -413,20 +413,21 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
       })}
       {popup.target && (unity || popup.target.provider !== "unity-editor") && <QueueDialog target={popup.target} entries={queues.entries} link={link} close={popup.close} reload={queues.reload} onOpenTask={e => { const t = tasks.find(x => x.id === e.taskId); if (t) onOpen(t); }}/>}
       {reviewTask && <BoardDelivery key={reviewTask.id} profiles={profiles} workspaces={workspaces} link={link} task={reviewTask} tasks={tasks} onOpen={onOpen} onClose={() => setReviewId(undefined)} />}
-      {activeLeadSummary && leadModal && (
-        <LeadCommandModal
-          key={`${activeLeadSummary.root.id}:${leadModal.seq}`}
-          summary={activeLeadSummary}
-          sourceRect={leadModal.sourceRect}
-          profiles={profiles}
-          choices={choices}
-          waitingByTask={waitingByTask}
-          onOpenTask={onOpen}
-          {...(onOpenCanvas ? { onOpenCanvas } : {})}
-          onClose={closeLeadModal}
-        />
-      )}
     </section>
+    {/* 指挥舱独立于看板框选区域，避免标题和边缘拖动时指针被看板捕获。 */}
+    {activeLeadSummary && leadModal && (
+      <LeadCommandModal
+        key={`${activeLeadSummary.root.id}:${leadModal.seq}`}
+        summary={activeLeadSummary}
+        sourceRect={leadModal.sourceRect}
+        profiles={profiles}
+        choices={choices}
+        waitingByTask={waitingByTask}
+        onOpenTask={onOpen}
+        {...(onOpenCanvas ? { onOpenCanvas } : {})}
+        onClose={closeLeadModal}
+      />
+    )}
     {teamTasksEnabled && original && <GorillaCardDialog target={original} onClose={() => setOriginal(null)} />}
   </>);
 }

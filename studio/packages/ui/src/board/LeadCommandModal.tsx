@@ -1,4 +1,4 @@
-import { useMovableRef } from "../lib/dialogMove.js";
+import { useLeadCommandFrame } from "./useLeadCommandFrame.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ModelProfile, ProfileChoices, Task } from "@amo-studio/protocol";
 import { relativeTime } from "../lib/status.js";
@@ -51,7 +51,6 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
 
   const scrimRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const movableRef = useMovableRef(modalRef);
   const flightLayerRef = useRef<HTMLDivElement>(null);
   const openFlightRef = useRef<FlightController | null>(null);
   const closeFlightRef = useRef<CloseFlightController | null>(null);
@@ -63,6 +62,7 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
     openFlightRef.current = null;
   }, []);
 
+  const frame = useLeadCommandFrame(cancelOpenFlight);
   const closeImmediate = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
@@ -218,12 +218,12 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
   return (
     <div className={`lead-cmd-backdrop${closing ? " is-closing" : ""}`} data-testid="lead-command-modal" data-motion-state={closing ? "closing" : "open"} role="dialog" aria-modal="true" aria-label={`总主控指挥舱：${summary.root.title || "未命名任务"}`}>
       <div ref={scrimRef} className="lead-cmd-scrim" onClick={requestClose} />
-      <div ref={movableRef} className="lead-cmd-modal" onClick={(e) => e.stopPropagation()}>
-        <header className="lead-cmd-head">
+      <div ref={modalRef} className="lead-cmd-modal" style={frame.style} onClick={(e) => e.stopPropagation()}>
+        <header className="lead-cmd-head" {...frame.grip("move")} onDoubleClick={e => { if (!(e.target as Element).closest("button")) frame.reset(); }}>
           <div className="lead-cmd-head-top">
             <div className="lead-cmd-title-group">
               <span className="lead-badge root-lead-badge">总主控</span>
-              <h2 className="lead-cmd-title">{summary.root.title || "未命名任务"}</h2>
+              <h2 className="lead-cmd-title" title={summary.root.title}>{summary.root.title || "未命名任务"}</h2>
               <span className={`lead-headline tone-${summary.headline.tone}`}>
                 <span className={`dot${summary.headline.pulse ? " is-running" : ""}`} aria-hidden="true" />
                 {summary.headline.text}
@@ -430,6 +430,12 @@ export function LeadCommandModal({ summary, sourceRect = null, profiles, choices
             {filtered.length === 0 && <div className="lead-empty">当前筛选条件下没有执行卡</div>}
           </div>
         )}
+        {(["n", "s", "e", "w", "ne", "nw", "sw"] as const).map(edge => (
+          <div key={edge} className="lead-cmd-edge" data-edge={edge} {...frame.grip(edge)} onDoubleClick={frame.reset} />
+        ))}
+        <button className="lead-cmd-edge" data-edge="se" type="button" aria-label="调整指挥舱大小"
+          title="拖动边角或按方向键调整大小，双击或按回车复位" {...frame.grip("se")} onKeyDown={frame.keySize}
+          onDoubleClick={frame.reset} onClick={e => { if (!e.detail) frame.reset(); }} />
       </div>
       <div ref={flightLayerRef} className="lead-cmd-flight-layer" aria-hidden="true" />
     </div>
