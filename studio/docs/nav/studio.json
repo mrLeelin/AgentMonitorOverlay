@@ -288,7 +288,7 @@
     {
       "id": "studio.tasks",
       "label": "任务和看板",
-      "aliases": ["task", "TasksFeature", "看板", "board", "总主控卡", "收拢主控下辖卡", "指挥舱", "运行中", "奔跑动效", "序列帧", "跑步小人", "框选", "批量拖动", "任务页", "任务名片", "主控派工组", "任务页签", "会话切换", "会话树", "会话列表", "子对话", "SubAgent", "切换工作区", "当前模型", "型号标签", "待审阅", "未查看", "说明", "交接", "handoff", "worktree"],
+      "aliases": ["task", "TasksFeature", "看板", "board", "总主控卡", "收拢主控下辖卡", "指挥舱", "运行中", "奔跑动效", "序列帧", "跑步小人", "框选", "批量拖动", "任务页", "任务状态", "任务名片", "主控派工组", "任务页签", "会话切换", "会话树", "会话列表", "子对话", "SubAgent", "切换工作区", "当前模型", "型号标签", "待审阅", "未查看", "说明", "交接", "handoff", "worktree"],
       "category": "host",
       "purpose": "任务（一个项目里的一件事，有自己的会话、看板列、说明、进度、交接）和项目、看板。Studio 从不替人建分支或合并（用户 10 月定）。",
       "anchors": [
@@ -305,6 +305,8 @@
         { "label": "看板框选", "path": "studio/packages/ui/src/board/useBoardSelection.ts", "anchor": "export function useBoardSelection" },
         { "label": "本轮待审阅查看记录", "path": "studio/packages/ui/src/board/reviewSeen.ts", "anchor": "export function useMarkReviewSeen" },
         { "label": "任务页", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "export function TaskPage" },
+        { "label": "任务会话顶部的任务状态入口", "path": "studio/packages/ui/src/task/SessionHead.tsx", "anchor": "function SessionState(" },
+        { "label": "顶部与侧栏共用的任务状态菜单", "path": "studio/packages/ui/src/task/TaskHead.tsx", "anchor": "export function StatusMenu(" },
         { "label": "任务名片当前生效的主控派工组", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "const leadRoutingLabel" },
         { "label": "切换任务工作区", "path": "studio/packages/ui/src/task/TaskWorkspaceDialog.tsx", "anchor": "export function TaskWorkspaceDialog" },
         { "label": "任务信息栏高度拖拽与记忆", "path": "studio/packages/ui/src/task/TaskHeader.tsx", "anchor": "export function TaskHeader" },

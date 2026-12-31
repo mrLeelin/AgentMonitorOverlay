@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "topics": [
+    {
+      "id": "studio.navHistory",
+      "label": "工作台后退和前进",
+      "aliases": ["返回上一页", "返回上一步", "鼠标侧键", "Alt+←", "Alt+→", "导航历史"],
+      "category": "ui",
+      "purpose": "顶栏箭头、鼠标侧键和 Alt 方向键共用窗口内的导航历史，回到原任务时恢复会话与阅读位置。",
+      "steps": [
+        "核对历史记录、当前可用页面和任务是否仍存在。检查后退后再前进能否回到原处。",
+        "猩球办公看板通过独立的原生网页接收输入。测试时把鼠标移到看板内，再验证侧键和键盘导航。"
+      ],
+      "anchors": [
+        { "label": "顶栏箭头", "path": "studio/packages/ui/src/shell/TopBar.tsx", "anchor": "nav.go(-1)" },
+        { "label": "工作台导航入口", "path": "studio/packages/ui/src/App.tsx", "anchor": "const go = (dir: -1 | 1)" },
+        { "label": "窗口历史与阅读位置", "path": "studio/packages/ui/src/shell/navHistory.ts", "anchor": "export function step(" },
+        { "label": "看板内的鼠标侧键和快捷键", "path": "studio/packages/app/src/platforms/gorilla/board-view.ts", "anchor": "amo:gorilla-history" }
+      ],
+      "related": ["studio.teamTasks"],
+      "next": ["studio/packages/ui/src/shell/navHistory.test.ts", "studio/e2e/studio/nav-history.spec.ts", "studio/e2e/studio/gorilla-team-board.spec.ts"]
+    }
+  ]
+}

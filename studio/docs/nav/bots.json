@@ -50,6 +50,8 @@
         { "label": "默认群主与成员补位", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "private withGroupOwner(" },
         { "label": "点名、代管、候选成员和邀请上限", "path": "studio/packages/host/src/features/bots/group-organizer.ts", "anchor": "export function chooseChair" },
         { "label": "指定主持人、独立发言与复用上轮成员", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function panelMembers" },
+        { "label": "项目群新议题与指代上轮原话的判断", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "const refersBack" },
+        { "label": "普通群按已送达记录去重与按段取原文", "path": "studio/packages/host/src/features/bots/message-context.ts", "anchor": "export function groupHistory" },
         { "label": "只在同项目内补充已查看的目录记录", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function directoryRecord" },
         { "label": "主持人归纳和补充", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function panelSummary(" },
         { "label": "群消息的更多操作", "path": "studio/packages/ui/src/bots/GroupPolicy.tsx", "anchor": "export function PostTools(" },
@@ -66,6 +68,7 @@
         { "label": "交叉检查的自动退回条件", "path": "studio/packages/host/src/features/orchestration/group-recheck.ts", "anchor": "export function groupCheckScope" },
         { "label": "交办与预览", "path": "studio/packages/ui/src/bots/GroupWork.tsx", "anchor": "export function GroupWorkDialog" },
         { "label": "交办和回执", "path": "studio/packages/host/src/features/botleads/group-work.ts", "anchor": "export class GroupWork" },
+        { "label": "从群聊交办和追加时保留超限原文", "path": "studio/packages/ui/src/bots/GroupWork.tsx", "anchor": "function lengthIssue(" },
         { "label": "讨论来源、附件和回传目标", "path": "studio/packages/host/src/features/bots/discussion.ts", "anchor": "export function returnDiscussion" },
         { "label": "把意见带回原处", "path": "studio/packages/ui/src/bots/GroupDiscussion.tsx", "anchor": "export function BringBack" },
         { "label": "本地主控持久消息", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "stageGroupWork(" }
@@ -220,11 +223,15 @@
         { "label": "Bot 换任、删除和巡视各自的工单条件", "path": "studio/packages/host/src/store/work-order.ts", "anchor": "export function activeRootOrder" },
         { "label": "Bot 首页的建议区", "path": "studio/packages/ui/src/bots/BotSuggestions.tsx", "anchor": "export function BotSuggestionSection" },
         { "label": "Bot 事项的保存与状态规则", "path": "studio/packages/host/src/features/bots/items.ts", "anchor": "export class BotItems" },
+        { "label": "bot_item_list 摘要、版本和留言分页", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "function readItems(" },
+        { "label": "巡视摘要及 bot_read_message 分段读取", "path": "studio/packages/host/src/features/bots/suggestions.ts", "anchor": "export function patrolIndex(" },
+        { "label": "本卡按需加载机器人职责", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "capabilityPage(sessionId:" },
+        { "label": "仅提示本回合可用的机器人工具", "path": "studio/packages/host/src/mcp/instructions.ts", "anchor": "export function botInstructions(" },
         { "label": "用户回答事项并送回聊天", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async answerItem" },
         { "label": "Bot 首页的事项区", "path": "studio/packages/ui/src/bots/BotItems.tsx", "anchor": "export function BotItemList" }
       ],
       "related": ["studio.groupWork", "studio.sessions", "studio.duty", "studio.archivedCopies", "studio.skills"],
-      "next": ["studio/plans/done/task-delivery.md", "studio/plans/studio-bots.md", "studio/plans/bot-employee.md", "studio/e2e/studio/bots.spec.ts"]
+      "next": ["studio/plans/done/message-context.md", "studio/plans/done/task-delivery.md", "studio/plans/studio-bots.md", "studio/plans/bot-employee.md", "studio/e2e/studio/bots.spec.ts"]
     }
   ]
 }

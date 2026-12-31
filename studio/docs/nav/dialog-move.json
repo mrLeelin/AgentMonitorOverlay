@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "topics": [{
+    "id": "studio.dialogMove",
+    "label": "弹窗与二级界面的标题拖动",
+    "aliases": ["弹窗拖动", "拖动窗口", "二级界面", "移动弹窗", "标题栏拖拽", "dialogMove", "Modal"],
+    "category": "ui",
+    "purpose": "共用弹窗和独立浮窗通过标题移动，双击复位。输入、关闭、缩放与背景遮罩各自保留原操作。",
+    "steps": [
+      "Modal 的直接子元素 header、h2、modal-title 和 modal-head 默认可拖。非标准标题用 data-dialog-grip 标记。独立面板用 movableDialog 或 useMovableRef 绑定实际窗口。",
+      "责任链、机器人工位和本地任务创建保留已有移动逻辑。最大化或使用独立位置管理时，给 Modal 传 movable={false}。",
+      "核对输入选区、叠窗、边界、窗口缩小、关闭重开、标题双击和右下角缩放。"
+    ],
+    "anchors": [
+      { "label": "弹窗外壳", "path": "studio/packages/ui/src/lib/Modal.tsx", "anchor": "export function Modal(" },
+      { "label": "拖动、边界与复位", "path": "studio/packages/ui/src/lib/dialogMove.ts", "anchor": "export function movableDialog(" },
+      { "label": "工单详情与验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotReviewDialog.tsx", "anchor": "export function PlaneBotReviewDialog(" }
+    ],
+    "related": ["studio.tasks"],
+    "next": ["studio/packages/ui/src/lib/dialogMove.css", "studio/e2e/studio/dialog-move.spec.ts", "studio/e2e/studio/gorilla-bot-archive.spec.ts"]
+  }]
+}
