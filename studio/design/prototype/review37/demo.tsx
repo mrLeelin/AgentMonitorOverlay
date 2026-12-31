@@ -33,13 +33,16 @@ const worktrees=['using','dirty','ready','using','unmerged','ready','blocked'].m
 })
 const leadTask=tasks[0]
 leadTask.botLead={kind:'appointed',term:{termId:'demo',state:'active',generation:1,botId:bots[0].id,name:bots[0].name}}
-const state={workspaces,tasks,profiles:[],topics:[],sessions:[],bots,items:[],groups:[],decisions:[],todos:[],canvases:[],agents:[],projects:[],presets:[],seq:1}
-const internalPlugins=[['usage','用量统计','stats'],['unity','Unity 验收','unity-verification','unity.verify'],['refs-drive','ReFS 虚拟磁盘','refs-drive','refs.plan'],['gorilla','平台接入',null,'gorilla.board'],['orders','团队工单',null,'orders.manage'],['chat','聊天',null,'chat.messaging']].map(([id,name,settingsPage,permission])=>({id,name,settingsPage,preferences:{autoRefresh:false},permissions:permission?[permission]:[],installed:true,enabled:true,state:'ready',version:'1.0.0',description:name+' · 离线预览',dependencies:[],revision:1}))
+const profiles=[{id:'offline',label:'Codex',runtime:'codex',provider:null,model:null}]
+const state={workspaces,tasks,profiles,topics:[],sessions:[],bots,items:[],groups:[],decisions:[],todos:[],canvases:[],agents:[],projects:[],presets:[],seq:1}
+const internalPlugins=[['usage','用量统计','stats'],['unity','Unity 验收','unity-verification','unity.verify'],['refs-drive','ReFS 虚拟磁盘','refs-drive','refs.plan'],['gorilla','平台接入',null,'gorilla.board'],['orders','团队工单',null,'orders.manage'],['chat','聊天',null,'chat.messaging']].map(([id,name,settingsPage,permission])=>({id,name,settingsPage,preferences:{autoRefresh:false},permissions:permission?[permission]:[],installed:true,enabled:true,state:'ready',version:'1.0.0',apiVersion:1,description:name+' · 离线预览',dependencies:[],revision:1}))
 let settings={internalPlugins,modules:Object.fromEntries(studioCatalog.ids.map(i=>[i,true])),botsEnabled:true,teamTasksEnabled:true,commonWorkspace:{name:'公共目录',path:'D:/Preview/Common',id:'common'},planeWorktreeRetentionDays:7,unityFrameRetentionDays:7,worktrees:structuredClone(DEFAULT_WORKTREE_SETTINGS),presets:[],disabledFeatures:[],experimentalFeatures:[],modelPrefs:{},quotaDisplay:{},quickModels:[],projectGroups:[],topicGroups:[],autoCompactProfiles:{},claudeLocal:{dir:'',signedIn:false},claudeAccounts:{accounts:[]},routingConfig:{groups:[],rules:[],behaviors:DEFAULT_ROUTING_BEHAVIORS,botRoutes:[],defaultGroupId:null},network:{mode:'system'},executionPlanMode:'auto',subagentMode:'auto',subagentLimit:4,shellHelp:true,externalPlugins:[]}
+const oldResult={id:'old-f',createdAt:at(63),state:'returned',summary:'已支持在标题栏拖动弹窗。',review:'请在缩小窗口后检查关闭入口。',verification:'已验证普通窗口拖动。'}
+const deliveries=[oldResult,{id:'rf',createdAt:at(118),state:'submitted',summary:chains[1].outcome.summary}].map((r,i)=>({...r,taskId:'f',sessionId:'sf',project:'AMO Studio',version:i+1,title:chains[1].nodes[0].title,workspaceId:'p0',latest:i===1,total:0,verified:0,bot:bots[0]}))
 const historyRows=[{id:'prev',taskId:'c',sessionId:'sc',at:at(75),kind:'question',label:'检查范围',status:'已回复'}]
 const notify=message=>window.notice?.(message)
 window.preview=async(_,route,params={},body={})=>{
- console.debug(route)
+
  if(route.endsWith('/badge'))return {members:tasks.map(t=>t.id),pending:chains.reduce((n,c)=>n+c.actions.length+Number(!!(c.outcome?.pendingReview||c.outcome?.supplement)),0)}
  if(route.endsWith('/history/:rootId'))return historyRows.filter(r=>chains.find(c=>c.rootId===params.rootId)?.nodes.some(n=>n.id===r.taskId))
  if(route.endsWith('/respond')){
@@ -48,11 +51,11 @@ window.preview=async(_,route,params={},body={})=>{
  historyRows.unshift({id:body.revision,taskId:n.id,sessionId:n.sessionId,at:at(130),kind:body.response.kind,label:n.title,status:body.response.decision==='accept'?'已批准':body.response.decision?'已拒绝':'已回复'});notify('已模拟处理，可在审批与答复记录中查看');return {}
  }
  if(route.endsWith('/transfer')){const c=chains.find(c=>c.rootId===params.id);c.contact=c.transfer.targets.find(t=>t.id===body.target.id);c.transfers.unshift({at:at(137),to:c.contact,label:c.contact.label,reason:body.reason});notify('已模拟转交联系入口');return {}}
- if(route.endsWith('/follow-up')){const c=chains.find(c=>c.rootId===body.rootId);c.replyPreview='已追加要求：'+body.text;if(body.reopen){delete c.outcome;c.nodes[0].column='doing';c.followUp.reopen=false}notify('已在原型中追加要求');return {queued:true}}
+ if(route.endsWith('/follow-up')){const c=chains.find(c=>c.rootId===body.rootId);c.replyPreview='已追加要求：'+body.text;if(body.reopen){delete c.outcome;c.nodes[0].column='doing';c.followUp.reopen=false;c.nodes[0].status="进行中"}notify('已在原型中追加要求');return {queued:true}}
  if(route.endsWith('/workflow')){
  const c=chains.find(c=>c.nodes.some(n=>n.id===params.id))||chains[0],o=c.outcome
  const result={managerTaskId:null,model:'',...o,taskId:c.rootId,sessionId:'s'+c.rootId,createdAt:at(118),submittedByBotId:'b0',state:o?.supplement?'delivered':c.accepted?'accepted':'submitted',status:'submitted',acceptanceChecks:[],worktrees:[],artifacts:[],files:[],evidence:[],includedResultIds:[]}
- return {rootTaskId:c.rootId,results:o?[result]:[{...result,taskId:'e',sessionId:'se',managerTaskId:'b',id:'resultE',summary:'已校对全部状态选项',verification:'任务会话可切换状态，机器人聊天无状态入口。',state:'accepted'}],deliveryIssues:[],decisions:[],rootReviewGate:o?{resultId:o.id,blockers:[],supplement:o.supplement,dependentTasks:o.supplement?[{taskId:'a',title:root.title}]:[]}:undefined}
+ return {rootTaskId:c.rootId,results:o?(c.rootId==='f'?[{...result,...oldResult},result]:[result]):c.rootId==='a'?[{...result,taskId:'e',sessionId:'se',managerTaskId:'b',id:'resultE',summary:'已校对全部状态选项',verification:'任务会话可切换状态，机器人聊天无状态入口。',state:'accepted'}]:[],deliveryIssues:[],decisions:[],rootReviewGate:o?{resultId:o.id,blockers:[],supplement:o.supplement,dependentTasks:o.supplement?[{taskId:'a',title:root.title}]:[]}:undefined}
  }
  if(route.endsWith('/bot-lead/control')){
  const bot=bots.find(b=>b.id===body.botId)
@@ -61,7 +64,8 @@ window.preview=async(_,route,params={},body={})=>{
  }
  if(route.endsWith('/user-review')||route.endsWith('/confirm-delivered')){
  const c=chains.find(c=>c.rootId===params.id)
- c.accepted=true;c.outcome={...c.outcome,pendingReview:false,supplement:false,status:'已验收'}
+ if(body.accept===false){deliveries[1].state='returned';delete c.outcome;c.replyPreview='已退回修改：'+body.review;c.nodes[0].status='进行中';c.nodes[0].column='doing';tasks.find(t=>t.id===params.id).column='doing';notify('本次退回仅在原型中生效');return {state:'returned'}}
+ if(c.rootId==="f")deliveries[1].state="accepted";c.accepted=true;c.outcome={...c.outcome,pendingReview:false,supplement:false,status:'已验收'}
  c.nodes[0].column='done';c.nodes[0].status='已完成';tasks.find(t=>t.id===params.id).column='done';notify('已在原型中确认本版交付');return {state:'accepted'}
  }
  switch(route){
@@ -86,6 +90,12 @@ window.preview=async(_,route,params={},body={})=>{
  case 'GET /api/mcp':return {entries:[],servers:[],loadLocal:true,claudeConfig:''}
  case 'GET /api/git-editor':return {detected:[],selected:null,configuredPath:null}
  case 'GET /api/state':return state
+ case 'GET /api/profiles/:id/choices':return {models:[{id:'default',label:'默认',isDefault:true,efforts:[],reasoningEfforts:[]}],efforts:[],permissions:[],modes:[]}
+ case 'GET /api/maintenance/clis':return {items:[]}
+ case 'GET /api/maintenance':return {studioRoot:'D:/Preview/Studio',source:null,mode:'packaged',claude:null,codex:null}
+ case 'GET /api/data/retention':return {taskRetentionDays:null}
+ case 'GET /api/dsh/folders':return {available:true,folders:[]}
+ case 'GET /api/tasks/:id/workflow/return-target/:resultId':return {project:'AMO Studio',cwd:workspaces[0].path,title:tasks.find(t=>t.id===params.id)?.title,bot:bots[0],model:{profileId:'offline',runtime:'codex',options:{model:null,effort:null}},revision:'demo'}
  case 'GET /api/bots':return bots
  case 'GET /api/settings/chat':
  case 'GET /api/chat/settings':return DEFAULT_CHAT_SETTINGS
@@ -114,8 +124,13 @@ function Desk(){
  if(['ArrowLeft','ArrowRight'].includes(e.key))setMode((mode+(e.key==='ArrowRight'?1:2))%3)}
  window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key)},[mode,tab])
  useEffect(()=>{if(tab===3)document.querySelector('.rc-trigger')?.click()},[tab,task])
- const jump=()=>notify('离线原型保留跳转入口，不打开真实会话')
- return <><main id="desk">{tab===3?<ResponsibilityHub key={String(task)} link={link} id={task?'a':'b0'} kind={task?'task':'bot'} directory={{...state,link,profiles:[{id:'offline',runtime:'codex',name:'Codex',models:[]}],onCanvas:jump,onTask:jump}} tasks={tasks} profiles={[]} onOpen={jump} onContact={jump}/>:open?<SettingsDialog link={link} state={state} settings={settings} page="worktrees" onClose={()=>show(false)} onOpenTask={jump} onOpenBotChat={jump}/>:<button className="btn-primary" onClick={()=>show(true)}>重新打开设置</button>}</main>
+ const jump=()=>{notify('离线原型保留跳转入口，不打开真实会话');setTimeout(()=>document.querySelector('.rc-trigger')?.click(),80)}
+ return <><main id="desk">{tab===3?<ResponsibilityHub key={String(task)} link={link} id={task?'a':'b0'} kind={task?'task':'bot'} deliveries={deliveries} directory={{...state,link,profiles,onCanvas:jump,onTask:jump}} tasks={tasks} profiles={profiles} onOpen={jump} onContact={jump}/>:open?<SettingsDialog link={link} state={state} settings={settings} page="worktrees" onClose={()=>show(false)} onOpenTask={jump} onOpenBotChat={jump}/>:<button className="btn-primary" onClick={()=>show(true)}>重新打开设置</button>}</main>
  <div id="dock">{[3,7].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{setTab(t);show(true);if(t===3)document.querySelector('.rc-trigger')?.click()}}>{t===3?'03  责任链':'07  设置'}</button>)}<i/><button aria-label="上一版" onClick={()=>setMode((mode+2)%3)}><ChevronLeft size={15}/></button>{modes.map((m,i)=><button key={m} aria-pressed={mode===i} onClick={()=>setMode(i)}>{m}</button>)}<button aria-label="下一版" onClick={()=>setMode((mode+1)%3)}><ChevronRight size={15}/></button><i/>{tab===3&&<button title="切换交办来源" onClick={()=>setTask(!task)}>{task?'返回机器人视角':'任务视角'}</button>}<span>离线样例 · 不保存</span><button onClick={()=>toggleSkinMode()}>深浅色</button><button title="重置样例" aria-label="重置样例" onClick={()=>location.reload()}><RotateCcw size={14}/></button></div>{hint&&<div id="hint" role="status">{hint}</div>}</>
 }
-createRoot(document.getElementById('root')).render(<DeviceContext.Provider value={{enabled:true,settingsLoaded:true,manager:{state:async()=>({peers:[],trusted:[],name:'离线预览',addresses:[]}),change:async()=>{throw Error('未连接设备')}},managePeers:false,peers:[],cards:[]}}><Desk/></DeviceContext.Provider>)
+class Boundary extends React.Component{
+ state={missing:false}
+ static getDerivedStateFromError(){return {missing:true}}
+ render(){return this.state.missing?<main id="desk"><div>此场景缺少离线数据。<button className="btn-primary" onClick={()=>location.reload()}>重置预览</button></div></main>:this.props.children}
+}
+createRoot(document.getElementById('root')).render(<DeviceContext.Provider value={{enabled:true,settingsLoaded:true,manager:{state:async()=>({peers:[],trusted:[],name:'离线预览',addresses:[]}),change:async()=>{throw Error('未连接设备')}},managePeers:false,peers:[],cards:[]}}><Boundary><Desk/></Boundary></DeviceContext.Provider>)

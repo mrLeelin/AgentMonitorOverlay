@@ -1,0 +1,247 @@
+<!doctype html>
+<!-- 子会话浮层设计原型，使用 ?variant=A、B、C 切换。仅使用页内样例，不连接 Studio。 -->
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>子会话进度 · 交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#111215;--panel:#202227;--inset:#191b20;--muted:#a8afb9;--line:#ffffff17;--hover:#ffffff0c;--ink:#f2f3f5;--mint:#70dcb2;--amber:#e8bf78;--blue:#89b4ff;--lilac:#bcabff;--lift:0 12px 27px #0004,0 2px 6px #0002}
+:root.light{color-scheme:light;--bg:#f6f6f5;--panel:#fff;--inset:#f4f5f7;--muted:#616873;--line:#191f3020;--hover:#3742540c;--ink:#20252d;--mint:#14734a;--amber:#965a0d;--blue:#285cba;--lilac:#7354be;--lift:0 8px 27px #293c5114,0 2px 8px #2635440b}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif;font-variant-numeric:tabular-nums}
+button,textarea{font:inherit;color:inherit;border:0;padding:0;background:none}
+button{cursor:pointer;transition:background .14s,color .14s}
+button:hover{background:var(--hover)}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+button:disabled{pointer-events:none}
+[hidden]{display:none!important}
+svg,.mark{flex:none;display:block}
+svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.rail,.right,.h,.model,.toggle,.foot,.chooser,.iconbtn,.line,.state,.num,.signal{display:flex;align-items:center}
+.h,.rail{justify-content:space-between}
+.rail{max-width:1000px;margin:auto;padding:20px 24px;gap:12px;flex-wrap:wrap}
+.rail strong{font-size:15px;letter-spacing:.03em}
+.rail small{color:var(--muted);margin-left:10px}
+.right,.foot{gap:8px}
+.right button{border-radius:9px;padding:7px 11px;font-size:13px;border:1px solid var(--line);color:var(--muted)}
+.right button[aria-pressed=true]{color:var(--ink);background:var(--panel)}
+main{margin:auto;width:min(870px,100%);padding:0 16px 110px}
+main.narrow{max-width:364px}
+.chat{min-height:clamp(392px,59vh,680px);position:relative;display:flex;flex-direction:column;justify-content:flex-end}
+.message{position:absolute;top:5px;left:0;right:0;display:flex;flex-direction:column;gap:20px;font-size:14px}
+.mine{align-self:end;background:var(--panel);padding:9px 14px;border-radius:16px 16px 4px 16px;max-width:90%}
+.reply{max-width:92%;color:var(--muted)}
+.scene{position:relative;isolation:isolate;width:100%;height:360px;container-type:inline-size}
+.dock{position:absolute;bottom:10px;left:0;right:0;display:flex;justify-content:center}
+.pop{position:absolute;bottom:calc(100% + 8px);width:min(100%,var(--width));max-height:330px;overflow:auto;overscroll-behavior:contain;border-radius:18px;border:1px solid var(--line);background:var(--panel);box-shadow:var(--lift)}
+.pop .h{gap:8px;flex-wrap:wrap}
+.pop strong{font-weight:600}
+.toggle{justify-content:center;min-height:32px;gap:8px;border-radius:18px;padding:5px 12px;color:var(--ink);font-size:13px;white-space:nowrap}
+.toggle>svg:last-child,.go{height:14px;width:14px;color:var(--muted)}
+.toggle[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.toggle>svg:first-child{color:var(--amber)}
+.toggle[aria-expanded=false]{background:var(--panel);box-shadow:0 0 0 1px var(--line)}
+.num,.model,.state{font-size:12px;white-space:nowrap;gap:5px;color:var(--muted)}
+.num b{color:var(--ink);font-size:13px;font-weight:600}
+.mark{display:inline-grid;place-items:center;border-radius:5px;background:#376b57;color:white;width:17px;height:17px;font:600 10px/1 'Segoe UI',sans-serif}
+.mark.cl{background:#9c5a41}
+.model{overflow:hidden;gap:6px}
+.model b{font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.model em{font-style:normal;font-size:12px}
+.line{width:100%;text-align:left;gap:10px;border-radius:9px;padding:7px 9px;font-size:14px}
+.line .info{min-width:0;flex:1}
+.info>span:first-child,.tile strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.line .model{margin-top:3px}
+.line:hover .go,.tile:hover strong{color:var(--ink)}
+.signal{width:17px;height:17px;justify-content:center;color:var(--mint)}
+.signal svg{width:17px;height:17px;stroke-width:1.9}
+.ask{color:var(--amber)}.running{color:var(--blue)}.sent{color:var(--mint)}
+.ask.state{font-weight:500}
+.state{flex:none}
+.A{--width:352px}
+.A .pop{border-radius:16px 16px 0 0;padding:6px 7px 4px;bottom:100%;border-bottom:0}
+.A .h{padding:7px 9px 11px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.A .h strong{font-size:14px}
+.A .line{min-height:35px;gap:11px}
+.A .line .info>span:first-child{font-weight:500}
+.A .model.common b{color:var(--ink);font-size:13px;font-weight:600}
+.A .toggle[aria-expanded=true]{z-index:1;width:min(100%,var(--width));background:var(--inset);border-radius:0 0 16px 16px;justify-content:flex-start;min-height:36px;padding:6px 15px;border:1px solid var(--line);color:var(--muted)}
+.A .toggle[aria-expanded=true]:hover{background:var(--panel)}
+.A .toggle>svg:last-child{margin-left:auto}
+.A .toggle{height:36px}
+.A .pop{max-height:308px}
+.B{--width:438px}
+.B .pop{padding:14px 16px 12px;border-radius:20px}
+.B .h{padding:0 1px 12px}
+.B .h strong{display:flex;align-items:center;gap:7px}
+.B .h strong svg{color:var(--blue)}
+.B .split{display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;gap:10px}
+.dial{position:relative;width:100px;aspect-ratio:1;display:grid;place-items:center}
+.dial>svg{width:100%;height:100%;stroke-width:5;transform:rotate(-90deg)}
+.dial>div{position:absolute;text-align:center;line-height:1.2}
+.dial b{font-size:26px;font-weight:600;letter-spacing:-.04em}
+.dial small{font-size:15px;color:var(--muted)}
+.dial label{display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.B .line{min-height:41px;gap:9px;padding:8px 6px}
+.B .line+.line{border-top:1px solid var(--line);border-radius:0}
+.B .index{font-size:12px;letter-spacing:.05em;color:var(--muted);font-family:Consolas,monospace}
+.B .toggle{border:1px solid var(--line);background:var(--panel);border-radius:100px}
+.B .toggle:hover{border-color:var(--blue)}
+.C{--width:466px}
+.C .pop{padding:14px 12px 10px;background:var(--panel);border-radius:21px}
+.C .h{padding:0 6px}
+.C .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 5px}
+.tile{display:flex;align-items:center;flex-direction:column;gap:7px;padding:8px 4px;border-radius:13px;position:relative;min-width:0}
+.tile+.tile:before{content:"";position:absolute;left:0;top:17%;bottom:17%;width:1px;background:var(--line)}
+.tile strong{max-width:100%;font-weight:500;font-size:14px}
+.tile .art{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:color-mix(in srgb,currentColor 12%,transparent);color:var(--tile);transition:transform .15s}
+.tile:hover .art{transform:translateY(-2px)}
+.art>svg{width:23px;height:23px}
+.art .signal{position:absolute;right:-6px;bottom:-3px;border-radius:50%;box-shadow:0 0 0 3px var(--panel);background:var(--panel)}
+.tile .model{flex-wrap:wrap;justify-content:center;gap:1px 4px;font-size:11px}
+.tile .model em{flex-basis:100%;font-size:11px}
+.tile .state{margin-top:0}
+.C .toggle{background:var(--panel);border:1px solid var(--line)}
+.C .toggle .pile{display:flex;gap:0;padding-left:4px}
+.pile svg{width:16px;height:16px;padding:2px;background:var(--panel);margin-left:-2px;border-radius:6px;box-sizing:content-box}
+.pile svg:last-child{color:var(--lilac)}
+.C .model.common{padding:10px 0 2px;border-top:1px solid var(--line);justify-content:center;margin-top:10px}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+textarea{width:100%;resize:none;padding:14px 15px 5px;display:block;outline:0}
+.composer:focus-within{border-color:var(--blue)}
+textarea::placeholder{color:var(--muted)}
+.foot{justify-content:center;margin-top:8px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.toolbar{display:flex;align-items:center;justify-content:space-between;padding:5px 13px 10px;color:var(--muted)}
+.toolbar>span{display:flex;align-items:center;gap:8px}
+.send{background:var(--ink);color:var(--bg);padding:6px;border-radius:50%}
+.chooser{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);width:max-content;max-width:98vw;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--lift);padding:5px;z-index:3}
+.chooser button{height:36px;padding:0 12px;border-radius:12px;white-space:nowrap;font-size:13px;color:var(--muted)}
+.chooser button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.chooser .iconbtn{justify-content:center;width:33px;padding:0}
+.detail{padding:18px 20px;border-radius:15px;background:var(--panel);max-width:460px;margin:12px auto}
+.detail .model{margin:12px 0}
+.detail p{margin:8px 0;color:var(--muted)}
+.back{display:flex;align-items:center;gap:5px;color:var(--blue);border-radius:7px;padding:4px 6px}
+@container (max-width:390px){
+ .B .split{grid-template-columns:76px minmax(0,1fr);gap:4px}
+ .B .dial{width:70px}
+ .B .dial b{font-size:20px}
+ .B .h .model{flex-basis:100%}
+ .B .line{gap:6px}
+ .B .index{display:none}
+ .B .line .model{display:flex;flex-wrap:wrap;white-space:normal}
+ .B .line .model em{flex-basis:100%}
+ .C .pop{padding-left:7px;padding-right:7px}
+ .C .tile .model b{max-width:100%}
+}
+@media(max-width:560px){.rail{padding:14px 16px}.rail small{display:none}.right{gap:4px}.right button{padding:6px 7px}.chooser button{padding:0 7px;font-size:12px}.chooser{gap:2px}.chooser .iconbtn{width:24px}.message{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<body>
+<header class="rail"><div><strong>子会话进度</strong><small>交互原型</small></div>
+<div class="right"><button id="scenario" aria-pressed="false">混合状态</button><button id="size" aria-pressed="false">窄窗口</button><button id="theme" aria-pressed="false">浅色</button></div></header>
+<main>
+<div class="chat">
+<div class="message"><div class="mine">检查一下项目的文件访问权限。</div><div class="reply">我会分别核对权限、检查引用和验证读取结果。</div></div>
+<div class="scene"><div class="dock" id="dock"></div><section class="detail" hidden></section></div>
+</div>
+<div class="composer">
+<textarea rows="2" placeholder="输入消息" aria-label="输入消息"></textarea>
+<div class="toolbar"><span id="tools"></span><span class="send" aria-hidden="true"></span></div></div>
+<div class="foot"><span>3 轮 84 步</span><span>用量 6.2M</span><span>缓存命中 97%</span><span>上下文 223k / 475k · 47%</span><span>到 450k 自动压缩</span></div>
+</main>
+<nav class="chooser" aria-label="设计方案"></nav>
+<script>
+const $=s=>document.querySelector(s);
+const paths={
+ right:'M9 5l7 7-7 7',left:'M15 5l-7 7 7 7',up:'M5 15l7-7 7 7',send:'M12 19V5m-6 6 6-6 6 6',plus:'M5 12h14M12 5v14',
+ layers:'M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
+ branch:'M6 7V17M18 7v1q0 5-6 5H6M3 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M3 19a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M15.5 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
+ shield:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 11.5l2.4 2.4 4.7-5',
+ link:'M10 14l4-4M8.5 10.5l-3 3a4 4 0 0 0 5.6 5.7l3-3M15.5 13.5l3-3a4 4 0 0 0-5.6-5.7l-3 3',
+ doc:'M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-7-7v7h7M8 14l3 3 5-5',
+ wait:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M7.8 12l2.8 2.8 5.7-5.7',
+ sent:'M2 12l5 5L18 6M11 15l2 2 9-10',
+ ask:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9.3 9a2.7 2.7 0 1 1 4 2.3q-1.3.7-1.3 2M12 17v.2',
+ running:'M21 12a9 9 0 1 1-9-9M12 7v5l3 2'
+};
+const icon=(name,cls='')=>'<svg aria-hidden="true" class="'+cls+'" viewBox="0 0 24 24"><path d="'+paths[name]+'"/></svg>';
+const designs=['A','B','C'], names=['极简清单','回传进度','并行任务'];
+const models=[{icon:'G',name:'GPT-6.3-Astra',effort:'高'},{icon:'C',name:'Claude',effort:'中'}];
+const activity={wait:'已完成，等待主会话接收',sent:'已回传',running:'运行中',ask:'待你回答'};
+const fixtures=[
+ {title:'核对权限',symbol:'shield',color:'mint',desc:'已核对项目目录的读取权限。'},
+ {title:'检查引用',symbol:'link',color:'blue',desc:'已检查文件引用和依赖关系。'},
+ {title:'验证读取',symbol:'doc',color:'lilac',desc:'已完成文件读取验证。'}
+];
+let choice=Math.max(0,designs.indexOf(new URL(location.href).searchParams.get('variant'))), mixed=false, opened=true;
+const pick=s=>'<span class="signal '+s+'">'+icon(s)+'</span>';
+const model=(m,common=false)=>'<span class="model'+(common?' common':'')+'"><span class="mark '+(m.icon==='C'?'cl':'')+'">'+m.icon+'</span><b>'+m.name+'</b><em>· 思考强度 '+m.effort+'</em></span>';
+function data(){
+ const rows=fixtures.map((r,i)=>({...r,i,status:mixed?['sent','ask','running'][i]:'wait',model:models[mixed&&i===1?1:0],title:mixed&&i===0?'核对文件访问与共享目录权限':r.title}));
+ const n=rows.length,d=rows.filter(r=>r.status==='sent').length;
+ const common=rows.every(r=>r.model===rows[0].model);
+ return {rows,n,d,common,shared:common?model(rows[0].model,true):'',count:'<span class="num">已回传 <b>'+d+'</b> / '+n+'</span>',
+ label:mixed?'1 个待回答 · 1 个运行中':n+' 个结果等待主会话接收'};
+}
+const state=r=>'<span class="state '+r.status+'">'+(r.status==='ask'?'查看问题':activity[r.status])+'</span>';
+const rowAttrs=r=>' type="button" data-row="'+r.i+'" title="'+r.title+' · '+activity[r.status]+'" aria-label="'+r.title+'，'+activity[r.status]+'，'+r.model.name+'，思考强度 '+r.model.effort+'"';
+const info=(r,shared)=>'<span class="info"><span>'+r.title+'</span>'+(shared?'':model(r.model))+'</span>';
+const arrow=icon('right','go');
+function VariantA(s){
+ return '<div class="list"><div class="h">'+(s.shared||'<strong>子会话</strong>')+s.count+'</div>'+s.rows.map(r=>'<button class="line"'+rowAttrs(r)+'>'+pick(r.status)+info(r,s.common)+(s.common?'':state(r))+arrow+'</button>').join('')+'</div>';
+}
+function VariantB(s){
+ const arc=100/s.n;
+ const meter=s.rows.map((r,i)=>'<circle cx="50" cy="50" r="44" pathLength="100" stroke="'+(r.status==='sent'?'var(--mint)':'var(--line)')+'" stroke-dasharray="'+(arc-3)+' 100" stroke-dashoffset="'+(-i*arc-1.5)+'"/>').join('');
+ return '<div class="h"><strong>'+icon('layers')+'子会话进度</strong>'+s.shared+'</div><div class="split"><div class="dial"><svg viewBox="0 0 100 100" aria-hidden="true">'+meter+'</svg><div><b>'+s.d+'</b><small> / '+s.n+'</small><label>已回传</label></div></div><div>'+s.rows.map(r=>'<button class="line"'+rowAttrs(r)+'><span class="index">'+String(r.i+1).padStart(2,'0')+'</span>'+info(r,s.common)+(s.common?pick(r.status):state(r))+arrow+'</button>').join('')+'</div></div>';
+}
+function VariantC(s){
+ return '<div class="h"><strong>并行子会话</strong>'+s.count+'</div><div class="tiles">'+s.rows.map(r=>'<button class="tile"'+rowAttrs(r)+'><span class="art" style="--tile:var(--'+r.color+')">'+icon(r.symbol)+pick(r.status)+'</span><strong>'+r.title+'</strong>'+(s.common?'':model(r.model)+state(r))+'</button>').join('')+'</div>'+s.shared;
+}
+const dock=$('#dock'),detail=$('.detail');
+function render(){
+ const s=data(), key=designs[choice];
+ dock.className='dock '+key;
+ dock.hidden=false;detail.hidden=true;
+ const lead=key==='C'?'<span class="pile">'+s.rows.map(r=>icon(r.symbol,r.color==='mint'?'sent':r.color==='blue'?'running':'ask')).join('')+'</span>':icon(key==='B'?'branch':'layers');
+ dock.innerHTML='<button type="button" class="toggle" aria-expanded="'+opened+'" aria-controls="panel">'+lead+'<span>'+s.label+'</span>'+icon('up')+'</button><section class="pop" id="panel" aria-label="子会话进度" '+(opened?'':'hidden')+'>'+[VariantA,VariantB,VariantC][choice](s)+'</section>';
+ $('.chooser').innerHTML='<button class="iconbtn" data-move="-1" aria-label="上一个方案">'+icon('left')+'</button>'+designs.map((k,i)=>'<button aria-pressed="'+(choice===i)+'" data-choice="'+i+'">'+k+' '+names[i]+'</button>').join('')+'<button class="iconbtn" data-move="1" aria-label="下一个方案">'+icon('right')+'</button>';
+}
+function setOpen(on){
+ opened=on;$('.toggle').setAttribute('aria-expanded',String(opened));$('#panel').hidden=!opened;
+}
+function change(n){
+ choice=(n+3)%3;opened=true;const url=new URL(location.href);url.searchParams.set('variant',designs[choice]);history.replaceState(null,'',url);render();
+}
+function showChild(i){
+ const r=data().rows[i];
+ setOpen(false);dock.hidden=true;detail.hidden=false;
+ detail.innerHTML='<div class="h"><strong>'+r.title+'</strong><button class="back">'+icon('left')+'返回主会话</button></div>'+model(r.model)+'<p>'+activity[r.status]+'</p><div>'+(r.status==='ask'?'检查引用时，需要同时检查归档文件吗？':r.status==='running'?'正在验证项目文件的读取结果。':r.desc)+'</div>';
+ $('.back').focus({preventScroll:true});
+}
+function back(){detail.hidden=true;dock.hidden=false;setOpen(false);$('.toggle').focus({preventScroll:true})}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(b?.hasAttribute('data-choice'))return change(+b.dataset.choice);
+ if(b?.hasAttribute('data-move'))return change(choice+Number(b.dataset.move));
+ if(b?.matches('.right button')){
+   const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));
+   if(b.id==='scenario')mixed=on;
+   if(b.id==='theme')document.documentElement.classList.toggle('light',on);
+   if(b.id==='size')$('main').classList.toggle('narrow',on);
+   opened=true;render();return;
+ }
+ if(b?.matches('.toggle'))return setOpen(!opened);
+ if(b?.hasAttribute('data-row'))return showChild(+b.dataset.row);
+ if(b?.matches('.back'))return back();
+ if(opened)setOpen(false);
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(!detail.hidden)back();else if(opened){setOpen(false);$('.toggle').focus({preventScroll:true})}return}
+ if(e.target.closest('input,textarea,[contenteditable]')||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();change(choice+(e.key==='ArrowLeft'?-1:1));$('.chooser button[aria-pressed=true]').focus({preventScroll:true})}
+});
+$('#tools').innerHTML=icon('plus')+model(models[0]);$('.send').innerHTML=icon('send');
+render();
+</script>
+</body></html>

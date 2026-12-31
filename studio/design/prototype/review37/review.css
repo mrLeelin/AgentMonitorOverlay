@@ -155,3 +155,18 @@ body{background:#e4ebf2}
 }
 @media(max-width:880px){#dock span{display:none}}
 
+:root:is([data-look=B],[data-look=C]){
+ & .rc-preview:has(.rc-requests) .rc-requests>h4{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ & .rc-preview .rc-heading>div{flex-direction:row-reverse;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+ & .rc-preview .rc-heading .rc-line{gap:6px}
+ & .rc-preview .rc-heading strong{border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent);padding:3px 7px;font-size:12px}
+ & .rc-preview .rc-heading .rc-document{width:35px;height:35px;border-radius:9px}
+ & .rc-preview .rc-open{padding-bottom:0;border:0}
+ & .rc-modal .rc-preview .rc-request .approval-actions{display:flex;align-items:center}
+ & .rc-modal .rc-preview .rc-request .approval-detail{font-family:Consolas,monospace;font-weight:400}
+ & .rc-request .approval-cwd{color:var(--subtle)}
+ & .rc-preview .rc-heading{flex-wrap:wrap}
+ & .rc-modal .rc-branch-item[aria-current=true]{outline:none}
+ & .rc-modal .rc-branch-item[aria-current=true]:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+}
+
