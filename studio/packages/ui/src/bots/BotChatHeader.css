@@ -3,10 +3,9 @@
 .bot-chat-islands .bot-chat-identity {
   min-width: 40px; max-width: 16em; gap: 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text);
 }
-.bot-chat-islands .bot-chat-kind, .bot-chat-islands .bot-chat-state {
+.bot-chat-islands .bot-chat-kind {
   flex: none; font-size: 12px; color: var(--text-dim); white-space: nowrap;
 }
-.bot-chat-islands .bot-chat-state { padding: 0 6px; }
 .bot-chat-islands .bot-chat-kind.bar-btn { gap: 2px; background: var(--chip); }
 .bot-chat-islands .bot-chat-kind.bar-btn:hover { background: var(--selected); }
 .bot-chat-islands .bot-chat-model { display: inline-flex; min-width: 0; align-items: center; }

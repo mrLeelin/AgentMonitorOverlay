@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   DecisionRequest,
@@ -79,6 +80,7 @@ export function TopBarActivity({
   const popoverId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(panelRef);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"pending" | "running">("pending");
   const [kindFilter, setKindFilter] = useState<"all" | Attention>("all");
@@ -246,7 +248,7 @@ export function TopBarActivity({
 
       <div
         id={popoverId}
-        ref={panelRef}
+        ref={movableRef}
         className="tb-activity-popover"
         popover="auto"
         role="dialog"
@@ -261,7 +263,7 @@ export function TopBarActivity({
           }
         }}
       >
-        <div className="tb-act-pop-head">
+        <div data-dialog-grip="" className="tb-act-pop-head">
           <div className="tb-act-tabs" role="tablist" aria-label="动态分类">
             <button
               type="button"

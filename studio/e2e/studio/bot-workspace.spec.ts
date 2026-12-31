@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import type { PlaneBotJob, Session, SessionItem, StudioBot, Workspace } from "@amo-studio/protocol";
+import { planeTicketChatId, type PlaneBotJob, type Session, type SessionItem, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { workbench as openBotsWorkbench } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
@@ -779,6 +779,10 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expect(toggle).toHaveCount(0);
     await expect(rows).toHaveCount(1);
     await expect(rows.getByRole("status")).toHaveText("机器人正在处理");
+    await expect(rows.getByText(executing.item.title, { exact: true })).toBeVisible();
+    await expect(rows.getByText("猩球 · TALUO-13", { exact: true }).locator("svg")).toBeVisible();
+    await expect(rows.locator(".plane-bot-conversation-question")).toHaveCount(0);
+    await expect(rows.getByRole("button", { name: "查看工单" }).locator("svg")).toHaveCount(0);
     await expectAboveComposer();
     await screenshot(app, "studio", "plane-bot-single-bottom-dark", page);
     const openJob = rows.first().getByRole("button", { name: "查看工单" });
@@ -789,9 +793,15 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expect(dialog.getByText(executing.item.title, { exact: true })).toBeVisible();
     const activity = dialog.getByRole("region", { name: "工单执行情况" });
     await expect(activity).toContainText("连续 3 次验收失败");
-    await expect(activity.locator('[data-stage="reviewed"]')).toHaveText("已提请主控复核核对验收结果10 分钟内未观察到文件修改 · 工具调用 82 次 · 上下文压缩 2 次");
-    await expect(activity.locator('[data-stage="observe"]')).toHaveText("执行中检查工单详情只读任务已用 2 分钟 · 工具调用 12 次 · 上下文压缩 0 次");
+    await expect(activity.locator('[data-stage="reviewed"]')).toHaveText("核对验收结果已提请主控复核10 分钟内未观察到文件修改");
+    await expect(activity.locator('[data-stage="observe"]')).toHaveText("检查工单详情执行中只读任务已用 2 分钟");
+    const counts = activity.locator(".plane-activity-counts");
+    await expect(counts.first()).toBeHidden();
     await screenshot(app, "studio", "plane-worker-progress", page);
+    await activity.getByText("技术详情").click();
+    await expect(counts.first()).toBeVisible();
+    await expect(counts).toHaveText(["核对验收结果工具调用 82 次上下文压缩 2 次", "检查工单详情工具调用 12 次上下文压缩 0 次"]);
+    await screenshot(app, "studio", "plane-worker-progress-expanded", page);
     await dialog.getByLabel("关闭", { exact: true }).click();
     await expect(openJob).toBeFocused();
 
@@ -822,7 +832,8 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     await expect(rows.nth(2).getByRole("button", { name: "查看工单" })).toBeInViewport();
     await screenshot(app, "studio", "plane-bot-jobs-narrow", page);
     await rows.nth(2).getByRole("button", { name: "查看工单" }).click();
-    await expect(activity).toHaveText("执行情况开工 8 分钟交接中切换执行上下文");
+    await expect(activity).toHaveText("执行情况开工 8 分钟切换执行上下文交接中");
+    await expect(activity.getByText("技术详情")).toHaveCount(0);
     await expect(activity.locator(".plane-activity-counts")).toHaveCount(0);
     await screenshot(app, "studio", "plane-worker-handoff-narrow", page);
     await dialog.getByLabel("关闭", { exact: true }).click();
@@ -839,6 +850,9 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     const reply = rows.getByRole("button", { name: "答复 Bot" });
     const preview = rows.getByText(question, { exact: true });
     await expect(rows.getByRole("status")).toHaveText("需要你答复或授权");
+    await expect(rows.getByText("第三张初始移动过来的位置还是不对", { exact: true })).toBeVisible();
+    await expect(rows.getByText("猩球 · TALUO-25", { exact: true }).locator("svg")).toBeVisible();
+    await expect(reply.locator("svg")).toBeVisible();
     // Reload restores the previous conversation before its updated job list arrives.
     await expect(reply).toBeVisible();
     await expectAboveComposer();
@@ -848,12 +862,138 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
       await expect.poll(() => preview.evaluate((element) => {
         const box = element.getBoundingClientRect();
         const row = element.closest("li")!.getBoundingClientRect();
-        return box.left >= row.left && box.right <= row.right && element.scrollWidth <= element.clientWidth;
+        const actions = element.closest("li")!.querySelector(".plane-bot-conversation-actions")!.getBoundingClientRect();
+        return box.top >= actions.bottom && box.left >= row.left && box.right <= row.right && box.right >= actions.right - 1 && element.scrollWidth <= element.clientWidth;
       })).toBe(true);
       await screenshot(app, "studio", `plane-bot-question-${width}`, page);
     }
     await reply.click();
     await expect(dialog.getByTestId("decision-card").getByText(question, { exact: true })).toBeVisible();
+    await dialog.getByLabel("关闭", { exact: true }).click();
+    await expect(reply).toBeFocused();
+
+    const followUp = "工单 #256 已只读确认 Unity 6000.3.6f1。Studio 的常规交付要求启动 Unity，报告入口又拒绝了四项均已核实的交付。能否在本机将本单调整为允许纯只读报告交付？";
+    const ticket = job("#256", "【测试】检查项目 Unity 版本", "awaiting-user");
+    ticket.decisions = [{ id: "decision-256", sessionId: home.id, taskId: home.taskId, question: followUp, options: [], state: "open", answer: null, createdAt: home.updatedAt, answeredAt: null }];
+    jobs = [ticket];
+    await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(1920, 820); }, page.url());
+    await page.evaluate(() => localStorage.setItem("amo.skin.active", "carbon-cyan"));
+    await page.reload();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
+    await expect(rows.getByText(ticket.item.title, { exact: true })).toBeVisible();
+    await expect(rows.getByText("猩球 · #256", { exact: true }).locator("svg")).toBeVisible();
+    await expect(reply.locator("svg")).toBeVisible();
+    await expect(rows.getByRole("status")).toHaveText("需要你答复或授权");
+    await expect(rows.getByText(followUp, { exact: true })).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await expectAboveComposer();
+    await screenshot(app, "studio", "plane-bot-question-wide", page);
+    await reply.click();
+    await expect(dialog.getByTestId("decision-card").getByText(followUp, { exact: true })).toBeVisible();
+    const answer = dialog.getByRole("button", { name: "回答", exact: true });
+    await expect(answer).toBeDisabled();
+    await screenshot(app, "studio", "plane-bot-question-open", page);
+    await dialog.getByRole("textbox", { name: "决定" }).fill("请保留只读检查记录。");
+    await expect(answer).toBeEnabled();
+    await screenshot(app, "studio", "plane-bot-question-draft", page);
+    await dialog.getByLabel("关闭", { exact: true }).click();
+    await expect(reply).toBeFocused();
+    await reply.click();
+    await expect(dialog.getByTestId("decision-card").getByText(followUp, { exact: true })).toBeVisible();
+  } finally {
+    await studio.close();
+  }
+});
+
+test("answers a manual work order with evidence and preset choices in Bot chat", async () => {
+  const studio = await launchStudio();
+  try {
+    const { app, page } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "工程助手", purpose: "跟进工单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true, avatar: "mascot:B1" });
+    const home = await studio.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+    const question = "工单 #256 已只读确认 Unity 6000.3.6f1。Studio 的常规交付要求启动 Unity，报告入口又拒绝了四项均已核实的交付。能否在本机将本单调整为允许纯只读报告交付？";
+    const options = ["调整为纯只读报告交付后重试", "保留当前限制，等待 Studio 支持只读交付"];
+    const detail = "项目版本文件与编辑器版本一致。本次只读取了版本信息，没有启动编辑器。";
+    const job: PlaneBotJob = {
+      jobId: "job-256", botId: bot.id, workspaceId: home.workspaceId, itemId: "item-256", botTaskId: home.taskId,
+      botSessionId: planeTicketChatId("job-256"), taskId: null, item: { number: "#256", title: "【测试】检查项目 Unity 版本" }, state: "awaiting-user",
+      mode: "managed", planHash: "plan-256", baseCommit: "a".repeat(40), manualIntake: true, rootTaskId: "root-256", topicId: "topic-256",
+      checkoutMode: "full", startBranch: "Project/DarkEvil", deliveryTarget: { branch: "Project/DarkEvil", mode: "auto" },
+      decisions: [{ id: "choice-256", sessionId: home.id, taskId: home.taskId, question, options, detail, state: "open", answer: null, createdAt: home.updatedAt, answeredAt: null }],
+    };
+    const answers: string[] = [];
+    await page.route(`**/api/team-board/bots/${bot.id}/jobs*`, route => route.fulfill({ json: route.request().url().includes("unfinished=1") ? [job] : [] }));
+    await page.route("**/api/responsibility/order/job-256/badge*", route => route.fulfill({ json: { members: ["root-256"], pending: 1, requestKind: "decision", issues: 0 } }));
+    await page.route("**/api/decisions/choice-256/answer", route => {
+      answers.push(route.request().postDataJSON().answer);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.evaluate(() => localStorage.setItem("amo.skin.active", "carbon-cyan"));
+    await page.reload();
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    const reply = page.getByTestId("plane-bot-conversation").getByRole("button", { name: "答复 Bot" });
+    await reply.click();
+    const dialog = page.getByRole("dialog", { name: "Bot 工单" });
+    await expect(dialog.getByRole("status")).toHaveText("需要你答复或授权");
+    await expect(dialog.getByText(question, { exact: true })).toBeVisible();
+    await expect(dialog.getByTestId("responsibility-open")).toContainText("1 待决策");
+    await expect(dialog.getByRole("button", { name: "打开工单聊天" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "查看执行画布" })).toBeVisible();
+    await expect(dialog.getByRole("group", { name: "选项" }).getByRole("button")).toHaveText(options.map((option, i) => (i + 1) + option));
+    await expect(dialog.locator(".plane-bot-meta-value")).toHaveText(["独立工作树 · 完整检出", "origin/Project/DarkEvil", "已锁定 · 自动核验"]);
+    await expect(dialog.locator(".decision-option svg")).toHaveCount(2);
+    await expect(dialog.getByText("点击选项直接发送")).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "决定" })).toHaveAttribute("placeholder", "或输入其他答复");
+    await screenshot(app, "studio", "work-order-choice", page);
+    await dialog.getByText("背景与证据").click();
+    await expect(dialog.getByText(detail)).toBeVisible();
+    await screenshot(app, "studio", "work-order-evidence", page);
+    await dialog.getByText("背景与证据").click();
+    await dialog.getByRole("button", { name: options[1] }).hover();
+    await screenshot(app, "studio", "work-order-hover", page);
+    await dialog.getByRole("button", { name: options[1] }).click();
+    await expect.poll(() => answers).toEqual([options[1]]);
+    await dialog.getByLabel("关闭", { exact: true }).click();
+    await expect(reply).toBeFocused();
+    await reply.click();
+    const draft = "请先提供版本检查记录。";
+    await dialog.getByRole("textbox", { name: "决定" }).fill(draft);
+    await screenshot(app, "studio", "work-order-typed", page);
+    await dialog.getByRole("button", { name: "回答", exact: true }).click();
+    await expect.poll(() => answers).toEqual([options[1], draft]);
+    await dialog.getByLabel("关闭", { exact: true }).click();
+    job.item = { number: "#257", title: "核对资源清单" };
+    job.useWorktree = false;
+    job.startBranch = "release/long-branch-for-review-and-asset-checks";
+    job.deliveryTarget = { branch: job.startBranch, mode: "manual" };
+    const alternate = "需要将哪些资源列入复核范围？";
+    const choices = ["仅列出本次修改的资源", "同时列出依赖这些资源的场景，并标注缺失的引用", "暂时跳过"];
+    job.decisions = [{ ...job.decisions![0]!, question: alternate, options: choices, detail: undefined }];
+    await page.evaluate(() => localStorage.setItem("amo.skin.active", "default-light"));
+    await page.reload();
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    await reply.click();
+    await expect(dialog.getByText("#257", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(job.item.title)).toBeVisible();
+    await expect(dialog.getByText(alternate)).toBeVisible();
+    await expect(dialog.getByText(question)).toHaveCount(0);
+    await expect(dialog.getByTestId("decision-detail")).toHaveCount(0);
+    await expect(dialog.locator(".plane-bot-meta-value")).toHaveText(["项目原目录", `origin/${job.startBranch}`, "已锁定 · 人工验收"]);
+    await expect(dialog.locator(".decision-option svg")).toHaveCount(3);
+    await expect(dialog.getByRole("group", { name: "选项" }).getByRole("button")).toHaveText(choices.map((option, i) => (i + 1) + option));
+    await expect(dialog.getByRole("textbox", { name: "决定" })).toHaveValue("");
+    const bounds = (await dialog.boundingBox())!;
+    await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + bounds.height - 5);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + 395, bounds.y + 670, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(async () => (await dialog.boundingBox())!.width).toBeLessThan(420);
+    expect(await dialog.locator(".plane-bot-review-body").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await screenshot(app, "studio", "work-order-light-narrow", page);
+    await dialog.getByRole("button", { name: choices[0] }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answers).toEqual([options[1], draft, choices[0]]);
   } finally {
     await studio.close();
   }

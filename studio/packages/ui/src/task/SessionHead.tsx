@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { Zap } from "lucide-react";
+import { ChevronDown, Zap } from "lucide-react";
 import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { openMarks } from "../marks/open.js";
@@ -9,9 +9,9 @@ import { openInEditor, revealInExplorer } from "../lib/openin.js";
 import { useVsCode } from "../files/FileLinks.js";
 import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
-import { SESSION_LOOK } from "../lib/status.js";
+import { COLUMN_NAMES, SESSION_LOOK } from "../lib/status.js";
 import { EditableName } from "./EditableName.js";
-import { PopMenu, below, type Anchor } from "./TaskHead.js";
+import { PopMenu, STATUS_DOT, below, type Anchor } from "./TaskHead.js";
 import { SessionSwitcher } from "./SessionSwitcher.js";
 import { sessionSurface } from "../board/botMaterials.js";
 
@@ -24,16 +24,37 @@ const WRITER = {
   archived: { label: "已归档 · 只读", color: "var(--text-dim)" },
 } as const;
 
-function SessionState({ task, session }: { task: Task; session: Session }) {
+interface StatusPicker {
+  open: boolean;
+  disabled: boolean;
+  toggle(trigger: HTMLButtonElement): void;
+}
+
+function SessionState({ task, session, picker }: { task: Task; session: Session; picker: StatusPicker }) {
   const look = SESSION_LOOK[session.status];
   const term = task.botLead?.kind === "appointed" ? task.botLead.term : undefined;
   const handover = task.holderSwitch && task.holderSwitch.state !== "failed" || term?.state === "handing-off";
   const resting = session.status === "idle" || session.status === "completed";
-  const text = session.archivedAt ? "已归档" : handover ? "交接中" : !resting ? look.label :
-    task.column === "todo" ? "待开始" : task.column === "done" ? "已完成" :
+  if (task.archivedAt || session.archivedAt) return <span className="capsule-session-state" role="status">已归档</span>;
+  const column = COLUMN_NAMES[task.column];
+  const live = handover ? "交接中" : !resting ? look.label :
     task.column === "review" && task.managerTaskId ? "等主控验收" : term?.runState === "paused" ? "已暂停" : look.label;
-  return <span className="capsule-session-state" role="status" data-waiting={session.status.startsWith("awaiting-") || undefined}
-    style={{ color: handover ? "var(--attention)" : look.text }}>{text}</span>;
+  // The board column is editable. Moving a running card must not imply its session stopped.
+  const label = task.column === "doing" && session.status === "running" && !handover ? live : column;
+  const showLive = live !== label && (handover || !resting || live !== look.label);
+  const description = `任务：${column}，会话：${live}`;
+  return <>
+    <button type="button" className="thread-status-picker" data-testid="thread-task-status" data-column={task.column}
+      aria-label={picker.disabled ? description : `修改任务状态，${description}`} aria-haspopup="menu" aria-expanded={picker.open}
+      title={picker.disabled ? description : `${description}。点击修改任务状态`} disabled={picker.disabled}
+      onClick={(e) => picker.toggle(e.currentTarget)}>
+      <span className="meta-dot" style={{ background: STATUS_DOT[task.column] }} aria-hidden="true" />
+      {label}
+      <ChevronDown size={12} aria-hidden="true" />
+    </button>
+    {showLive && <span className="capsule-session-state" role="status" data-waiting={session.status.startsWith("awaiting-") || undefined}
+      style={{ color: handover ? "var(--attention)" : look.text }}>{live}</span>}
+  </>;
 }
 
 /**
@@ -58,6 +79,7 @@ export function SessionHead({
   onSelectSession,
   onNewSession,
   rightPanel,
+  statusPicker,
   responsibility,
   leadProgress,
   onTerminal,
@@ -89,6 +111,7 @@ export function SessionHead({
   onNewSession?(): void;
   /** Restore the right task hub sidebar when folded. */
   rightPanel?: { open: boolean; count: number; toggle(): void };
+  statusPicker?: StatusPicker;
   responsibility?: ReactNode;
   /** Compact root-lead subordinate progress capsule + popover (Scheme B, 2026-12-27). */
   leadProgress?: ReactNode;
@@ -170,7 +193,7 @@ export function SessionHead({
       </div>
       <span className="spacer" />
       <div className="thread-island thread-island-right">
-        <SessionState task={task} session={session}/>
+        {statusPicker && <SessionState task={task} session={session} picker={statusPicker} />}
         {responsibility}
         {leadProgress && (
           <>

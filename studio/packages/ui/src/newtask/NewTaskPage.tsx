@@ -447,7 +447,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 
   if (pendingGoal) return wrap(
     <section className="draft-page" aria-label="新任务">
-      <div className="page-head"><BackButton label={backLabel} onClick={onBack} /></div>
+      <div data-dialog-grip={dialog ? "" : undefined} className="page-head"><BackButton label={backLabel} onClick={onBack} /></div>
       <div className="draft-wrap"><div className="draft goal-content" data-testid="draft-goal-recovery">
         <h1 className="draft-ask">会话已创建，Goal 待确认</h1>
         <p className="draft-lede">目标已保留。重试只会使用这个会话，已有的目标和执行状态会保留。</p>
@@ -465,7 +465,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   return wrap(
     <section className="draft-page" aria-label="新任务">
       {ultra.dialog}
-      <div className="page-head">
+      <div data-dialog-grip={dialog ? "" : undefined} className="page-head">
         {dialog ? <>
           <strong>{dialog.label}</strong>
           <span className="spacer" />
@@ -479,7 +479,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       </div>
       <div className="draft-wrap">
         <div className="draft">
-          <div className="draft-head">
+          <div data-dialog-grip={dialog ? "" : undefined} className="draft-head">
             <div className="draft-ask-row">
               <h1 className="draft-ask">{todoOnly ? "新建待办任务" : "要推进什么？"}</h1>
               <div className="draft-head-actions">

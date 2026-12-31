@@ -715,6 +715,21 @@
 .thread-island-left { flex: 0 1 auto; gap: 6px; padding: 0 6px 0 4px; overflow: hidden; }
 .thread-island-left:not(:has(.thread-session-picker)) { padding-left: 10px; }
 .thread-island-right { flex: none; gap: 2px; padding: 0 4px; }
+.thread-status-picker {
+  --status-ink: var(--text-dim);
+  display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px;
+  padding: 0 6px 0 9px; border: 0; border-radius: 999px; cursor: pointer;
+  color: var(--status-ink); background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 12px; font-weight: 550; white-space: nowrap;
+}
+.thread-status-picker[data-column="doing"] { --status-ink: var(--running-text); }
+.thread-status-picker[data-column="review"] { --status-ink: var(--attention); }
+.thread-status-picker .meta-dot { width: 6px; height: 6px; }
+.thread-status-picker:hover:enabled, .thread-status-picker[aria-expanded="true"] { background: color-mix(in srgb, currentColor 18%, transparent); }
+.thread-status-picker[aria-expanded="true"] svg { transform: rotate(180deg); }
+.thread-status-picker:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.thread-status-picker:disabled { cursor: default; }
+.thread-status-picker:disabled svg { visibility: hidden; }
 .thread-dot { flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--border-strong); }
 
 .thread-session-picker {
@@ -818,6 +833,11 @@
 }
 @container (max-width: 520px) {
   .thread-head .head-sep { display: none; }
+  .thread-head.thread-head-islands:has(.thread-status-picker) { flex-wrap: wrap; }
+  .thread-head:has(.thread-status-picker) > .spacer { display: none; }
+  .thread-head:has(.thread-status-picker) .thread-island-right {
+    margin-left: auto; max-width: 100%; height: auto; min-height: 32px; flex-wrap: wrap;
+  }
 }
 @media (max-width: 1000px) {
   .bar-btn .bar-label { display: none; }

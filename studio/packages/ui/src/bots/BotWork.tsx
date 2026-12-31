@@ -9,6 +9,7 @@ import { showToast } from "../lib/toast.js";
 import type { LeadDirectory } from "./LeadAppointment.js";
 import "./botWork.css";
 import { BotAvatar } from "./BotAvatar.js";
+import { DecisionCard } from "../collab/DecisionPanel.js";
 import { WorkThread, RunClock, WorkControls, WorkProgress, CommissionRetry, OriginalWork, commissionText, PresentedDeliveries } from "./WorkThread.js";
 import { Markdown } from "../lib/markdown.js";
 import { finished as closed, personal, roleText, stepText, unreadReport as unread, workGroup, workSections } from "./workDisplay.js";
@@ -164,6 +165,10 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
     mode === "find" || (mode === "alerts" || ownsBotWork(card)) && (!projectId || card.workspaceId === projectId));
   const renderCard = (card: BotWorkCard) => {
     const expanded = card.taskId === picked;
+    // 只在负责的工作中答复本人收到的原问题，转交给主控或猩球发起人的问题仍走原入口。
+    const decision = expanded && mode === "list" && props.online !== false && card.decision?.recipient === "person"
+      ? directory.decisions?.find(d => d.state === "open" && d.id === card.decision?.id && d.taskId === card.taskId && !d.routedToTaskId && d.audience !== "plane-requester")
+      : undefined;
     const f = card.follow;
     const item = f?.itemId && items.find(i => i.id === f.itemId);
     const next = stepText({ ...card, issue: card.decision?.question ?? card.latestNote?.text });
@@ -194,7 +199,8 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
         {card.latestNote && <p>进度记录 · {relativeTime(card.latestNote.createdAt)}<br/>{card.latestNote.text}</p>}
         {card.prerequisite && <p>前置交付 · <button type="button" className="link-btn" onClick={() => onOpen(card.prerequisite!.taskId)}>{card.prerequisite.title}</button>
           {!card.prerequisite.current && <strong> · 验收依据已变化，请复核</strong>}</p>}
-        {card.decision && <p><strong>{card.status} · {card.decision.question}</strong></p>}
+        {decision ? <DecisionCard key={decision.id} link={link} decision={decision} /> :
+          card.decision && <p><strong>{card.status} · {card.decision.question}</strong></p>}
 
         {details && <OriginalWork details={details} card={card}/>}
         {card.commission && card.commission.state !== "delivered" && <p><strong>{shown}</strong>

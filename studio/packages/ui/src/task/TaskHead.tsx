@@ -53,12 +53,14 @@ export function PopMenu({ at, label, onClose, children, testId }: { at: Anchor; 
 /** 改状态: the four columns, also by 1–4 while open. */
 export function StatusMenu({
   at,
+  trigger,
   value,
   extraAction,
   onPick,
   onClose,
 }: {
   at: Anchor;
+  trigger?: HTMLElement;
   value: TaskColumn;
   extraAction?: { label: string; onClick(): void; testId?: string };
   onPick(c: TaskColumn): void;
@@ -77,7 +79,15 @@ export function StatusMenu({
     return () => window.removeEventListener("keydown", onKey);
   }, [onPick, onClose]);
   return (
-    <ContextMenu at={at} label="任务状态" onClose={onClose} className="status-menu" testId="status-menu">
+    <ContextMenu at={at} trigger={trigger} label="任务状态" onClose={onClose} className="status-menu" testId="status-menu"
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:enabled"));
+        const current = items.indexOf(event.target as HTMLElement);
+        const offset = event.key === "ArrowDown" ? 1 : -1;
+        items[(current + offset + items.length) % items.length]?.focus();
+      }}>
       {TASK_COLUMNS.map((c, i) => (
         <button
           key={c}

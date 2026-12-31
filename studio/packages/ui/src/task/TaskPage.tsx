@@ -259,7 +259,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     },
     "data-testid": "task-session-changes",
   };
-  const [statusAt, setStatusAt] = useState<Anchor | null>(null);
+  const [statusAt, setStatusAt] = useState<(Anchor & { trigger?: HTMLElement }) | null>(null);
+  const statusDisabled = !!task.archivedAt || busy || !!copy;
   const [routingMenu, setRoutingMenu] = useState<{ at: Anchor; trigger: HTMLElement } | null>(null);
   const canChangeRouting = !!leadRoutingLabel && !copy && !busy && routingGroups.length > 0;
   const [picking, setPicking] = useState<"topic" | "workspace" | null>(null);
@@ -758,13 +759,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         if (receipt.action === "upgrade" && receipt.state.kind === "pending-upgrade") showToast("已登记任命，等待原会话安全交接。");
         else openLeadReceipt(directory, receipt);
       }} />}
-      {statusAt && (
+      {statusAt && !statusDisabled && (
         <StatusMenu
           at={statusAt}
+          trigger={statusAt.trigger}
           value={task.column}
           {...(rootDeliveryPending ? { extraAction: { label: "验收交付…", onClick: () => setDeliveryReviewOpen(true), testId: "status-open-delivery-review" } } : {})}
           onPick={(c) => void setColumn(c)}
-          onClose={() => setStatusAt(null)}
+          onClose={() => {
+            statusAt.trigger?.focus({ preventScroll: true });
+            setStatusAt(null);
+          }}
         />
       )}
       {deliveryReviewOpen && rootDelivery.isRoot && !copy && !planeBotJob && (
@@ -875,7 +880,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           {!session && responsibility && <div className="thread-head thread-head-islands"><div className="thread-island thread-island-left"><span className="thread-title">{task.title}</span></div><div className="thread-island thread-island-right">{responsibility}</div></div>}
           {chatBot && session ? (
             <BotChatHeader bot={chatBot} label={botChatKind(session, chatBot.homeSessionId)}
-              sessionId={session?.id} ticketTitle={ticketChatTitle || undefined} status={session?.status} archived={!!session?.archivedAt}
+              sessionId={session.id} ticketTitle={ticketChatTitle || undefined} archived={!!session.archivedAt}
               model={sessionBadge && <TaskModelPill model={sessionBadge} />}>
               {responsibility}
             </BotChatHeader>
@@ -891,6 +896,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 onSelectSession: setSelected,
                 ...(!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") ? { onNewSession: triggerNewSession } : {}),
                 rightPanel: { open: sidebar, count: sideCount, toggle: () => setSidebar(!sidebar) },
+                statusPicker: {
+                  open: !!statusAt?.trigger,
+                  disabled: statusDisabled,
+                  toggle: (trigger) => setStatusAt(statusAt?.trigger === trigger ? null : { ...below(trigger), trigger }),
+                },
               } : {})}
               responsibility={responsibility}
               leadProgress={task.lead && !leadReadOnly && leadSummary ? (
@@ -1040,7 +1050,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                     type="button"
                     className="task-hub-status"
                     data-column={task.archivedAt ? "archived" : task.column}
-                    disabled={!!task.archivedAt || busy || !!copy}
+                    disabled={statusDisabled}
                     title="改状态"
                     aria-label={`状态：${COLUMN_NAMES[task.column]}`}
                     onClick={(e) => setStatusAt(below(e.currentTarget))}
@@ -1554,7 +1564,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   type="button"
                   className="rail-quick-btn rail-status-btn"
                   data-column={task.archivedAt ? "archived" : task.column}
-                  disabled={!!task.archivedAt || busy || !!copy}
+                  disabled={statusDisabled}
                   title={task.archivedAt ? "状态：已归档" : `状态：${COLUMN_NAMES[task.column]}（点击切换）`}
                   aria-label={`状态：${task.archivedAt ? "已归档" : COLUMN_NAMES[task.column]}`}
                   onClick={(e) => setStatusAt(below(e.currentTarget))}
