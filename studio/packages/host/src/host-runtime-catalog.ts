@@ -15,7 +15,9 @@ import { CLAUDE_CODE_MISSING, findClaudeCode } from "./runtime/claude/executable
 import { dshUnavailable } from "./runtime/dsh/install.js";
 import { piUnavailable } from "./runtime/pi/pi-runtime.js";
 import { agyUnavailable } from "./runtime/antigravity/antigravity-runtime.js";
-import { amoInstructions, amoToolsFor } from "./mcp/tools.js";
+import { amoInstructions, amoToolsFor, botInstructions, isBotCaller } from "./mcp/tools.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "./core/plan-guidance.js";
+import { NO_MODEL_PROCESS } from "./core/role.js";
 import { recordRole, roleCard, roleCardDelivery, roleCardFor } from "./features/guide/role.js";
 import { AntigravityRuntime, ClaudeRuntime, CodexRuntime, DeepSeekRuntime, DshRuntime, PiRuntime } from "./host-runtimes.js";
 
@@ -152,7 +154,11 @@ export function runtimeCatalog(options: StartHostOptions, store: Store, credenti
       unavailable: (p) => credentials.read(p.credentialId ?? "deepseek-v4") ? undefined : "请先保存 DeepSeek API Key",
       create({ channels, localClaudeHome, service }) {
         const profiles = channels.profiles;
-        return new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service(), { sessionId: id }), instructions: (id): string => `${amoInstructions(service())}\n\n${roleCard(service(), id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } });
+        return new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service(), { sessionId: id }),
+          instructions: (id,tools): string => isBotCaller(service(), { sessionId: id })
+            ? [botInstructions(service().hasTeamPlatform,tools), NO_MODEL_PROCESS, missingWorkGuidance("deepseek", readExecutionPlanMode(store))].join("\n")
+            : `${amoInstructions(service())}\n\n${roleCard(service(), id)}`,
+          skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } });
       },
     },
   } satisfies Record<Exclude<LocalRuntime, "codex">, Entry & { create(context: ManagedContext): ManagedRuntime }>;

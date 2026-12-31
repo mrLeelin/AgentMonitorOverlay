@@ -151,6 +151,13 @@ function botMode(store: Store, id: Id): ExecutionMode | undefined {
 // null explicitly previews the next desktop message. A missing runtime item never proves desktop input.
 type WorkItem = Id | null;
 
+function desktopWork(store: Store, session: Session, workItemId?: WorkItem) {
+  if (workItemId === null) return true;
+  const item = workItemId && store.getItem(workItemId);
+  return !!item && item.type === "user" && item.sessionId === session.id && item.messagePurpose === "work" &&
+    !!item.fromPerson && !!item.desktopInput && !item.queuedFromDevice && !item.replacesItemId && !item.relayFromSessionId && !item.botLetter;
+}
+
 /** A ticket chat shares the Bot task with its home but runs in the ticket's project.
  * Patrols may only use the grant for the Host-created request itself. */
 function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?: WorkItem) {
@@ -170,16 +177,25 @@ function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?
   if (currentOrderChat(store, session, task.botId)) {
     const workspace = store.getWorkspace(session.workspaceId);
     if (!workspace || !botCanSeeProject({ id: task.botId, preferences: bot.preferences }, workspace)) return false;
-    if (workItemId === null) return true;
-    const item = workItemId && store.getItem(workItemId);
-    return !!item && item.type === "user" && item.sessionId === session.id && item.messagePurpose === "work" &&
-      !!item.fromPerson && !!item.desktopInput && !item.queuedFromDevice && !item.replacesItemId && !item.relayFromSessionId && !item.botLetter;
+    return desktopWork(store, session, workItemId);
   }
-  if (!workItemId?.startsWith("bot-request:") || bot.preferences?.autonomousWork === false || session.cwd) return false;
+  if (session.cwd) return false;
   const workspace = store.getWorkspace(session.workspaceId);
   if (!workspace || workspace.archivedAt || (bot.workspaceId
     ? bot.workspaceId !== workspace.id || !botCanSeeProject({ id: task.botId, preferences: bot.preferences }, workspace)
     : !isCommon(workspace))) return false;
+  // Only the creating request distinguishes a temporary chat from an old home, fork or patrol.
+  // Older chats lack an origin marker. Require fresh desktop input even there.
+  if (desktopWork(store, session, workItemId)) {
+    return !!store.db.prepare(`SELECT 1 FROM studio_bot_requests
+      WHERE bot_id = ? AND session_id = ? AND source_session_id IS NULL
+        AND json_extract(data, '$.destination') = 'new' AND json_extract(data, '$.direct') = 1
+        AND (json_extract(data, '$.directOrigin') IS NULL OR json_extract(data, '$.directOrigin') = 'desktop')
+        AND json_extract(data, '$.status') IN ('queued','completed')
+        AND json_extract(data, '$.duty') IS NULL AND json_extract(data, '$.group') IS NULL
+        AND json_extract(data, '$.peer') IS NULL AND json_extract(data, '$.planningWorkspace') IS NULL`).get(task.botId, session.id);
+  }
+  if (!workItemId?.startsWith("bot-request:") || bot.preferences?.autonomousWork === false) return false;
   return !!store.db.prepare(`SELECT 1 FROM studio_bot_requests
     WHERE id = ? AND bot_id = ? AND session_id = ? AND source_session_id IS NULL
       AND json_extract(data, '$.duty') = 1 AND json_extract(data, '$.destination') = 'new'

@@ -1072,7 +1072,10 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const withRole = !bot && !!this.options.roleInstructions;
     // Some CLIs resume with the transcript's original system append, so only stable guidance belongs here.
     const savedPrompt = this.sessionPolicy.botSessionPrompt(this.store, session.id);
-    const systemAppend = [project, this.sessionPolicy.botTaskInstructions(this.store, session.taskId),
+    // Keep the live first-turn reminder for gateways that do not forward the system append.
+    const persona = this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
+    const hasPersona = persona && (savedPrompt === persona || savedPrompt?.startsWith(persona + "\n\n"));
+    const systemAppend = [project, hasPersona ? undefined : persona,
       workflow ? "当前是 AMO 只读工作回合。只能使用已提供的读取工具和本角色允许的 AMO 工具。直接办理派工、核对或交付，不写计划文件，不切换权限，不调用终端。资料不足时通过 decision_request 提出具体问题。" : undefined,
       bot || executor || session.botLeadTerm ? this.sessionPolicy.withBotContextGuidance(savedPrompt) : savedPrompt,
       withRole ? this.options.amoInstructions?.() : undefined, withRole ? ROLE_CARD_GUIDANCE : undefined,
@@ -1382,7 +1385,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
-      instructions: bot ? botInstructions(typeof this.options.teamPlatform === "function" ? this.options.teamPlatform() : this.options.teamPlatform !== false) : this.options.roleInstructions
+      instructions: bot ? botInstructions(typeof this.options.teamPlatform === "function" ? this.options.teamPlatform() : this.options.teamPlatform !== false,tools) : this.options.roleInstructions
         ? "AMO Studio 工具。使用 amo_whoami 查看当前完整角色卡，使用 amo_guide 查询操作说明。"
         : AMO_MCP_INSTRUCTIONS,
       tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args, extra) => {

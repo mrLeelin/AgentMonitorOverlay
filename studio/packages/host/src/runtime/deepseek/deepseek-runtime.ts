@@ -64,7 +64,7 @@ const MENTIONABLE = /^[\w:.-]+$/;
 export interface DeepSeekOptions {
   credentials: CredentialReader;
   tools?: (id: Id) => AmoTool[];
-  instructions?: (id: Id) => string;
+  instructions?: (id: Id, tools: readonly AmoTool[]) => string;
   /** Test transport; production always uses the official endpoint. */
   client?: (key: string) => Anthropic;
   /** Test hook for listing remote models; production calls https://api.deepseek.com/models. */
@@ -299,7 +299,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
         const acknowledge = profile ? captureExecution(this.store, session, profile, turnId, {
           mode: writes ? "full" : "read-only", sandbox: "direct-tools", approval: "never", purpose: pending.options.purpose,
         }, { model: session.options.model ?? "deepseek-flash", effort: session.options.effort ?? "high" }, this.updateItem.bind(this)) : undefined;
-        const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${pending.readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
+        const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${pending.readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id,amo)].filter(Boolean).join("\n\n");
         const system = [base, persona && !base.includes(persona) ? persona : undefined, botContextBlock(botParts, base), skillNote].filter(Boolean).join("\n\n");
         let agent: Id | undefined, reasoning: Id | undefined, text = "", thought = "", lastFlush = 0;
         const flush = (end = false) => {

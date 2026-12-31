@@ -166,6 +166,37 @@ describe("Codex execution boundaries", () => {
     await until(idle(s.id));
   });
 
+  it("isolates an idle thread on the first inquiry and reattaches a running reply without restoring work tools", async () => {
+    const s = await start("full-auto", "full");
+    await until(idle(s.id));
+    const client = servers.handles.get("p-ds")!.client;
+    const request = client.request.bind(client);
+    const thread = servers.fakes.get("p-ds")!.threads.get(s.runtimeRef!)!;
+    vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "config/read") return Promise.resolve({ config: { mcp_servers: { outside: {} } } });
+      if (method === "mcpServerStatus/list" && thread.config["mcp_servers.outside.enabled"] !== false)
+        return Promise.resolve({ data: [{ name: "outside", runtimeStatus: "ready" }], nextCursor: null });
+      return request(method as never, params);
+    }) as typeof client.request);
+    await runtime.sendMessage(s.id, "[[busy: 600]]", [], { ...desktop, purpose: "inquiry" });
+    await until(() => session(s.id).status === "running");
+    expect(calls("turn/start").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: readPolicy, approvalPolicy: "never" });
+    expect(thread.config["mcp_servers.outside.enabled"]).toBe(false);
+    const before = calls("thread/resume").length;
+    const errors: string[] = [];
+    runtime.on("log", line => { if (line.includes("thread/resume failed")) errors.push(line); });
+    client.close();
+    await servers.ensure("p-ds");
+    await until(() => calls("thread/resume").length > before);
+    await until(idle(s.id));
+    expect(errors).toEqual([]);
+    expect(thread.config["mcp_servers.outside.enabled"]).toBe(false);
+    await runtime.sendMessage(s.id, "work", [], desktop);
+    await until(idle(s.id));
+    expect(thread.config["mcp_servers.outside.enabled"]).toBeUndefined();
+    expect(receipt(s.id)).toMatchObject({ mode: "full", purpose: "work", verified: true });
+  });
+
   it("does not send an inquiry to an unrestricted thread with active external MCP tools", async () => {
     const s = await start("full-auto", "full");
     await until(idle(s.id));

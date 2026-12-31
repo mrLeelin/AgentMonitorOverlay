@@ -7,7 +7,7 @@ import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { readExecutionPlan } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { saveExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
-import { amoToolsFor } from "../../mcp/tools.js";
+import { amoToolsFor, botInstructions, isBotCaller } from "../../mcp/tools.js";
 import { roleCard } from "../../features/guide/role.js";
 import { rememberDirectWorktree } from "../../features/checkout/registry.js";
 import { json } from "../../mcp/tool-kit.js";
@@ -56,7 +56,9 @@ beforeEach(() => {
   task = store.createTask({ title: "API direct", workspaceId: workspace.id });
   script = (req) => ({ kind: "text", text: `reply ${req.lastUserText}`, thinking: "thinking" });
   deliveryHost = undefined;
-  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), tools: (sessionId) => deliveryHost ? amoToolsFor(deliveryHost, { sessionId }) : [], instructions: id => deliveryHost ? roleCard(deliveryHost, id) : "", skills: { home: join(root, "home"), env: {} } });
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), tools: (sessionId) => deliveryHost ? amoToolsFor(deliveryHost, { sessionId }) : [],
+    instructions: (id,tools) => !deliveryHost ? "" : isBotCaller(deliveryHost,{sessionId:id}) ? botInstructions(true,tools) : roleCard(deliveryHost,id),
+    skills: { home: join(root, "home"), env: {} } });
 });
 afterEach(async () => { vi.restoreAllMocks(); await runtime.closeAll(); store.close(); removeTempDir(root); });
 
@@ -65,6 +67,27 @@ function testImage() {
   writeFileSync(path, bytes);
   return { id: "image-1", name: "sample.png", mime: "image/png", size: bytes.length, path, createdAt: new Date().toISOString() };
 }
+
+it("advertises only available Bot tools for a read-only home or group message",async()=>{
+  const host = deliveryHost = new HostService(store,runtime,profiles,{commonDir:join(root,"common")});
+  const bot = host.bots.save({name:"核对",profileId:profiles[0]!.id,permission:"read-only",workspaceId:workspace.id,purpose:"检查范围",memory:"",enabled:true});
+  const home=await host.bots.home(bot.id);
+  await runtime.sendMessage(home.id,"检查",[],{purpose:"inquiry"});
+  await ended(home);
+  const first = mock.requests.at(-1)!;
+  expect(first.tools).toContain("mcp__amo__bot_work_find");
+  expect(JSON.stringify(first.body.system)).toContain("bot_work_find");
+  expect(JSON.stringify(first.body.system)).not.toMatch(/bot_work_start|bot_item_set|bot_collaborate/);
+  const peer=host.bots.save({...bot,name:"同伴"});
+  const group=host.bots.saveGroup({name:"审阅",memberIds:[bot.id,peer.id]});
+  await host.bots.post(group.id,{id:"inquiry",text:"看看",targetIds:[bot.id]});
+  await vi.waitFor(()=>expect(host.bots.posts(group.id)[0]?.replies[0]?.status).toBe("completed"));
+  const second = mock.requests.at(-1)!;
+  expect(second.tools).toContain("mcp__amo__bot_read_message");
+  expect(JSON.stringify(second.body.system)).toContain("bot_read_message");
+  expect(JSON.stringify(second.body.system)).not.toMatch(/bot_work_find|bot_work_start|bot_item_set|bot_collaborate/);
+  expect(JSON.stringify(second.body.messages)).not.toMatch(/bot_group_ask|bot_contact|bot_peers/);
+});
 
 it("keeps current Bot data out of replayed user turns and binds collaboration to the native answer", async () => {
   let persona = "第一版职责";

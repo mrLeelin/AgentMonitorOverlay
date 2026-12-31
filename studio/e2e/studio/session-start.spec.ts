@@ -171,7 +171,7 @@ test("the caller shows a live child above the composer while it is idle", async 
     : defaultScript(request) });
   const { app, page } = studio;
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-delay]]", title: "接入代码", model: "codex-mock", report: true })}]]`;
+  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-delay]]", title: "接入代码", model: "codex-mock", permission: "read-only", report: true })}]]`;
   await studio.api("POST", "/api/tasks", { title: "动画联调", workspaceId: workspace.id, firstSession: { profileId: "claude-mock", text } });
 
   await page.getByTestId("task-card").first().click();
@@ -183,9 +183,24 @@ test("the caller shows a live child above the composer while it is idle", async 
   const composer = page.getByLabel("输入消息");
   await composer.fill("动画再快一点");
   const before = await composer.boundingBox();
+  const thread = page.getByTestId("thread");
+  const threadBefore = await thread.boundingBox();
   await progress.click();
   await expect(list).toContainText("已回传 0 / 1");
+  await expect(list).toBeVisible();
+  expect(await thread.boundingBox()).toEqual(threadBefore);
   expect((await composer.boundingBox())?.y).toBe(before?.y);
+  await composer.click();
+  await expect(list).toBeHidden();
+  await expect(composer).toBeFocused();
+  await progress.click();
+  await list.getByText("子会话进度").click();
+  await expect(list).toBeHidden();
+  await progress.click();
+  await page.keyboard.press("Escape");
+  await expect(progress).toBeFocused();
+  await expect(list).toBeHidden();
+  await progress.click();
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "delegation-summary-dark", page);
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
@@ -215,7 +230,7 @@ test("a question in a delegated session can be opened from the caller's summary"
     : request) });
   const { page } = studio;
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-question]]", title: "动画参数", model: "claude-mock", report: true })}]]`;
+  const text = `[[mcp: session_start ${JSON.stringify({ text: "[[delegation-question]]", title: "动画参数", model: "claude-mock", permission: "read-only", report: true })}]]`;
   await studio.api("POST", "/api/tasks", { title: "对齐动画参数", workspaceId: workspace.id, firstSession: { profileId: "codex-mock", text } });
 
   await page.getByTestId("task-card").first().click();
