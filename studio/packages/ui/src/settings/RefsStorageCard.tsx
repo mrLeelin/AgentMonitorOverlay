@@ -10,7 +10,7 @@ export const baselineSize = (bytes: number) => bytes < 1024 ? bytes + " B" : byt
 
 export function RefsStorageCard({ link, usage, disabled, customLocation, onSaved, children }: {
   link: HostLink; usage: RefsUsage; disabled: boolean; customLocation?: string; onSaved?: () => void;
-  children?: (field: ReactNode, selection: { savedId?: string; settled: boolean; available: boolean }) => ReactNode;
+  children?: (field: ReactNode, selection: { savedId?: string; usingDefault: boolean; settled: boolean; available: boolean }) => ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<RefsStorageStatus>();
   const [selected, setSelected] = useState("");
@@ -77,13 +77,15 @@ export function RefsStorageCard({ link, usage, disabled, customLocation, onSaved
     finally { setMeasuring(""); setPending(false); }
   }
 
-  const label = unity ? "新建后台验收工程" : "新建工作树（完整检出）";
+  const label = unity ? "新建后台验收工程" : "新建工作树";
   const folder = choice?.drive ?? (selected ? saved?.drive : undefined);
   const path = folder && folder + ":\\AMO\\" + (unity ? "UnityAcceptance" : "Worktrees");
-  const fallback = unity ? "AMO 数据目录" : "项目同级目录";
-  const destination = path || fallback;
-  const hint = customLocation?.trim() ? "已指定工作树位置，优先使用 " + customLocation + "。清空自定义目录后才使用这里的选择。" :
-    unity ? "工程和 Library 放在一起。已有工程和排队申请保留原位置。" : "适用于所有项目。按需检出和已有工作树的位置不变。";
+  const custom = unity ? "" : customLocation?.trim();
+  const fallback = unity ? "AMO 数据目录" : custom ? "自定义目录" : "项目同级目录";
+  const destination = path || custom || fallback;
+  const hint = unity ? "工程和 Library 放在一起。已有工程和排队申请保留原位置。" :
+    selected ? "完整检出和按需检出都直接使用所选盘，优先于自定义目录。磁盘不可用时暂停新建。"
+      : "适用于所有项目的完整检出和按需检出。已有工作树保留原位置。";
   const field = <SettingField label={label} htmlFor={"refs-" + usage} testId={"refs-" + usage + "-field"}
       icon={unity ? <HardDrive size={16} /> : <GitBranch size={18} />} iconTone={selected ? "green" : "cyan"}
       hint={<>{hint}{snapshot && <><br />{changed ? "待保存" : notice || "当前设置"} · {destination}</>}
@@ -100,10 +102,7 @@ export function RefsStorageCard({ link, usage, disabled, customLocation, onSaved
         <button type="button" className="btn-primary small" disabled={!canSave} onClick={() => void save()}>保存位置</button>
       </div>
     </SettingField>;
-  if (children) return children(field, { savedId: saved?.id, settled: !!snapshot && !pending && !changed,
-    available: !!saved && !blocked && !changed && !warning });
-  if (unity || !saved && !snapshot?.baselines?.length) return field;
-  return <>{field}
+  const content = unity || !saved && !snapshot?.baselines?.length ? field : <>{field}
     <div className="settings-card-footer">首次完整检出会建立 Git 基准树，后续检出可共享未改动的数据块。基准树由 AMO 自动同步，永久保留。{saved && <>保存到 {saved.drive}:\AMO\Baselines。</>}</div>
     {snapshot?.baselines?.map(row => <SettingField key={row.generation} label={row.name} icon={<GitBranch size={16} />}
       hint={<>{row.drive}: · {row.commit.slice(0, 10)} · 文件 {baselineSize(row.bytes)}
@@ -116,4 +115,6 @@ export function RefsStorageCard({ link, usage, disabled, customLocation, onSaved
       </div>
     </SettingField>)}
   </>;
+  return children ? children(content, { savedId: saved?.id, usingDefault: !!snapshot && !selected,
+    settled: !!snapshot && !pending && !changed, available: !!saved && !blocked && !changed && !warning }) : content;
 }

@@ -6,7 +6,8 @@ import { reviewCheckouts, UnityRecordError } from "../../store/review-checkouts.
 import type { WorkOrder } from "../../store/work-order.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
-import { HostError } from "../../core/shared.js";
+import { HostError, sessionMoving } from "../../core/shared.js";
+import { pendingExecutionCommand } from "../../store/execution-policy.js";
 import { git } from "../repository/git.js";
 import { gitBaselineTrees, GIT_BASELINE_ID, GIT_BASELINE_RETAINED } from "../checkout/git-baselines.js";
 import { checkoutFree, unityEditorPresent } from "../checkout/occupancy.js";
@@ -19,6 +20,8 @@ import { taskWorktreeOwner } from "../../store/task-worktree.js";
 import { previewSelection, requestedSparsePaths, type SparseScope } from "../checkout/sparse-selection.js";
 import { searchSparseCheckout } from "../checkout/sparse-search.js";
 import { localGit, missingPath } from "../checkout/snapshot.js";
+import { botTreeDecision, type BotTreeDecision } from "../checkout/bot-delivery-state.js";
+import { verifyBotTreeArchive } from "../checkout/bot-archive.js";
 
 type Checkout = { path: string; head: string; branch: string | null; locked: boolean };
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
@@ -35,6 +38,12 @@ const UNITY_RETAINED = "共享 Unity 验收树永久保留，空闲时供下一�
 const AUTO_CLEANUP_INITIAL_MS = 30_000;
 const AUTO_CLEANUP_INTERVAL_MS = 30 * 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function botReclaimAt(decision: BotTreeDecision): number | undefined {
+  if (!decision.canRemove || !decision.resultId || !decision.finishedAt || !decision.digest || !decision.baseCommit || !decision.project) return;
+  const deadline = Date.parse(decision.finishedAt) + 3 * DAY_MS;
+  if (Number.isFinite(deadline)) return deadline;
+}
 
 export async function hasLocalChanges(checkoutPath: string, policy: WorktreeDirtyPolicy): Promise<boolean | null> {
   const args = policy === "any"
@@ -153,6 +162,11 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
   async runAutoCleanup(trigger: "schedule" | "manual" | "session-deleted" | "completed" = "manual", nowMs = Date.now()): Promise<WorktreeCleanupResult> {
     const summary: WorktreeCleanupResult = { checked: 0, removed: [], skipped: 0, errors: [] };
     if (this.stopped || !this.store.db.isOpen || this.cleaning) return summary;
+    // No project overrides these two event rules. Do not scan every repository on each task or session event.
+    if (trigger === "completed" || trigger === "session-deleted") {
+      const rules = readWorktreeSettings(this.store).cleanup;
+      if (trigger === "completed" ? !rules.deleteCompleted || rules.completedDays !== 0 : !rules.deleteOnSessionDelete) return summary;
+    }
     this.cleaning = this.cleanupPass(trigger, nowMs, summary);
     try { return await this.cleaning; }
     finally { this.cleaning = undefined; }
@@ -172,12 +186,28 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       if (this.stopped || !this.store.db.isOpen) break;
       const { entry, registration, checkout, repo } = item;
       // Plane and Unity managed worktrees keep their dedicated retention/evidence lifecycle.
-      if (item.remainder || registration.direct?.rollbackBlocked || (entry.kind !== "task" && entry.kind !== "fork")) continue;
-      if (this.removing.has(entry.id) || entry.state === "using" || entry.state === "blocked") continue;
-
-      const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
+      if (item.remainder || registration.direct?.rollbackBlocked || (entry.kind !== "task" && entry.kind !== "fork" && entry.kind !== "lead")) continue;
+      if (this.removing.has(entry.id) || entry.state === "blocked") continue;
+      // Delivery can be marked done by an automatic review. Only the user's decision starts this clock.
+      const decision = botTreeDecision(this.store, registration.cwd, registration.taskId);
+      if (!decision && (entry.kind === "lead" || entry.state === "using")) continue;
       const override = settings.projects[entry.workspaceId];
       if (override?.autoCleanup === "disabled") { summary.skipped++; continue; }
+      if (decision) {
+        if (trigger !== "manual" && trigger !== "schedule") continue;
+        const deadline = botReclaimAt(decision);
+        if (deadline === undefined || deadline > nowMs || !this.canAutoRemove(item)) { summary.skipped++; continue; }
+        summary.checked++;
+        this.reserve(item);
+        try {
+          if (await this.reclaimBotTree(item, decision)) summary.removed.push({ id: entry.id, name: entry.name, path: entry.path, reason: "已采用或放弃满 3 天，交付归档已核对" });
+          else summary.skipped++;
+        } catch (error) {
+          summary.errors.push({ id: entry.id, name: entry.name, error: removalError(error).message });
+        } finally { this.removing.delete(entry.id); }
+        continue;
+      }
+      const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
       const rules = resolved.cleanup;
       const allowByTrigger = trigger === "session-deleted"
         ? rules.deleteOnSessionDelete
@@ -202,7 +232,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         const occupied = await this.occupancy(registration, canonical);
         if (occupied.occupants.length) { summary.skipped++; continue; }
         const stillDirty = await hasLocalChanges(canonical, rules.keepDirty);
-        if (this.stopped || stillDirty !== false || !this.canAutoRemove(item)) { summary.skipped++; continue; }
+        if (this.stopped || stillDirty !== false || !this.canAutoRemove(item) || botTreeDecision(this.store, registration.cwd, registration.taskId)) { summary.skipped++; continue; }
         // When keepDirty is "uncommitted" or "tracked", ignored/untracked files may remain; --force removes only those unguarded files while preserving Git branches.
         const remove = async () => {
           await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
@@ -222,6 +252,94 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
 
   private isExpanding(id: Id) {
     return this.expanding.has(id) || directExpansionBusy(this.store, id);
+  }
+
+  /** Only completed, idle sessions belonging to this delivery may be archived automatically. */
+  private idleDelivery(rootId: Id, { registration, checkout }: Inspection) {
+    const root = this.store.getTask(rootId);
+    if (!root || root.managerTaskId || root.id !== registration.taskId) return;
+    const tasks = [root, ...this.f.tasks.management(rootId).descendants];
+    const owners = new Set(tasks.map(task => task.id));
+    for (const task of tasks) {
+      if (task.column !== "done" || task.remote || task.holderSwitch || task.workspaceId !== registration.workspace.id ||
+          this.f.tasks.deliveryInProgress(task.id) || this.f.taskPlans.pendingProfileId(task.id) || this.store.getKv("execution.wait:" + task.id)) return;
+      for (const s of this.store.listSessions({ taskId: task.id })) {
+        if (s.archivedAt) continue;
+        if (s.cwd && !contains(checkout.path, s.cwd) && !contains(registration.cwd, s.cwd)) return;
+        if (s.runtime === "remote" || sessionMoving(s) || s.pendingHandoff || this.runtime.hasPendingDispatch?.(s.id) || pendingExecutionCommand(this.store, s.id) ||
+            this.store.findItems(s.id, "user", { delivery: "held" }, { limit: 1 }).length ||
+            this.store.findItems(s.id, "user", { delivery: "waiting" }, { limit: 1 }).length ||
+            this.store.findItems(s.id, "question", { state: "pending" }, { limit: 1 }).length ||
+            this.store.findItems(s.id, "approval", { state: "pending" }, { limit: 1 }).length ||
+            this.store.findItems(s.id, "notice", { "leadOperation.state": "pending" }, { limit: 1 }).length ||
+            this.store.findItems(s.id, "notice", { "leadOperation.state": "running" }, { limit: 1 }).length) return;
+      }
+    }
+    return owners;
+  }
+
+  private async reclaimBotTree(item: Inspection, decision: BotTreeDecision) {
+    const { registration, entry, checkout, repo } = item;
+    const { cwd, managed, direct } = registration;
+    const { rootId, digest, baseCommit, project } = decision;
+    if (!digest || !baseCommit || !project || !(managed || direct) || checkout.locked ||
+        worktreePathKey(project) !== worktreePathKey(registration.workspace.path)) return false;
+    const current = () => {
+      if (this.stopped || !this.store.db.isOpen || readWorktreeSettings(this.store).projects[entry.workspaceId]?.autoCleanup === "disabled") return false;
+      const live = botTreeDecision(this.store, cwd, registration.taskId);
+      return live?.canRemove && live.rootId === rootId && live.finishedAt === decision.finishedAt && live.resultId === decision.resultId &&
+        live.project === project && live.baseCommit === baseCommit && live.digest === digest;
+    };
+    const closing = this.idleDelivery(rootId, item);
+    if (!closing || (await this.occupancy(registration, entry.path, undefined, closing)).occupants.length) return false;
+    const canonical = await this.validateCheckout(repo, checkout.path, false);
+    // The archive is scoped to the assigned project. It cannot cover siblings in a larger repository.
+    if (worktreePathKey(await realpath(cwd)) !== worktreePathKey(canonical)) return false;
+    const storage = managed?.storage ?? direct?.storage;
+    if (storage) await verifyWorktreeStorage(direct?.directory ?? dirname(cwd), storage);
+    const intent = await this.removalIntent(item, canonical);
+    if (!intent) return false;
+    const admin = (await git(canonical, ["rev-parse", "--absolute-git-dir"])).trim();
+    const safeIndex = async () => {
+      if (!current() || !this.canAutoRemove(item) || !await isRemovalRemainder(intent)) return false;
+      // A file in the index may differ from both the delivered file and HEAD. The archive only covers disk content.
+      if (!admin || ["locked", "index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "rebase-merge", "rebase-apply", "sequencer"]
+          .some(name => !missingPath(join(admin, name)))) return false;
+      if (await git(canonical, ["diff", "--cached", "--name-only", "--ignore-submodules=none", "-z", checkout.head, "--"])) return false;
+      return (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim() === checkout.head && !unityEditorPresent(canonical, true);
+    };
+    const saved = () => verifyBotTreeArchive(this.store, cwd, rootId, decision.resultId, digest);
+    if (!await safeIndex() || !await saved() || !current()) return false;
+    const idle = () => {
+      const owners = this.idleDelivery(rootId, item);
+      return owners && owners.size === closing.size && [...owners].every(id => closing.has(id));
+    };
+    // A task archive would also hide the delivery from the original chat. Release the completed sessions only.
+    const open = () => [...closing].flatMap(taskId => this.store.listSessions({ taskId }).filter(s => !s.archivedAt));
+    const sessions = open();
+    for (const session of sessions) {
+      if (session.parentId) continue;
+      if (!current() || !idle()) return false;
+      await this.f.tasks.archiveSessions([session]);
+    }
+    if (open().length || !idle()) return false;
+    // Keep the committed base of the archived delta even if this was a detached checkout.
+    await git(repo, ["update-ref", `refs/amo/removed-worktrees/${entry.id}/${checkout.head}`, checkout.head]);
+    const occupied = await this.occupancy(registration, canonical, undefined, closing);
+    if (occupied.occupants.length || !await safeIndex()) return false;
+    const remove = async () => {
+      // Closing a session and retaining its commit can take time. Recheck the archive including
+      // ignored outputs after those steps, inside the final managed checkout reservation.
+      if (!await saved() || !await isRemovalRemainder(intent) || !current() || !idle() || open().length)
+        throw new HostError("conflict", "交付内容、目录或占用状态已变化，保留工作树。");
+      this.store.setKv(REMOVAL_PREFIX + entry.id, JSON.stringify(intent));
+      await git(repo, ["worktree", "remove", "--force", "--", canonical], undefined, 180_000);
+      await this.finishRemoval(registration, entry.id);
+    };
+    if (managed) await this.f.taskPlans.worktrees.removeManagedCheckout(managed, checkout.head, remove);
+    else await remove();
+    this.store.deleteKv(REMOVAL_PREFIX + entry.id);
+    return true;
   }
 
   /** The list is a snapshot. A failed expansion can leave a clean Git status and a pending receipt
@@ -483,6 +601,11 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     }
   }
 
+  private assertManualRemoval(registration: Registration) {
+    if (botTreeDecision(this.store, registration.cwd, registration.taskId))
+      throw new HostError("conflict", "机器人工作树由交付流程管理。采用或放弃满 3 天后，系统会核对归档与占用再回收。");
+  }
+
   private async removalCandidate(id: Id, force?: ForceRemoval): Promise<Inspection | undefined> {
     if (id.startsWith(GIT_BASELINE_ID)) throw new HostError("conflict", GIT_BASELINE_RETAINED);
     if (!/^[0-9a-f]{64}$/.test(id)) throw new HostError("not_found", "找不到这棵工作树。");
@@ -491,6 +614,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     const [initial] = await this.inspect({ id, force: !!force });
     if (this.isExpanding(id)) throw new HostError("conflict", "正在追加检出，请稍后再删除工作树。");
     if (initial?.registration.kind === "unity") throw new HostError("conflict", UNITY_RETAINED);
+    if (initial) this.assertManualRemoval(initial.registration);
     if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
     if (initial && force && force.head !== initial.entry.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
     return initial;
@@ -554,11 +678,12 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     if (target && !await isRemovalRemainder(target)) throw new HostError("conflict", "工作树目录已变化，请刷新后重新确认。");
     if (!force && current.entry.state !== "ready") throw new HostError("conflict", current.entry.reason);
     const { registration, checkout, repo } = current;
+    this.assertManualRemoval(registration);
     if (registration.kind === "unity") throw new HostError("conflict", UNITY_RETAINED);
     const managed = registration.managed;
     const storage = managed?.storage ?? registration.direct?.storage;
     if (storage) {
-      const logical = registration.direct?.directory ?? join(dirname(repo), basename(storage.directory));
+      const logical = registration.direct?.directory ?? join(managed?.location ?? dirname(repo), basename(storage.directory));
       if (worktreePathKey(checkout.path) !== worktreePathKey(join(storage.directory, "worktree"))) throw new HostError("conflict", "工作树登记的物理位置已变化。");
       await verifyWorktreeStorage(logical, storage);
     }
@@ -790,6 +915,13 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       catch { unavailable = true; }
       const guard = registrationIssue || unavailable ? { state: "blocked" as const, reason: registrationIssue || "工作树原卷不匹配，请恢复原磁盘及盘符。" }
         : await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
+      const decision = listing && (registration.kind === "task" || registration.kind === "lead" || registration.kind === "fork")
+        ? botTreeDecision(this.store, registration.cwd, registration.taskId) : undefined;
+      const deadline = decision && botReclaimAt(decision);
+      if (decision && guard.state !== "using" && guard.state !== "blocked" && (!deadline || deadline > Date.now())) {
+        guard.state = "blocked";
+        guard.reason = deadline ? "机器人交付保留 3 天，到期后核对归档和占用再回收。" : "待本人采用或放弃并保存完整交付后，再计算 3 天保留期。";
+      }
       const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
       const reviewSession = [...users].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt) || b.updatedAt.localeCompare(a.updatedAt))[0];
       const branch = checkout.branch?.replace(/^refs\/heads\//, "") ?? null;
@@ -822,7 +954,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         path, branch, head: checkout.head,
         ...guard, occupants: occupancy.occupants, createdAt, releasedAt: guard.state === "using" ? null :
           [occupancy.releasedAt, releaseDates.get(worktreePathKey(path))].filter(Boolean).sort().at(-1) ?? null,
-        reclaimAt: guard.state === "ready" ? plane?.reclaimAt ?? null : null } });
+        reclaimAt: deadline ? new Date(deadline).toISOString() : guard.state === "ready" ? plane?.reclaimAt ?? null : null } });
     });
     const listed = new Set(result.map(({ entry }) => entry.id));
     const registered = new Set(rows.map(({ checkout }) => worktreePathKey(checkout.path)));
@@ -840,11 +972,12 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     return result.sort((a, b) => a.entry.workspace.localeCompare(b.entry.workspace) || a.entry.name.localeCompare(b.entry.name));
   }
 
-  private async occupancy(registration: Registration, checkout: string, known?: Session[]) {
+  private async occupancy(registration: Registration, checkout: string, known?: Session[], closing?: ReadonlySet<Id>) {
     const sessions = known ?? (await Promise.all(this.store.listSessions().filter((session) => session.cwd && session.runtime !== "remote")
       .map(async (session) => ({ session, path: await realpath(session.cwd!).catch(() => session.cwd!) }))))
       .filter(({ path }) => contains(checkout, path)).map(({ session }) => session);
-    const occupants = sessions.filter((session) => sessionUsesWorktree(this.store, session)).map((session) => ({
+    const occupants = sessions.filter((session) => sessionUsesWorktree(this.store, session) &&
+      !(session.taskId && !session.archivedAt && closing?.has(session.taskId))).map((session) => ({
       name: session.title || "会话", status: session.writer.startsWith("terminal-") ? "终端占用" : inTurn(session.status) ? "会话运行中" :
         session.archivedAt ? "后台工作运行中" : "会话未归档",
     }));
@@ -853,7 +986,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     const members = managed ? this.f.taskPlans.worktrees.checkoutMembers(managed.key) : owner ? [owner] : [];
     for (const task of members) {
       if (this.f.tasks.hasStartingSession(task.id)) occupants.push({ name: task.title, status: "会话正在启动" });
-      else if (managed && !task.archivedAt && !occupants.some(({ name }) => name === task.title)) occupants.push({ name: task.title, status: "任务仍使用这棵工作树" });
+      else if (managed && !task.archivedAt && !closing?.has(task.id) && !occupants.some(({ name }) => name === task.title)) occupants.push({ name: task.title, status: "任务仍使用这棵工作树" });
     }
     // A legacy worker may own its checkout. Its archived sessions no longer occupy it, but its lead may still need to verify the delivery.
     if (managed && owner?.completionArchived && managementRoot(this.store.listTasks(), owner.id, { includeCompletedArchives: true })) {

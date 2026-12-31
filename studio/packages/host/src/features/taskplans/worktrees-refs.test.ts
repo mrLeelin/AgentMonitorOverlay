@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, parse } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -9,6 +9,7 @@ import { createForkWorktree } from "../checkout/fork-worktree.js";
 import { removeWorktreeDirectory } from "../checkout/refs-worktree.js";
 import { writeWorktreeSettings, resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { rememberDirectWorktree, checkDirectMount } from "../checkout/registry.js";
+import { directSparseScope } from "../checkout/direct-sparse.js";
 import { registerCheckoutAccelerator } from "../checkout/accelerate.js";
 import { InternalPluginManager } from "../../plugins/manager.js";
 import { bindPluginManager } from "../../plugins/ports.js";
@@ -67,13 +68,16 @@ it.skipIf(process.platform !== "win32")("uses the original AMO naming and create
   } finally { await fork.remove(); }
 });
 
-it.runIf(process.platform === "win32")("uses explicit full tree storage across all plugin combinations and never reroutes an existing worktree", { timeout: 60000 }, async () => {
+it.runIf(process.platform === "win32")("places new full and sparse trees directly on the assigned volume and keeps existing assignments", { timeout: 120000 }, async () => {
   const store = new Store(join(root, "placement.db"));
   const manager = new InternalPluginManager({ store, changed() {}, refresh() {}, subscribe: () => () => {} });
   const unbind = bindPluginManager(store, manager);
-  // Only a sandbox subfolder can be created. The volume enumeration itself is a fixture.
+  // Optionally exercise Git across volumes without touching the user's AMO data or worktree directories.
+  const disk = process.env.AMO_TEST_REFS_DRIVE;
+  if (disk && !/^[A-Z]$/.test(disk)) throw new Error("expected drive letter");
+  if (disk) physicalHome = realpathSync(mkdtempSync(join(disk + ":\\", "amo-studio-test-refs-placement-")));
   const raw = { root: physicalHome, id: "isolated", refs: true, healthy: true, freeBytes: 9 * 1024 ** 3 };
-  const offered = disks.describeVolume({ ...raw, root: parse(root).root })!;
+  const offered = disks.describeVolume({ ...raw, root: parse(physicalHome).root })!;
   vi.spyOn(disks, "describeVolume").mockReturnValue(offered);
   const probe = vi.spyOn(disks, "fixedRefsVolumes").mockResolvedValue([raw]);
   getVolume.mockReturnValue({ local: raw, alternatives: [] });
@@ -97,7 +101,9 @@ it.runIf(process.platform === "win32")("uses explicit full tree storage across a
     commit = git(repo, "rev-parse", "HEAD");
     const bound = await createForkWorktree(repo, repo, undefined, commit, { store });
     expect(bound.storage).toMatchObject({ directory: join(physicalHome, "AMO", "Worktrees", basename(bound.directory)), volumeId: raw.id, serial: offered.serial, receipt: { method: "git" } });
-    expect(lstatSync(bound.directory).isSymbolicLink()).toBe(true);
+    expect(bound.directory).toBe(bound.storage!.directory);
+    expect(bound.cwd).toBe(join(bound.directory, "worktree"));
+    expect(lstatSync(bound.directory).isSymbolicLink()).toBe(false);
     expect(clone).not.toHaveBeenCalled();
     const workspace = store.addWorkspace({ path: repo, name: "Git" });
     rememberDirectWorktree(store, bound, workspace, undefined, "fork");
@@ -106,17 +112,48 @@ it.runIf(process.platform === "win32")("uses explicit full tree storage across a
     const trees = new TaskPlanWorktrees(() => store, () => undefined, () => [], () => undefined);
     trees.assign(task, commit, []);
     const allocated = await trees.prepare(task.id);
-    expect(realpathSync(allocated!.cwd)).toContain(join(physicalHome, "AMO", "Worktrees"));
+    const home = join(physicalHome, "AMO", "Worktrees");
+    expect(allocated!.cwd).toBe(join(home, basename(repo) + "-amo-" + allocated!.id, "worktree"));
+    expect(realpathSync(allocated!.cwd)).toBe(allocated!.cwd);
     await manager.change("unity", { action: "enable" });
     const full = await createForkWorktree(repo, repo, undefined, commit, { store });
     expect(full.storage?.volumeId).toBe(raw.id);
     expect(clone).not.toHaveBeenCalled();
     await full.remove();
     probe.mockClear();
-    const sparse = await createForkWorktree(repo, repo, undefined, commit, { store, checkout: { kind: "sparse", referencedPaths: [] } });
-    expect(sparse.storage).toBeUndefined();
+    const custom = join(root, "ignored custom");
+    writeWorktreeSettings(store, { location: custom, startFromRemote: false, checkoutMode: "sparse" });
+    writeFileSync(join(repo, "other.txt"), "not requested");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "other file");
+    const sparseBase = git(repo, "rev-parse", "HEAD");
+    const options = { store, settings: resolveProjectWorktreeSettings(store, workspace.id), checkout: { kind: "sparse" as const, referencedPaths: ["README.txt"] } };
+    const sparse = await createForkWorktree(repo, repo, undefined, sparseBase, options);
+    expect(dirname(sparse.directory)).toBe(home);
+    expect(sparse.storage?.volumeId).toBe(raw.id);
+    expect(sparse.storage?.receipt).toBeUndefined();
+    expect(sparse.cwd).toBe(join(sparse.storage!.directory, "worktree"));
+    expect(existsSync(join(sparse.cwd, "README.txt"))).toBe(true);
+    expect(existsSync(join(sparse.cwd, "other.txt"))).toBe(false);
+    const record = { ...sparse, kind: "fork" as const, workspaceId: workspace.id, projectPath: repo, projectName: workspace.name };
+    expect((await directSparseScope(store, record)).needsCheck).toBe(false);
+    const remounted = vi.spyOn(disks, "volumeSerial").mockReturnValue("replaced");
+    await expect(directSparseScope(store, record)).rejects.toThrow(/ReFS/);
+    remounted.mockRestore();
     await sparse.remove();
-    expect(probe).not.toHaveBeenCalled();
+    expect(existsSync(sparse.directory)).toBe(false);
+    const sparseTask = store.createTask({ title: "Sparse", workspaceId: workspace.id });
+    trees.assign(sparseTask, sparseBase, [], undefined, ["README.txt"]);
+    const sparseTarget = (await trees.prepare(sparseTask.id))!;
+    expect(sparseTarget.cwd).toBe(join(home, basename(repo) + "-amo-" + sparseTarget.id, "worktree"));
+    expect(existsSync(join(sparseTarget.cwd, "other.txt"))).toBe(false);
+    expect((await trees.expand(sparseTask.id, ["other.txt"])).cwd).toBe(sparseTarget.cwd);
+    expect(existsSync(join(sparseTarget.cwd, "other.txt"))).toBe(true);
+    expect(probe).toHaveBeenCalled();
+    expect(existsSync(custom)).toBe(false);
+    expect(readdirSync(root).filter(name => name.startsWith("JellybeanUnity-amo-"))).toEqual([]);
+    probe.mockResolvedValueOnce([]);
+    await expect(createForkWorktree(repo, repo, undefined, sparseBase, options)).rejects.toThrow(/ReFS/);
     probe.mockResolvedValueOnce([]);
     await expect(createForkWorktree(repo, repo, undefined, commit, { store })).rejects.toThrow(/ReFS/);
     await manager.change("refs-drive", { action: "disable" });
@@ -125,19 +162,37 @@ it.runIf(process.platform === "win32")("uses explicit full tree storage across a
     await after.remove();
     expect(clone).not.toHaveBeenCalled();
     expect(await trees.prepare(task.id)).toEqual(allocated);
+    expect((await trees.prepare(sparseTask.id))?.cwd).toBe(sparseTarget.cwd);
+    // A removed tree is still bound to its recorded volume, even after the plugin is disabled.
+    const saved = trees.managedCheckouts().find(row => row.id === sparseTarget.id)!;
+    await trees.removeManagedCheckout(saved, sparseBase, async () => {
+      git(repo, "worktree", "remove", "--", saved.cwd);
+      await removeWorktreeDirectory(dirname(saved.cwd), saved.storage);
+    });
+    expect(existsSync(saved.cwd)).toBe(false);
+    const reopened = new TaskPlanWorktrees(() => store, () => undefined, () => [], () => undefined);
+    expect((await reopened.prepare(sparseTask.id))?.cwd).toBe(sparseTarget.cwd);
+    expect(existsSync(join(sparseTarget.cwd, "other.txt"))).toBe(true);
+    expect(existsSync(custom)).toBe(false);
+    expect(readdirSync(root).filter(name => name.startsWith("JellybeanUnity-amo-"))).toEqual([]);
     expect(git(bound.cwd, "rev-parse", "HEAD")).toBe(commit);
     const mount = vi.spyOn(disks, "volumeSerial").mockReturnValue("replaced");
     expect(() => trees.assertStartable(task.id, allocated!.cwd)).toThrow(/ReFS/);
     expect(() => checkDirectMount(store, bound.cwd)).toThrow(/ReFS/);
     mount.mockRestore();
     await bound.remove();
-    const record = trees.managedCheckouts()[0]!;
-    git(repo, "worktree", "remove", "--", join(record.storage!.directory, "worktree"));
-    await removeWorktreeDirectory(dirname(record.cwd), record.storage);
-  } finally { unbind(); await manager.stop(); store.close(); }
+    for (const record of trees.managedCheckouts()) {
+      git(repo, "worktree", "remove", "--", join(record.storage!.directory, "worktree"));
+      await removeWorktreeDirectory(dirname(record.cwd), record.storage);
+    }
+  } finally {
+    unbind(); await manager.stop(); store.close();
+    if (disk && dirname(physicalHome) === disk + ":\\" && /^amo-studio-test-refs-placement-[a-zA-Z0-9]{6}$/.test(basename(physicalHome)) && realpathSync(physicalHome) === physicalHome)
+      removeTempDir(physicalHome);
+  }
 });
 
-it("honors a custom base for new direct and managed trees and keeps it after settings change", async () => {
+it("keeps a custom location without an assignment, but never falls back to it if the assigned volume is offline", async () => {
   const store = new Store(join(root, "custom.db"));
   const manager = new InternalPluginManager({ store, changed() {}, refresh() {}, subscribe: () => () => {} });
   const unbind = bindPluginManager(store, manager);
@@ -145,7 +200,6 @@ it("honors a custom base for new direct and managed trees and keeps it after set
     const workspace = store.addWorkspace({ path: join(repo, "Game"), name: "Custom" });
     const custom = join(root, "custom folder");
     await manager.change("refs-drive", { action: "enable" });
-    store.setKv("refs.storage.allocation", JSON.stringify({ revision: 1, worktrees: { id: "d".repeat(64), drive: "Q", serial: "1" } }));
     const probe = vi.spyOn(disks, "fixedRefsVolumes").mockResolvedValue([]);
     writeWorktreeSettings(store, { location: custom, startFromRemote: false });
     const direct = await createForkWorktree(workspace.path, workspace.path, undefined, commit, {
@@ -158,6 +212,16 @@ it("honors a custom base for new direct and managed trees and keeps it after set
     trees.assign(task, commit, []);
     const target = await trees.prepare(task.id);
     expect(target!.cwd).toBe(join(custom, basename(repo) + "-amo-" + target!.id, "worktree", "Game"));
+    expect(probe).not.toHaveBeenCalled();
+    store.setKv("refs.storage.allocation", JSON.stringify({ revision: 1, worktrees: { id: "d".repeat(64), drive: "Q", serial: "1" } }));
+    const next = store.createTask({ title: "Offline", workspaceId: workspace.id });
+    trees.assign(next, commit, [], undefined, ["ProjectSettings/ProjectVersion.txt"]);
+    await expect(trees.prepare(next.id)).rejects.toThrow(/ReFS/);
+    await expect(createForkWorktree(workspace.path, workspace.path, undefined, commit, {
+      store, settings: resolveProjectWorktreeSettings(store, workspace.id),
+    })).rejects.toThrow(/ReFS/);
+    expect(readdirSync(custom)).toEqual([basename(repo) + "-amo-" + target!.id]);
+    probe.mockClear();
     writeWorktreeSettings(store, { location: "" });
     expect(await trees.prepare(task.id)).toEqual(target);
     expect(trees.managedCheckouts()[0]?.location).toBe(custom);

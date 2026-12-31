@@ -6,8 +6,8 @@ import { HostError } from "../../core/shared.js";
 import { git, GitError, resolveCommit } from "../repository/git.js";
 import { isObjectId, type ResolvedWorktreeSettings, type SessionForkOptions } from "@amo-studio/protocol";
 import { previewSparsePaths, setSparsePaths } from "./sparse.js";
-import { expandWorktreeLocation, normalizeBranchPrefix } from "./settings.js";
-import { prepareWorktreeDirectory, refsWorktreeStorage, reserveWorktree } from "./refs-worktree.js";
+import { normalizeBranchPrefix } from "./settings.js";
+import { checkWorktreeMount, newWorktreePlacement, prepareWorktreeDirectory, reserveWorktree } from "./refs-worktree.js";
 import { captureFork, rollbackFork } from "./fork-rollback.js";
 import { createRefsCheckout } from "./git-checkout.js";
 import type { Store } from "../../store/store.js";
@@ -167,32 +167,27 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
     if (preview.blocked) throw new HostError("bad_request", preview.blocked);
   }
 
-  const customBase = settings?.location ? expandWorktreeLocation(settings.location) : "";
-  let parentDir = dirname(root);
-  if (customBase) {
-    await mkdir(customBase, { recursive: true });
-    parentDir = await realpath(customBase);
-  }
-  // Keep the checkout beside the project by default, or inside the configured custom location.
-  const prefix = join(parentDir, `${basename(root)}-amo-`);
-  const dir = !sparse && !customBase ? `${prefix}checkout-${randomUUID()}` : await mkdtemp(prefix);
-  const storage = !sparse && !customBase ? await refsWorktreeStorage(dir, createOptions?.store) : undefined;
-  const worktree = join(storage?.directory ?? dir, "worktree");
-  const target = join(dir, "worktree", within);
+  const prefix = `${basename(root)}-amo-`;
+  const name = `${prefix}checkout-${randomUUID()}`;
+  const { storage, location } = await newWorktreePlacement(name, createOptions?.store, settings?.location);
+  const parent = location ?? dirname(root);
+  const dir = storage?.directory ?? (sparse || location ? await mkdtemp(join(parent, prefix)) : join(parent, name));
+  const worktree = join(dir, "worktree");
+  const target = join(worktree, within);
   const createdBranch = settings ? buildWorktreeBranchName(settings, createOptions?.promptHint, existingBranches) : null;
   let owned: Awaited<ReturnType<typeof captureFork>> | undefined;
   const remove = () => rollbackFork(root, dir, storage, owned, commit, createdBranch);
   const release = reserveWorktree(storage);
   try {
     await prepareWorktreeDirectory(dir, storage);
-    if (storage && createOptions?.store) {
+    if (storage && !sparse && createOptions?.store) {
       await createRefsCheckout(createOptions.store, root, storage, commit, createdBranch);
     } else {
       await git(cwd, ["worktree", "add", ...(sparse ? ["--no-checkout"] : []), ...(createdBranch ? ["-b", createdBranch] : ["--detach"]), "--", worktree, commit], undefined, 180_000);
     }
     owned = await captureFork(root, worktree);
     if (checkout?.kind === "sparse") {
-      await setSparsePaths(worktree, within, paths, includeGitmodules, settings?.sparsePolicy, true);
+      await setSparsePaths(worktree, within, paths, includeGitmodules, settings?.sparsePolicy, true, () => checkWorktreeMount(storage));
       // A tracked project subdirectory with no included files still needs to exist as the session cwd.
       await mkdir(target, { recursive: true });
     } else if (checkout?.kind === "full" && (await git(worktree, ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"])).trim() === "true") {
@@ -213,7 +208,7 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
       throw new HostError("conflict", pinnedCommit === undefined ? "所选分支没有当前项目的子目录，请选另一个分支。" : "基准提交没有当前项目的子目录。");
     }
     const sparseState = sparse ? { paths: [...new Set(paths)].sort(), policy: settings?.sparsePolicy, includeGitmodules } : undefined;
-    return { cwd: target, checkout: worktree, directory: dir, storage, branch: createdBranch, ...(sparseState ? { sparse: true as const, sparseState } : {}), remove };
+    return { cwd: target, checkout: worktree, directory: dir, storage, baseCommit: commit, branch: createdBranch, ...(sparseState ? { sparse: true as const, sparseState } : {}), remove };
   } catch (err) {
     try { await remove(); }
     catch (cleanup) {

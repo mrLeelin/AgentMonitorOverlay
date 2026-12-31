@@ -5,16 +5,17 @@ import type { Store } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { worktreeAllocation } from "../../plugins/refs-storage.js";
 import { assertVolumeAvailable, localRefsVolume, reserveVolume, volumeSerial } from "../../plugins/refs-volumes.js";
+import { expandWorktreeLocation } from "./settings.js";
 
 const storageFolder = ["AMO", "Worktrees"];
 // Pre-allocation trees have only a native volume id. New records also support a synchronous mount check.
 export type RefsWorktree = { directory: string; volumeId: string; serial?: string; receipt?: import("@amo-studio/protocol").GitCheckoutReceipt };
 
-export async function refsWorktreeStorage(logicalDirectory: string, store?: Store): Promise<RefsWorktree | undefined> {
+export async function refsWorktreeStorage(name: string, store?: Store): Promise<RefsWorktree | undefined> {
   const allocation = store && await worktreeAllocation(store);
   if (!allocation) return;
   const { root, drive, volumeId, serial, check } = allocation;
-  const directory = join(root, ...storageFolder, basename(logicalDirectory));
+  const directory = join(root, ...storageFolder, basename(name));
   const release = reserveVolume(drive);
   try {
     check();
@@ -24,6 +25,17 @@ export async function refsWorktreeStorage(logicalDirectory: string, store?: Stor
     check();
     return { directory, volumeId, serial };
   } finally { release(); }
+}
+
+/** Only for new assignments. Save the parent too so retries and reclamation use the same path.
+ * Old ReFS records without a location still use their original repository-side junction. */
+export async function newWorktreePlacement(name: string, store?: Store, custom?: string) {
+  const storage = await refsWorktreeStorage(name, store);
+  if (storage) return { storage, location: dirname(storage.directory) };
+  if (!custom) return { storage, location: undefined };
+  const base = expandWorktreeLocation(custom);
+  await mkdir(base, { recursive: true });
+  return { storage, location: await realpath(base) };
 }
 
 export function reserveWorktree(storage?: RefsWorktree) {
@@ -63,8 +75,10 @@ export async function prepareWorktreeDirectory(logicalDirectory: string, storage
   if (!storage || !relative(logicalDirectory, storage.directory)) {
     if (storage) await assertVolume(dirname(logicalDirectory), storage);
     await mkdir(logicalDirectory, { recursive: true });
+    if (storage) checkWorktreeMount(storage);
     return;
   }
+  // Only a previously assigned junction may be restored here.
   const physical = storage.directory, parent = dirname(physical);
   if (basename(physical) !== basename(logicalDirectory) || relative(parent, await realpath(parent).catch(() => ""))) throw missingStorage();
   await assertVolume(parent, storage);

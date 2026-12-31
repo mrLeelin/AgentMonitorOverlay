@@ -59,7 +59,7 @@ export interface WorktreeProjectOverride {
 export interface WorktreeSettings {
   /** Older settings and clients may omit this field. Only affects newly allocated worktrees. */
   checkoutMode?: WorktreeCheckoutMode;
-  /** 新工作树的根目录，留空使用默认位置（项目同级目录，Unity 工程优先 ReFS）。现有工作树不搬迁。 */
+  /** 未分配 ReFS 工作树卷时使用的自定义根目录。留空使用项目同级目录。已有工作树不搬迁。 */
   location: string;
   /** 优先使用基准分支跟踪的远程分支最新提交；未跟踪时尝试 origin 同名分支；不存在时退回本地分支。 */
   startFromRemote: boolean;

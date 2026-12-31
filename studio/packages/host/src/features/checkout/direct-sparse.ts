@@ -35,6 +35,7 @@ export function assertDirectSparseReady(store: Store, cwd?: string, taskId?: Id)
 }
 
 async function checkDirectTree(store: Store, record: DirectWorktree) {
+  checkDirectMount(store, record.cwd, record);
   const project = store.getWorkspace(record.workspaceId);
   if (!project || project.archivedAt || worktreePathKey(project.path) !== worktreePathKey(record.projectPath)) throw changed();
   try {
@@ -99,6 +100,7 @@ async function expandQueued(store: Store, key: string, added: string[], assertCa
     const pending = JSON.stringify({ ...record, sparseState: { ...state, pendingPaths: paths } });
     await setSparsePaths(record.checkout, within, paths, state.includeGitmodules, state.policy, false, () => {
       assertCaller();
+      checkDirectMount(store, record.cwd, record);
       if (store.getKv(key)?.value !== saved) throw changed();
       // A crash or partial Git failure must remain visible to the next caller and to automatic cleanup.
       store.setKv(key, pending);

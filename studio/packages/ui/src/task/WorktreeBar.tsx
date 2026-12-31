@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { revealInExplorer } from "../lib/openin.js";
 import { showToast } from "../lib/toast.js";
 import { readWorkflowPrefs } from "../lib/workflowPrefs.js";
+import { physicalWorktreePath, worktreeTitle } from "../worktrees/locations.js";
 
 function samePath(a: string, b: string): boolean {
   return a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
@@ -24,6 +25,7 @@ export function WorktreeBar({
   session: Session;
 }) {
   const [entry, setEntry] = useState<StudioWorktreeEntry | null>(null);
+  const [gitRoot, setGitRoot] = useState<string>();
   const [changedCount, setChangedCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [confirmClean, setConfirmClean] = useState(false);
@@ -46,6 +48,7 @@ export function WorktreeBar({
         call(link, "GET /api/workspaces/:id/git/changes", { id: session.workspaceId }, undefined, { range: "working", worktree: session.id }).catch(() => null),
       ]);
       if (revision.current !== token) return;
+      setGitRoot(changes?.status.root);
       const matched = trees.find((t) => samePath(t.path, cwd)) ?? null;
       setEntry(matched);
       setChangedCount(changes ? changes.files.length : null);
@@ -62,6 +65,8 @@ export function WorktreeBar({
 
   if (!cwd || session.runtime === "remote" || removed) return null;
 
+  const directory = physicalWorktreePath(cwd, gitRoot) ?? cwd;
+  const title = worktreeTitle(cwd, directory);
   const branchLabel = entry?.branch || (entry?.head ? entry.head.slice(0, 7) : "独立工作树");
   const isBusy = session.status === "running";
   const isDirty = changedCount !== null && changedCount > 0;
@@ -92,7 +97,7 @@ export function WorktreeBar({
   return (
     <>
       <div className="worktree-bar" data-testid="worktree-bar">
-        <button type="button" className="worktree-branch" title={cwd} data-testid="session-worktree" aria-label={`工作树操作 · ${branchLabel}`} aria-haspopup="dialog" popoverTarget={menuId}>
+        <button type="button" className="worktree-branch" title={title} data-testid="session-worktree" aria-label={`工作树操作 · ${branchLabel}`} aria-haspopup="dialog" popoverTarget={menuId}>
           <GitBranch size={13} /><code>{branchLabel}</code><ChevronDown size={11} />
         </button>
         <button type="button" className="worktree-diff" data-state={isDirty ? "dirty" : isClean ? "clean" : "unknown"} data-testid="worktree-bar-diff"
@@ -102,14 +107,14 @@ export function WorktreeBar({
         <div className="worktree-menu" ref={menu} id={menuId} popover="auto" role="dialog" aria-label="工作树操作">
           <div><GitBranch size={14}/><strong>{branchLabel}</strong><span>{state}</span></div>
           <div className="worktree-path">
-            <code title={cwd}>{cwd}</code>
-            <button type="button" className="link-btn" onClick={() => void copyText(cwd).then(() => showToast({text:"已复制工作树路径"}), () => showToast({text:"路径复制失败",error:true}))}>复制</button>
+            <code title={title}>{directory}</code>
+            <button type="button" className="link-btn" onClick={() => void copyText(directory).then(() => showToast({text:"已复制工作树路径"}), () => showToast({text:"路径复制失败",error:true}))}>复制</button>
           </div>
           <div className="worktree-tools">
             <button type="button" onClick={review}><GitCompare size={14}/>查看 Diff</button>
             <button type="button" onClick={() => {
               menu.current?.hidePopover();
-              void revealInExplorer(link, { path: cwd }).catch((err: unknown) => showToast({ text: `无法打开工作树文件夹：${err instanceof Error ? err.message : String(err)}`, error: true }));
+              void revealInExplorer(link, { path: directory }).catch((err: unknown) => showToast({ text: `无法打开工作树文件夹：${err instanceof Error ? err.message : String(err)}`, error: true }));
             }}><Folder size={14}/>打开文件夹</button>
             <button type="button" aria-label="刷新" disabled={loading} onClick={() => void refresh()}>
               <RefreshCw size={14} className={loading ? "worktree-dock-spin" : undefined}/>刷新状态

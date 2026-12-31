@@ -7,6 +7,9 @@ import { inTurn, type Id, type Session, type SparseCheckoutPolicy, type StudioWo
 import { workOrder } from "../../store/work-order.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { HostError } from "../../core/shared.js";
+
+// This marker never comes from a serialized task or model tool call.
+export const personalBotCheckout = Symbol("personalBotCheckout");
 import type { Store } from "../../store/store.js";
 import { checkWorktreeMount, type RefsWorktree } from "./refs-worktree.js";
 
@@ -30,7 +33,7 @@ export const SHARED_WORKTREE_INSTRUCTIONS = [
 
 /** Managed trees keep their scope in the task plan. Only direct trees own it here. */
 export type DirectSparseState = { paths: string[]; policy?: SparseCheckoutPolicy; includeGitmodules?: boolean; pendingPaths?: string[] };
-export type DirectCheckout = { checkout: string; directory: string; cwd: string; storage?: RefsWorktree; sparse?: boolean; sparseState?: DirectSparseState; scopeGuard?: boolean };
+export type DirectCheckout = { checkout: string; directory: string; cwd: string; baseCommit?: string; storage?: RefsWorktree; sparse?: boolean; sparseState?: DirectSparseState; scopeGuard?: boolean };
 export type DirectWorktree = DirectCheckout & { workspaceId: Id; projectPath: string; projectName: string; taskId?: Id; releasedAt?: string; rollbackBlocked?: true; kind: "task" | "fork" | "lead" | "plane" };
 
 export { worktreePathKey };
@@ -81,11 +84,20 @@ export async function rollbackDirectCheckout(store: Store, tree: DirectCheckout 
 export function recordedWorktreeAt(store: Store, cwd: string) {
   if (!isAbsolute(cwd)) return;
   const expected = worktreePathKey(cwd);
-  for (let parent = cwd; ; parent = dirname(parent)) {
-    const entry = recordedWorktreeById(store, worktreeId(parent));
-    if (entry && worktreePathKey(entry.record.cwd) === expected) return entry;
-    if (dirname(parent) === parent) return;
-  }
+  const find = (path: string) => {
+    for (let parent = path; ; parent = dirname(parent)) {
+      const entry = recordedWorktreeById(store, worktreeId(parent));
+      if (entry && worktreePathKey(entry.record.cwd) === expected) return entry;
+      if (dirname(parent) === parent) return;
+    }
+  };
+  const direct = find(cwd);
+  if (direct || !/-amo-checkout-[a-f0-9-]{36}[\\/]worktree(?:[\\/]|$)/i.test(cwd)) return direct;
+  // ReFS uses the physical checkout as the key. The assigned junction must still match exactly.
+  try {
+    const entry = find(realpathSync.native(cwd));
+    if (entry?.record.storage) return entry;
+  } catch { /* A missing junction cannot grant access. */ }
 }
 
 // Shell restrictions follow the actual directory. A ReFS checkout is indexed by its physical
@@ -225,8 +237,8 @@ export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd
 }
 
 export function rememberDirectWorktree(store: Store, checkout: DirectCheckout, workspace: Workspace, taskId: Id | undefined, kind: DirectWorktree["kind"]): void {
-  const { cwd, directory, storage } = checkout;
-  store.setKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout), JSON.stringify({ cwd, directory, storage, checkout: checkout.checkout, ...(checkout.sparse ? { sparse: true, sparseState: checkout.sparseState, ...(checkout.scopeGuard && { scopeGuard: true }) } : {}),
+  const { cwd, directory, storage, baseCommit } = checkout;
+  store.setKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout), JSON.stringify({ cwd, directory, storage, baseCommit, checkout: checkout.checkout, ...(checkout.sparse ? { sparse: true, sparseState: checkout.sparseState, ...(checkout.scopeGuard && { scopeGuard: true }) } : {}),
     workspaceId: workspace.id, projectPath: workspace.path, projectName: workspace.name, taskId, kind } satisfies DirectWorktree));
 }
 

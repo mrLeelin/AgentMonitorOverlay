@@ -292,16 +292,25 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
         </SettingCard>
       )}
 
-      {!scope && refsEnabled && <SettingCard title="完整检出的保存位置">
-        <RefsStorageCard link={link} usage="worktrees" disabled={saving} customLocation={draft.location} />
-      </SettingCard>}
+      {!scope && refsEnabled ? (
+        <RefsStorageCard link={link} usage="worktrees" disabled={saving} customLocation={draft.location}>
+          {(fields, selection) => <>
+            <SettingCard title="工作树保存位置">{fields}</SettingCard>
+            {settingsGrid(selection.usingDefault)}
+          </>}
+        </RefsStorageCard>
+      ) : settingsGrid(!scope)}
+    </div>
+  );
 
+  function settingsGrid(showLocation: boolean) {
+    return (
       <div className="worktree-settings-grid">
         <div className="worktree-settings-col">
           <SettingCard title="创建" testId="worktree-card-create">
-            {!scope && (
+            {showLocation && (
               <SettingField label="工作树位置" htmlFor="worktree-location"
-                hint="新工作树的创建位置，可选择任意磁盘，例如 D:\worktrees 或 ~/worktrees。现有工作树的位置不变。指定目录优先。留空时，完整检出可使用已选的 ReFS 盘，其他情况使用项目同级目录。">
+                hint="可选择任意磁盘。留空时在项目同级目录创建。已有工作树保留原位置。">
                 <div className="worktree-location-row">
                   <input id="worktree-location" type="text" className="field" placeholder="默认" value={locationInput}
                     disabled={saving} onChange={(e) => setLocationInput(e.target.value)}
@@ -487,6 +496,6 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
           </SettingCard>
         </div>
       </div>
-    </div>
-  );
+    );
+  }
 }

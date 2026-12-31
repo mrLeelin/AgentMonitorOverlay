@@ -1,5 +1,5 @@
 import type { Id, WorktreeCheckoutMode } from "@amo-studio/protocol";
-import { keptInPlace, leadTreeRoot } from "./lead-tree.js";
+import { keptInPlace, leadTreeOwner, leadTreeRoot } from "./lead-tree.js";
 import type { Store } from "./store.js";
 import { workOrder, type WorkOrder } from "./work-order.js";
 
@@ -7,6 +7,9 @@ export const TASK_WORKTREE_PREFIX = "taskplans.worktree:";
 export const sharedTreeKey = (scope: WorkOrder): Id => `${scope.rootTaskId}:${scope.planHash}`;
 export function leadTreeKey(rootId: Id, workspaceId: Id): Id {
   return `lead:${rootId}:${workspaceId}`;
+}
+export function resolvedLeadTreeKey(store: Store, rootId: Id, workspaceId: Id): Id {
+  return leadTreeKey(leadTreeOwner(store, rootId, workspaceId), workspaceId);
 }
 
 /** Allocation and instructions must resolve the same owner, including checkouts retained from older leads. */
@@ -20,8 +23,14 @@ export function taskWorktreeOwner(store: Store, taskId: Id): Id {
     // A pre-2026-12-02 shared checkout leaves its leads in the project. A lead's tree includes them.
     if (scope.leadTree ? member || taskId === scope.rootTaskId : member && !store.getTask(taskId)?.lead) return sharedTreeKey(scope);
   }
-  const task = root && store.getTask(taskId);
-  return root && task && (task.id === root.id || !keptInPlace(store, taskId)) ? leadTreeKey(root.id, task.workspaceId) : taskId;
+  const task = store.getTask(taskId);
+  if (root && task && (task.id === root.id || !keptInPlace(store, taskId))) return resolvedLeadTreeKey(store, root.id, task.workspaceId);
+  if (!root && task && !task.managerTaskId && !task.lead) {
+    // A relay may have attached this ordinary task's checkout to a shared manager.
+    const shared = leadTreeKey(task.id, task.workspaceId);
+    if (store.getKv(TASK_WORKTREE_PREFIX + shared)) return shared;
+  }
+  return taskId;
 }
 
 /** Older records only have sparsePaths (including []). A missing record may mean the task stayed in place. */
