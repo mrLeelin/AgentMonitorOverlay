@@ -154,6 +154,71 @@ test("Focus groups each Bot's running topic, chat and Plane notices above ordina
   }
 });
 
+test("Focus keeps Bot chat groups independent and refreshes titles, counts and avatars", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app, api } = studio;
+    const create = async (name: string, avatar: string) => {
+      const bot = await api<StudioBot>("POST", "/api/bots", {
+        name, avatar, purpose: "检查界面", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
+      });
+      return api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+    };
+    const first = await create("设计助手", "mascot:B1");
+    const second = await create("检查员", "mascot:A1");
+    const state = await api<StateSnapshot>("GET", "/api/state");
+    const running = (home: Session, minutes: number, title?: string): Session => ({
+      ...home, ...(title ? { title, id: home.id + "-" + minutes } : {}), status: "running",
+      updatedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+    });
+    state.sessions = [running(first, 4), running(second, 3), running(first, 2, "调整弹窗间距"), running(second, 1, "检查按钮"), running(first, 0, "核对头像")];
+    await app.context().route("**/api/state", route => route.fulfill({ json: state }));
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    const opened = app.waitForEvent("window");
+    await page.getByRole("button", { name: /^Focus/ }).click();
+    const focus = await opened;
+    const bots = focus.getByTestId("focus-bots");
+    const groups = bots.getByTestId("focus-chat-group");
+    const design = groups.filter({ hasText: "设计助手" });
+    const check = groups.filter({ hasText: "检查员" });
+    const designToggle = design.getByRole("button", { name: "设计助手 3 个对话", exact: true });
+    const checkToggle = check.getByRole("button", { name: "检查员 2 个对话", exact: true });
+    await expect(bots.locator(".focus-group-count")).toHaveText("2");
+    await expect(focus.getByTestId("focus-panel")).toContainText("运行中 5");
+    await expect(designToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(checkToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(design.locator(".bot-avatar img")).toHaveAttribute("src", /\/B1(?:-[\w-]+)?\.svg$/);
+    await expect(check.locator(".bot-avatar img")).toHaveAttribute("src", /\/A1(?:-[\w-]+)?\.svg$/);
+    await expect(groups.locator(".focus-avatar-badge.run")).toHaveCount(2);
+    await focus.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await screenshot(app, "studio", "focus-chat-groups", focus, "focus");
+    await designToggle.click();
+    await expect(design.locator(".focus-chat-rows .focus-title")).toHaveText(["核对头像", "调整弹窗间距", "主聊天"]);
+    await expect(design.locator(".focus-time")).toHaveText(["刚刚", "2 分钟前", "4 分钟前"]);
+    await expect(design.locator(".focus-anchor.run")).toHaveCount(3);
+    await expect(checkToggle).toHaveAttribute("aria-expanded", "false");
+    await screenshot(app, "studio", "focus-chat-groups-open", focus, "focus");
+    await checkToggle.click();
+    await expect(check.locator(".focus-chat-rows .focus-title")).toHaveText(["检查按钮", "主聊天"]);
+    await expect(check.locator(".focus-time")).toHaveText(["1 分钟前", "3 分钟前"]);
+    await expect(check.locator(".focus-anchor.run")).toHaveCount(2);
+    await expect(designToggle).toHaveAttribute("aria-expanded", "true");
+    await designToggle.click();
+    await expect(checkToggle).toHaveAttribute("aria-expanded", "true");
+    state.sessions = [running(second, 0), running(first, 1, "更新颜色"), running(first, 2)];
+    await focus.reload();
+    await expect(groups).toHaveCount(1);
+    await expect(bots.getByTestId("focus-working-entry").locator(".focus-title")).toHaveText("检查员 · 主聊天");
+    await expect(bots.getByTestId("focus-working-entry").locator(".bot-avatar img")).toHaveAttribute("src", /\/A1(?:-[\w-]+)?\.svg$/);
+    await design.getByRole("button", { name: "设计助手 2 个对话", exact: true }).click();
+    await expect(design.locator(".focus-chat-rows .focus-title")).toHaveText(["更新颜色", "主聊天"]);
+    await expect(design.locator(".focus-time")).toHaveText(["1 分钟前", "2 分钟前"]);
+    await expect(design.locator(".bot-avatar img")).toHaveAttribute("src", /\/B1(?:-[\w-]+)?\.svg$/);
+  } finally {
+    await studio.close();
+  }
+});
+
 test("Focus folds concurrent Bot chats under one avatar and opens the selected conversation", async () => {
   const homeText = "帮我核对发布说明";
   const otherText = "整理本周的回归用例";
@@ -193,7 +258,7 @@ test("Focus folds concurrent Bot chats under one avatar and opens the selected c
     const group = bots.getByTestId("focus-chat-group");
     const toggle = group.getByRole("button", { name: "小鲸鱼 2 个对话", exact: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(bots.locator(".focus-group-count")).toHaveText("2");
+    await expect(bots.locator(".focus-group-count")).toHaveText("1");
     await expect(entries).toHaveCount(0);
     const avatar = group.locator(".bot-avatar img");
     await expect(avatar).toBeVisible();
@@ -237,24 +302,34 @@ test("Focus folds concurrent Bot chats under one avatar and opens the selected c
     await entries.filter({ hasText: otherText }).getByRole("button", { name: "置顶", exact: true }).click();
     const pinned = focus.getByTestId("focus-pinned");
     await expect(pinned.locator(".bot-avatar img")).toBeVisible();
+    await expect(group).toHaveCount(0);
     await pinned.getByRole("button", { name: "取消置顶", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
     await expect(conversation.getByText(`已处理：${otherText}`, { exact: true })).toBeVisible({ timeout: 25_000 });
     await expect(panel).toContainText("运行中 0", { timeout: 25_000 });
     await expect(entries).toHaveCount(0);
     // Focus 可处理已结束的回复，侧栏则区分未读聊天与需要人工验收的正式交付。
     await expect(needs).toHaveText("需要你 1");
-    const reviewEntry = focus.getByTestId("focus-bots").getByTestId("focus-entry");
+    const reviewToggle = group.getByRole("button", { name: "小鲸鱼 待验收 2 个对话", exact: true });
+    await expect(reviewToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(group.locator(".focus-avatar-badge")).toHaveClass(/\bdone\b/);
+    await reviewToggle.click();
+    await expect(group.getByTestId("focus-bot-reply")).toContainText("有新回复");
+    const reviewEntry = group.getByTestId("focus-entry");
     await expect(reviewEntry).toHaveCount(1);
     await expect(reviewEntry).toHaveAttribute("data-review", "true");
-    await expect(reviewEntry.locator(".focus-title")).toHaveText(`小鲸鱼 · ${otherText}`);
-    await expect(reviewEntry.locator(".bot-avatar img")).toBeVisible();
+    await expect(reviewEntry.locator(".focus-title")).toHaveText(otherText);
+    await expect(avatar).toBeVisible();
     await expect(reviewEntry).toContainText("完成待审核");
     const botNav = page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true });
     await expect(botNav).toHaveAccessibleDescription("有新回复");
     await screenshot(app, "studio", "focus-bot-nonhome-review", focus, "focus");
     await reviewEntry.getByTestId("focus-done").click();
     await expect(reviewEntry).toHaveCount(0);
+    await expect(group).toHaveCount(0);
+    await expect(bots.getByTestId("focus-bot-reply").locator(".focus-title")).toHaveText("小鲸鱼 · 主聊天");
+    await expect(bots.locator(".bot-avatar img")).toHaveAttribute("src", /\/A1(?:-[\w-]+)?\.svg$/);
     await expect(needs).toHaveText("没有待处理");
     await expect(botNav).toHaveAccessibleDescription("有新回复");
   } finally {

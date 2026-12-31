@@ -3,6 +3,64 @@ import type { BotHomeWorkPreview, DeliveryTimelineEntry, Session, SessionItem, T
 import { createBot, firstSession, project, snapshot, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
+test("temporary chat header archives only the displayed conversation and allows restoring it", async () => {
+  const studio = await launchStudio({ taskSidebar: false });
+  try {
+    const { page, app } = studio;
+    const bot = await createBot(studio, await project(studio, "工作台"), "设计助手");
+    const path = "/api/bots/" + bot.id;
+    const home = await studio.api<Session>("POST", path + "/home", {});
+    const messages = ["核对聊天列表", "检查弹窗布局"] as const;
+    const chats = await Promise.all(messages.map((text, i) => studio.api<Session>("POST", path + "/chat", { id: "header-archive-" + i, text })));
+    const header = page.getByTestId("thread-head");
+    const right = header.locator(".thread-island-right");
+    const archive = right.getByRole("button", { name: "归档临时聊天", exact: true });
+    await page.setViewportSize({ width: 1520, height: 900 });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    await expect(header).toContainText("主聊天");
+    await expect(archive).toHaveCount(0);
+    const list = page.getByRole("region", { name: "Bot 聊天列表" });
+    const archived = async () => {
+      const sessions = await studio.api<Session[]>("GET", path + "/chats");
+      return [home, ...chats].map(chat => sessions.find(s => s.id === chat.id)?.archivedAt);
+    };
+    for (const [i, text] of messages.entries()) {
+      await list.locator(".bot-workspace-chat-row").filter({ hasText: text }).click();
+      await expect(header).toContainText("临时聊天");
+      const reply = page.getByTestId("msg-agent").getByText("MOCK: " + text, { exact: true });
+      await expect(reply).toBeVisible();
+      await page.getByRole("button", { name: "收起 Bot 侧栏" }).click();
+      if (i === 1) {
+        await page.setViewportSize({ width: 960, height: 740 });
+        await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      }
+      await page.mouse.move(100, 200);
+      await expect(right.getByRole("button", { name: "新聊天", exact: true })).toBeVisible();
+      await expect(archive).toBeEnabled();
+      await expect(archive.locator("svg.archive-icon")).toBeVisible();
+      await expect(archive).toHaveText("归档");
+      await expect(archive.locator(".bar-label")).toBeVisible({ visible: i === 0 });
+      await expect.poll(() => header.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await screenshot(app, "studio", i ? "chat-header-archive-narrow" : "chat-header-archive-after", page);
+      await archive.click();
+      await expect.poll(archived).toEqual(i ? [null, null, expect.any(String)] : [null, expect.any(String), null]);
+      await expect(archive).toHaveCount(0);
+      await expect(page.getByTestId("session-archived-banner")).toContainText("已归档 · 只读");
+      await expect(reply).toBeVisible();
+      if (!i) await screenshot(app, "studio", "chat-header-archived", page);
+      await page.getByTestId("session-unarchive").click();
+      await expect.poll(archived).toEqual([null, null, null]);
+      await expect(archive).toBeEnabled();
+      await expect(reply).toBeVisible();
+      await page.getByRole("button", { name: "展开 Bot 侧栏" }).click();
+      await list.locator(".bot-workspace-chat-row").filter({ hasText: "主聊天" }).click();
+      await expect(header).toContainText("主聊天");
+      await expect(archive).toHaveCount(0);
+    }
+  } finally { await studio.close(); }
+});
+
 test("bot chat keeps the original delivery in the transcript and a separate inbox across drafts and conversations", async () => {
   const studio = await launchStudio({ taskSidebar: false });
   try {
@@ -68,6 +126,7 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     const draft = page.getByRole("textbox", { name: "聊天消息", exact: true });
     await draft.fill("请介绍一下配色。");
     await expect(left).toContainText("临时聊天");
+    await expect(right.getByRole("button", { name: "归档临时聊天" })).toHaveCount(0);
     await expect(card).toHaveCount(0);
     await expect(inbox).toContainText("1");
     await inbox.click();

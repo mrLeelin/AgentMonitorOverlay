@@ -23,6 +23,7 @@ import { ArchiveIcon } from "../task/Archived.js";
 import { BotJobSummary, usePlaneJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotChatActions } from "./BotChatHeader.js";
+import { ChatTimingButton, chatTiming } from "./ChatRetention.js";
 import { BotShare } from "./BotShare.js";
 import { BotChangesView, useBotReviewSeen, useGitWorkspaces } from "./BotChangesView.js";
 import { buildBotReviewSummary, markBotReviewSeen } from "./botReviewChanges.js";
@@ -32,7 +33,7 @@ import { BotWorkspaceFiles } from "./BotWorkspaceFiles.js";
 import { BotItemList, useBotItems } from "./BotItems.js";
 import { BotLessonSection } from "./BotLessons.js";
 import { BotSuggestionSection } from "./BotSuggestions.js";
-import { botChatName, useBots } from "./roster.js";
+import { botChatKind, botChatName, useBots } from "./roster.js";
 import { leadCanvasView } from "./lead-navigation.js";
 import { WorkThread } from "./WorkThread.js";
 import "./BotWorkspace.css";
@@ -128,14 +129,54 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
   const [items, reloadItems] = useBotItems(link, bot.id);
   const work = useBotWork(link, bot.id, online !== false);
   const activity = workStatus(work.board);
-  const listOpen = tab === "chats" || tab === "home";
-  const [sidebar] = useLiveResource<BotSidebarData>({
+  const listOpen = tab === "chats" || tab === "home" || !!activeSession && activeSession !== home;
+  const [sidebar, setSidebar] = useLiveResource<BotSidebarData>({
     initial: { previews: {}, workers: [] },
     load: listOpen ? () => call(link, "GET /api/bots/sidebar", {}, undefined, { botId: bot.id }) : null,
     reloadOn: (event) => event.type === "bots.changed" || event.type === "task.upserted" || event.type === "data.purged" ||
       (event.type === "session.upserted" && !!bot.taskId && event.session.taskId === bot.taskId),
     reloadDelay: 180,
   }, [link.url, link.token, bot.id, listOpen]);
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setMinute(minute => minute + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const now = Date.now();
+  const [savingKeep, setSavingKeep] = useState(false);
+  const [changingArchive, setChangingArchive] = useState(false);
+  const actionsDisabled = savingKeep || changingArchive || online === false || tasks.some(task => task.id === bot.taskId && !!task.archivedAt);
+  async function changeArchive(chat: Session) {
+    if (actionsDisabled || chat.id === bot.homeSessionId) return;
+    setChangingArchive(true);
+    const route = chat.archivedAt ? "POST /api/sessions/:id/unarchive" : "POST /api/sessions/:id/archive";
+    try { await call(link, route, { id: chat.id }); }
+    catch (error) { toastError(error); }
+    finally { setChangingArchive(false); }
+  }
+  const archiveChat = activeSession && !activeSession.archivedAt && botChatKind(activeSession, bot.homeSessionId) === "临时聊天" ? {
+    sessionId: activeSession.id, disabled: actionsDisabled, run: () => void changeArchive(activeSession),
+  } : undefined;
+  async function changeKeep(chat: Session, keep: boolean) {
+    if (actionsDisabled) return;
+    setSavingKeep(true);
+    try {
+      const policy = await call(link, "PUT /api/bots/:id/chats/:sessionId/keep", { id: bot.id, sessionId: chat.id }, { keep });
+      setSidebar(previous => ({ ...previous, chatRetention: { ...previous.chatRetention, [chat.id]: policy } }));
+      showToast({ key: "chat-retention-" + chat.id, text: keep ? "已设为长期保留，不会自动归档或删除" : "已取消长期保留，从现在起重新计时" });
+    } catch (error) { toastError(error); }
+    finally { setSavingKeep(false); }
+  }
+  const timing = activeSession && activeSession !== home && chatTiming(sidebar.chatRetention?.[activeSession.id], !!activeSession.archivedAt, now);
+  const retention = activeSession && timing ? {
+    sessionId: activeSession.id,
+    control: <ChatTimingButton key={activeSession.id} type="button" className="bar-btn bot-chat-deadline" data-retention={timing.tone}
+      chat={activeSession} timing={timing} disabled={actionsDisabled} aria-pressed={timing.kept}
+      aria-label={`${timing.detail}，${timing.kept ? "取消" : "设为"}长期保留`} onClick={() => void changeKeep(activeSession, !timing.kept)}>
+      {timing.kept && <Pin size={13} aria-hidden="true" />}
+      {timing.detail}
+    </ChatTimingButton>,
+  } : undefined;
   const openSession = (session: Session) => setView(botConversationView(bot, session));
   function openDelivery(resultId: string, sessionId?: string) {
     const chat = sessionId ? chats.find(s => s.id === sessionId) : home;
@@ -188,7 +229,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
     projects: work.board?.projects, topics: state.topics, workspaces, defaultProject: bot.workspaceId, reload: work.reload, start: mode => { setWorkFocus({ mode }); setTab("home"); expand(true); } }}>
   <div ref={setWorkspaceEl} className="bot-workspace" data-expanded={expanded} data-testid="bot-workspace">
     <div ref={setConversationEl} className="bot-workspace-conversation">
-      <BotChatActions.Provider value={{ openList, openDelivery, clearHome, newChat: bot.enabled && online !== false ? () => newChat() : undefined }}>{children}</BotChatActions.Provider>
+      <BotChatActions.Provider value={{ openList, openDelivery, clearHome, archiveChat, retention, newChat: bot.enabled && online !== false ? () => newChat() : undefined }}>{children}</BotChatActions.Provider>
     </div>
     {!expanded && <div className="bot-workspace-rail">
       <button type="button" ref={collapsed} className="bot-workspace-icon" aria-label="展开 Bot 侧栏" aria-expanded={false} title="展开 Bot 侧栏" onClick={() => { expand(true); requestAnimationFrame(() => heading.current?.focus()); }}><PanelIcon name="panel" /></button>
@@ -268,7 +309,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
           </div>}
           {tab === "chats" && <div className="bot-workspace-home bot-bento-grid">
             <BotWorkspaceChats bot={bot} work={work} patrols={sidebar.patrols} retention={sidebar.chatRetention} chats={chats} previews={sidebar.chatPreviews} requests={requests} selected={selectedSession}
-              link={link} actionsDisabled={online === false || tasks.some((task) => task.id === bot.taskId && !!task.archivedAt)}
+              changeArchive={changeArchive} actionsDisabled={actionsDisabled} changeKeep={changeKeep} now={now}
               newDisabled={!bot.enabled || online === false} onHome={openHome} onOpen={openSession} onNew={() => newChat()} />
             <div className="bot-bento-tile station-shortcuts span-2">
               <button type="button" onClick={() => openStation(bot.id, "组队")}><Users />群聊</button>
@@ -364,21 +405,15 @@ function BotWorkspaceIdentity({ bot, online, activity, onSettings, onShare, link
   </header>;
 }
 
-function BotWorkspaceChats({ bot, work, patrols, retention, chats, previews, requests, selected, link, actionsDisabled, newDisabled, onHome, onOpen, onNew }: {
+function BotWorkspaceChats({ bot, work, patrols, retention, chats, previews, requests, selected, changeArchive, actionsDisabled, newDisabled, onHome, onOpen, onNew, changeKeep, now }: {
+  now: number; changeKeep(chat: Session, keep: boolean): Promise<void>;
   retention?: BotSidebarData["chatRetention"];
   work: ReturnType<typeof useBotWork>; patrols?: BotSidebarData["patrols"];
   bot: StudioBot; chats: readonly Session[]; previews?: Record<string, string>; requests: readonly BotRequest[];
-  selected?: string; link: ViewContext["link"]; actionsDisabled: boolean; newDisabled: boolean;
+  selected?: string; changeArchive(chat: Session): Promise<void>; actionsDisabled: boolean; newDisabled: boolean;
   onHome(): void; onOpen(session: Session): void; onNew(): void;
 }) {
   const [query, setQuery] = useState("");
-  const [, setMinute] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setMinute(minute => minute + 1), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const now = Date.now();
-  const [changing, setChanging] = useState(false);
   const [menu, setMenu] = useState<{ id: string; trigger: HTMLButtonElement; x: number; y: number }>();
   const term = query.normalize("NFKC").trim().toLowerCase();
   const matches = (...words: string[]) => words.join(" ").normalize("NFKC").toLowerCase().includes(term);
@@ -392,14 +427,13 @@ function BotWorkspaceChats({ bot, work, patrols, retention, chats, previews, req
     const reports = related?.filter(c => c.follow?.delivery && c.follow.state === "notified" && !c.follow.seen).length ?? 0;
     const running = related?.filter(c => c.activity === "running").length ?? 0;
     const policy = chatId ? retention?.[chatId] : undefined;
-    const deadline = chat?.archivedAt ? policy?.deleteAt : policy?.archiveAt;
-    const left = deadline ? Math.ceil((deadline - now) / 86_400_000) : 0;
-    const reminder = policy?.kept ? "长期保留" : left > 0 && (chat?.archivedAt || left <= 2) ? `${left} 天后${chat?.archivedAt ? "删除" : "归档"}` : "";
+    const timing = chatTiming(policy, !!chat?.archivedAt, now);
+    const reminder = timing?.showInList ? timing.label : "";
     const status = !chat ? "" : chat.archivedAt && chatId ? reminder || "已归档" : needsPerson(chat.status) ? "等你处理" :
       chat.status === "running" ? (patrols?.[chat.id] ? "自主巡视" : "正在回复") :
       reports ? `${reports} 条新汇报` : running ? `${running} 项工作中` : related?.length ? `${related.length} 项关联工作` :
       reminder || (chat.status === "error" || chat.status === "interrupted" ? "已中断" : "");
-    return <button key={chatId} type="button" className="bot-workspace-chat-row" aria-current={active || undefined} onClick={() => { setMenu(undefined); click(); }}
+    return <ChatTimingButton key={chatId} chat={chat} timing={timing} heading={title} type="button" className="bot-workspace-chat-row" aria-current={active || undefined} onClick={() => { setMenu(undefined); click(); }}
       aria-haspopup={chatId ? "menu" : undefined} aria-expanded={chatId ? menu?.id === chatId : undefined}
       onContextMenu={chatId ? (event) => {
         event.preventDefault();
@@ -414,34 +448,21 @@ function BotWorkspaceChats({ bot, work, patrols, retention, chats, previews, req
         const bounds = trigger.getBoundingClientRect();
         setMenu({ id: chatId, trigger, x: bounds.left, y: bounds.bottom });
       } : undefined}>
-      {icon}<strong title={title}>{title}</strong>{status && <span className="employee-activity" data-live={chat?.status === "running"}>{status}</span>}{stamp && !reminder && <time dateTime={stamp}>{relativeTime(stamp)}</time>}
-    </button>;
+      {icon}<strong title={timing ? undefined : title}>{title}</strong>
+      {status && <span className="employee-activity" data-live={chat?.status === "running"} data-retention={status === reminder ? timing?.tone : undefined}>{status}</span>}
+      {stamp && !reminder && <time dateTime={stamp}>{relativeTime(stamp)}</time>}
+    </ChatTimingButton>;
   }
   function closeMenu() {
     if (document.activeElement?.closest(".action-menu")) menu?.trigger.focus({ preventScroll: true });
     setMenu(undefined);
-  }
-  async function changeArchive(chat: Session) {
-    setChanging(true);
-    const route = chat.archivedAt ? "POST /api/sessions/:id/unarchive" : "POST /api/sessions/:id/archive";
-    try { await call(link, route, { id: chat.id }); }
-    catch (error) { toastError(error); }
-    finally { setChanging(false); }
-  }
-  async function changeKeep(chat: Session, keep: boolean) {
-    setChanging(true);
-    try {
-      await call(link, "PUT /api/bots/:id/chats/:sessionId/keep", { id: bot.id, sessionId: chat.id }, { keep });
-      showToast({ text: keep ? "已设为长期保留，不会自动归档或删除" : "已取消长期保留，从现在起重新计时" });
-    } catch (error) { toastError(error); }
-    finally { setChanging(false); }
   }
   function chatRow(chat: Session) {
     const title = botChatName(chat, bot.homeSessionId);
     const action = chat.archivedAt ? "恢复" : "归档";
     return <div className="bot-chat-entry" key={chat.id}>
       {row(title, retention?.[chat.id]?.kept ? <Pin size={14} /> : <PanelIcon name="chats" />, () => onOpen(chat), selected === chat.id, chat.updatedAt, chat.id)}
-      <button type="button" className="bot-chat-archive" disabled={actionsDisabled || changing}
+      <button type="button" className="bot-chat-archive" disabled={actionsDisabled}
         aria-label={action + "聊天 · " + title} title={action + "聊天"} onClick={() => void changeArchive(chat)}>
         {chat.archivedAt ? <ArchiveRestore size={13} /> : <ArchiveIcon />}{action}
       </button>
@@ -471,11 +492,11 @@ function BotWorkspaceChats({ bot, work, patrols, retention, chats, previews, req
       </details>}
     </div>}
     {menu && menuChat && createPortal(<ActionMenu label="聊天操作" at={menu} trigger={menu.trigger} onClose={closeMenu} focus groups={[[{
-      label: menuChat.archivedAt ? "恢复" : "归档", icon: <ArchiveIcon />, disabled: actionsDisabled || changing,
+      label: menuChat.archivedAt ? "恢复" : "归档", icon: <ArchiveIcon />, disabled: actionsDisabled,
       run: () => void changeArchive(menuChat),
     }, menuPolicy && {
       label: menuPolicy.kept ? "取消长期保留" : "长期保留", icon: menuPolicy.kept ? <PinOff size={14} /> : <Pin size={14} />,
-      disabled: actionsDisabled || changing, run: () => void changeKeep(menuChat, !menuPolicy.kept),
+      disabled: actionsDisabled, run: () => void changeKeep(menuChat, !menuPolicy.kept),
     }]]} />, document.body)}
   </section>;
 }

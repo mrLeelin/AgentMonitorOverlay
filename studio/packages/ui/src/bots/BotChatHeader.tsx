@@ -4,6 +4,7 @@ import { ChevronDown, Eraser, MessageSquarePlus } from "lucide-react";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { CopyId } from "../lib/CopyId.js";
 import { showError, showToast } from "../lib/toast.js";
+import { ArchiveIcon } from "../task/Archived.js";
 import { BotAvatar } from "./BotAvatar.js";
 import "./BotChatHeader.css";
 
@@ -15,11 +16,18 @@ interface ClearHomeAction {
 
 export const BotChatActions = createContext<{
   openList(): void;
+  retention?: { sessionId: string; control: ReactNode };
   // Temporary chats stay drafts until the first message. Clearing the home switches its default session immediately.
   newChat?: () => void;
+  archiveChat?: { sessionId: string; disabled: boolean; run(): void };
   clearHome?: ClearHomeAction;
   openDelivery(resultId: string, sessionId?: string): boolean;
 } | null>(null);
+
+export function ChatDeadline({ sessionId }: { sessionId: string }) {
+  const retention = useContext(BotChatActions)?.retention;
+  return retention?.sessionId === sessionId ? retention.control : null;
+}
 
 function ClearHomeChat({ action }: { action: ClearHomeAction }) {
   const [asking, setAsking] = useState(false);
@@ -64,12 +72,18 @@ export function BotChatHeader({ bot, label, model, sessionId, archived, ticketTi
       {!ticketTitle && (actions
         ? <button type="button" className="bot-chat-kind bar-btn" title="打开聊天列表" aria-label={"切换聊天，当前为" + label} onClick={actions.openList}>{label}<ChevronDown aria-hidden="true" /></button>
         : <span className="bot-chat-kind">{label}</span>)}
+      {!ticketTitle && sessionId && !archived && <ChatDeadline sessionId={sessionId} />}
       {model && <span className="bot-chat-model" data-testid="bot-chat-model">{model}</span>}
       {sessionId && <CopyId id={sessionId} label="会话" className="thread-id" testId="session-id" />}
     </div>
     <div className="thread-island thread-island-right">
       {children}
       {actions?.clearHome && sessionId === bot.homeSessionId && !ticketTitle && !archived && <ClearHomeChat key={sessionId} action={actions.clearHome} />}
+      {actions?.archiveChat && actions.archiveChat.sessionId === sessionId && !ticketTitle && !archived && (
+        <button type="button" className="bar-btn labeled" aria-label="归档临时聊天" title="归档临时聊天" disabled={actions.archiveChat.disabled} onClick={actions.archiveChat.run}>
+          <ArchiveIcon size={14} /><span className="bar-label">归档</span>
+        </button>
+      )}
       {actions?.newChat && sessionId && !ticketTitle && <button type="button" className="bar-btn labeled" aria-label="新聊天" title="新建临时聊天" onClick={actions.newChat}>
         <MessageSquarePlus size={14} aria-hidden="true" /><span className="bar-label">新聊天</span>
       </button>}
