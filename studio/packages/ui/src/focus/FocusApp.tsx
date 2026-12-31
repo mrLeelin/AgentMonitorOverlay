@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { type DecisionRequest, type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { botChatName, unreadBotHomes, useBots } from "../bots/roster.js";
@@ -60,6 +60,37 @@ export { needsMe } from "./managedAttention.js";
 
 const NO_LINK = { url: "", token: "" };
 const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--primary)" };
+
+type ChatRow = { tone: Tone; render: (nested: boolean) => ReactNode };
+type BotRows = { items: ReactNode[]; chats: ChatRow[]; chatIndex: number; name: string };
+
+function BotChatGroup({ name, avatar, chats }: { name: string; avatar: ReactNode; chats: ChatRow[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const tone = (["bad", "att", "done", "reply"] as const).find(t => chats.some(chat => chat.tone === t)) ?? "run";
+  const label = { bad: "异常", att: "待决定", done: "待验收", reply: BOT_REPLY.label, run: "" }[tone];
+  return (
+    <div className="focus-entry focus-chat-group" data-testid="focus-chat-group">
+      <div className="focus-row focus-chat-head">
+        <span className="focus-avatar-wrap">
+          {avatar}
+          <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
+        </span>
+        <button type="button" className="focus-chat-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
+          <span className="focus-title">{name}</span>
+          {label && <StatusWord tone={tone} word={label} />}
+          <span className="focus-chat-count">{chats.length} 个对话</span>
+          <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m4.5 3 3 3-3 3" />
+          </svg>
+        </button>
+      </div>
+      <div id={id} className="focus-chat-rows" hidden={!expanded}>
+        {expanded && chats.map(chat => chat.render(true))}
+      </div>
+    </div>
+  );
+}
 
 /** Compact summary for a pending decision row in Focus (2026-12-25: no expanded decision form in Focus). */
 export function focusDecisionSummary(decision: Pick<DecisionRequest, "question" | "audience" | "planeDelivery">): {
@@ -389,7 +420,7 @@ export function FocusApp() {
     const bot = botsById.get(botId);
     const name = bot?.name || title(s);
     const chat = bot ? botChatName(s, bot.homeSessionId) : s.title || "未命名聊天";
-    return { title: `${name} · ${chat}`, avatar: <BotAvatar botId={botId} name={name} avatar={bot?.avatar} size={28} /> };
+    return { title: `${name} · ${chat}`, shortTitle: chat, avatar: <BotAvatar botId={botId} name={name} avatar={bot?.avatar} size={28} /> };
   };
   const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
   /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
@@ -415,23 +446,36 @@ export function FocusApp() {
   };
 
   // These rows have different actions and status labels, but share the same Bot identity across sources.
-  const botRows = new Map<string, ReactNode[]>();
-  const addBotRow = (botId: string, row: ReactNode) => {
-    const rows = botRows.get(botId);
-    if (rows) rows.push(row);
-    else botRows.set(botId, [row]);
+  const botRows = new Map<string, BotRows>();
+  const rowsFor = (botId: string) => {
+    let rows = botRows.get(botId);
+    if (!rows) {
+      rows = { items: [], chats: [], chatIndex: 0, name: "" };
+      botRows.set(botId, rows);
+    }
+    return rows;
+  };
+  const addBotRow = (botId: string, row: ReactNode) => rowsFor(botId).items.push(row);
+  // Only direct conversations share a disclosure. Keep topics, tickets and decisions independently actionable.
+  const addChat = (botId: string, session: Session, tone: Tone, render: ChatRow["render"]) => {
+    const rows = rowsFor(botId);
+    if (!rows.chats.length) {
+      rows.chatIndex = rows.items.length;
+      rows.name = botsById.get(botId)?.name || title(session);
+    }
+    rows.chats.push({ tone, render });
   };
   for (const { bot, session } of botReplies) {
     if (isPinned(session)) continue;
-    addBotRow(bot.id, <div key={session.id} className="focus-entry" data-tone="reply" data-testid="focus-bot-reply">
+    addChat(bot.id, session, "reply", nested => <div key={session.id} className="focus-entry" data-tone="reply" data-testid="focus-bot-reply">
       <button type="button" className="focus-row" title="在工作台打开机器人主聊天" onClick={() => goTo(session.id, session.taskId)}>
-        <span className="focus-avatar-wrap">
+        {nested ? <StatusAnchor tone="reply" /> : <span className="focus-avatar-wrap">
           <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
           <span className="focus-avatar-badge reply" aria-hidden="true" />
-        </span>
+        </span>}
         <span className="focus-row-text">
           <span className="focus-row-head">
-            <span className="focus-title">{bot.name} · 主聊天</span>
+            <span className="focus-title">{nested ? "主聊天" : `${bot.name} · 主聊天`}</span>
             <span className="focus-row-right">
               <span className="focus-reply-label">{ICON.reply}{BOT_REPLY.label}</span>
             </span>
@@ -493,18 +537,18 @@ export function FocusApp() {
       </div>
     </div>);
   }
-  const workingRow = (s: Session, managed = false, leadRole?: string, managedToggle?: ReactNode) => {
+  const workingRow = (s: Session, { managed, leadRole, managedToggle, nested }: { managed?: boolean; leadRole?: string; managedToggle?: ReactNode; nested?: boolean } = {}) => {
     const chat = botChat(s);
     const holder = managed ? taskOf(s)?.holderBot : undefined;
     const queue = queueBySession.get(s.id);
     return <WorkingEntry
       key={s.id}
       session={s}
-      title={chat?.title ?? title(s)}
+      title={(nested ? chat?.shortTitle : chat?.title) ?? title(s)}
       leadRole={leadRole}
       managed={managed}
       managedToggle={managedToggle}
-      avatar={chat?.avatar ?? (holder && <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={24} />)}
+      avatar={nested ? undefined : chat?.avatar ?? (holder && <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={24} />)}
       brief={chat ? undefined : holder?.name ?? brief(s)}
       subs={runningSubs(s.id, workingSubs)}
       subsOpen={subsOpen.has(s.id)}
@@ -540,26 +584,27 @@ export function FocusApp() {
     const [main, ...otherSessions] = branch?.sessions ?? [];
     return (
       <LeadCard key={task.id} task={task} origin={leadOrigin(task)} managedCount={managedCount} tone={tone} header={header ?? (main && ((toggle) => <>
-        {workingRow(main, false, leadRole(task), toggle)}
-        {otherSessions.map((s) => workingRow(s, true))}
+        {workingRow(main, { leadRole: leadRole(task), managedToggle: toggle })}
+        {otherSessions.map((s) => workingRow(s, { managed: true }))}
       </>))}>
         {managed.map((item) => renderWorking(item, true))}
       </LeadCard>
     );
   };
-  const renderWorking = (item: WorkingItem, managed = false) => "task" in item ? renderLead(item.task, item) : workingRow(item, managed);
+  const renderWorking = (item: WorkingItem, managed = false) => "task" in item ? renderLead(item.task, item) : workingRow(item, { managed });
   const regularWorking: ReactNode[] = [];
   for (const item of workingTasks.items) {
     const botId = botIdForTask("task" in item ? item.task.id : item.taskId);
-    if (botId) addBotRow(botId, renderWorking(item));
+    if (botId && !("task" in item) && taskOf(item)?.botId) addChat(botId, item, "run", nested => workingRow(item, { nested }));
+    else if (botId) addBotRow(botId, renderWorking(item));
     else regularWorking.push(renderWorking(item));
   }
   const groups: Record<"异常" | "待决定" | "待验收", ReactNode[]> = { 异常: [], 待决定: [], 待验收: [] };
-  const GROUP_TONE: Record<keyof typeof groups, string> = { 异常: "bad", 待决定: "att", 待验收: "done" };
-  const metaOf = (key: string, task: Task | undefined, at?: string) => {
+  const GROUP_TONE: Record<keyof typeof groups, Tone> = { 异常: "bad", 待决定: "att", 待验收: "done" };
+  const metaOf = (key: string, task: Task | undefined, at?: string, nested = false) => {
     const botId = task && botIdForTask(task.id);
     const project = state.workspaces.find(w => w.id === task?.workspaceId);
-    const owner = task?.holderBot?.name ?? (botId && botsById.get(botId)?.name);
+    const owner = nested ? undefined : task?.holderBot?.name ?? (botId && botsById.get(botId)?.name);
     return [project?.name, owner, waitLabel(at, now), reminders.byKey.get(task?.id ?? key)?.label].filter(Boolean).join(" · ");
   };
   const grouped = (key: string, task: Task | undefined, category: keyof typeof groups, row: ReactNode) => {
@@ -710,15 +755,14 @@ export function FocusApp() {
   for (const s of shown) {
     const task = taskOf(s);
     const chat = botChat(s);
-    const meta = metaOf(s.id, task, waiting.includes(s) ? undefined : s.endedAt ?? undefined);
-    const row = <FocusEntry
+    const row = (nested: boolean) => <FocusEntry
       key={s.id}
       link={link}
       session={s}
-      title={chat?.title ?? title(s)}
-      avatar={chat?.avatar}
+      title={(nested ? chat?.shortTitle : chat?.title) ?? title(s)}
+      avatar={nested ? undefined : chat?.avatar}
       leadRole={task?.lead ? leadRole(task) : undefined}
-      meta={meta || undefined}
+      meta={metaOf(s.id, task, waiting.includes(s) ? undefined : s.endedAt ?? undefined, nested) || undefined}
       open={s.id === openId}
       plainQuestion={plain.has(s.id)}
       finished={!waiting.includes(s)}
@@ -740,8 +784,17 @@ export function FocusApp() {
       cut={interruptedSince(s, state.sessions, seenData).length}
     />;
     const category = s.status === "error" || s.status === "interrupted" ? "异常" : isToReview(s, waiting) ? "待验收" : "待决定";
-    grouped(s.id, task, category, row);
+    if (task?.botId) addChat(task.botId, s, GROUP_TONE[category], row);
+    else grouped(s.id, task, category, row(false));
   }
+
+  const botEntries = [...botRows].flatMap(([botId, { items, chats, chatIndex, name }]) => {
+    if (!chats.length) return items;
+    const entry = chats.length === 1 ? chats[0]!.render(false) : (
+      <BotChatGroup key={botId} name={name} avatar={<BotAvatar botId={botId} name={name} avatar={botsById.get(botId)?.avatar} size={28} />} chats={chats} />
+    );
+    return [...items.slice(0, chatIndex), entry, ...items.slice(chatIndex)];
+  });
 
   /** The robot and header count open the first thing that needs the person in the workbench. */
   const openGorilla = ({ target }: (typeof gorilla)[number]) => jumpToGorilla(link.url, target);
@@ -917,8 +970,8 @@ export function FocusApp() {
             </div>)}
             {botRows.size > 0 && (
               <div className="focus-group" data-testid="focus-bots">
-                <div className="focus-group-head"><span>机器人</span> <span className="focus-group-count">{[...botRows.values()].reduce((n, r) => n + r.length, 0)}</span></div>
-                {[...botRows.values()].flat()}
+                <div className="focus-group-head"><span>机器人</span> <span className="focus-group-count">{botEntries.length}</span></div>
+                {botEntries}
               </div>
             )}
             {gorilla.length > 0 && (

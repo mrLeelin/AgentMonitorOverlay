@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ModelProfile } from "@amo-studio/protocol";
 import { effortLabel, sessionModel, sessionModelName, storedChoices } from "../lib/choices.js";
 import { IconChevronDown, IconChevronRight, IconChevronUp } from "./icons.js";
@@ -66,6 +66,15 @@ export function DelegationDock({ summary, profiles, onOpen }: { summary: Delegat
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const delivered = summary.rows.filter((row) => row.delivered).length;
+  useEffect(() => {
+    if (!open) return;
+    // Close on the completed click so a child action or the composer still receives it.
+    const dismiss = (event: MouseEvent) => {
+      if (trigger.current && !event.composedPath().includes(trigger.current)) setOpen(false);
+    };
+    document.addEventListener("click", dismiss, true);
+    return () => document.removeEventListener("click", dismiss, true);
+  }, [open]);
   return <div className="delegation-dock" onKeyDown={(e) => {
     if (e.key !== "Escape" || !open) return;
     e.stopPropagation();
@@ -79,7 +88,7 @@ export function DelegationDock({ summary, profiles, onOpen }: { summary: Delegat
     <div id={listId} className="delegation-summary" data-testid="delegation-summary-list" hidden={!open}>
       <div className="delegation-summary-head"><strong>子会话进度</strong><span>已回传 {delivered} / {summary.rows.length}</span></div>
       {summary.rows.map((row) => <div className="delegation-summary-line" key={row.item.id}>
-        <button type="button" className="delegation-entry" disabled={!row.session} onClick={() => { setOpen(false); onOpen(row.item.childSessionId); }}>
+        <button type="button" className="delegation-entry" disabled={!row.session} onClick={() => onOpen(row.item.childSessionId)}>
           <Identity row={row} profiles={profiles} /><Status row={row} />
           <span className="delegation-chevron" aria-hidden="true"><IconChevronRight /></span>
         </button>

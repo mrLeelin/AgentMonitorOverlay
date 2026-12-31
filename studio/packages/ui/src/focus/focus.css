@@ -288,6 +288,31 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   transition: background-color 140ms ease;
 }
 .focus-row:hover { background: color-mix(in srgb, var(--panel-raised) 62%, transparent); }
+.focus-chat-head { align-items: center; padding: 0 0 0 11px; gap: 0; }
+.focus-chat-head .focus-avatar-wrap { margin: 0; }
+.focus-chat-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 47px;
+  padding: 8px 11px 8px 10px;
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  font: inherit;
+}
+.focus-chat-toggle:focus-visible, .focus-chat-rows .focus-row:focus-visible { outline-offset: -3px; }
+.focus-chat-toggle .focus-title { margin-right: auto; }
+.focus-chat-count { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.focus-chat-toggle svg { flex: none; }
+.focus-chat-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.focus-chat-rows > .focus-entry { border: 0; border-top: 1px solid var(--divider); border-radius: 0; }
+.focus-chat-rows .focus-row { padding: 7px 11px 7px 15px; gap: 14px; }
+.focus-chat-rows .focus-anchor { margin-top: 0; }
+.focus-chat-rows .focus-title { font-weight: 500; }
 
 /* Leading 20px geometric status anchor */
 .focus-anchor {

@@ -1,3 +1,4 @@
+import { useMovableRef } from "../lib/dialogMove.js";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnCharge, TurnUsage } from "@amo-studio/protocol";
 import { RequestRows, TimingBreakdown, speedDescription } from "./TurnTiming.js";
@@ -812,6 +813,7 @@ function UsageButton({ turn, usage, speed, subs = null, model }: { turn: TurnIte
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const movableRef = useMovableRef(panel);
   useLayoutEffect(() => {
     const popup = panel.current, anchor = box.current;
     if (!open || !popup || !anchor) return;
@@ -862,8 +864,8 @@ function UsageButton({ turn, usage, speed, subs = null, model }: { turn: TurnIte
         用量 {formatTokens(usage.input + usage.output)}
       </button>
       {open && (
-        <div ref={panel} popover="manual" className="usage-panel" role="dialog" aria-label="本轮用量">
-          <div className="usage-title">本轮用量</div>
+        <div ref={movableRef} popover="manual" className="usage-panel" role="dialog" aria-label="本轮用量">
+          <div data-dialog-grip="" className="usage-title">本轮用量</div>
           <dl>
             {turn.request ? <RequestRows request={turn.request} /> : <><dt>会话模型</dt><dd>{model}</dd><dt>本轮权限</dt><dd data-testid="turn-execution">未核实</dd></>}
             {hit !== null && (

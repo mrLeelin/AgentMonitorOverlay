@@ -154,7 +154,7 @@ test("Focus groups each Bot's running topic, chat and Plane notices above ordina
   }
 });
 
-test("Focus shows avatars for concurrent Bot chats and opens the selected conversation", async () => {
+test("Focus folds concurrent Bot chats under one avatar and opens the selected conversation", async () => {
   const homeText = "帮我核对发布说明";
   const otherText = "整理本周的回归用例";
   const studio = await launchStudio({
@@ -189,25 +189,41 @@ test("Focus shows avatars for concurrent Bot chats and opens the selected conver
     expect(other.id).not.toBe(home.id);
 
     await expect(panel).toContainText("运行中 2", { timeout: 15_000 });
-    await expect(focus.getByTestId("focus-bots").getByTestId("focus-working-entry")).toHaveCount(2);
-    await expect(entries).toHaveCount(2);
-    const homeRow = entries.getByRole("button", { name: "小鲸鱼 · 主聊天" });
-    const otherRow = entries.getByRole("button", { name: `小鲸鱼 · ${otherText}` });
-    for (const row of [homeRow, otherRow]) {
-      const avatar = row.locator(".bot-avatar img");
-      await expect(avatar).toBeVisible();
-      await expect(avatar).toHaveAttribute("src", /\/A1(?:-[\w-]+)?\.svg$/);
-    }
+    const bots = focus.getByTestId("focus-bots");
+    const group = bots.getByTestId("focus-chat-group");
+    const toggle = group.getByRole("button", { name: "小鲸鱼 2 个对话", exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(bots.locator(".focus-group-count")).toHaveText("2");
+    await expect(entries).toHaveCount(0);
+    const avatar = group.locator(".bot-avatar img");
+    await expect(avatar).toBeVisible();
+    await expect(avatar).toHaveAttribute("src", /\/A1(?:-[\w-]+)?\.svg$/);
+    await expect(group.locator(".focus-avatar-badge")).toHaveClass(/\brun\b/);
     const theme = focus.locator("html");
     await focus.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await expect(theme).toHaveAttribute("data-theme", "dark");
+    await screenshot(app, "studio", "focus-bot-chats-folded", focus, "focus");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(group.getByTestId("focus-working-entry")).toHaveCount(2);
+    await expect(group.locator(".bot-avatar")).toHaveCount(1);
+    const homeRow = entries.getByRole("button", { name: /^主聊天/ });
+    const otherRow = entries.getByRole("button", { name: otherText });
+    await expect(homeRow).toBeVisible();
+    await expect(otherRow).toBeVisible();
+    await expect(entries.locator(".focus-anchor.run")).toHaveCount(2);
+    await expect(entries.locator(".focus-time")).toHaveText(["刚刚", "刚刚"]);
     await screenshot(app, "studio", "focus-bot-chats-dark", focus, "focus");
+    await toggle.press("Space");
+    await expect(entries).toHaveCount(0);
+    await toggle.press("Enter");
+    await expect(entries).toHaveCount(2);
     await focus.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await expect(theme).toHaveAttribute("data-theme", "light");
     await screenshot(app, "studio", "focus-bot-chats-light", focus, "focus");
 
     const conversation = page.locator(".bot-workspace-conversation");
-    await otherRow.locator(".bot-avatar").click();
+    await avatar.click();
     await expect(page.getByTestId("bot-action")).toHaveAccessibleName("机器人工位 · " + bot.name);
     await page.keyboard.press("Escape");
     await expect(conversation).toBeHidden();

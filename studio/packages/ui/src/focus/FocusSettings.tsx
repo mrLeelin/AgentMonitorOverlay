@@ -1,3 +1,4 @@
+import { movableDialog } from "../lib/dialogMove.js";
 import type { ReactNode } from "react";
 
 // 「Focus 设置」 and Focus's icons (stage 16 split out of FocusApp.tsx).
@@ -18,8 +19,8 @@ export interface SettingItem {
 /** 「Focus 设置」: a small box above the panel with ×. Switches stay open; actions close it. */
 export function FocusSettings({ items, onClose }: { items: SettingItem[]; onClose(): void }) {
   return (
-    <div className="focus-pop" role="dialog" aria-label="Focus 设置" onContextMenu={(e) => e.preventDefault()} data-testid="focus-menu">
-      <div className="focus-pop-head">
+    <div ref={movableDialog} className="focus-pop" role="dialog" aria-label="Focus 设置" onContextMenu={(e) => e.preventDefault()} data-testid="focus-menu">
+      <div data-dialog-grip="" className="focus-pop-head">
         <span className="focus-pop-title">Focus 设置</span>
         <button type="button" className="focus-pop-x" aria-label="关闭" title="关闭" onClick={onClose} data-testid="focus-menu-close">
           {ICON.x}
