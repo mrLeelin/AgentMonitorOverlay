@@ -7,9 +7,12 @@ import type { ReplyOnlyInput } from "../../runtime/runtime.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import type { Store } from "../../store/store.js";
 import { updateBotFiles } from "../botdata/files.js";
+import { appendLines, lessonLines, localDay } from "../botdata/lessons.js";
+import { cardMemory } from "../botdata/memory-card.js";
 
 const maxMemory = 32_000;
 const maxSources = 20;
+const maxChatChars = 6_000;
 const maxEntries = 20;
 const memorySourceKey = (botId: string) => `bots.memorySource:${botId}:`;
 const credential = /(?:\b(?:api[ _-]?key|access[ _-]?token|password|secret|authorization)\b|密码|密钥|口令|令牌)\s*(?:是|为|[:：=])|\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{12,}|\bBearer\s+[\w./+=-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/iu;
@@ -19,11 +22,11 @@ type UserItem = Extract<SessionItem, { type: "user" }>;
 type Source = { id: string; user: string; reply?: string };
 
 const direct = (item: UserItem) => personsMessage(item) && !item.botLetter && !item.relayFromSessionId && !item.answersDecisionId;
-const visibleText = (text: string) => text.replace(pastedOrCode, "").split(/\r?\n/u)
+export const visibleText = (text: string) => text.replace(pastedOrCode, "").split(/\r?\n/u)
   .filter((line) => !/^\s*>/u.test(line) && !credential.test(line)).join("\n").trim();
 const spaces = (text: string) => text.replace(/\s+/gu, " ").trim();
 
-const declineMemory = /(?:不要|不用|无需|禁止|别|不必|请勿|不允许|不)(?:再|把.{0,30})?(?:记住|记录|保存|记忆|记下来|写入|留存)|仅限本次|只在本次|不进长期记忆/iu;
+export const declineMemory = /(?:不要|不用|无需|禁止|别|不必|请勿|不允许|不)(?:再|把.{0,30})?(?:记住|记录|保存|记忆|记下来|写入|留存)|仅限本次|只在本次|不进长期记忆/iu;
 
 /** A standalone instruction in the bot's personal home chat. Never interpret quotes, agent output or a forwarded letter. */
 export function directMemoryText(input: string) {
@@ -47,12 +50,14 @@ function collectSources(store: Store, bot: StudioBot, startedAt: string): Source
       AND i.created_at <= ? AND k.key IS NULL AND json_extract(i.body, '$.delivery') IS NULL
     ORDER BY i.created_at, i.session_id, i.seq`).iterate(memorySourceKey(bot.id), bot.taskId, startedAt) as Iterable<{ body: string }>;
   const sources: Source[] = [];
+  let remaining = maxChatChars;
   const includedReplies = new Set<string>();
   for (const { body } of rows) {
     const item = JSON.parse(body) as UserItem;
     if (!direct(item)) continue;
-    const user = visibleText(splitRoleUpdate(item.text).text).slice(0, 1200);
-    if (!user || declineMemory.test(user) || directMemoryText(user)?.error) continue;
+    const content = visibleText(splitRoleUpdate(item.text).text);
+    if (!content || declineMemory.test(content) || directMemoryText(content)?.error) continue;
+    const user = content.slice(0, 1200);
     const turnId = item.raw?.turnId;
     const replyKey = `${item.sessionId}:${turnId}`;
     let reply: string | undefined;
@@ -66,6 +71,9 @@ function collectSources(store: Store, bot: StudioBot, startedAt: string): Source
       }
       includedReplies.add(replyKey);
     }
+    // Only returned sources get consumed. Leave the entire next message for the next pass.
+    remaining -= user.length + (reply?.length ?? 0);
+    if (remaining < 0) break;
     sources.push({ id: item.id, user, ...(reply ? { reply } : {}) });
     if (sources.length === maxSources) break;
   }
@@ -119,11 +127,12 @@ async function organize(
   }
   const instructions = await callPlugin(store, "memory", "memory.instructions", () => ({ scope: "bot" }));
   runSignal.throwIfAborted();
+  const memory = cardMemory(visibleText(bot.memory), sources.map(source => source.user).join("\n"));
   const cwd = await mkdtemp(join(tmpdir(), "amo-bot-memory-"));
   let entries: string[];
   try {
     const text = JSON.stringify({
-      memory: visibleText(bot.memory),
+      memory,
       chats: sources.map(({ user, reply }, index) => ({ source: index + 1, user, reply })),
     });
     if (!authorizedBot()) return { ok: true, skipped: true, summary: "Bot 已停用，本次未整理记忆。" };
@@ -139,26 +148,16 @@ async function organize(
     await rm(cwd, { recursive: true, force: true }).catch(() => {});
   }
   runSignal.throwIfAborted();
-  const selected = await callPlugin(store, "memory", "memory.additions", () => ({ memory: visibleText(bot.memory), entries }));
-  const additions = selected.map((index, i) => {
+  const selected = await callPlugin(store, "memory", "memory.additions", () => ({ memory, entries }));
+  const candidates = selected.map((index, i) => {
     if (index >= entries.length || (i > 0 && index <= selected[i - 1]!)) throw new Error("整理结果编号无效，未写入 MEMORY.md。");
     return entries[index]!;
   });
   const current = authorizedBot();
   if (!current?.enabled) return { ok: true, skipped: true, summary: "Bot 已停用，本次未写入记忆。" };
-  const before = bot.memory;
-  let after = before;
-  if (additions.length) {
-    const local = new Date(startedAt);
-    const day = [local.getFullYear(), local.getMonth() + 1, local.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-    const heading = `## 自动整理 · ${day}`;
-    const newline = before.includes("\r\n") ? "\r\n" : "\n";
-    const lastHeading = before.split(/\r?\n/u).findLast((line) => /^#{1,6}\s/u.test(line));
-    const separator = before && !before.endsWith(newline) ? newline : "";
-    const section = lastHeading === heading ? "" : `${before ? newline : ""}${heading}${newline}${newline}`;
-    after += `${separator}${section}${additions.map((text) => `- ${text}${newline}`).join("")}`;
-    if (after.length > maxMemory) throw new Error("MEMORY.md 空间不足，本次未写入。");
-  }
+  // The model sees a selection. Deduplicate against the full local file before appending to it.
+  const { after, added: additions } = appendLines(bot.memory, "## 自动整理 · " + localDay(new Date(startedAt)), lessonLines(candidates.join("\n")));
+  if (after.length > maxMemory) throw new Error("MEMORY.md 空间不足，本次未写入。");
   updateBotFiles(store, bot.id, { ...current, memory: after }, current, () => store.transaction(() => {
     if (additions.length) store.db.prepare("UPDATE studio_bots SET data = json_set(data, '$.memory', ?) WHERE id = ?").run(after, bot.id);
     for (const source of sources) store.setKv(memorySourceKey(bot.id) + source.id, "1");

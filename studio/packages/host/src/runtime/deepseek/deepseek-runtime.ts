@@ -267,7 +267,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;
       this.setStatus(id, "running");
       // Resolve the Bot and mentioned skills after marking the turn running.
-      const botParts = await this.botContextParts(id);
+      const botParts = await this.botContextParts(id, [pending.itemId]);
       const skillNote = await this.skillNote(pending.text, this.store.getWorkspace(session.workspaceId) ?? null);
       this.assertCurrentMessage(id, pending.itemId, pending.options.confirmedEarly);
       pending.options.beforeDispatch?.();

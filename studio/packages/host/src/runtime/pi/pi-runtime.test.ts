@@ -60,12 +60,17 @@ describe("Pi sessions against a subprocess RPC peer", () => {
 
   it("delivers a Bot reminder once, refreshes on edits and replays after compaction", async () => {
     let rules = "项目约定甲";
-    runtime.setBotContextResolver(async () => [rules]);
+    runtime.setBotContextResolver(async (_session, ids) => {
+      const experience = "【近期经历】" + ids.join(",");
+      return [rules, experience, experience];
+    });
     const s = await start("一");
     await ended(s);
     expect(replies(s).at(-1)?.markdown).toContain(rules);
     await runtime.sendMessage(s.id, "二"); await ended(s);
     expect(replies(s).at(-1)?.markdown).not.toContain(rules);
+    expect(replies(s).at(-1)?.markdown).toContain("【近期经历】" + users(s)[1]!.id);
+    expect(replies(s).at(-1)?.markdown.match(/【近期经历】/g)).toHaveLength(1);
     rules = "项目约定乙";
     await runtime.sendMessage(s.id, "三"); await ended(s);
     expect(replies(s).at(-1)?.markdown).toContain(rules);

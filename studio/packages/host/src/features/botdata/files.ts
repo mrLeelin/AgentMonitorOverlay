@@ -128,6 +128,19 @@ export function readBotNote(folder: string, name: unknown) {
   return text;
 }
 
+/** On-demand searches never create files or accept a model-supplied filename. Bound synchronous disk reads per page. */
+export function botNotePage(store: Store, botId: string, offset: number) {
+  const folder = directory(store,botId);
+  if (!folder || !checked(join(folder,"memory"),"directory")) return {notes:[]};
+  const names = listBotNotes(folder);
+  const end = offset + 4;
+  const notes = names.slice(offset,end).flatMap(name=>{
+    try { return [{name,text:readBotNote(folder,name)}]; }
+    catch { return []; } // Individual notes can disappear or become unreadable while the folder is being edited.
+  });
+  return {notes,nextOffset:end < names.length ? end : undefined};
+}
+
 export function writeBotNote(folder: string, name: unknown, text: unknown, expected: unknown) {
   const file = noteName(name);
   if (typeof text !== "string" || text.length > 32_000) throw new HostError("bad_request", "请检查记忆文件长度。");

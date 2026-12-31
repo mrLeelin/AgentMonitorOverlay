@@ -514,7 +514,7 @@ export abstract class PiRuntime extends RuntimeBase implements SessionRuntimeApi
     this.setStatus(sessionId, "running");
     try {
       this.checkStopVersion(sessionId, queued.stopVersion);
-      const botParts = await this.botContextParts(sessionId);
+      const botParts = await this.botContextParts(sessionId, [queued.itemId]);
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined, current.startedBy);

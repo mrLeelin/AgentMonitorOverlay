@@ -834,7 +834,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
         break;
       }
     }
-    const botParts = await this.botContextParts(sessionId);
+    const botParts = await this.botContextParts(sessionId, itemIds);
     beforeDispatch?.();
     const latest = this.writable(sessionId);
     for (const id of itemIds) {

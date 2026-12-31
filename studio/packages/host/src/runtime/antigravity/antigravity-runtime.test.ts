@@ -276,7 +276,8 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
   it("rechecks the ceiling after asynchronous prompt preparation", async () => {
     const { store, ws, task, runtime } = setup();
     const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: PROFILE.id, workspace: ws });
-    runtime.setBotContextResolver(async () => {
+    runtime.setBotContextResolver(async (_session, ids) => {
+      expect(ids.map(id => store.getItem(id))).toMatchObject([{ type: "user", sessionId: session.id, text: "blocked" }]);
       saveExecutionPolicy(store, { expected: { projects: [] }, value: { defaultMode: "read-only", projects: [] } });
       return [];
     });

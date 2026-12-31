@@ -1,23 +1,30 @@
 import { test, expect } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { BotGroup, BotGroupPost, LibraryList, GroupWorkBoard } from "@amo-studio/protocol";
+import type { BotGroup, BotGroupPost, StudioBot, GroupWorkBoard } from "@amo-studio/protocol";
 import { createBot, project } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("group library settings and isolated discussion", async () => {
+test("group settings, isolated discussion and deletion without an independent library", async () => {
   test.setTimeout(120_000);
-  const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => ({ kind:"text", text:lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。" }) });
+  const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => ({ kind:"text", text:lastUserText.includes("意图判断") ?
+    lastUserText.includes("生成测试报告文件")?'{"action":"assign","changesAllowed":true}':'{"action":"discuss"}' :
+    lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。" }) });
   const { app, page } = studio;
   try {
+    const oldRequests:string[]=[];
+    page.on("request",request=>{
+      const path=new URL(request.url()).pathname;
+      if(path.startsWith("/api/bot-library/")||path.endsWith("/library-impact"))oldRequests.push(path);
+    });
     const w = await project(studio, "SuperCards");
     const p = await createBot(studio, w, "小策");
     const q = await createBot(studio, w, "小测");
+    const personalNote="验收时核对首登和断线重连。";
+    await studio.api("PUT","/api/bots/"+q.id,{changes:{memory:personalNote},expectedFiles:{memory:q.memory}});
     const group = await studio.api<BotGroup>("POST", "/api/bot-groups", { name:"卡牌研发组", memberIds:[p.id,q.id], ownerId:p.id });
     await page.getByTestId("bot-groups-nav").getByRole("button", {name:group.name,exact:true}).click();
     const room = page.getByRole("region",{name:"Bot 团队"});
     await expect(room.getByRole("textbox", {name:"团队消息"})).toBeVisible();
-    await screenshot(app,"studio","bot-library/after",page);
+    await screenshot(app,"studio","bot-group-projects/after",page);
     const other=await project(studio,"EmberBattle");
     const expert=await createBot(studio,w,"跨天专家");
     const team=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"验收专家组",memberIds:[expert.id],ownerId:expert.id});
@@ -37,56 +44,47 @@ test("group library settings and isolated discussion", async () => {
     await expect(room.getByLabel("本次项目",{exact:true})).toHaveCount(0);
     const posts=()=>studio.api<BotGroupPost[]>("GET","/api/bot-groups/"+group.id+"/posts");
     const cards=()=>studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work");
-    const list=(workspaceId:string)=>studio.api<LibraryList>("POST","/api/bot-library/list",{workspaceId,kind:"knowledge"});
     await expect(settings.getByLabel("自动记录项目决定")).toHaveCount(0);
-    await page.getByRole("button",{name:"知识库",exact:true}).first().click();
-    await page.getByLabel("资料范围",{exact:true}).selectOption(w.id);
-    await page.getByLabel("自动记录项目决定").click();
-    await expect(page.getByLabel("自动记录项目决定")).toBeChecked();
-    await page.getByLabel("关闭资料库").click();
-    await message.fill("记住：免费抽卡=每日 1 次，凌晨 5 点重置");
+    await expect(page.getByRole("button",{name:/^(知识库|技能库)$/})).toHaveCount(0);
+    await message.fill("免费抽卡每天 1 次，凌晨 5 点重置。请一起讨论测试方法。");
     await send.click();
     const first=room.getByTestId("bot-group-post").first();
     await expect(first.getByText("已回复",{exact:true})).toBeVisible();
-    await expect(first.getByText("用于 SuperCards",{exact:true})).toBeVisible();
-    await expect(first.getByText("查看记录")).toBeVisible();
-    await first.getByText("本次参考 · 1").click();
-    await expect(first.getByText(/免费抽卡 v1/)).toBeVisible();
-    expect((await list(w.id)).entries[0]).toMatchObject({title:"免费抽卡",state:"active",version:1,summary:"每日 1 次，凌晨 5 点重置"});
-    expect((await list(other.id)).total).toBe(0);
-    await screenshot(app,"studio","bot-library/discussion",page);
-    await first.getByRole("button",{name:"邀请协作"}).click();
+    await expect(first.getByText("用于 SuperCards",{exact:true})).toHaveCount(0);
+    await expect(first).not.toContainText(/查看记录|本次参考/);
+    await screenshot(app,"studio","bot-group-projects/discussion",page);
+    await first.getByRole("button",{name:"更多群消息操作"}).click();
+    await expect(page.getByRole("menuitem",{name:/存入知识库|提炼技能/})).toHaveCount(0);
+    await page.getByRole("menuitem",{name:"邀请协作"}).click();
     const invite=page.getByRole("dialog",{name:"邀请协作"});
     await invite.getByLabel("选择其他团队").selectOption(team.id);
     await expect(invite.getByText(/跨天专家/)).toBeVisible();
     await expect(invite.getByLabel("分享摘要")).toHaveValue("");
     await invite.getByLabel("分享摘要").fill("请复核跨天后重复领取的风险。");
-    await screenshot(app,"studio","bot-library/invite",page);
+    await screenshot(app,"studio","bot-group-projects/invite",page);
     await invite.getByRole("button",{name:"发送邀请"}).click();
     const guest=room.getByTestId("bot-group-post").last();
     await expect(guest.getByText(/临时邀请 · 已结束/)).toBeVisible();
     await expect(guest.getByRole("button",{name:"预览交办"})).toHaveCount(0);
-    expect((await posts()).find(p=>p.scope?.invite)?.scope).toMatchObject({workspaceId:w.id,invite:{groupId:team.id,botIds:[expert.id]},references:[]});
+    expect((await posts()).find(p=>p.scope?.invite)?.scope).toMatchObject({workspaceId:w.id,invite:{groupId:team.id,botIds:[expert.id]}});
     await message.fill("EmberBattle 的免费抽卡目前怎样？");
     await expect(room.locator(".gp-scope")).toHaveText("EmberBattle");
     await send.click();
     await expect(room.getByTestId("bot-group-post").last().getByText("已回复",{exact:true})).toBeVisible();
     const last=(await posts()).find(p=>p.scope);
-    expect(last?.scope).toMatchObject({workspaceId:other.id,references:[]});
+    expect(last?.scope).toMatchObject({workspaceId:other.id});
     expect((await cards()).cards).toHaveLength(0);
     await message.fill("SuperCards：核对免费抽卡\nEmberBattle：分析装备掉落");
     await expect(room.getByText("分别讨论 · SuperCards、EmberBattle")).toBeVisible();
     await send.click();
     const parts=room.getByTestId("bot-group-post").filter({hasText:"同次发送"});
     await expect(parts).toHaveCount(2);
-    for(const [i,pair] of [[0,["SuperCards","核对免费抽卡","免费抽卡 v1"]],[1,["EmberBattle","分析装备掉落",""]]] as const){
+    for(const [i,pair] of [[0,["SuperCards","核对免费抽卡"]],[1,["EmberBattle","分析装备掉落"]]] as const){
       const part=parts.nth(i);
       await expect(part.getByText("已回复",{exact:true})).toBeVisible();
       await expect(part.getByText("用于 "+pair[0],{exact:true})).toBeVisible();
       await expect(part.locator(".bot-group-bubble")).toHaveText(pair[1]);
       await expect(part.getByRole("button",{name:new RegExp("同次发送 · "+(i+1)+"/2")})).toBeVisible();
-      expect(await part.locator(".gp-context details").count()).toBe(pair[2]?1:0);
-      if(pair[2])await expect(part.locator(".gp-context")).toContainText(pair[2]);
       await expect(part.locator(".gc-line .bot-avatar").last()).toBeVisible();
       await expect(part.getByText(i===0?"需要同时核对跨天重连和重复领取。":"请核对掉落表和保底条件。",{exact:true}).last()).toBeVisible();
     }
@@ -94,7 +92,7 @@ test("group library settings and isolated discussion", async () => {
     expect(split).toHaveLength(2);
     expect(split[0]!.scope!.batch!.id).toBe(split[1]!.scope!.batch!.id);
     expect(split.map(p=>p.scope!.workspaceId)).toEqual([other.id,w.id]);
-    await screenshot(app,"studio","bot-library/split",page);
+    await screenshot(app,"studio","bot-group-projects/split",page);
     await parts.last().getByRole("button",{name:/同次发送/}).click();
     await expect(parts.first()).toBeInViewport();
     expect((await cards()).cards).toHaveLength(0);
@@ -108,18 +106,22 @@ test("group library settings and isolated discussion", async () => {
     await message.fill("");
     await adjust("review");
     await expect(settings).toContainText("只分析，不改代码");
-    await first.getByRole("button",{name:"预览交办"}).click();
+    // The action menu dismisses on scroll. Bring the old message into view before opening it.
+    await first.scrollIntoViewIfNeeded();
+    await first.getByRole("button",{name:"更多群消息操作"}).hover();
+    await first.getByRole("button",{name:"更多群消息操作"}).click();
+    await page.getByRole("menuitem",{name:"预览交办"}).click();
     const preview=page.getByRole("dialog",{name:"按这个方案开工"});
     await expect(preview.getByRole("button",{name:"预览交办"})).toBeDisabled();
     await expect(preview.getByLabel(/仅这次由机器人执行/)).not.toBeChecked();
-    await screenshot(app,"studio","bot-library/permission",page);
+    await screenshot(app,"studio","bot-group-projects/permission",page);
     await preview.getByRole("button",{name:"取消"}).click();
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click({button:"right"});
     await page.getByRole("menu",{name:"团队操作"}).getByRole("menuitem",{name:/删除团队/}).click();
     const deletion=page.getByRole("alertdialog",{name:"删除团队"});
-    await expect(deletion.getByText(/已从本群整理 1 条知识、0 项技能/)).toBeVisible();
-    await expect(deletion.getByText("EmberBattle 的免费抽卡目前怎样？")).toBeVisible();
-    await screenshot(app,"studio","bot-library/delete",page);
+    await expect(deletion).toContainText("成员的会话和记忆会保留");
+    await expect(deletion.getByRole("button",{name:"删除"})).toBeEnabled();
+    await screenshot(app,"studio","bot-group-projects/delete",page);
     await deletion.getByRole("button",{name:"取消"}).click();
     await adjust("direct");
     await expect(settings).toContainText("明确交办就开工");
@@ -127,155 +129,37 @@ test("group library settings and isolated discussion", async () => {
     await send.click();
     await expect(room.getByTestId("bot-group-post").last().getByText("已回复",{exact:true})).toBeVisible();
     expect((await cards()).cards).toHaveLength(0);
-    await message.fill("核对免费抽卡的重置逻辑并给出测试报告");
+    await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
     await expect(room.getByRole("button",{name:"直接交办"})).toHaveCount(0);
-    await room.getByRole("button",{name:"发送并开工"}).click();
+    await send.click();
+    await room.getByRole("button",{name:/确认开工/}).click();
     await expect.poll(async()=>(await cards()).cards.length).toBe(1);
     expect((await cards()).cards[0]).toMatchObject({workspaceId:w.id,ownerId:p.id});
-    await screenshot(app,"studio","bot-library/direct",page);
-    await message.fill("核对免费抽卡的重置逻辑并给出测试报告");
+    await screenshot(app,"studio","bot-group-projects/direct",page);
+    await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
+    await send.click();
+    const retry=room.getByRole("button",{name:/确认开工/});
+    await expect(retry).toBeVisible();
     const rows=(await posts()).length;
-    await room.getByRole("button",{name:"发送并开工"}).click();
-    await expect(room.getByText(/同名任务/)).toBeVisible();
+    await retry.click();
+    await expect(page.getByText(/同名任务/)).toBeVisible();
     expect((await posts()).length).toBe(rows);
     expect((await cards()).cards).toHaveLength(1);
-    await expect(message).toHaveText("核对免费抽卡的重置逻辑并给出测试报告");
+    await expect(retry).toBeEnabled();
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click({button:"right"});
     await page.getByRole("menu",{name:"团队操作"}).getByRole("menuitem",{name:/删除团队/}).click();
     await deletion.getByRole("button",{name:"删除"}).click();
     await expect(deletion).toHaveCount(0);
     await expect.poll(async()=>(await studio.api<BotGroup[]>("GET","/api/bot-groups")).some(g=>g.id===group.id)).toBe(false);
-    await screenshot(app,"studio","bot-library/deleted",page);
-    const back=page.getByRole("button",{name:"返回看板",exact:true});
-    if(await back.isVisible())await back.click();
-    await page.getByRole("button",{name:"知识库",exact:true}).first().click();
-    await expect(page.getByText(/原群消息已不可用/)).toBeVisible();
-    await expect(page.locator(".bl-content>pre")).toHaveText("每日 1 次，凌晨 5 点重置");
-    await expect(page.getByText("已建主控任务，正在安排启动",{exact:true})).toHaveCount(0,{timeout:10000});
-    await screenshot(app,"studio","bot-library/retained",page);
+    await screenshot(app,"studio","bot-group-projects/deleted",page);
+    expect((await studio.api<StudioBot[]>("GET","/api/bots")).find(bot=>bot.id===q.id)?.memory).toBe(personalNote);
+    expect(oldRequests).toEqual([]);
   } finally { await studio.close(); }
-});
-
-test("manage independent project knowledge and share an AMO skill", async()=>{
-  test.setTimeout(100_000);
-  const studio=await launchStudio({taskSidebar:false});
-  const {app,page}=studio;
-  try{
-    const w=await project(studio,"SuperCards");
-    const p=await createBot(studio,w,"小策");
-    const q=await createBot(studio,w,"小测");
-    const nav=(name:string)=>page.getByRole("button",{name,exact:true}).first();
-    const dialog=page.locator(".bl-library");
-    const action=(name:string)=>dialog.getByRole("button",{name,exact:true});
-    const type=async(title:string,text:string,source:string)=>{
-      await dialog.getByLabel("条目名称").fill(title);
-      await dialog.getByLabel("适用范围").selectOption(w.id);
-      await dialog.getByLabel("条目正文").fill(text);
-      await dialog.getByLabel("条目来源").fill(source);
-    };
-    await nav("知识库").click();
-    for(const [text,source] of [["每日 1 次，凌晨 5 点重置","第一轮方案"],["每日 2 次，午夜重置","第二轮方案"]] as const){
-      await action("新建知识").click();
-      await type("免费抽卡",text,source);
-      await action("确认保存").click();
-      await expect(dialog.getByRole("heading",{name:"免费抽卡"})).toBeVisible();
-    }
-    await expect(dialog.getByText("每日 1 次，凌晨 5 点重置",{exact:true})).toBeVisible();
-    await expect(dialog.getByText("每日 2 次，午夜重置",{exact:true})).toBeVisible();
-    await screenshot(app,"studio","bot-library/conflict",page);
-    await action("采用新版本").click();
-    await expect(dialog.locator(".bl-content-head")).toContainText("v2");
-    await dialog.getByText(/历史版本/).click();
-    await dialog.getByText(/v1 · 第一轮/).click();
-    await action("恢复 v1 为新版本").click();
-    await expect(dialog.locator(".bl-content-head")).toContainText("v3");
-    await expect(dialog.locator(".bl-content>pre")).toHaveText("每日 1 次，凌晨 5 点重置");
-    await action("技能库").click();
-    await action("新建技能").click();
-    await type("跨天复核","适用于重置功能验收。\n1. 记录重置前可用次数。\n2. 重连后对比次数和领取记录。\n通过条件：每个周期只重置一次。","复核流程");
-    await action("保存草稿").click();
-    await expect(dialog.getByLabel("小策")).toBeDisabled();
-    await dialog.getByLabel("我已验证步骤和检查方法").check();
-    await action("确认生效").click();
-    await dialog.getByLabel("小策").check();
-    await dialog.getByLabel("小测").check();
-    await action("保存分配").click();
-    await expect(action("保存分配")).toHaveCount(0);
-    await action("关闭资料库").click();
-    await nav("技能库").click();
-    await expect(dialog.getByLabel("小策")).toBeChecked();
-    await expect(dialog.getByLabel("小测")).toBeChecked();
-    const skills=await studio.api<LibraryList>("POST","/api/bot-library/list",{kind:"skill",workspaceId:w.id});
-    expect(skills.entries[0]?.botIds.sort()).toEqual([p.id,q.id].sort());
-    await screenshot(app,"studio","bot-library/skill",page);
-    await action("编辑").click();
-    await dialog.getByLabel("条目正文").fill("尚未保存的工作方法");
-    await studio.api("POST","/api/bot-library/change",{action:"create",kind:"skill",title:"其他窗口创建",workspaceId:w.id,text:"另一个窗口",source:"隔离测试"});
-    await expect(dialog.getByTestId("library-entry").first()).toContainText("其他窗口创建");
-    await expect(dialog.getByLabel("条目正文")).toHaveValue("尚未保存的工作方法");
-    await action("取消").click();
-    await action("继续编辑").click();
-    await expect(dialog.getByLabel("条目正文")).toHaveValue("尚未保存的工作方法");
-    await action("新建技能").click();
-    await action("放弃编辑").click();
-    await expect(dialog.getByLabel("条目正文")).toHaveValue("");
-    await dialog.getByLabel("条目正文").fill("第二份草稿");
-    await action("新建技能").click();
-    await action("放弃编辑").click();
-    await expect(dialog.getByLabel("条目正文")).toHaveValue("");
-    await action("取消").click();
-    await expect(dialog.getByLabel("搜索资料")).toBeEnabled();
-  } finally{await studio.close();}
-});
-
-test("external SKILL.md is an isolated copy with a side-by-side update", async()=>{
-  test.setTimeout(90_000);
-  const studio=await launchStudio({taskSidebar:false});
-  const {app,page}=studio;
-  try {
-    const w=await project(studio,"SuperCards");
-    await createBot(studio,w,"小策");
-    const folder=join(w.path,".agents","skills","day-rollover");
-    mkdirSync(folder,{recursive:true});
-    const content=(steps:string)=>"---\nname: day-rollover\ndescription: 检查跨天重置\n---\n\n"+steps;
-    const source=join(folder,"SKILL.md");
-    writeFileSync(source,content("检查首次登录"),"utf8");
-    await page.getByRole("button",{name:"技能库",exact:true}).first().click();
-    const d=page.locator(".bl-library");
-    const click=(name:string)=>d.getByRole("button",{name,exact:true}).click();
-    await d.getByLabel("资料范围").selectOption(w.id);
-    const copy=async()=>{
-      await click("外部技能 · 查看来源");
-      await d.getByLabel("筛选外部技能").fill("day-rollover");
-      await click("导入为 AMO 技能");
-      await expect(d.getByLabel("条目名称")).toHaveValue("day-rollover");
-      await click("保存草稿");
-    };
-    await copy();
-    await expect(d.locator(".bl-content>pre")).toHaveText(content("检查首次登录"));
-    writeFileSync(source,content("检查离线重连"),"utf8");
-    await click("关闭资料库");
-    await page.getByRole("button",{name:"技能库",exact:true}).first().click();
-    await d.getByLabel("资料范围").selectOption(w.id);
-    await expect(d.locator(".bl-content>pre")).toHaveText(content("检查首次登录"));
-    await copy();
-    await expect(d.locator(".bl-diff pre")).toHaveText([content("检查首次登录"),content("检查离线重连")]);
-    await screenshot(app,"studio","bot-library/import",page);
-    await click("保存为新草稿");
-    await expect(d.locator(".bl-content>pre")).toHaveText(content("检查离线重连"));
-    await expect(d.locator(".bl-content-head")).toContainText("v2 · 待确认");
-    const exported=join(studio.root,"export-SKILL.md");
-    await app.evaluate(({session},file)=>{
-      session.defaultSession.once("will-download",(_event,item)=>{item.setSavePath(file);});
-    },exported);
-    await click("导出");
-    await expect.poll(()=>existsSync(exported)&&readFileSync(exported,"utf8")).toBe(content("检查离线重连"));
-  }finally{await studio.close();}
 });
 
 test("cancel a temporary invitation without disclosing history or creating an assignment",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>lastUserText.includes("待撤回的摘要")?
-    {kind:"text",text:"过期的意见",waitMs:5000}:{kind:"text",text:"请检查刷新范围。"}});
+    {kind:"text",text:"过期的意见",waitMs:5000}:{kind:"text",text:lastUserText.includes("意图判断")?'{"action":"discuss"}':"请检查刷新范围。"}});
   const {app,page}=studio;
   try{
     const w=await project(studio,"SuperCards");
@@ -287,7 +171,8 @@ test("cancel a temporary invitation without disclosing history or creating an as
     await room.getByRole("textbox",{name:"团队消息"}).fill("请复核卡池规则");
     await room.getByRole("button",{name:"发送团队消息"}).click();
     await expect(room.getByText("已回复",{exact:true})).toBeVisible();
-    await room.getByRole("button",{name:"邀请协作"}).click();
+    await room.getByRole("button",{name:"更多群消息操作"}).click();
+    await page.getByRole("menuitem",{name:"邀请协作"}).click();
     const modal=page.getByRole("dialog",{name:"邀请协作"});
     await modal.getByLabel(/评审专家/).check();
     await expect(modal.getByLabel("分享摘要")).toHaveValue("");
@@ -305,6 +190,6 @@ test("cancel a temporary invitation without disclosing history or creating an as
     expect(posts[0]?.replies[0]?.status).toBe("stopped");
     expect((await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work")).cards).toEqual([]);
     expect((await studio.api<BotGroup[]>("GET","/api/bot-groups")).find(g=>g.id===group.id)?.memberIds).toEqual([host.id]);
-    await screenshot(app,"studio","bot-library/revoked",page);
+    await screenshot(app,"studio","bot-group-projects/revoked",page);
   }finally{await studio.close();}
 });

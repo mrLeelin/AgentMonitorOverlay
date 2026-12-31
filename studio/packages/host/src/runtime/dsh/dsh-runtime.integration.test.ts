@@ -393,6 +393,20 @@ describe("DSH runtime", () => {
     expect(await dsh.backfillStats(0)).toBe(0);
   });
 
+  it("delivers recent experience on each DSH prompt without replaying the launch note", async () => {
+    const host = await boot();
+    host.service.runtime.setBotContextResolver!(async (_session, ids) => ["固定职责", "【近期经历】" + ids.join(",")]);
+    const s = await start(host, "第一条");
+    await idle(host, s.id);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "第二条" });
+    const list = await until(() => items(host, s.id), rows => rawReplies(rows).length === 2);
+    const [first, second] = rawReplies(list);
+    expect(first).toContain("固定职责");
+    expect(second).toContain("【近期经历】" + userRow(list, "第二条")!.id);
+    expect(second).not.toContain("固定职责");
+    expect(second).not.toContain(LAUNCH_NOTE);
+  });
+
   it("sends the launch note on the first prompt, then again only after DSH's context shrank (2026-12-10)", async () => {
     const host = await boot();
     const s = await start(host, "第一条 [[context: 4321]]");

@@ -276,6 +276,25 @@ describe("Codex execution boundaries", () => {
 });
 
 describe("CodexRuntime", () => {
+  it("resolves the actual Codex input, not a newer held message, and refreshes only recent experience", async () => {
+    const observed: (readonly string[])[] = [];
+    runtime.setBotContextResolver(async (_session, ids) => {
+      observed.push(ids);
+      return ["固定职责", "【近期经历】" + (ids[0] ?? "无输入")];
+    });
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "初始指令" });
+    await until(idle(s.id));
+    for (const id of ["older", "newer"]) store.appendItem({ id, sessionId: s.id, type: "user", text: id, delivery: "held", createdAt: new Date().toISOString() });
+    await runtime.resend(s.id, "older");
+    await until(idle(s.id));
+    expect(observed).toEqual([[], ["older"]]);
+    const starts = servers.fakes.get("p-ds")!.calls.filter(c => c.method === "turn/start");
+    expect(JSON.stringify(starts[0]!.params)).toContain("固定职责");
+    const prompt = JSON.stringify(starts[1]!.params);
+    expect(prompt).toContain("【近期经历】older");
+    expect(prompt).not.toMatch(/固定职责|newer|无输入/);
+  });
+
   it("binds the existing session before a channel handoff can cache its AMO catalog", async () => {
     const identities = new McpIdentities(store);
     const local = new CodexRuntime({ store, servers, profiles: PROFILES, identities });

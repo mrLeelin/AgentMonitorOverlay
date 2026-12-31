@@ -10,7 +10,7 @@ import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import type { CredentialReader } from "../credentials.js";
-import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { botContextBlock, splitBotReferences, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { readSubagentLimit } from "../../core/subagent-mode.js";
 import { missingWorkGuidance, readExecutionPlanMode, subagentGuidance, subagentPolicy } from "../../core/plan-guidance.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
@@ -1299,7 +1299,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
         return row?.type === "user" ? row.messagePurpose ?? "work" : "work";
       }));
       await this.verifyDeliveryTools(this.writable(sessionId), live, purpose, true);
-      botParts = await this.botContextParts(sessionId);
+      botParts = await this.botContextParts(sessionId, sent);
       if (images.length) {
         const session = this.writable(sessionId);
         for (const id of sent) this.assertCurrentMessage(sessionId, id, confirmedEarly);
@@ -1372,10 +1372,11 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
     // ACP may read server instructions before its session token has been bound to the role card.
     const launch = [saved, persona && !sent.some((id) => id.startsWith("bot-request:")) && !saved?.includes(persona) ? persona : undefined,
       missingWorkGuidance("dsh", readExecutionPlanMode(this.store), saved, subagentGuidance(subagentPolicy(this.store, session), readSubagentLimit(this.store)))].filter(Boolean).join("\n\n");
-    const botBlock = botContextBlock(botParts, launch);
+    const { stable, reference } = splitBotReferences(botParts ?? [], launch);
+    const botBlock = botContextBlock(stable, launch);
     const due = this.launchDue(session, [launch, botBlock]);
     if (due && launch) text = `${launch}\n\n${text}`;
-    const bot = due ? botBlock : undefined;
+    const bot = [due && botBlock, reference].filter(Boolean).join("\n\n");
     this.setStatus(sessionId, "running");
     // A resume accepts an environment even when the persisted sandbox differs. Only a matching creation
     // record and an answer from this ACP session establish which sandbox handled this prompt.

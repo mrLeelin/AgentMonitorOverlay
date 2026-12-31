@@ -84,11 +84,15 @@ describe("ClaudeRuntime", () => {
     const isolated = startRuntime();
     try {
       let persona = "测试职责甲";
-      isolated.setBotContextResolver(async () => [persona]);
+      const observed: [readonly string[], string | undefined][] = [];
+      isolated.setBotContextResolver(async (_session, ids, directText) => {
+        observed.push([ids, directText]);
+        return [persona, "【近期经历】" + observed.length];
+      });
       const s = await isolated.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace });
       const send = async (body: string) => {
         const before = mock.requests.length;
-        await isolated.sendMessage(s.id, body);
+        await isolated.sendMessage(s.id, body, [], { fromPerson: body === "第二轮问候" });
         await until(() => status(s.id) === "idle" && mock.requests.length > before, "Bot prompt");
         const last = mock.requests.slice(before).find(r => r.tools.length && JSON.stringify(r.body.messages).includes(body))!;
         // Some CLI versions append their environment block after the actual user message.
@@ -97,7 +101,10 @@ describe("ClaudeRuntime", () => {
         return JSON.stringify(message);
       };
       expect(await send("第一轮问候")).toContain(persona);
-      expect(await send("第二轮问候")).not.toContain(persona);
+      const second = await send("第二轮问候");
+      expect(second).not.toContain(persona);
+      expect(second).toContain("【近期经历】2");
+      expect(observed).toEqual([[[], undefined], [[], "第二轮问候"]]);
       persona = "测试职责乙";
       expect(await send("第三轮问候")).toContain(persona);
       store.appendItem({ id: "compact-bot", type: "compaction", state: "completed", sessionId: s.id, createdAt: new Date().toISOString() });

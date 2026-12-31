@@ -72,6 +72,10 @@ describe("explicit shared requirements", () => {
     service.sharedContext.publishVersion(lead.id, next.id, next.revision);
     expect(service.sharedContext.sessionContext(executor.id)).toBe(withPrerequisite);
     const latest = { ...basis, version: 2 };
+    // A deliberately missing result can still be displayed in the old reference, but cannot authorize an upgrade.
+    expect(() => service.sharedContext.apply(lead.id, { ...latest, taskIds: [worker.id] })).toThrow(/前置交付记录缺失/);
+    expect(service.sharedContext.binding(worker.id)).toEqual(first);
+    service.sharedContext.setPrerequisites(worker.id, []);
     service.sharedContext.apply(lead.id, { ...latest, taskIds: [worker.id] });
     const update = service.sharedContext.sessionContext(executor.id);
     expect(update).toContain("新增重置规则");
@@ -305,6 +309,24 @@ describe("explicit shared requirements", () => {
     expect(service.sharedContext.validateMessage(executor.id, queued.id)).toBe(true);
     service.sharedContext.apply(lead.id, { ...basis, version: 2, taskIds: [worker.id] });
     expect(service.sharedContext.validateMessage(executor.id, queued.id)).toBe(false);
+  });
+
+  it("rejects a downstream-only upgrade before binding or notifying any card when its accepted input has an older basis", () => {
+    const { root, worker, lead, basis } = setup();
+    const prerequisite = task("新手引导方案", false, root.id), source = session(prerequisite);
+    const sibling = task("测试计划", false, root.id);
+    service.canvases.canvasPlaceTask(prerequisite.id, null);
+    service.canvases.canvasPlaceTask(worker.id, null);
+    service.canvases.canvasAddDependency(prerequisite.id, worker.id);
+    const result = service.orchestration.submit(source.id, "三条方案", "核对完毕", { acceptanceChecks: [{ criterion: "方案", status: "verified", detail: "已确认" }] });
+    service.orchestration.review(lead.id, result.id, true, "通过");
+    expect(() => service.sharedContext.apply(lead.id, { ...basis, taskIds: [sibling.id, worker.id] })).toThrow(/新手引导方案.*重新验收/);
+    expect(service.sharedContext.binding(worker.id)).toBeNull();
+    expect(service.sharedContext.binding(sibling.id)).toBeNull();
+    expect(service.sharedContext.acceptedPrerequisiteCheck()(worker.id,prerequisite.id)?.id).toBe(result.id);
+    service.tasks.updateTask(prerequisite.id,{column:"doing"});
+    expect(service.sharedContext.apply(lead.id,{...basis,taskIds:[prerequisite.id,worker.id,sibling.id]})).toHaveLength(3);
+    expect(()=>service.sharedContext.assertStartable(worker.id)).toThrow(/前置任务/);
   });
 
   it("guards direct runtime startup and recursively rejects reopened prerequisite evidence", () => {

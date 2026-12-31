@@ -225,10 +225,25 @@ export class SharedContextFeature extends Feature {
     if (!this.requireTask(actorId).lead || this.root(actorId) !== context.rootTaskId || !Array.isArray(input.taskIds) || !input.taskIds.length || input.taskIds.length > 200 || !context.versions.some((v) => v.version === input.version)) throw new HostError("bad_request", "请选择已发布版本和明确受影响的受管任务。");
     const bindings: TaskContextBinding[] = [];
     this.store.transaction(() => {
+      const evaluation=this.prerequisiteEvaluation();
+      const selected=new Set(input.taskIds);
       for (const taskId of new Set(input.taskIds)) {
         const task = this.requireTask(taskId);
         if (!managesTask(this.host, sessionId, taskId) || this.root(taskId) !== context.rootTaskId) throw new HostError("read_only", "不能跨管理树绑定共同需求。");
         if (task.column === "done") throw new HostError("conflict", "已完成任务保留原交付依据；如需升级，请先明确重新开始该任务。");
+        // Check both the live dependency graph and the frozen start receipts.
+        // Do this before publishing any notification, even when the caller retries.
+        const dependencies = new Set(task.topicId ? (this.store.getCanvas(task.topicId)?.edges ?? []).filter(e=>e.kind==="depends" && e.to===taskId).map(e=>e.from) : []);
+        for (const resultId of this.prerequisites(taskId)) {
+          const owner=evaluation.ownerOf(resultId);
+          if (!owner) throw new HostError("conflict","前置交付记录缺失，未更改共同需求。请先核对原任务。");
+          dependencies.add(owner.id);
+        }
+        for (const dependency of dependencies) {
+          if (selected.has(dependency)) continue;
+          const problem=this.prerequisiteIssue(taskId,dependency,input);
+          if (problem) throw new HostError("conflict",problem+" 本次没有更改任何绑定。请先重开受影响的前置任务，统一绑定后按原顺序重新验收。");
+        }
         const previous = this.binding(taskId);
         if (previous && same(previous, input) && this.valid(previous)) { bindings.push(previous); continue; }
         const binding: TaskContextBinding = { id: newId("requirement"), taskId, rootTaskId: context.rootTaskId, managementPath: this.managementPath(taskId), contextId: context.id, version: input.version, appliedAt: at(), appliedByTaskId: actorId, appliedBySessionId: sessionId };
@@ -384,6 +399,16 @@ export class SharedContextFeature extends Feature {
     if (!this.valid(binding)) return false;
     const effective = result.contextResolution?.requiredBasis ?? result.contextBasis;
     return same(binding, effective);
+  }
+  prerequisiteIssue(taskId:Id, prerequisiteId:Id, required:ContextBasis|null=this.binding(taskId)):string|undefined {
+    if (!required) return;
+    const prior=this.store.getTask(prerequisiteId);
+    if (!prior || this.root(taskId)!==this.root(prerequisiteId)) return;
+    const result=this.results(prerequisiteId).at(-1);
+    const accepted=prior.column==="done" && result?.state==="accepted";
+    const basis=accepted ? result.contextResolution?.requiredBasis ?? result.contextBasis : this.binding(prerequisiteId);
+    if (same(required,basis) || !accepted && !basis) return;
+    return "前置任务「"+prior.title.slice(0,60)+"」"+(accepted ? "已按原要求验收" : "仍使用旧版要求")+"，尚未按共同需求 v"+required.version+" 验收。";
   }
   /** Resolve the latest acceptable deliveries of the same prerequisite tasks, including non-canvas plans. */
   startPrerequisites(taskId: Id): Id[] | null {

@@ -777,7 +777,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const startTurn = async (threadId: Id) => {
         checkDispatch();
         await this.verifyDeliveryTools(handle, this.requireSession(sessionId), threadId, purpose);
-        const bot = await this.pendingBotContext(sessionId);
+        const bot = await this.pendingBotContext(sessionId, row ? [row] : []);
         checkDispatch();
         this.checkBotHome(sessionId);
         if (row) setDelivery(row, asyncAnswer ? "waiting" : undefined);
@@ -1150,7 +1150,7 @@ export abstract class CodexRuntime extends RuntimeBase {
       const home = await this.syncBotHome(handle, this.requireSession(sessionId));
       const tier = await this.serviceTier(home);
       await this.verifyDeliveryTools(handle, home, session.runtimeRef, firstPurpose);
-      const bot = await this.pendingBotContext(sessionId);
+      const bot = await this.pendingBotContext(sessionId, [first.itemId]);
       this.requireLeadThread(this.writable(sessionId));
       this.checkBotHome(sessionId);
       this.assertCurrentMessage(sessionId, first.itemId);

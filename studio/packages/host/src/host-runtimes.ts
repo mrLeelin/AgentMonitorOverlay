@@ -10,7 +10,7 @@ import { AntigravityRuntime as AntigravityAdapter } from "./runtime/antigravity/
 import { PiRuntime as PiAdapter } from "./runtime/pi/pi-runtime.js";
 import {
   assignmentPermission, botPromptText, botSessionPrompt, botSessionPromptKey, botTaskInstructions,
-  codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance,
+  codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, runtimeTaskExecutor, updatedChatOptions, withBotContextGuidance,
 } from "./features/botdata/data.js";
 import { captureSessionGitBase, recordInitialPendingSegment } from "./features/repository/session-changes.js";
 import { buildHandoffDigest } from "./features/sessions/handoff.js";
@@ -35,7 +35,7 @@ export function codexAgentShell(store: Store, cwd?: string) {
 // One immutable set of functions for Studio. All per-session state belongs to the supplied Store.
 const policy: RuntimePolicy = Object.freeze({
   assignmentPermission, botPromptText, botSessionPrompt, botSessionPromptKey, botTaskInstructions,
-  codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance,
+  codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor: runtimeTaskExecutor, updatedChatOptions, withBotContextGuidance,
   buildHandoffDigest, replaceWorktreeInstructions, sessionWorktreeInstructions, guardAgentShell, codexAgentShell, agentCommandProblem,
   captureSessionGitBase, recordInitialPendingSegment,
 });

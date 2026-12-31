@@ -430,7 +430,10 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     await this.verifyDeliveryTools(sessionId, live, options.purpose);
     const text = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
     // A resumed process must see the live Bot once. CLI commands (including /compact) retain their original input.
-    const bot = text && parseSlashCommand(text) ? undefined : await this.liveBotContext(session, live);
+    // Direct composer sends get their row only after the process checks below. Never guess from the chat tail.
+    const directText = !again && options.fromPerson && !options.communication && !options.responsibilityFollowUp && !options.asyncAnswer
+      ? options.skillText ?? text : undefined;
+    const bot = text && parseSlashCommand(text) ? undefined : await this.liveBotContext(session, live, again ? [again] : [], directText);
     this.writable(sessionId);
     if (this.live.get(sessionId) !== live || live.finished) {
       const required = requiredDeliveryTools(this.store, this.requireSession(sessionId), options.purpose);

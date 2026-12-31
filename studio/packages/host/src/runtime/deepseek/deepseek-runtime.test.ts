@@ -68,7 +68,7 @@ function testImage() {
 
 it("keeps current Bot data out of replayed user turns and binds collaboration to the native answer", async () => {
   let persona = "第一版职责";
-  runtime.setBotContextResolver(async () => [persona]);
+  runtime.setBotContextResolver(async (_session, ids) => [persona, "【近期经历】" + ids.join(",")]);
   const s = await start("普通消息");
   await ended(s);
   expect(JSON.stringify(mock.requests[0]?.body.system)).toContain(persona);
@@ -79,7 +79,8 @@ it("keeps current Bot data out of replayed user turns and binds collaboration to
   await runtime.resend(s.id, itemId, []); await ended(s);
   const request = mock.requests.at(-1)!;
   expect(JSON.stringify(request.body.system)).toContain(persona);
-  expect(JSON.stringify(request.body.messages)).not.toMatch(/第一版职责|第二版职责/);
+  expect(JSON.stringify(request.body.system)).toContain("【近期经历】" + itemId);
+  expect(JSON.stringify(request.body.messages)).not.toMatch(/第一版职责|第二版职责|近期经历/);
   const turn = store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0]!;
   expect(store.getItem(itemId)).toMatchObject({ raw: { itemId, turnId: turn.type === "turn" && turn.turnId } });
 });

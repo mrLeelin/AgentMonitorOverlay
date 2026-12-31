@@ -8,9 +8,11 @@ import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permis
 import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_PEER_RULE, SPARSE_RULE } from "../checkout/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
+import { cardMemory, selectProjectNote } from "./memory-card.js";
 import { botCanSeeProject, executionPermissionId, narrowerExecutionMode, sessionExecutionMode, type ExecutionMode } from "@amo-studio/protocol";
 import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, projectExecutionRule, type WriteMode } from "../../store/execution-policy.js";
 
+export { cardMemory, selectAdditionalMemory, selectProjectNote } from "./memory-card.js";
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
 export const BOT_CONTEXT_GUIDANCE = "收到 AMO Studio 的 [AMO_BOT_CONTEXT] 时，以其中的身份、职责、长期记忆和已分配技能替换旧资料。当前任务和授权仍以本会话的约定为准。";
@@ -304,30 +306,28 @@ export function isBotHome(store: Store, id: Id): boolean {
   return !!store.db.prepare("SELECT id FROM studio_bots WHERE home_session_id = ?").get(id);
 }
 
-// Keep hand-written rules in the card. Only trim old machine-organized bullet lists from the prompt,
-// never from the editable Markdown or the saved decision history.
-export function cardMemory(memory: string): string {
-  const sections = memory.split(/(?=^#{1,6} )/m);
-  let budget = 8000;
-  return sections.reverse().map(section => {
-    if (!/^## 自动整理 · \d{4}-\d{2}-\d{2}\r?\n/.test(section)) return section;
-    const [heading, ...lines] = section.split(/\r?\n/);
-    if (lines.some(line => line.trim() && !line.startsWith("- "))) return section;
-    if (section.length <= budget) { budget -= section.length; return section; }
-    const kept: string[] = [];
-    for (const line of lines.reverse()) {
-      if (line.length + 1 > budget) break;
-      budget -= line.length + 1;
-      if (line.trim()) kept.unshift(line);
-    }
-    budget = 0;
-    return (kept.length ? [heading, ...kept].join("\n") : "") + "\n";
-  }).reverse().join("").trim();
+const conflictWarning = "\n适用规则有冲突时列出原文并请求确认。";
+
+export function botInstructions(bot: { name: string; purpose: string; memory?: string }, query?: string): string {
+  const selected = cardMemory(bot.memory ?? "", query);
+  return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose.trim() || "尚未设置专门职责。"}`,
+    `【记忆】\n${selected || (bot.memory?.trim() ? "本轮未附常驻记忆。" : "目前没有保存的长期记忆。")}${bot.memory && lessonConflicts(bot.memory, bot.memory).length ? conflictWarning : ""}`].join("\n\n");
 }
 
-export function botInstructions(bot: { name: string; purpose: string; memory?: string }): string {
-  return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose.trim() || "尚未设置专门职责。"}`,
-    `【记忆】\n${cardMemory(bot.memory ?? "") || "目前没有保存的长期记忆。"}${bot.memory && lessonConflicts(bot.memory, bot.memory).length ? "\n适用规则有冲突时列出原文并请求确认。" : ""}`].join("\n\n");
+// Older held cards froze a larger memory block. Only shorten the unambiguous generated format at dispatch.
+function snapshotInstructions(prompt: string) {
+  if (typeof prompt !== "string") return prompt;
+  const marker = "\n\n【记忆】\n";
+  const index = prompt.indexOf(marker);
+  if (index < 0 || index !== prompt.lastIndexOf(marker) || !/^你是 [^\n]+。\n\n【职责】\n/u.test(prompt)) return prompt;
+  const start = index + marker.length;
+  const warning = prompt.endsWith(conflictWarning) ? conflictWarning : "";
+  return prompt.slice(0, start) + cardMemory(prompt.slice(start, prompt.length - warning.length)) + warning;
+}
+
+export function runtimeTaskExecutor(store: Store, taskId: Id | null) {
+  const executor = taskExecutor(store, taskId);
+  return executor && { ...executor, prompt: snapshotInstructions(executor.prompt) };
 }
 
 /**
@@ -335,11 +335,12 @@ export function botInstructions(bot: { name: string; purpose: string; memory?: s
  * one only). Read when the session starts and on each turn, so a note written meanwhile reaches it like a memory change.
  */
 export function withProjectNote(store: Store, botId: Id, workspaceId: Id, instructions: string): string {
-  const note = projectNoteText(store, botId, workspaceId);
-  return note ? `${instructions}
+  const note = selectProjectNote(projectNoteText(store, botId, workspaceId) ?? "");
+  const persona = snapshotInstructions(instructions);
+  return note ? `${persona}
 
 【你在这个工程的笔记】以下经验仅供参考。若同一任务适用的规则相互冲突且无法判断，请列出冲突和来源，按当前任务的决策流程确认后再执行。
-${note}` : instructions;
+${note}` : persona;
 }
 
 export function botTaskInstructions(store: Store, taskId: Id | null): string | undefined {
