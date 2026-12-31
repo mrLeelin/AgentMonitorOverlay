@@ -1,6 +1,8 @@
 import * as T from "three";
 import { robotFactory } from "./robot.js";
 import { furnishLeisure } from "./leisure.js";
+import { furnishBoss } from "./boss.js";
+import { awardsWall, cityWindow, deskLamp, dining } from "./amenities.js";
 import { bays, placement, seatsPerBay } from "./floor.js";
 
 type Bay = typeof bays[number];
@@ -283,28 +285,20 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
       mrGroup.add(mrGlassFront, mrGlassRight, mrDoor, mrFrameTop1, mrFrameTop2, mTable, mLeg, mScreen);
       root.add(mrGroup);
 
-      // 1F 前台 / 2F 电梯厅
+      officeLights.push(furnishBoss(root,glassMat));
       if (floorNum === 1) {
-        const recDesk = new T.Mesh(new T.BoxGeometry(2.4, 1.05, 0.78), deskWhiteMat);
-        recDesk.position.set(-6.45, 0.525, 2.6); recDesk.castShadow = true;
-        const recTop = new T.Mesh(new T.BoxGeometry(2.48, 0.08, 0.86), oakMat);
-        recTop.position.set(-6.45, 1.06, 2.6);
-        const brandWall = new T.Mesh(new T.BoxGeometry(2.8, 2.3, 0.16), new T.MeshStandardMaterial({ color: 0x3B4D5E, roughness: 0.7 }));
-        brandWall.position.set(-6.45, 1.15, 1.25); brandWall.castShadow = true;
-        const brandSign = new T.Mesh(new T.PlaneGeometry(2.4, 0.9), new T.MeshBasicMaterial({ map: makeBrandSignTex('AMO', 'STUDIO OFFICE') }));
-        brandSign.position.set(-6.45, 1.55, 1.34);
         const gateL = new T.Mesh(new T.BoxGeometry(0.18, 0.9, 0.65), metalMat);
         gateL.position.set(-4.75, 0.45, 4.4);
-        root.add(recDesk, recTop, brandWall, brandSign, gateL);
+        root.add(gateL);
       } else {
-        const elevWall = new T.Mesh(new T.BoxGeometry(3.1, 3.1, 0.3), new T.MeshStandardMaterial({ color: 0xE7DFD3, roughness: 0.75 }));
-        elevWall.position.set(-6.4, 1.55, 1.4);
+        const elevWall = new T.Mesh(new T.BoxGeometry(2.7, 3.1, 0.3), new T.MeshStandardMaterial({ color: 0xE7DFD3, roughness: 0.75 }));
+        elevWall.position.set(-6.2, 1.55, -.67);
         const goldMat = new T.MeshStandardMaterial({ color: 0xC9B08A, roughness: 0.35, metalness: 0.55 });
         const doorL = new T.Mesh(new T.BoxGeometry(0.95, 2.35, 0.06), goldMat);
-        doorL.position.set(-6.95, 1.18, 1.57);
-        const doorR = doorL.clone(); doorR.position.x = -5.85;
+        doorL.position.set(-6.75, 1.18, -.5);
+        const doorR = doorL.clone(); doorR.position.x = -5.65;
         const sign2F = new T.Mesh(new T.PlaneGeometry(0.95, 0.36), new T.MeshBasicMaterial({ map: makeBrandSignTex(floorNum+'F', 'AMO STUDIO') }));
-        sign2F.position.set(-6.4, 2.65, 1.57);
+        sign2F.position.set(-6.2, 2.65, -.5);
         root.add(elevWall, doorL, doorR, sign2F);
       }
 
@@ -346,6 +340,7 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
 
     const {root,islands}=buildFloorStructure(page+1);
     const leisure=furnishLeisure(root,names.length);
+    const city=cityWindow(root),awards=awardsWall(root),meals=dining(root);
     officeLights.push(leisure.light);
     scene.add(root);
     const robots=robotFactory();
@@ -357,6 +352,22 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
       bot.rotation.y=seat.turn;
       scene.add(bot);
       const model=robots.build(bot,id,color);
+      const chopsticks=new T.Group();
+      model.arms[1]!.add(chopsticks);
+      for(const side of [-1,1]){
+        const stick=new T.Mesh(new T.CylinderGeometry(.009,.006,.36,6),oakMat);
+        stick.position.set(-.055,-.26+side*.017,.103);stick.rotation.z=1.2+side*.08;
+        chopsticks.add(stick);
+      }
+      const cheers=new T.Group();
+      bot.add(cheers);
+      const sparkle=new T.OctahedronGeometry(.074);
+      const gold=new T.MeshBasicMaterial({color:0xffbb37});
+      for(let i=0;i<7;i++){
+        const star=new T.Mesh(sparkle,gold);
+        star.position.set(Math.cos(Math.PI*i/6)*1.04,1.6+Math.sin(Math.PI*i/6)*.94,.15);
+        star.scale.y=1.78;cheers.add(star);
+      }
       const screen=islands[Math.floor(slot/seatsPerBay)]!.screens[slot%seatsPerBay]!;
       const mug=new T.Group();
       model.arms[1]!.add(mug);
@@ -370,7 +381,7 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
       shadeNode.rotation.x=-Math.PI/2;
       shadeNode.position.y=.09;
       bot.add(shadeNode);
-      return { ...model,bot,screen,mug,shadeNode };
+      return { ...model,bot,screen,mug,shadeNode,lamp:deskLamp(root,slot),chopsticks,cheers };
     });
-    return {actors,displays,reviewScreens:[review],expressions:robots.expressions,officeLights,fixtures,leisure};
+    return {actors,displays,reviewScreens:[review],expressions:robots.expressions,officeLights,fixtures,leisure,city,awards,meals};
 }

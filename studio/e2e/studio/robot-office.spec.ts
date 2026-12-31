@@ -14,6 +14,8 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
       BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === size.url)!.setSize(size.width, size.height);
     }, { url: page.url(), width, height });
     await resize(1440, 900);
+    // Exercise paired games outside the lunch rotation, regardless of the runner's time zone.
+    await page.clock.setFixedTime(new Date(2026,11,31,10));
     const bots: StudioBot[] = [];
     for (const [name, purpose, avatar] of [
       ["晴天", "检查飞行界面", "F1"], ["小麦", "场景美术", "A1"], ["阿澈", "原画设计", "D1"],

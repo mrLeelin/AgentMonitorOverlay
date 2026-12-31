@@ -2,9 +2,7 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { leisureAreas } from "./floor.js";
 
-export function furnishLeisure(root:T.Group,count:number) {
-  const {sofa,table,arcade}=leisureAreas(count);
-  const cream=0xffefcd, wood=0xda995d, navy=0x283c55, jade=0x39998e, coral=0xea6844, gold=0xffbb46;
+export function furniture(root:T.Group) {
   const materials=new Map<number,T.MeshStandardMaterial>();
   function part(parent:T.Group,color:number,shape:T.BufferGeometry,x:number,y:number,z:number) {
     if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:.72}));
@@ -27,6 +25,13 @@ export function furnishLeisure(root:T.Group,count:number) {
     root.add(g);
     return g;
   }
+  return {box,cylinder,group,part};
+}
+
+export function furnishLeisure(root:T.Group,count:number) {
+  const {sofa,table,arcade}=leisureAreas(count);
+  const cream=0xffefcd, wood=0xda995d, navy=0x283c55, jade=0x39998e, coral=0xea6844, gold=0xffbb46;
+  const {box,cylinder,group,part}=furniture(root);
   const lounge=group(sofa);
   const rug=cylinder(lounge,0x377d80,0,.045,.78,1,.02);
   rug.scale.set(1.97,1,count===4?1.51:1.88);
@@ -154,5 +159,5 @@ export function furnishLeisure(root:T.Group,count:number) {
       bat.rotation.z=side*(.72+.35*Math.max(0,side*travel-.5));
     });
   }
-  return {animate,light};
+  return {animate,light,shade};
 }

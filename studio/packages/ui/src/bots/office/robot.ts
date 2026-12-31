@@ -208,7 +208,7 @@ export function robotFactory() {
       bake(leg,"leg/"+paint+"/"+hat);
       return leg;
     });
-    return { head, arms, legs, face };
+    return { rig, head, arms, legs, face };
   }
   return { build, expressions };
 }

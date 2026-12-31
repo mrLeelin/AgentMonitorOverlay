@@ -1,9 +1,10 @@
 import { movableDialog } from "../../lib/dialogMove.js";
 import { shellColor } from "./robot.js";
-import { bays, seatsPerBay } from "./floor.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { bays, bossZone, cafeZone, galleryZone, seatsPerBay } from "./floor.js";
+import { companyProgress, officeTime, personality } from "./life.js";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BotGroup, StudioBot } from "@amo-studio/protocol";
-import { ArrowLeft, ArrowUpRight, Building2, ChevronRight, Footprints, Layers, Monitor, Moon, Plus, Power, ScanFace, Sun, Sunset, Tags, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Building2, Cat, ChevronRight, Clock, Footprints, Layers, Monitor, Moon, Plus, Power, ScanFace, Sun, Sunset, Tags, Users, X } from "lucide-react";
 import type { ViewContext } from "../../shell/views.js";
 import { call, type HostLink } from "../../host/client.js";
 import { useLiveResource } from "../../host/live.js";
@@ -16,7 +17,7 @@ import type { BotNavStatus } from "../botNavStatus.js";
 import { currentWork, stepText } from "../workDisplay.js";
 import { RunClock, WorkProgress } from "../WorkThread.js";
 import { openStation } from "../botSurface.js";
-import { activeDiscussion, breakGroup, encodeLayout, planTrips, roomsFor, type BreakGroup, type Discussion, type Resident } from "./layout.js";
+import { activeDiscussion, breakGroup, encodeLayout, mealGroup, planTrips, roomsFor, type BreakGroup, type Discussion, type Resident } from "./layout.js";
 import { mountScene, type SceneState } from "./scene.js";
 import { useOfficeEvidence } from "./evidence.js";
 import "./office.css";
@@ -127,7 +128,14 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
   const [level,setLevel]=useState(0),[zone,enter]=useState(-1);
   const [selected,select]=useState<string>(),[follow,track]=useState<string>();
   const [drawer,show]=useState(false),[filter,filterBy]=useState<BotNavStatus>();
-  const [light,setLight]=useState<SceneState["light"]>("morning");
+  const [hour,setHour]=useState(()=>new Date().getHours());
+  const [override,setLight]=useState<SceneState["light"]>();
+  const clock=officeTime(hour);
+  const light=override??clock.light;
+  const growth=useMemo(()=>companyProgress(state.tasks),[state.tasks]);
+  const [toy,toss]=useState(0);
+  const [pet,invite]=useState<{id:string;until:number}>();
+  const restRound=useRef(0);
   const night=light==="night";
   const [tags,toggle]=useState(true),[lost,fail]=useState(false);
   const [editing,edit]=useState<string>();
@@ -161,21 +169,50 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
   const available=connected&&!!homes&&!lost;
   const activeGroups=groups.filter(g=>visible.some(r=>r.group===g.id));
   useEffect(()=>{if(!available)update([])},[available]);
+  useEffect(()=>{
+    const sync=()=>setHour(new Date().getHours());
+    const timer=window.setInterval(sync,15000);
+    document.addEventListener("visibilitychange",sync);
+    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",sync)};
+  },[]);
+  useEffect(()=>{
+    if(!pet)return;
+    const timer=window.setTimeout(()=>invite(undefined),Math.max(0,pet.until-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[pet]);
   useLayoutEffect(()=>{idle.current=residents.filter(r=>r.status==="idle").map(r=>r.id)});
   useEffect(()=>{
     setRest(undefined);
+    invite(undefined);
     if(!available)return;
     let tick=0;
+    let meal:BreakGroup|undefined;
     const timer=window.setInterval(()=>{
       if(document.hidden)return;
-      if(tick%9===0)setRest(breakGroup(idle.current,Math.floor(tick/9)));
-      if(tick%9===6)setRest(undefined);
+      if(tick%9===0){
+        const round=Math.floor(tick/9);
+        if(clock.lunch){
+          meal=mealGroup(idle.current,round);
+          setRest({...meal,ids:meal.ids.slice(0,1)});
+        }else{
+          const group=breakGroup(idle.current,round);
+          if(round%6===1&&group.ids.length)group.pet=group.ids.pop();
+          setRest(group);
+        }
+      }
+      if(tick%9===1&&meal)setRest(old=>old?.lunch?meal:old);
+      if(tick%9===(clock.lunch?7:6))setRest(undefined);
       tick++;
     },4000);
     return ()=>window.clearInterval(timer);
-  },[available,structure]);
-  const trips=planTrips(residents,visible,talks.filter(t=>activeGroups.some(g=>g.id===t.group&&t.ids.every(id=>g.memberIds.includes(id)))),rest,page);
-  const scene:SceneState={mode,zone,light,page,tags,panel,focus:focus?.id,rows:residents,trips};
+  },[available,structure,clock.lunch]);
+  const lastTrips=useRef<SceneState["trips"]>(new Map());
+  const breaks=pet?{...(rest??{ids:[],round:0}),pet:pet.id}:rest;
+  const trips=planTrips(residents,visible,talks.filter(t=>activeGroups.some(g=>g.id===t.group&&t.ids.every(id=>g.memberIds.includes(id)))),breaks,page,lastTrips.current);
+  useLayoutEffect(()=>{lastTrips.current=trips});
+  const boss=zone===bossZone;
+  const visitors=residents.filter(r=>r.status==="help").length;
+  const scene:SceneState={mode,zone,light,page,tags,panel,focus:focus?.id,rows:residents,trips,toy,growth};
   const unresolved=rows.filter(r=>r.status==="help"||r.status==="review");
   function close(){show(false);select(undefined);filterBy(undefined)}
   function list(status?:BotNavStatus){select(undefined);filterBy(status);show(true)}
@@ -188,17 +225,24 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
     setLevel(Math.floor(index/bays.length));track(id);navigate("跟拍");
   }
   function go(next:number){setLevel(next);navigate("全景")}
+  function play(){
+    toss(n=>n+1);
+    const free=idle.current.filter(id=>!trips.has(id));
+    const id=pet?.id??free[restRound.current++%Math.max(1,free.length)];
+    if(id&&!clock.lunch)invite({id,until:Date.now()+22000});
+    navigate("逗猫");
+  }
   useEffect(()=>{
     if(!connected){close();edit(undefined)}
   },[connected]);
   useEffect(()=>{
     if(selected&&!person)close();
-    if(homes&&zone>=visible.length)enter(-1);
+    if(homes&&zone<bossZone&&zone>=visible.length)enter(-1);
   },[selected,person,zone,homes,visible.length]);
   useEffect(()=>{
     function escape(e:KeyboardEvent){
       if(e.key!=="Escape"||editing||e.defaultPrevented)return;
-      if(panel)close();else if(mode!=="全景"||zone>=0)navigate("全景");
+      if(panel)close();else if(mode==="入座")navigate("全景",bossZone);else if(mode!=="全景"||zone>=0)navigate("全景");
     }
     window.addEventListener("keydown",escape);
     return ()=>window.removeEventListener("keydown",escape);
@@ -214,6 +258,15 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
       {activeGroups.map(g=><GroupActivity key={g.id} group={g} link={link} report={d=>update(old=>[...old.filter(item=>item.group!==d.group),d])}/>)}
       <div className="ro-stage" key={structure}>
         <Floor names={names} state={scene} select={id=>select(id)} image={proof.image} owner={person?.id} failed={()=>fail(true)} handle={handle} leaveWalk={()=>navigate("全景")}/>
+        <button hidden type="button" data-cafe className="ro-zone" aria-label="进入 员工餐厅" onClick={()=>navigate("全景",cafeZone)}>
+          <i style={{background:"#dc783a"}}/><strong>员工餐厅</strong>{clock.lunch&&<b>午餐中</b>}
+        </button>
+        <button hidden type="button" data-gallery className="ro-zone" aria-label="查看公司成长" onClick={()=>navigate("全景",galleryZone)}>
+          <i style={{background:"#d9a336"}}/><strong>荣誉墙</strong><b>{growth.count}</b>
+        </button>
+        <button hidden type="button" data-boss className="ro-zone" aria-label="进入 老板办公室" onClick={()=>navigate("全景",bossZone)}>
+          <i/><strong>老板办公室</strong>{visitors>0&&<b>{visitors}</b>}
+        </button>
         {visible.map((room,i)=><button hidden type="button" data-room key={i} aria-label={"进入 "+room.name} className="ro-zone" title={`${room.name} · ${room.members.length} 人 · ${room.seats.length} 席`} onClick={()=>navigate("全景",i)}>
           <i style={{background:"#"+bays[i]!.color.toString(16).padStart(6,"0")}}/><strong>{room.name}</strong>
         </button>)}
@@ -240,12 +293,13 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
         {i===0?<Layers/>:i===1?<ScanFace/>:<Footprints/>}<span>{m}</span></button>)}</div>}
       <div className="ro-actions">
         {available&&<div className="ro-time" role="group" aria-label="灯光">
+          <button aria-pressed={!override} aria-label="跟随本机时间" title="跟随本机时间" onClick={()=>setLight(undefined)}><Clock/></button>
           <button aria-pressed={light==="morning"} aria-label="白天灯光" title="晴朗工作日" onClick={()=>setLight("morning")}><Sun/></button>
           <button aria-pressed={light==="sunset"} aria-label="黄昏灯光" title="下班黄昏" onClick={()=>setLight("sunset")}><Sunset/></button>
           <button aria-pressed={night} aria-label="夜间灯光" title="加班暖夜" onClick={()=>setLight("night")}><Moon/></button>
         </div>}
         <button aria-label="团队与工位" title="团队与工位" disabled={!connected} onClick={()=>list()}><Users/><span>团队与工位</span><b>{bots.length}</b></button>
-        {available&&<button aria-label="回工位" title="让休息中的员工回工位" onClick={()=>setRest(undefined)}><Monitor/><span>回工位</span></button>}
+        {available&&<button aria-label="回工位" title="让休息中的员工回工位" onClick={()=>{invite(undefined);setRest(undefined)}}><Monitor/><span>回工位</span></button>}
       </div>
     </header>
     {!available&&<div className="ro-empty" role="status">
@@ -259,7 +313,9 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
           aria-label={n===page+1?"下一层":n===page-1?"上一层":`${n+1}F`} onClick={()=>go(n)}>{n+1}F</button>)}
       </div>
       <div className="ro-info">
-        {zone>=0?<button onClick={()=>navigate("全景")}><ArrowLeft/>{visible[zone]?.name}</button>:mode==="跟拍"&&focus?
+        {mode==="逗猫"?<button onClick={()=>navigate("全景")}><ArrowLeft/>返回全景</button>:boss?<><button onClick={()=>navigate("全景")}><ArrowLeft/>老板办公室</button>
+          {mode!=="漫游"&&<button className="ro-seat" onClick={()=>navigate(mode==="入座"?"全景":"入座",bossZone)}>{mode==="入座"?"离座":"入座"}</button>}
+        </>:zone>=0?<button onClick={()=>navigate("全景")}><ArrowLeft/>{zone===cafeZone?"员工餐厅":zone===galleryZone?"荣誉墙":visible[zone]?.name}</button>:mode==="跟拍"&&focus?
           <button onClick={()=>select(focus.id)}>{face(directory.get(focus.id)!.bot)}{directory.get(focus.id)!.bot.name} · {focus.caption}</button>:
           <strong>{bots.length} 位机器人 · {groups.length} 个团队</strong>}
         {unresolved.length>0&&<div>{(["help","review"] as const).map(s=>{
@@ -267,11 +323,18 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
           return count?<button key={s} data-status={s} onClick={()=>list(s)}>{statusLabels[s]} {count}</button>:null;
         })}</div>}
       </div>
-      <div className="ro-tip">{!bots.length?"前往团队总览添加机器人":mode==="漫游"?"WASD 移动 · 圆点对准机器人，左键或 E 查看工位 · Esc 退出":mode==="跟拍"?"跟随当前成员 · 点名牌切换工位":"全局 A* 避障寻路（绕桌走过道、穿门洞、不穿模）· 左键 360° 旋转 · 点击任意员工互动"}</div>
+      {zone===galleryZone&&mode==="全景"&&<div className="ro-growth" title="当前可见的本机已完成任务，不含机器人聊天">
+        <strong>已完成 {growth.count} 项 · {growth.awards} 座奖杯</strong><span>{growth.next?"再完成 "+(growth.next-growth.count)+" 项点亮下一座":"已点亮全部奖杯"}</span>
+      </div>}
+      <div className="ro-tip">{mode==="逗猫"?"点击右下角小猫再次抛球 · Esc 返回":!bots.length?"前往团队总览添加机器人":mode==="漫游"?"WASD 移动 · 圆点对准机器人，左键或 E 查看工位 · Esc 退出":boss?
+        (visitors?"本层 "+visitors+" 位需要你 · 点击来访者查看工作":"本层暂无来访 · 需要你时，机器人会来到桌前"):
+        zone===cafeZone?"每天 12:00 至 13:00 · 空闲成员轮流来吃午餐":zone===galleryZone?"本机已完成任务 · 不含机器人聊天":
+        mode==="跟拍"?"跟随当前成员 · 点名牌切换工位":"左键旋转 · 右键平移 · 点击房间或机器人查看详情"}</div>
       <div className="ro-tools">
-        {mode!=="漫游"&&<><button aria-label="缩小" onClick={()=>handle.current?.zoomBy(1.18)}>−</button><button aria-label="放大" onClick={()=>handle.current?.zoomBy(.85)}>+</button></>}
+        {mode!=="漫游"&&<button aria-label="逗猫" aria-pressed={mode==="逗猫"} title="逗猫 · 抛个小球" onClick={play}><Cat/></button>}
+        {mode!=="漫游"&&mode!=="入座"&&<><button aria-label="缩小" onClick={()=>handle.current?.zoomBy(1.18)}>−</button><button aria-label="放大" onClick={()=>handle.current?.zoomBy(.85)}>+</button></>}
         <button aria-pressed={tags} aria-label="显示名牌" title="显示名牌" onClick={()=>toggle(!tags)}><Tags/></button>
-        <button aria-label="复位视角" title="复位视角" onClick={()=>handle.current?.reset()}>↺</button>
+        {mode!=="入座"&&<button aria-label="复位视角" title="复位视角" onClick={()=>handle.current?.reset()}>↺</button>}
       </div>
     </>}
     {(person||drawer)&&<><div className="ro-mask" onClick={close}/>
@@ -279,6 +342,7 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
         <div data-dialog-grip="" className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"团队与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
         {person?<><h2>{face(person,38)}{person.name}<small>{statusLabels[directory.get(person.id)!.status]}</small></h2>
           <p>{person.purpose||"暂无职责说明"}</p>
+          <p className="ro-trait">办公室性格 · {personality(person.id)}</p>
           <TaskModelPill model={modelBadge({profileId:person.profileId,options:{model:person.model??undefined,effort:person.effort??undefined,fast:person.fast??undefined}},state.profiles)}/>
           <h3>主工位</h3>
           <div className="ro-choices">

@@ -1,11 +1,15 @@
 import { OfficeOrbit } from "./orbit.js";
 import * as T from "three";
-import { bays, floorGrid, placement, seatsPerBay } from "./floor.js";
+import { bays, bossDesk, bossZone, cafeX, cafeZone, galleryZone, floorGrid, placement, seatsPerBay } from "./floor.js";
+import { officeCat } from "./cat.js";
+import { newWinners, personality, type companyProgress } from "./life.js";
 import { furnish } from "./room.js";
 import type { Point, Resident, Trip } from "./layout.js";
 
 export interface SceneState {
-  mode: "全景" | "跟拍" | "漫游";
+  mode: "全景" | "跟拍" | "漫游" | "入座" | "逗猫";
+  toy:number;
+  growth:ReturnType<typeof companyProgress>;
   zone: number;
   focus?: string;
   light: "morning" | "sunset" | "night";
@@ -75,7 +79,7 @@ function monitor(screen:T.MeshBasicMaterial|T.MeshStandardMaterial, row:Resident
 
 export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>SceneState,select:(id:string)=>void,fail:()=>void,leaveWalk:()=>void) {
   const scene=new T.Scene();
-  const {actors,displays,reviewScreens,expressions,officeLights,fixtures,leisure}=furnish(scene,names,read().rows,read().page);
+  const {actors,displays,reviewScreens,expressions,officeLights,fixtures,leisure,city,awards,meals}=furnish(scene,names,read().rows,read().page);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:"high-performance"});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=T.PCFSoftShadowMap;
@@ -93,13 +97,26 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
   const lighting={
     morning:{bg:0xefeae2,sun:0xfff0d4,direct:1.45,sky:1.05,lamp:.22,bar:.32},
     sunset:{bg:0xe5c6b0,sun:0xffae70,direct:1.55,sky:.78,lamp:.85,bar:.95},
-    night:{bg:0x191b26,sun:0x7a94cc,direct:.32,sky:.48,lamp:1.75,bar:1.65},
+    night:{bg:0x121827,sun:0x7189cf,direct:.35,sky:.25,lamp:0,bar:0},
   };
   const root=canvas.parentElement!;
   const labels=Array.from(root.querySelectorAll<HTMLButtonElement>("[data-resident]"));
   const zones=Array.from(root.querySelectorAll<HTMLButtonElement>("[data-room]"));
+  const bossPin=root.querySelector<HTMLButtonElement>("[data-boss]")!;
+  const cafePin=root.querySelector<HTMLButtonElement>("[data-cafe]")!;
+  const galleryPin=root.querySelector<HTMLButtonElement>("[data-gallery]")!;
   const motions=read().rows.map(r=>mover(r.slot));
-  const {blocked}=floorGrid(names.length,read().page);
+  const grid=floorGrid(names.length,read().page),{blocked}=grid;
+  const catRoot=new T.Group();
+  scene.add(catRoot);
+  const kitty=officeCat(catRoot,grid,names.length);
+  let growth=read().growth;
+  const celebrating=new Map<string,number>();
+  // Keep the shader's light count stable even when the entire floor wakes up.
+  const deskLights=Array.from({length:Math.min(4,actors.length)},()=>{
+    const lamp=new T.PointLight(0xffcb76,0,1.36,1.6);scene.add(lamp);return lamp;
+  });
+  let napAngle:number|undefined;
   const orbit=new OfficeOrbit(),lastFocus=new T.Vector3();
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const keys=new Set<string>(),walker=new T.Vector3(),anchor=new T.Vector3(),ray=new T.Raycaster();
@@ -107,12 +124,31 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
   let width=0,height=0,frame=0,last=0,t=0,nearest=-1,drag:{x:number;y:number;startX:number;startY:number;pan:boolean}|undefined;
   let turn=0,pitch=-.13,mode="",zone=-1,light="";
   let cam:T.Camera=top;
-  const zoomBy=(factor:number)=>orbit.zoom(factor,mode==="跟拍");
+  const zoomBy=(factor:number)=>orbit.zoom(factor,mode==="跟拍"||mode==="逗猫"||zone>=cafeZone);
   function reset(){
     const bay=bays[zone];
     orbit.desiredTarget.set(bay?.cx??.4,bay ? .85 : .7,bay?.cz??.2);
     orbit.desiredRadius=bay?9:22;
     orbit.desiredPhi=Math.PI*.30;
+    if(zone===cafeZone){
+      orbit.desiredTarget.set(cafeX,.8,5.05);
+      orbit.desiredRadius=4.25;orbit.desiredTheta=.42;orbit.desiredPhi=1.19;
+    }
+    if(zone===galleryZone){
+      orbit.desiredTarget.set(-.85,2.05,-6);
+      orbit.desiredRadius=5.5;orbit.desiredTheta=.06;orbit.desiredPhi=1.4;
+    }
+    if(mode==="逗猫"){
+      napAngle=kitty.napAngle();
+      orbit.desiredRadius=napAngle===undefined?3.32:2.5;
+      orbit.desiredTheta=napAngle??.31;orbit.desiredPhi=napAngle===undefined?1.16:.86;
+    }
+    if(zone===bossZone){
+      orbit.desiredTarget.set(bossDesk.x+.56,1.14,bossDesk.z);
+      orbit.desiredRadius=8.5;
+      orbit.desiredTheta=1.14;
+      orbit.desiredPhi=1.07;
+    }
     if(mode==="跟拍"){
       const state=read();
       const i=state.rows.findIndex(r=>r.id===state.focus);
@@ -125,6 +161,9 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
     }
     turn=bay&&bay.cz>0?Math.PI:0;pitch=-.13;
     walker.set(bay?.cx??-3.65,1.34,0);
+    if(zone===bossZone){walker.z=bossDesk.z;turn=-Math.PI/2}
+    if(zone===cafeZone){walker.set(cafeX,1.34,4.6);turn=Math.PI;pitch=-.46}
+    if(zone===galleryZone){walker.set(-.85,1.34,-4.7);pitch=.38}
     keys.clear();drag=undefined;
   }
   function resize(){
@@ -135,11 +174,14 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
   }
   function camera(s:SceneState,dt:number){
     if(mode!==s.mode||zone!==s.zone){
-      if(mode==="跟拍")orbit.desiredTheta=Math.PI*.23;
+      if(mode==="跟拍"||mode==="逗猫"||zone>=bossZone)orbit.desiredTheta=Math.PI*.23;
       mode=s.mode;zone=s.zone;reset();
     }
     if(s.panel)keys.clear();
-    if(mode==="漫游"){
+    if(mode==="入座"){
+      eye.position.set(bossDesk.x-.95,1.9,bossDesk.z);
+      eye.rotation.set(-.41,-Math.PI/2,0,"YXZ");cam=eye;
+    }else if(mode==="漫游"){
       turn+=dt*1.9*(+keys.has("ArrowRight")- +keys.has("ArrowLeft"));
       const f=+keys.has("KeyW")+ +keys.has("ArrowUp")- +keys.has("KeyS")- +keys.has("ArrowDown");
       const r=+keys.has("KeyD")- +keys.has("KeyA");
@@ -150,6 +192,10 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
       eye.position.copy(walker);eye.rotation.set(pitch,-turn,0,"YXZ");cam=eye;
     }else{
       cam=top;
+      if(mode==="逗猫"){
+        if(napAngle!==kitty.napAngle())reset();
+        orbit.desiredTarget.copy(kitty.cat.position).y+=napAngle===undefined?.56:.2;
+      }
       const follow=mode==="跟拍"?actors[s.rows.findIndex(r=>r.id===s.focus)]:undefined;
       if(follow){
         orbit.desiredTarget.x+=follow.bot.position.x-lastFocus.x;
@@ -190,43 +236,80 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
       light=s.light;
       const p=lighting[s.light];
       background.setHex(p.bg);sky.intensity=p.sky;sun.intensity=p.direct;sun.color.setHex(p.sun);
+      city.visible=light==="night";
+      leisure.shade.material.emissiveIntensity=city.visible?0:.85;
+      fill.intensity=city.visible?.19:.45;
       officeLights.forEach(l=>l.intensity=p.lamp);
-      fixtures.forEach(m=>m.material.emissiveIntensity=p.bar);
+      fixtures.forEach(m=>{m.material.emissiveIntensity=p.bar;m.material.color.setHex(city.visible?0x484e67:0xfff7e8)});
     }
     const states=motions.map((move,i)=>move(s.trips.get(s.rows[i]!.id),dt,reduced.matches));
+    const catState=kitty.animate(s,t,dt,reduced.matches,states.some(a=>a.place==="pet"));
+    if(canvas.dataset.cat!==catState)canvas.dataset.cat=catState;
+    meals(t,states.some(a=>a.place==="noodles"),states.some(a=>a.place==="takeout"));
+    awards(s.growth.count);
+    if(growth!==s.growth){
+      for(const id of newWinners(growth.completed,s.growth.completed)){
+        if(s.rows.some(r=>r.id===id))celebrating.set(id,t+4);
+      }
+      growth=s.growth;
+    }
     const chatting=states.filter(a=>a.place==="sofa").length===2;
     const playing=states.filter(a=>a.place==="pingpong").length===2;
     const speaker=chatting?(Math.floor(t/2.3)%2?1:-1):0;
     leisure.animate(t,speaker,playing,states.some(a=>a.place==="arcade"),cam);
+    let lightIndex=0;
+    for(const l of deskLights)l.intensity=0;
     actors.forEach((a,i)=>{
       const r=s.rows[i]!;
       const {position:p,moving,away,place}=states[i]!;
       labels[i]!.dataset.place=place;
       const step=moving?Math.sin(t*11):0;
       const couch=place==="sofa",game=place==="arcade"||place==="pingpong";
+      const petting=place==="pet"&&catState==="pet",eating=place==="noodles"||place==="takeout";
+      const celebrate=!reduced.matches&&place==="desk"&&r.status!=="help"&&r.status!=="paused"&&(celebrating.get(r.id)??0)>t;
+      labels[i]!.toggleAttribute("data-celebrate",celebrate);
+      const jump=celebrate?Math.abs(Math.sin(t*(personality(r.id)==="喜欢庆祝"?7:4))):0;
+      a.cheers.visible=celebrate;
+      a.cheers.scale.setScalar(.94+.15*jump);
+      a.chopsticks.visible=eating;
+      const lit=light==="night"&&r.status==="working"&&place==="desk";
+      a.lamp(lit);
+      if(lit&&lightIndex<deskLights.length){
+        const deskLight=deskLights[lightIndex++]!,dir=Math.cos(placement(r.slot).turn);
+        deskLight.position.set(p.x+.25*dir,1.15,p.z+.52*dir);
+        deskLight.intensity=.57;
+      }
+      if(labels[i]!.dataset.lit!==String(lit))labels[i]!.dataset.lit=String(lit);
       const speaking=couch&&speaker===-Math.sign(p.yaw);
       const seated=couch||!away;
       a.bot.position.set(p.x,seated?(couch?.26:.18)+Math.sin(t*2.4+i)*.015:.08*Math.abs(step),p.z);a.bot.rotation.y=p.yaw;
+      a.bot.position.y+=jump*.36+(petting?.06:0);
+      a.rig.position.y=petting?-.24:0;
       a.legs.forEach((leg,k)=>{
-        leg.position.z=couch?.52:seated?.252:step*(k?-.198:.198);
+        leg.position.z=petting?.21:couch?.52:seated?.252:step*(k?-.198:.198);
         leg.position.y=couch?.39:.162;
       });
       a.mug.visible=place==="coffee";a.shadeNode.visible=hovered===i;
       a.shadeNode.position.y=(.05-a.bot.position.y)*1.8;
-      const paused=r.status==="paused",talk=place==="meeting"||place==="visit";
-      a.screen.color.set(away||paused?0x445269:0xffffff);
-      a.head.position.y=1.6326;
+      const paused=r.status==="paused",talk=place==="meeting"||place==="visit"||place==="social";
+      a.screen.color.set(away||paused||city.visible&&!lit?0x445269:0xffffff);
+      a.screen.emissiveIntensity=city.visible?(lit?.76:0):.16;
+      a.head.position.y=petting?1.38:1.6326;
       a.head.rotation.y=couch?Math.sign(p.yaw)*.35:talk?.22*Math.sin(t*2+i):0;
-      a.head.rotation.x=paused?.28:couch&&chatting&&!speaking?.13*Math.max(0,Math.sin(t*6)):.04*Math.sin(1.6*t+i);
+      a.head.rotation.x=paused?.28:place==="boss"?-.21+.035*Math.sin(t*3+i):couch&&chatting&&!speaking?.13*Math.max(0,Math.sin(t*6)):.04*Math.sin(1.6*t+i);
+      if(petting||eating)a.head.rotation.x=.31+.08*Math.sin(t*4);
       const blink=(t+i*1.35)%4.53<.125;
-      a.face.material=paused?expressions.nap:blink?expressions.blink:talk||couch||game||a.mug.visible?expressions.happy:expressions.normal;
+      a.face.material=paused?expressions.nap:blink?expressions.blink:talk||couch||game||petting||eating||celebrate||a.mug.visible?expressions.happy:expressions.normal;
       a.arms.forEach((arm,k)=>{
         const typing=-.58+Math.sin(t*10+i)*(k?-.1:.1);
-        arm.position.z=place==="pingpong"&&playing&&k?.24:.0162;
-        arm.rotation.x=moving?step*(k?.38:-.38):talk||speaking?-.64-.69*Math.max(0,Math.sin(t*4+i+2*k)):
+        arm.position.y=petting?.79:.9216;
+        arm.position.z=petting?.51:eating?.34:place==="pingpong"&&playing&&k?.24:.0162;
+        arm.rotation.x=celebrate?-2.35-jump*.53:petting?-1.92+.38*Math.sin(t*6+k):
+          eating?(k?-1.45+.74*Math.sin(t*4):-.93):moving?step*(k?.38:-.38):talk||speaking?-.64-.69*Math.max(0,Math.sin(t*4+i+2*k)):
           couch?-.32:place==="arcade"?-2.36+.22*Math.sin(t*12+k*3):
           place==="pingpong"?(playing&&k?-2.15+.13*Math.sin(t*3.71):-.37):
           place==="review"?(k?0:-1.55+.25*Math.sin(t*3)):
+          place==="boss"?(k?-2.55+.32*Math.sin(t*4+i):-.24):
           a.mug.visible?(k?-1.12-.47*Math.sin(t*2):0):
           r.status==="help"&&k?-2.7+.21*Math.sin(3*t):paused?0:typing;
         if(k)a.mug.rotation.x=-arm.rotation.x;
@@ -256,7 +339,11 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
     const used:{x:number;y:number}[]=[];
     actors.forEach(({bot},i)=>{
       const label=labels[i]!,r=s.rows[i]!;
-      anchor.copy(bot.position);anchor.y=1.68;anchor.project(cam);
+      const trip=s.trips.get(r.id)?.kind;
+      if(mode!=="漫游"&&(zone===bossZone&&trip!=="boss"||zone===galleryZone||zone===cafeZone&&trip!=="noodles"&&trip!=="takeout"||mode==="逗猫"&&trip!=="pet")){
+        label.hidden=true;return;
+      }
+      anchor.copy(bot.position);anchor.y=mode==="入座"||zone===cafeZone?1.52:1.68+Math.max(0,bot.position.y-.18);anchor.project(cam);
       const x=(anchor.x+1)*width/2,y=(1-anchor.y)*height/2;
       const near=anchor.z>=-1&&anchor.z<=1&&x>26&&x<width-26&&y>62&&y<height-35;
       if(near&&mode!=="漫游"){
@@ -275,13 +362,19 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
       }
     });
     labels.forEach((b,i)=>b.classList.toggle("nearest",mode==="漫游"&&nearest===i));
-    zones.forEach((pin,i)=>{
+    function pinAt(pin:HTMLButtonElement,x:number,y:number,z:number){
       pin.hidden=mode!=="全景"||zone>=0||s.panel;
       if(pin.hidden)return;
-      const bay=bays[i]!;
-      anchor.set(bay.cx-2.05,1.55,bay.cz).project(cam);
+      anchor.set(x,y,z).project(cam);
       pin.style.left=clamp((anchor.x+1)*width/2,82,width-82)+"px";
       pin.style.top=clamp((1-anchor.y)*height/2,104,height-66)+"px";
+    }
+    pinAt(bossPin,bossDesk.x-.75,3.13,bossDesk.z);
+    pinAt(cafePin,cafeX,1.4,5.72);
+    pinAt(galleryPin,-.85,3.6,-6.05);
+    zones.forEach((pin,i)=>{
+      const bay=bays[i]!;
+      pinAt(pin,bay.cx-2.05,1.55,bay.cz);
     });
   }
   function tick(now:number) {
@@ -385,6 +478,7 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
     }
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     drag.x=e.clientX;drag.y=e.clientY;
+    if(mode==="入座")return;
     if(drag.pan)orbit.pan(dx,dy);
     else orbit.rotate(dx,dy);
   },opt);
@@ -399,7 +493,7 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
   },opt);
   canvas.addEventListener("wheel",e=>{
     e.preventDefault();
-    if(mode!=="漫游")zoomBy(e.deltaY>0?1.09:.92);
+    if(mode!=="漫游"&&mode!=="入座")zoomBy(e.deltaY>0?1.09:.92);
   },{...opt,passive:false});
   canvas.addEventListener("webglcontextlost",fail,opt);
   schedule();

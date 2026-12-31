@@ -31,6 +31,8 @@ describe("机器人办公室",()=>{
     rows[5]!.status="paused";
     const talk={group:"art",ids:["0","1"]};
     const list=(talks:typeof talk[])=>[...planTrips(rows,[],talks,rest)].map(([id,t])=>[id,t.kind]);
+    expect(list([])).toContainEqual(["4","boss"]);
+    rows[4]!.status="working";
     expect(list([])).toEqual([["2","pingpong"],["3","pingpong"]]);
     expect(list([talk])).toEqual([["0","meeting"],["1","meeting"],["2","pingpong"],["3","pingpong"]]);
     expect(list([{...talk,ids:["2"]}])).toEqual([]);
@@ -58,14 +60,26 @@ describe("机器人办公室",()=>{
     const replies=["running","queued","completed","running"].map((status,i)=>({status,botId:"abcd"[i]}));
     expect(activeDiscussion(group,[{replies} as BotGroupPost])).toEqual({group:"art",ids:["a"]});
   });
-  it("会议和验收只占用一个位置，有待处理事项就回到工位",()=>{
+  it("需要本人处理的成员优先去老板办公室，不占用会议和验收的位置",()=>{
     const rows=[resident("a",5,{review:true,status:"review"}),resident("b",6),
       resident("c",13,{group:"dev",lead:true}),resident("d",14,{status:"idle"}),resident("e",20,{status:"help"})];
     const trips=planTrips(rows,[],[{group:"dev",ids:["a","b","c","e"]}],{ids:["d"],round:1});
-    expect([...trips.values()].map(t=>t.kind)).toEqual(["review","meeting","meeting","coffee"]);
+    expect([...trips.values()].map(t=>t.kind)).toEqual(["boss","review","meeting","meeting","coffee"]);
     expect(trips.get("c")?.path.at(-1)?.x).toBe(-8);
-    expect(trips.has("e")).toBe(false);
+    expect(trips.get("e")?.kind).toBe("boss");
     expect(planTrips(rows,[],[],undefined).has("c")).toBe(false);
+  });
+  it("桌前最多三位，空出位置补入下一位，其余来访者保持原位",()=>{
+    const rows=[0,1,2,3].map(slot=>resident(String(slot),slot,{status:"help"}));
+    const rooms=roomsFor(rows.map(r=>r.id),[],new Map(rows.map(r=>[r.id,""])));
+    const before=planTrips(rows,rooms,[],undefined);
+    expect([...before.keys()]).toEqual(["0","1","2"]);
+    expect(new Set([...before.values()].map(t=>t.path.at(-1)?.z)).size).toBe(3);
+    rows[0]!.status="working";
+    const after=planTrips(rows,rooms,[],undefined,0,before);
+    expect([...after.keys()]).toEqual(["1","2","3"]);
+    expect(after.get("3")?.path.at(-1)).toEqual(before.get("0")?.path.at(-1));
+    expect(after.get("2")).toEqual(before.get("2"));
   });
   it("单人跨群回复时走向目标房间，非工作中的成员不会模拟串门",()=>{
     const rooms=roomsFor(["b"],[group,other],new Map([["b","art"]]));

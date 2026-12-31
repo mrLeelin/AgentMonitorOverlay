@@ -1,11 +1,16 @@
 import { expect, it } from "vitest";
-import { floorGrid, leisureAreas, placement } from "./floor.js";
+import { bossDesk, dinerSeats, floorGrid, leisureAreas, petSpot, placement, visitorSpots } from "./floor.js";
 
 it("每个工位可绕开家具到达沙发前、球桌两侧和街机，满层保留前台通道",()=>{
   for(const count of [1,2,3,4])for(const page of [0,1]){
     const {sofa,table,arcade}=leisureAreas(count);
     const grid=floorGrid(count,page);
     const targets:[number,number][]=[[sofa.x-.8,sofa.z+1],[sofa.x+.8,sofa.z+1],[arcade.x,arcade.z+.9]];
+    for(const seat of [...visitorSpots,...dinerSeats,petSpot])targets.push([seat.x,seat.z]);
+    expect(grid.blocked(bossDesk.x,bossDesk.z)).toBe(true);
+    expect(grid.blocked(-4.62,.2)).toBe(true);
+    expect(grid.blocked(-4.62,1.1)).toBe(false);
+    expect(grid.blocked(-6.2,-.3)).toBe(page>0);
     expect(grid.blocked(sofa.x,sofa.z)).toBe(true);
     expect(grid.blocked(sofa.x,sofa.z+1.86)).toBe(true);
     expect(grid.blocked(arcade.x,arcade.z)).toBe(true);
@@ -13,6 +18,10 @@ it("每个工位可绕开家具到达沙发前、球桌两侧和街机，满层�
     if(table){
       expect(grid.blocked(table.x,table.z)).toBe(true);
       targets.push([table.x-1.8,table.z],[table.x+1.8,table.z]);
+    }
+    for(let slot=0;slot<count*6;slot++){
+      const seat=placement(slot);
+      expect(grid.pathFrom(petSpot,seat.x+.49,seat.entryZ).length).toBeGreaterThan(0);
     }
     for(let slot=0;slot<count*6;slot++)for(const [x,z] of targets){
       const path=grid.route(slot,x,z);
@@ -33,7 +42,6 @@ it("两层全部 24 个主工位均可从过道进入玻璃会议室、茶水区
     const grid = floorGrid(4,page);
     expect(grid.blocked(-4.6,-3)).toBe(true);
     expect(grid.blocked(-4.6,-1.5)).toBe(false);
-    expect(grid.blocked(-6.45,2.6)).toBe(page===0);
     for (let slot=0;slot<24;slot++) {
       const seat = placement(slot);
       expect(grid.blocked(seat.x,seat.z)).toBe(true);
