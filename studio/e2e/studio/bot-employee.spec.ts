@@ -1,8 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
 import type { BotWorkBoard, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { appointment, firstSession, items, resultIn, submitMessage, workbench } from "../support/bot-lead-local.js";
+import { appointment, firstSession, items, project as gitProject, resultIn, submitMessage, workbench } from "../support/bot-lead-local.js";
 import { submitLegacyCommission } from "../support/legacy-commission.js";
 
 test("personal work links the original card and creates a topic task only on send", async () => {
@@ -210,19 +212,38 @@ test("new independent work delivers in its original chat only after an explicit 
     await expect(delivery).toHaveCount(0);
     await expect(page.getByRole("region", { name: "工作汇报" })).toHaveCount(0);
     const session = await firstSession(studio, taskId);
-    const payload = { summary: "**三个文件**均已核对", verification: "检查文件名与用途",
+    writeFileSync(join(project.path, "README.md"), "# 项目说明");
+    const deliveryBody = [
+      "## 项目目录结构说明", "项目分为桌面应用、常驻后台和界面三个部分。下表列出入口文件和适合从这里开始查找的功能。",
+      "### 1. 工作区入口",
+      "| 文件 | 用途 | 适用场景 |\n| --- | --- | --- |\n| [README.md](./README.md) | 项目说明 | 了解工程结构与启动步骤 |\n| `package.json` | 工作区与脚本 | 查找测试、构建和打包命令 |\n| `AGENTS.md` | 项目协作约定 | 确认提交和验收要求 |",
+      "### 2. 各目录的用途",
+      "| 目录 | 主要职责 | 代码入口 |\n| --- | --- | --- |\n| `packages/app/` | 启动桌面应用、创建窗口和连接后台 | `src/main.ts` |\n| `packages/host/` | 管理任务、会话和机器人调度 | `src/features/` |\n| `packages/ui/` | 显示看板、聊天和交付面板 | `src/App.tsx` |",
+      ...Array.from({ length: 100 }, (_, i) => "**目录 " + (i + 1) + "**　包含该模块的业务实现、测试和使用说明，修改前先核对对应的接口与依赖。"),
+      "完整报告结束。",
+    ].join("\n\n");
+    const payload = { summary: "**三个文件**均已核对", deliveryBody, verification: "检查文件名与用途",
       acceptanceChecks: [{ criterion: "文件清单", status: "verified", detail: "三个名称一致" }] };
     await submitMessage(studio, session.id, "[[mcp: task_submit_result " + JSON.stringify(payload) + "]]");
     const result = await resultIn(studio, taskId, "delivered", 30000);
     expect(result.userReview).toBeUndefined();
+    expect(result.deliveryBody).toBe(deliveryBody);
     await expect(delivery).toHaveCount(1);
     await expect(delivery).toHaveAttribute("data-result-id", result.id);
     await expect(delivery).toContainText("已交付");
-    await expect(delivery.locator("strong").filter({ hasText: "三个文件" })).toBeVisible();
+    await expect(delivery).toContainText("核对文件清单");
+    await expect(delivery).toContainText("Jellybean");
+    await expect(delivery).toContainText("第 1 版");
+    await expect(delivery).not.toContainText(/三个文件|用这版|组合选稿/);
+    await expect(delivery.locator(".md, .root-review-artifacts")).toHaveCount(0);
     await expect(delivery).toContainText("已验证 1 / 1 项");
     await expect(page.locator(".employee-report")).toHaveCount(0);
     await expect(page.locator(".turn-work-card .bot-delivery-original")).toHaveCount(1);
     await screenshot(studio.app, "studio", "rc-1230/independent", page);
+    await delivery.evaluate(el => { el.style.width = "310px"; });
+    await expect.poll(() => delivery.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await delivery.screenshot({ path: "screenshots/studio/rc-1230/delivery-compact-narrow.png" });
+    await delivery.evaluate(el => { el.style.removeProperty("width"); });
     await page.getByTestId("responsibility-open").click();
     const panel = page.getByTestId("responsibility-dialog");
     await expect(panel.getByTestId("responsibility-root")).toHaveCount(1);
@@ -231,7 +252,14 @@ test("new independent work delivers in its original chat only after an explicit 
     await expect(panel.getByRole("button", { name: "进入主控系统" })).toHaveCount(0);
     await screenshot(studio.app, "studio", "rc-1230/independent-tree", page);
     await panel.getByRole("button", { name: "关闭责任链" }).click();
-    await delivery.getByRole("button", { name: "查看交付" }).click();
+    await delivery.getByRole("button", { name: /查看交付/ }).click();
+    const body = page.getByTestId("delivery-body");
+    await expect(body.getByRole("table")).toHaveCount(2);
+    await expect(body).toContainText("完整报告结束。");
+    await expect(body.locator("a.file-link").first()).toHaveAttribute("data-path", /README.md$/);
+    await screenshot(studio.app, "studio", "rc-1230/delivery-full-body", page);
+    await body.getByText("查看交付摘要").click();
+    await expect(body.locator("strong").filter({ hasText: "三个文件" })).toBeVisible();
     await expect(page.getByTestId("root-delivery-review-dialog")).toContainText("已交付");
     await expect(page.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
   } finally { await studio.close(); }
@@ -257,7 +285,7 @@ test("a legacy commissioned bot submits one real mock delivery and follows the a
     await studio.api("POST", `/api/bots/${monitor.id}/work/follow`, { taskId, when: "accepted" });
     await resultIn(studio, taskId, "submitted", 30000);
     const report = page.getByTestId("delivery-chat-card");
-    await expect(report).toContainText("客户端联调完成", { timeout: 15000 });
+    await expect(report).toContainText("背包联调", { timeout: 15000 });
     await expect(page.getByRole("region", { name: "工作汇报" })).toHaveCount(0);
     await page.getByRole("button", { name: "更多工具", exact: true }).click();
     const opening = app.waitForEvent("window");
@@ -275,7 +303,7 @@ test("a legacy commissioned bot submits one real mock delivery and follows the a
     await waiting.getByRole("button", { name: /背包联调.*待验收/ }).click();
     await expect.poll(() => studio.api("GET", "/api/bot-reminders")).toEqual([]);
     await expect(waiting).toHaveCount(1);
-    await page.getByTestId("delivery-chat-card").filter({ hasText: payload.summary }).getByRole("button", { name: "查看交付" }).click({ timeout: 12000 });
+    await page.getByTestId("delivery-chat-card").getByRole("button", { name: /查看交付/ }).click({ timeout: 12000 });
     const delivery = page.getByRole("dialog", { name: "交付与验收" });
     await delivery.getByRole("tab", { name: /诊断与日志/ }).click();
     await expect(delivery.getByText("3 份旧存档通过", { exact: true })).toBeVisible();
@@ -467,7 +495,8 @@ test("a real local home turn can discover and follow by name, then assign while 
   } });
   const { page } = studio;
   try {
-    projectId = (await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Jellybean") })).id;
+    const target = await gitProject(studio, "Jellybean");
+    projectId = target.id;
     const homeProject = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("HomeProject") });
     const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "助理小青", purpose: "跟进项目", memory: "", profileId: "codex-mock", workspaceId: homeProject.id, enabled: true,
       preferences: { directWork: true, inactiveDays: 7, allowGroupAsk: true, notifications: { approval: false, completed: false, failed: false } } });
@@ -501,7 +530,10 @@ test("a real local home turn can discover and follow by name, then assign while 
     expect(assigned).toHaveLength(1);
     expect(assigned[0]?.sourceItemId).toBeTruthy();
     expect(assigned[0]?.workspaceId).toBe(projectId);
-    expect((await firstSession(studio, assigned[0]!.taskId)).workspaceId).toBe(projectId);
+    const started = await firstSession(studio, assigned[0]!.taskId);
+    expect(started.workspaceId).toBe(projectId);
+    expect(started.cwd).toBeTruthy();
+    expect(started.cwd).not.toBe(target.path);
     expect((await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === bot.id)?.workspaceId).toBe(homeProject.id);
     await studio.api("POST", `/api/tasks/${original}/notes`, { text: "已完成接口核对，下一步验证旧存档。" });
     await expect(page.getByRole("region", { name: "任务提醒" })).toContainText("下一步验证旧存档");

@@ -1,16 +1,79 @@
 .bot-home-work-hint { display: block; margin: 4px 9px; color: var(--attention); font-size: 12px; }
-.modal.bot-home-work-dialog { width: min(540px, calc(100vw - 32px)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px; overflow-wrap: anywhere; max-height: calc(100vh - 32px); overflow-y: auto; }
-.bot-home-project { display: grid; gap: 5px; padding: 10px 12px; background: color-mix(in srgb, var(--primary) 8%, var(--panel)); border-radius: 9px; }
-.bot-home-project strong { color: var(--primary); font-size: 16px; }
-.bot-home-targets { overflow-y: auto; max-height: 29vh; }
+body:has(> .bot-home-work-layer) { overflow: hidden; }
+.modal-backdrop.bot-home-work-layer { align-items: center; padding: 16px; }
+.modal.bot-action.bot-home-work-dialog {
+  width: 632px; max-width: 100%; max-height: 100%; overflow-wrap: anywhere;
+  --work-inset: clamp(14px, 3.5cqi, 24px);
+  --work-accent: color-mix(in srgb, var(--primary) 72%, var(--text));
+}
+.bot-home-work-dialog :is(h2, p, dl, dd, blockquote) { margin: 0; }
+.bot-home-work-dialog :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bot-home-work-head, .bot-home-work-actions { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px var(--work-inset); }
+.bot-home-work-head { padding-right: 14px; border-bottom: 1px solid var(--border); }
+.bot-home-work-head > svg { flex: none; color: var(--work-accent); }
+.bot-home-work-head h2 { margin-right: auto; font-size: 18px; font-weight: 650; line-height: 1.4; }
+.bot-home-work-head .bot-icon-button { width: 30px; height: 30px; }
+.bot-home-work-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: 16px; padding: 16px var(--work-inset) 20px; font-size: var(--fs-sm);
+}
+.bot-home-work-body > * { flex: none; min-width: 0; }
+.bot-home-work-identity, .bot-home-work-identity > div { display: flex; align-items: center; gap: 8px; }
+.bot-home-work-identity { flex-wrap: wrap; justify-content: space-between; }
+.bot-home-work-identity > div { min-width: 0; }
+.bot-home-work-identity strong { font-size: var(--fs-body); }
+.bot-home-work-mode { flex: none; padding: 2px 8px; border-radius: var(--r-m); font-size: var(--fs-cap); color: var(--work-accent); background: color-mix(in srgb, var(--primary) 10%, var(--panel)); }
+.bot-home-work-identity .bot-model-summary { color: var(--text-dim); }
+.bot-home-work-identity .effort-summary { padding: 2px 7px; font-size: var(--fs-cap); }
+
+/* 长任务在原文区内滚动。缩小到说明文字也放不下时，外层正文仍可滚动。 */
+.bot-home-work-message {
+  flex: 0 1 auto; display: flex; flex-direction: column; gap: 5px; min-height: 72px; max-height: 212px;
+  padding: 11px 14px; background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--r-l);
+}
+.bot-home-work-dialog.is-resized { container-type: size; }
+.bot-home-work-dialog.is-resized .bot-home-work-message { max-height: none; }
+.bot-home-work-message > span { color: var(--text-dim); font-size: var(--fs-cap); font-weight: 550; }
+.bot-home-work-message blockquote {
+  overflow: auto; scrollbar-width: thin; white-space: pre-wrap; user-select: text;
+  font-size: var(--fs-body); line-height: 1.65;
+}
+.bot-home-work-details { display: grid; gap: 12px; line-height: 1.65; }
+.bot-home-work-details > div { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 12px; }
+.bot-home-work-details dt { display: flex; align-items: center; gap: 8px; align-self: start; color: var(--text-dim); }
+.bot-home-work-details dd { min-width: 0; user-select: text; }
+.bot-home-work-details dd > span, .bot-home-project p { color: var(--text-dim); }
+.bot-home-work-details dd > span { display: inline-block; }
+.bot-home-project dd > div { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; }
+.bot-home-project strong { font-size: var(--fs-body); }
+.bot-home-work-branch, .bot-home-project code { font: var(--fs-cap)/1.65 var(--font-code); }
+.bot-home-work-branch { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-dim); }
+.bot-home-work-branch svg { flex: none; }
+.bot-home-project code { display: block; margin: 3px 0; }
+.bot-home-targets { overflow-y: auto; max-height: 29vh; scrollbar-width: thin; padding: 4px; }
 .bot-home-targets button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 10px; gap: 10px; text-align: left; border: 1px solid transparent; border-radius: 7px; white-space: normal; color: var(--text); background: transparent; }
 .bot-home-targets button:hover, .bot-home-targets button[aria-pressed=true] { background: var(--panel-raised); border-color: var(--primary); }
-.bot-home-targets small, .bot-home-project small { color: var(--muted); flex-shrink: 0; }
-.bot-home-work-dialog > *, .bot-home-work-dialog .field, .bot-home-targets button > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.bot-home-work-dialog h2, .bot-home-work-dialog p { margin: 0; }
-.bot-home-work-dialog blockquote {
-  margin: 0; padding: 9px 12px; max-height: 23vh; overflow: auto; border-left: 2px solid var(--primary);
-  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-raised);
+.bot-home-targets button > span { min-width: 0; overflow-wrap: anywhere; }
+.bot-home-targets small { color: var(--text-dim); flex-shrink: 0; }
+.bot-home-work-dialog .form-error { padding: 8px var(--work-inset); max-height: 20vh; overflow: auto; }
+.bot-home-work-actions { justify-content: flex-end; flex-wrap: wrap; padding-right: 32px; border-top: 1px solid var(--border); }
+.bot-home-work-actions > span, .bot-home-work-actions .link-btn { display: flex; align-items: center; gap: 6px; margin-right: auto; color: var(--text-dim); font-size: var(--fs-cap); }
+.bot-home-work-actions button { height: 34px; }
+.bot-home-work-actions .btn-ghost { min-width: 68px; }
+.bot-home-work-actions .btn-primary { padding-inline: 18px; }
+.bot-home-work-dialog .bot-action-grip { width: 24px; height: 24px; color: var(--text-dim); }
+.bot-home-work-dialog .bot-action-grip:focus-visible { outline-offset: -2px; }
+@container bot-action (max-width: 480px) or (max-height: 500px) {
+  .bot-home-work-message { flex-shrink: 0; }
+  .bot-home-work-dialog.is-resized .bot-home-work-message { max-height: max(144px, 45%); }
 }
-.bot-home-work-identity, .bot-home-work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.bot-home-work-actions { justify-content: flex-end; }
+@container bot-action (max-width: 480px) {
+  .bot-home-work-head { gap: 4px; padding-block: 10px; }
+  .bot-home-work-head h2 { font-size: var(--fs-title); }
+  .bot-home-work-body { gap: 12px; padding-block: 12px; }
+  .bot-home-work-identity .bot-model-summary { flex-basis: 100%; padding-left: 40px; }
+  .bot-home-work-details > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .bot-home-work-actions { padding-block: 10px; }
+  .bot-home-work-actions .btn-ghost { min-width: 0; }
+  .bot-home-work-actions .btn-primary { padding-inline: 12px; }
+}

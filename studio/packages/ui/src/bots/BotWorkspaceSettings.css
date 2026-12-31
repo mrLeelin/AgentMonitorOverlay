@@ -195,6 +195,12 @@ button.bot-workspace-settings-row:hover :is(small,svg) { color: var(--primary); 
   .station-power { padding-inline: 9px; }
   .station-profile-actions .station-chat-action { order: 1; }
 }
+@container station-content (max-height: 687px) {
+  .station-profile { min-height: 102px; padding-block: 8px; gap: 6px; }
+  .station-portrait > .bot-avatar { max-width: 40px; max-height: 40px; }
+  .station-portrait strong { font-size: 16px; margin-top: 6px; }
+  .station-portrait p { margin-top: 0; font-size: 12px; }
+}
 @container bot-settings (max-width: 540px) {
   .station-stats { grid-template-columns: minmax(0,1fr); }
   .orbit-search { width: 100%; margin: 0 0 10px; }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { startIndependentTask } from "./AssignWork.js";
-import { botTaskExecution, isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
+import { botTaskExecution, homeWorkLocation, isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { ComposerToolIcon } from "../attach/ComposerToolIcon.js";
@@ -47,7 +47,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [branches, setBranches] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<{ id: string; git?: SessionForkOptions["git"]; error?: string }>();
   const [reload, setReload] = useState(0);
-  const [useWorktree, setUseWorktree] = useState(true);
+  const [tree, setUseWorktree] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ taskId: string; status?: string }>();
@@ -57,17 +57,19 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ startX: number; startY: number; x: number; y: number }>(null);
   const project = projects.find((item) => item.id === projectId);
-  const lead = botTaskExecution(replaceResources(text, () => " ").trim() || title, project) === "lead";
+  const instruction = replaceResources(text, () => " ").trim() || title;
+  const lead = botTaskExecution(instruction, project) === "lead";
+  const useWorktree = tree ?? homeWorkLocation(instruction, lead).useWorktree;
   const matches = projects.filter((item) => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const metadata = loading?.id === projectId ? loading : undefined;
   const git = metadata?.git;
   const branch = branches[projectId] ?? git?.branch ?? "";
   const branchMissing = !!git && !!branch && !git.branches.includes(branch);
-  const canStart = !busy && !!project && (!lead || (!!git?.head && !branchMissing));
+  const canStart = !busy && !!project && (!useWorktree || !!git?.head) && (!lead || !!metadata && !branchMissing);
   const editIssue = attach.uploading ? "图片上传中…" : attach.failed ? "请移除上传失败的图片后再继续。" : "";
 
   useEffect(() => {
-    if (!lead || !projectId || step !== "project") return;
+    if (!projectId || step !== "project") return;
     let live = true;
     setLoading(undefined);
     void call(link, "GET /api/workspaces/:id/git-options", { id: projectId }).then(
@@ -104,7 +106,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
       const taskTitle = title.trim();
       if (!lead) {
         const result = await startIndependentTask(link, bot.id, {
-          ...seed.target, workspaceId: project.id, sessionId: sessionId ?? undefined, title: taskTitle, text: message.text || taskTitle, attachments: message.ids,
+          ...seed.target, workspaceId: project.id, sessionId: sessionId ?? undefined, title: taskTitle, text: message.text || taskTitle, attachments: message.ids, useWorktree,
         });
         if (!result) { setError("已有同名任务。请回到原任务继续，或修改标题。"); return; }
         setStarted(true);
@@ -117,7 +119,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
         intent: "create", botId: bot.id, workspaceId: project.id, source: seed.source ?? { kind: "manual" }, sourceUse: "new-goal", originChat: { botId: bot.id, sessionId },
         topic: seed.target?.topicId ? { topicId: seed.target.topicId } : { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree,
         ...(description ? { description } : {}), ...(message.text ? { firstMessage: message.text } : {}),
-        ...(message.ids.length ? { firstMessageAttachments: message.ids } : {}), ...(branch ? { startBranch: branch } : {}),
+          ...(message.ids.length ? { firstMessageAttachments: message.ids } : {}), ...(git?.head && branch ? { startBranch: branch } : {}),
       } satisfies Omit<Extract<BotLeadAppointmentInput, { intent: "create" }>, "operationId">;
       const body = JSON.stringify(data);
       if (attempt.current?.body !== body) attempt.current = { body, id: crypto.randomUUID() };
@@ -181,15 +183,15 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
               </div>
               {project && !matches.some((item) => item.id === project.id) && <p className="side-note">保留已选项目：{project.name}</p>}
             </div>
-            {project && lead && <div className="plane-intake-execution">
-              <label className="plane-intake-branch"><span>起始分支</span><select className="field" value={branch} disabled={busy || !git?.branches.length} onChange={(event) => setBranches({ ...branches, [projectId]: event.target.value })}>
+            {project && <div className="plane-intake-execution">
+              {lead && <label className="plane-intake-branch"><span>起始分支</span><select className="field" value={branch} disabled={busy || !git?.branches.length} onChange={(event) => setBranches({ ...branches, [projectId]: event.target.value })}>
                 {!branch && <option value="">{metadata?.error ? "读取失败" : !metadata ? "正在读取分支…" : git?.head ? `当前提交 · ${git.head.slice(0, 7)}` : "项目没有 Git 提交"}</option>}
                 {branchMissing && <option value={branch} disabled>{branch}（已不存在）</option>}
                 {git?.branches.map((name) => <option key={name}>{name}</option>)}
-              </select></label>
+              </select></label>}
               {metadata?.error && <p className="form-error" role="alert">{metadata.error} <button type="button" className="btn-ghost small" onClick={() => setReload(reload + 1)}>重试</button></p>}
               <label className="plane-intake-worktree"><input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={help} onChange={(event) => setUseWorktree(event.target.checked)} /><span>创建独立工作树（worktree）</span></label>
-              <p className="side-note" id={help}>{useWorktree ? "从所选分支创建任务的共享工作树。" : branch && branch !== git?.branch ? `开工时把项目原目录切换到「${branch}」。` : "执行任务直接使用项目原目录，改动会留在该目录。"}</p>
+              <p className="side-note" id={help}>{useWorktree ? metadata && !git?.head ? "无可用 Git 提交，无法创建工作树。" : lead ? "从所选分支创建共享工作树，不含未提交改动。" : "从当前提交创建工作树，不含未提交改动。" : lead && branch && branch !== git?.branch ? `开工时把项目原目录切换到「${branch}」。` : "使用原项目目录，包含未提交的改动。"}</p>
             </div>}
           </>}
           {error && <p className="form-error" role="alert">{error}</p>}

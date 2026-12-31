@@ -679,6 +679,40 @@ it("stores an Orca mascot avatar and refuses unknown mascot ids", () => {
   expect(() => host.bots.save({ ...input, avatar: "mascot:" }, bot.id)).toThrow("头像格式无效");
 });
 
+it("only clears the home that was confirmed, once, and preserves its conversation", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  await host.sessions.sendMessage(home.id, "保留这段对话");
+  await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"));
+  const original = store.findItems(home.id, "user");
+  expect(original).toHaveLength(1);
+  const reset = () => host.bots.home(bot.id, true, home.id);
+  const [first, duplicate] = await Promise.allSettled([reset(), reset()]);
+  expect(first.status).toBe("fulfilled");
+  expect(duplicate).toMatchObject({ status: "rejected", reason: { code: "conflict" } });
+  const current = await host.bots.home(bot.id);
+  expect(current.id).not.toBe(home.id);
+  expect(current.taskId).toBe(home.taskId);
+  expect(host.bots.chats(bot.id)).toHaveLength(2);
+  expect(store.findItems(current.id, "user")).toHaveLength(0);
+  expect(store.findItems(home.id, "user")).toEqual(original);
+});
+
+it("keeps a busy home and its queued messages in place", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  const reset = () => host.bots.home(bot.id, true, home.id);
+  store.updateSession(home.id, { status: "awaiting-answer" });
+  await expect(reset()).rejects.toThrow("待处理消息");
+  store.updateSession(home.id, { status: "idle" });
+  store.appendItem({ id: "queued-home", sessionId: home.id, type: "user", createdAt: home.createdAt, text: "等待发送", delivery: "waiting" });
+  await expect(reset()).rejects.toThrow("待处理消息");
+  expect(host.bots.bot(bot.id).homeSessionId).toBe(home.id);
+  expect(host.bots.chats(bot.id)).toHaveLength(1);
+});
+
 it("keeps two queued patrols on independent sessions across a home reset", async () => {
   const {host,store,runtime,root} = start();
   const path = join(root,"project");

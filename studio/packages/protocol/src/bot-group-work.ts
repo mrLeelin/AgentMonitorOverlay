@@ -87,6 +87,7 @@ export interface GroupWorkBoard {
 
 export interface GroupWorkPreview {
   revision: string;
+  useWorktree?: boolean;
   message: string;
   recipient: string;
   recipientKey?: string;

@@ -18,6 +18,113 @@ import { ReleasePlans, releaseRequest } from "./release-plan.js";
 import { ResponsibilitySnapshot } from "../responsibility/service.js";
 import * as ops from "./release-operations.js";
 import { missingDetails } from "./collaboration-report.js";
+import { isBotDelivery } from "../checkout/bot-delivery-state.js";
+
+it.each([
+  ["在 SuperCards 项目中 @修复员 先分析故障，再 @提交员 评审结果。只读分析。", "修复员", "SuperCards"],
+  ["请 SuperCards美化大师 先分析故障，再 提交员 评审结果。只读分析。", "SuperCards美化大师", "Demo"],
+  ["在默认项目中 @修复员 先检查文档 SuperCards.md，再 @提交员 评审结果。只读分析。", "修复员", "Demo"],
+  ["项目 MissingRepo， @修复员 先分析故障，再 @提交员 评审结果。只读分析。", "修复员", ""],
+])("binds the direct read-only relay to the requested project in %s",async(text, name, expected)=>{
+  const {host,plan,store,request,project}=await setup();
+  const path=join(project.path,"SuperCards");
+  mkdirSync(path);
+  const target=host.projects.addWorkspace({path,name:"SuperCards"});
+  const home=await host.bots.home(request.members.publish);
+  if (name !== "修复员") host.bots.save({changes:{name}},request.members.fix);
+  store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
+  const before=store.listTasks().length;
+  const send=()=>plan.propose(home.id,{jobs:[{bot:name,instruction:"分析故障"},{bot:"提交员",instruction:"评审结果"}]});
+  if (!expected) {
+    await expect(send()).rejects.toThrow(/接力项目/);
+    expect(store.listTasks()).toHaveLength(before);
+    return;
+  }
+  const receipt=await send();
+  const progress=await plan.command(home.id,{action:"status"});
+  expect(receipt.error).toBeUndefined();
+  expect(receipt.taskIds).toHaveLength(1);
+  expect(progress?.managerId).toBeUndefined();
+  expect(store.listTasks()).toHaveLength(before+1);
+  expect(store.getTask(receipt.taskIds[0]!)?.workspaceId).toBe(expected === "Demo" ? project.id : target.id);
+  expect(host.bots.bot(request.members.publish).workspaceId).toBe(project.id);
+},30000);
+
+it("hands verified evidence back to the original bot, then reuses the affected cards after an amendment",async()=>{
+  const {host,plan,store,request,idle}=await setup();
+  const home=await host.bots.home(request.members.publish);
+  const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
+  send("请修复员先分析新手引导，再由提交员根据修复员的建议评估可行性。只读分析。");
+  const before=store.listTasks().length;
+  const r=await plan.propose(home.id,{jobs:[{bot:"修复员",instruction:"提出三条引导建议"},{bot:"提交员",instruction:"评估三条建议"}]});
+  expect(r.error).toBeUndefined();
+  expect(r.taskIds).toHaveLength(1);
+  const first=r.taskIds[0]!;
+  const status=async()=> (await plan.command(home.id,{action:"status"}))!;
+  const control=(action:string,resultId?:string)=>plan.propose(home.id,{relay:{action,operation:r.operation,resultId,review:"核对通过"}});
+  const submit=async(taskId:string,text:string)=>{
+    const session=await idle(taskId);
+    const expected=store.findItems(session,"user").length || 1;
+    await vi.waitFor(()=>expect(store.findItems(session,"turn").filter(t=>t.type==="turn" && t.state==="completed")).toHaveLength(expected),{timeout:5000});
+    await idle(taskId);
+    expect(store.getSession(session)?.options.permission).toBe("read-only");
+    const result=host.orchestration.submit(session,text,"核对原文",{acceptanceChecks:[{criterion:"材料",status:"verified",detail:"原文一致"}]});
+    await vi.waitFor(()=>expect(store.getTask(taskId)?.column,JSON.stringify(host.orchestration.results(taskId).at(-1))).toBe("done"),{timeout:8000});
+    await vi.waitFor(()=>expect(store.findItems(home.id,"user").some(i=>i.type==="user" && i.text.includes(result.id))).toBe(true),{timeout:8000});
+    await idle(home.taskId!);
+    return result.id;
+  };
+  const original=await submit(first,"最初的三条建议");
+  const noticeIds=()=>store.findItems(home.id,"user").filter(i=>i.id.startsWith("i-relay-review-")).map(i=>i.id);
+  expect(noticeIds()).toHaveLength(1);
+  new ReleasePlans(host).observe();
+  await new Promise(resolve=>setTimeout(resolve,20));
+  expect(noticeIds()).toHaveLength(1);
+  expect((await status()).managerId).toBeUndefined();
+  expect((await status()).stages[0]?.status).toBe("待原机器人核对");
+  await expect(control("accept","wrong")).rejects.toThrow();
+  await control("accept",original);
+  await vi.waitFor(async()=>expect((await status()).stages).toHaveLength(2),{timeout:8000});
+  const second=(await status()).stages[1]!.taskId;
+  const secondSession=await idle(second);
+  await vi.waitFor(()=>expect(store.findItems(secondSession,"user")[0]).toMatchObject({text:expect.stringContaining("最初的三条建议")}),{timeout:5000});
+  await idle(second);
+  send("补充要求，所有方案都支持跳过引导");
+  await control("amend");
+  await vi.waitFor(()=>expect(store.findItems(store.listSessions({taskId:first})[0]!.id,"user")).toHaveLength(2),{timeout:8000});
+  expect(store.findItems(secondSession,"user")).toHaveLength(1);
+  await expect(control("accept",original)).rejects.toThrow();
+  await vi.waitFor(()=>expect(store.getTask(first)?.column).toBe("doing"),{timeout:6000});
+  const revised=await submit(first,"调整后含跳过引导的三条建议");
+  await control("accept",revised);
+  await vi.waitFor(()=>expect(store.findItems(secondSession,"user").at(-1)).toMatchObject({text:expect.stringContaining("调整后含跳过引导的三条建议")}),{timeout:8000});
+  const partial=await submit(second,"新版可行性核对");
+  await plan.propose(home.id,{relay:{action:"return",operation:r.operation,resultId:partial,review:"补充验证风险"}});
+  await vi.waitFor(()=>expect(store.findItems(secondSession,"user")).toHaveLength(3),{timeout:8000});
+  expect(store.findItems(store.listSessions({taskId:first})[0]!.id,"user")).toHaveLength(2);
+  const final=await submit(second,"已补充风险");
+  await control("accept",final);
+  expect((await status()).stages.map(s=>s.status)).toEqual(["已验收","已验收"]);
+  expect(store.listTasks()).toHaveLength(before+2);
+},45000);
+
+it("reports a failed direct stage once to its origin and never advances or reassigns a stopped sequence",async()=>{
+  const {host,plan,store,request,idle}=await setup();
+  const home=await host.bots.home(request.members.publish);
+  store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text:"请修复员先分析故障，再由提交员评审结果。只读分析。",fromPerson:true,createdAt:new Date().toISOString()});
+  const receipt=await plan.propose(home.id,{jobs:[{bot:"修复员",instruction:"分析故障"},{bot:"提交员",instruction:"评审"}]});
+  const first=receipt.taskIds[0]!;
+  const worker=await idle(first);
+  await vi.waitFor(()=>expect(store.findItems(worker,"turn").at(-1)).toMatchObject({state:"completed"}));
+  store.updateSession(worker,{status:"error"});
+  plan.observe();
+  await vi.waitFor(()=>expect(reports(store,home.id).join(" ")).toContain("第 1 步执行中断"));
+  plan.observe();
+  await plan.command(home.id,{action:"stop",operation:receipt.operation});
+  await expect(plan.propose(home.id,{relay:{action:"amend",operation:receipt.operation}})).rejects.toThrow();
+  expect(reports(store,home.id)).toHaveLength(1);
+  expect((await plan.command(home.id,{action:"status"}))?.stages).toHaveLength(1);
+},20000);
 
 const reports=(store:Store,source:string)=>store.findItems(source,"notice").flatMap(i=>i.type==="notice" && i.id.startsWith("i-collaboration-")?[i.message]:[]);
 
@@ -30,7 +137,7 @@ it("keeps the independent grants, file scope and product order",()=>{
   for(const change of [{commit:false},{push:false},{members:{...input.members,git:"a"}},{paths:["../outside"]},{paths:["src/*"]},{notes:""},{releases:[{...input.releases[0],publish:false}]}])
     expect(()=>releaseRequest({...input,...change})).toThrow();
 });
-async function setup(disablePeer?:string, withRepository=false) {
+async function setup(disablePeer?:string, withRepository=false, isolatedTask=false) {
   const root=mkdtempSync(join(tmpdir(),"amo-release-test-")), store=new Store(join(root,"studio.db"));
   const profiles:ModelProfile[]=[{id:"work-mock",label:"Mock",runtime:"codex",provider:null,model:null}];
   const servers=new FakeServers(profiles);
@@ -61,7 +168,7 @@ async function setup(disablePeer?:string, withRepository=false) {
   const bot=(name:string)=>host.bots.save({name,profileId:"work-mock",purpose:"测试",workspaceId:project.id,enabled:true,memory:"",
     preferences:name===disablePeer?{...DEFAULT_BOT_PREFERENCES,allowPeerCollaboration:false}:undefined}).id;
   const members={fix:bot("修复员"),git:bot("提交员"),publish:bot("发版员")};
-  const {session,task}=await host.tasks.createTask({workspaceId:project.id,title:"原发版任务",executorBotId:members.publish,firstSession:{profileId:"work-mock",text:"准备发版"}});
+  const {session,task}=await host.tasks.createTask({workspaceId:project.id,title:"原发版任务",...(isolatedTask ? {worktree:{sparse:false}} : {executorBotId:members.publish}),firstSession:{profileId:"work-mock",text:"准备发版"}});
   const source=session!.id;
   const idle=async(taskId:string)=>{
     await vi.waitFor(()=>expect(store.listSessions({taskId})[0]?.status).toBe("idle"),{timeout:6000});
@@ -267,8 +374,13 @@ it("chooses peers for a direct goal without granting Git or publication via ordi
   expect(release).not.toHaveBeenCalled();
 },30000);
 
-it.each(["clean","modified","untracked","hidden","in-place","release"] as const)("keeps the right input for a newly coordinated repair and review (%s)",async mode=>{
-  const {host,store,plan,source,idle,project,git,release}=await setup(undefined,true);
+it.each(["clean","modified","untracked","hidden","in-place","release","checkout"] as const)("keeps the right input for a newly coordinated repair and review (%s)",async mode=>{
+  const {host,store,plan,source,idle,project,git,release,cmd,request}=await setup(undefined,true,mode==="checkout");
+  if (mode==="checkout") {
+    const cwd=store.getSession(source)!.cwd!;
+    writeFileSync(join(cwd,"work.txt"),"uncommitted input");
+    await expect(cmd("preview",{input:request})).rejects.toThrow("工作树不一致");
+  }
   if (mode==="hidden") execFileSync("git",["update-index","--assume-unchanged","work.txt"],{cwd:project.path,windowsHide:true});
   if (mode==="modified" || mode==="hidden") writeFileSync(join(project.path,"work.txt"),"existing change");
   if (mode==="untracked") writeFileSync(join(project.path,"other.txt"),"existing input");
@@ -286,9 +398,14 @@ it.each(["clean","modified","untracked","hidden","in-place","release"] as const)
   await host.taskPlans.startReady();
   const worker=await idle(first);
   const cwd=store.getSession(worker)!.cwd??project.path;
-  expect(host.taskPlans.worktrees.hasLeadTree(manager,project.id)).toBe(mode==="clean");
-  if (mode==="clean") {
+  expect(host.taskPlans.worktrees.hasLeadTree(manager,project.id)).toBe(mode==="checkout");
+  if (mode==="checkout") {
     expect(cwd).not.toBe(project.path);
+    expect(cwd).toBe(store.getSession(source)!.cwd);
+    expect(isBotDelivery(store,manager)).toBe(false);
+    expect(host.taskPlans.worktrees.managedCheckouts().filter(row=>row.cwd===cwd).map(row=>row.taskId)).toEqual([store.getSession(source)!.taskId]);
+    expect(store.getSession(lead)?.cwd).toBe(cwd);
+    expect(readFileSync(join(cwd,"work.txt"),"utf8")).toBe("uncommitted input");
     writeFileSync(join(cwd,"work.txt"),"verified change");
     writeFileSync(join(project.path,"work.txt"),"parallel change");
     const checks=store.getTask(first)!.requiredChecks?.map(c=>({requiredId:c.id,criterion:c.criterion,status:"verified" as const,detail:"通过"}));
@@ -358,8 +475,8 @@ it("queues the delegated repair first and starts read-only verification only aft
 
 const retryJobs=[{bot:"修复员",instruction:"修复中文路径解压失败",write:true},{bot:"提交员",instruction:"只读验证中文路径回归用例"}];
 
-async function relayFixture(existingLead=false) {
-  const base=await setup();
+async function relayFixture(existingLead=false, withRepository=false) {
+  const base=await setup(undefined,withRepository);
   const {host,project,request,store,idle,plan}=base;
   const projectMode=(mode:"standard"|"read-only")=>saveExecutionPolicy(store,{
     expected:readExecutionPolicy(store),value:{ownerBased:true,defaultMode:mode,projects:[]}
@@ -502,7 +619,7 @@ it.each([false,true])("limits each delivery and only a newly created lead after 
 },30000);
 
 it("preserves an explicit Bot restriction when the default changes",async()=>{
-  const {host,store,plan,request,projectMode,idle}=await relayFixture();
+  const {host,store,plan,request,projectMode,idle}=await relayFixture(false,true);
   host.bots.save({changes:{permission:"read-only"}},request.members.publish);
   const home=await host.bots.home(request.members.publish);
   expect(home.options.permission).toBe("read-only");
@@ -540,8 +657,17 @@ it("limits follow-up to missing details for the requested operations",()=>{
   expect(ask("修复并提交")).toBe("请只补充允许提交的文件范围。");
   expect(ask("修复 src/main.ts，提交推送后公开发布 Studio 1.2.3 正式版")).toBe("请只补充公开发布说明。");
 });
+it("does not start a writable relay from a bot chat without a project baseline",async()=>{
+  const {host,plan,store,request}=await setup();
+  const home=await host.bots.home(request.members.publish);
+  store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text:"修复解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
+  const before=store.listTasks().length;
+  await expect(plan.propose(home.id,{jobs:retryJobs})).rejects.toThrow(/Git 基准/);
+  expect(store.listTasks()).toHaveLength(before);
+},30000);
+
 it("recovers a missed blocker only in the originating Bot chat and leaves approvals with the worker",async()=>{
-  const {host,plan,store,idle,request,source}=await setup();
+  const {host,plan,store,idle,request,source}=await setup(undefined,true);
   const home=await host.bots.home(request.members.publish);
   store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text:"修复解压问题并复核",fromPerson:true,createdAt:new Date().toISOString()});
   const receipt=await plan.propose(home.id,{jobs:retryJobs});
@@ -549,6 +675,9 @@ it("recovers a missed blocker only in the originating Bot chat and leaves approv
   const worker=await idle(receipt.taskIds[0]!);
   const progress=await plan.command(home.id,{action:"status"});
   const manager=await idle(progress!.managerId!);
+  expect(isBotDelivery(store,progress!.managerId!)).toBe(true);
+  expect(store.getSession(manager)?.cwd).toBeTruthy();
+  expect(store.getSession(worker)?.cwd).toBe(store.getSession(manager)?.cwd);
   const userItems=store.findItems(home.id,"user");
   expect(plan.history(home.id)).toEqual([progress]);
   expect(plan.history(source)).toEqual([]);
@@ -597,7 +726,7 @@ async function collaborationQuestion(base:Awaited<ReturnType<typeof setup>>,sour
 }
 
 it("retires only the transferred collaboration's chat notices, even on recovery and a late HTTP answer",async()=>{
-  const base=await setup(), {host,request,store,source,plan}=base;
+  const base=await setup(undefined,true), {host,request,store,source,plan}=base;
   const home=await host.bots.home(request.members.publish);
   const first=await collaborationQuestion(base,home.id);
   const second=await collaborationQuestion(base,source);
@@ -635,7 +764,7 @@ it("retires only the transferred collaboration's chat notices, even on recovery 
 },30000);
 
 it.each(["project","coordinator"] as const)("keeps a collaboration receipt as history after a %s change",async change=>{
-  const base=await setup(), {host,request,store,plan,project}=base;
+  const base=await setup(undefined,true), {host,request,store,plan,project}=base;
   const home=await host.bots.home(request.members.publish);
   const before=await collaborationQuestion(base,home.id);
   const messages=reports(store,home.id);

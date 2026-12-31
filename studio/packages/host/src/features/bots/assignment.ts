@@ -10,11 +10,18 @@ export function assignmentFingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+export function worktreeChoice(raw: { useWorktree?: unknown }) {
+  if (raw.useWorktree === undefined) return {};
+  if (typeof raw.useWorktree !== "boolean") throw new HostError("bad_request", "请选择原项目目录或独立工作树。");
+  return { useWorktree: raw.useWorktree };
+}
+
 export function assignmentData(raw: Record<string, unknown>): BotAssignment {
   if (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string") || raw.attachments.length > 10)
     throw new HostError("bad_request", "请检查附件，单次最多交办 10 张图片。");
   return {
     workspaceId: boundedText(raw.workspaceId, "项目编号", 200),
+    ...worktreeChoice(raw),
     ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
     ...(raw.topicId ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
     title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000),

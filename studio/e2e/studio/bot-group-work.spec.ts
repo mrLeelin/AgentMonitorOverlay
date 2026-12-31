@@ -227,6 +227,7 @@ test("two distinct selected replies can start independent work and a model-led t
       await dialog.getByRole("button",{name:kind,exact:true}).click();
       await dialog.getByRole("button",{name:kind==="本地主控"?/Mock 模型/:/角色设计/}).first().click();
       await dialog.getByRole("button",{name:"预览交办"}).click();
+      await expect(confirm.getByText("独立工作树", { exact: true })).toBeVisible();
       await confirm.getByRole("button",{name:kind==="本地主控"?"确认新建主控":"确认独立执行"}).click();
       const card=room.locator(".bot-group-timeline").getByRole("region",{name:"群内任务 · "+title});
       await expect(card).toBeVisible({timeout:30_000});

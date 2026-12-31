@@ -83,8 +83,9 @@ export function controlInput(value: unknown) {
   switch (body.action) {
     case "cancel-handoff":
       return { operationId, action: body.action, handoffOperationId: id(body.handoffOperationId, "handoffOperationId"), expectedTerm: body.expectedTerm === null ? null : termRef(body.expectedTerm) } as const;
-    case "pause":
     case "resume":
+      return { operationId, action: body.action, expectedTerm: termRef(body.expectedTerm), ...(body.draftPending === true && { draftPending: true }) } as const;
+    case "pause":
     case "retry-start":
       return { operationId, action: body.action, expectedTerm: termRef(body.expectedTerm) };
     case "replace":

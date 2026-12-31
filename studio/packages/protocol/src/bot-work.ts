@@ -182,6 +182,7 @@ export interface BotWorkBoard {
 }
 
 export interface BotWorkStart {
+  useWorktree?: boolean;
   testScope?: import("./entities.js").TaskTestScope;
   linkedProject?: boolean;
   topicId?: Id;
@@ -216,6 +217,7 @@ export interface BotWorkRetryReceipt {
 }
 /** Facts about the original commission on its own card; never the private text or attachments. */
 export interface BotWorkCommission {
+  startingUntil?: string;
   missingOriginal?: boolean;
   operationId: Id;
   state: BotWorkStartState;
@@ -226,6 +228,7 @@ export interface BotWorkCommission {
 }
 
 export interface BotAssignment {
+  useWorktree?: boolean;
   testScope?: import("./entities.js").TaskTestScope;
   workspaceId: Id;
   topicId?: Id;
@@ -255,6 +258,7 @@ export interface BotAssignmentPreview {
 }
 
 export interface BotHomeWorkDraft {
+  useWorktree?: boolean;
   sessionId: Id;
   text: string;
   workspaceId?: Id;
@@ -273,7 +277,7 @@ export interface BotHomeWorkPreview {
   revision?: string;
   /** Only set for an unambiguous continuation in the same personal chat. */
   appendTaskId?: Id;
-  candidates?: Array<{ taskId: Id; title: string; canAppend: boolean; project?: string; workspaceId?: Id; reason?: string }>;
+  candidates?: Array<{ taskId: Id; title: string; canAppend: boolean; reopenResultId?: Id; project?: string; workspaceId?: Id; reason?: string }>;
   receipt?: BotWorkStartReceipt;
 }
 

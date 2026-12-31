@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import type { OutcomeGroup, OutcomePreview, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { submitLegacyCommission } from "../support/legacy-commission.js";
+import { project as gitProject } from "../support/bot-lead-local.js";
 
 test("三个同名任务从查看器选用同路径的不同图片，项目中仍有三份独立原图与缩略图", async () => {
   const studio = await launchStudio();
@@ -77,15 +78,20 @@ test("交付消息打开当时的正文，工位区分源文件、交付和选�
     await submitLegacyCommission(studio, taskId, payload, true);
     const report = page.getByTestId("delivery-chat-card");
     await expect(page.getByRole("region", { name: "工作汇报" })).toHaveCount(0);
-    await expect(report.getByText("用这版")).toBeVisible({ timeout: 15000 });
+    await expect(report).toBeVisible({ timeout: 15000 });
+    await expect(report).not.toContainText(/用这版|组合选稿/);
     writeFileSync(path, "# 当前的说明");
-    await report.getByText("用这版").click();
+    await report.getByRole("button", { name: /查看交付/ }).click();
+    const review = page.getByTestId("root-delivery-review-dialog");
+    await expect(review.getByText("组合选稿")).toBeVisible();
+    await review.getByText("用这版", { exact: true }).click();
     const modal = page.locator(".outcomes-modal");
     await expect(modal.locator("pre")).toContainText("交付时的说明");
     await modal.getByText("确认用这版").click();
     await expect(modal).toContainText("已选用");
     expect((await studio.api<StateSnapshot>("GET", "/api/state")).tasks.find(t => t.id === taskId)?.column).toBe("review");
     await modal.getByText("关闭").click();
+    await review.getByRole("button", { name: "关闭", exact: true }).first().click();
     await page.getByRole("complementary", { name: bot.name + " 的 Bot 侧栏" }).getByRole("button", { name: "Bot 更多操作" }).click();
     await page.getByRole("menuitem", { name: "打开工位" }).click();
     await page.getByTestId("bot-action").getByRole("button", { name: "最近产出" }).click();
@@ -124,7 +130,7 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
   writeFileSync(path, html);
   let workspaceId: string, chosen: string, captureId: string, captureBytes: Buffer;
   try {
-    const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: folder });
+    const project = await gitProject(studio, "Design");
     workspaceId = project.id;
     const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { workspaceId, title: "背包设计", firstSession: { profileId: "codex-mock", text: "制作方案" } });
     await studio.api<StudioBot>("POST", "/api/bots", { name: "实现助手", purpose: "实现界面", memory: "", profileId: "codex-mock", workspaceId, enabled: true });
@@ -206,6 +212,8 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
     const after = await state();
     const card = after.tasks.find(t => t.title === "背包设计 · 继续修改")!;
     const dest = after.sessions.find(s => s.taskId === card.id)!;
+    expect(dest.cwd).toBeTruthy();
+    expect(dest.cwd).not.toBe(folder);
     const items = await next.api<SessionItem[]>("GET", "/api/sessions/" + dest.id + "/items");
     const sent = items.find(i => i.type === "user");
     if (sent?.type !== "user") throw new Error("没有收到继续修改要求");

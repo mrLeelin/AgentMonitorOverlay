@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { supportsLeadRuntime } from "@amo-studio/protocol";
+import { homeWorkLocation, supportsLeadRuntime } from "@amo-studio/protocol";
 import { BriefcaseBusiness, Check, ChevronRight, Cpu, FolderGit2, GitBranch, Lock, Plus, Sparkles, UserCheck, Users, X } from "lucide-react";
 import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, GroupWorkPreview, GroupWorkReceipt, GroupWorkSource,
   ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
@@ -55,7 +55,7 @@ export function useGroupWork(link: HostLink, id: string, picker: boolean) {
 }
 
 type Context = { link: HostLink; groupId: string; bots: readonly StudioBot[]; onSent(receipt: GroupWorkReceipt): void; onClose(): void;
-  policy?:import("@amo-studio/protocol").GroupPolicy;permissions?:import("@amo-studio/protocol").LibraryProject[] };
+  policy?:import("@amo-studio/protocol").GroupPolicy;permissions?:import("@amo-studio/protocol").GroupProject[] };
 function Once({checked,change}:{checked:boolean;change(flag:boolean):void}){
   return <label className="gp-once"><input type="checkbox" checked={checked} onChange={e=>change(e.target.checked)}/>仅这次由机器人执行，仍受项目和执行卡权限限制</label>;
 }
@@ -70,7 +70,7 @@ function Person({ id, name, bots, profiles }: { id?: string; name?: string; bots
 }
 
 export function GroupReview({ link, task, tasks, profiles, project, onOpen, onClose }: {
-  link: HostLink; task: Task; tasks: readonly Task[]; profiles: readonly ModelProfile[]; project: string; onOpen(id: string): void; onClose(): void;
+  link: HostLink; task: Task; tasks: readonly Task[]; profiles: readonly ModelProfile[]; project: string; onOpen(id: string, sessionId?: string): void; onClose(): void;
 }) {
   const delivery = useRootDelivery(link, task, tasks, true, true);
   return <RootDeliveryReviewDialog link={link} task={task} tasks={tasks} delivery={delivery} workspaceName={project}
@@ -233,7 +233,8 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const [title, rename] = useState("");
   const [text, write] = useState(source.replyId ? ctx.policy&&source.request&&source.request.length<=6000?source.request:"" : source.text.slice(0, 6000));
   const [coordination, setCoordination] = useState(source.coordination);
-  const [tree, checkout] = useState(true);
+  const [selection, checkout] = useState<boolean>();
+  const tree = selection ?? (kind === "local" || homeWorkLocation(text, true).useWorktree);
   const [review, confirm] = useState<{ draft: GroupWorkDraft; plan: GroupWorkPreview }>();
   const [busy, block] = useState(false), locked = useRef(false);
   const [error, fail] = useState("");
@@ -294,7 +295,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{review.plan.project}</span>
           <span className="gw-meta-chip">{!creating ? "追加到原任务" : kind === "execute" ? "成员独立做" : kind === "local" ? "本地主控" : "成员带队"}</span>
           {review.draft.coordination && <span className="gw-meta-chip">{review.draft.coordination === "relay" ? "顺序接力" : "协作分工"} · 最多自动退回一次</span>}
-          {creating && <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{kind === "execute" || !tree ? "原项目目录" : "独立工作树"}</span>}
+          {creating && <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{(kind === "execute" ? review.plan.useWorktree : tree) ? "独立工作树" : "原项目目录"}</span>}
         </div>
         <strong className="gw-review-title">{review.plan.title}</strong>
         <div className="gw-review-assignee">

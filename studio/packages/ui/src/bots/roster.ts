@@ -63,9 +63,13 @@ export function newBotDraft(profiles: readonly ModelProfile[]): BotInput {
   return { name: "", purpose: "", memory: "", profileId: botProfiles(profiles)[0]?.id ?? "", workspaceId: null, enabled: true };
 }
 
+export function botChatKind(chat: Session, homeSessionId: string | null) {
+  return chat.id === homeSessionId ? "主聊天" : chat.title === "主聊天" ? "原主聊天" : "临时聊天";
+}
+
 export function botChatName(chat: Session, homeSessionId: string | null): string {
-  if (chat.id === homeSessionId) return "主聊天";
-  return chat.title === "主聊天" ? "原主聊天" : chat.title || "未命名聊天";
+  const kind = botChatKind(chat, homeSessionId);
+  return kind === "临时聊天" ? chat.title || "未命名聊天" : kind;
 }
 
 /** The sidebar and Focus show the same completed, unread Bot home replies. */

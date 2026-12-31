@@ -5,8 +5,6 @@ import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { Modal } from "../lib/Modal.js";
 import { BotDialogHeader } from "./BotDialogHeader.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
-import { useLiveResource } from "../host/live.js";
-import { LibraryEntryPoint } from "./BotLibrary.js";
 import { BotAvatar } from "./BotAvatar.js";
 
 export type BotEntity = { kind: "bot"; item: StudioBot } | { kind: "group"; item: BotGroup };
@@ -20,12 +18,6 @@ export function BotEntityDialog({ link, bots, edit, onClose, onDeleted }: { link
   const group = entity.kind === "group";
   const params = { id: entity.item.id };
   const noun = group ? "团队" : " Bot";
-  const check=edit.action==="delete"&&group;
-  const [impact,,reload]=useLiveResource<{messages:number;knowledge:number;skills:number;pending:number;summaries:string[]}|null>({
-    initial:null,reset:true,load:check?()=>call(link,"GET /api/bot-groups/:id/library-impact",params):null,
-    reloadOn:e=>e.type==="bot-library.changed"||e.type==="bot-group-posts.changed"&&e.groupId===params.id,
-    onError:()=>setError("暂时无法读取团队影响范围。"),
-  },[link.url,link.token,params.id,check]);
 
   async function apply(action: "rename" | "delete") {
     if (busy) return;
@@ -48,18 +40,9 @@ export function BotEntityDialog({ link, bots, edit, onClose, onDeleted }: { link
   if (edit.action === "members") return <BotGroupDialog link={link} bots={bots} group={edit.entity.item} onClose={onClose} onSaved={onClose} />;
 
   const problem = error && <p className="form-error" role="alert">{error}</p>;
-  if (edit.action === "delete") return <ConfirmDialog title={`删除${noun}`} action="删除" danger busy={busy} actionDisabled={group&&!impact} onCancel={onClose} onConfirm={() => void apply("delete")}>
-    {entity.kind==="group"?<>
-      <p>将删除「{entity.item.name}」及其群聊记录。成员各自的会话可从 Bot 聊天记录查看。</p>
-      {impact?<div className="gp-impact">
-        <p>将删除 · {impact.messages} 条消息及相关回复，群设置一并清除。</p>
-        <p>独立保留 · 已从本群整理 {impact.knowledge} 条知识、{impact.skills} 项技能，其中 {impact.pending} 项待确认。</p>
-        {impact.summaries.length>0&&<details open><summary>尚未单独保存的讨论（最近 4 条）</summary>
-          <ul>{impact.summaries.map((s,i)=><li key={i}>{s}</li>)}</ul>
-          请先取消删除，回到原消息整理需要保留的结论。</details>}
-        {!!(impact.knowledge+impact.skills)&&<LibraryEntryPoint link={link}/>}
-      </div>:error?<button className="link-btn" type="button" onClick={()=>{setError("");reload();}}>重试</button>:<p>正在核对资料和讨论…</p>}
-    </>:<p>将删除 <BotAvatar botId={null} name={entity.item.name} avatar={entity.item.avatar} size={20}/> {entity.item.name} 的配置和记忆，并从团队中移除。已保存的知识、技能及其他成员的分配保留。历史回复仍可查看。</p>}
+  if (edit.action === "delete") return <ConfirmDialog title={`删除${noun}`} action="删除" danger busy={busy} onCancel={onClose} onConfirm={() => void apply("delete")}>
+    {entity.kind === "group" ? <p>将删除「{entity.item.name}」及群聊记录。成员的会话和记忆会保留。</p>
+      : <p>将删除 <BotAvatar botId={null} name={entity.item.name} avatar={entity.item.avatar} size={20}/> {entity.item.name} 的配置和记忆，并从团队中移除。历史回复仍可查看。</p>}
     {problem}
   </ConfirmDialog>;
 

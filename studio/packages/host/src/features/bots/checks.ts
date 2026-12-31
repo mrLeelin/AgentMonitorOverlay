@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { CHECK_MODES, CHECK_TRIGGERS, acceptsBotMessages, type CheckBoard, type CheckRule, type CheckTrigger, type HostEvent, type Task, type WorkCheck } from "@amo-studio/protocol";
+import { CHECK_MODES, CHECK_TRIGGERS, acceptsBotMessages, homeWorkLocation, type CheckBoard, type CheckRule, type CheckTrigger, type HostEvent, type Task, type WorkCheck } from "@amo-studio/protocol";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import type { FeatureHost } from "../../core/feature.js";
@@ -386,7 +386,7 @@ export class BotChecks {
         const { doc, e } = verify();
         e.executionTaskId = created.id;
         this.write(taskId, doc);
-      }, verify);
+      }, verify, { kind: "check", readOnly: entry.mode === "propose" || homeWorkLocation(entry.proposal!, false).readOnly });
       const doc = this.read(taskId);
       const e = doc.events.find(x => x.id === entry.id);
       if (e?.dispatch === "queued") {

@@ -1,4 +1,5 @@
-import { unlinkSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { project as gitProject } from "../support/bot-lead-local.js";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { TINY_PNG_BASE64 } from "@amo-studio/testkit";
@@ -22,7 +23,8 @@ async function exerciseRecovery(repair: boolean) {
   let topicId: string;
   let imageId: string;
   try {
-    const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Jellybean") });
+    const project = repair ? await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Jellybean") }) : await gitProject(studio, "Jellybean");
+    if (!repair) writeFileSync(join(project.path, "sample.txt"), "不要在原目录重试");
     const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "页面助理", purpose: "核对界面并整理清单。", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true });
     topicId = (await studio.api<{ id: string }>("POST", "/api/topics", { title: "库存界面", workspaceIds: [project.id] })).id;
     const readBoard = () => studio.api<BotWorkBoard>("GET", `/api/bots/${bot.id}/work`);
@@ -37,6 +39,7 @@ async function exerciseRecovery(repair: boolean) {
     await chip.click();
     const picker = page.getByRole("dialog", { name: "创建任务" });
     await picker.getByRole("button", { name: /库存界面/ }).click();
+    if (!repair) await page.getByRole("checkbox", { name: "创建独立工作树" }).check();
     await composer.fill(longCommission);
     await page.getByTestId("attach-input").setInputFiles({ name: "参考图.png", mimeType: "image/png", buffer: Buffer.from(TINY_PNG_BASE64, "base64") });
     await expect(page.locator(".resource-image")).toHaveAttribute("data-state", "ready");
@@ -105,6 +108,10 @@ async function exerciseRecovery(repair: boolean) {
     const sessions = () => state2().then(s => s.sessions.filter(x => x.taskId === taskId && !x.archivedAt));
     await expect.poll(async () => (await sessions()).length, { timeout: 30_000 }).toBe(1);
     const session = (await sessions())[0]!;
+    if (!repair) {
+      expect(session.cwd).toBeTruthy();
+      expect(readFileSync(join(session.cwd!, "sample.txt"), "utf8")).toMatch(/^lark\r?\ntern/);
+    }
     const items = await studio2.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
     const input = items.find(i => i.type === "user" && !i.delivery);
     if (input?.type !== "user") throw new Error("未收到委托");

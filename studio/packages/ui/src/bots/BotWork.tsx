@@ -12,7 +12,8 @@ import { BotAvatar } from "./BotAvatar.js";
 import { WorkThread, RunClock, WorkControls, WorkProgress, CommissionRetry, OriginalWork, commissionText, PresentedDeliveries } from "./WorkThread.js";
 import { Markdown } from "../lib/markdown.js";
 import { finished as closed, personal, roleText, stepText, unreadReport as unread, workGroup, workSections } from "./workDisplay.js";
-import { Outcomes } from "./Outcomes.js";
+import { DeliveryReport } from "../task/DeliveryInbox.js";
+import { ContinueDelivery } from "../task/ContinueDelivery.js";
 import { useCheckSummary, WorkChecks } from "./WorkChecks.js";
 import { useAutomationAccess } from "./automationAccess.js";
 import { removeWatch, useWatches } from "./localWatches.js";
@@ -41,10 +42,16 @@ export function useBotWork(link: HostLink, id: string, enabled = true, search?: 
       e.type === "workspace.removed" || e.type === "task.upserted" || e.type === "topic.upserted" || e.type === "data.purged" ||
       (e.type === "session.upserted" && !!e.session.taskId && resource.board?.cards.some(c => c.taskId === e.session.taskId) === true),
   }, [scope]);
+  useEffect(() => {
+    const deadlines=resource.board?.cards.flatMap(c=>c.commission?.startingUntil ? [Date.parse(c.commission.startingUntil)] : []) ?? [];
+    if (!deadlines.length || resource.scope!==scope) return;
+    const timer=setTimeout(reload,Math.max(500,Math.min(...deadlines)-Date.now()+100));
+    return ()=>clearTimeout(timer);
+  },[resource,scope,reload]);
   return { board: resource.scope === scope ? resource.board : undefined, error: resource.scope === scope ? resource.error : undefined, reload };
 }
 type Work = ReturnType<typeof useBotWork>;
-type Props = { link: HostLink; bot: StudioBot; work: Work; online?: boolean; sessionId?: string; items?: readonly BotItem[]; onOpen(id: string): void };
+type Props = { link: HostLink; bot: StudioBot; work: Work; online?: boolean; sessionId?: string; items?: readonly BotItem[]; onOpen(id: string, sessionId?: string): void };
 
 export function workStatus(board?: BotWorkBoard) {
   if (!board) return "";
@@ -75,7 +82,7 @@ export function BotWorkReport({ bot, link, work, sessionId, onOpen, onList }: Pr
       <strong><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={16}/> {bot.name} · {card.title}</strong>
       <span>{card.follow.report}</span>
     </button>
-    {card.evidence && <Outcomes link={link} taskId={card.taskId} resultId={card.evidence.id}/>}
+
     <button className="link-btn" type="button" onClick={() => onList(card.taskId)}>{delivery ? "工作清单" : "查看提醒"}{reports.length > 1 ? ` (${reports.length})` : ""}</button>
     <button type="button" aria-label={delivery ? "标记汇报已读" : "标记提醒已读"} title="标记已读" onClick={() => {
       void call(link, "POST /api/bots/:id/work/:followId/action", { id: bot.id, followId: card.follow!.id }, { action: "seen" })
@@ -86,6 +93,8 @@ export function BotWorkReport({ bot, link, work, sessionId, onOpen, onList }: Pr
 
 export function BotWorkList(props: Props & { station?: boolean; directory: LeadDirectory; focus?: { taskId: string } | { mode: "find" } }) {
   const details = useContext(WorkThread);
+  const [chosen, choose] = useState<{ taskId: string; id: string; project: string }>();
+  const task = chosen && props.directory.tasks.find(t => t.id === chosen.taskId && !t.archivedAt && !t.remote);
   const { work, bot, link, sessionId, onOpen, items = [], directory, focus } = props;
   const { checks } = useAutomationAccess(link);
   const summary = useCheckSummary(link, bot.id, checks);
@@ -181,12 +190,12 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
           <span>已核对 {card.checklist.completed}/{card.checklist.total} 项</span>
           {card.checklist.next && <p>下一项 · {card.checklist.next}</p>}
         </div>}
-        {card.replyPreview && <div>原任务回复<Markdown source={card.replyPreview}/></div>}
+        {!card.evidence && card.replyPreview && <div>原任务回复<Markdown source={card.replyPreview}/></div>}
         {card.latestNote && <p>进度记录 · {relativeTime(card.latestNote.createdAt)}<br/>{card.latestNote.text}</p>}
         {card.prerequisite && <p>前置交付 · <button type="button" className="link-btn" onClick={() => onOpen(card.prerequisite!.taskId)}>{card.prerequisite.title}</button>
           {!card.prerequisite.current && <strong> · 验收依据已变化，请复核</strong>}</p>}
         {card.decision && <p><strong>{card.status} · {card.decision.question}</strong></p>}
-        {card.evidence && <div><Markdown source={card.evidence.summary}/><Outcomes link={link} taskId={card.taskId} resultId={card.evidence.id}/></div>}
+
         {details && <OriginalWork details={details} card={card}/>}
         {card.commission && card.commission.state !== "delivered" && <p><strong>{shown}</strong>
           {card.commission.error && <><br />{card.commission.error}</>}
@@ -196,14 +205,17 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
           <button type="button" className="link-btn" title="不影响原任务" disabled={busy} onClick={() => act(f, "stop")}>{f.afterAcceptance ? "取消续办和提醒" : "取消提醒"}</button></div>}
         {f?.state === "notified" && <div className="employee-follow">{f.reportedAt && relativeTime(f.reportedAt)}{f.invalid ? "已失效" : f.delivery ? "汇报" : "提醒"}{!(f.delivery && (card.evidence || card.replyPreview)) && <Markdown source={f.report ?? ""}/>}
           {f.continuedTaskId && <button className="link-btn" type="button" onClick={() => onOpen(f.continuedTaskId!)}>后续任务</button>}
-          {!f.seen && <button className="link-btn" type="button" disabled={busy} onClick={() => act(f, "seen")}>已读</button>}</div>}
+          {!f.seen && <button className="link-btn" type="button" disabled={busy} onClick={() => act(f, "seen")}>标为已读</button>}</div>}
         <div className="employee-actions">
-          <button type="button" className="link-btn" onClick={() => onOpen(card.taskId)}>{card.decision?.recipient === "person" ? "去回答" : card.evidence ? "查看交付" : "打开原任务"}<ArrowUpRight size={13}/></button>
+          {card.evidence && !directory.tasks.find(t => t.id === card.taskId)?.managerTaskId && <button type="button" className="link-btn" onClick={() => choose({ taskId: card.taskId, id: card.evidence!.id, project: card.project ?? "" })}>查看交付</button>}
+          {card.evidence && closed(card) && !directory.tasks.find(t => t.id === card.taskId)?.managerTaskId ?
+            <ContinueDelivery link={link} taskId={card.taskId} resultId={card.evidence.id} open={onOpen}/> :
+            <button type="button" className="link-btn" onClick={() => onOpen(card.taskId)}>{card.decision?.recipient === "person" ? "去回答" : "打开原任务"}<ArrowUpRight size={13}/></button>}
 
           {details && mode === "list" && <CommissionRetry card={card} details={details}/>}
           {details && mode === "list" && <WorkControls card={card} details={details}/>}
         </div>
-        {checks && !!card.roles.length && !(mode === "alerts" && rules.some(r => r.taskId === card.taskId)) && <details className="employee-refollow">
+        {checks && !!card.roles.length && mode !== "alerts" && rules.some(r => r.taskId === card.taskId) && <details className="employee-refollow">
           <summary>自动工作与检查记录</summary>
           <WorkChecks link={link} botId={bot.id} bot={bot.name} avatar={bot.avatar} taskId={card.taskId} title={card.title} project={card.project} onOpen={onOpen}/>
         </details>}
@@ -216,6 +228,8 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
   };
   const loading = !results.board && !results.error;
   return <section className="employee-work" aria-label="机器人工作清单">
+    {chosen && task && <DeliveryReport key={chosen.id} row={chosen} task={task} props={{ link, tasks: directory.tasks, profiles: directory.profiles, onOpen }} close={() => { choose(undefined); work.reload(); }}/>}
+    {chosen && !task && <p role="alert">原任务不在当前清单，请重新查找。</p>}
     <div className="employee-head">
       <h3><BriefcaseBusiness size={15}/>{mode === "list" ? "工作清单" : mode === "alerts" ? "提醒与自动工作" : "查找原任务"}</h3>
       {mode === "alerts" && checks && <WorkChecks link={link} botId={bot.id} bot={bot.name} avatar={bot.avatar} onOpen={onOpen}/>}
@@ -223,7 +237,7 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
         <button className="employee-op" type="button" onClick={() => navigate("find")}><Search size={13}/>找任务</button>
       : <button type="button" className="employee-op" aria-label="返回工作清单" disabled={busy} onClick={() => navigate("list")}><X size={15}/>返回</button>}
     </div>
-    {mode === "list" &&
+    {mode === "list" && !!(notices.length || watches.length || rules.length || pendingKeys.size || recoveredKeys.size) &&
       <button type="button" className="employee-op employee-notices" onClick={() => navigate("alerts")}><Bell size={14}/>提醒与自动工作
         {activeReminders > 0 && ` · ${activeReminders} 项提醒`}
         {notices.some(c => c.follow?.state === "watching" && c.follow.afterAcceptance) && " · 有已授权续办"}

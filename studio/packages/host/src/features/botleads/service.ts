@@ -1,4 +1,7 @@
 import { CONTACT_KEY, contactFromLead, personalChatContact, rememberContact } from "../../store/responsibility.js";
+import { homeWorkLocation } from "@amo-studio/protocol";
+import { readTaskExecutionRecord, saveTaskExecutionSetting } from "../../store/execution-policy.js";
+import { registerBotDelivery } from "../checkout/bot-delivery-state.js";
 import { PendingWork } from "../../core/lifecycle.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
@@ -42,6 +45,7 @@ type AppointmentSnapshot = BotLeadConfigSnapshot & { pendingDefaults?: Pick<Mode
 
 export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases" | "sessions" | "tasks" | "topics" | "taskPlans"> {
   openingRoleCard?: (task: Task, term: BotLeadTerm) => string;
+  orderResume?: (session: Session) => { messageId: Id; text: string } | undefined;
   private get records(): BotLeadStore { return new BotLeadStore(this.store); }
   private get legacy(): LegacyLeadTrees { return new LegacyLeadTrees(this.host); }
   private timer: NodeJS.Timeout | undefined;
@@ -390,7 +394,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       this.f.bots.work.assertProject(botId, proposal.workspaceId);
     }
     const receipt = this.appoint({ operationId, source: { kind: "bot-proposal", proposalId: proposal.id }, intent: "create", botId, workspaceId: proposal.workspaceId,
-      title: proposal.topicTitle, description: proposal.goal, topic: { topicTitle: proposal.topicTitle }, ...(proposal.useWorktree ? {} : { useWorktree: false }) });
+      title: proposal.topicTitle, description: proposal.goal, topic: { topicTitle: proposal.topicTitle }, useWorktree: proposal.useWorktree });
     if (!receipt.topicId) throw new HostError("conflict", "专题还没建好，请稍后再试。");
     return proposals.accepted(botId, proposal.id, { taskId: receipt.taskId, topicId: receipt.topicId });
   }
@@ -493,11 +497,20 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
         const entry = chat ? { kind: "bot" as const, id: botId, sessionId: chat.sessionId ?? undefined } : contactFromLead(this.store, provenance, botId, task);
         if (entry) rememberContact(this.store, task.id, entry);
+        // Group handoffs can quote older read-only instructions. Their binder applies only the person's current choice.
+        const readOnly = (chat || input.source.kind === "bot-proposal" || input.sourceUse === "new-goal") &&
+          homeWorkLocation(input.firstMessage ?? input.description ?? input.title, true).readOnly;
+        if (readOnly && (chat || input.source.kind === "bot-proposal"))
+          saveTaskExecutionSetting(this.store, task, { choice: "read-only", includeChildren: true });
         if (chat?.sessionId) this.f.bots.work.recordManualLead(botId, chat.sessionId, task);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
         if (!planeJobId) {
           if (registerTree) registerTree(task.id);
-          else this.f.taskPlans.worktrees.startLeadTree(task.id, input.useWorktree !== false);
+          // appointmentInput intentionally normalizes true for operation replay only.
+          else if (!this.f.taskPlans.worktrees.startLeadTree(task.id, input.useWorktree !== false) && (raw as { useWorktree?: boolean }).useWorktree === true)
+            throw new HostError("conflict", "项目没有可用的 Git 基准，未在原目录开工。");
+          if (this.f.taskPlans.worktrees.hasLeadTree(task.id, task.workspaceId) && !readOnly && readTaskExecutionRecord(this.store, task.id)?.mode !== "read-only")
+            registerBotDelivery(this.store, task.id);
         }
         if (input.start === false) this.records.setRunState(term.termId, "paused", "任务已放进待办，等待手动启动主控。");
         const result: BotLeadOperationReceipt = { operationId, action: "create", taskId: task.id, topicId: topic.id, state: this.state(task, this.currentTerm(task.id), null)! };
@@ -521,7 +534,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     const fingerprint = leadFingerprint({ ...input, taskId, planeJobId });
     const task = this.requireTask(taskId);
     let stop: Id | undefined;
-    let resume: Id | undefined;
+    let resumeAction: BotLeadTaskView["resumeAction"];
     let retry: { sessionId: Id; messageId: Id; term: BotLeadTerm } | undefined;
     let archived: Session[] = [];
     const view = this.host.transaction(() => {
@@ -565,7 +578,17 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
           if (candidate && leadSessionShape(this.store, candidate, term) && (candidate.status !== "error" || canRetryFirst)) {
             this.records.setRunState(term.termId, "starting");
             this.records.bindSession(term.termId, candidate.id);
-            resume = candidate.id;
+            // Both the desktop event and the operation receipt project inbox pauses, even for an idle term.
+            const inbox = this.f.sessions.inbox;
+            inbox.resume(candidate.id);
+            if (input.action === "resume" && term.source.kind === "plane") {
+              // A pending user message takes precedence over a generic continuation, including one awaiting inbox insertion.
+              const pending = inbox.held(candidate.id).length > 0 || inbox.isDispatching(candidate.id) ||
+                this.records.deliveries(taskId).some(delivery => matchesLeadTerm(delivery.term, term));
+              const next = !pending && !input.draftPending && this.orderResume?.(candidate);
+              if (next) inbox.stageOrderResume(candidate, next);
+              resumeAction = next ? "continue" : pending ? "queued" : "receive";
+            }
             if (input.action === "retry-start" && canRetryFirst) retry = { sessionId: candidate.id, messageId: first.id, term };
           } else {
             if (candidate && candidate.taskId === task.id && !candidate.archivedAt) {
@@ -578,11 +601,11 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       }
       this.changed(task.id);
       const result = this.taskView(task.id);
+      if (resumeAction) result.resumeAction = resumeAction;
       this.records.finishControl(input.operationId, taskId, result);
       return result;
     });
     if (stop) void this.f.sessions.interrupt(stop).catch((error: unknown) => this.log(`lead pause: ${String(error)}`));
-    if (resume) this.f.sessions.inbox.resume(resume);
     if (retry) this.retryInitialDelivery(retry);
     if (archived.length) void this.runtime.finishArchive?.(archived).catch((error: unknown) => this.log(`lead archive: ${String(error)}`));
     this.schedule();
@@ -910,7 +933,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       const old = before.filter((s) => !s.parentId).flatMap((s) => this.store.archiveSubtree(s.id));
       for (const session of old) this.publish({ type: "session.upserted", session });
       const previous = this.currentTerm(task.id);
-      // A plain task becoming a top lead records its tree policy (2026-12-02); a lead that already ran keeps its layout (decision C).
+      // A change of responsibility must not change the files that were handed off.
       const newLead = !previous && !task.lead && !upgrade.replaces && !upgrade.managerTaskId;
       if (previous) this.records.end(previous.termId);
       else {
@@ -921,7 +944,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       const term = this.install(task.id, upgrade.botId, upgrade.snapshot, upgrade.source, text, entry.id, previous?.botId);
       const itemId = transferRootOrder(this.store, task.id, term.botId);
       if (itemId !== undefined) this.publish({ type: "plane.bot.changed", itemId, taskId: null, rootTaskId: task.id });
-      if (newLead) this.f.taskPlans.worktrees.startLeadTree(task.id, upgrade.useWorktree !== false);
+      if (newLead) this.f.taskPlans.worktrees.inheritLeadWorkspace(task.id, task.id, before);
       if (previous) {
         const oldLaunch = this.records.launch(previous.termId).operationId;
         const oldFirst = oldLaunch ? this.records.operation(oldLaunch)?.delivery?.messageId : undefined;

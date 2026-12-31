@@ -50,9 +50,9 @@ it("keeps the assigned Bot's own mode across projects and default changes", () =
 it("binds confirmation to current project limits and revokes each type independently across projects", async () => {
   const { host, work, bot, a, b, configure, store } = fixture();
   const chat = await host.bots.home(bot.id);
-  const draft = (workspaceId: string, text: string) => ({ sessionId: chat.id, workspaceId, operationId: crypto.randomUUID(), text });
+  const draft = (workspaceId: string, text: string) => ({ sessionId: chat.id, workspaceId, operationId: crypto.randomUUID(), text, useWorktree: false });
   const appoint: Parameters<typeof work.dispatchHome>[2] = (input, record) => host.transaction(() => {
-    const receipt = host.botLeads.appoint({ ...input, useWorktree: false });
+    const receipt = host.botLeads.appoint(input);
     record(receipt);
     return receipt;
   });
@@ -85,7 +85,7 @@ it("does not restart a failed commission after revocation, even after a new gran
   const { host, work, bot, a } = fixture();
   const chat = await host.bots.home(bot.id);
   const send = (text: string) => {
-    const draft = { sessionId: chat.id, workspaceId: a.id, operationId: crypto.randomUUID(), text };
+    const draft = { sessionId: chat.id, workspaceId: a.id, operationId: crypto.randomUUID(), text, useWorktree: false };
     const plan = work.homePreview(bot.id, draft);
     expect(plan.confirmation).toBe(true);
     return work.dispatchHome(bot.id, { ...draft, action: "execute", revision: plan.revision, confirm: true }, () => { throw new Error("unexpected lead"); });

@@ -89,6 +89,7 @@ test("adds shared and project skills and shows a cached plugin as unavailable", 
     await skills.locator("summary").click();
     await expect(skills).toContainText("所有机器人共有 · 1");
     await expect(skills).toContainText("此机器人专用 · 1");
+    await expect(skills.getByRole("button",{name:/^(知识库|技能库)$/})).toHaveCount(0);
     await expect(skills).toContainText("默认项目和渠道可用 2 项");
     await expect(skills).toContainText("文档检索");
     await expect(skills).toContainText("项目提交规范");

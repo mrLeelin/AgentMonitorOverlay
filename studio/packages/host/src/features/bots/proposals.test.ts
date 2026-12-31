@@ -24,7 +24,8 @@ it("files a proposal once per operationId, keeps it fixed, and lets the person s
     // A retry with the same content returns the record; other content under the same operationId is refused.
     expect(proposals.add("bot-a", "s-1", undefined, fields, now + 1000)).toMatchObject({ repeated: true, proposal: { id: first.proposal.id } });
     expect(() => proposals.add("bot-a", "s-1", undefined, proposals.fields(raw("login", { goal: "别的目标" }), workspace), now)).toThrow(/换一个 operationId/);
-    expect(proposals.fields(raw("folder", { useWorktree: false }), workspace).useWorktree).toBe(false);
+    expect(proposals.fields(raw("folder", { useWorktree: false }), workspace).useWorktree).toBe(true);
+    expect(proposals.fields(raw("audit", { goal: "只读检查登录流程", useWorktree: true }), workspace).useWorktree).toBe(false);
     expect(() => proposals.fields(raw("bad id!"), workspace)).toThrow(/operationId/);
     expect(() => proposals.fields(raw("multi", { topicTitle: "两行\n标题" }), workspace)).toThrow(/专题名/);
     expect(() => proposals.fields(raw("empty", { split: " " }), workspace)).toThrow(/拆分思路/);

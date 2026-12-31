@@ -1,21 +1,22 @@
-import { useState } from "react";
-import { acceptsBotMessages, supportsIsolatedReply, type BotGroup, type BotGroupPost, type GroupPolicy, type GroupPostInput, type LibraryProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
-import { BookOpen, ChevronDown, UserPlus } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { acceptsBotMessages, supportsIsolatedReply, type BotGroup, type BotGroupPost, type GroupPolicy, type GroupPostInput, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { ChevronDown, Ellipsis, ListChecks, MessageCircle, UserPlus } from "lucide-react";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Modal } from "../lib/Modal.js";
+import { ActionMenu } from "../lib/ActionMenu.js";
 import { showError } from "../lib/toast.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { LibraryDialog } from "./BotLibrary.js";
 import { groupMembers, useBotGroups } from "./roster.js";
 import "./groupPolicy.css";
 
-type Info={link:HostLink;group:BotGroup;projects:LibraryProject[]};
+type Info={link:HostLink;group:BotGroup;projects:GroupProject[]};
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
-export function useLibraryProjects(link:HostLink,active:boolean) {
-  return useLiveResource<LibraryProject[]|null>({
-    initial:null, reset:true, load:active?()=>call(link,"GET /api/bot-library/projects"):null,
-    reloadOn:e=>["workspace.upserted","workspace.removed","bot-library.changed","data.purged","settings.updated"].includes(e.type),
+export function useGroupProjects(link:HostLink,active:boolean) {
+  return useLiveResource<GroupProject[]|null>({
+    initial:null, reset:true, load:active?()=>call(link,"GET /api/bot-groups/projects/list"):null,
+    reloadOn:e=>["workspace.upserted","workspace.removed","data.purged","settings.updated"].includes(e.type),
     onError:e=>showError(message(e)),
   },[link.url,link.token,active])[0];
 }
@@ -70,8 +71,8 @@ export function GroupPolicyPanel({link,group,projects,enabled,loading}:Info&{ena
           {missing&&<option disabled value={draft.workspaceId}>{loading?"正在加载…":"项目不可用"}</option>}
           {projects.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
         </select></label>}
-      {enabled && draft.mode==="direct" && <small>明确交办时，发送按钮会显示「发送并开工」。只想听建议时可说「先讨论」。</small>}
-      {enabled && draft.mode==="plan" && <small>先讨论方案。确认后发「按这版做」，团队会在独立工作树中开工。</small>}
+      {enabled && draft.mode==="direct" && <small>查看主要目录会直接返回结果。明确要求修改项目时，点击「确认开工」即可执行。</small>}
+      {enabled && draft.mode==="plan" && <small>修改项目先讨论方案，选定方案后点击「确认开工」。只读查看主要目录无需确认。</small>}
       {!!stale&&!busy&&<small role="alert">群设置已变更，请取消后重新调整。</small>}
       <div className="gp-actions">
         <button type="button" className="btn-ghost small" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
@@ -81,49 +82,52 @@ export function GroupPolicyPanel({link,group,projects,enabled,loading}:Info&{ena
   </section>;
 }
 
-type PostProps=Info&{root:BotGroupPost;answer?:string;bots:readonly StudioBot[];profiles:readonly ModelProfile[];enabled:boolean;send(payload:GroupPostInput):Promise<void>;reload():void;original?:BotGroupPost};
-export function PostTools(props:PostProps) {
-  const {link,group,projects,root,answer,enabled,original}=props;
-  const [library,open]=useState<Parameters<typeof LibraryDialog>[0]["initial"]>();
+export type PostProps=Info&{root:BotGroupPost;bots:readonly StudioBot[];profiles:readonly ModelProfile[];enabled:boolean;send(payload:GroupPostInput):Promise<void>;reload():void;original?:BotGroupPost};
+export function PostTools(props:PostProps & {answer?:string;adopt?():void;resume?():void;panel?(menu?:ReactNode):ReactNode}) {
+  const {link,group,projects,root,answer,enabled,original,adopt,resume,panel}=props;
   const [inviting,invite]=useState(false);
   const [busy,block]=useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [at,setAt] = useState<{x:number;y:number}>();
   const scope=root.scope;
-  if(!scope)return null;
+  if(!scope)return panel?.();
   const project=projects.find(w=>w.id===scope.workspaceId);
   const guest=scope.invite;
-  const seed={text:(answer||root.text).slice(0,32000),source:group.name+" · "+(answer?"讨论汇总":"本人消息"),origin:{groupId:group.id,postId:root.id}};
   const source=original?.text;
-  const refs=scope.references??[];
   async function revoke(){
     block(true);
     try{await call(link,"POST /api/bot-groups/:id/posts/:postId/revoke",{id:group.id,postId:root.id});props.reload();}
     catch(e){showError(message(e));}finally{block(false);}
   }
-  return <div className="gp-context">
-    <span>{scope.workspaceId?"用于 "+(project?.name??"原项目（不可用）"):"通用讨论"}</span>
+  const showScope = !project || project.id!==group.policy?.workspaceId || !!scope.batch || !!guest;
+  const canInvite = enabled && !!group.policy && !guest;
+  const more = !guest && (resume || adopt || canInvite) && <button ref={trigger} type="button" className="bot-icon-button gp-more" aria-label="更多群消息操作" title="更多群消息操作" aria-haspopup="menu" aria-expanded={!!at}
+    onClick={event=>{
+      const rect=event.currentTarget.getBoundingClientRect();
+      setAt(at ? undefined : {x:rect.right,y:rect.bottom+4});
+    }}><Ellipsis size={16}/></button>;
+  return <>
+    {panel ? panel(more) : more}
+    {at && more && createPortal(<ActionMenu label="更多群消息操作" at={at} trigger={trigger.current ?? undefined} alignEnd focus
+      onClose={()=>{setAt(undefined);trigger.current?.focus({preventScroll:true});}}
+      groups={[
+        [resume && {label:"继续讨论",icon:<MessageCircle size={15}/>,run:resume},
+          adopt && {label:"预览交办",icon:<ListChecks size={15}/>,run:adopt},
+          canInvite && {label:"邀请协作",icon:<UserPlus size={15}/>,run:()=>invite(true)}],
+      ]}/>,document.body)}
+    <div className="gp-context">
+    {showScope && <span>{scope.workspaceId?"用于 "+(project?.name??"原项目（不可用）"):"通用讨论"}</span>}
     {scope.batch&&<button type="button" className="link-btn" onClick={()=>{
       const batch=scope.batch!;
       const sibling=document.getElementById("gp-"+batch.id+"-"+((batch.index+1)%batch.count));
       if(sibling)sibling.scrollIntoView({block:"center"});else showError("其他项目的消息不在当前记录中。");
     }}>同次发送 · {scope.batch.index+1}/{scope.batch.count}　查看下一项</button>}
-    {scope.recordingIssue&&<span className="bl-warn">{scope.recordingIssue}</span>}
-    {guest?<><span title={source}>临时邀请 · {scope.revoked?"已撤销":answer?"已结束":"仅分享摘要"}</span>
+    {guest&&<><span title={source}>临时邀请 · {scope.revoked?"已撤销":answer?"已结束":"仅分享摘要"}</span>
       {source&&<button className="link-btn" type="button" onClick={()=>document.getElementById("gp-"+guest.postId)?.scrollIntoView({block:"center"})}>回到原消息</button>}
-      {!scope.revoked&&!answer&&!root.coordination?.stopped&&<button type="button" className="link-btn" disabled={busy} onClick={()=>void revoke()}>撤销邀请</button>}</>:
-      <>
-        {enabled&&group.policy&&<button type="button" className="link-btn" onClick={()=>invite(true)}><UserPlus size={13}/>邀请协作</button>}
-        <button type="button" className="link-btn" onClick={()=>open({kind:"knowledge",workspaceId:scope.workspaceId,entryId:scope.decisionId,seed:scope.decisionId?undefined:seed})}>
-          <BookOpen size={13}/>{scope.decisionId?"查看记录":"存入知识库"}</button>
-        {answer&&<button type="button" className="link-btn" onClick={()=>open({kind:"skill",workspaceId:scope.workspaceId,seed})}>提炼技能</button>}
-      </>}
-    {!!refs.length&&<details><summary>本次参考 · {refs.length}</summary>
-      {refs.map(r=><button key={r.id} type="button" className="link-btn" onClick={()=>open({kind:r.kind,workspaceId:r.workspaceId??undefined,entryId:r.id})}>
-        {r.kind==="knowledge"?"知识":"技能"} · {r.title} v{r.version} · {r.state==="conflict"?"冲突，未提供正文":"已选入摘要"}</button>)}
-      <small>显示讨论时的版本。打开查看当前内容和历史版本。</small>
-    </details>}
-    {inviting&&<Invite {...props} close={()=>invite(false)}/>}
-    {library&&<LibraryDialog link={link} initial={library} close={()=>open(undefined)}/>}
-  </div>;
+      {!scope.revoked&&!answer&&!root.coordination?.stopped&&<button type="button" className="link-btn" disabled={busy} onClick={()=>void revoke()}>撤销邀请</button>}</>}
+    </div>
+    {inviting&&canInvite&&<Invite {...props} close={()=>invite(false)}/>}
+  </>;
 }
 
 function Invite({link,group,projects,root,bots,profiles,send,close}:PostProps&{close():void}){
@@ -157,12 +161,12 @@ function Invite({link,group,projects,root,bots,profiles,send,close}:PostProps&{c
   }
   return <Modal portal className="gp-invite" label="邀请协作" busy={busy} onClose={close} closeOnBackdrop={false}>
     <h2>邀请协作</h2>
-    <p>{project?.name??(workspaceId?"原项目不可用":"通用讨论")} · 本次仅讨论。只发送下方摘要，不分享原文、群史、知识库或私聊。</p>
+    <p>{project?.name??(workspaceId?"原项目不可用":"通用讨论")} · 受邀成员仅参与本次讨论，只能看到下方分享的摘要。</p>
     {workspaceId&&!project&&<p className="form-error" role="alert">原项目已归档或不可访问，无法邀请。</p>}
     <select className="field" aria-label="选择其他团队" value={team} onChange={e=>{
       const g=groups.find(g=>g.id===e.target.value);choose(e.target.value);set(g?groupMembers(g,bots).filter(b=>!reason(b)).map(b=>b.id):[]);
     }}><option value="">单独邀请机器人</option>{groups.map(g=><option value={g.id} key={g.id}>{g.name}</option>)}</select>
-    <div className="bl-grid">{options.map(b=><label key={b.id} className="bl-person"><input type="checkbox" disabled={!!reason(b)||busy}
+    <div className="gp-invite-members">{options.map(b=><label key={b.id}><input type="checkbox" disabled={!!reason(b)||busy}
       checked={ids.includes(b.id)} onChange={e=>set(e.target.checked?[...ids,b.id]:ids.filter(id=>id!==b.id))}/><BotAvatar name={b.name} avatar={b.avatar} size={22} botId={null}/>{b.name}
       <small>{reason(b)||(host?.id===b.id?"汇总":"")}</small></label>)}
       {!options.length&&<small>没有其他可邀请的机器人。</small>}

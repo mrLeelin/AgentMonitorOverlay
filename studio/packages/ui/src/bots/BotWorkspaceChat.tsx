@@ -86,7 +86,7 @@ export function BotDraftHeader({ link, bot, state, onOpen, home = false, opening
   } }, state.profiles);
   return <BotChatHeader bot={bot} label={home ? "主聊天" : "临时聊天"} model={<TaskModelPill model={badge} />}>
     {/* A navigation request to the home chat must be consumed by the mounted session, not this loading page. */}
-    {!opening && <><ResponsibilityHub {...target} deliveryInbox={deliveries.available} />{deliveries.inbox}</>}
+    {!opening && <><ResponsibilityHub {...target} deliveries={deliveries.rows} deliveryInbox={deliveries.available} />{deliveries.inbox}</>}
   </BotChatHeader>;
 }
 
@@ -251,7 +251,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
         {preview.notice()}
         {!chain && !preview.prepared && !targets.recipients.length && <DispatchBar bot={bot} assignment={assignment} />}
         <div className="chat-input">
-          {chain ? <div className="composer-notice coordinated-message" role="status">发送后自动安排接力，前一步验收后再启动下一步。</div> : <RecipientNotice text={text} bots={availableBots} bound={targets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend} plain={() => void send()} />}
+          {!chain && <RecipientNotice text={text} bots={availableBots} bound={targets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend} plain={() => void send()} />}
           {targets.menu}
           <AttachmentInput ref={field} attach={attach} aria-label="聊天消息" placeholder={blocked || (assignment.active ? "输入任务要求，发送后创建任务" : `给 ${bot.name} 发消息`)} rows={2}
             disabled={disabled} value={text} onChange={writeDraft} onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
@@ -277,6 +277,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
           </div>
           <div className="chat-send-actions">
             <span className="composer-hint">{sending ? "正在发送…" : attach.uploading ? "图片上传中…" : attach.failed ? "请移除上传失败的图片" : ""}</span>
+            {chain && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力</small>}
             <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
               onPreview={preview.open} disabled={!canSend || preview.changed || (dispatchCount > 0 && !targets.requestText(text))}
               label={assignment.active ? "发送并创建任务" : "发送消息"} title={assignment.blocked ? "请先选择专题或项目" : assignment.active ? "发送并创建任务" : "发送消息"} />

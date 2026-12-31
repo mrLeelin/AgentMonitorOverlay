@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { BotHomeWorkPreview, Session, TaskResult } from "@amo-studio/protocol";
+import type { BotHomeWorkPreview, DeliveryTimelineEntry, Session, SessionItem, TaskResult } from "@amo-studio/protocol";
 import { createBot, firstSession, project, snapshot, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
@@ -28,13 +28,18 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     const header = page.getByTestId("thread-head");
     const left = header.locator(".thread-island-left"), right = header.locator(".thread-island-right");
     const inbox = right.getByTestId("delivery-inbox-trigger");
-    const card = page.getByTestId("delivery-chat-card").filter({ hasText: report.summary });
+    const card = page.locator(`[data-testid="delivery-chat-card"][data-result-id="${report.id}"]`);
     await expect(left).toContainText("主聊天");
     await expect(left.getByTestId("bot-chat-model").locator(".mark")).toBeVisible();
     await expect(left.locator(".task-model-effort")).toBeVisible();
     await expect(left.getByRole("button", { name: "打开小禾的机器人工位" })).toBeVisible();
     await expect(right.getByTestId("responsibility-open")).toBeVisible();
     await expect(card).toBeVisible({ timeout: 15000 });
+    await expect(card.locator(".dc-excerpt")).toHaveText(report.summary);
+    await expect(card).toContainText("桌面工具");
+    await expect(card).toContainText("商城系统");
+    await expect(card).toContainText("待验收");
+    await expect(card.getByTestId("root-delivery-quick-return")).toHaveCount(0);
     await expect(page.getByTestId("bot-chat-empty")).toHaveCount(0);
     await expect(inbox).toContainText("1");
     await expect(right.getByTestId("responsibility-open")).toHaveAccessibleName("责任链");
@@ -47,8 +52,14 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     await original.locator("summary").click();
     await screenshot(app, "studio", "bot-capsules-home", page);
     const dialog = page.getByTestId("root-delivery-review-dialog");
-    await card.getByRole("button", { name: "查看交付" }).click();
+    await card.locator(".dc-info strong").click();
     await expect(dialog).toContainText(report.summary);
+    const chapters = dialog.getByRole("navigation", { name: "交付章节" });
+    await expect(chapters.getByText("核验结果")).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: /版本对照.*仅 1 版/ })).toBeDisabled();
+    await dialog.getByRole("button",{ name:"增大字号" }).click();
+    await expect(dialog.locator(".delivery-size output")).toHaveText("16");
+    await screenshot(app,"studio","delivery-reader-chat-card",page);
     await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
     await expect(dialog).toHaveCount(0);
 
@@ -61,15 +72,32 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     await expect(inbox).toContainText("1");
     await inbox.click();
     const list = page.getByTestId("delivery-inbox-dialog");
+    await list.getByRole("searchbox", { name: "搜索交付" }).fill("不存在的交付");
+    await expect(list.getByTestId("delivery-inbox-item")).toHaveCount(0);
+    await list.getByRole("searchbox", { name: "搜索交付" }).fill(bot.name);
+    await list.getByRole("button", { name: "待验收", exact: true }).click();
     await expect(list.getByTestId("delivery-inbox-item")).toHaveCount(1);
     await screenshot(app, "studio", "bot-capsules-inbox", page);
     await list.getByTestId("delivery-inbox-item").click();
     await expect(dialog).toContainText(report.summary);
+    await expect(chapters.getByText("核验结果")).toBeVisible();
+    await expect(dialog.getByRole("button",{name:"增大字号"})).toBeVisible();
+    await screenshot(app,"studio","delivery-reader-inbox",page);
     await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
     if (await list.isVisible()) await page.keyboard.press("Escape");
     await expect(draft).toHaveText("请介绍一下配色。");
     expect(await chats()).toHaveLength(initial.length);
     await screenshot(app, "studio", "bot-capsules-draft", page);
+    await inbox.click();
+    await list.getByTestId("delivery-inbox-locate").press("Enter");
+    await expect(list).toHaveCount(0);
+    await expect(left).toContainText("主聊天");
+    await expect(card).toHaveClass(/md-flash/);
+    await expect(card).toBeInViewport();
+    await expect(dialog).toHaveCount(0);
+    await right.getByRole("button", { name: "新聊天", exact: true }).click();
+    await expect(draft).toHaveText("请介绍一下配色。");
+    expect(await chats()).toHaveLength(initial.length);
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     await expect.poll(async () => (await chats()).length).toBe(initial.length + 1);
     await expect(page.getByTestId("msg-agent").filter({ hasText: "请介绍一下配色。" }).first()).toBeVisible({ timeout: 20000 });
@@ -88,17 +116,75 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     await expect(left).toContainText("主聊天");
     await expect(card).toBeVisible();
     expect((await workflow(studio, taskId)).results.find(r => r.id === report.id)).toMatchObject({ state: "submitted" });
-    await card.getByRole("button", { name: "查看交付" }).click();
+    await card.getByRole("button", { name: /查看交付/ }).press("Enter");
     await dialog.getByTestId("root-delivery-modal-accept").click();
     await expect.poll(async () => (await workflow(studio, taskId)).results.find(r => r.id === report.id)).toMatchObject({
       state: "accepted", reviewedBy: "user",
     });
-    await expect(inbox).toHaveText("交付记录");
-    await expect(card).toContainText("已验收");
+    await expect(inbox).toHaveText("交付记录（1）");
+    await expect(card).toContainText(report.botDelivery ? "已采用" : "已验收");
     await expect(card.getByRole("button", { name: "退回修改" })).toHaveCount(0);
     await expect(page.locator(".bot-workspace-panel")).not.toContainText("项待验收", { timeout: 12000 });
     await expect(nav).not.toContainText("待验收", { timeout: 12000 });
     await expect(page.getByTestId("toast").filter({ hasText: "验收通过，任务已完成。" })).toHaveCount(0, { timeout: 12000 });
     await screenshot(app, "studio", "bot-capsules-accepted-light", page);
+  } finally { await studio.close(); }
+});
+
+test("delivery arrows reveal the exact card through paged chat history and stop following the end", async () => {
+  const studio = await launchStudio({ taskSidebar: false });
+  const { app, page } = studio;
+  try {
+    const workspace = await project(studio, "卡牌项目");
+    const bot = await createBot(studio, workspace, "小禾");
+    const home = await studio.api<Session>("POST", "/api/bots/" + bot.id + "/home", {});
+    const at = (n: number) => new Date(Date.parse(home.createdAt) + n * 1000).toISOString();
+    const history: SessionItem[] = [];
+    // 540 message rows exceed both the 500-item history page and the 400-row rendering budget.
+    for (let i = 0; i < 270; ++i) {
+      const turnId = "round-" + i;
+      const base = { sessionId: home.id, createdAt: at(i * 2), raw: { runtime: "codex" as const, method: "event", turnId } };
+      history.push({ ...base, seq: history.length + 1, id: "ask-" + i, type: "user", text: "核对第 " + (i + 1) + " 项功能" });
+      history.push({ ...base, seq: history.length + 1, id: "reply-" + i, type: "agent", markdown: "第 " + (i + 1) + " 项已核对。", streaming: false });
+    }
+    const rows: DeliveryTimelineEntry[] = ["整理卡牌功能清单", "整理项目目录说明"].map((title, i) => ({
+      id: "result-" + i, taskId: "work-" + i, sessionId: "worker-" + i, contactSessionId: home.id,
+      createdAt: at(i ? 539 : 11), title, project: workspace.name, version: i + 1, bot: { id: bot.id, name: bot.name },
+      state: "delivered", latest: true, summary: title, verified: 2, total: 2,
+    }));
+    await page.route("**/api/responsibility/bot/" + bot.id + "/deliveries", route => route.fulfill({ json: rows }));
+    let olderReads = 0;
+    await page.route("**/api/sessions/" + home.id + "/items*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (!params.has("tail")) return route.continue();
+      if (params.has("before")) ++olderReads;
+      const end = Number(params.get("before") ?? history.length + 1);
+      return route.fulfill({ json: history.filter(row => row.seq < end).slice(-Number(params.get("tail"))) });
+    });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    const inbox = page.getByTestId("delivery-inbox-trigger");
+    const first = page.locator('[data-result-id="result-0"]');
+    const last = page.locator('[data-result-id="result-1"]');
+    await expect(page.getByTestId("turn-earlier")).toBeVisible();
+    await expect(last).toBeInViewport();
+    await expect(first).toHaveCount(0);
+    await inbox.click();
+    await expect(page.getByTestId("delivery-inbox-locate")).toHaveCount(2);
+    await screenshot(app, "studio", "delivery-locate-list", page);
+    await page.getByRole("button", { name: /在聊天中定位交付卡 · 整理卡牌功能清单/ }).click();
+    await expect(first).toHaveClass(/md-flash/);
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await expect(last).not.toBeInViewport();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await screenshot(app, "studio", "delivery-locate-card");
+    await expect(first).not.toHaveClass(/md-flash/);
+    await expect(first).toBeInViewport({ ratio: 1 });
+    expect(olderReads).toBe(1);
+    await inbox.click();
+    await page.getByRole("button", { name: /在聊天中定位交付卡 · 整理项目目录说明/ }).click();
+    await expect(last).toHaveClass(/md-flash/);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(first).not.toBeInViewport();
+    expect(olderReads).toBe(1);
   } finally { await studio.close(); }
 });

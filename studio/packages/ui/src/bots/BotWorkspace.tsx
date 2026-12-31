@@ -1,7 +1,7 @@
 import { PracticeArchive } from "./PracticeArchive.js";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isCommon, ownsBotWork, type BotRequest, type BotSidebarData, type Session, type StudioBot } from "@amo-studio/protocol";
+import { inTurn, isCommon, ownsBotWork, type BotRequest, type BotSidebarData, type Session, type StudioBot } from "@amo-studio/protocol";
 import { ProfileSkills } from "./BotSkills.js";
 import { IconAgent, IconChevronDown, IconClock, IconCopy, IconPause, IconPlan, IconPlus, IconSearch, IconSparkle } from "../chat/icons.js";
 import { useDuty } from "../duty/duty.js";
@@ -13,6 +13,7 @@ import { ActionMenu } from "../lib/ActionMenu.js";
 import { needsPerson, relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import { scheduleText } from "../settings/DutyPage.js";
+import { useSettings } from "../settings/useSettings.js";
 import { useAutomationAccess } from "./automationAccess.js";
 import { useStationRequests } from "./stationData.js";
 import { openStation, openWorkAccess } from "./botSurface.js";
@@ -56,8 +57,8 @@ function PanelIcon({ name }: { name: Panel | "settings" | "panel" | "share" | "g
   return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
 
-export function botConversationView(bot: StudioBot, session: Session): View {
-  return session.taskId ? { kind: "task", taskId: session.taskId, sessionId: session.id, botWorkspace: bot.id, back: { kind: "bots", botId: bot.id }, nav: Date.now() }
+export function botConversationView(bot: StudioBot, session: Session, deliveryId?: string): View {
+  return session.taskId ? { kind: "task", taskId: session.taskId, sessionId: session.id, botWorkspace: bot.id, back: { kind: "bots", botId: bot.id }, nav: Date.now(), ...(deliveryId ? { deliveryId } : {}) }
     : { kind: "bots", botId: bot.id, chat: "empty-home" };
 }
 
@@ -83,7 +84,8 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
   const home = chats.find((session) => bot.homeSessionId === session.id);
   const activeSession = (selectedSession ? chats.find((session) => session.id === selectedSession) : null) ?? home ?? null;
   // The rail only needs file changes. Fetch the full turn numbering on explicit review.
-  const { items: recent, earlier } = useSessionItems(link, activeSession?.id ?? null, tab === "changes" ? undefined : HISTORY_PAGE_SIZE, true);
+  const { items: recent, earlier, ready } = useSessionItems(link, activeSession?.id ?? null, tab === "changes" ? undefined : HISTORY_PAGE_SIZE, true);
+  const settings = useSettings(link);
   const activeSessionItems = useReviewItems(link, earlier ? activeSession?.id ?? null : null, recent);
   const lastSeenTurn = useBotReviewSeen(activeSession?.id);
   const reviewSummary = useMemo(
@@ -135,6 +137,12 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
     reloadDelay: 180,
   }, [link.url, link.token, bot.id, listOpen]);
   const openSession = (session: Session) => setView(botConversationView(bot, session));
+  function openDelivery(resultId: string, sessionId?: string) {
+    const chat = sessionId ? chats.find(s => s.id === sessionId) : home;
+    if (!chat || !tasks.some(t => t.id === chat.taskId && !t.archivedAt)) return false;
+    setView(botConversationView(bot, chat, resultId));
+    return true;
+  }
   const openTask = (taskId: string, sessionId?: string) => {
     const chat = chats.find((session) => session.id === sessionId && session.taskId === taskId);
     if (chat) { openSession(chat); return; }
@@ -162,6 +170,16 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
     if (home) { openSession(home); return; }
     setView({ kind: "bots", botId: bot.id, chat: "empty-home" });
   }
+  const clearHome = home && activeSession === home && bot.enabled && online !== false && !home.archivedAt && !tasks.some(t => t.id === bot.taskId && t.archivedAt) ? {
+    confirm: settings?.confirmBotHomeReset !== false,
+    blocked: inTurn(home.status) || home.goal?.status === "active" || recent.some(i => i.type === "user" && (i.delivery === "held" || i.delivery === "waiting"))
+      ? "主聊天还有待处理的消息或目标，完成后再清理"
+      : !ready ? "正在读取主聊天" : !earlier && !recent.length ? "主聊天已经是空的" : "",
+    async run() {
+      const fresh = await call(link, "POST /api/bots/:id/home", { id: bot.id }, { reset: true, expectedHomeSessionId: home.id });
+      openSession(fresh);
+    },
+  } : undefined;
 
   function showWork(taskId: string) { setWorkFocus({ taskId }); setTab("home"); expand(true); }
   return <WorkThread.Provider value={{ cards: work.board?.cards ?? [], sessionId: activeSession?.id, botId: bot.id,
@@ -170,7 +188,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
     projects: work.board?.projects, topics: state.topics, workspaces, defaultProject: bot.workspaceId, reload: work.reload, start: mode => { setWorkFocus({ mode }); setTab("home"); expand(true); } }}>
   <div ref={setWorkspaceEl} className="bot-workspace" data-expanded={expanded} data-testid="bot-workspace">
     <div ref={setConversationEl} className="bot-workspace-conversation">
-      <BotChatActions.Provider value={{ openList, newChat: bot.enabled && online !== false ? () => newChat() : undefined }}>{children}</BotChatActions.Provider>
+      <BotChatActions.Provider value={{ openList, openDelivery, clearHome, newChat: bot.enabled && online !== false ? () => newChat() : undefined }}>{children}</BotChatActions.Provider>
     </div>
     {!expanded && <div className="bot-workspace-rail">
       <button type="button" ref={collapsed} className="bot-workspace-icon" aria-label="展开 Bot 侧栏" aria-expanded={false} title="展开 Bot 侧栏" onClick={() => { expand(true); requestAnimationFrame(() => heading.current?.focus()); }}><PanelIcon name="panel" /></button>
@@ -275,7 +293,7 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
             <ProfileSkills key={bot.id} link={link} bot={bot}/>
             <div className="station-shortcuts">
               <button type="button" onClick={() => openStation(bot.id, "成长")}><Orbit />成长与技能</button>
-              <button type="button" onClick={() => openStation(bot.id, "资料收集")}><BookOpen />暂存资料</button>
+              <button type="button" onClick={() => openStation(bot.id, "资料收集")}><BookOpen />资料收集</button>
             </div>
           </section>
           <BotLessonSection link={link} bot={bot} workspaces={workspaces} />

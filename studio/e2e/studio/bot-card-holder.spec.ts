@@ -331,7 +331,6 @@ test("a Bot's 开专题提案 shows under its reply, and 同意 builds the topic
       topicTitle: second ? "清理发布脚本" : "补齐发布说明",
       goal: second ? "删掉发布脚本里没人用的旧步骤。" : "给发布流程补一份人和 AI 都能照着做的说明。",
       split: second ? "1. 找出没人用的步骤\n2. 逐个删掉并验证" : "1. 读一遍 release.mjs\n2. 写出步骤和坑\n3. 放进 studio/docs",
-      useWorktree: !second,
     })}]]` });
   } });
   const { page } = studio;
@@ -379,7 +378,7 @@ test("a Bot's 开专题提案 shows under its reply, and 同意 builds the topic
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const extra = page.getByTestId("bot-topic-proposal").filter({ hasText: "清理发布脚本" });
   await expect(extra).toContainText("等你决定", { timeout: 45_000 });
-  await expect(extra).toContainText("执行目录：项目原目录");
+  await expect(extra).toContainText("执行目录：新的共享工作树");
   await extra.getByRole("button", { name: "不用了", exact: true }).click();
   await expect(extra).toContainText("已拒绝");
   await expect(extra.getByTestId("bot-topic-proposal-accept")).toHaveCount(0);

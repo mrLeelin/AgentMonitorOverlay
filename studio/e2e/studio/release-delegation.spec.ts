@@ -285,7 +285,7 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
 
 test("新任务与机器人新聊天的第一条接力指令只发到原会话",async()=>{
   const studio=await launchStudio({mockScript:req=>{
-    if (req.lastUserText.includes("只执行本步，交付后等待主控验收。")) return {kind:"text",text:"正在核对启动流程。".repeat(18),chunks:80,delayMs:180};
+    if (req.lastUserText.includes("只执行本步，交付后等待主控验收。") || req.lastUserText.startsWith("本次只读接力")) return {kind:"text",text:"正在核对启动流程。".repeat(18),chunks:80,delayMs:180};
     if (req.afterToolOutput) return {kind:"text",text:"已核对分工。"};
     if (!req.lastUserText.includes("先分析再复核")) return defaultScript(req);
     const jobs=[{bot:"排查员",instruction:"分析启动问题"},{bot:"复核员",instruction:"复核原因"}];

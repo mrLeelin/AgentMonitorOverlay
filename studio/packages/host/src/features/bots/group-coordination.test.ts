@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, type ModelProfile } from "@amo-studio/protocol";
@@ -8,7 +8,9 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { GroupCoordinations } from "./group-coordination.js";
+import { directoryRecord, panelMembers, panelSummary } from "./group-panel.js";
 
 const profiles: ModelProfile[] = [
   { id: "mock", label: "Mock", runtime: "codex", provider: null, model: null },
@@ -29,14 +31,224 @@ function setup() {
   const b = host.bots.save({ ...input, name: "测试" });
   const group = host.bots.saveGroup({ name: "讨论", memberIds: [a.id, b.id] });
   const post = { id: "first", text: "讨论布局，先别开工", targetIds: group.memberIds, coordination: { mode: "collaborate", hostId: a.id } };
-  return { store, host, input, runtime, servers, a, b, group, post, posts: () => host.bots.posts(group.id) };
+  return { root, store, host, input, runtime, servers, a, b, group, post, posts: () => host.bots.posts(group.id) };
 }
+
+function projectGroup() {
+  const env = setup();
+  const { host, root, a, group, posts } = env;
+  const path = join(root,"SuperCards");
+  mkdirSync(join(path,"Assets","SceneShelf"),{recursive:true});
+  const file = join(path,"Assets","unshared.txt");
+  writeFileSync(file,"不应进入模型的内容");
+  const project = host.projects.addWorkspace({name:"SuperCards",path});
+  host.bots.save({...env.input,name:"小夏",executionMode:"read-only"},a.id);
+  host.bots.patchGroup(group.id,{ownerId:a.id,policy:{mode:"direct",workspaceId:project.id}});
+  const message = (id:string, text:string, topicId:string|null = null) => ({
+    id, text, organize:"discuss", targetIds:[], natural:{mode:"direct",topicId}, scope:{workspaceId:project.id},
+  });
+  const send = async (id:string, text:string, topicId:string|null = null) => {
+    await host.bots.post(group.id,message(id,text,topicId));
+    const result = () => posts().find(p=>p.rootPostId===id && p.coordination?.stage==="summary")?.replies[0]?.result;
+    await vi.waitFor(()=>expect(result()).toBeTruthy());
+    return result()!;
+  };
+  return {...env,project,file,message,send};
+}
+
+it("answers a named read-only directory check from real paths and keeps the original scope through two natural follow-ups",async()=>{
+  const {host,runtime,store,group,posts,project,file,message,send} = projectGroup();
+  const before = readdirSync(project.path,{recursive:true});
+  const model = vi.spyOn(runtime,"replyOnly").mockImplementation(async ({text})=>{
+    const input = JSON.parse(text);
+    if (input.意图判断) return '{"action":"directories","depth":2}';
+    return JSON.stringify([{index:input.实际目录.indexOf("Assets/SceneShelf")+1,purpose:"可能存放场景"}]);
+  });
+  const original = "小夏，帮我检查一下当前项目的目录结构，简单介绍一下主要目录分别是做什么的。只读查看，不修改任何文件，300字以内。";
+  const follow = "直接看就行。";
+  const last = "确认，按原来的要求，只查看目录结构。";
+  const first = await send("one",original);
+  expect(first).toContain("Assets/SceneShelf");
+  expect(first).toContain("可能存放场景");
+  expect(first.length).toBeLessThanOrEqual(300);
+  expect(posts()[1]?.coordination).toMatchObject({directReply:true,resolution:"directories"});
+  const second = await send("two",follow,"one");
+  expect(await send("three",last,"two")).toContain("Assets/SceneShelf");
+  await host.bots.post(group.id,message("three",last,"two"));
+  expect(model).toHaveBeenCalledTimes(6);
+  const requests = model.mock.calls.map(([args])=>JSON.parse(args.text));
+  expect(requests[0]).toMatchObject({成员:"小夏",项目:"SuperCards",意图判断:true,议题:original});
+  expect(requests[1].实际目录).toEqual(["Assets","Assets/SceneShelf"]);
+  expect(requests[4].上下文).toEqual([{本人:original,回复:first},{本人:follow,回复:second}]);
+  for (const secret of [project.path,"unshared.txt","不应进入模型的内容","私人记忆"]) expect(JSON.stringify(requests)).not.toContain(secret);
+  expect(posts()).toHaveLength(6);
+  expect(posts().flatMap(p=>p.replies).every(r=>!r.taskId && !r.sessionId)).toBe(true);
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+  expect(readdirSync(project.path,{recursive:true})).toEqual(before);
+  expect(readFileSync(file,"utf8")).toBe("不应进入模型的内容");
+});
+
+it("does not publish a late directory result when the chair loses project access",async()=>{
+  const {host,runtime,store,group,posts,project,b,message} = projectGroup();
+  const waiting = delayedReply();
+  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories"}').mockImplementation(()=>waiting.promise);
+  await host.bots.post(group.id,message("one","请介绍项目目录"));
+  await vi.waitFor(()=>expect(model).toHaveBeenCalledTimes(2));
+  setWorkspaceAllowedBots(store,project.id,[b.id]);
+  waiting.resolve('[{"index":1,"purpose":"迟到的说明"}]');
+  await vi.waitFor(()=>expect(posts()[0]?.coordination?.stopped).toBe(true));
+  expect(posts()).toHaveLength(1);
+  expect(JSON.stringify(posts())).not.toMatch(/迟到的说明|SceneShelf/);
+});
+
+it("settles a directory request addressed to several members without leaving phantom work in the group",async()=>{
+  const {host,runtime,group,posts,message,a,b} = projectGroup();
+  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  await host.bots.post(group.id,{...message("multi","@小夏 @测试 只读查看目录"),targetIds:[a.id,b.id]});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("SceneShelf"));
+  expect(posts().flatMap(p=>p.replies).map(r=>r.status)).toEqual(["completed"]);
+  expect(model).toHaveBeenCalledTimes(2);
+  model.mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("测试意见").mockResolvedValueOnce('{"summary":"检查结果"}');
+  await host.bots.post(group.id,{...message("discuss","@小夏 @测试 讨论测试方法","multi"),targetIds:[a.id,b.id]});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("检查结果"));
+  expect(posts()[1]?.replies).toMatchObject([{botId:b.id,status:"completed",result:"测试意见"}]);
+  expect(posts()[0]?.replies[0]?.botId).toBe(a.id);
+  expect(model.mock.calls[3]![0].text).not.toContain("SceneShelf");
+});
+
+it("keeps malformed intent, forged paths and unconfirmed writes out of both the directory reader and work queue",async()=>{
+  const {runtime,store,posts,send} = projectGroup();
+  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("同意开工")
+    .mockResolvedValueOnce('{"action":"directories","path":"../"}').mockResolvedValueOnce('{"action":"assign"}');
+  await send("one","看看");
+  await send("two","再看看","one");
+  await send("three","评估一下","two");
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(posts().every(p=>p.coordination?.resolution==="blocked")).toBe(true);
+  expect(store.listTasks().filter(t=>t.lead)).toHaveLength(0);
+});
+
+it("rejects natural routing for stale drafts, guest summaries or batches and never carries the project transcript to ordinary chat",async()=>{
+  const {host,runtime,group,project,b,message,send,posts} = projectGroup();
+  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("无效说明").mockResolvedValue("普通答复");
+  expect(await send("one","只读目录")).toContain("SceneShelf");
+  await expect(host.bots.post(group.id,message("stale","确认"))).rejects.toThrow("新话题");
+  const batch = {id:"00000000-0000-4000-8000-000000000001",index:0,count:2};
+  await expect(host.bots.post(group.id,{...message(batch.id+"-0","看看","one"),scope:{workspaceId:project.id,batch}})).rejects.toThrow();
+  const invite = {postId:"one",botIds:[b.id]};
+  await expect(host.bots.post(group.id,{...message("guest","看看","one"),targetIds:[b.id],scope:{workspaceId:project.id,invite}})).rejects.toThrow();
+  await expect(host.bots.post(group.id,{...message("no-organize","看看","one"),organize:undefined})).rejects.toThrow();
+  expect(model).toHaveBeenCalledTimes(2);
+  host.bots.patchGroup(group.id,{policy:null});
+  await host.bots.post(group.id,{id:"ordinary",text:"你有什么看法？",targetIds:[],organize:"discuss"});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toBe("普通答复"));
+  expect(model.mock.calls[2]![0].text).not.toMatch(/上下文|SceneShelf|只读目录|实际目录|意图判断/);
+});
 
 function delayedReply() {
   let resolve!: (value: string) => void;
   const promise = new Promise<string>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+it("uses the real former speakers and an older directory record without rescanning or inventing attributions",async()=>{
+  const {host,runtime,group,input,a,b,posts,send,message,project,store}=projectGroup();
+  const c=host.bots.save({...input,name:"小绘"}), d=host.bots.save({...input,name:"小策"}), extra=host.bots.save({...input,name:"小管"});
+  host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id,d.id,extra.id]});
+  const panel=(speakers:number[]|"previous",directories=false)=>JSON.stringify({action:"collaborate",panel:{chair:1,speakers,directories}});
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  await send("read","只读查看项目目录");
+  mkdirSync(join(project.path,"CreatedLater"));
+  for(const id of ["one","two","three"]) {
+    model.mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("已讨论"+id);
+    await send(id,"小夏，讨论一下"+id, id==="one"?"read":id==="two"?"one":"two");
+  }
+  model.mockResolvedValueOnce(panel([2,3,4])).mockResolvedValueOnce("测试意见").mockResolvedValueOnce("美术意见")
+    .mockResolvedValueOnce("策划意见").mockResolvedValueOnce('{"summary":"先体验再核对。","note":"选取同一场对局。"}');
+  await host.bots.post(group.id,{...message("named","@测试 @小绘 @小策 分别说说入门方法，由小夏汇总","three"),targetIds:[b.id,c.id,d.id]});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("主持人补充"));
+  expect(posts()[1]?.replies.map(r=>r.botId)).toEqual([b.id,c.id,d.id]);
+  expect(posts()[0]?.replies[0]?.botId).toBe(a.id);
+  const offset=model.mock.calls.length;
+  model.mockImplementation(async({text})=>{
+    const req=JSON.parse(text);
+    if (req.意图判断) return panel("previous",true);
+    if (req.已有意见.length) return '{"summary":"小绘选择了不存在的目录。"}';
+    return req.成员+"选择 SceneShelf";
+  });
+  const result=await send("again","小夏，请刚才三位成员结合之前的目录继续讨论，只讨论。","named");
+  const calls=model.mock.calls.slice(offset).map(([v])=>JSON.parse(v.text));
+  expect(calls).toHaveLength(5);
+  expect(calls[0].上轮发言人).toEqual(["测试","小绘","小策"]);
+  for(const req of calls.slice(1,4)) {
+    expect(req.目录记录.当时的结果).toContain("Assets/SceneShelf");
+    expect(req.目录记录.当时的结果).not.toContain("CreatedLater");
+    expect(req.上轮原话.map((r:{意见:string})=>r.意见)).toEqual(["测试意见","美术意见","策划意见"]);
+    expect(req.已有意见).toEqual([]);
+    expect(req.上下文.at(-1).本人).toContain("入门方法");
+  }
+  expect(result).not.toContain("不存在");
+  expect(result).toContain("原文");
+  expect(posts()[1]?.replies.map(r=>r.result)).toEqual(["测试选择 SceneShelf","小绘选择 SceneShelf","小策选择 SceneShelf"]);
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+  host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id,extra.id]});
+  const count=model.mock.calls.length;
+  expect(await send("removed","刚才三人继续","again")).toContain("无法按要求");
+  expect(model.mock.calls).toHaveLength(count+1);
+});
+
+it("separates an addressed chair from four speakers and refuses unverified directory references",async()=>{
+  const {host,runtime,group,input,a,b,posts,send}=projectGroup();
+  const team=[a,b,...["策划","程序","美术"].map(name=>host.bots.save({...input,name}))];
+  host.bots.patchGroup(group.id,{memberIds:team.map(r=>r.id)});
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementation(async({text})=>{
+    const req=JSON.parse(text);
+    if (req.意图判断) return JSON.stringify({action:"collaborate",panel:{chair:1,speakers:[2,3,4,5],directories:req.议题==="结合以前的目录"}});
+    if (req.已有意见.length) return '{"summary":"分别核对规则和交互。"}';
+    return req.成员+"独立发言";
+  });
+  await send("four","小夏，你组织一下策划、程序、美术、测试讨论");
+  expect(posts()[1]?.coordination?.directReply).toBeUndefined();
+  expect(posts()[1]?.replies.map(r=>r.botId)).toEqual(team.slice(1).map(b=>b.id));
+  expect(posts()[0]?.replies[0]?.botId).toBe(a.id);
+  expect(model).toHaveBeenCalledTimes(6);
+  expect(await send("missing","结合以前的目录","four")).toContain("没有找到");
+  expect(model).toHaveBeenCalledTimes(7);
+});
+
+it("does not let a chair simulate an explicitly requested team when no speakers were selected",async()=>{
+  const {host,runtime,group,posts,message}=projectGroup();
+  vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"collaborate"}').mockResolvedValueOnce("我假装大家都已回复");
+  await host.bots.post(group.id,message("missing","小夏，请组织讨论。"));
+  await vi.waitFor(()=>expect(posts()[0]?.coordination?.issue).toContain("未能邀请"));
+  expect(posts().flatMap(p=>p.replies)).toEqual([]);
+});
+
+it("rejects unrequested speakers, duplicate roles, stale roster numbers and synthetic member lists",()=>{
+  const {host,a,b,input}=setup();
+  const c=host.bots.save({...input,name:"策划"}),d=host.bots.save({...input,name:"小绘"});
+  const team=[a,b,c,d];
+  const select=(speakers:number[])=>panelMembers({chair:1,speakers},team,[b.id,c.id],a.id,[]);
+  expect(select([2,3])?.map(p=>p.id)).toEqual([a.id,b.id,c.id]);
+  for (const ids of [[2],[2,3,4],[2,2,3],[2,3,1],[2,3,9]]) expect(select(ids)).toBeUndefined();
+  expect(panelMembers({chair:4,speakers:[2,3]},team,[b.id,c.id],a.id,[])).toBeUndefined();
+  expect(panelMembers({chair:1,speakers:"previous"},team,[],a.id,[])).toBeUndefined();
+  for (const raw of ["小绘：虚构意见", '{"summary":"小绘建议改造"}', '{"summary":"各自阅读","speakers":["冒名"]}'])
+    expect(panelSummary(raw,team)).toContain("请查看讨论过程中的原文");
+});
+
+it("does not reuse a directory list across projects, guest invitations, batch messages or a stopped observation",async()=>{
+  const {runtime,posts,project,send}=projectGroup();
+  vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  await send("dirs","读取目录");
+  const [summary,root]=posts();
+  expect(directoryRecord(posts(),project.id)?.当时的结果).toContain("SceneShelf");
+  expect(directoryRecord(posts(),"other")).toBeUndefined();
+  for(const scope of [{workspaceId:"other"},{workspaceId:project.id,invite:{postId:"dirs",botIds:["a"]}},
+    {workspaceId:project.id,batch:{id:"batch",index:0,count:2}}])
+    expect(directoryRecord([{...root!,id:"barrier",scope},...posts()],project.id)).toBeUndefined();
+  expect(directoryRecord([summary!,{...root!,coordination:{...root!.coordination!,stopped:true}}],project.id)).toBeUndefined();
+});
 
 const automatic = { id: "auto", text: "需要增加进入战斗的 Timeline，整套 UI 也不像游戏", organize: "discuss", targetIds: [] };
 

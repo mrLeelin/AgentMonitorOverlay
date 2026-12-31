@@ -236,7 +236,7 @@ export function LabPanel(props: Props) {
     }
   };
   const navigation = <nav aria-label="工位分区" className="station-tabs">{groups.map(({ name, icon: Icon, pages }) =>
-    <button type="button" key={name} title={name} aria-label={name} disabled={busy} aria-current={active.name===name?"page":undefined} onClick={()=>go(pages[0]!)}><Icon/>{name !== "设置" && name}</button>
+    <button type="button" key={name} title={name} aria-label={name} disabled={busy} aria-current={active.name===name?"page":undefined} onClick={()=>go(pages[0]!)}><Icon/>{name}</button>
   )}</nav>;
   const subnav = active.pages.length > 1 && <div className="bot-brief-picks lab-tabs">{active.pages.filter(name => name !== "团队工单" || context.teamTasksEnabled || (orders && page === name)).map(name =>
     <button className="btn-ghost small" type="button" key={name} disabled={busy} aria-pressed={name===page} onClick={() => go(name)}>{!orders && name === "接收与接单" ? "消息与运行" : pageLabels[name] ?? name}</button>

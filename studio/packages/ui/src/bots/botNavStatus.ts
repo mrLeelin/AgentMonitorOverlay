@@ -32,6 +32,7 @@ export function botNavTickets(jobs: readonly PlaneBotAttention[]) {
     if (job.state === "archived" || job.state === "declined") continue;
     let entry = jobLabels[job.state];
     if (planeBotArchiveReason(job)) entry = ["archivable", "待归档"];
+    else if (job.state === "review" && job.reportOnly) entry = ["review", "交付有未完成项"];
     else if (planeBotNeedsReplan(job)) entry = ["help", "基准变化待处理"];
     else if (job.state === "paused" && job.systemPauseReason) entry = ["help", "执行暂停待处理"];
     else if (job.state === "awaiting-user" && job.awaitingRequester) entry = ["waiting", "等发起人回复"];

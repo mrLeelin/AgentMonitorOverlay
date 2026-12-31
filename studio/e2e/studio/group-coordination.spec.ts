@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { BotGroup, BotGroupPost, GroupWorkBoard, StudioBot } from "@amo-studio/protocol";
 import { createBot, firstSession, items, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
@@ -70,8 +72,9 @@ test("group coordination collects advice, checks it and waits for the person to 
 
 test("project group automatically invites relevant specialists and respects a single mention", async () => {
   const studio = await launchStudio({ taskSidebar:false, mockScript: ({ lastUserText: text }) => {
+    if (text.includes("意图判断")) return {kind:"text",text:text.includes("好的，谢谢")?'{"action":"acknowledge"}':'{"action":"discuss"}'};
     if (text.includes("候选成员")) return { kind:"text", text:'{"invite":[1,2,3]}' };
-    if (text.includes("已有意见") && text.includes('"name":')) return { kind:"text", text:"战斗入场先展示双方阵容，再切换到可操作的战斗界面。主界面用卡牌插画突出主操作，保留跳过入场的选项。" };
+    if (text.includes("已有意见") && text.includes('"name":')) return { kind:"text", text:JSON.stringify({summary:"战斗入场先展示双方阵容，再切换到可操作的战斗界面。主界面用卡牌插画突出主操作，保留跳过入场的选项。"}) };
     return { kind:"text", text:text.includes("小绘") ? "用卡牌插画突出主操作。" : text.includes("小码") ? "跳过时应恢复战斗镜头和输入。" : "入场时依次展示双方阵容。" };
   } });
   const { page, app } = studio;
@@ -92,7 +95,9 @@ test("project group automatically invites relevant specialists and respects a si
     await input.press("Enter");
     const panel = room.getByRole("region",{name:"群聊协作进度"}).first();
     await expect(panel).toContainText("方案已汇总",{timeout:30000});
-    await panel.locator("summary").click();
+    await expect(panel.locator(".gc-stage .gc-person")).toHaveCount(3);
+    await expect(panel.locator(".gc-stage").first()).toBeVisible();
+    await expect(panel.getByRole("button",{name:/继续讨论|预览交办/})).toHaveCount(0);
     const [summary, root] = await posts();
     expect(root?.targetIds).toEqual(ids.slice(0,4));
     expect(root?.replies.map(r=>r.botId)).toEqual(ids.slice(1,4));
@@ -102,6 +107,7 @@ test("project group automatically invites relevant specialists and respects a si
     await input.fill("@小绘 主界面怎么改？");
     await input.press("Enter");
     await expect(room.getByRole("region",{name:"群聊协作进度"}).last()).toContainText("已回复");
+    await expect(panel.locator(".gc-stage").first()).toBeHidden();
     expect((await posts())[0]?.replies.map(r=>r.botId)).toEqual([ids[2]]);
     await input.fill("好的，谢谢");
     await input.press("Enter");
@@ -113,11 +119,55 @@ test("project group automatically invites relevant specialists and respects a si
   } finally { await studio.close(); }
 });
 
-test("one send adopts the latest proposal, hands over to a writable lead and shows only one work card", async () => {
+test("project chat reads only real directory names and retains the request through short replies",async()=>{
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>({
+    kind:"text", text:text.includes("刚才说的目录") ? text.includes("意图判断") ? '{"action":"discuss"}' : "建议先看 Assets。" :
+      text.includes("意图判断") && text.includes("300字以内") ? '{"action":"directories","depth":2}' :
+      text.includes("实际目录") && text.includes("Assets/Scenes") ? '[{"index":1,"purpose":"游戏资源"},{"index":2,"purpose":"项目配置"},{"index":3,"purpose":"场景资源"}]' : "未收到项目上下文",
+  })});
+  const {page,app}=studio;
+  try {
+    const w=await project(studio,"SuperCards");
+    mkdirSync(join(w.path,"Assets","Scenes"),{recursive:true});
+    mkdirSync(join(w.path,"ProjectSettings"));
+    const owner=await studio.api<StudioBot>("POST","/api/bots",{name:"小夏",purpose:"制作人",executionMode:"read-only",profileId:"codex-mock",workspaceId:w.id,enabled:true,memory:""});
+    const group=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"SuperCards 开发团队",memberIds:[owner.id],policy:{mode:"direct",workspaceId:w.id}});
+    await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
+    const room=page.getByRole("region",{name:"Bot 团队"});
+    const input=room.getByRole("textbox",{name:"团队消息"});
+    const rows=room.getByTestId("bot-group-post");
+    for(const [i,text] of ["小夏，帮我检查一下当前项目的目录结构，简单介绍一下主要目录分别是做什么的。只读查看，不修改任何文件，300字以内。","直接看就行。","确认，按原来的要求，只查看目录结构。"].entries()) {
+      await input.fill(text);
+      await input.press("Enter");
+      await expect(rows.nth(i)).toContainText("Assets/Scenes",{timeout:20000});
+      await expect(rows.nth(i)).toContainText("场景资源");
+      await expect(rows.nth(i).getByRole("button",{name:/预览交办|继续讨论|确认开工|邀请协作|知识库|提炼技能/})).toHaveCount(0);
+      if (!i) await screenshot(app,"studio","group-readonly-directories",page);
+    }
+    await input.fill("刚才说的目录里，建议我先了解哪个？");
+    await input.press("Enter");
+    const follow=rows.nth(3);
+    await expect(follow).toContainText("建议先看 Assets。");
+    await expect(follow).not.toContainText(/用于 SuperCards|预览交办|继续讨论|邀请协作|存入知识库|提炼技能/);
+    await screenshot(app,"studio","group-readonly-followup",page);
+    const more=follow.getByRole("button",{name:"更多群消息操作"});
+    await more.focus();
+    await expect(more).toHaveCSS("opacity","1");
+    await more.press("Enter");
+    const menu=page.getByRole("menu",{name:"更多群消息操作"});
+    await expect(menu.getByRole("menuitem")).toHaveText(["继续讨论","预览交办","邀请协作"]);
+    await screenshot(app,"studio","group-reply-menu",page);
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    expect((await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work")).cards).toHaveLength(0);
+  } finally {await studio.close();}
+});
+
+test("a confirmed project proposal hands over to a writable lead and shows only one work card", async () => {
   const proposal = "先制作大厅主视觉和战斗入场分镜。双方阵容依次出现，玩家可以跳过入场动画。";
   const studio = await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("候选成员")?'{"invite":[1,2]}':
-      lastUserText.includes('"name":')?proposal:lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。",
+    kind:"text",text:lastUserText.includes("意图判断") ? (lastUserText.includes('"议题":"按这版方案做')?'{"action":"approve","changesAllowed":true,"round":2}' : lastUserText.includes('"议题":"按这个方案做"')?'{"action":"approve","changesAllowed":true}':'{"action":"assign","changesAllowed":true}') : lastUserText.includes("候选成员")?'{"invite":[1,2]}':
+      lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。",
   })});
   const {page,app}=studio;
   try {
@@ -134,14 +184,14 @@ test("one send adopts the latest proposal, hands over to a writable lead and sho
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
     const room=page.getByRole("region",{name:"Bot 团队"});
     const input=room.getByRole("textbox",{name:"团队消息"});
-    const start=room.getByRole("button",{name:"发送并开工",exact:true});
+    const start=room.getByRole("button",{name:"确认开工 · SuperCards",exact:true});
     const send=room.getByRole("button",{name:"发送团队消息",exact:true});
     const timeline=room.locator(".bot-group-timeline");
     await expect(room.getByLabel("本次项目")).toHaveCount(0);
     await expect(room.getByText("成员权限",{exact:true})).toHaveCount(0);
     await input.fill("按这个方案做");
-    await expect(send).toBeDisabled();
-    await expect(room.getByRole("alert")).toContainText("没有可直接采用");
+    await send.click();
+    await expect(timeline).toContainText("没有可直接采用");
     const original="请实现大厅改版和战斗入场动画，保留原有卡面和结算页。";
     await input.fill(original);
     await expect(send).toBeEnabled();
@@ -151,14 +201,12 @@ test("one send adopts the latest proposal, hands over to a writable lead and sho
     await input.fill("按这个方案做之前先讨论，不要开工。");
     await expect(send).toBeEnabled();
     await expect(start).toHaveCount(0);
-    await input.fill("@小夏 按这版方案做");
-    await expect(start).toBeDisabled();
-    await expect(room.getByRole("alert")).toContainText("点名的成员");
     const approval="按这版方案做，把入场动画和大厅一起改好。";
     await input.fill(approval);
+    await input.press("Enter");
     await expect(start).toBeEnabled();
     await screenshot(app,"studio","group-send-approval",page);
-    await input.press("Enter");
+    await start.click();
     await expect(timeline.locator(".gw-card")).toHaveCount(1,{timeout:20000});
     await expect(timeline.getByRole("button",{name:"预览交办"})).toHaveCount(0);
     await expect(timeline.getByText(approval,{exact:true})).toHaveCount(1);
@@ -169,7 +217,7 @@ test("one send adopts the latest proposal, hands over to a writable lead and sho
     const session=await firstSession(studio,state.cards[0]!.taskId);
     await expect.poll(async()=> (await items(studio,session.id)).some(row=>row.type==="user"&&row.text.includes(proposal)&&row.text.includes(approval)&&row.text.includes(original))).toBe(true);
     await input.fill(approval);
-    await expect(send).toBeDisabled();
+    await expect(send).toBeEnabled();
     await expect(start).toHaveCount(0);
     await input.fill("");
     await screenshot(app,"studio","group-send-receipt",page);
@@ -178,16 +226,17 @@ test("one send adopts the latest proposal, hands over to a writable lead and sho
     await room.getByRole("button",{name:"保存设置"}).click();
     await expect(room.getByText("明确交办就开工",{exact:true})).toBeVisible();
     await input.fill("帮我实现战斗结算动画");
-    await expect(start).toBeEnabled();
+    await expect(send).toBeEnabled();
     await studio.api("PATCH","/api/bot-groups/"+group.id,{policy:{mode:"direct"}});
-    await expect(room.getByRole("alert")).toContainText("请在消息中写明项目名");
+    await expect(room.getByRole("alert")).toContainText("草稿");
     await input.fill("SuperCards：帮我实现战斗结算动画");
-    await expect(start).toBeEnabled();
+    await expect(send).toBeEnabled();
     await studio.api("PATCH","/api/bot-groups/"+group.id,{policy:{mode:"direct",workspaceId:w.id}});
     await expect(room.getByRole("alert")).toContainText("草稿");
     await input.press("Enter");
     await expect(input).toHaveText("SuperCards：帮我实现战斗结算动画");
     await input.fill("帮我实现战斗结算动画");
+    await send.click();
     await expect(start).toBeEnabled();
     await page.evaluate(()=>document.documentElement.setAttribute("data-theme","light"));
     await (await app.browserWindow(page)).evaluate(main=>{main.setMinimumSize(540,480);main.setContentSize(780,720);});
@@ -199,7 +248,7 @@ test("one send adopts the latest proposal, hands over to a writable lead and sho
 });
 
 test("edited and restored continuation stays on the original project, and a newer summary invalidates a draft approval",async()=>{
-  const studio=await launchStudio({taskSidebar:false,mockScript:()=>({kind:"text",text:"方案是给战斗增加可跳过的入场分镜。可以参考 SuperCards 的卡牌动效。"})});
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({kind:"text",text:lastUserText.includes("意图判断")?(lastUserText.includes("实现一个像")?'{"action":"clarify","question":"这是参考对象吗？"}':'{"action":"discuss"}'):"方案是给战斗增加可跳过的入场分镜。可以参考 SuperCards 的卡牌动效。"})});
   const {page}=studio;
   try {
     const game=await project(studio,"SuperCards");
@@ -217,7 +266,9 @@ test("edited and restored continuation stays on the original project, and a newe
     await open(group.name);
     await input.fill("EmberBattle：先给我一个战斗入场方案。");
     await input.press("Enter");
-    await timeline.getByRole("button",{name:"继续讨论"}).click();
+    await expect(timeline.getByText("已回复",{exact:true})).toBeVisible();
+    await timeline.getByRole("button",{name:"更多群消息操作"}).click();
+    await page.getByRole("menuitem",{name:"继续讨论"}).click();
     await input.press("Control+End");
     await page.keyboard.insertText(" 再看下性能。");
     await expect(room.locator(".gp-scope")).toHaveText("继续讨论 · EmberBattle");
@@ -227,20 +278,21 @@ test("edited and restored continuation stays on the original project, and a newe
     await expect(input).toContainText("再看下性能。");
     await expect(room.locator(".gp-scope")).toHaveText("继续讨论 · EmberBattle");
     await room.getByRole("button",{name:"发送团队消息"}).click();
-    await expect(timeline.getByRole("button",{name:"继续讨论"})).toHaveCount(2);
+    await expect(timeline.getByText("已回复",{exact:true})).toHaveCount(2);
     expect((await posts()).find(p=>p.text.includes("再看下性能"))?.scope?.workspaceId).toBe(other.id);
     await input.fill("就按这个方案做");
-    const start=room.getByRole("button",{name:"发送并开工"});
+    const start=room.getByRole("button",{name:"发送团队消息"});
     await expect(start).toBeEnabled();
     await expect(room.locator(".gp-scope")).toHaveText("EmberBattle");
     await studio.api("POST",url,{id:"another-topic",text:"请给主界面做一个新方案",organize:"discuss",targetIds:[],scope:{workspaceId:game.id}});
-    await expect(timeline.getByRole("button",{name:"继续讨论"})).toHaveCount(3);
+    await expect(timeline.getByText("已回复",{exact:true})).toHaveCount(3);
     await expect(start).toBeDisabled();
     await expect(room.getByRole("alert")).toContainText("草稿");
     await input.press("Enter");
     expect((await snapshot(studio)).tasks.filter(t=>t.lead)).toHaveLength(0);
     await input.fill("实现一个像 EmberBattle 一样的入场动画");
-    await expect(room.getByRole("alert")).toContainText("参考对象");
-    await expect(room.getByRole("button",{name:"发送团队消息"})).toBeDisabled();
+    await start.click();
+    await expect(timeline).toContainText("参考对象");
+    await expect(room.getByRole("button",{name:/确认开工/})).toHaveCount(0);
   } finally {await studio.close();}
 });

@@ -1,9 +1,8 @@
 import { expect, it } from "vitest";
 import type { BotGroupPost, BotRequest } from "./bots.js";
-import { groupProjectNames, groupSendDecision, groupWorkIntent } from "./group-send.js";
+import { groupProjectNames, groupSendDecision } from "./group-send.js";
 
 const projects = [{id:"game", name:"SuperCards"}, {id:"other", name:"EmberBattle"}];
-const members = [{id:"chair",name:"小夏"},{id:"artist",name:"小绘"}];
 const direct = { mode:"direct", workspaceId:"game" } as const;
 const root:BotGroupPost = { id:"root", text:"先讨论入场特效", targetIds:["chair"], createdAt:"now", scope:{workspaceId:"game"}, replies:[],
   coordination:{stage:"input",rootId:"root",mode:"discuss",hostId:"chair"} };
@@ -12,6 +11,20 @@ const reply:BotRequest = {id:"response", botId:"chair", botName:"小夏", status
 const summary:BotGroupPost = {...root, id:"summary", rootPostId:root.id, scope:undefined,
   coordination:{...root.coordination!,stage:"summary"},replies:[reply]};
 const posts = [summary,root];
+const decision = (resolution:"assign"|"approve"|"directories"|"blocked", text:string, rule:"plan"|"direct"="direct") => {
+  const c = {...root.coordination!, rootId:"new", priorId:root.id, resolution, rule, organized:true};
+  return [{...summary, id:"answer",rootPostId:"new",coordination:{...c,stage:"summary" as const}}, {...root,id:"new",text,coordination:c}];
+};
+const leads=["chair"];
+
+it("keeps named leads on the original pending assignment when the user later confirms without naming anyone",()=>{
+  const pending=decision("assign","@甲 @乙 请修复按钮").map(p=>({...p,targetIds:["a","b"]}));
+  const confirmation=decision("approve","确认").map(p=>({...p,id:p.rootPostId?"confirm-answer":"confirm",
+    rootPostId:p.rootPostId?"confirm":undefined,coordination:{...p.coordination,rootId:"confirm",priorId:"new",proposalId:"new"}}));
+  const rows = [...confirmation,...pending];
+  expect(groupSendDecision(rows,direct,["chair","b"])).toMatchObject({target:{botId:"b"}});
+  expect(groupSendDecision(rows,direct,["chair"])).toBeUndefined();
+});
 
 it.each([
   "我觉得现在整套 UI 不像游戏。你们讨论一下，给我一个整体改进方案。",
@@ -24,57 +37,45 @@ it.each([
   "如果可以请实现这个", "「现在开工」", "小夏说按这个方案做", "记住：开发规则=先测试", "帮我写一个方案",
   "现在开工的话成本高不高", "执行以下命令的结果是啥", "实现这个功能有风险吗？", "开发人员已经动手了",
   "实现战斗动画，但不能改代码", "实现战斗动画，不允许开工", "修改大厅按钮会不会太难", "测试通过了", "修复之前需要审批",
-])("keeps a conversation in discussion: %s", text => {
-  expect(groupWorkIntent(text)).toBe("discuss");
+])("never turns user text into work without a completed decision: %s", text => {
+  expect(groupSendDecision([summary,{...root,text}],direct,leads)).toBeUndefined();
 });
 
 it.each(["帮我实现战斗入场动画", "请把战斗按钮改成金色", "直接做个可跳过的入场演出","实现双卡槽",
   "修复点击卡牌后重复扣费的问题", "核对免费抽卡的重置逻辑并给出测试报告", "给我把大厅重新设计一下",
   "优化手势识别", "请开发一个每日抽卡功能", "帮我改一下首页布局", "增加一个可跳过的战斗入场 Timeline",
-  "帮我给 SuperCards 加一个每日免费抽卡功能", "现在开始制作入场动画", "直接把大厅做好"])("recognizes an explicit assignment: %s", text=>{
-  expect(groupWorkIntent(text)).toBe("assign");
-  expect(groupSendDecision(text,direct,projects,members,[])).toMatchObject({action:"work",workspaceId:"game"});
-  for(const mode of ["plan","review"] as const)
-    expect(groupSendDecision(text,{mode,workspaceId:"game"},projects,members,posts).action).toBe("discuss");
+  "帮我给 SuperCards 加一个每日免费抽卡功能", "现在开始制作入场动画", "直接把大厅做好"])("only a host assignment for a direct group can prepare a new task: %s", text=>{
+  const rows=decision("assign",text);
+  expect(groupSendDecision(rows,direct,leads)).toMatchObject({text,workspaceId:"game",target:{botId:"chair",useWorktree:true}});
+  expect(groupSendDecision(rows,{mode:"plan",workspaceId:"game"},leads)).toBeUndefined();
+  expect(groupSendDecision(rows,direct,[])).toBeUndefined();
+  for (const action of ["directories","blocked"] as const)
+    expect(groupSendDecision(decision(action,text),direct,leads)).toBeUndefined();
 });
 
 it.each(["按这个方案做", "就按这版做", "按这版方案做，把入场动画和大厅一起改好。", "同意，按第二个方案做", "确认开工",
   "现在开始开发", "按你们的建议做吧", "照这个方案执行", "就这么做", "可以开工了","请实现这个方案","落实上面的计划"])("binds a confirmation to one prior reply: %s", text=>{
-  expect(groupWorkIntent(text)).toBe("approve");
   for(const mode of ["plan","direct"] as const){
-    const result=groupSendDecision(text,{mode,workspaceId:"other"},projects,members,posts);
-    expect(result).toMatchObject({action:"work",workspaceId:"game",source:{postId:"summary",replyId:"response"}});
-    expect(groupSendDecision(text,{mode,workspaceId:"game"},projects,members,[]).action).toBe("clarify");
+    const rows=decision("approve",text,mode);
+    const result=groupSendDecision([...rows,...posts],{mode,workspaceId:"game"},leads);
+    expect(result).toMatchObject({workspaceId:"game",sources:[{postId:"new"},{postId:"summary",replyId:"response"}]});
+    expect(groupSendDecision(rows,{mode},leads)).toBeUndefined();
+    expect(groupSendDecision([...rows,...posts],{mode:"review"},leads)).toBeUndefined();
   }
-  expect(groupSendDecision(text,{mode:"review",workspaceId:"game"},projects,members,posts).action).toBe("discuss");
 });
 
-it("does not fall back to an older topic across new work, cancelled replies, a guest, batches or another project",()=>{
-  const send=(rows:BotGroupPost[])=>groupSendDecision("按这个方案做",direct,projects,members,rows);
-  const next:BotGroupPost={...root,id:"new",coordination:undefined};
-  expect(send([{...next,acknowledgement:true},...posts]).action).toBe("work");
-  for(const rows of [
+it("rejects stale, stopped, unrelated, guest, batched or failed proposals",()=>{
+  const rows=decision("approve","就这个");
+  const next:BotGroupPost={...root,id:"later",coordination:undefined};
+  expect(groupSendDecision([next,...rows,...posts],direct,leads)).toBeUndefined();
+  for(const prior of [
     [next,...posts], [root], [summary], [summary,{...root,coordination:{...root.coordination!,stopped:true}}],
     [{...summary,replies:[{...reply,status:"failed" as const}]},root],
+    [summary,{...root,scope:{workspaceId:"other"}}],
+    [summary,{...root,scope:{workspaceId:"game",references:[{id:"old"}]}}],
     [summary,{...root,scope:{workspaceId:"game",invite:{postId:"other",botIds:["chair"]}}}],
     [summary,{...root,scope:{workspaceId:"game",batch:{id:"batch",index:0,count:2}}}],
-  ]) expect(send(rows).action).toBe("clarify");
-  expect(groupSendDecision("EmberBattle：按这个方案做",direct,projects,members,posts).action).toBe("clarify");
-  expect(groupSendDecision("按第三个方案做",direct,projects,members,posts).action).toBe("clarify");
-  expect(send([{...summary,replies:[{...reply,result:"吃了"}]},{...root,text:"小码，吃了吗"}]).action).toBe("clarify");
-});
-
-it("resolves the project and a named lead locally and never borrows a similar project name",()=>{
-  const send=(s:string)=>groupSendDecision(s,direct,projects,members,posts);
-  expect(send("EmberBattle：@小绘 请把按钮改成红色")).toMatchObject({action:"work",workspaceId:"other",nominee:"artist"});
-  expect(send("小绘，修改卡牌边框")).toMatchObject({action:"work",workspaceId:"game",nominee:"artist"});
-  expect(send("通用讨论：如何评价 EmberBattle 的界面")).toEqual({action:"discuss"});
-  expect(send("帮我修改 SuperCards 和 EmberBattle 的按钮").action).toBe("clarify");
-  expect(send("帮我修改 SuperCards-Old 项目的按钮").action).toBe("clarify");
-  expect(send("修改 SuperCards-Old 的弹窗").action).toBe("clarify");
-  expect(send("帮我修改 新游戏 项目的按钮").action).toBe("clarify");
-  expect(send("实现一个像 EmberBattle 一样的卡牌动画").action).toBe("clarify");
-  expect(send("EmberBattle：实现一个奇幻风格的卡牌动画")).toMatchObject({action:"work",workspaceId:"other"});
+  ]) expect(groupSendDecision([...rows,...prior],direct,leads)).toBeUndefined();
   expect(groupProjectNames("SuperCards2：帮我修改按钮",[...projects,{id:"second",name:"supercards2"}]).map(p=>p.id)).toEqual(["second"]);
-  expect(groupSendDecision("修复大厅动画",{mode:"direct"},projects,members,[]).action).toBe("clarify");
+  expect(groupProjectNames("修改 SuperCards-Old 的弹窗",projects)).toEqual([]);
 });

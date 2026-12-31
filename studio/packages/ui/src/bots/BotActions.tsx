@@ -5,7 +5,7 @@ import { Bot, Maximize2, Minimize2 } from "lucide-react";
 import { type ModelProfile, type Session, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import { IconX } from "../chat/icons.js";
 import type { HostLink } from "../host/client.js";
-import { useDialogSize, type ResizeEdge } from "../lib/dialogSize.js";
+import { useDialogSize } from "../lib/dialogSize.js";
 import { Modal } from "../lib/Modal.js";
 import type { ViewContext } from "../shell/views.js";
 import type { LeadCanvasOpen } from "./LeadAppointment.js";
@@ -17,7 +17,7 @@ import { LabPanel, useStationLeave } from "./LabPanel.js";
 import { BotDesktopDrop, openBotDesktop } from "./BotDesktop.js";
 import { showError } from "../lib/toast.js";
 import type { ActiveBotAction, BotAction } from "./botSurface.js";
-import "./botActions.css";
+import { BotDialogResize } from "./BotDialogResize.js";
 import "./briefLayouts.css";
 
 export type BotActionProps = Props;
@@ -32,7 +32,6 @@ const titles: Record<string, string> = {
   "04": "请它点评", "05": "讨论文字", "06": "诊断报错", "07": "检查文件", "08": "看图分析", "09": "审查提交",
   "10": "安排任务", "11": "梳理专题", "12": "分析会话", "14": "综合分析", "15": "综合分析",
 };
-const resizeEdges: readonly ResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "sw"];
 
 function IconResetSize() {
   return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -112,12 +111,6 @@ function ActionDialog({ action, onClose, ...props }: Props & { action: BotAction
         onCanvas={(...args) => { onClose(); props.onCanvas(...args); }} onTask={(id,sessionId)=>{onClose();onTask(id,sessionId)}}
         onChat={(b,s)=>{onClose();onChat(b,s)}} onGroup={id=>{onClose();onGroup(id)}}/>}
     </div>
-    {resizeEdges.map(edge => (
-      <div key={edge} className={`bot-action-resize bot-action-resize-${edge}`} data-active={size.resizing === edge || undefined}
-        title="拖动调整弹窗大小 · 双击恢复默认" {...size.handleFor(edge)} onDoubleClick={reset} />
-    ))}
-    <button type="button" className="bot-action-grip" data-testid="bot-action-resize-grip" data-active={size.resizing === "se" || undefined}
-      aria-label={`调整${title}弹窗大小`} title="拖动或按方向键调整大小，双击或按回车恢复默认"
-      {...size.grip} onDoubleClick={reset} onClick={e => { if (e.detail === 0) reset(); }} />
+    <BotDialogResize size={size} label={`调整${title}弹窗大小`} testId="bot-action-resize-grip" reset={reset} />
   </Modal>;
 }

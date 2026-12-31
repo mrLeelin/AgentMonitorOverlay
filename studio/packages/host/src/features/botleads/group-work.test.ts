@@ -4,13 +4,15 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlin
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
-import { DEFAULT_BOT_PREFERENCES, groupSendDecision, type GroupWorkDraft, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, groupSendDecision, groupTopicHistory, type GroupWorkDraft, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
+import { isBotDelivery } from "../checkout/bot-delivery-state.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
 import { roleCard } from "../guide/role.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
@@ -112,13 +114,15 @@ function autoTeam(mode: "plan" | "direct", workspace = project) {
   const policy = { mode, workspaceId: workspace.id };
   host.bots.patchGroup(groupId, { ownerId: lead.id, policy });
   const candidates = () => board().projects.find(p => p.id === workspace.id)!.autoLeads;
-  const send = (operationId: string, text: string) => {
-    const result = groupSendDecision(text, policy, board().projects, [first, lead], host.bots.posts(groupId));
-    if (result.action !== "work") throw new Error("Expected an actionable user instruction");
-    return { operationId, autoStart: mode, workspaceId: result.workspaceId, text,
-      sources: [{ postId: operationId }, ...(result.source ? [result.source] : [])],
-      target: { action: "lead", botId: result.nominee ?? candidates()![0]!, title: result.title, useWorktree: true },
-    } satisfies GroupWorkDraft;
+  const send = async (operationId: string, text: string) => {
+    const round=mode==="plan" ? groupTopicHistory(host.bots.posts(groupId),workspace.id).length : undefined;
+    vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:mode==="direct"?"assign":"approve", changesAllowed:true,round}));
+    const topicId=host.bots.posts(groupId).find(p=>!p.rootPostId)?.id ?? null;
+    await host.bots.post(groupId,{id:operationId,text,organize:"discuss",targetIds:[],natural:{mode,topicId}});
+    await vi.waitFor(()=>expect(groupSendDecision(host.bots.posts(groupId),policy,candidates() ?? [])).toBeDefined());
+    const result=groupSendDecision(host.bots.posts(groupId),policy,candidates() ?? [])!;
+    if(result.target.action!=="lead") throw new Error("Expected a lead");
+    return {...result,target:result.target};
   };
   return { candidates, send };
 }
@@ -128,14 +132,14 @@ it("starts one isolated lead for a clear instruction and replays the same send w
   limit(8);
   const { candidates, send } = autoTeam("direct", workspace);
   expect(candidates()).toEqual([lead.id, first.id]);
-  const d = send("auto-direct", "请实现战斗入场动画");
+  const d = await send("auto-direct", "请实现战斗入场动画");
   const request = { ...d, revision: preview(d).revision };
-  expect(host.bots.posts(groupId)).toEqual([]);
+  expect(host.bots.posts(groupId).filter(p=>!p.rootPostId)).toHaveLength(1);
   const [one, two] = await Promise.all([group().submit(request), group().submit(request)]);
   expect(two.taskId).toBe(one.taskId);
   expect(readTaskCheckoutMode(store, one.taskId)).toBe("sparse");
   expect(board().cards).toMatchObject([{ taskId: one.taskId, ownerId: lead.id, title: d.text, workspaceId: workspace.id }]);
-  expect(host.bots.posts(groupId)).toMatchObject([{ id: d.operationId, text: d.text, targetIds: [], scope: { workspaceId: workspace.id } }]);
+  expect(host.bots.posts(groupId).filter(p=>!p.rootPostId)).toMatchObject([{ id: d.operationId, text: d.text, targetIds: [lead.id], scope: { workspaceId: workspace.id } }]);
   await expect(group().submit({ ...request, text: "请实现另一个功能" })).rejects.toThrow();
   expect(store.listTasks().filter(t => t.lead)).toHaveLength(1);
 }, 35_000);
@@ -163,36 +167,58 @@ it("binds approval to the newest completed project summary and consumes it only 
   expect(board().cards).toHaveLength(0);
   const approval = preview(current);
   expect(approval.message).toContain("入场时展示双方阵容。");
-  const other = send("another-window", current.text);
+  const other = { ...current };
   const revision = preview(other).revision;
   const receipt = await group().submit({ ...current, revision: approval.revision });
   expect((await group().submit({ ...current, revision: approval.revision })).taskId).toBe(receipt.taskId);
   store.updateTask(receipt.taskId, { title: "已更名的任务" });
-  await expect(group().submit({ ...other, revision })).rejects.toThrow();
+  expect((await group().submit({ ...other, revision })).taskId).toBe(receipt.taskId);
   expect(() => preview({ ...current, operationId: "manual", autoStart: undefined, sources: [summary!] })).toThrow(/已经交办/);
   expect(board().cards).toHaveLength(1);
-  expect(host.bots.posts(groupId).filter(p => p.text === current.text).map(p => p.id)).toEqual([current.operationId]);
+  expect(host.bots.posts(groupId).filter(p => p.id === current.operationId)).toHaveLength(1);
 }, 35_000);
 
 it("rechecks the automatic lead after permission and manual-only changes without posting a stale instruction", async () => {
   const { candidates, send } = autoTeam("direct");
-  const d = send("recheck", "修复卡牌重复显示");
+  const d = await send("recheck", "修复卡牌重复显示");
   const revision = preview(d).revision;
   host.bots.save({ ...lead, executionMode: "read-only" }, lead.id);
   expect(candidates()).toEqual([first.id]);
   await expect(group().submit({ ...d, revision })).rejects.toThrow(/执行权限/);
-  const fallback = send("fallback", d.text);
+  const fallback = await send("fallback", d.text);
   expect(preview(fallback).botId).toBe(first.id);
   host.bots.save({ ...first, executionMode: "full", preferences: { ...DEFAULT_BOT_PREFERENCES, manualAssignmentOnly: true } }, first.id);
   expect(candidates()).toEqual([]);
   expect(() => preview(fallback)).toThrow(/带队成员/);
-  expect(host.bots.posts(groupId)).toEqual([]);
+  expect(host.bots.posts(groupId).filter(p=>!p.rootPostId)).toHaveLength(2);
+  expect(board().cards).toEqual([]);
+});
+
+it("hands over the selected proposal and all later user limits, excluding a later cost estimate as the plan",async()=>{
+  const {workspace,limit}=checkoutFixture();
+  limit(8);
+  const {candidates}=autoTeam("plan",workspace);
+  const reply=vi.spyOn(host.runtime,"replyOnly");
+  for (const [id,text,answer] of [["plan","先给两个标题方案，不改正文。","方案 A 放大，方案 B 加粗。"],["cost","工期多久？不能改按钮。","两个方案工期相同。"]] as const) {
+    reply.mockResolvedValueOnce(answer);
+    await host.bots.post(groupId,{id,targetIds:[lead.id],text,organize:"discuss"});
+    await vi.waitFor(()=>expect(host.bots.posts(groupId)[0]?.replies[0]?.result).toBe(answer));
+  }
+  reply.mockResolvedValueOnce('{"action":"approve","changesAllowed":true,"round":1}');
+  await host.bots.post(groupId,{id:"approval",text:"按 B 方案修改。",organize:"discuss",targetIds:[],natural:{mode:"plan",topicId:"cost"}});
+  const pending=()=>groupSendDecision(host.bots.posts(groupId),{mode:"plan",workspaceId:workspace.id},candidates()!);
+  await vi.waitFor(()=>expect(pending()).toBeDefined());
+  const {message}=preview(pending()!);
+  expect(message).toContain("方案 A 放大，方案 B 加粗。");
+  expect(message).toContain("不改正文");
+  expect(message).toContain("不能改按钮");
+  expect(message).not.toContain("两个方案工期相同");
   expect(board().cards).toEqual([]);
 });
 
 it("rejects fabricated auto-starts for discussion, changed group rules, forged anchors and different work targets", async () => {
   const { send } = autoTeam("direct");
-  const d = send("guard", "实现战斗入场动画");
+  const d = await send("guard", "实现战斗入场动画");
   const revision = preview(d).revision;
   for (const text of ["如果实现战斗入场动画呢？", "先讨论，别开工", "他说「实现战斗入场动画」", "就按这个方案做"])
     expect(() => preview({ ...d, text, target: { ...d.target, title: text } })).toThrow(/讨论|方案/);
@@ -203,7 +229,7 @@ it("rejects fabricated auto-starts for discussion, changed group rules, forged a
   host.bots.patchGroup(groupId, { policy: { mode: "review", workspaceId: project.id } });
   await expect(group().submit({ ...d, revision })).rejects.toThrow();
   expect(() => preview({ ...d, once: true })).toThrow();
-  expect(host.bots.posts(groupId)).toEqual([]);
+  expect(host.bots.posts(groupId).filter(p=>!p.rootPostId)).toHaveLength(1);
   expect(store.listTasks().filter(t => t.lead)).toHaveLength(0);
 });
 
@@ -345,8 +371,39 @@ it("repairs a failed local receipt only when the original work really starts on 
   expect((await group().submit(input)).taskId).toBe(receipt.taskId);
 },15000);
 
+it("binds an explicit read-only group audit to the lead and its children", async () => {
+  const d = await note("read-group");
+  d.text = "只读核对方案可行性";
+  const { taskId } = await group().submit({ ...d, revision: preview(d).revision });
+  expect(isTaskEffectivelyReadOnly(store, taskId)).toBe(true);
+  expect(isBotDelivery(store, taskId)).toBe(false);
+});
+
+it.each(["execute","lead"] as const)("isolates new %s work from quoted instructions and refuses to fall back without a Git base", async action => {
+  const d = await note("instruction");
+  await host.bots.post(groupId, { id: "quoted", text: "只读评估，不修改文件", targetIds: [] });
+  d.sources.push({ postId: "quoted" });
+  d.target = action === "execute" ? { action, botId: first.id, title: "制作战车" } : { action, botId: lead.id, title: "制作战车", useWorktree: true };
+  d.text = "按第一版方案修改项目";
+  expect(preview(d).useWorktree).toBe(true);
+  expect(preview(d).message).toContain("只读评估");
+  await expect(group().submit({ ...d, revision: preview(d).revision })).rejects.toThrow(/Git 提交|独立工作树/);
+  expect(board().cards).toHaveLength(0);
+  const { workspace } = checkoutFixture();
+  d.workspaceId = workspace.id;
+  const input = { ...d, revision: preview(d).revision };
+  const { taskId } = await group().submit(input);
+  expect((await group().submit(input)).taskId).toBe(taskId);
+  expect(isBotDelivery(store, taskId)).toBe(true);
+  if (action === "lead") return expect(host.taskPlans.worktrees.hasLeadTree(taskId, workspace.id)).toBe(true);
+  const checkout = store.listSessions({ taskId })[0]!.cwd;
+  expect(checkout).toBeTruthy();
+  expect(checkout).not.toBe(workspace.path);
+}, 20_000);
+
 it.each(["local","execute"] as const)("keeps one task for explicit %s work and replays it", async action => {
   const d = await note(action);
+  if (action === "execute") d.text = "只读检查，不修改任何文件";
   d.target = action==="local" ? {action, profileId:"local",title:"模型主控",useWorktree:false} : {action, botId:first.id,title:"单人检查"};
   const input = { ...d, revision:preview(d).revision };
   const result = await group().submit(input);
@@ -355,7 +412,11 @@ it.each(["local","execute"] as const)("keeps one task for explicit %s work and r
   expect(board().cards.map(c=>c.taskId)).toEqual([result.taskId]);
   const task=store.getTask(result.taskId)!;
   if (action==="local") expect(task.leadMode).toBe("local");
-  else expect(task.holderBot?.id).toBe(first.id);
+  else {
+    expect(task.holderBot?.id).toBe(first.id);
+    expect(isTaskEffectivelyReadOnly(store, task.id)).toBe(true);
+    expect(isBotDelivery(store, task.id)).toBe(false);
+  }
   await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:4000});
 });
 

@@ -1,13 +1,54 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import type { SessionStatus, StudioBot } from "@amo-studio/protocol";
-import { ChevronDown, MessageSquarePlus } from "lucide-react";
+import { ChevronDown, Eraser, MessageSquarePlus } from "lucide-react";
+import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { CopyId } from "../lib/CopyId.js";
 import { SESSION_LOOK } from "../lib/status.js";
+import { showError, showToast } from "../lib/toast.js";
 import { BotAvatar } from "./BotAvatar.js";
 import "./BotChatHeader.css";
 
-// Go through the workstation's draft route. Clicking the shortcut must not create a session.
-export const BotChatActions = createContext<{ openList(): void; newChat?: () => void } | null>(null);
+interface ClearHomeAction {
+  blocked: string;
+  confirm: boolean;
+  run(): Promise<void>;
+}
+
+export const BotChatActions = createContext<{
+  openList(): void;
+  // Temporary chats stay drafts until the first message. Clearing the home switches its default session immediately.
+  newChat?: () => void;
+  clearHome?: ClearHomeAction;
+  openDelivery(resultId: string, sessionId?: string): boolean;
+} | null>(null);
+
+function ClearHomeChat({ action }: { action: ClearHomeAction }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function clear() {
+    if (busy || action.blocked) return;
+    setBusy(true);
+    try {
+      await action.run();
+      showToast({ text: "已清理主聊天，旧记录可在聊天列表中查看。" });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  }
+  return <>
+    <button type="button" className="bar-btn labeled" aria-label="清理主聊天" disabled={busy || !!action.blocked}
+      title={action.blocked || "清理主聊天，保留旧记录和机器人记忆"} onClick={() => action.confirm ? setAsking(true) : void clear()}>
+      <Eraser size={14} aria-hidden="true" /><span className="bar-label">{busy ? "清理中…" : "清理"}</span>
+    </button>
+    {asking && <ConfirmDialog title="清理主聊天？" action="清理" busy={busy} actionDisabled={!!action.blocked} onCancel={() => setAsking(false)} onConfirm={() => void clear()}>
+      <p>将从空白对话开始，旧消息仍可在聊天列表的「原主聊天」中查看。机器人记忆和已交办的任务不受影响。</p>
+      {action.blocked && <p role="status" className="settings-hint">{action.blocked}</p>}
+    </ConfirmDialog>}
+  </>;
+}
 
 export function BotChatHeader({ bot, label, model, sessionId, status, archived, ticketTitle, children }: {
   bot: StudioBot; label: string; model?: ReactNode; sessionId?: string; status?: SessionStatus;
@@ -32,6 +73,7 @@ export function BotChatHeader({ bot, label, model, sessionId, status, archived, 
     <div className="thread-island thread-island-right">
       {state && <span role="status" className="bot-chat-state" style={{ color: archived || !bot.enabled ? "var(--text-dim)" : look?.text }}>{state}</span>}
       {children}
+      {actions?.clearHome && sessionId === bot.homeSessionId && !ticketTitle && !archived && <ClearHomeChat key={sessionId} action={actions.clearHome} />}
       {actions?.newChat && sessionId && !ticketTitle && <button type="button" className="bar-btn labeled" aria-label="新聊天" title="新建临时聊天" onClick={actions.newChat}>
         <MessageSquarePlus size={14} aria-hidden="true" /><span className="bar-label">新聊天</span>
       </button>}

@@ -1,7 +1,59 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { StudioBot, Workspace } from "@amo-studio/protocol";
 import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
+
+test("bot chat can isolate read-only work or keep the source directory on each launch", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    const ws = await project(studio, "SuperCards");
+    writeFileSync(join(ws.path, "sample.txt"), "本地未提交");
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "检查助手", purpose: "检查界面", memory: "",
+      profileId: "codex-mock", workspaceId: ws.id, enabled: true, executionMode: "read-only", permission: "read-only" });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    const input = page.getByRole("textbox", { name: "输入消息", exact: true });
+    const dialog = page.locator(".bot-home-work-dialog");
+    const tree = dialog.getByRole("checkbox", { name: "创建独立工作树" });
+    const cards = async () => (await snapshot(studio)).tasks.filter(t => t.holderBot?.id === bot.id);
+    const send = async (text: string) => { await input.fill(text); await input.press("Enter"); };
+    const verify = async (count: number, title: string, isolated: boolean) => {
+      await dialog.getByRole("button", { name: "创建并开始" }).click();
+      await expect(dialog).toHaveCount(0, { timeout: 15000 });
+      await expect.poll(async () => (await cards()).length).toBe(count);
+      const card = (await cards()).find(t => t.title.includes(title))!;
+      const session = await firstSession(studio, card.id);
+      expect(session.options.permission).toBe("read-only");
+      const dir = session.cwd ?? ws.path;
+      expect(dir !== ws.path).toBe(isolated);
+      expect(readFileSync(join(dir, "sample.txt"), "utf8").trim().replaceAll("\r\n", "\n")).toBe(isolated ? "lark\ntern" : "本地未提交");
+    };
+    await send("在 SuperCards 项目里，整理一份项目目录结构说明，仅读取文件。");
+    await expect(tree).not.toBeChecked();
+    await tree.check();
+    await expect(dialog).toContainText("不包含未提交改动");
+    await expect(dialog).toContainText("只读审查");
+    await screenshot(app, "studio", "bot-home-isolated", page);
+    await verify(1, "目录结构", true);
+    await send("请整理启动流程，仅读取文件。");
+    await expect(tree).not.toBeChecked();
+    await verify(2, "启动流程", false);
+    await input.fill("请整理工程清单，仅读取文件。");
+    await page.getByRole("button", { name: "更改工作目录" }).click();
+    await tree.check();
+    await expect(tree).toBeChecked();
+    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(input).toHaveText("请整理工程清单，仅读取文件。");
+    await send("你带队审查对决入场动画，仅读取文件。");
+    await expect(tree).not.toBeChecked();
+    await tree.check();
+    await expect(dialog).toContainText("不包含未提交改动");
+    await verify(3, "对决入场", true);
+    expect(readFileSync(join(ws.path, "sample.txt"), "utf8")).toBe("本地未提交");
+  } finally { await studio.close(); }
+});
 
 test("bot home remembers independent work and leadership separately and reuses the original card", async () => {
   test.setTimeout(150_000);

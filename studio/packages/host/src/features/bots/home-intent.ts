@@ -22,23 +22,22 @@ const adviceOnly = /^[^，,。！？!；;\n]*(?:建议|思路|想法|意见)(?:�
 const objectFirstWork = /^(?:把|将)\s*(.+?)\s*(?:(?:修好|修复|删掉|删除|重写|重构|更新|做好|做完)(?:吧)?$|(?:改成|改为|换成|调整为)\s*\S+)/u;
 const noSubject = /^(?:(?:一下|下|看看|试试|事情|这个|那个|这件事|那件事|这东西|点东西|它|一套|一个|一份|it|this|that|something|whatever)\s*)*[.。!！…:：]*$/iu;
 const clauseBreak = /[\n，,。！？!；;]/u;
+/** Only an unquoted id in the addressed clause may restrict the target project. */
+export const homeTargetIds = (text: string) => new Set(text.split(quotedText, 1)[0]!.split(clauseBreak, 1)[0]!.match(/\btask-[\w-]+/gu));
+export const homeProjects = (projects: readonly Workspace[], text: string) => mentionedWorkspaces(projects, text, true, true);
 const projectPrefix = /(?:\bws-[\w-]+|(?:项目|工程|仓库)\s*[:：]|(?:在|针对|到|切到)\s*[^\s，。！？]{1,80}\s*(?:项目|工程|仓库)|(?:在|针对|切到)\s+[\w./-]+\s+|(?:另一个|其他|外部|别的|两个|多个|所有)(?:项目|工程|仓库)|\b[\w.-]+\s+(?:项目|工程|仓库)|\b(?:project|repo)\s*[:：]|^\s*@)/iu;
 const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
-export const hasHomeProjectReference = (text: string) => projectPrefix.test(text.replace(/(?:在|到|针对)?\s*@?(?:当前|默认|这个|本)(?:\s*(?:项目|工程|仓库))?/gu, ""));
+export const hasHomeProjectReference = (text: string) => {
+  const rest = text.replace(/(?:在|到|针对)?\s*@?(?:当前|默认|这个|本)(?:\s*(?:项目|工程|仓库))?/gu, "");
+  return projectPrefix.test(rest) || /^(?:项目|工程|仓库)\s+\S/u.test(rest.trim());
+};
 export const homeWorkSubject = (title: string) => title.replace(workVerb, "").replace(/(?:的)?(?:问题|故障)$/u, "").trim();
 
-export function homeWorkLocation(text: string, lead: boolean) {
-  const instruction = text.replace(quotedText, "");
-  const readOnly = /(?:只读|仅读取|仅阅读|只看不改|不(?:要|用|必)?(?:修改|改动|写入|更改|改)(?:任何|项目|本地)?(?:文件|代码|源码)|read[ -]?only\b)/iu.test(instruction)
-    && !/(?:不要|不是|取消|解除)只读/u.test(instruction);
-  const separate = /(?:独立|隔离|新建|新开)(?:的)?工作树|(?:指定|检出|基于|按|仅查|只看)\s*(?:提交|commit|HEAD)\b|\b(?:commit|提交)\s*[0-9a-f]{7,40}\b/iu.test(instruction);
-  const current = /(?:不必|不需要|不要|不用|无需|禁止|别|不)\s*再?另?去?(?:开|建|启用|使用|用|创建|新开|新建|切换到)?\s*(?:一个)?(?:新的?)?(?:独立|隔离)?的?工作树|(?:当前|原)(?:项目|工程|仓库)?(?:工作区|目录|工作树)|包含未提交/u.test(instruction);
-  return { readOnly, useWorktree: lead && !current && (separate || !readOnly) };
-}
+export { homeWorkLocation } from "@amo-studio/protocol";
 
 export function targetHomeProject(projects: readonly Workspace[], text: string, selected?: string | null) {
-  const all = mentionedWorkspaces(projects, text, true);
+  const all = homeProjects(projects, text);
   const byId = all.filter(project => text.toLowerCase().includes(project.id.toLowerCase()));
   const named = byId.length === 1 && all.every(project => project.name.toLowerCase() === byId[0]!.name.toLowerCase()) ? byId : all;
   if (named.length > 1) return;
@@ -47,7 +46,7 @@ export function targetHomeProject(projects: readonly Workspace[], text: string, 
   const tokens = name ? [name.name, name.id].map(escapePattern).join("|") : "";
   if (tokens && new RegExp("(?:参考|对照|参照|沿用|类似|借用|比照|来自|摘自)\\s*(?:项目\\s*)?@?(?:" + tokens + ")", "iu").test(text)) return;
   const rest = tokens ? text.replaceAll(new RegExp("@?(?:" + tokens + ")", "giu"), "当前") : text;
-  if (hasHomeProjectReference(rest.replace(/(?:项目|工程|仓库)\s*[:：]\s*当前/gu, ""))) return;
+  if (hasHomeProjectReference(rest.replace(/(?:项目|工程|仓库)\s*[:：]?\s*当前/gu, ""))) return;
   if (selected && named.length && selected !== named[0]!.id) return;
   return project;
 }
@@ -65,19 +64,26 @@ export function homeIntent(text: string, project?: Workspace, inContext = false)
   if (follow && !workVerb.test(follow) && !objectFirstWork.test(follow) && !reviewSubject.test(follow)) return { kind: "chat" };
   const firstClause = (lead && follow ? lead[0] + follow : request).split(clauseBreak, 1)[0]!.trim();
   // "带队核对，不要改文件" still explicitly asks for a review. Keep the original limits in the handoff.
-  const intent = lead && reviewSubject.test(firstClause.slice(lead[0].length)) ? text.replace(noFileEdits, "") : text;
+  const reference = request.replace(quotedText, "").split(clauseBreak, 1)[0]!;
+  const referencesId = taskId.test(reference);
+  const explicitContinuation = (referencesId || existingCard.test(reference)) && (existingAction.test(reference) || appendToCard.test(reference));
+  const intent = lead && reviewSubject.test(firstClause.slice(lead[0].length)) || explicitContinuation ? text.replace(noFileEdits, "") : text;
   if (chatOnly.test(intent) || /(?:不要|不用|不必|别|禁止|无需|先不|暂不|不想|暂缓)\s*开(?:启|个)?主控/u.test(intent)) return { kind: "chat" };
   const work = workVerb.exec(firstClause);
   const action = lead ?? work;
   // Match the whole request so generating a file or carrying out a suggestion remains work.
   const deliverable = !action && requestedDeliverable.test(text);
   if ((work?.[0] === "生成" || deliverable) && adviceOnly.test(request)) return { kind: "chat" };
-  const reference = request.replace(quotedText, "").split(clauseBreak, 1)[0]!;
-  const referencesId = taskId.test(reference);
-  if (inContext && followUpDiscussion.test(request) && (referencesId || existingCard.test(reference) || continuingWork.test(reference))) return { kind: "chat" };
+  if (inContext && followUpDiscussion.test(explicitContinuation ? request.replace(noFileEdits, "") : request) && (referencesId || existingCard.test(reference) || continuingWork.test(reference))) return { kind: "chat" };
   if ((referencesId || existingCard.test(reference)) &&
       (existingAction.test(reference) || appendToCard.test(reference) || (action && referencesId))) return { kind: "existing" };
   if (continuingWork.test(reference)) return { kind: "existing" };
+  // A reference to earlier work alone doesn't authorize the following conversation as a work order.
+  if (inContext && !action && continuingWork.test(request.replace(quotedText, ""))) {
+    const next = request.replace(quotedText, "").split(clauseBreak)[1]?.trim();
+    if (!next || !extraWork.test(next) || adviceOnly.test(request) || followUpDiscussion.test(request)) return { kind: "chat" };
+    return { kind: "existing", contextual: true };
+  }
   if (inContext && !lead && !work && (extraWork.test(reference) || reviseWork.test(reference))) {
     if (adviceOnly.test(request) || followUpDiscussion.test(request)) return { kind: "chat" };
     return { kind: "existing", contextual: true };

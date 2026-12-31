@@ -28,14 +28,18 @@
 .bot-group-composer-tools .gp-scope + .bot-group-send { margin-left:4px; }
 .bot-group-composer-tools .bot-group-send[data-work] { display:inline-flex; align-items:center; gap:4px; width:auto; padding:0 9px; border-radius:8px; font-size:12px; }
 .gp-context { align-self:stretch; padding:5px 0; }
+.gp-context:empty { display:none; }
+.gc-panel header .gp-more { margin-left:auto; }
+.gc-panel header .link-btn + .gp-more { margin-left:0; }
+@media (hover:hover) {
+  .bot-group-message:not(:hover):not(:focus-within) .gp-more:not([aria-expanded="true"]) { opacity:0; }
+}
 .gp-context .link-btn { display:inline-flex; align-items:center; font-size:12px; gap:4px; }
-.gp-context details { flex-basis:100%; }
-.gp-context details summary { cursor:pointer; }
-.gp-context details button,.gp-context small { display:block; margin:6px 0; text-align:left; }
 .gp-invite.modal { width:min(500px,94vw); display:flex; flex-direction:column; gap:14px; overflow:auto; font-size:13px; }
-.gp-invite :is(h2,p),.gp-invite .bl-grid { margin:0; }
+.gp-invite :is(h2,p) { margin:0; }
 .gp-invite p,.gp-invite small { color:var(--text-dim); line-height:1.6; }
-.gp-invite .bl-grid { max-height:190px; overflow:auto; min-height:30px; }
+.gp-invite-members { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; max-height:190px; overflow:auto; min-height:30px; }
+.gp-invite-members label { display:flex; align-items:center; gap:8px; min-width:0; overflow-wrap:anywhere; }
 .gp-invite textarea { resize:vertical; min-height:90px; }
 .gp-invite footer { display:flex; gap:10px; justify-content:flex-end; }
 .gp-once { margin-right:auto; }

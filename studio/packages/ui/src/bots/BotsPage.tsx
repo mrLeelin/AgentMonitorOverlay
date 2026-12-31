@@ -116,7 +116,7 @@ export function BotsPage({ link, state, settings, startBotId, onOpenChat }: { li
       <h3 id="bot-preferences-title">通用设置</h3>
       <p className="settings-hint">这里的设置对所有机器人生效。选左侧成员可编辑个人档案、工作范围和权限。交办任务和查看进展，请打开该成员的主聊天。</p>
       <BotPreference label="启用 Bots" hint="在本机显示 Bots，接收新消息并运行值守。" checked={enabled} disabled={!!saving || !settings} onChange={(value) => void savePreference({ botsEnabled: value })} />
-      <BotPreference label="开始新的主聊天前询问" hint="新建主聊天会切换默认对话，旧聊天仍可在历史中打开。" checked={confirmReset} disabled={!!saving || !settings} onChange={(value) => void savePreference({ confirmBotHomeReset: value })} />
+      <BotPreference label="开始新的主聊天前询问" hint="清理或新建主聊天时切换到空白对话，旧记录仍可在聊天列表中打开。" checked={confirmReset} disabled={!!saving || !settings} onChange={(value) => void savePreference({ confirmBotHomeReset: value })} />
       {settingError && <p className="form-error" role="alert">{settingError}</p>}
       <BotSharedSkills link={link} shared={shared} error={sharedError} retry={() => reloadShared((n) => n + 1)} onSave={setShared} heading={sharedHeading} />
     </section>}
@@ -205,7 +205,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const DialogIcon = dialog?.[1];
   const [chats, setChats] = useState<Session[]>([]);
   const [busy, setBusy] = useState(false);
-  const [askReset, setAskReset] = useState(false);
+  const [askReset, setAskReset] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
   const purposeId = useId();
@@ -288,11 +288,11 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     finally { setBusy(false); }
   }
 
-  async function openHome(reset: boolean) {
+  async function openHome(expectedHomeSessionId?: string) {
     await perform(async () => {
       if (!await save.flush()) return;
-      const home = await call(link, "POST /api/bots/:id/home", { id }, { reset });
-      setAskReset(false);
+      const home = await call(link, "POST /api/bots/:id/home", { id }, expectedHomeSessionId ? { reset: true, expectedHomeSessionId } : {});
+      setAskReset(null);
       onOpenChat?.(home);
     });
   }
@@ -476,14 +476,14 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     {!detail && ((activeBot && !workspace) || hasFeedback) && <footer className="bot-editor-actions">
       {!askReset && feedback}
       {activeBot && !workspace && <div className="settings-row">
-        <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void openHome(false)}>打开主聊天</button>
+        <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void openHome()}>打开主聊天</button>
         {!!selected.homeSessionId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => {
-          if (confirmReset) { setActionError(""); setAskReset(true); }
-          else void openHome(true);
+          if (confirmReset) { setActionError(""); setAskReset(selected.homeSessionId); }
+          else void openHome(selected.homeSessionId!);
         }}>新建主聊天</button>}
       </div>}
     </footer>}
-    {askReset && <ConfirmDialog title="新建主聊天" action="新建" busy={busy} onCancel={() => setAskReset(false)} onConfirm={() => void openHome(true)}>
+    {askReset && <ConfirmDialog title="新建主聊天" action="新建" busy={busy} onCancel={() => setAskReset(null)} onConfirm={() => void openHome(askReset)}>
       <p>接下来的主聊天消息会进入新对话。旧聊天和记忆会保留。</p>
       {feedback}
     </ConfirmDialog>}

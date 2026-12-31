@@ -3,12 +3,11 @@ import { workActivitySnapshot } from "./work-activity.js";
 import { parseTestScope, setTaskOwnership } from "../../store/task-ownership.js";
 import { createHash, randomUUID } from "node:crypto";
 import { TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
-import { assignmentData, assignmentFingerprint, validateMaterials } from "./assignment.js";
+import { assignmentData, assignmentFingerprint, validateMaterials, worktreeChoice } from "./assignment.js";
 import { BOT_FOLLOW_WHEN, DEFAULT_BOT_PREFERENCES, activeWorkSession, botCanSeeProject, botItemClosed, hasFormalReview, ownsBotWork, splitAnnotationRefs, splitRoleUpdate, teamWork,
   independentBotWork, readExecutionPlan, type BotWorkCommission, type BotWorkStartReceipt, type BotWorkStartState, type BotWorkRetryReceipt, type SessionItem, type BotReminder, type BotFollow, type BotInput, type BotWorkBoard, type BotWorkBrief, type BotWorkCard, type BotWorkRole, type BotWorkStart,
   type Id, type Session, type StudioBot, type Task, type TaskResult, type Workspace } from "@amo-studio/protocol";
 import { boundedText, HostError } from "../../core/shared.js";
-import { mentionedWorkspaces } from "../../core/workspace-mentions.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { BOT_COMMISSION_PREFIX } from "../../store/kv-keys.js";
 import { collaborationContact, rememberContact } from "../../store/responsibility.js";
@@ -17,16 +16,22 @@ import { checkingDelivery, EXECUTION_HINTS, EXECUTION_LABELS, responsibilityFore
 import { pendingRequests } from "../responsibility/requests.js";
 import { currentTightenEpoch, projectExecutionRule, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { botWorkOptions, botsEnabled, homeModel } from "../botdata/data.js";
-import { hasHomeProjectReference, homeIntent, homeWorkLocation, homeWorkSubject, targetHomeProject } from "./home-intent.js";
+import { hasHomeProjectReference, homeIntent, homeProjects, homeTargetIds, homeWorkLocation, homeWorkSubject, targetHomeProject } from "./home-intent.js";
 import type { BotsFeature } from "./service.js";
+import { botDeliverySource, registerBotDelivery } from "../checkout/bot-delivery-state.js";
+import { commitContainsDelivery } from "../checkout/local-apply.js";
 
 const prefix = "bots.work:";
+class MissingPredecessor extends HostError {
+  constructor() { super("conflict", "无法确认当前 Git 提交包含上次采用的改动，已停止自动开工。请核对前置版本后再交办。"); }
+}
 const missing = () => new HostError("not_found", "没有可读取的本机任务。请检查项目范围或选择其他任务。");
 const text = (value: string, max: number) => value.replace(/\s+/gu, " ").trim().slice(0, max);
 const date = () => new Date().toISOString();
 export const workSearchKey = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[\s._-]+/gu, "");
 const normal = workSearchKey;
 type Start = Pick<BotWorkStart, "operationId" | "sessionId" | "sourceItemId" | "workspaceId" | "testScope"> & {
+  worktreeCommit?: string;
   taskId: Id; autonomous: boolean; fingerprint: string; sourceTaskId?: Id; resultId?: Id;
   /**
    * The complete commission, kept beyond the task's truncated description (2026-12-20, task 01.1). The attachment ids
@@ -48,16 +53,17 @@ type Saved = { follows: Follow[]; starts: Start[]; supplements?: Supplement[]; h
   manualLeads?: { taskId: Id; workspaceId: Id; sessionId: Id; sourceItemId: Id }[] };
 type Principal = Pick<StudioBot, "id" | "taskId" | "homeSessionId" | "preferences" | "workspaceId" | "profileId" | "permission" | "executionMode" | "assignmentPolicy" | "enabled">;
 type Callbacks = {
-  workflow: Pick<import("../../core/feature.js").HostCore, "stopping" | "trackWorkflow">;
+  workflow: Pick<import("../../core/feature.js").HostCore, "stopping" | "trackWorkflow" | "publish">;
   notify(item: SessionItem): void;
   profile(id: Id): ModelProfile;
   append(sessionId: Id, data: BotAssignment, check: () => void): Promise<{ mode: string }>;
   imageAvailable(id: Id): boolean;
   latest(id: Id): TaskResult | undefined;
   accepted(task: Task, result: TaskResult, tasks: Task[]): boolean;
-  create(bot: StudioBot, data: BotWorkStart, record: (task: Task) => void, beforeDispatch?: () => void, personal?: boolean): Promise<unknown>;
+  projectHead(workspaceId: Id): Promise<string | null>;
+  create(bot: StudioBot, data: BotWorkStart & { worktreeCommit?: string }, record: (task: Task) => void, beforeDispatch?: () => void, personal?: boolean): Promise<unknown>;
   /** Resume a commission on its own card: send the kept first message to its idle session or start one (2026-12-20, task 01.1). */
-  resume(bot: StudioBot, taskId: Id, data: BotWorkStart): Promise<{ sessionId: Id }>;
+  resume(bot: StudioBot, taskId: Id, data: BotWorkStart & { worktreeCommit?: string }): Promise<{ sessionId: Id }>;
   log(message: string): void;
 };
 
@@ -327,7 +333,7 @@ export class BotWork {
   directTarget(bot: Principal, request: string) {
     if (!legacyDirect(bot)) return;
     const projects = this.store.listWorkspaces().filter(w => !w.builtin);
-    const target = targetHomeProject(projects, request) ?? (!mentionedWorkspaces(projects, request, true).length && !hasHomeProjectReference(request)
+    const target = targetHomeProject(projects, request) ?? (!homeProjects(projects, request).length && !hasHomeProjectReference(request)
       ? projects.find(w => w.id === bot.workspaceId) : undefined);
     return target && botCanSeeProject(bot, target) ? target.id : undefined;
   }
@@ -347,6 +353,7 @@ export class BotWork {
 
   private homeDraft(raw: Record<string, unknown>): BotHomeWorkDraft {
     return { sessionId: boundedText(raw.sessionId, "主聊天编号", 200), text: boundedText(raw.text, "聊天消息", 20_000),
+      ...worktreeChoice(raw),
       operationId: boundedText(raw.operationId, "操作编号", 160),
       ...(raw.workspaceId ? { workspaceId: boundedText(raw.workspaceId, "项目编号", 200) } : {}) };
   }
@@ -380,11 +387,13 @@ export class BotWork {
 
   private originalTasks(bot: StudioBot, draft: BotHomeWorkDraft, projects: Workspace[], contextual: boolean, exclude?: Id): BotHomeWorkPreview | undefined {
     const visible = new Map(projects.filter(w => botCanSeeProject(bot, w)).map(w => [w.id, w]));
-    const refs = new Set(draft.text.match(/\btask-[\w-]+/gu));
+    const refs = homeTargetIds(draft.text);
+    const mixed = (draft.text.match(/\btask-[\w-]+/gu)?.length ?? 0) > refs.size;
     // Match the object being changed, never the requested addition (e.g. “再加一个折扣”).
     const request = normal(draft.text.split(/再加|再补|顺便|追加|补充|改成|改为|换成|调整为|[，,。\n]/u, 1)[0]!);
     const topics = new Set(this.store.listTopics().filter(t => !t.archivedAt).map(t => t.id));
-    const named: Task[] = [], open: Task[] = [];
+    const named: Task[] = [], open: Task[] = [], complete: Task[] = [];
+    const full = normal(draft.text);
     for (const task of this.store.listTasks()) {
       if (task.id === exclude || !visible.has(task.workspaceId) || task.botId || task.remote || task.archivedAt ||
           task.topicId && !topics.has(task.topicId)) continue;
@@ -393,9 +402,12 @@ export class BotWork {
         continue;
       }
       const title = normal(task.title), subject = normal(homeWorkSubject(task.title).replace(/^(?:一套|一个|完整的?)+/u, ""));
+      // A mention in the requested addition is not the title of the work being continued.
+      const start = full.indexOf(title);
+      if (title.length >= 2 && start >= 0 && start < request.length) complete.push(task);
       if (title.length >= 2 && request.includes(title) ||
           subject.length >= 2 && request.includes(subject)) named.push(task);
-      if (!task.managerTaskId && task.holderBot?.id === bot.id && (task.column === "doing" || task.column === "review")) {
+      if (!task.managerTaskId && task.holderBot?.id === bot.id && (task.column === "doing" || task.column === "review" || task.column === "done" && !!this.cb.latest(task.id))) {
         const contact = collaborationContact(this.store, task, draft.sessionId);
         if (contact.kind === "bot" && contact.id === bot.id && contact.sessionId === draft.sessionId) open.push(task);
       }
@@ -404,22 +416,47 @@ export class BotWork {
     const recent = this.read(bot.id).starts.filter(s => s.sessionId === draft.sessionId);
     const rank = new Map(recent.map(s => [s.taskId, s.createdAt]));
     open.sort((a, b) => (rank.get(b.id) ?? b.createdAt).localeCompare(rank.get(a.id) ?? a.createdAt));
-    const matches = refs.size || named.length ? named : open;
+    const exact = complete.filter(t => !complete.some(other => normal(other.title).length > normal(t.title).length && normal(other.title).includes(normal(t.title))));
+    // A shared title fragment may narrow the choices, never authorize an automatic send.
+    const subject = request.slice(-100);
+    const related = subject.length>=5 ? open.filter(t=>{
+      const label=normal(t.title.split(/[，,。\n]/u,1)[0]!);
+      // Allow a shortened name with one omitted character inside the title.
+      // The two fragments must be in order and adjacent in the user's description.
+      for (let i=0;i+5<=subject.length;i++) {
+        if (label.includes(subject.slice(i,i+5))) return true;
+        if (i+6>subject.length) continue;
+        for (let n=2;n<=4;n++) {
+          const left=subject.slice(i,i+n), right=subject.slice(i+n,i+6);
+          for (let p=label.indexOf(left);p>=0;p=label.indexOf(left,p+1)) {
+            if (label.startsWith(right,p+n+1)) return true;
+          }
+        }
+      }
+      return false;
+    }) : [];
+    const matches = exact.length ? exact : refs.size || named.length ? named : related.length ? related : open;
     if (!matches.length && contextual && !refs.size) return;
     const candidates = matches.slice(0, 12).map(task => {
       const project = visible.get(task.workspaceId)!;
       const { target, reason } = this.appendTarget(bot, task, { operationId: this.homeOperation(bot.id, draft.operationId),
         workspaceId: project.id, text: draft.text, title: task.title, attachments: [] });
-      return { taskId: task.id, title: task.title, project: project.name, workspaceId: project.id, canAppend: !!target, reason,
+      const result = task.column === "done" && !task.managerTaskId && task.holderBot?.id === bot.id ? this.cb.latest(task.id) : undefined;
+      const origin = result && collaborationContact(this.store, task, draft.sessionId);
+      const reopenResultId = result && !result.reopened && !result.withdrawn && (result.state === "delivered" || result.state === "accepted") &&
+        origin?.kind === "bot" && origin.id === bot.id && origin.sessionId === draft.sessionId ? result.id : undefined;
+      return { taskId: task.id, title: task.title, project: project.name, workspaceId: project.id, canAppend: !!target,
+        ...(reopenResultId ? { reopenResultId, reason: "原任务已完成，确认后重新开工。此前的交付保留在历史记录中。" } : { reason }),
         binding: [target?.revision, homeScope(this.store, bot, project)] };
     });
-    const only = matches.length === 1 && candidates[0]?.canAppend ? matches[0] : undefined;
+    const only = (!exact.length || named.length === 1 && named[0] === exact[0]) && matches.length === 1 && candidates[0]?.canAppend ? matches[0] : undefined;
     const contact = only && collaborationContact(this.store, only, draft.sessionId);
     const last = only && !named.length && contextual && only.workspaceId === bot.workspaceId
       ? this.store.listItems(draft.sessionId, this.store.lastItemSeq(draft.sessionId) - 1)[0] : undefined;
     const adjacent = last?.type === "notice" && last.id === "bot-assignment:" + only?.id &&
       Date.now() - Date.parse(last.createdAt) < 10 * 60_000 && !/(?:继续|接着|其他|另外|别的|另一个)/u.test(draft.text);
-    const direct = refs.size === 1 || !refs.size && (named.length === 1 || adjacent);
+    const direct = !mixed && !(related.length && !exact.length && !named.length) && !/[\n，,。！？!；;]\s*\S/u.test(draft.text) &&
+      (refs.size === 1 || !refs.size && (named.length === 1 || adjacent));
     const appendTaskId = direct && only && !only.managerTaskId && contact?.kind === "bot" && contact.id === bot.id &&
       contact.sessionId === draft.sessionId ? only.id : undefined;
     const project = matches.length && matches.every(t => t.workspaceId === matches[0]!.workspaceId) ? visible.get(matches[0]!.workspaceId) : undefined;
@@ -467,12 +504,13 @@ export class BotWork {
       return { kind: previous.kind, receipt: { taskId: task.id, repeated: true, ...(original ? this.stateOf(original) : { state: "carded" }) } };
     }
     const projects = this.store.listWorkspaces().filter(w => !w.builtin);
-    const referencedTask = !draft.workspaceId && /\btask-[\w-]+/u.exec(draft.text)?.[0];
+    const targets = homeTargetIds(draft.text);
+    const referencedTask = !draft.workspaceId && targets.size === 1 && [...targets][0];
     const referencedWorkspace = referencedTask ? this.store.getTask(referencedTask)?.workspaceId : undefined;
     const workspace = targetHomeProject(projects, draft.text, draft.workspaceId ?? referencedWorkspace) ??
-      (!draft.workspaceId && !mentionedWorkspaces(projects, draft.text, true).length && !hasHomeProjectReference(draft.text)
+      (!draft.workspaceId && !homeProjects(projects, draft.text).length && !hasHomeProjectReference(draft.text)
         ? projects.find(w => w.id === bot.workspaceId) : undefined);
-    const possiblyNamed = targetHomeProject(projects, draft.text) ?? mentionedWorkspaces(projects, draft.text, true)[0];
+    const possiblyNamed = targetHomeProject(projects, draft.text) ?? homeProjects(projects, draft.text)[0];
     let intent = homeIntent(draft.text, workspace ?? possiblyNamed, true);
     if (intent.kind === "existing") {
       const scoped = draft.workspaceId || referencedTask || possiblyNamed || hasHomeProjectReference(draft.text) ||
@@ -501,7 +539,8 @@ export class BotWork {
     }
     // Intent decides the action. A prior approval only determines whether to ask before that action.
     const kind = intent.kind;
-    const execution = { path: workspace.path, ...homeWorkLocation(draft.text, kind === "lead") };
+    // Both kinds of new work start isolated. Only the person's own draft can override the location.
+    const execution = { path: workspace.path, ...homeWorkLocation(draft.text, true), ...worktreeChoice(draft) };
     // An audit in the source directory cannot authorize future writes or a different checkout.
     // Legacy grants were made for ordinary tasks or leads in separate worktrees.
     const active = saved.homeGrants?.find(g => g.workspaceId === workspace.id && g.kind === kind && g.scope === scope &&
@@ -533,16 +572,19 @@ export class BotWork {
         if (!candidate) throw new HostError("conflict", "原任务不能接收追加，请打开原卡核对。");
         const assignment = { operationId, workspaceId: projectId, title: candidate.title, text: draft.text, attachments: [] };
         const preview = this.preview(id, assignment);
-        return this.dispatch(id, { ...assignment, revision: preview.revision, appendTo: candidate.taskId }, saved => {
+        const receipt=await this.dispatch(id, { ...assignment, revision: preview.revision, appendTo: candidate.taskId }, saved => {
           (saved.homeReceipts ??= []).push({ kind: "append", title: assignment.title, operationId: draft.operationId,
             binding: assignmentFingerprint(draft), sessionId: draft.sessionId, taskId: candidate.taskId });
         });
+        if (receipt.state==="started" || receipt.state==="delivered") this.recordAddition(id,candidate.taskId,draft.text,draft.sessionId);
+        return receipt;
       }
       const recheck = (exclude?: Id) => {
         if (this.planHomeWork(id, draft, exclude).revision !== plan.revision)
           throw new HostError("conflict", "工作范围或同名任务已变化，请重新核对草稿。");
       };
       if (!plan.title || (action !== "execute" && action !== "lead")) throw new HostError("conflict", "工作内容已变化。");
+      if (action === "lead" && plan.execution?.useWorktree && !(await this.cb.projectHead(projectId))) throw new HostError("conflict", "项目没有可用的 Git 提交，无法创建独立工作树。请改用原项目目录。");
       const token = plan.confirmation ? randomUUID() : this.read(id).homeGrants?.find(g =>
         g.workspaceId === projectId && g.kind === action && g.scope === initialScope)?.token;
       let source: SessionItem | undefined;
@@ -566,7 +608,7 @@ export class BotWork {
         this.save(id, saved);
       };
       if (action === "execute") {
-        return this.start(id, { ...draft, operationId, title: plan.title, workspaceId: projectId }, undefined, () => recheck(), task => { recheck(task.id); record(task.id); },
+        return this.start(id, { ...draft, useWorktree: plan.execution?.useWorktree, operationId, title: plan.title, workspaceId: projectId }, undefined, () => recheck(), task => { recheck(task.id); record(task.id); },
           () => {
             const bot = this.homeBot(id, draft.sessionId);
             const workspace = this.project(bot, projectId);
@@ -587,6 +629,18 @@ export class BotWork {
       });
       return { taskId: receipt.taskId, repeated: false, state: "carded", status: "已建主控任务，正在安排启动。" };
     });
+  }
+
+  recordAddition(botId: Id, taskId: Id, body: string, sessionId?: Id) {
+    const original=this.store.getItem("bot-assignment:"+taskId);
+    const bot=this.bots.bot(botId);
+    if (original?.type!=="notice" || original.sessionId!==bot.homeSessionId || sessionId && sessionId!==original.sessionId) return;
+    const task=this.store.getTask(taskId);
+    if (!task || task.archivedAt || task.remote) return;
+    const contact=collaborationContact(this.store,task,original.sessionId);
+    if (contact.kind!=="bot" || contact.id!==botId || contact.sessionId!==original.sessionId) return;
+    const item=this.store.replaceItem({...original,latestAddition:text(body,320)});
+    this.cb.workflow.publish({type:"item.updated",item});
   }
 
   /** The same task relationships as the personal work list, without loading every task and session per event. */
@@ -804,8 +858,13 @@ export class BotWork {
       ...(origin.attachments?.length ? { imageCount: origin.attachments.length } : {}),
       ...(origin.deliveredAt ? { deliveredAt: origin.deliveredAt } : {}),
     } : undefined;
+    if (commission && origin && !origin.failedAt && !origin.deliveredAt && origin.text &&
+        commission.state!=="delivered" && sessions.length<=1 && sessions.every(s=>s.status==="idle" || s.status==="running")) {
+      const until=Date.parse(origin.createdAt)+15000;
+      if (until>Date.now()) commission.startingUntil=new Date(until).toISOString();
+    }
     if (commission && commission.state !== "delivered" && (state.activity === "idle" || state.activity === "pending")) {
-      state = commission.state === "failed" || commission.state === "unknown"
+      state = commission.startingUntil ? {activity:"pending",status:"正在启动"} : commission.state === "failed" || commission.state === "unknown"
         ? { activity: "error", status: commission.state === "failed" ? "启动失败" : "状态待核对" }
         : { activity: "pending", status: commission.state === "carded" ? "已建卡 · 未启动" : "已启动 · 等待送达" };
     }
@@ -1110,7 +1169,7 @@ export class BotWork {
     if (previous || supplement) {
       const task = this.store.getTask((previous ?? supplement)!.taskId);
       if (!task || task.archivedAt || task.remote || task.workspaceId !== workspace.id || task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw missing();
-      if (previous && (previous.testScope !== data.testScope || previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
+      if (previous && (!!previous.worktreeCommit !== !!data.useWorktree || previous.testScope !== data.testScope || previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
         JSON.stringify(previous.attachments ?? []) !== JSON.stringify(data.attachments)) || supplement && supplement.fingerprint !== assignmentFingerprint(data))
         throw new HostError("conflict", "操作编号已用于其他要求，请核对原卡。");
       const original = previous && this.stateOf(previous);
@@ -1181,8 +1240,9 @@ export class BotWork {
     });
   }
 
-  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void, fromGroup = false): Promise<BotWorkStartReceipt> {
+  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void, source?: { kind: "group" | "check" | "outcome"; readOnly: boolean }): Promise<BotWorkStartReceipt> {
     return this.serial(id, async () => {
+      const fromGroup = source?.kind === "group";
       const bot = this.bots.bot(id);
       this.assertActive(bot);
       const workspace = this.project(bot, boundedText(raw.workspaceId, "项目编号", 200));
@@ -1191,6 +1251,7 @@ export class BotWork {
       if (sessionId && (!bot.taskId || this.store.getSession(sessionId)?.taskId !== bot.taskId)) throw new HostError("read_only", "请使用自己的聊天。");
       if (raw.attachments !== undefined && (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string"))) throw new HostError("bad_request", "任务附件无效。");
       const data: BotWorkStart = {
+        ...worktreeChoice(raw),
         ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
         ...(raw.topicId !== undefined ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
         ...(Array.isArray(raw.attachments) && raw.attachments.length ? { attachments: raw.attachments } : {}),
@@ -1198,7 +1259,7 @@ export class BotWork {
         title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000), sessionId,
         ...(raw.sourceItemId ? { sourceItemId: boundedText(raw.sourceItemId, "来源消息", 200) } : {}) };
       this.assertDirectWork(bot, data);
-      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : []), ...(data.testScope ? [{ testScope: data.testScope }] : [])])).digest("hex");
+      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : []), ...(data.testScope ? [{ testScope: data.testScope }] : []), ...(data.useWorktree ? [{ useWorktree: true }] : [])])).digest("hex");
       const history = this.read(id);
       if (history.supplements?.some(s => s.operationId === data.operationId)) throw new HostError("conflict", "该操作已经用于追加要求。");
       const already = history.starts.find(s => s.operationId === data.operationId);
@@ -1219,18 +1280,40 @@ export class BotWork {
         normal(t.title) === normal(data.title) && (!t.topicId || !this.store.getTopic(t.topicId)?.archivedAt));
       if (match) throw new HostError("conflict", "项目中已有同名工作，请搜索原卡继续，或换一个能区分目标的标题。");
       const basis = continuation?.source;
+      // Only the actual assignment can request a read-only audit. Group quotes and the
+      // previous task's evidence must never turn a writable request into in-place work.
+      const readOnly = source?.readOnly ?? homeWorkLocation(data.text, false).readOnly;
+      const autonomous = !!(source || continuation || data.sourceItemId);
+      const isolate = autonomous ? !readOnly : data.useWorktree;
       if (basis?.evidence) {
         data.text += `\n\n【前置交付，仅供核对】\n原任务 ${basis.title}（${basis.taskId}）已验收，交付版本 ${basis.evidence.id}。请复核该版本是否仍然有效，原任务的管理权和写入权限不会转移。`;
       }
       let taskId: Id | undefined;
       let startupFailed = false;
       let notice: SessionItem | undefined;
-      await this.cb.create(bot, data, task => {
+      const worktreeCommit = isolate ? await this.cb.projectHead(workspace.id) ?? undefined : undefined;
+      if (isolate && basis?.evidence && basis.workspaceId === workspace.id) {
+        const previous = this.cb.latest(basis.taskId);
+        const adopted = previous?.botDelivery;
+        if (previous?.id === basis.evidence.id && adopted?.status === "adopted" && adopted.fileCount > 0) {
+          const task = this.store.getTask(basis.taskId), session = this.store.getSession(previous.sessionId);
+          let included = false;
+          try {
+            const info = task && session && botDeliverySource(this.store, task, session);
+            if (info && worktreeCommit) included = await commitContainsDelivery(info, adopted.digest, worktreeCommit);
+          } catch { /* Missing evidence cannot authorize a successor based on HEAD. */ }
+          if (!included) throw new MissingPredecessor();
+        }
+      }
+      if (isolate && !worktreeCommit) throw new HostError("conflict", "项目没有可用的 Git 提交，无法创建独立工作树。未在原目录开工。");
+      await this.cb.create(bot, { ...data, worktreeCommit }, task => {
         // The callback runs in the new task's transaction, before a session can be started.
         const origin = fromGroup ? undefined : basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
         const required = repairChecks(data.text, origin);
         freezeBrief(this.store, task, origin, required);
         if (!fromGroup) rememberContact(this.store, task.id, { kind: "bot", id, sessionId });
+        if (readOnly) saveTaskExecutionSetting(this.store, task, { choice: "read-only", includeChildren: true });
+        if (worktreeCommit && !readOnly) registerBotDelivery(this.store, task.id);
         if (data.testScope) setTaskOwnership(this.store, task.id, { testScope: data.testScope });
         const saved = this.read(id);
         const current = this.principal(id);
@@ -1250,11 +1333,11 @@ export class BotWork {
           notice = this.store.appendItem({ type: "notice", id: "bot-assignment:" + task.id, sessionId: requestedSession,
             level: "info", message: data.operationId.startsWith(homeItem) ? data.text : "已创建机器人任务", createdAt: date() });
         }
-        saved.starts.unshift({ taskId: task.id, workspaceId: workspace.id, sessionId, sourceItemId: data.sourceItemId ?? notice?.id, operationId: data.operationId, autonomous: !!continuation, fingerprint,
+        saved.starts.unshift({ taskId: task.id, workspaceId: workspace.id, sessionId, sourceItemId: data.sourceItemId ?? notice?.id, operationId: data.operationId, autonomous: !!continuation, fingerprint, worktreeCommit,
           title: data.title, text: data.text, ...(data.testScope && { testScope: data.testScope }), ...(data.attachments ? { attachments: data.attachments } : {}), ...(data.topicId ? { topicId: data.topicId } : {}), createdAt: date(),
           ...(basis?.evidence ? { sourceTaskId: basis.taskId, resultId: basis.evidence.id } : {}) });
         // Every new personal commission has a versioned result. Do not reinterpret historical ordinary replies or group contracts.
-        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, !fromGroup || data.testScope || required.length && origin?.summary ? "1" : "ordinary");
+        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, !fromGroup || worktreeCommit || data.testScope || required.length && origin?.summary ? "1" : "ordinary");
         // The personal contact already receives the versioned timeline and its requests. Keep the fallback for jobs with no chat.
         if (!sessionId) saved.follows.unshift({ id: randomUUID(), workspaceId: task.workspaceId, taskId: task.id, sessionId, sourceItemId: data.sourceItemId,
           when: "review", state: "watching", baseline: "", delivery: true, createdAt: date() });
@@ -1287,6 +1370,8 @@ export class BotWork {
       // The first session exists and its message is on the way; record how far it went.
       this.markStarted(id, taskId);
       const current = this.stateOf(this.read(id).starts.find(s => s.taskId === taskId)!);
+      // startSession returns before its first input is persisted. Only the later receipt can confirm delivery.
+      if (current.state==="started" || current.state==="unknown") return {taskId,repeated:false,state:"started"};
       return { taskId, repeated: false, ...(current.state !== "delivered" ? { state: current.state, ...(current.status ? { status: current.status } : {}) } : {}) };
     });
   }
@@ -1367,7 +1452,7 @@ export class BotWork {
       validateMaterials(this.project(bot, start.workspaceId), start, this.cb.profile(bot.profileId), bot.model, this.cb.imageAvailable);
       try {
         const resume = await this.cb.resume(bot, taskId, { workspaceId: start.workspaceId, title: start.title ?? task.title, text: start.text,
-          operationId: start.operationId, ...(start.sessionId ? { sessionId: start.sessionId } : {}),
+          operationId: start.operationId, worktreeCommit: start.worktreeCommit, ...(start.sessionId ? { sessionId: start.sessionId } : {}),
           ...(start.attachments ? { attachments: start.attachments } : {}), ...(start.topicId ? { topicId: start.topicId } : {}) });
         const savedNow = this.read(id);
         const row = savedNow.starts.find(s => s.taskId === taskId);
@@ -1549,7 +1634,7 @@ export class BotWork {
         void this.cb.workflow.trackWorkflow(() => this.start(id, { workspaceId: follow.workspaceId, title: text(message, 80), text: message,
           operationId: "after-" + follow.id, sessionId: follow.sessionId }, { followId: follow.id, source: card })).catch(error => {
           if (this.cb.workflow.stopping) return;
-          this.record(id, follow.id, "后续工作未能启动，请核对原卡与权限后处理。", card);
+          this.record(id, follow.id, error instanceof MissingPredecessor ? error.message : "后续工作未能启动，请核对原卡与权限后处理。", card);
           this.cb.log(`Bot continuation failed for ${follow.id}: ${String(error)}`);
         });
       } else {

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
-import { MAX_ATTACHMENT_BYTES, acceptsBotMessages, activeWorkSession, type OutcomeGroup, type OutcomePlan, type OutcomePreview, type OutcomeReceipt,
+import { MAX_ATTACHMENT_BYTES, acceptsBotMessages, activeWorkSession, homeWorkLocation, type OutcomeGroup, type OutcomePlan, type OutcomePreview, type OutcomeReceipt,
   type OutcomeVersion, type OutcomeView, type Task, type TaskResult, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
@@ -321,6 +321,7 @@ export class Outcomes {
       }
     }
     const title = bot ? boundedText(raw.title, "新任务标题", 100) : task.title;
+    const instruction = boundedText(raw.text, "补充要求", 6000);
     const target = bot ? "新任务 · " + bot.name + " · " + title : "原会话 · " + (session!.title || task.title);
     const excluded = ["原会话消息、旧授权及原文件路径", "未选用的其他版本和未确认的外部文件"];
     let original = task.firstMessageAttachments ?? [];
@@ -341,7 +342,7 @@ export class Outcomes {
       original.length && "原委托图片按原顺序排列，图 1 至图 " + original.length,
       snap.image && "选用画面见图 " + attachments.length,
       snap.text && "【选中时的正文】\n" + snap.text + "\n【正文结束】",
-      "本次补充：" + boundedText(raw.text, "补充要求", 6000),
+      "本次补充：" + instruction,
     ].filter(Boolean).join("\n");
     if (text.length > 20000) throw conflict("选用正文和补充超过两万字，未发送。");
     const profile = this.host.requireProfile(bot?.profileId ?? session!.profileId);
@@ -354,7 +355,7 @@ export class Outcomes {
     const revision = assignmentFingerprint([operationId, project.id, project.path, task.id, task.holderGeneration, v.id, v.hash, target, bot?.id,
       root, session?.id, session?.options, profile.id, model, bot?.permission, text, attachments, imageHashes, files, excluded]);
     const plan: OutcomePlan = { revision, target, text, attachments, excluded };
-    return { plan, rows, task, v, bot, session, title, operationId };
+    return { plan, rows, task, v, bot, session, title, operationId, instruction };
   }
 
   plan(raw: Input) { return this.prepare(raw).plan; }
@@ -368,7 +369,7 @@ export class Outcomes {
       if (fingerprint !== existing.fingerprint) throw conflict("操作编号已使用，请重新预览。");
       return { taskId: existing.taskId, status: existing.status };
     }
-    const { plan, rows, v, bot, session, title } = this.prepare(raw);
+    const { plan, rows, v, bot, session, title, instruction } = this.prepare(raw);
     if (plan.revision !== raw.revision) throw conflict("版本、权限或目标已变化，请重新预览。");
     const verify = () => {
       if (this.prepare(raw).plan.revision !== plan.revision) throw conflict("发送前目标或材料已变化。");
@@ -379,7 +380,8 @@ export class Outcomes {
     try {
       if (bot) {
         const receipt = await this.host.bots.work.start(bot.id, { operationId: "outcome-" + operationId, workspaceId: task.workspaceId,
-          title, text: plan.text, attachments: plan.attachments }, undefined, verify);
+          title, text: plan.text, attachments: plan.attachments }, undefined, verify, undefined, undefined,
+          { kind: "outcome", readOnly: homeWorkLocation(instruction, false).readOnly });
         pending.taskId = receipt.taskId;
         pending.status = receipt.status ?? (receipt.state && receipt.state !== "delivered" ? "已建卡，请核对送达。" : "已交办给" + bot.name);
       } else {

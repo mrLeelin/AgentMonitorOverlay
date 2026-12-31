@@ -160,6 +160,9 @@ export function BotRailOrbit({
     update();
     const observer = new ResizeObserver(update);
     observer.observe(nav ?? el);
+    // 收起快捷入口只会移动头像区的起点，侧栏自身的高度不变。
+    const shortcuts = nav?.querySelector(".nav-rail-shortcuts");
+    if (shortcuts) observer.observe(shortcuts);
     return () => observer.disconnect();
   }, [slots.length]);
 

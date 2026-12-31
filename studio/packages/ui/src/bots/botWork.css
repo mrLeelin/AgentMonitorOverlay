@@ -111,31 +111,89 @@
 .employee-meter progress::-webkit-progress-value { background: var(--green, #29af80); border-radius: 8px; }
 .employee-row .employee-meter { margin-top: 6px; }
 .turn-work-card {
-  --tint: var(--link, var(--primary)); display: grid; gap: 7px; width: min(100%, 460px); border-radius: 11px;
-  background: var(--panel); border: 1px solid var(--border); padding: 12px 14px; margin: 10px 0;
-  font-size: 13px; color: var(--text); line-height: 1.5; overflow-wrap: anywhere;
+  --work-accent: color-mix(in srgb, var(--primary) 72%, var(--text));
+  --work-tint: color-mix(in srgb, var(--primary) 10%, var(--panel));
+  container: turn-card / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  width: min(100%, 552px); min-width: 0; border-radius: 13px; padding: 14px 16px 12px; margin: 12px 0;
+  background: var(--panel); border: 1px solid var(--border-strong);
+  font-size: var(--fs-sm); color: var(--text); line-height: 1.6; overflow-wrap: anywhere;
 }
-.turn-work-card:is([data-activity="running"],[data-activity="accepted"]) { --tint: var(--green,#29af80); }
-.turn-work-card:is([data-activity="review"],[data-activity="waiting"]) { --tint: var(--amber,#c68733); }
-.turn-work-card:is([data-activity="error"],[data-activity="returned"]) { --tint: var(--bad,#d55551); }
-.turn-work-card header { display: flex; align-items: center; gap: 8px; }
+.turn-work-card > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.turn-work-card > header > svg { width: 30px; height: 30px; padding: 6px; color: var(--work-accent); background: var(--work-tint); border-radius: 8px; }
+.turn-work-card > header b { font-size: 15px; font-weight: 650; line-height: 1.5; text-wrap: balance; }
+.turn-work-status {
+  --status-ink: var(--text-dim);
+  justify-self: end; display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+  font-size: var(--fs-cap); font-weight: 550; line-height: 1.5; white-space: nowrap; border-radius: 7px;
+  color: var(--status-ink); background: color-mix(in srgb, var(--status-ink) 10%, var(--panel));
+}
+.turn-work-status:is([data-tone="running"], [data-tone="accepted"], [data-tone="done"]) { --status-ink: color-mix(in srgb, var(--running-text) 84%, var(--text)); }
+.turn-work-status:is([data-tone="waiting"], [data-tone="review"]) { --status-ink: color-mix(in srgb, var(--attention) 86%, var(--text)); }
+.turn-work-status:is([data-tone="error"], [data-tone="returned"]) { --status-ink: var(--error-text); }
+.turn-work-status[data-tone="reminder"] { --status-ink: var(--work-accent); }
 .turn-work-card:has(> .bot-delivery-original) { padding: 0 12px; }
 .bot-delivery-original summary { padding: 8px 0; font-size: 12px; color: var(--text-dim); cursor: pointer; }
 .bot-delivery-original summary:hover { color: var(--text); }
 .bot-delivery-original[open] { padding-bottom: 10px; }
-.bot-delivery-original[open] > .employee-actions { margin-top: 8px; }
-.turn-work-card header b { font-weight: 600; }
-.turn-work-card header svg { flex: none; color: var(--tint); }
-.turn-work-card header strong { flex: none; margin-left: auto; font-weight: 500; font-size: 11px; color: var(--tint); background: color-mix(in srgb, var(--tint) 11%, transparent); padding: 2px 7px; border-radius: 8px; }
-.turn-work-card small, .turn-work-card p { color: var(--text-dim); margin: 0; font-size: 12px; }
-.turn-work-card .employee-actions { border-top: 1px solid var(--border); margin-top: 2px; padding-top: 7px; }
-.turn-work-card .link-btn { font-size: 12px; display: inline-flex; align-items: center; gap: 2px; }
+.bot-delivery-original[open] > * + * { margin-top: 8px; }
+.turn-work-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.turn-work-info small, .turn-work-info small > * { display: flex; gap: 6px; align-items: center; color: var(--text-dim); font-size: var(--fs-cap); }
+.turn-work-info small { flex-wrap: wrap; gap: 4px 10px; }
+.turn-work-info small svg { flex: none; }
+.turn-work-info small > * + *::before { content: ""; width: 3px; height: 3px; border-radius: 50%; background: var(--text-faint); margin-right: 4px; }
+.turn-work-info .commission-original { display: contents; }
+.turn-work-info .commission-original > :is(div, span) { grid-column: 1 / -1; border-radius: 8px; }
+.turn-work-info .commission-original input { max-width: 100%; }
+.turn-work-info .commission-original > [role="alert"] { color: var(--error-text); }
+.turn-work-info .commission-original [aria-expanded="true"] svg { transform: rotate(180deg); }
+.turn-work-card p { color: var(--text-dim); margin: 0; font-size: var(--fs-sm); }
+.turn-work-card .turn-work-request { color: color-mix(in srgb, var(--text) 78%, var(--text-dim)); white-space: pre-wrap; max-height: 9.6em; overflow: auto; scrollbar-width: thin; user-select: text; }
+.turn-work-info:has([aria-expanded="true"]) + .turn-work-request { display: none; }
+.turn-work-card .employee-meter { font-size: var(--fs-cap); }
+.turn-work-card .employee-actions { gap: 6px; border-top: 1px solid var(--border); margin-top: 4px; padding-top: 10px; }
+.turn-work-card .link-btn { font-size: var(--fs-cap); display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding-inline: 8px; border-radius: 7px; }
+.turn-work-info .link-btn { height: 26px; padding-inline: 4px; }
+.turn-work-card .turn-work-open { color: var(--work-accent); background: var(--work-tint); font-weight: 600; padding-inline: 11px; }
+.turn-work-card .turn-work-open:hover { background: color-mix(in srgb, var(--primary) 18%, var(--panel)); }
+.turn-work-card .commission-retry { min-width: 0; }
+.turn-work-card .commission-retry .link-btn { color: color-mix(in srgb, var(--attention) 85%, var(--text)); }
+.turn-work-card .employee-controls { margin-left: auto; }
+.turn-work-card .employee-controls[data-confirming] { flex-basis: 100%; padding: 10px; justify-content: flex-end; background: var(--panel-raised); border-radius: 8px; }
+.turn-work-card .employee-controls > span { flex-basis: 100%; }
+.turn-work-card .employee-controls[data-stop] > button:first-of-type { color: var(--error-text); }
+.turn-work-card .employee-controls[data-stop] > button:first-of-type:hover { background: var(--danger-soft-bg); }
+.turn-work-card .employee-controls[data-confirming] > button { border: 1px solid var(--border-strong); padding-inline: 12px; }
+@container turn-card (max-width: 390px) {
+  .turn-work-card > header { grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; }
+  .turn-work-card > header > svg { width: 24px; height: 24px; padding: 4px; }
+  .turn-work-card > header b { font-size: var(--fs-body); }
+  .turn-work-status { grid-column: 2; justify-self: start; }
+  .turn-work-info small, .turn-work-info small > * { gap: 5px; }
+  .turn-work-info small > * + *::before { margin-right: 0; }
+  .turn-work-info .link-btn { padding-inline: 0; gap: 2px; }
+  .turn-work-card .employee-actions { gap: 5px; }
+  .turn-work-card .employee-actions .link-btn { padding-inline: 6px; }
+  .turn-work-card .employee-actions:has(.commission-retry) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .turn-work-card .employee-actions:has(.commission-retry) .employee-controls { margin-left: 0; }
+  .turn-work-card .employee-controls[data-confirming], .turn-work-card .commission-retry:has(.form-error) { grid-column: 1 / -1; }
+  .turn-work-card :is(.commission-retry, .employee-controls:not([data-confirming])) > button { flex: 1; }
+}
+@container turn-card (max-width: 280px) {
+  .turn-work-info { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .turn-work-card .employee-controls { margin-left: 0; }
+}
+@container turn-card (max-width: 215px) {
+  .turn-work-card .employee-actions:has(.commission-retry) { grid-template-columns: minmax(0, 1fr); }
+  .turn-work-card > header { display: flex; flex-wrap: wrap; }
+  .turn-work-card > header b { flex: 1; }
+  .turn-work-status { max-width: 100%; white-space: normal; }
+}
 .employee-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .commission-retry { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .commission-retry .form-error { margin: 0; }
 .employee-controls:has(textarea) { width: 100%; }
 .employee-controls textarea { flex-basis: 100%; min-height: 54px; resize: vertical; }
-.turn-work-card .employee-actions, .employee-detail .employee-actions { gap: 12px; }
+.employee-detail .employee-actions { gap: 12px; }
 .bot-workspace-memory > * { flex-shrink: 0; }
 .bot-workspace-memory { min-height: 0; display: flex; flex-direction: column; gap: 8px; padding-inline: 10px; }
 @container (width < 940px) { .bot-workspace-tabs button[data-testid^="bot-tab-"] { padding-inline: 5px; } }

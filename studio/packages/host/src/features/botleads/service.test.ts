@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadTaskView, type HostErrorBody, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
@@ -80,7 +80,7 @@ const settled = async (operationId: string) => {
   await vi.waitFor(() => expect(host.botLeads.operation(operationId).delivery?.stage).toBe("processed"));
 };
 
-it("checks configured lead access at dispatch, without changing the native read-only grant", async () => {
+it("keeps appointed leads read-only across turns despite legacy Bot write overrides", async () => {
   const expected = host.config.settings().leadFilePolicy!;
   expect(expected).toEqual({ defaultMode: "readonly", overrides: [], botDefault: "project", botOverrides: {} });
   const value = { ...expected, botOverrides: { [bot.id]: "autowrite" } };
@@ -91,20 +91,24 @@ it("checks configured lead access at dispatch, without changing the native read-
   await settled("appoint");
   const sessionId = host.botLeads.currentTerm(taskId)!.sessionId!;
   const last = () => servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start").at(-1)?.params;
-  expect(last()).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false, excludeSlashTmp: true } });
+  // Legacy settings can still be read and updated, but do not authorize project writes by a coordinator.
+  const readOnly = { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
+  expect(last()).toMatchObject(readOnly);
   expect(store.getSession(sessionId)?.options.permission).toBe("read-only");
   await vi.waitFor(() => expect(store.listKv("codex-lead-turn:")).toHaveLength(0));
-  for (const [purpose, fromPerson, type] of [["inquiry", true, "readOnly"], ["notification", false, "readOnly"], ["work", false, "readOnly"], ["work", true, "workspaceWrite"]] as const) {
+  for (const [purpose, fromPerson] of [["inquiry", true], ["notification", false], ["work", false], ["work", true]] as const) {
+    const turns = servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start").length;
     await host.sessions.sendMessage(sessionId, "继续" + purpose, [], [], { purpose, fromPerson });
     await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"));
-    expect(last()).toMatchObject({ sandboxPolicy: { type } });
+    expect(servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start")).toHaveLength(turns + 1);
+    expect(last()).toMatchObject(readOnly);
   }
   host.config.updateSettings({ leadFilePolicy: { expected: value, value: expected } });
   await host.sessions.sendMessage(sessionId, "再次处理", [], [], { fromPerson: true });
   await vi.waitFor(() => expect(last()).toMatchObject({ sandboxPolicy: { type: "readOnly" } }));
 });
 
-it("applies project overrides to a new local lead and yields to a writable child", async () => {
+it("keeps local leads read-only despite legacy project overrides, with or without a writable child", async () => {
   const expected = host.config.settings().leadFilePolicy!;
   const value = { ...expected, overrides: [{ projectId: workspace.id, enabled: true, mode: "autowrite" }] };
   host.config.updateSettings({ leadFilePolicy: { expected, value } });
@@ -112,13 +116,14 @@ it("applies project overrides to a new local lead and yields to a writable child
   const { session, task } = await host.tasks.createTask({ title: "本地主控", lead: true, leadMode: "local", topicId, workspaceId: workspace.id, leadWorktree: false,
     firstSession: { profileId: "local", text: "修改说明" } }, undefined, undefined, true);
   const last = () => servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start").at(-1)?.params;
-  await vi.waitFor(() => expect(last()).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false } }));
+  await vi.waitFor(() => expect(last()).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" }));
   await vi.waitFor(() => expect(store.getSession(session!.id)?.status).toBe("idle"));
   const card = store.createTask({ title: "执行", topicId, workspaceId: workspace.id, managerTaskId: task.id });
   const { setTaskExecutionPermission } = await import("../../store/task-execution-permission.js");
   setTaskExecutionPermission(store, card.id, "workspace-write");
   await host.sessions.sendMessage(session!.id, "检查进度", [], [], { fromPerson: true });
-  await vi.waitFor(() => expect(last()).toMatchObject({ sandboxPolicy: { type: "readOnly" } }));
+  await vi.waitFor(() => expect(servers.fakes.get("local")!.calls.filter(c => c.method === "turn/start")).toHaveLength(2));
+  expect(last()).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" });
 });
 
 it("pins channel defaults at appointment and sends the same model, effort and tier as a Bot chat and held task", async () => {
@@ -446,7 +451,12 @@ it("cancels a handoff while original approval is pending and preserves explicit 
   await vi.waitFor(() => expect(host.sessions.isInterrupting(term.sessionId!)).toBe(false));
   await host.botLeads.flush();
   expect(host.botLeads.currentTerm(accepted.taskId)?.runState).toBe("paused");
-  expect((await leadControl(accepted.taskId, { action: "resume", expectedTerm: term, operationId: "user-resume" })).status).toBe(200);
+  const resume = { action: "resume", expectedTerm: term, operationId: "user-resume" };
+  const resumed = await leadControl(accepted.taskId, resume);
+  expect(resumed).toMatchObject({ status: 200, data: { state: { term: { sessionId: term.sessionId, runState: "idle" } } } });
+  expect(await leadControl(accepted.taskId, resume)).toEqual(resumed);
+  expect(store.listEvents(0).findLast(e => e.type === "task.upserted" && e.task.id === accepted.taskId))
+    .toMatchObject({ task: { botLead: { term: { runState: "idle" } } } });
   await vi.waitFor(() => expect(host.botLeads.currentTerm(accepted.taskId)?.runState).toBe("idle"));
 });
 
@@ -1087,7 +1097,7 @@ it("passes the confirmed prerequisite scope to the first turn without overriding
   expect(store.listTaskNotes(task.id).some((note) => note.text.includes("确认提前开始"))).toBe(true);
 });
 
-it("keeps a previous execution directory as evidence while the appointed lead starts read-only in the project", async () => {
+it("blocks an upgrade without relocating an unregistered execution directory", async () => {
   const task = store.createTask({ title: "由执行转主控", workspaceId: workspace.id });
   const checkout = join(root, "old-checkout");
   const original = store.createSession({ taskId: task.id, topicId: null, workspaceId: workspace.id, parentId: null, kind: "main", runtime: "codex",
@@ -1097,12 +1107,33 @@ it("keeps a previous execution directory as evidence while the appointed lead st
   });
   host.botLeads.appoint({ operationId: "handoff-checkout", intent: "upgrade", taskId: task.id, expectedTerm: null, source: { kind: "manual" }, botId: bot.id, summary: "保留执行证据" });
   await host.botLeads.flush();
-  const term = host.botLeads.currentTerm(task.id)!;
-  expect(term.handoff).toContain(checkout);
-  expect(store.getSession(original.id)?.archivedAt).toBeTruthy();
-  expect(store.getSession(term.sessionId!)).toMatchObject({ options: { permission: "read-only" } });
-  await vi.waitFor(() => expect(host.botLeads.operation("handoff-checkout").delivery?.stage).toBe("processed"));
+  expect(host.botLeads.currentTerm(task.id)).toBeFalsy();
+  expect(store.getSession(original.id)?.archivedAt).toBeFalsy();
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
 });
+
+it.each([false,true])("upgrades a task in its current workspace including local edits (checkout %s)", async isolated => {
+  const path = join(root, "upgrade");
+  mkdirSync(path);
+  const project = host.projects.addWorkspace({path,name:"upgrade"});
+  const owner = host.bots.save({ name: "原任务负责人", purpose: "安排并验收", memory: "", workspaceId: project.id, profileId: "local", enabled: true });
+  const run = (...args:string[]) => execFileSync("git", args, {cwd:path,windowsHide:true,encoding:"utf8"});
+  run("init", "-q");
+  run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "initial");
+  const {task,session} = await host.tasks.createTask({workspaceId:project.id, title:"接续开发", ...(isolated && { worktree:{sparse:false} }), firstSession:{profileId:"local",text:"第一阶段"}});
+  await vi.waitFor(()=>expect(store.getSession(session!.id)?.status).toBe("idle"),{timeout:6000});
+  const cwd = session!.cwd ?? path;
+  writeFileSync(join(cwd, "only-here.txt"), "unfinished");
+  host.botLeads.appoint({ operationId: "continue-checkout", intent: "upgrade", taskId: task.id, expectedTerm: null, source: { kind: "manual" }, botId: owner.id, summary: "按上一阶段继续" });
+  await host.botLeads.flush();
+  await vi.waitFor(()=>expect(host.botLeads.currentTerm(task.id),JSON.stringify(host.botLeads.taskView(task.id).state)).toHaveProperty("sessionId",expect.any(String)),{timeout:5000});
+  const term = host.botLeads.currentTerm(task.id)!;
+  const started = store.getSession(term.sessionId!)!;
+  expect(started.options.permission).toBe("read-only");
+  expect(started.cwd ?? path).toBe(cwd);
+  expect(readFileSync(join(started.cwd ?? path, "only-here.txt"), "utf8")).toBe("unfinished");
+  expect(run("worktree","list","--porcelain").match(/^worktree /gm)).toHaveLength(isolated ? 2 : 1);
+},30000);
 
 it("rechecks a worktree at the native start boundary before sending thread/start", async () => {
   const task = store.createTask({ title: "检查异步启动", workspaceId: workspace.id });
@@ -1185,7 +1216,7 @@ it("skips a blocked Codex thread during runtime recovery and reattaches it on an
 
 it("builds a topic once from a Bot's own topic proposal and appoints that Bot as its read-only root lead", async () => {
   const chat = await host.bots.home(bot.id);
-  const filed = host.bots.proposeTopic(chat.id, { operationId: "docs-topic", workspaceId: workspace.id, topicTitle: "使用说明专题", goal: "写完使用说明。", split: "安装一张卡，配置一张卡。", useWorktree: false });
+  const filed = host.bots.proposeTopic(chat.id, { operationId: "docs-topic", workspaceId: workspace.id, topicTitle: "使用说明专题", goal: "只读核对使用说明。", split: "安装一张卡，配置一张卡。", useWorktree: false });
   expect(filed).toMatchObject({ repeated: false, proposal: { status: "open", sessionId: chat.id } });
   expect(host.bots.sessionTopicProposals(chat.id).map((entry) => entry.id)).toEqual([filed.proposal.id]);
   // Only the agree route builds from a proposal; the generic appointment route refuses this source.

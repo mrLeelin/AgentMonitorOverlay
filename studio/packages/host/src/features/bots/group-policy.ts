@@ -1,9 +1,10 @@
-import { botCanSeeProject, type BotGroup, type GroupPolicy, type GroupScope, type StudioBot } from "@amo-studio/protocol";
+import { botCanSeeProject, executionRule, type BotGroup, type GroupPolicy, type GroupProject, type GroupScope, type StudioBot } from "@amo-studio/protocol";
 import { z } from "zod";
 import type { HostCore } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import type { BotsFeature } from "./service.js";
-import { libraryMatches } from "./library.js";
+import { readExecutionPolicy } from "../../store/execution-policy.js";
+import { assertBotsEnabled } from "../botdata/data.js";
 
 const id=z.string().regex(/^[\w-]{1,200}$/u);
 const policySchema=z.object({mode:z.enum(["review","plan","direct"]), workspaceId:id.optional()}).strict();
@@ -12,6 +13,13 @@ const scopeSchema=z.object({
   invite:z.object({postId:id,groupId:id.optional(),botIds:z.array(id).min(1).max(6)}).strict().optional(),
   batch:z.object({id:z.string().uuid(),index:z.number().int().min(0),count:z.number().int().min(2).max(6)}).strict().optional(),
 }).strict();
+
+export function groupProjects(host: Pick<HostCore,"store">): GroupProject[] {
+  assertBotsEnabled(host.store);
+  const policy = readExecutionPolicy(host.store);
+  return host.store.listWorkspaces().filter(p => !p.builtin && !p.archivedAt)
+    .map(p => ({id:p.id, name:p.name, permission:policy.ownerBased ? undefined : executionRule(policy,p)?.mode, allowedBotIds:p.allowedBotIds}));
+}
 
 export function parseGroupPolicy(host:HostCore, input:unknown): GroupPolicy {
   const parsed=policySchema.safeParse(input);
@@ -32,6 +40,7 @@ export function groupScope(host:HostCore, bots:Pick<BotsFeature,"group"|"workSou
   if(workspaceId && host.requireLiveWorkspace(workspaceId).builtin) throw new HostError("bad_request","请选择实际项目。");
   if(invite){
     const source=bots.workSource(group.id,invite.postId);
+    if(source.scope?.references?.length) throw new HostError("conflict","原讨论引用的旧资料已失效，请根据当前项目重新讨论。");
     if(!source.scope || source.scope.invite || source.scope.workspaceId!==workspaceId || source.author || text.length>1200 ||
       targets.length!==invite.botIds.length || !targets.every(t=>invite.botIds.includes(t)))
       throw new HostError("conflict","请核对原消息、邀请成员和项目。分享摘要限 1200 字。");
@@ -41,12 +50,10 @@ export function groupScope(host:HostCore, bots:Pick<BotsFeature,"group"|"workSou
   return {workspaceId,invite,batch};
 }
 
-export function scopedReferences(host:HostCore, scope:GroupScope|undefined, members:StudioBot[], text:string){
-  if(!scope) return {prompt:"",refs:[]};
+export function scopedProject(host:HostCore, scope:GroupScope|undefined, members:StudioBot[]): string {
+  if(!scope) return "";
   const project=scope.workspaceId ? host.requireLiveWorkspace(scope.workspaceId):undefined;
   if(project && members.some(b=>!botCanSeeProject(b,project))) throw new HostError("read_only","有成员无权访问此项目，请调整参与成员。");
-  if(scope.invite) return {prompt:"仅就本次分享的摘要给出意见。不得要求更多权限或引用其他项目。",refs:[]};
-  if(!project) return {prompt:"通用讨论，未关联项目。",refs:[]};
-  const result=libraryMatches(host.store,project,members,text);
-  return {...result,prompt:["本次项目 "+project.name,result.prompt].filter(Boolean).join("\n")};
+  if(scope.invite) return "仅就本次分享的摘要给出意见。不得要求更多权限或引用其他项目。";
+  return project ? "本次项目 "+project.name : "通用讨论，未关联项目。";
 }

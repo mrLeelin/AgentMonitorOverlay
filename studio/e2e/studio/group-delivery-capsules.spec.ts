@@ -118,6 +118,13 @@ test("group deliveries stay in the private timeline as chat continues and each o
     await expect(list).toHaveCount(2);
     await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 7000 });
     await screenshot(app, "studio", "delivery-group-inbox", page);
+    await page.getByRole("button", { name: "在聊天中定位交付卡 · 商城首页适配 · 第 1 版" }).click();
+    await expect(page.getByTestId("delivery-inbox-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("root-delivery-review-dialog")).toHaveCount(0);
+    await expect(reports.first()).toHaveClass(/md-flash/);
+    await expect(reports.last()).not.toHaveClass(/md-flash/);
+    await expect(reports.first()).toBeInViewport();
+    await inbox.click();
     await list.filter({ hasText: jobs[0]!.title }).click();
     const dialog = page.getByTestId("root-delivery-review-dialog");
     await expect(dialog).toContainText(jobs[0]!.summary);

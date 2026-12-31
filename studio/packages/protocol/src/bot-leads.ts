@@ -77,7 +77,8 @@ export type BotLeadAppointmentInput = { operationId: Id; source: BotLeadUserSour
 export type BotLeadControlInput = { operationId: Id } & (
   | { action: "replace"; expectedTerm: BotLeadTermRef; summary?: string } & BotLeadChoice
   | { action: "cancel-handoff"; expectedTerm: BotLeadTermRef | null; handoffOperationId: Id }
-  | { action: "retry-start" | "pause" | "resume"; expectedTerm: BotLeadTermRef }
+  | { action: "retry-start" | "pause"; expectedTerm: BotLeadTermRef }
+  | { action: "resume"; expectedTerm: BotLeadTermRef; draftPending?: true }
 );
 
 export interface BotLeadLegacyBindingsInput {
@@ -124,6 +125,8 @@ export interface BotLeadTaskView {
   topicId: Id | null;
   state: BotLeadTaskState | null;
   terms?: BotLeadTermSummary[];
+  /** Only the control receipt carries this. The new work turn has not necessarily started yet. */
+  resumeAction?: "continue" | "queued" | "receive";
 }
 
 /** 换持卡人 on an execution card (Bot 持卡 step 2): botId null takes the Bot off. The same operationId repeats safely. */

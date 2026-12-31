@@ -36,3 +36,13 @@ export function botTaskRequest(text: string, project?: Project, unknownProject =
 export function botTaskExecution(text: string, project?: Project): "lead" | "execute" {
   return botTaskRequest(text, project).execution;
 }
+
+export function homeWorkLocation(text: string, defaultIsolated: boolean) {
+  const quotedText = /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'|`[^`]*`/gu;
+  const instruction = text.replace(quotedText, "");
+  const readOnly = /(?:只读|仅读取|仅阅读|只看不改|不(?:要|用|必)?(?:修改|改动|写入|更改|改)(?:任何|项目|本地)?(?:文件|代码|源码)|read[ -]?only\b)/iu.test(instruction)
+    && !/(?:不要|不是|取消|解除)只读/u.test(instruction);
+  const separate = /(?:独立|隔离|新建|新开)(?:的)?工作树|(?:指定|检出|基于|按|仅查|只看)\s*(?:提交|commit|HEAD)\b|\b(?:commit|提交)\s*[0-9a-f]{7,40}\b/iu.test(instruction);
+  const current = /(?:不必|不需要|不要|不用|无需|禁止|别|不)\s*再?另?去?(?:开|建|启用|使用|用|创建|新开|新建|切换到)?\s*(?:一个)?(?:新的?)?(?:独立|隔离)?的?工作树|(?:当前|原)(?:项目|工程|仓库)?(?:工作区|目录|工作树)|包含未提交/u.test(instruction);
+  return { readOnly, useWorktree: !current && (separate || defaultIsolated && !readOnly) };
+}

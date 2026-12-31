@@ -1359,7 +1359,7 @@ test("the Bots section folds independently and remembers sorting and filters", a
   const { page, app } = studio;
   const nav = page.getByTestId("bots-nav");
   const fold = nav.getByRole("button", { name: "Bots", exact: true });
-  const base = { purpose: "检查给定项目的日志和变更。", memory: "", profileId: "codex-mock", workspaceId: null };
+  const base = { purpose: "检查给定项目的日志和变更。", memory: "", profileId: "codex-mock", workspaceId: null, executionMode: "read-only" };
   const live = await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "Alpha", enabled: true });
   await studio.api<StudioBot>("POST", "/api/bots", { ...base, name: "Zeta", enabled: false });
   const { task: worker } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "回归工作者" });

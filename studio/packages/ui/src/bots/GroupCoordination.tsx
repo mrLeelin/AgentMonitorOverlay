@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight, MessagesSquare } from "lucide-react";
 import type { BotGroupPost, StudioBot } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -8,12 +8,15 @@ import { BotAvatar } from "./BotAvatar.js";
 import { BOT_REQUEST_STATUS } from "./BotRequests.js";
 import { coordinationLabels, suggestedMode } from "./groupRouting.js";
 import type { GroupSelection } from "./GroupWork.js";
+import { PostTools, type PostProps } from "./GroupPolicy.js";
 
-export function GroupCoordination({ link, groupId, root, stages, members, onAdopt, onContinue, reload }: {
+export function GroupCoordination({ link, groupId, root, stages, members, onAdopt, onContinue, reload, projectTools }: {
+  projectTools?: PostProps;
   link: HostLink; groupId: string; root: BotGroupPost; stages: BotGroupPost[]; members: readonly StudioBot[];
   onAdopt?: (selection: GroupSelection) => void; onContinue?: (text: string, ids: string[]) => void; reload(): void;
 }) {
   const [stopping, setStopping] = useState(false);
+  const [expanded, setExpanded] = useState<boolean>();
   const { stopped, issue, organized, acting, directReply, hostId } = root.coordination!;
   const summary = stages.find(p => p.coordination?.stage === "summary");
   const result = summary?.replies.find(r => r.status === "completed" && r.result?.trim());
@@ -21,11 +24,14 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
   const mode = suggestedMode(root.coordination!, answer);
   const review = stages.find(p => p.coordination?.stage === "review");
   const active = !stopped && !issue && !answer;
-  const solo = organized && root.targetIds.length === 1;
+  const solo = organized && (root.targetIds.length === 1 || !!root.coordination?.resolution);
   const status = issue ? "未完成" : stopped ? "已停止" : answer ? solo ? "已回复" : "方案已汇总" :
     solo ? directReply ? "回复中" : "正在分析" : summary ? "汇总中" : review ? "交叉补充中" : "收集意见中";
   const details = stages.filter(p => p !== summary && (!organized || p.replies.length > 0));
   const count = details.flatMap(p => p.replies).filter(r => r.status === "completed").length;
+  const brief = !!root.coordination?.rule && !solo && !!answer && !stopped && !issue && count > 0 &&
+    details.every(stage=>stage.replies.every(r=>r.status==="completed" && !!r.result && r.result.length<=150));
+  const showDetails = expanded ?? brief;
   async function stop() {
     setStopping(true);
     try {
@@ -39,14 +45,21 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     const name = bot?.name ?? saved ?? "原群成员";
     return <span className="gc-person"><BotAvatar botId={bot?.id ?? null} name={name} avatar={bot?.avatar} size={21}/>{name}</span>;
   }
-  return <section className="gc-panel" aria-label="群聊协作进度">
-    <header><MessagesSquare size={16}/><strong>{coordinationLabels[mode]}</strong><span role="status">{status}</span>
+  const allowActions = !stopped && !issue && !root.coordination?.resolution;
+  const adopt = allowActions && onAdopt && summary && result && answer && members.some(b=>b.id===result.botId) ? () => onAdopt({
+    postId: summary.id, replyId: result.id, botId: result.botId, botName: result.botName, text: answer,
+    coordination: mode === "discuss" ? undefined : mode, fromSummary: true, request: root.text,
+  }) : undefined;
+  const resume = allowActions && onContinue && answer ? () => onContinue(answer,root.targetIds) : undefined;
+  const panel = (more?:ReactNode) => <section className="gc-panel" aria-label="群聊协作进度">
+    <header><MessagesSquare size={16}/><strong>{root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode]}</strong><span role="status">{status}</span>
       {organized && <span>{acting ? "临时代管" : directReply ? "点名回复" : "自动组织"}</span>}
       {organized && active && identity(hostId)}
       {active && <button type="button" className="link-btn" disabled={stopping} onClick={() => void stop()}>{stopping ? "正在停止…" : "停止讨论"}</button>}
+      {more}
     </header>
-    {details.length > 0 && <details>
-      <summary><ChevronRight size={14}/>讨论过程 · {count} 条意见</summary>
+    {details.length > 0 && <details open={showDetails}>
+      <summary onClick={e=>{e.preventDefault();setExpanded(!showDetails);}}><ChevronRight size={14}/>讨论过程 · {count} 条意见</summary>
       {details.map(p => <div key={p.id} className="gc-stage">
         <strong>{p.coordination?.stage === "review" ? "交叉补充" : "成员意见"}</strong>
         {organized && p.coordination?.stage === "review" && <p>{p.text}</p>}
@@ -63,13 +76,11 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     {summary && result && answer && <>
       <div className="gc-line">{identity(result.botId, result.botName)}<small>{solo ? "回复" : "汇总"}</small></div>
       <Markdown source={answer}/>
-      {!stopped && !issue && <footer>
-        {onAdopt && members.some(b => b.id === result.botId) && <button type="button" className="btn-primary small" onClick={() => onAdopt({
-          postId: summary.id, replyId: result.id, botId: result.botId, botName: result.botName, text: answer,
-          coordination: mode === "discuss" ? undefined : mode, fromSummary: true, request: root.text,
-        })}>预览交办</button>}
-        {onContinue && <button type="button" className="btn-ghost small" onClick={() => onContinue(answer, root.targetIds)}>继续讨论</button>}
+      {!projectTools && (adopt || resume) && <footer>
+        {adopt && <button type="button" className="btn-primary small" onClick={adopt}>预览交办</button>}
+        {resume && <button type="button" className="btn-ghost small" onClick={resume}>继续讨论</button>}
       </footer>}
     </>}
   </section>;
+  return projectTools ? <PostTools {...projectTools} answer={answer} adopt={adopt} resume={resume} panel={panel}/> : panel();
 }

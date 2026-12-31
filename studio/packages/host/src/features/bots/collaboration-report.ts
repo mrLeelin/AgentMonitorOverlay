@@ -7,7 +7,7 @@ import { excerpt } from "../botdata/task-brief.js";
 import { assignmentFingerprint } from "./assignment.js";
 import type { CollaborationRun } from "./release-plan.js";
 
-export type CollaborationReportHost = FeatureHost<"bots"|"orchestration"|"taskPlans"> & {
+export type CollaborationReportHost = FeatureHost<"bots"|"orchestration"|"taskPlans"|"sharedContext"> & {
   collaborationChain(taskId:string): ResponsibilityChain | undefined;
 };
 
@@ -49,7 +49,8 @@ function currentSource(host:CollaborationReportHost,run:CollaborationRun) {
       !workspace || workspace.archivedAt || !origin || origin.holderSwitch || origin.holderGeneration!==run.generation) return;
   if (origin.botId) {
     const bot=host.bots.bot(origin.botId);
-    if (!bot.enabled || bot.workspaceId!==workspace.id || !botCanSeeProject(bot,workspace)) return;
+    if (!bot.enabled || !botCanSeeProject(bot,workspace) ||
+        (run.request.jobs ? run.cwd !== workspace.path : bot.workspaceId !== workspace.id)) return;
   } else if (origin.workspaceId!==run.workspaceId || chat.workspaceId!==run.workspaceId) return;
   // Before creation there is only a dispatch error to report. Once a coordinator exists, resolve its own tree.
   if (!managerId && origin.botId) return { chain:undefined };
@@ -150,6 +151,9 @@ export function reportCollaboration(host:CollaborationReportHost, run:Collaborat
       return blocked(step,error instanceof Error?error.message:"协作权限已变化。","请核对项目权限、持卡人和主控，恢复原分工后继续。");
     }
     const failure=host.taskPlans.pendingStartError(taskId);
+    const previous=accepted.at(-1);
+    const mismatch=previous && host.sharedContext.prerequisiteIssue(taskId,previous.taskId);
+    if (mismatch) return blocked(step,mismatch,"后续已暂停。请由负责人重新核对前置交付，再按原顺序继续，不必重发原要求。",previous.id);
     if (failure) return blocked(step,failure,"请核对该任务的启动记录，恢复工具后从原任务继续。");
     const session=store.listSessions({taskId}).find(s=>s.kind==="main" && !s.archivedAt);
     if (run.started===role && session?.status!=="running")
@@ -184,8 +188,7 @@ export function reportCollaboration(host:CollaborationReportHost, run:Collaborat
   if (linked && result.state==="returned") {
     send(["returned",result.id],"协作已退回 · "+excerpt(result.review??"")+"。主控重新交付后会再次提醒。");
   } else {
-    const summary=accepted.map((r,i)=>"第 "+(i+1)+" 步："+excerpt(r.summary).slice(0,160)).join(" · ");
-    send(stages,"主控已验收全部协作步骤 · "+summary+"。"+(followUp||"等待主控提交最终交付。"));
+    send(stages,"主控已验收全部协作步骤 · "+accepted.length+" 项。"+(followUp||"等待主控提交最终交付。"));
   }
   waiting(store.getSession(run.managerSession),"主控");
 }

@@ -15,6 +15,9 @@
 }
 .bot-chat-islands .thread-island-right:empty { display: none; }
 .bot-chat-islands .thread-island-right { margin-left: auto; }
+@container (min-width: 720px) {
+  .thread-head.bot-chat-islands .bar-label { display: inline; }
+}
 @container (max-width: 850px) {
   .bot-chat-islands .thread-id, .bot-chat-islands .task-model-fast { display: none; }
 }

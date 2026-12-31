@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ClipboardList, Search, SquarePlus, X } from "lucide-react";
-import { botTaskExecution, topicWorkspaceIds, type BotWorkStart, type StudioBot } from "@amo-studio/protocol";
+import { botTaskExecution, homeWorkLocation, topicWorkspaceIds, type BotWorkStart, type StudioBot } from "@amo-studio/protocol";
 import { replaceResources } from "../attach/inlineResources.js";
 import { IconArrowUp } from "../chat/icons.js";
 import { call, type HostLink } from "../host/client.js";
@@ -131,13 +131,15 @@ export function useAssignWork(focus: () => void, draft: string) {
   const work = useContext(WorkThread);
   const scope = JSON.stringify([work?.botId, work?.sessionId]);
   const destinationKey = "amo.lastTaskDestination." + work?.botId;
-  const [selection, setSelection] = useState<{ scope: string; target?: Target }>();
+  const [selection, setSelection] = useState<{ scope: string; target?: Target; tree?: boolean }>();
   const [picker, setPicker] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const target = selection?.scope === scope ? selection.target : undefined;
   const project = work?.projects?.find(p => p.id === target?.workspaceId);
-  const lead = !!target && botTaskExecution(replaceResources(draft, () => " ").trim(), project) === "lead";
+  const instruction = replaceResources(draft, () => " ").trim();
+  const lead = !!target && botTaskExecution(instruction, project) === "lead";
+  const useWorktree = selection?.tree ?? homeWorkLocation(instruction, lead).useWorktree;
   const topic = work?.topics.find(t => t.id === target?.topicId && !t.archivedAt);
   const anchor = useRef<HTMLSpanElement>(null);
   const active = selection?.scope === scope;
@@ -174,7 +176,7 @@ export function useAssignWork(focus: () => void, draft: string) {
       prepareTeam(target);
       return false;
     }
-    const body = { ...target, sessionId: work.sessionId, title, text, attachments };
+    const body = { ...target, sessionId: work.sessionId, title, text, attachments, useWorktree };
     pending.current = true;
     setBusy(true);
     try {
@@ -210,7 +212,8 @@ export function useAssignWork(focus: () => void, draft: string) {
   </span>;
   const dialog = open && active && work && <Destination work={work} anchor={anchor} initial={target} close={close} />;
   return { action: work?.enabled ? { name: "创建任务", description: "可直接写明由谁做、怎么分工", select } : undefined, tag, dialog, busy, active, blocked: active && (!valid || open), send,
-    lead, target, clear: () => { setSelection(undefined); work?.reload(); } };
+    lead, target, useWorktree, changeTree: (tree: boolean) => setSelection({ scope, target, tree }),
+    clear: () => { setSelection(undefined); work?.reload(); } };
 }
 
 export function DispatchBar({ bot, assignment }: {
@@ -219,7 +222,11 @@ export function DispatchBar({ bot, assignment }: {
   const work = useContext(WorkThread);
   if (!assignment.active || !work?.enabled || work.botId !== bot.id) return null;
   return <div className="bot-dispatch-bar" role="status">
-    {!assignment.target ? "选择任务所在的项目或专题。" : assignment.lead ? "由它带队分工，发送后先核对分支和工作目录。" : "由它独立执行。需要分工时，直接写「你带队」。"}
+    {!assignment.target ? "选择任务所在的项目或专题。" : assignment.lead ? "由它带队分工，发送后先核对分支和工作目录。" : <>
+      <label className="bot-tree-choice"><input type="checkbox" disabled={assignment.busy} checked={assignment.useWorktree}
+        onChange={e => assignment.changeTree(e.currentTarget.checked)}/>创建独立工作树</label>
+      {assignment.useWorktree ? "从当前提交创建，不含未提交改动。" : "使用原目录，含未提交改动。"}
+    </>}
   </div>;
 }
 

@@ -14,15 +14,16 @@ import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { botExcerpt, groupHistory, type GroupContext } from "./message-context.js";
 import { groupAskId, GroupCoordinations, parseCoordination } from "./group-coordination.js";
 import { availableTeam, chooseChair } from "./group-organizer.js";
+import { latestGroupTopic, type GroupPostInput } from "@amo-studio/protocol";
 import { groupScope, parseGroupPolicy } from "./group-policy.js";
-import { libraryMatches } from "./library.js";
-import { splitRoleUpdate } from "@amo-studio/protocol";
+import { clearDiscussions, directQuery, privateRecall, projectRecall, rememberDiscussion } from "./recent.js";
+import { selectProjectNote } from "../botdata/data.js";
 import { recordReferenceRead } from "../../store/communication.js";
 import { assignmentContext, businessPreview, communicationEpoch, type CommunicationSpec } from "../../core/communication.js";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { DutyFeature } from "../duty/service.js";
-import { createForkWorktree } from "../checkout/fork-worktree.js";
-import { rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
+import { createForkWorktree, forkGitOptions } from "../checkout/fork-worktree.js";
+import { directTaskCwd, personalBotCheckout, rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { isOrderWorker, orderWorkerSession } from "../../store/work-order-identity.js";
 import { hasOpenBotOrders } from "../../store/work-order.js";
@@ -91,7 +92,7 @@ function botAvatar(value: unknown): string | null {
 }
 type DiscussionOrigin = import("./discussion.js").DiscussionOrigin;
 type SavedPost = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "author" | "rootPostId" | "mentionFromPostId" | "coordination" | "scope"> & { peer?: BotPeerRequest; sourceSessionId?: Id; automaticMention?: true; origin?: DiscussionOrigin; coordinationPending?: true; closedForDispatch?:true;
-  autoRequest?: { mode: string; targets: Id[] } };
+  autoRequest?: { mode: string; targets: Id[]; natural?: GroupPostInput["natural"] } };
 type PostRow = { group_id: Id; data: string; dispatched: number };
 const activeBot = "json_extract(data, '$.deletedAt') IS NULL";
 
@@ -157,7 +158,9 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     imageAvailable: id => this.imageAvailable(id),
     latest: id => this.f.tasks.latestDelivery(id),
     accepted: (task, result, tasks) => this.currentWorkAccepted(task, result, tasks),
+    projectHead: async id => (await forkGitOptions(this.requireWorkspace(id).path))?.head ?? null,
     create: (bot, input, record, beforeDispatch, personal) => this.f.tasks.createTask({
+      ...(input.worktreeCommit && { worktree: { commit: input.worktreeCommit }, [personalBotCheckout]: true as const }),
       workspaceId: input.workspaceId, topicId: input.topicId, title: input.title, description: input.text.slice(0, TASK_DESCRIPTION_MAX), executorBotId: bot.id,
       firstSession: { profileId: bot.profileId, text: input.text, attachments: input.attachments, options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: bot.permission ?? undefined } },
     }, record, beforeDispatch, personal),
@@ -169,7 +172,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
    * A safe retry on the original commissioned card (2026-12-20, task 01.1): the kept first message goes to an existing
    * idle session, or a new session starts on the same card. Missing attachments and a running session are refused.
    */
-  async resumeCommissionedWork(bot: StudioBot, taskId: Id, input: BotWorkStart): Promise<{ sessionId: Id }> {
+  async resumeCommissionedWork(bot: StudioBot, taskId: Id, input: BotWorkStart & { worktreeCommit?: string }): Promise<{ sessionId: Id }> {
     const check = () => {
       this.work.assertProject(bot.id, input.workspaceId);
       const task = this.store.getTask(taskId);
@@ -195,12 +198,32 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const idle = mains.find(s => !this.store.hasWorkInput(s.id) && !this.store.findItems(s.id, "user", { delivery: "held" }, { limit: 1 }).length &&
       !this.store.findItems(s.id, "user", { delivery: "waiting" }, { limit: 1 }).length);
     if (idle) {
+      if (input.worktreeCommit && !directTaskCwd(this.store, taskId, this.requireWorkspace(input.workspaceId), [idle]))
+        throw new HostError("conflict", "原会话没有对应的工作树，未发送。");
       await this.f.sessions.sendMessage(idle.id, input.text, images, [], { purpose: "work", beforeDispatch: check });
       return { sessionId: idle.id };
     }
-    const session = await this.f.tasks.addSession(taskId, { profileId: bot.profileId, text: input.text,
+    const first = { profileId: bot.profileId, text: input.text,
       ...(images.length ? { attachments: images } : {}),
-      options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: bot.permission ?? undefined } }, check);
+      options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: bot.permission ?? undefined } };
+    if (input.worktreeCommit) {
+      const workspace = this.requireWorkspace(input.workspaceId);
+      const existing = directTaskCwd(this.store, taskId, workspace, mains);
+      if (existing) return { sessionId: (await this.f.tasks.startSession({ taskId, topicId: null }, workspace, first, existing, check)).id };
+      if (mains.length) throw new HostError("conflict", "无法确认原任务的工作树，请核对后再试。");
+      const tree = await createForkWorktree(workspace.path, workspace.path, undefined, input.worktreeCommit, {
+        store: this.store, settings: resolveProjectWorktreeSettings(this.store, workspace.id), promptHint: input.title,
+      });
+      try {
+        check();
+        rememberDirectWorktree(this.store, tree, workspace, taskId, "task");
+        return { sessionId: (await this.f.tasks.startSession({ taskId, topicId: null }, workspace, first, tree.cwd, check)).id };
+      } catch (err) {
+        if (!this.store.listSessions({ taskId }).some(s => s.cwd === tree.cwd)) throw await rollbackDirectCheckout(this.store, tree, err);
+        throw err;
+      }
+    }
+    const session = await this.f.tasks.addSession(taskId, first, check);
     return { sessionId: session.id };
   }
   private readonly capabilityWarnings = new Map<Id, string>();
@@ -868,7 +891,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return { ...skills, prompt: term ? [subject.instructions, skills.prompt].join("\n\n") : skills.prompt };
   }
 
-  async botTurnContext(sessionId: Id): Promise<readonly string[] | undefined> {
+  async botTurnContext(sessionId: Id, itemIds: readonly Id[] = [], directText?: string): Promise<readonly string[] | undefined> {
     this.pendingMembers.delete(sessionId);
     this.pendingPractices.delete(sessionId);
     const session = this.store.getSession(sessionId);
@@ -883,54 +906,34 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const refs = task?.capabilityBots?.filter(ref => ref.id !== task.holderBot?.id);
     let parts = task && refs && !task.botId && !task.remote ? await this.capabilityContext(task, refs, session, workspace, subject)
       : subject ? [subject.instructions, (await this.contextSkills(session.profileId, workspace, subject.skills)).prompt] : undefined;
-    const matches=subject || refs?.length ? this.libraryForSession(sessionId) : undefined;
-    if(matches?.prompt)parts=[...parts ?? [],matches.prompt];
+    if (subject && task?.botId && isBotHome(this.store,sessionId) && !task.archivedAt && !task.remote &&
+        !session.archivedAt && session.writer === "workbench" && !isRemoteCopy(session) && personalChatContact(this.store,sessionId)?.id === task.botId) {
+      const owner = this.findBot(task.botId);
+      const recent = owner && privateRecall(this.store,owner,session,itemIds,directText);
+      if (recent) parts = [...parts ?? [],recent];
+    } else if (parts && task && !task.botId && !task.archivedAt && !task.remote && !session.archivedAt && !isRemoteCopy(session) &&
+        session.writer === "workbench" && project.id === task.workspaceId && !isCommon(project) && !isOrderWorker(this.store,task.id)) {
+      const query = directQuery(this.store,session,itemIds,directText);
+      if (query) {
+        const owner = term?.botId ?? (!task.lead && taskExecutor(this.store,task.id)?.bot.id);
+        const ids = new Set(this.pendingMembers.get(sessionId)?.map(ref=>ref.id));
+        if (owner) ids.add(owner);
+        // A task can use the participants' engineering notes, never their home chats.
+        const allowed = [...ids].filter(id=>{
+          const row = this.botRow(id);
+          const bot = row && JSON.parse(row.data) as BotInput;
+          return bot?.enabled && botCanSeeProject({id,preferences:bot.preferences},project);
+        });
+        const extra = projectRecall(this.store,project.id,allowed,query,parts);
+        if (extra) parts.push(extra);
+      }
+    }
     const experience = task && !task.botId && task.workspaceId === workspace.id && currentPractices(this.store,task);
     if (!experience) return parts;
     if (experience.live.length) boundedSet(this.pendingPractices, sessionId, experience.live);
     return [...(parts ?? []), experience.message];
   }
 
-  // Re-resolve on every read so old prompts cannot grant access after a reassignment, archive or revision.
-  private libraryForSession(sessionId:Id) {
-    const session=this.store.getSession(sessionId);
-    if(!session?.taskId || session.kind==="sub" || session.archivedAt || isRemoteCopy(session) || !supportsBotRuntime(session.runtime) ||
-      !botsEnabled(this.store) || JSON.parse(this.store.getKv(DISABLED_FEATURES_KEY)?.value??"[]").includes("bots")) return;
-    const task=this.store.getTask(session.taskId);
-    if(!task || task.archivedAt || task.remote || task.workspaceId!==session.workspaceId || isOrderWorker(this.store,task.id) || this.peerGroup(session.id))return;
-    const term=session.botLeadTerm ? activeManagementTerm(this.store,session) : null;
-    if(session.botLeadTerm && !term)return;
-    const owner=term?.botId ?? taskExecutor(this.store,task.id)?.bot.id ?? (!task.lead?task.holderBot?.id??task.botId:undefined);
-    const ids=new Set([...(owner?[owner]:[]),...(task.capabilityBots??[]).map(r=>r.id)]);
-    if(!ids.size)return;
-    const bots=[...ids].flatMap(id=>{
-      const row=this.botRow(id);
-      const data=row && JSON.parse(row.data) as BotInput;
-      return row && data?.enabled ? [{...data,id,taskId:row.task_id,homeSessionId:row.home_session_id}] : [];
-    });
-    const workspace=this.store.getWorkspace(session.workspaceId);
-    if(!workspace || workspace.archivedAt || bots.length!==ids.size)return;
-    const latest=this.store.findItems(session.id,"user",{},{newest:true,limit:1})[0];
-    const query=task.title+" "+(latest?.type==="user"?splitRoleUpdate(latest.text).text.slice(0,1800):"");
-    const project=isCommon(workspace)?undefined:workspace;
-    return libraryMatches(this.store,project,bots,query,!!project,true);
-  }
-
-  readLibrary(sessionId:Id, id:Id, revision:number, offset:number) {
-    const ref=this.libraryForSession(sessionId)?.refs.find(r=>r.id===id && r.revision===revision && r.state==="active");
-    if(!ref)throw new HostError("read_only","条目未匹配当前任务、范围已变化或版本已过期。");
-    const row=this.store.db.prepare("SELECT substr(text,?,2400) text,length(text) total FROM studio_library_versions WHERE entry=? AND version=?").get(offset+1,id,ref.version);
-    if(!row)throw new HostError("not_found","资料已不可用。");
-    return {title:ref.title,version:ref.version,revision,offset,text:row.text,nextOffset:offset+2400<Number(row.total)?offset+2400:undefined};
-  }
-
-  hasSessionLibrary(sessionId:Id){
-    const session=this.store.getSession(sessionId);
-    if(!session?.taskId || session.kind==="sub" || session.archivedAt)return false;
-    const task=this.store.getTask(session.taskId);
-    return !!task && !task.remote && !task.archivedAt && !!(task.botId||task.holderBot||session.botLeadTerm||task.capabilityBots?.length||taskExecutor(this.store,task.id)) &&
-      !!this.store.db.prepare("SELECT 1 FROM studio_library WHERE state='active' AND (workspace_id IS NULL OR workspace_id=?) LIMIT 1").get(session.workspaceId);
-  }
 
   // Resolve at dispatch, never in the immutable launch prompt. A removed reference must not reappear on resume.
   private async capabilityContext(task: Task, refs: NonNullable<Task["capabilityBots"]>, session: Session, workspace: Workspace, subject: ReturnType<BotsFeature["contextSubject"]>) {
@@ -939,6 +942,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const assigned: BotSkillRef[] = [];
     const enabled = botsEnabled(this.store);
     const loaded: NonNullable<Task["capabilityBots"]> = [];
+    let notesBudget = 600;
     for (const ref of refs) {
       const row = enabled && (!workspace.allowedBotIds || workspace.allowedBotIds.includes(ref.id)) ? this.botRow(ref.id) : undefined;
       const bot = row && JSON.parse(row.data) as BotInput;
@@ -958,7 +962,8 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         continue;
       }
       // MEMORY.md may contain private chat summaries. Only use expertise and the note for this session's project.
-      const note = projectNoteText(this.store, ref.id, workspace.id);
+      const note = notesBudget ? selectProjectNote(projectNoteText(this.store,ref.id,workspace.id) ?? "",notesBudget) : "";
+      notesBudget -= note.length;
       parts.push([`【${bot.name} · ${ref.id}】`, purpose.trim(), note && `本项目经验（供参考）\n${note}`].filter(Boolean).join("\n"));
       assigned.push(...bot.skills ?? []);
       loaded.push({ id: ref.id, name: bot.name });
@@ -1105,9 +1110,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         this.store.db.prepare("UPDATE studio_bots SET name_key = ?, data = ?, home_session_id = NULL WHERE id = ?")
           .run(`\u0000${id}`, JSON.stringify({ name: bot.name, enabled: false, deletedAt: new Date().toISOString() }), id);
         this.store.db.prepare("DELETE FROM studio_bot_group_chats WHERE bot_id = ?").run(id);
-        // Bot deletion preserves the historical identity, so the foreign key alone cannot remove its assignments.
-        this.store.db.prepare("UPDATE studio_library SET revision=revision+1 WHERE id IN (SELECT entry FROM studio_library_members WHERE bot=?)").run(id);
-        this.store.db.prepare("DELETE FROM studio_library_members WHERE bot=?").run(id);
+        clearDiscussions(this.store,id);
         clearBotMemorySources(this.store, id);
         this.suggestions.clear(id);
         this.items.clear(id);
@@ -1122,7 +1125,6 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         }
       }));
       this.f.duty.removeBotMemory(id);
-      this.publish({type:"bot-library.changed"});
       this.publish({ type: "bots.changed" });
       if (groups.length) this.publish({ type: "bot-groups.changed" });
       return { ok: true };
@@ -1294,18 +1296,26 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if(scope?.batch&&id!==scope.batch.id+"-"+scope.batch.index || previous&&!isDeepStrictEqual(previous.scope?.batch,scope?.batch))
         throw new HostError("conflict","本次发送的消息分组已变化。");
       if(previous && (!!previous.scope!==!!scope || previous.scope?.workspaceId!==scope?.workspaceId || !isDeepStrictEqual(previous.scope?.invite,scope?.invite))) throw new HostError("conflict","消息项目或受邀人发生变化。");
+      if (raw.natural !== undefined && raw.organize === undefined) throw new HostError("bad_request","请从项目群发送消息。");
       if (raw.organize !== undefined) {
         assertBotsEnabled(this.store);
         const mode = raw.organize;
         if (source || scope?.invite || raw.coordination !== undefined || (mode !== "discuss" && mode !== "collaborate" && mode !== "relay"))
           throw new HostError("bad_request", "请从群内直接发起自动讨论。");
         // Compare the requested recipients, not the roster chosen after the first delivery.
-        const autoRequest = { mode, targets: targetIds };
+        const natural = raw.natural as GroupPostInput["natural"];
+        if (natural !== undefined && (!natural || !scope?.workspaceId || scope.batch || !group.policy || natural.mode !== group.policy.mode ||
+          mode !== "discuss" || (natural.topicId !== null && typeof natural.topicId !== "string") ||
+          natural.defaultWorkspaceId !== undefined && natural.defaultWorkspaceId !== (group.policy.workspaceId ?? null)))
+          throw new HostError("conflict","项目或开工规则已变化，请核对后重新发送。");
+        const autoRequest = { mode, targets: targetIds, ...(natural ? {natural:{mode:natural.mode,topicId:natural.topicId}} : {}) };
         if (previous) {
           if (old?.group_id !== groupId || previous.text !== text || !isDeepStrictEqual(previous.autoRequest, autoRequest))
             throw new HostError("conflict", "消息编号已用于另一条群消息。");
           return this.readPost(groupId, previous, true);
         }
+        if (natural && (latestGroupTopic(this.posts(groupId))?.id ?? null) !== natural.topicId)
+          throw new HostError("conflict","群里已有新话题，请核对消息后再发。");
         const choice = chooseChair(this.host, group, group.memberIds.map(member => this.bot(member)), scope, text, targetIds);
         const record = { id, text, createdAt: new Date().toISOString(), scope, autoRequest, targetIds: choice?.targetIds ?? [] };
         if (!choice) {
@@ -1315,7 +1325,9 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           return this.readPost(groupId, record, true);
         }
         const { targetIds: _targets, ...chair } = choice;
-        const coordination: NonNullable<BotGroupPost["coordination"]> = { ...chair, mode, automatic: true, organized: true, rootId: id, stage: "input" };
+        const coordination: NonNullable<BotGroupPost["coordination"]> = { ...chair, mode, automatic: true, organized: true, rootId: id, stage: "input",
+          ...(scope && group.policy ? {defaultWorkspaceId:group.policy.workspaceId ?? null} : {}),
+          ...(natural ? {rule:natural.mode, priorId:natural.topicId} : {}) };
         const root = { ...record, coordination };
         this.coordinations.start(groupId, root);
         return this.readPost(groupId, root, true);
@@ -1537,8 +1549,14 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     });
   }
 
-  home(id: Id, reset = false): Promise<Session> {
-    return this.serial(id, () => this.openHome(this.bot(id), reset));
+  home(id: Id, reset = false, expectedHomeSessionId?: unknown): Promise<Session> {
+    return this.serial(id, () => {
+      const bot = this.bot(id);
+      if (reset && expectedHomeSessionId !== undefined && expectedHomeSessionId !== bot.homeSessionId) {
+        throw new HostError("conflict", "主聊天已切换，请重新打开主聊天。");
+      }
+      return this.openHome(bot, reset);
+    });
   }
 
   ticketChat(id: Id, title: string, ticket: { sessionId: Id; workspaceId: Id; instructions: string }, validate: () => void): Promise<Session> {
@@ -2158,7 +2176,14 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       else if (event.type === "workspace.upserted") this.work.projectChanged(event.workspace);
       else if (event.type === "workspace.removed" || event.type === "topic.upserted" ||
           event.type === "bots.changed" || event.type === "bot-lead.changed" || event.type === "settings.updated" || event.type === "data.purged") this.work.schedule();
-      if (event.type === "item.appended" || event.type === "item.updated") this.notifyForItem(event.item);
+      if (event.type === "item.appended" || event.type === "item.updated") {
+        const item = event.item;
+        this.notifyForItem(item);
+        if (item.type === "user" && !item.delivery && item.raw?.itemId && item.id.startsWith("bot-request:")) {
+          const request = this.getRequest(item.id.slice("bot-request:".length));
+          if (request?.group && request.sessionId === item.sessionId) this.rememberOrdinaryPost(request);
+        }
+      }
       if (event.type !== "session.upserted") return;
       const rows = this.store.db.prepare("SELECT * FROM studio_bot_requests WHERE session_id = ? AND json_extract(data, '$.status') = 'queued'").all(event.session.id) as unknown as RequestRow[];
       for (const row of rows) this.status(readRequest(row));
@@ -2235,7 +2260,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     if (!bot.enabled) throw new HostError("conflict", "这个 Bot 已停用。");
     const before = bot.homeSessionId ? this.store.getSession(bot.homeSessionId) : undefined;
     if (before && !before.archivedAt && !reset) return this.f.sessions.syncHomeModel(before.id);
-    if (before && (inTurn(before.status) || this.store.findItems(before.id, "user", { delivery: "held" }, { limit: 1 }).length)) {
+    if (before && this.chatHasWork(before)) {
       throw new HostError("conflict", "主聊天仍有待处理消息，完成后再新建主聊天。");
     }
     const session = await this.startChat(bot, "主聊天");
@@ -2398,9 +2423,42 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return this.settled({ ...request, status: "completed", result: reply?.type === "agent" ? reply.markdown.slice(0, 4000) : undefined });
   }
 
+  private rememberOrdinaryPost(request: SavedRequest) {
+    if (!request.group) return;
+    const {groupId,postId} = request.group;
+    const post = this.groupPost(groupId,postId);
+    if (!post || post.author || post.origin || post.scope || post.coordination || post.closedForDispatch) return;
+    const group = this.group(groupId);
+    if (group.policy) return;
+    // Ordinary group requests may remain queued after another member has answered.
+    // Only the receiving turn's actual echo counts, never the dispatch flag.
+    const answered = request.status === "completed" && request.result;
+    const recipients = (answered ? post.targetIds : [request.botId]).filter(id=>{
+      if (!group.memberIds.includes(id) || !acceptsBotMessages(this.findBot(id))) return false;
+      const item = this.store.getItem(inboxId(groupAskId(groupId,postId,id)));
+      return item?.type === "user" && !item.delivery && !!item.raw?.itemId;
+    });
+    if (!recipients.length) return;
+    if (answered) {
+      rememberDiscussion(this.store,groupId,post,recipients,{id:request.id,name:request.botName,text:answered,at:request.settledAt ?? request.createdAt});
+      return;
+    }
+    rememberDiscussion(this.store,groupId,post,recipients);
+    // An earlier speaker may have finished while this recipient was waiting in the inbox.
+    for (const id of post.targetIds) {
+      if (id === request.botId) continue;
+      const prior = this.getRequest(groupAskId(groupId,postId,id));
+      if (prior?.status === "completed" && prior.result) rememberDiscussion(this.store,groupId,post,recipients,
+        {id:prior.id,name:prior.botName,text:prior.result,at:prior.settledAt ?? prior.createdAt});
+    }
+  }
+
   private settled(request: SavedRequest): SavedRequest {
     request = { ...request, settledAt: request.settledAt ?? new Date().toISOString() };
-    this.store.db.prepare("UPDATE studio_bot_requests SET data = ?, delivered = 1 WHERE id = ?").run(JSON.stringify(request), request.id);
+    this.store.transaction(() => {
+      this.store.db.prepare("UPDATE studio_bot_requests SET data = ?, delivered = 1 WHERE id = ?").run(JSON.stringify(request), request.id);
+      if (request.group && request.status === "completed") this.rememberOrdinaryPost(request);
+    });
     if (request.peer) this.publish({ type: "bots.changed" });
     this.report(request);
     this.followGroupMentions(request);

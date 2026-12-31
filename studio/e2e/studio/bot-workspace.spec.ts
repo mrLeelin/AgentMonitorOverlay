@@ -481,6 +481,68 @@ test("opens a homepage ticket in the station and preserves the conversation and 
   }
 });
 
+test("clearing the Bot home starts fresh and keeps the previous conversation accessible", async () => {
+  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "可以先核对首页的布局。", waitMs: 1300 }) });
+  try {
+    const { page, app } = studio;
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", {
+      name: "小禾", purpose: "检查界面和交互", memory: "优先核对移动端", profileId: "codex-mock", workspaceId: null, enabled: true,
+    });
+    const path = "/api/bots/" + bot.id;
+    const home = await studio.api<Session>("POST", path + "/home", {});
+    const chats = () => studio.api<Session[]>("GET", path + "/chats");
+    const current = async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === bot.id)!;
+    const header = page.getByTestId("thread-head");
+    const clear = header.getByRole("button", { name: "清理主聊天" });
+    const confirm = page.getByRole("alertdialog", { name: "清理主聊天？" });
+    const list = page.getByRole("region", { name: "Bot 聊天列表" });
+    const reply = page.locator(".bot-workspace-conversation").getByText("可以先核对首页的布局。", { exact: true });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    await expect(clear).toBeDisabled();
+    await expect(clear).toHaveAttribute("title", /已经是空的/);
+    await studio.api("POST", "/api/sessions/" + home.id + "/messages", { text: "今天先看哪里？" });
+    await expect(clear).toHaveAttribute("title", /待处理/);
+    await expect(reply).toBeVisible({ timeout: 15000 });
+    await expect(clear).toBeEnabled();
+    await expect(clear.getByText("清理")).toBeVisible();
+    await screenshot(app, "studio", "bot-home-clear", page);
+    await clear.click();
+    await expect(confirm).toContainText("原主聊天");
+    await screenshot(app, "studio", "bot-home-clear-confirm", page);
+    await confirm.getByRole("button", { name: "取消" }).click();
+    expect((await current()).homeSessionId).toBe(home.id);
+    expect(await chats()).toHaveLength(1);
+    await clear.click();
+    await confirm.getByRole("button", { name: "清理", exact: true }).click();
+    await expect(page.getByTestId("bot-chat-empty")).toBeVisible();
+    await expect(clear).toBeDisabled();
+    await expect(clear).toHaveAttribute("title", /已经是空的/);
+    await expect(reply).toHaveCount(0);
+    const fresh = await current();
+    expect(fresh.homeSessionId).not.toBe(home.id);
+    expect(fresh.memory).toBe(bot.memory);
+    const history = await chats();
+    expect(history).toHaveLength(2);
+    expect(history.find(chat => chat.id === fresh.homeSessionId)).toMatchObject({
+      taskId: home.taskId, profileId: home.profileId, options: { permission: home.options.permission },
+    });
+    await expect(list.getByRole("button", { name: /^主聊天/ })).toHaveAttribute("aria-current", "true");
+    await screenshot(app, "studio", "bot-home-cleared", page);
+    await list.getByRole("button", { name: /^原主聊天/ }).click();
+    await expect(reply).toBeVisible();
+    await expect(header).toContainText("原主聊天");
+    await expect(clear).toHaveCount(0);
+    await list.getByRole("button", { name: /^主聊天/ }).click();
+    await studio.api("PUT", "/api/settings", { confirmBotHomeReset: false });
+    await studio.api("POST", "/api/sessions/" + fresh.homeSessionId + "/messages", { text: "再聊一次" });
+    await expect(reply).toBeVisible({ timeout: 15000 });
+    await clear.click();
+    await expect(page.getByTestId("bot-chat-empty")).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+    expect(await chats()).toHaveLength(3);
+  } finally { await studio.close(); }
+});
+
 test("opens the main conversation and keeps Bot tools in the right panel", async () => {
   const studio = await launchStudio();
   try {

@@ -29,7 +29,7 @@ export function stepState(status:string):{tone:StepTone;label:string;detail?:str
     case "等待修复逐项验证并由主控验收。": return {tone:"waiting",label:"等待修复验收"};
     case "等待推送回读和主控验收。": return {tone:"waiting",label:"等待推送验收"};
     case "等待继续": return {tone:"review",label:"本轮结束，未交付"};
-    case "等待答复": case "等待审阅": case "等待批准": case "待主控验收": return {tone:"review",label:status};
+    case "等待答复": case "等待审阅": case "等待批准": case "待主控验收": case "待原机器人核对": case "核对交付中": return {tone:"review",label:status};
     case "已提交，待交付": case "已回读推送，待交付": case "已回读发布，待交付": return {tone:"review",label:status};
     case "运行中断": case "执行出错": case "回执待核对": case "已退回": case "已归档": return {tone:"blocked",label:status};
     case "用户已停止后续工作。": return {tone:"stopped",label:"后续已停"};
@@ -40,7 +40,8 @@ export function stepState(status:string):{tone:StepTone;label:string;detail?:str
 export function collaborationStatus(row:ReleaseProgress) {
   const steps=collaborationRoles(row.request).map(role=>{
     const stage=row.stages.find(s=>s.role===role);
-    const status=stage?.status==="已验收" ? stage.status : row.stopped ? "用户已停止后续工作。" : stage?.status ?? "待派卡";
+    const status=stage?.status==="已验收" ? stage.status : row.stopped ? "用户已停止后续工作。" :
+      stage?.status ?? (row.request.jobs && !row.managerId && role!=="job0" ? "等待上一步验收。" : "待派卡");
     return {role,stage,...stepState(status)};
   });
   const count=steps.filter(s=>s.tone==="done").length;

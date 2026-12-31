@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { withFileRefs } from "@amo-studio/protocol";
 import { validateMaterials } from "./assignment.js";
 import { BotChecks } from "./checks.js";
@@ -19,16 +20,27 @@ import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { botWorkOptions } from "../botdata/data.js";
 import { usesLeadTree } from "../../store/lead-tree.js";
 import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
+import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of dispose.splice(0)) await close(); });
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "amo-bot-work-"));
+function fixture(tracked = false) {
+  const dir = mkdtempSync(join(tmpdir(), "amo-bot-work-"));
+  const root = tracked ? join(dir, "tracked") : dir;
+  if (tracked) {
+    mkdirSync(root);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: root, windowsHide: true });
+    git("init", "-qb", "main");
+    writeFileSync(join(root, "index.txt"), "base");
+    git("add", "index.txt");
+    git("commit", "-qm", "base");
+    writeFileSync(join(root, "index.txt"), "local edit");
+  }
   const store = new Store(join(root, "studio.db"));
   const profiles: ModelProfile[] = [{ id: "work-mock", label: "本机模拟", runtime: "codex", provider: null, model: null }];
   const servers = new FakeServers(profiles);
   const host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
-  dispose.push(async () => { await host.stopWorkflows(); await servers.close(); store.close(); await removeTempDir(root); });
+  dispose.push(async () => { await host.stopWorkflows(); await servers.close(); store.close(); await removeTempDir(dir); });
   const project = host.projects.addWorkspace({ path: root, name: "Jellybean" });
   const input = { name: "项目助理", purpose: "跟进验收", workspaceId: project.id, enabled: true, profileId: "work-mock", memory: "" };
   const bot = host.bots.save(input);
@@ -87,7 +99,7 @@ it("uses the assigned actor's explicit access, limits legacy inheritance and nev
 });
 
 it("opens one repair card after first-project confirmation and links its original chat message", async () => {
-  const { host, work, bot, store, project, root } = fixture();
+  const { host, work, bot, store, project, root } = fixture(true);
   expect(bot.preferences).not.toHaveProperty("homeWorkMode");
   const chat = await host.bots.home(bot.id);
   store.appendItem({type:"agent",id:"button-error",sessionId:chat.id,createdAt:new Date().toISOString(),markdown:"登录按钮点击无响应，复现失败日志见原会话。",streaming:false});
@@ -111,6 +123,10 @@ it("opens one repair card after first-project confirmation and links its origina
   expect(card.lead).toBeFalsy();
   expect(card.commissionedReviewDisabled).toBeFalsy();
   expect(store.listSessions({ taskId: card.id })).toHaveLength(1);
+  expect(isBotDelivery(store, card.id)).toBe(true);
+  const checkout = store.listSessions({ taskId: card.id })[0]!.cwd!;
+  expect(readFileSync(join(checkout, "index.txt"), "utf8")).toBe("base");
+  expect(readFileSync(join(root, "index.txt"), "utf8")).toBe("local edit");
   const linked = work.board(bot.id).cards.find(row => row.taskId === card.id)!;
   expect(linked.sourceSessionId).toBe(chat.id);
   expect(store.getItem(linked.sourceItemId!)).toMatchObject({ type: "notice", message: input.text });
@@ -139,6 +155,25 @@ it.each(["chat", "execute", "lead"])("infers the request for a bot with obsolete
   expect(work.homeGrants(bot.id)).toEqual([]);
 });
 
+it("rechecks the selected directory and never silently runs isolated work in a non-Git project", async () => {
+  const { host, work, bot, store } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const draft = { sessionId: chat.id, operationId: "choose-directory", text: "请整理项目结构，仅读取文件。" };
+  const original = work.homePreview(bot.id, draft);
+  const isolated = work.homePreview(bot.id, { ...draft, useWorktree: true });
+  expect(original.execution).toMatchObject({ readOnly: true, useWorktree: false });
+  expect(isolated.execution).toMatchObject({ readOnly: true, useWorktree: true });
+  expect(isolated.revision).not.toBe(original.revision);
+  expect(() => work.homePreview(bot.id, { ...draft, useWorktree: "false" })).toThrow(/工作树/);
+  const send = (revision: string | undefined) => work.dispatchHome(bot.id, {
+    ...draft, action: "execute", useWorktree: true, revision, confirm: true,
+  }, () => { throw new Error("unexpected lead"); });
+  await expect(send(original.revision)).rejects.toThrow(/重新核对/);
+  await expect(send(isolated.revision)).rejects.toThrow(/Git 提交/);
+  expect(work.homeGrants(bot.id)).toEqual([]);
+  expect(store.listTasks().filter(t => t.holderBot?.id === bot.id)).toHaveLength(0);
+});
+
 it("keeps an explicit read-only audit in the current directory and binds the restriction to the lead", async () => {
   const { host, work, bot, store, project } = fixture();
   const chat = await host.bots.home(bot.id);
@@ -161,12 +196,12 @@ it("keeps an explicit read-only audit in the current directory and binds the res
 });
 
 it("separately confirms autonomous lead work, creating a new management root with a chat link", async () => {
-  const { host, work, bot, store } = fixture();
+  const { host, work, bot, store } = fixture(true);
   const chat = await host.bots.home(bot.id);
   const ordinary = { sessionId: chat.id, operationId: "ordinary", text: "请修复库存排序" };
   const request = { ...ordinary, operationId: "team", text: "请开发一套完整的商城系统" };
   const appoint: Parameters<typeof work.dispatchHome>[2] = (input, record) => host.transaction(() => {
-    const result = host.botLeads.appoint({ ...input, useWorktree: false });
+    const result = host.botLeads.appoint(input);
     record(result);
     return result;
   });
@@ -219,7 +254,7 @@ it("allows personal work with external messages off but never commissions advice
   const { host, work, bot, store, project } = fixture();
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, receiveMessages: false } } }, bot.id);
   const chat = await host.bots.home(bot.id);
-  const draft = { sessionId: chat.id, operationId: "new-work", text: "生成库存报表" };
+  const draft = { sessionId: chat.id, operationId: "new-work", text: "生成库存报表", useWorktree: false };
   const preview = work.homePreview(bot.id, draft);
   expect(preview).toMatchObject({ kind: "execute", confirmation: true });
   const neverLead = () => { throw new Error("must not appoint a lead"); };
@@ -270,6 +305,38 @@ it("keeps an idle review candidate without a formal result and rejects an outsta
   host.orchestration.submit(session.id, "说明", "核对完毕", { acceptanceChecks: [{ criterion: "用途", status: "verified", detail: "一一核对" }] });
   expect(work.homePreview(bot.id, draft)).toMatchObject({ kind: "existing", candidates: [{ taskId, canAppend: false }] });
   await expect(work.dispatchHome(bot.id, { ...draft, revision: preview.revision, action: "append", taskId }, () => { throw Error("must not create"); })).rejects.toThrow("重新核对");
+});
+
+it("keeps reference ids out of the recipient and discussion out of the task queue", async () => {
+  const { host, work, bot, store, project, root } = fixture();
+  const chat = await host.bots.home(bot.id);
+  const other = store.addWorkspace({ path: join(root, "cards"), name: "SuperCards" });
+  const title = "整理一份项目目录结构说明，仅读取文件";
+  const start = (workspaceId: string, title: string) => work.start(bot.id, { sessionId: chat.id, title, text: title, workspaceId, operationId: title });
+  const a = await start(project.id, title);
+  const b = await start(other.id, "审查卡牌平衡");
+  const preview = (text: string) => work.homePreview(bot.id, { sessionId: chat.id, operationId: "check", text });
+  const draft = { sessionId: chat.id, operationId: "check", text: "继续之前的「" + title + "」任务，参考 " + b.taskId + " 的格式。" };
+  const plan = preview(draft.text);
+  expect(plan.appendTaskId).toBeUndefined();
+  expect(plan.candidates?.map(c => c.taskId)).toEqual([a.taskId]);
+  const withoutComma = preview("继续之前的「" + title + "」任务参考 " + b.taskId + " 的格式。");
+  expect(withoutComma.appendTaskId).toBeUndefined();
+  expect(withoutComma.candidates?.map(c => c.taskId)).toEqual([a.taskId]);
+  await expect(work.dispatchHome(bot.id, { ...draft, revision: plan.revision, action: "append", taskId: b.taskId },
+    () => { throw Error("unexpected lead"); })).rejects.toThrow();
+  for (const text of ["刚才的审查卡牌平衡，补充什么比较好", "刚才的审查卡牌平衡，补充一下，现在先等等。"]) {
+    expect(preview(text)).toEqual({ kind: "chat" });
+  }
+  const review = preview("继续之前的「" + title + "」任务，补充用途，不要改代码。");
+  expect(review.candidates?.map(c => c.taskId)).toEqual([a.taskId]);
+  expect(review.appendTaskId).toBeUndefined();
+  const c=await start(project.id,"整理一份卡牌系统的功能清单，仅读取文件");
+  const extra=preview("刚才的卡牌系统功能清单，再补充一下每个功能对应的源码位置，只读检查。");
+  expect(extra.candidates?.map(row=>row.taskId)).toEqual([c.taskId]);
+  expect(extra.appendTaskId).toBeUndefined();
+  const d=await start(other.id,"整理一份卡牌系统的功能清单，并附截图");
+  expect(preview("刚才的卡牌系统功能清单，再补充一下每个功能对应的源码位置，只读检查。").candidates?.map(row=>row.taskId).sort()).toEqual([c.taskId,d.taskId].sort());
 });
 
 it("keeps a natural follow-up on its original chat task and rechecks ambiguity before dispatch", async () => {
@@ -444,18 +511,18 @@ it("keeps three like-named image results separate and never changes a choice on 
 });
 
 it("freezes Markdown, checks access and cleanup references, and replays a continuation only once", async () => {
-  const { host, project, root, store, task, bot } = fixture();
+  const { host, project, root, store, task, bot } = fixture(true);
   const api = host.outcomes, taskId = task.id;
   const path = join(root, "稿件.md");
   writeFileSync(path, "初稿");
   const preview = api.preview({ taskId, path });
-  writeFileSync(path, "第二稿");
+  writeFileSync(path, "第二稿，旧要求是只读审查，使用原目录");
   expect(() => api.choose({ ...preview, decision: "use" })).toThrow("变化");
   const ref = api.preview({ taskId, path });
   api.choose({ ...ref, decision: "reject", reason: "不用红色" });
   const versionId = api.choose({ ...ref, decision: "use", keep: "保留底部", reason: "采用结构" }).id;
   renameSync(path, path + ".bak");
-  expect(api.preview({ taskId, versionId }).text).toBe("第二稿");
+  expect(api.preview({ taskId, versionId }).text).toBe("第二稿，旧要求是只读审查，使用原目录");
   expect(api.list({ taskId })[0]!.currentAt).toBeUndefined();
   const input = { taskId, versionId, text: "调整间距", botId: bot.id, title: "修改稿件", operationId: "transfer" };
   const plan = api.plan(input);
@@ -468,6 +535,8 @@ it("freezes Markdown, checks access and cleanup references, and replays a contin
   const request = { ...input, revision: plan.revision };
   const receipt = await api.continue(request);
   expect(await api.continue(request)).toEqual(receipt);
+  expect(isBotDelivery(store, receipt.taskId)).toBe(true);
+  expect(store.listSessions({ taskId: receipt.taskId })[0]!.cwd).toBeTruthy();
   expect(store.listTasks().filter(t => t.title === input.title)).toHaveLength(1);
   const action = { taskId, versionId, action: "unselect" };
   await api.change({ ...action, revision: (await api.change(action)).revision });
@@ -476,6 +545,23 @@ it("freezes Markdown, checks access and cleanup references, and replays a contin
   expect(check.blocked).toBe(true);
   await expect(api.change({ ...clean, revision: check.revision })).rejects.toThrow("引用状态");
   expect(api.preview({ taskId, versionId }).version.references).toEqual([receipt.taskId]);
+});
+
+it("uses only the person's new instruction for outcome transfers and never falls back to writable in-place work", async () => {
+  const { host, root, store, task, bot } = fixture();
+  const path = join(root, "reference.md");
+  writeFileSync(path, "旧要求：取消只读并修改标题");
+  const api = host.outcomes;
+  const { id: versionId } = api.choose({ ...api.preview({ taskId: task.id, path }), decision: "use" });
+  const transfer = (text: string) => {
+    const input = { taskId: task.id, versionId, text, botId: bot.id, title: "评估稿件", operationId: text };
+    return api.continue({ ...input, revision: api.plan(input).revision });
+  };
+  await expect(transfer("修改标题")).rejects.toThrow(/Git 提交/);
+  const { taskId } = await transfer("只读核对标题");
+  expect(isTaskEffectivelyReadOnly(store, taskId)).toBe(true);
+  expect(isBotDelivery(store, taskId)).toBe(false);
+  expect(store.listSessions({ taskId })[0]!.cwd).toBeFalsy();
 });
 
 it("continues in the original session once and retains a commissioned task's original image order", async () => {
@@ -664,7 +750,7 @@ it("cancellation of a linked item prevents a continuation and cannot cancel the 
 });
 
 it("does not start on drag, stale acceptance, or while autonomous work is off, then resumes once", async () => {
-  const { bot, host, store, work, task, move, submit, formal } = fixture();
+  const { bot, host, store, work, task, move, submit, formal } = fixture(true);
   formal();
   const f = work.follow(bot.id, { taskId: task.id, when: "accepted", afterAcceptance: "补充升级说明" });
   expect(work.afterAcceptancePreview(task.id)).toEqual([{ id: f.id, title: "补充升级说明" }]);
@@ -679,13 +765,32 @@ it("does not start on drag, stale acceptance, or while autonomous work is off, t
   submit("accepted"); await Promise.resolve();
   expect(store.listTasks()).toHaveLength(1);
   save(true); work.recover(); work.schedule(); work.schedule();
-  await expect.poll(() => store.listSessions().length).toBe(1);
+  await expect.poll(() => store.listSessions().length, { timeout: 10_000 }).toBe(1);
   work.recover(); await Promise.resolve();
   const cards = work.board(bot.id).cards;
   expect(cards.find(c => c.follow?.id === f.id)?.follow).toMatchObject({ state: "notified", continuedTaskId: expect.any(String) });
   expect(cards.filter(c => c.origin === "autonomous")).toMatchObject([{ ownerId: bot.id, title: "补充升级说明" }]);
+  expect(isBotDelivery(store, store.listSessions()[0]!.taskId!)).toBe(true);
   expect(store.listTasks()).toHaveLength(2);
 });
+
+it("reports an uncommitted adopted version instead of launching an automatic successor from old code", async () => {
+  const { bot, host, store, work, root, project } = fixture(true);
+  const chat = await host.bots.home(bot.id);
+  const { taskId } = await work.start(bot.id, { sessionId: chat.id, workspaceId: project.id, title: "生成接口", text: "生成接口", operationId: "api", useWorktree: true });
+  const session = store.listSessions({ taskId })[0]!;
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"), { timeout: 6000 });
+  const follow = work.follow(bot.id, { taskId, when: "accepted", afterAcceptance: "基于接口实现功能" });
+  writeFileSync(join(session.cwd!, "api.txt"), "new api");
+  const flow = host.orchestration;
+  const result = await flow.submitAsync(session.id, "已生成接口", "接口验证通过",
+    { acceptanceChecks: [{ criterion: "生成接口", status: "verified", detail: "已验证" }] },
+    (card, author) => host.taskPlans.worktrees.prepareDelivery(card, author), "manual");
+  await flow.decideBotDelivery(taskId, result.id, "adopt", "采用", undefined, [follow.id], []);
+  expect(readFileSync(join(root, "api.txt"), "utf8")).toBe("new api");
+  await vi.waitFor(() => expect(work.board(bot.id).cards.find(c => c.taskId === taskId)?.follow?.report).toContain("当前 Git 提交"), { timeout: 10000 });
+  expect(store.listTasks().some(t => t.title === "基于接口实现功能")).toBe(false);
+}, 30_000);
 
 it("does not expose a moved or revoked task or run deferred work after an access change", async () => {
   const { bot, host, store, project, work, task, submit, formal } = fixture();
@@ -704,7 +809,7 @@ it("does not expose a moved or revoked task or run deferred work after an access
 });
 
 it("requires an explicit eligible target without a default and accepts a project ID to disambiguate names", async () => {
-  const { bot, host, store, project, work } = fixture();
+  const { bot, host, store, project, work } = fixture(true);
   host.bots.save({ changes: { workspaceId: null } }, bot.id);
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, directWork: true } } }, bot.id);
   const chat = await host.bots.home(bot.id);
@@ -719,6 +824,7 @@ it("requires an explicit eligible target without a default and accepts a project
   store.addWorkspace({ name: "Jellybean", path: join(project.path, "another") });
   await expect(start("ambiguous", "请在 jellybean 项目整理接口")).rejects.toThrow("同名");
   const result = await start("explicit", "请在项目 " + project.id + " 整理接口");
+  expect(isBotDelivery(store, result.taskId)).toBe(true);
   expect(store.listSessions({ taskId: result.taskId })[0]?.workspaceId).toBe(project.id);
   await expect(start("chat-only", "请在项目 " + project.id + " 修复结算\n\n（仅聊天，不要建卡。）")).rejects.toThrow("没有明确委托");
   expect(host.bots.bot(bot.id).workspaceId).toBeNull();
@@ -1023,8 +1129,8 @@ it("explains verified progress and never double counts a shared task or reports 
   expect(work.updates(bot.id)).toBe(0);
 });
 
-function checkFixture() {
-  const f = fixture();
+function checkFixture(tracked = false) {
+  const f = fixture(tracked);
   const { host, work, task, formal, submit, bot } = f;
   formal();
   work.follow(bot.id, { taskId: task.id, when: "accepted" });
@@ -1144,7 +1250,7 @@ it.each(["stop", "revoke", "manual", "transfer", "return"])("rechecks queued exe
 });
 
 it("stops between recording the work card and sending its first message when the user disables the rule", async () => {
-  const { host, store, task, rule, board } = checkFixture();
+  const { host, store, task, rule, board } = checkFixture(true);
   const start = host.tasks.startSession.bind(host.tasks);
   vi.spyOn(host.tasks, "startSession").mockImplementationOnce((...args) => {
     rule("execute", false);
@@ -1152,7 +1258,7 @@ it("stops between recording the work card and sending its first message when the
   });
   rule("execute");
   await host.checks.scan(task.id);
-  await vi.waitFor(() => expect(board().events[0]?.dispatch).toBe("blocked"));
+  await vi.waitFor(() => expect(board().events[0]?.dispatch).toBe("blocked"), { timeout: 8000 });
   const created = board().events[0]!.executionTaskId!;
   expect(created).toBeTruthy();
   expect(store.listSessions({ taskId: created })).toHaveLength(0);
@@ -1164,10 +1270,11 @@ it("stops between recording the work card and sending its first message when the
 });
 
 it("starts authorized work once and ignores the same delivery after a recovery and a new rule", async () => {
-  const { host, store, task, rule, board } = checkFixture();
+  const { host, store, task, rule, board } = checkFixture(true);
   rule("execute");
   await host.checks.scan(task.id);
   await vi.waitFor(() => expect(board().events[0]?.dispatch).toBe("started"), { timeout: 5000 });
+  expect(isBotDelivery(store, board().events[0]!.executionTaskId!)).toBe(true);
   const recovered = new BotChecks(host);
   recovered.recover();
   await recovered.scan(task.id);
@@ -1188,11 +1295,21 @@ it("requires confirmation for proposals and never starts twice on recovery", asy
   change({ action: "confirm", eventId });
   expect(() => change({ action: "confirm", eventId })).toThrow();
   await vi.waitFor(() => expect(board().events[0]?.dispatch).toBe("started"), { timeout: 5000 });
+  expect(isTaskEffectivelyReadOnly(store, board().events[0]!.executionTaskId!)).toBe(true);
   const restarted = new BotChecks(host);
   restarted.recover();
   await restarted.scan(task.id);
   expect(store.listTasks()).toHaveLength(2);
   expect(host.orchestration.results(task.id)[0]?.state).toBe("submitted");
+});
+
+it("keeps an automatic check blocked if its writable assignment cannot get a checkout", async () => {
+  const { host, store, task, rule, board } = checkFixture();
+  rule("execute");
+  await host.checks.scan(task.id);
+  await vi.waitFor(() => expect(board().events[0]?.dispatch).toBe("blocked"), { timeout: 5000 });
+  expect(store.listTasks()).toHaveLength(1);
+  expect(store.listSessions()).toHaveLength(0);
 });
 
 it("ties screenshot gaps to the submitted version and a specific size and state", async () => {

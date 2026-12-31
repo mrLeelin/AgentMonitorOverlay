@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import { project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 async function dragBy(page: Page, locator: ReturnType<Page["locator"]>, dx: number, dy: number) {
@@ -12,6 +13,106 @@ async function dragBy(page: Page, locator: ReturnType<Page["locator"]>, dx: numb
   await page.mouse.move(cx + dx, cy + dy, { steps: 6 });
   await page.mouse.up();
 }
+
+test("bot home confirmation keeps the chosen size and its actions within the window", async () => {
+  const studio = await launchStudio({ taskSidebar: false });
+  try {
+    const { page, app } = studio;
+    const ws = await project(studio, "AmoStudio");
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", {
+      name: "项目助手", avatar: "mascot:A1", purpose: "整理项目文档", memory: "", profileId: "codex-mock", model: "mock-model",
+      effort: "medium", workspaceId: ws.id, enabled: true,
+    });
+    await studio.api("POST", "/api/bots/" + bot.id + "/home", {});
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    const input = page.getByRole("textbox", { name: "输入消息", exact: true });
+    const dialog = page.getByRole("dialog", { name: "确认创建任务？" });
+    const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+    const grip = button("调整任务确认弹窗大小");
+    const bounds = () => dialog.evaluate(el => [el.clientWidth, el.clientHeight] as const);
+    const prompt = "在 AmoStudio 项目里，整理一份项目目录结构说明，仅读取文件。";
+    await input.fill(prompt);
+    await input.press("Enter");
+    await expect(button("取消")).toBeFocused();
+    await expect(dialog).toContainText("只读审查");
+    await expect(dialog.locator(".bot-home-work-branch")).toHaveText(/· [0-9a-f]{10}/);
+    const initial = await bounds();
+    const win = await app.browserWindow(page);
+    const original = await win.evaluate(main => {
+      const size = main.getSize();
+      main.setMinimumSize(320, 280);
+      main.setSize(700, 526);
+      return size;
+    });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(750);
+    await screenshot(app, "studio", "bot-home-confirm-dark", page);
+    await win.evaluate((main, [width, height]) => main.setSize(width!, height!), original);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThan(900);
+
+    await dragBy(page, grip, 55, 40);
+    const larger = await bounds();
+    expect(larger[0]).toBeGreaterThan(initial[0] + 90);
+    expect(larger[1]).toBeGreaterThan(initial[1] + 60);
+    await dragBy(page, dialog.locator(".bot-action-resize-w"), 32, 0);
+    const resized = await bounds();
+    expect(resized[0]).toBeLessThan(larger[0] - 50);
+    expect(resized[1]).toBe(larger[1]);
+    await button("最大化").click();
+    expect((await bounds())[0]).toBeGreaterThan(resized[0]);
+    await button("还原").click();
+    expect(await bounds()).toEqual(resized);
+    await page.keyboard.press("Escape");
+    await expect(input).toHaveText(prompt);
+    await expect(input).toBeFocused();
+    await input.press("Enter");
+    await expect(dialog).toBeVisible();
+    expect(await bounds()).toEqual(resized);
+    await grip.press("ArrowLeft");
+    expect(await bounds()).toEqual([resized[0] - 12, resized[1]]);
+    await page.keyboard.press("Tab");
+    await expect(button("恢复默认大小")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(grip).toBeFocused();
+    await grip.press("Enter");
+    await expect.poll(bounds).toEqual(initial);
+    await button("关闭").click();
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    const sections = ["主进程", "后台服务", "界面", "共用协议", "自动化测试", "构建脚本"];
+    await input.fill(prompt + "\n" + sections.map((section, i) => [
+      `\n${i + 1}. ${section}`,
+      "注明每个子目录的用途和入口文件。说明它依赖哪些模块，以及修改后需要运行哪些检查。",
+      "列出一个常用功能的调用路径，方便新成员从界面找到对应实现。",
+    ].join("\n")).join("\n"));
+    await input.press("Enter");
+    const message = dialog.locator("blockquote");
+    await expect(message).toBeVisible();
+    const previewHeight = await message.evaluate(el => el.clientHeight);
+    await dragBy(page, grip, 60, 60);
+    expect(await message.evaluate(el => el.clientHeight)).toBeGreaterThan(previewHeight + 60);
+    await screenshot(app, "studio", "bot-home-confirm-expanded-light", page);
+    await win.evaluate(main => main.setSize(375, 480));
+    await page.setViewportSize({ width: 375, height: 480 });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(375);
+    const body = dialog.locator(".bot-home-work-body");
+    await expect.poll(() => body.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await message.evaluate(el => el.clientHeight)).toBeGreaterThan(80);
+    expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(375);
+    const action = button("创建并开始");
+    await expect(action).toBeInViewport({ ratio: 1 });
+    const beforeScroll = await action.boundingBox();
+    await screenshot(app, "studio", "bot-home-confirm-narrow-light", page);
+    await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    expect(await action.boundingBox()).toEqual(beforeScroll);
+    await screenshot(app, "studio", "bot-home-confirm-permissions-light", page);
+    await button("恢复默认大小").click();
+    await button("取消").click();
+    await expect(input).toContainText("注明每个子目录");
+    expect((await snapshot(studio)).tasks.filter(t => t.workspaceId === ws.id && !t.botId)).toHaveLength(0);
+  } finally { await studio.close(); }
+});
 
 test("bot station moves and shares its size across tabs and entry points in both themes", async () => {
   const studio = await launchStudio({ taskSidebar: false });

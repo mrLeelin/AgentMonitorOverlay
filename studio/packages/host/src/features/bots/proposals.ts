@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_OPEN_LIMIT, BOT_TOPIC_PROPOSAL_SPLIT_MAX, BOT_TOPIC_PROPOSAL_TTL_MS, type BotTopicProposal, type Id } from "@amo-studio/protocol";
+import { BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_OPEN_LIMIT, BOT_TOPIC_PROPOSAL_SPLIT_MAX, BOT_TOPIC_PROPOSAL_TTL_MS, homeWorkLocation, type BotTopicProposal, type Id } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { NOT_ONE_LINE } from "./suggestions.js";
@@ -76,8 +76,9 @@ export class BotTopicProposals {
     const operationId = typeof raw.operationId === "string" && /^[\w-]{1,80}$/u.test(raw.operationId) ? raw.operationId : null;
     if (!operationId) throw new HostError("bad_request", "operationId 须为 1 到 80 个字母、数字、下划线或连字符。");
     if (raw.useWorktree !== undefined && typeof raw.useWorktree !== "boolean") throw new HostError("bad_request", "useWorktree 须为 true 或 false。");
+    const goal = text(raw.goal, "目标", BOT_TOPIC_PROPOSAL_GOAL_MAX);
     return { operationId, workspaceId: workspace.id, workspaceName: workspace.name, topicTitle: text(raw.topicTitle, "专题名", 100, true),
-      goal: text(raw.goal, "目标", BOT_TOPIC_PROPOSAL_GOAL_MAX), split: text(raw.split, "拆分思路", BOT_TOPIC_PROPOSAL_SPLIT_MAX), useWorktree: raw.useWorktree !== false };
+      goal, split: text(raw.split, "拆分思路", BOT_TOPIC_PROPOSAL_SPLIT_MAX), useWorktree: !homeWorkLocation(goal, false).readOnly };
   }
 
   add(botId: Id, sessionId: Id, turnItemId: Id | undefined, fields: BotTopicProposalFields, now = Date.now()): { proposal: BotTopicProposal; repeated: boolean } {

@@ -5,7 +5,6 @@ import { IconOpenWindow, IconPlus, IconRead, IconSearch } from "../chat/icons.js
 import { viewFile } from "../files/FileLinks.js";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
-import { LibraryEntryPoint } from "./BotLibrary.js";
 
 const EMPTY: BotSkillRef[] = [];
 const GROUPS: [BotSkillSource, string][] = [["global", "本机全局"], ["project", "项目技能"], ["plugin", "插件内置"]];
@@ -36,7 +35,6 @@ export function ProfileSkills({ link, bot }: { link: HostLink; bot: StudioBot })
   return <details className="bot-profile-skills" data-testid="profile-skills" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>查看技能与来源</summary>
     {open && <div>
-      <LibraryEntryPoint link={link} botId={bot.id}/>
       {data.error ? <span role="alert">读取共有技能失败 <button type="button" className="link-btn" onClick={reload}>重试</button></span> :
        !data.shared ? <span>正在读取技能…</span> : !shared.length && !own.length ? <span>尚未配置技能。</span> : <>
         {state.error || state.catalog?.note ? <span role="alert">当前无法完整核对技能 <button type="button" className="link-btn" onClick={retry}>重试</button></span> :

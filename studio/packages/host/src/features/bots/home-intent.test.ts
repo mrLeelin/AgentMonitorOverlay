@@ -14,6 +14,12 @@ it.each([
   expect(homeWorkLocation(text, true)).toEqual({ readOnly, useWorktree });
 });
 
+it("uses the source by default for solo work and honors explicit isolation", () => {
+  expect(homeWorkLocation("整理说明", false).useWorktree).toBe(false);
+  expect(homeWorkLocation("整理说明，仅读取文件，使用独立工作树", false)).toEqual({ readOnly: true, useWorktree: true });
+  expect(homeWorkLocation("修改页面，不要创建独立工作树", false).useWorktree).toBe(false);
+});
+
 describe("homeIntent", () => {
   it.each([
     ["帮我修复商城重复购买", "修复商城重复购买"],
