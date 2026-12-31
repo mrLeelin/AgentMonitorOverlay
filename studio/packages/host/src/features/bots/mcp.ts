@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { BOT_ITEM_LINK_LIMIT, ownsBotWork, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_SPLIT_MAX, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
+import { BOT_ITEM_LINK_LIMIT, DUTY_MIN_EVERY, ownsBotWork, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_SPLIT_MAX, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
+import { personalChatContact } from "../../store/responsibility.js";
+import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
 import { HostError, textPreview } from "../../core/shared.js";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
 import { answer, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
@@ -11,8 +13,50 @@ import { proposalSchema } from "./release-plan.js";
 import { workSearchKey } from "./work.js";
 import { experienceMatches, projectExperiences, retainedSource } from "../botdata/experience.js";
 
+// Bot chats never receive the general duty tools, which also manage commands and other people's items.
+function botDutyTools(service: ToolContext["service"], caller: ToolContext["caller"], valid: () => boolean): AmoTool[] {
+  const { store, duty } = service;
+  if (caller && !personalChatContact(store, caller.sessionId)) return [];
+  const schema = z.object({
+    title: z.string().trim().min(1).max(80),
+    schedule: z.union([z.object({ daily: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/u) }).strict(), z.object({ every: z.number().int().min(DUTY_MIN_EVERY) }).strict()]),
+    prompt: z.string().trim().min(1).max(20_000),
+  }).strict();
+  return [{
+    name: "bot_duty_add", title: "添加当前机器人的值守", readOnly: false, autoApprove: false,
+    description: '仅本人在本机私聊明确要求你定时执行时调用，保存需本人批准。title 为名称，schedule 填本地时间 {"daily":"HH:MM"} 或间隔秒数 {"every":秒数}，prompt 写每次新聊天要做的事。只能给自己添加，不能指定别人。相同时间和内容的已启用值守会复用。以回执为准，保存不代表已执行。',
+    inputSchema: schema.shape,
+    run: args => write(caller, ({ sessionId }) => {
+      if (!valid()) throw new HostError("read_only", "机器人自动化已停用或已重新启用，请刷新工具列表。");
+      const session = store.getSession(sessionId);
+      const owner = personalChatContact(store, sessionId);
+      const message = store.findItems(sessionId, "user", {}, { newest: true, limit: 1 })[0];
+      if (!owner || !session?.taskId || session.writer !== "workbench" || session.archivedAt || session.botLeadTerm ||
+          !service.bots.localPeerTask(session.taskId) || isTaskEffectivelyReadOnly(store, session.taskId) ||
+          message?.type !== "user" || !message.fromPerson || !message.desktopInput || message.delivery || message.queueCancelled ||
+          message.queuedFromDevice || message.botLetter || message.relayFromSessionId || message.delegationReport || message.answersDecisionId ||
+          message.communication || message.asyncAnswer || message.id.startsWith("bot-request:"))
+        throw new HostError("read_only", "仅本人在本机机器人私聊中发出的直接请求可以添加值守。");
+      assertBotTaskEnabled(store, session.taskId);
+      const bot = service.bots.bot(owner.id);
+      if (bot.taskId !== session.taskId || !bot.enabled || bot.preferences?.autonomousWork === false)
+        throw new HostError("read_only", "当前机器人或自主工作已关闭，未添加值守。");
+      const parsed = schema.safeParse(args);
+      if (!parsed.success) throw new HostError("bad_request", "请填写值守名称、运行内容和一个有效时间。");
+      const { title, schedule, prompt } = parsed.data;
+      const existing = duty.items().find(item => item.enabled && item.action.kind === "bot" && !item.action.job &&
+        item.action.botId === bot.id && item.action.prompt === prompt && ("daily" in schedule
+          ? "daily" in item.schedule && item.schedule.daily === schedule.daily
+          : "every" in item.schedule && item.schedule.every === schedule.every));
+      const item = existing ?? duty.create({ title, enabled: true, schedule, action: { kind: "bot", botId: bot.id, prompt } }, "agent", sessionId).items.at(-1)!;
+      const next = duty.nextRun(item);
+      return { status: existing ? "existing" : "created", id: item.id, title: item.title, botId: bot.id, schedule, prompt, enabled: item.enabled, nextRun: next === null ? null : new Date(next).toISOString() };
+    }),
+  }];
+}
+
 export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
-  const canSuggest = service.internalPlugins.enabled("automation") && service.internalPlugins.guard(["automation"]);
+  const automation = service.internalPlugins.enabled("automation") && service.internalPlugins.guard(["automation"]);
   const session = caller && service.store.getSession(caller.sessionId);
   const operationId = z.string().min(1).max(80).regex(/^[\w-]+$/u);
   const botId = z.string().min(1).max(80);
@@ -46,7 +90,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     description: "Move a local Bot to an existing sidebar folder on request. Use full names or IDs from bot_folder_list. Explicit null returns the Bot to the top level. No chat starts.",
     inputSchema: { bot: z.string().trim().min(1).max(200), folder: z.string().trim().min(1).max(200).nullable() },
     run: args => write(caller, c => folderTool(service, c.sessionId, "move", args)),
-  } satisfies AmoTool] : []), ...(conversation ? [{
+  } satisfies AmoTool] : []), ...(conversation && automation ? botDutyTools(service, caller, automation) : []), ...(conversation ? [{
     name:"bot_collaborate", title:"安排机器人接力", readOnly:false, autoApprove:true,
     description:'本人目标明确且需要接力交付时，只安排一次，遵守点名和顺序，否则自主选择允许协作的机器人，名字不加 @。jobs 按顺序给 instruction、write，只有明确要求修改才可写。Git 和发布不得用 jobs。本人要求修复但后续授权不全时仅用 jobs，先以“修复”开头写入，再独立只读验证，验收后仅问缺失授权。派发失败后本人明确要求重试时只传 jobs，沿用原范围，询问进度不重试。新交付 Git 或发布授权齐全才省略 jobs，核对本人指定的受控路径，逐项指定 fix、paths、git（提交）、push（同分支）、publish（发布机器人）、releases（产品、版本、公开说明，正式发布才 promote）。核对排队回执，结束本轮等后台派卡，不重复确认或声称已交付。私聊只读接力由你验收。已有接力先用 relay={action:"status"}，收到交付核对原始证据，只传 relay={operation,resultId,action:"accept"或"return",review}，最后汇总实绩。仅同一接力有本人明确新增要求时传 relay={operation,action:"amend",fromStep:1}，从最早受影响的步骤（从 1 起）更新，Host 读取本人原话。询问、暂停和查进度不改要求，不另开接力。',
     inputSchema:proposalSchema.shape,
@@ -111,13 +155,13 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       if (!caller) throw new HostError("read_only", "请在本机任务或机器人主会话中核对建议。");
       return service.bots.suggestionStatus(caller.sessionId, args.bot, args.ids);
     }),
-  }, ...(canSuggest ? [{
+  }, ...(automation ? [{
     name: BOT_SUGGEST_TOOL, title: "给用户提建议", readOnly: false, autoApprove: true,
     description: "File one suggestion on your Bot home page: something the person should look at or that is worth doing, found on a patrol (巡视) or while working. One matter per call. action is written as the message the person would send you to do it. links are URLs or project paths. The person adopts it (it prefills a new chat with you) or dismisses it; a suggestion with the same title updates the open one, and one the person handled recently is not shown again. Do not use it to report progress.",
     inputSchema: { title: z.string().min(1).max(80), reason: z.string().min(1).max(2000), action: z.string().min(1).max(4000),
       links: z.array(z.string().min(1).max(500)).max(BOT_SUGGESTION_LINK_LIMIT).optional() },
     run: (args) => write(caller, (c) => {
-      if (!canSuggest()) throw new HostError("read_only", "机器人自动化已停用或已重新启用，请刷新工具列表。");
+      if (!automation()) throw new HostError("read_only", "机器人自动化已停用或已重新启用，请刷新工具列表。");
       const { suggestion, outcome } = service.bots.suggest(c.sessionId, args);
       return { suggestionId: suggestion.id, outcome, note: outcome === "suppressed" ? "用户最近处理过同样的建议，这次不再显示。" : "已显示在你的主页，由用户决定采纳或忽略。" };
     }),

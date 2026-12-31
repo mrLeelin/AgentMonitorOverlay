@@ -23,6 +23,7 @@ export const isBotItemTool = (name: string) => BOT_ITEM_TOOLS.some((tool) => too
 export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
 export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
+  if (name === "bot_duty_add") return true;
   if (name === "memory_search" || name === "memory_read") return true;
   return isBotWorkTool(name) || name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || name === BOT_SUGGEST_TOOL || name === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
@@ -32,7 +33,7 @@ export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "rel
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
 // mcp_server_save (MCP 设置, 2026-11-04): a server is a command run on this computer — never without the person's yes
 // (and so never for DSH, which leaves these out).
-export const PROMPTED_WRITE_TOOLS = ["bot_create", "bot_folder_create", "bot_folder_move", "canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_archive", "topic_archive", "task_manager_set", "mcp_server_save", "session_switch_worktree", "gorilla_group_watch", "gorilla_group_send", "gorilla_dm_send", "team_task_comment", "team_task_upload"] as const;
+export const PROMPTED_WRITE_TOOLS = ["bot_create", "bot_folder_create", "bot_folder_move", "bot_duty_add", "duty_save", "canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_archive", "topic_archive", "task_manager_set", "mcp_server_save", "session_switch_worktree", "gorilla_group_watch", "gorilla_group_send", "gorilla_dm_send", "team_task_comment", "team_task_upload"] as const;
 
 // 2026-11-07: 主控 manages Studio's tasks and canvas directly; local files remain read-only in each runtime.
 // Keep this explicit: session/terminal, settings and third-party command tools must not inherit management rights.
