@@ -537,7 +537,7 @@
     {
       "id": "studio.config",
       "label": "设置、常用预设、功能开关",
-      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "子代理协作", "主动协作", "仅按要求", "subagentMode", "subagentLimit", "只读助手上限", "SubAgent", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
+      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "子代理协作", "主动协作", "仅按要求", "subagentMode", "subagentLimit", "只读助手上限", "SubAgent", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "模型分工", "主控派工组", "派工画布", "散点连线", "公用行为池", "AI 生成派工组"],
       "category": "host",
       "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，左下角固定插件管理、平台接入（按装配显示）和环境与维护。搜索匹配分组、页面和字段，清空恢复原页和展开状态。新增可定位字段时在 catalog.ts 的 fields 登记 SettingField 标签与别名。旧的内部和外部插件入口打开插件管理的对应筛选。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
       "anchors": [
@@ -560,7 +560,8 @@
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
         { "label": "页头说明", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const INTROS" },
         { "label": "主控派工组和公用行为池设置", "path": "studio/packages/ui/src/settings/RoutingGroupsPage.tsx", "anchor": "export function RoutingGroupsPage" },
-        { "label": "派工画布平移、框选与模型列拖动", "path": "studio/packages/ui/src/settings/RoutingCanvas.tsx", "anchor": "function updateDrag(" },
+        { "label": "派工画布平移、框选、节点拖动与改派", "path": "studio/packages/ui/src/settings/RoutingCanvas.tsx", "anchor": "function updateDrag(" },
+        { "label": "模型和行为的散点排列、视口与连线", "path": "studio/packages/ui/src/settings/routingLayout.ts", "anchor": "export function arrangeRouting(" },
         { "label": "派工组 AI 生成与结果校验", "path": "studio/packages/host/src/features/config/routing-ai.ts", "anchor": "export async function generateRoutingGroup" },
         { "label": "设置行", "path": "studio/packages/ui/src/settings/SettingField.tsx", "anchor": "export function SettingField" },
         { "label": "本机输入设置与快捷键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export const ENTER_MODES" },

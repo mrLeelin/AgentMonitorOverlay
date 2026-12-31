@@ -5,11 +5,11 @@
     "label": "ReFS 虚拟磁盘、存储分配与开机挂载",
     "aliases": ["虚拟磁盘", "VHDX", "扩容", "Dev Drive", "开发驱动器", "NTFS", "开机挂载", "块克隆", "验收工程迁移", "迁回", "清理原工程备份"],
     "category": "host",
-    "purpose": "管理可选 ReFS 卷，分别为所有项目的新建全量工作树、新建 Unity 后台验收工程分配存储。Windows 负责开机挂载。",
+    "purpose": "管理可选 ReFS 卷，分别为所有项目的新建工作树（完整检出和按需检出）、新建 Unity 后台验收工程分配存储。Windows 负责开机挂载。",
     "steps": [
       "启用后才显示设置。子进程只接收匿名容量，Host 校验本机操作和磁盘身份。",
       "创建只格式化本次专属 VHDX 上的新分区。开机和手动恢复都不带格式化逻辑。",
-      "启用和挂载都不授予新建权限。分配按用途保存，显式目录优先，按需检出不跨卷。停用后保留已有树和原盘登记。",
+      "启用和挂载都不授予新建权限。分配按用途保存。工作树指定 ReFS 后优先于自定义目录，直接在原卷创建，卷不可用时停止。已有树和旧联接按登记恢复。",
       "迁移已有验收工程须由本机确认。核对原树、目标、备份和常驻选择，验证后原子切换。保留旧证据，备份清理单独确认。",
       "维护需先核对会话和工作树占用，再锁定原卷。扩容、卸载和回收空间不带删除映像的代码，彻底释放单独确认。"
     ],
@@ -31,7 +31,7 @@
       { "label": "跨卷检出及 Library 复制", "path": "studio/packages/host/src/features/unity/relocation-files.ts", "anchor": "export async function prepareRelocation" },
       { "label": "迁移和清理确认", "path": "studio/packages/ui/src/settings/unity/UnityRelocations.tsx", "anchor": "export function UnityRelocations" },
       { "label": "停用后独立收尾和恢复", "path": "studio/packages/host/src/plugins/manager.ts", "anchor": "resumeDrain()" },
-      { "label": "新建全量工作树存储选择", "path": "studio/packages/host/src/features/checkout/refs-worktree.ts", "anchor": "export async function refsWorktreeStorage" }
+      { "label": "完整及按需工作树的保存位置", "path": "studio/packages/host/src/features/checkout/refs-worktree.ts", "anchor": "export async function newWorktreePlacement" }
     ],
     "related": ["studio.sparseWorktrees"],
     "next": ["studio/plans/done/unity-refs-worktrees.md", "studio/packages/host/src/plugins/refs-drive.test.ts", "studio/e2e/studio/refs-drive.spec.ts", "studio/e2e/studio/refs-allocation.spec.ts"]

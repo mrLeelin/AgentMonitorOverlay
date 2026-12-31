@@ -8,6 +8,7 @@
       "category": "workflow",
       "purpose": "显式管理根的共同需求草稿/不可变发布版本，按任务绑定要求版本，区分排队/送达/声明采用；统一三运行时输入，错版交付保存待处理，验收事务及前置accepted依据检查。旧未绑定任务不猜版本。",
       "steps": [
+        "绑定前检查画布前置关系及已冻结的交付依据。已有前置验收与目标版本冲突时整批拒绝，明确最早需复核的前置任务，保留原验收，禁止仅切换下游版本。",
         "改数据或接口：先读 protocol/shared-context.ts 和 plans/done/shared-task-context.md；普通 topicdocs 不强制版本化。",
         "改通知：复用 SessionInbox 持久held/expired终态与暂停规则；归属变化旧token不可重放。升级只重建同树有效业务，保留冻结旧行和替代来源；面板区分等待、过期、真实失败并支持重试。",
         "改询问与派工：task_message purpose显式区分inquiry/work/reopen；用途持久到实际回合，自动状态用notification。询问保持验收但不绕过角色、版本、依赖和只读权限。",

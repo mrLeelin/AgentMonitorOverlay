@@ -27,13 +27,17 @@
 
 ## 还开着的事
 
+- [机器人独立开发与采用](docs/bot-delivery.md)待空闲后由人重启源码版试用。重点核对真实大项目的归档耗时、ReFS 路径和三天后回收。
+
+- [猩球验收分支交付](plans/order-branch-delivery.md)待在测试看板复验。推送默认关闭，启用后默认人工验收，可选自动核验。由人重启加载，旧工单不会获得推送权限。
+
 - [外层责任树与统一交付](plans/done/responsibility-tree-handoff.md)已接入，待无活动会话时由人重启源码版试用。主控和全部下级对外合计一项工作，原聊天可审批、查看交付及退回修改。新建时可选本人验收，团队工单沿用原流程。[查看界面清单](docs/responsibility-ui.md)。
 
-- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 实际群聊已完成按需选人和汇总。待无活动会话时由人重启，试用[单按钮确认方案和自动开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
+- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 已实测只读目录和单人追问。待无活动会话时由人重启，复测指定主持人、四专业讨论、原班成员引用目录和汇总归属，试用[确认开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
 
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算，未加载的空闲历史按需接回。源码版已重启，仍待复测大型工程多会话延迟及普通编程的同题耗时。
 
-- [Unity 验收插件](plans/unity-isolated-verification.md)支持前后台分流、个人快照、首次导入与独立截图组。可在「活动实例」选择一直常驻，固定隔离工程或跟随最近一次后台验收，操作见[验收手册](docs/unity-acceptance.md)。已用真实 Editor 验证空队列预热、进程复用、意外退出恢复与服务重开。Search 启动异常重排、材质归档恢复、32 个脚本换版、增量编译、空闲回收与排队耗时待新版 Host 实测。原物品格夹具的连续帧索引仍不合规，静态步骤须在新一轮直接声明截图清单。用户主工程同时试玩和全天资源占用仍待验证，跨卡跳过编译暂缓。[ReFS 插件](plans/done/unity-refs-worktrees.md)统一分配新建全量树和新建验收工程的位置，已有后台工程可在「Unity 验收 → 工程与存储」确认迁入或迁回，旧树单独清理。两个插件可分别停用，排队保留、在途收尾。待新版 Host 在真实 ReFS 和 Unity 工程上验证双向迁移、基准生成、恢复 Library 与导入耗时。
+- [Unity 验收插件](plans/unity-isolated-verification.md)支持前后台分流、个人快照、首次导入与独立截图组。可在「活动实例」选择一直常驻，固定隔离工程或跟随最近一次后台验收，操作见[验收手册](docs/unity-acceptance.md)。已用真实 Editor 验证空队列预热、进程复用、意外退出恢复与服务重开。Search 启动异常重排、材质归档恢复、32 个脚本换版、增量编译、空闲回收与排队耗时待新版 Host 实测。原物品格夹具的连续帧索引仍不合规，静态步骤须在新一轮直接声明截图清单。用户主工程同时试玩和全天资源占用仍待验证，跨卡跳过编译暂缓。[ReFS 插件](plans/done/unity-refs-worktrees.md)按用途分配新建工作树和验收工程的位置，待空闲时由人重启加载完整和按需工作树直达所选盘的规则，已有后台工程可在「Unity 验收 → 工程与存储」确认迁入或迁回，旧树单独清理。两个插件可分别停用，排队保留、在途收尾。待新版 Host 在真实 ReFS 和 Unity 工程上验证双向迁移、基准生成、恢复 Library 与导入耗时。
 
 - [Unity 验收插件公共测试框架](plans/unity-acceptance-plugin.md)待在已授权且具备已有加载入口的共享验收环境确认真实 Editor 加载、域重载、无焦点输入、正式包隔离与冷暖耗时。禁止向工程写入框架。独立 Mono 测试和历史录像重核不代表真实注入。
 
@@ -47,7 +51,7 @@
 
 - 0.9.47 旧格式测试版已完成发布与升级验收。新的独立包有单独的资产名，首次发布后需用实际 GitHub 资产做免登录端到端验收。
 
-- 左栏「团队任务」内嵌猩球原页，右键卡片接入标准 Bot 工单向导。「设置 → 平台接入 → 猩球办公」集中管理团队任务开关、看板钥匙和聊天机器人。已用运行中的源码版验证真实猩球工单自动接入和双端验收。右键向导、聊天机器人配对与消息往返待单独验收。见 `plans/gorilla-board-team-tasks.md` 和 `plans/gorilla-chat-connector.md`。
+- 左栏「团队任务」内嵌猩球原页，右键卡片接入标准 Bot 工单向导。「设置 → 平台接入 → 猩球办公」集中管理团队任务开关、看板钥匙和聊天机器人。已用运行中的源码版验证真实猩球工单自动接入和双端验收。核对报告的补交、重开待手动重启后实单复验，是否送审由本人决定。右键向导、聊天机器人配对与消息往返待单独验收。见 `plans/gorilla-board-team-tasks.md` 和 `plans/gorilla-chat-connector.md`。
 
 - [工作树检出方式](plans/done/worktree-and-acceptance.md)支持全局默认、项目覆盖和新建任务、专题主控、团队接单时单次选择。未配置时新树默认完整检出。文件组、范围上限、工作树回收和恢复见 [按需检出](plans/done/sparse-worktrees.md)、[工作树设置](plans/done/worktree-settings.md)和[工单验收](plans/plane-original-project-review.md)。源码版待会话空闲后由人重启加载。
 

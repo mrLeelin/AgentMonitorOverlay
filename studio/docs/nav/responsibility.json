@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.responsibility",
     "label": "责任链、交办入口与跨层审批",
-    "aliases": ["责任链", "原入口", "跨层审批", "权限卡", "责任树", "责任转交", "异常回传", "本人验收", "补验", "交付完成", "自动完成", "排队追加", "异步答复", "交付卡片", "顶部胶囊", "交付记录", "responsibility"],
+    "aliases": ["责任链", "原入口", "跨层审批", "权限卡", "责任树", "关系图", "交付速览", "流转时间线", "责任转交", "异常回传", "本人验收", "补验", "交付完成", "自动完成", "排队追加", "异步答复", "交付卡片", "顶部胶囊", "交付记录", "responsibility"],
     "category": "host",
     "purpose": "按最初交办入口查看负责人、执行进度、审批、问题和成果。下级由直属主控验收，新的本地工作可选择是否由本人最终验收，团队工单继续走原规则。",
     "steps": [
@@ -28,6 +28,8 @@
       { "label": "核对本版接收会话与权限", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "returnTarget(taskId: Id, resultId: Id)" },
       { "label": "按联系入口筛选可见版本", "path": "studio/packages/host/src/features/responsibility/service.ts", "anchor": "deliveries(kind: string, id: Id)" },
       { "label": "任务、机器人和群聊的交付入口与交付卡片", "path": "studio/packages/ui/src/task/DeliveryInbox.tsx", "anchor": "export function useDeliveryTimeline(" },
+      { "label": "按提交回合和回执找回旧版交付正文", "path": "studio/packages/host/src/features/orchestration/delivery-body.ts", "anchor": "export function originalDeliveryReply(" },
+      { "label": "交付正文、摘要和原版链接", "path": "studio/packages/ui/src/task/RootDeliveryEvidence.tsx", "anchor": "export function DeliveryMain(" },
       { "label": "按原回合与提交时间放入聊天历史", "path": "studio/packages/ui/src/chat/deliveryTimeline.ts", "anchor": "export function deliveryTimeline(" },
       { "label": "任务顶部胶囊", "path": "studio/packages/ui/src/task/SessionHead.tsx", "anchor": "export function SessionHead(" },
       { "label": "机器人顶部胶囊", "path": "studio/packages/ui/src/bots/BotChatHeader.tsx", "anchor": "export function BotChatHeader(" },
@@ -47,9 +49,13 @@
       { "label": "顶栏和任务页共享前置状态", "path": "studio/packages/ui/src/task/prerequisites.ts", "anchor": "export const usePrerequisites =" },
       { "label": "同窗口共享订阅与静态渲染", "path": "studio/packages/ui/src/host/shared.ts", "anchor": "export function sharedLive<T>(" },
       { "label": "从消息跳转到原始交办入口", "path": "studio/packages/ui/src/task/responsibilityNavigation.ts", "anchor": "export async function openResponsibility(" },
-      { "label": "各工作入口共用的责任链面板", "path": "studio/packages/ui/src/task/ResponsibilityHub.tsx", "anchor": "export function ResponsibilityHub(" }
+      { "label": "各工作入口共用的责任链面板", "path": "studio/packages/ui/src/task/ResponsibilityHub.tsx", "anchor": "export function ResponsibilityHub(" },
+      { "label": "上方关系图与左侧分工树共用的分支选择", "path": "studio/packages/ui/src/task/ResponsibilityBranches.tsx", "anchor": "export function ResponsibilityBranches(" },
+      { "label": "关系图滚轮缩放、平移和显示全图", "path": "studio/packages/ui/src/task/ResponsibilityMap.tsx", "anchor": "export function ResponsibilityMap(" },
+      { "label": "责任链弹窗、分栏和窄窗口页签", "path": "studio/packages/ui/src/task/ResponsibilityDialog.tsx", "anchor": "export function ResponsibilityDialog(" },
+      { "label": "窗口尺寸和分隔线的拖动范围", "path": "studio/packages/ui/src/task/responsibilityLayout.ts", "anchor": "export function dragLayout(" }
     ],
     "related": ["studio.managedWorkflow", "studio.leadPermissions", "studio.groupWork", "studio.teamTasks"],
-    "next": ["studio/plans/done/responsibility-tree-handoff.md", "studio/docs/responsibility-ui.md", "studio/packages/host/src/features/responsibility/service.test.ts", "studio/e2e/studio/responsibility.spec.ts", "studio/e2e/studio/responsibility-chat.spec.ts", "studio/e2e/studio/responsibility-filing.spec.ts"]
+    "next": ["studio/plans/done/responsibility-tree-handoff.md", "studio/docs/responsibility-ui.md", "studio/packages/host/src/features/responsibility/service.test.ts", "studio/e2e/studio/responsibility.spec.ts", "studio/e2e/studio/responsibility-layout.spec.ts", "studio/e2e/studio/responsibility-chat.spec.ts", "studio/e2e/studio/responsibility-filing.spec.ts"]
   }]
 }

@@ -10,6 +10,7 @@
       "anchors": [
         { "label": "双击重启入口", "path": "restart-amo.bat" },
         { "label": "构建与重启", "path": "studio/scripts/restart-studio.mjs", "anchor": "async function restart()" },
+        { "label": "明确要求只在空闲重启，含可交接的 Codex 会话", "path": "studio/scripts/restart-studio.mjs", "anchor": "--wait-idle" },
         { "label": "成功重启后保留最近五份自动数据库备份，跳过专项备份", "path": "studio/scripts/restart-files.mjs", "anchor": "export async function rotateRestartBackups(" },
         { "label": "独立构建与检查源码改动", "path": "studio/scripts/restart-build.mjs", "anchor": "function inputs()" },
         { "label": "切换和回退", "path": "studio/scripts/restart-files.mjs", "anchor": "export function activate(" },

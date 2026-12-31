@@ -1,6 +1,28 @@
 {
   "schemaVersion": 1,
   "topics": [{
+    "id": "studio.botDelivery",
+    "label": "机器人独立开发、采用与回收",
+    "aliases": ["合回", "合入主工程", "采用", "机器人工作树", "机器人交付", "放弃", "三天回收"],
+    "category": "host",
+    "purpose": "机器人新开发任务隔离，协作与返工继承。用户采用才写回，放弃不改原工程，归档可核对且满 72 小时后回收空闲工作树。",
+    "steps": [
+      "普通机器人任务和带队任务都在创建事务登记原项目。只读、人工选择原目录和团队工单沿用各自流程。",
+      "按实际交付版本冻结差异和成果。本人采用只改原工程文件，不动暂存、分支或远端。版本、归属、占用变化时停止。",
+      "回收必须重新验证交付回执、保存版本、未提交及忽略文件、会话占用。不能使用任务列或闲置天数代替。"
+    ],
+    "anchors": [
+      { "label": "新任务和回收归属", "path": "studio/packages/host/src/features/checkout/bot-delivery-state.ts", "anchor": "export function registerBotDelivery" },
+      { "label": "接力和升级继承", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "inheritLeadWorkspace(rootId:" },
+      { "label": "采用和放弃", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "async decideBotDelivery" },
+      { "label": "原工程本地写回", "path": "studio/packages/host/src/features/checkout/local-apply.ts", "anchor": "export async function applyLocalDelivery" },
+      { "label": "交付归档", "path": "studio/packages/host/src/features/checkout/bot-archive.ts", "anchor": "export async function archiveBotTree" },
+      { "label": "到期核对和回收", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "private async reclaimBotTree" },
+      { "label": "交付卡操作", "path": "studio/packages/ui/src/task/RootDeliveryReview.tsx", "anchor": "async function decide(" }
+    ],
+    "related": ["studio.sparseWorktrees", "studio.bots"],
+    "next": ["studio/docs/bot-delivery.md", "studio/packages/host/src/features/worktrees/bot-delivery.test.ts", "studio/packages/host/src/features/worktrees/bot-cleanup.test.ts"]
+  }, {
     "id": "studio.sparseWorktrees",
     "label": "工作树管理、稀疏工作树与按需检出",
     "aliases": ["稀疏树", "工作树", "稀疏检出", "按需检出", "工作树设置", "文件组", "检出预算", "检出上限", "requiredPaths", "sparsePaths", "sparse-checkout", "task_worktree_add_paths", "task_worktree_search", "task_worktree_preview"],
