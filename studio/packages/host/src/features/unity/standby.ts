@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { UnityStandbyPreference, UnityStandbyStatus, UnitySummary } from "@amo-studio/protocol";
 import type { BackgroundUnity } from "./background.js";
+import { UnknownEditorOutput } from "./live-checkout.js";
 import type { UnityReviewRun as Run } from "./shared-review.js";
 
 type Phase = Pick<UnityStandbyStatus, "phase" | "message" | "readySince" | "retryAt">;
@@ -127,7 +128,8 @@ export class UnityStandby {
     } catch (error) {
       if (!signal.aborted) {
         const message = error instanceof Error ? error.message.slice(0, 420) : "未能启动常驻工程。";
-        this.retry(message, this.background.waitingForMemory ? 15_000 : undefined);
+        if (error instanceof UnknownEditorOutput) this.phase = { phase: "blocked", message: message + "。已保留现场，核对后重试。" };
+        else this.retry(message, this.background.waitingForMemory ? 15_000 : undefined);
       }
     } finally {
       if (!keep && row) await this.background.release("standby");

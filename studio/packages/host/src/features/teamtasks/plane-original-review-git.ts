@@ -1,10 +1,12 @@
 import { gitConfig, gitEnv, repository, reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 import { git } from "../repository/git.js";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { literalDirectory } from "../unityproject/unity-project.js";
+import { fixturePolicy, isFixtureFile } from "../unityproject/fixture-policy.js";
+import { verifyFixtureMetas } from "../unityproject/fixture-meta.js";
+export { fixturePolicy, isFixtureFile };
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
@@ -163,60 +165,11 @@ function* pathBatches(values: Iterable<string>, extra = 0) {
   if (batch.length) yield batch;
 }
 
-const fixtureManifest = ".amo/acceptance.json";
-
-// Some older projects explicitly ignored a single private test subtree before manifests existed.
-// Never infer policy from a checkout, from a project name, or merely from a folder named Tests.
-function migratingFixtures(root: string, target: string, project: string): string[] {
-  if (!reviewGit(root, ["ls-tree", target, "--", ".gitignore"]).startsWith("100")) return [];
-  const prefix = project ? project + "/" : "";
-  const declarations = reviewGit(root, ["show", target + ":.gitignore"]).split(/\r?\n/);
-  const matches = declarations.map(line => line.replace(/^\//, "").replace(/\/$/, ""))
-    .filter(dir => literalDirectory(dir) && dir.startsWith(prefix) && /^Assets\/[^/]+\/Tests$/.test(dir.slice(prefix.length)));
-  if (matches.length !== 1) return [];
-  // An ignored pattern is not sufficient to hide any tracked business code.
-  const dir = matches[0]!;
-  if (reviewGit(root, ["--literal-pathspecs", "ls-tree", target, "--", dir, dir + ".meta"])) return [];
-  return matches;
-}
-
 // Only the frozen target defines what may be omitted. Shared verification specifies its actual project,
 // including the empty prefix for an engine project occupying the repository root.
 export function fixturePaths(cwd: string, target: string, sharedProject?: string, changes: readonly string[] = []): string[] {
   return fixturePolicy(cwd, target, sharedProject, changes).fixturePaths;
 }
-
-export function fixturePolicy(cwd: string, target: string, sharedProject?: string, changes: readonly string[] = []) {
-  const root = reviewRoot(cwd);
-  const prefix = relative(root, realpathSync.native(cwd)).split(sep).join("/");
-  if (prefix && !literalDirectory(prefix)) throw conflict("登记目录不在目标仓库中。");
-  const entry = reviewGit(root, ["ls-tree", target, "--", fixtureManifest]);
-  let dirs: string[] = [];
-  if (entry) {
-    try {
-      if (!entry.startsWith("100644 blob ") && !entry.startsWith("100755 blob ")) throw new Error();
-      const config = JSON.parse(reviewGit(root, ["show", target + ":" + fixtureManifest]).replace(/^\uFEFF/, ""));
-      const declared: unknown = config.fixturePaths === undefined && Array.isArray(config.projectPaths) ? [] : config.fixturePaths;
-      if (!Array.isArray(declared) || declared.length > 32 || !declared.every(literalDirectory) || declared.some(dir => /(?:^|\/)(?:Assets|Packages|ProjectSettings)$/i.test(dir))) throw new Error();
-      if (declared.some((dir, i) => declared.some((other, j) => i !== j &&
-          ((dir.toLowerCase() + "/").startsWith(other.toLowerCase() + "/") || dir.toLowerCase() === other.toLowerCase() + ".meta")))) throw new Error();
-      dirs = declared;
-    } catch {
-      throw conflict("请核对目标分支 .amo/acceptance.json 的 fixturePaths。只允许互不重叠的仓库相对专用目录。");
-    }
-  } else if (sharedProject !== undefined) {
-    dirs = migratingFixtures(root, target, sharedProject);
-  }
-  const scoped = dirs.filter(dir => (!prefix || dir.startsWith(prefix + "/")) && (!sharedProject || dir.startsWith(sharedProject + "/")));
-  if (sharedProject !== undefined && !scoped.length) throw conflict("目标版本未确认本工程的验收专用目录。请在 .amo/acceptance.json 的 fixturePaths 声明后重新准备。");
-  // Mixed deliveries can also include declared fixtures of a sibling service.
-  const fixturePaths = [...scoped, ...dirs.filter(dir => !scoped.includes(dir) && (!prefix || dir.startsWith(prefix + "/")) &&
-    changes.some(file => isFixtureFile(file, [dir])))];
-  return { fixturePaths, source: entry ? "manifest" as const : "gitignore" as const };
-}
-
-export const isFixtureFile = (path: string, dirs: readonly string[]) =>
-  dirs.some(dir => path.startsWith(dir + "/") || path === dir + ".meta" && /(?:^|\/)Assets\//.test(dir));
 
 // The private index must not accidentally include a force-added, ignored input as ordinary production data.
 function checkIgnoredAdditions(cwd: string, baseline: string, tree: string | undefined, dirs: string[]) {
@@ -445,6 +398,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
       if (!pin.startsWith("refs/amo/")) throw conflict("验收版本只能固定在 AMO 专用引用下。");
       const tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
       const candidate = single.changedPaths?.length ? await commit(root, tree, target, "AMO Plane original project review") : target;
+      await verifyFixtureMetas(root, candidate, dirs);
       await assertEvidence();
       await asyncGit(root, ["update-ref", "--no-deref", pin, candidate]);
       return candidate;
@@ -464,6 +418,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
     const declared = new Set(inputs.flatMap(row => row.changedPaths ?? []));
     const extra = paths(await asyncGit(sandbox, ["diff", "--no-renames", "--name-only", "-z", target, candidate, "--"])).find(file => !declared.has(file));
     if (extra) throw conflict(`合入目标版本后会改动交付清单外的文件：${extra}。请退回重新核对。`);
+    await verifyFixtureMetas(sandbox, candidate, dirs);
     await assertEvidence();
     await asyncGit(root, ["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", sandbox, `${candidate}:${pin}`]);
     return candidate;

@@ -7,6 +7,7 @@ import type { BackgroundUnity } from "./background.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
 import { standbyProjects, UnityStandby } from "./standby.js";
+import { UnknownEditorOutput } from "./live-checkout.js";
 
 const a = "a".repeat(24), b = "b".repeat(24);
 const row = (key: string, started = 10): UnityReviewRun => ({
@@ -158,6 +159,17 @@ describe("background Unity standby arbitration", () => {
     await advance(15_000);
     expect(s.view().phase).toBe("ready");
     expect(s.warm).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps unknown files for inspection without a retry storm or blocking the next order", async () => {
+    const s = fixture();
+    s.warm.mockRejectedValueOnce(new UnknownEditorOutput("Assets/QA/Tests.meta"));
+    s.tick(); await advance(120_000);
+    expect(s.warm).toHaveBeenCalledTimes(1);
+    expect(s.view()).toMatchObject({ phase: "blocked", message: expect.stringContaining("Tests.meta") });
+    expect(s.manager.reconcile({ ...s.input, work: true, next: row(b) })).toBe(false);
+    expect(s.view().phase).toBe("waiting");
+    await s.manager.suspend();
   });
 
   it("recovers on loss, limits repeated immediate failures and accepts an explicit retry", async () => {

@@ -63,6 +63,22 @@ export interface TaskResultLessons {
   specialties?: { botId: Id; text: string }[];
 }
 
+/** Host-owned, attached to the implementing delivery. A pass still needs lead review. */
+export interface OrderUnityCandidate {
+  candidateId: Id;
+  jobId: Id;
+  termId: Id;
+  generation: number;
+  method: string;
+  file: string;
+  state: "pending" | "passed" | "failed" | "blocked" | "deferred";
+  pin?: { branch: string; local: string; target: string; commit: string; remote: boolean };
+  retryable?: true;
+  retryOf?: Id;
+  runId?: Id;
+  message?: string;
+}
+
 /** A submitted delivery is separate from a session ending and from a manager accepting it. */
 export interface TaskResult {
   /** Host-owned local delivery. Only an explicit decision can write to the original project. */
@@ -127,6 +143,7 @@ export interface TaskResult {
   practiceUses?: import("./experience.js").ExperienceUse[];
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
+  earlyUnity?: OrderUnityCandidate;
   /** Accepted read-only worker to cross-check the frozen candidate while PlayMode runs. */
   unityReviewTaskId?: Id;
   planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[]; resumedAt?: Timestamp };

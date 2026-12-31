@@ -8,7 +8,7 @@ import { inspectVisual, isUnityImage } from "./visual-review.js";
 export const maxScreenshots = 32;
 const maxBytes = 32 * 1024 * 1024;
 const maxGroupBytes = 256 * 1024 * 1024;
-const name = (n: number) => n === 0 ? "runtime.png" : "runtime-" + String(n).padStart(4, "0") + ".png";
+export const screenshotName = (n: number) => n === 0 ? "runtime.png" : "runtime-" + String(n).padStart(4, "0") + ".png";
 export const frameName = (n: number) => "frame-" + String(n).padStart(4, "0") + ".png";
 
 // Static steps are explicitly declared. A broken animation index must never change the interpretation of a run.
@@ -63,7 +63,7 @@ export async function testScreenshotPaths(dir: string, state: "ready" | "failed"
 function original(dir: string, audit: UnityVisualAudit, index: number) {
   const entry = audit.screenshots?.[index];
   if (!entry || !Number.isSafeInteger(index) || index < 0 || index >= maxScreenshots || !/^[a-f0-9]{64}$/.test(entry.sha256)) return;
-  const file = regularEvidence(join(dir, name(index)));
+  const file = regularEvidence(join(dir, screenshotName(index)));
   if (file && isUnityImage(file.path, "png")) return file;
 }
 
@@ -116,9 +116,9 @@ export async function inspectScreenshots(dir: string, labels: string[], options:
   let total = 0;
   for (const [i, label] of labels.entries()) {
     signal?.throwIfAborted();
-    const source = output ? join(dir, "frames", frameName(i)) : join(dir, name(i)), file = regularEvidence(source);
+    const source = output ? join(dir, "frames", frameName(i)) : join(dir, screenshotName(i)), file = regularEvidence(source);
     if (!file || (total += file.size) > maxGroupBytes) throw new Error("第 " + (i + 1) + " 张截图缺失、重定向或超出大小限制。");
-    const path = output ? join(output, "pending-" + name(i)) : source;
+    const path = output ? join(output, "pending-" + screenshotName(i)) : source;
     if (output) await copyFile(source, path, constants.COPYFILE_EXCL);
     const audit = await inspectVisual(path, 1, signal);
     const sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
@@ -129,7 +129,7 @@ export async function inspectScreenshots(dir: string, labels: string[], options:
   signal?.throwIfAborted();
   if (output) {
     await writeFile(join(output, "capture.log"), "已逐张核对 " + entries.length + " 张独立 PNG 截图。\n");
-    for (let i = labels.length - 1; i >= 0; i--) await rename(join(output, "pending-" + name(i)), join(output, name(i)));
+    for (let i = labels.length - 1; i >= 0; i--) await rename(join(output, "pending-" + screenshotName(i)), join(output, screenshotName(i)));
   }
   return { frames: entries.length, changes: changes.toString("base64"), warnings, screenshots: entries };
 }

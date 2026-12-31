@@ -64,12 +64,14 @@ export function orchestrationTools({ service, caller, ownTask }: ToolContext): A
         playModeCheckCount: z.number().int().min(1).max(100).optional().describe("Root with deferred checks: count actual AMO_UNITY_CHECK outputs in the fixture including static checks. Must cover every acceptanceChecks row in order."),
         playModePreview: z.array(z.object({ index: z.number().int(), observed: z.string().max(12000) })).min(1).max(100).optional().describe("Optional isolated fixture preview in output order. Host checks indices, observed length (1800 UTF-16 units) and dynamic samples. Never used as proof. No real user data."),
       } : {}),
-      ...(shared && taskId !== managed?.rootTaskId ? { playModeMethod: z.string().max(230).optional().describe("For deferred shared checks, supply namespace.class.method from playModeFile. Only the root queues a run.") } : {}),
+      ...(shared && taskId !== managed?.rootTaskId ? { playModeMethod: z.string().max(230).optional().describe("For deferred shared checks, supply namespace.class.method from playModeFile. With one implementation card the Host can freeze and run the order before lead review.") } : {}),
       contextBasis: z.object({ contextId: z.string(), version: z.number().int().positive() }).optional(), prerequisiteResultIds: z.array(z.string()).optional(), worktrees: z.array(z.object({ taskId: z.string(), sessionId: z.string(), cwd: z.string(), baseCommit: z.string(), headCommit: z.string().optional() })).max(100).optional().describe("Omit for project-directory work. AMO records the worker's assigned tree automatically. A lead can cite exact worktree entries from accepted child deliveries via task_read_result section=worktrees. Never invent a sessionId, use 'current', or substitute a short Git hash.") }, readOnly: false, autoApprove: true, run: (args) => writeAsync(caller, async (c) => {
         const result = await service.orchestration.submitAsync(c.sessionId, args.summary, args.verification, args as SubmissionInput,
           (task, session) => service.taskPlans.worktrees.prepareDelivery(task, session));
         return { ...resultHeader(result), ...(result.reportOnly ? {
           next: "已登记核对报告及未实测项，尚未回写原单。由用户决定提交猩球审核、仅本地结束或退回继续执行。请结束本轮。",
+        } : result.earlyUnity?.state === "pending" ? {
+          next: "交付已登记，Host 将提前验收工单。请结束本轮，运行失败时按回执在原卡修复，运行通过后由主控复核。",
         } : result.state === "submitted" && result.managerTaskId ? {
           next: "交付已登记。本轮结束后自动通知直属主控。只需用一句话确认提交和未解决的问题，立即结束本轮，不重复转述报告、读取回执或等待验收。",
         } : result.state === "submitted" && result.autoFinish ? {

@@ -436,7 +436,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     const fixed = { ...first, resultId: "result-5", commit: await candidate("QA-5", 5, "a".repeat(32)) };
     latest.set(first.jobId, fixed);
     queue.enqueue(fixed, { ...fixed, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" }, true);
-    await vi.waitFor(() => expect(launches).toHaveLength(4), waitOptions);
+    await vi.waitFor(() => expect(launches, queue.view(fixed)?.current?.message).toHaveLength(4), waitOptions);
     saveStatus(launches[3]![0], { state: "failed", message: "end of fixture run" });
     await vi.waitFor(() => expect(queue.view(fixed)?.current?.state).toBe("failed"), waitOptions);
     // A replacement candidate with a new commit hash but identical Git tree and test entry must be detected as a duplicate failed run.
@@ -466,8 +466,16 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     const manual = join(c.cwd, "ManualSettings.json");
     writeFileSync(manual, "{}");
     latest.set(first.jobId, unrelated);
-    const recovered = queue.enqueue(unrelated, { ...unrelated, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" });
-    await vi.waitFor(() => expect(launches).toHaveLength(5), waitOptions);
+    const requestRecovery = () => queue.enqueue(unrelated, { ...unrelated, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" });
+    const blocked = requestRecovery();
+    await vi.waitFor(() => expect(queue.view(unrelated)?.current).toMatchObject({ id: blocked, state: "failed", failureStage: "environment",
+      message: expect.stringContaining("ManualSettings.json") }), waitOptions);
+    expect(readFileSync(manual, "utf8")).toBe("{}");
+    expect(reviewRef(c.cwd)).toBe(fixed.commit);
+    expect(launches).toHaveLength(4);
+    rmSync(manual);
+    const recovered = requestRecovery();
+    await vi.waitFor(() => expect(launches, queue.view(unrelated)?.current?.message).toHaveLength(5), waitOptions);
     const [recoveredDir, spec] = launches[4]!;
     expect(reviewRef(spec.cwd)).toBe(unrelated.commit);
     expect(readFileSync(join(spec.cwd, settingsMeta), "utf8").replace(/\r\n/g, "\n")).toBe(originalMeta);

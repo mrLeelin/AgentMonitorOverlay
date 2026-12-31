@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import { emptyDirectoryTree, isRegeneratedSetting } from "./generated.js";
+import { clearedDynamicFont, emptyDirectoryTree, isRegeneratedSetting } from "./generated.js";
 import { join, relative } from "node:path";
 import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
@@ -60,7 +60,7 @@ export class MaterialChanges extends Error {
 }
 
 /** Unity can rewrite a CRLF checkout back to exactly the LF bytes in the commit. Never refresh the index in a live tree. */
-async function matchesInput(root: string, cwd: string, commit: string, name: string, ignored: Set<string>) {
+async function matchesInput(root: string, cwd: string, commit: string, name: string, ignored: Set<string>, stopped = false) {
   if (!await ordinary(root, name)) return false;
   const record = await invoke(root, "ls-tree", "-z", commit, "--", name);
   const id = /^100644 blob ([0-9a-f]+)\t/.exec(record)?.[1];
@@ -72,6 +72,7 @@ async function matchesInput(root: string, cwd: string, commit: string, name: str
   if (path.startsWith("Assets/") && path.endsWith(".mat")) return { path, observed };
   const before = await invoke(root, "cat-file", "blob", id);
   const after = await readFile(join(root, name), "utf8");
+  if (stopped && path.startsWith("Assets/") && path.endsWith(".asset") && clearedDynamicFont(before, after)) return true;
   if (isRegeneratedSetting(path, before, after)) return true;
   if (path === "Packages/packages-lock.json") {
     // Unity registers a new embedded package during import. Existing locks, version changes,
@@ -113,8 +114,16 @@ async function editorOutput(root: string, cwd: string, commit: string, name: str
   return path.startsWith("Assets/") && path.includes("/Editor/") && generatedEditorSetting(root, commit, name);
 }
 
+export class UnknownEditorOutput extends Error {
+  constructor(message: string, readonly missingMeta?: string) { super(message); }
+}
+
 /** Read-only verification while the exclusive, plugin-owned Editor is open. */
 export async function checkLiveTree(checkout: string, cwd: string, commit: string) {
+  await inspectEditorOutput(checkout, cwd, commit, false);
+}
+
+export async function inspectEditorOutput(checkout: string, cwd: string, commit: string, stopped: boolean) {
   if (!safeCommit(commit) || !withinReviewPath(checkout, cwd) || relative(checkout, await realpath(checkout)) ||
       relative(cwd, await realpath(cwd)) || !(await lstat(join(checkout, ".git"))).isFile() ||
       (await invoke(checkout, "rev-parse", "--abbrev-ref", "HEAD")).trim() !== "HEAD" ||
@@ -133,13 +142,14 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
     if (/^(?:!!|\?\?) /.test(row) && name.endsWith("/package.json.meta") && await generatedPackageMeta(checkout, cwd, commit, name)) continue;
     if (row.startsWith("!! ") && await editorOutput(checkout, cwd, commit, name)) continue;
     if (row.startsWith(" M ") && ++compared <= 32) {
-      const match = await matchesInput(checkout, cwd, commit, name, ignored);
+      const match = await matchesInput(checkout, cwd, commit, name, ignored, stopped);
       if (match === true) continue;
       if (match) { materials.set(match.path, match.observed); continue; }
     }
-    throw new Error("常驻验收树存在额外改动，不能复用：" + name.slice(0, 240));
+    throw new UnknownEditorOutput("常驻验收树存在额外改动，不能复用：" + name.slice(0, 240), row.startsWith(" D ") ? name : undefined);
   }
   if (materials.size) throw new MaterialChanges(materials);
+  return inputs;
 }
 
 export async function repinLiveTree(checkout: string, cwd: string, from: string, to: string) {

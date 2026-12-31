@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -7,6 +7,63 @@ import { reviewGit } from "../repository/review-repository.js";
 import { checkLiveTree, incompatibleProjection, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
 import { editModeLayout, editModeProjection } from "./external-editmode.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
+import { archiveTeamOutput } from "./team-output.js";
+
+it("archives recognized output only, preserves unknown ignored files, and never overwrites a concurrent write", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-team-output-"));
+  const repo = join(dir, "repo"), tree = join(dir, "checkout"), cwd = join(tree, "Game"), archive = join(dir, "recovery");
+  const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+  const auto = "Assets/Editor/Auto.asset", meta = auto + ".meta", tests = "Assets/QA/Tests.meta";
+  const guid = (id: string) => "guid: " + id.repeat(32) + "\n";
+  try {
+    mkdirSync(join(repo, "Game/Assets/Editor"), { recursive: true });
+    mkdirSync(join(repo, "Game/Assets/QA"));
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitignore"), "*.csproj\nGame/Library/\nGame/" + auto + "\nGame/" + tests + "\n");
+    writeFileSync(join(repo, "Game", meta), guid("1"));
+    writeFileSync(join(repo, "Game/Assets/QA/Keep.txt"), "tracked");
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    const commit = git("rev-parse", "HEAD");
+    git("worktree", "add", "--detach", tree, commit);
+    const recover = (guard = () => {}) => archiveTeamOutput(tree, cwd, commit, archive, guard);
+    mkdirSync(join(cwd, "Library"));
+    writeFileSync(join(cwd, "Library/cache"), "preserve");
+    writeFileSync(join(cwd, auto), "settings");
+    writeFileSync(join(cwd, meta), guid("2"));
+    writeFileSync(join(cwd, tests), guid("3") + "folderAsset: yes\n");
+    await expect(recover()).rejects.toThrow("Tests.meta");
+    expect(readFileSync(join(cwd, auto), "utf8")).toBe("settings");
+    expect(existsSync(archive)).toBe(false);
+    unlinkSync(join(cwd, tests));
+    await recover();
+    const backup = join(archive, readdirSync(archive)[0]!);
+    expect(readFileSync(join(backup, "files/Game", auto), "utf8")).toBe("settings");
+    expect(readFileSync(join(backup, "files/Game", meta), "utf8")).toBe(guid("2"));
+    expect(readFileSync(join(cwd, meta), "utf8").trim()).toBe(guid("1").trim());
+    expect(readFileSync(join(cwd, "Library/cache"), "utf8")).toBe("preserve");
+    expect(reviewGit(tree, ["status", "--porcelain"])).toBe("");
+    writeFileSync(join(cwd, auto), "settings");
+    writeFileSync(join(cwd, meta), guid("4"));
+    await expect(recover(() => {
+      if (!existsSync(join(cwd, meta))) throw new Error("simulate Host shutdown");
+    })).rejects.toThrow("simulate Host shutdown");
+    expect(existsSync(join(cwd, meta))).toBe(false);
+    await recover();
+    expect(readFileSync(join(cwd, meta), "utf8").trim()).toBe(guid("1").trim());
+    expect(existsSync(join(dir, "pending-editor-output.json"))).toBe(false);
+    writeFileSync(join(cwd, auto), "settings");
+    writeFileSync(join(cwd, meta), guid("4"));
+    let replaced = false;
+    await expect(recover(() => {
+      if (!replaced && !existsSync(join(cwd, meta))) {
+        writeFileSync(join(cwd, meta), "concurrent");
+        replaced = true;
+      }
+    })).rejects.toThrow();
+    expect(readFileSync(join(cwd, meta), "utf8")).toBe("concurrent");
+  } finally { removeTempDir(dir); }
+}, 30_000);
 
 it("uses the frozen diff for projected script counts and rejects unsupported handoffs before touching the live folder", async () => {
   const repo = mkdtempSync(join(tmpdir(), "amo-projection-diff-")), cwd = join(repo, "Game");

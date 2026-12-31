@@ -933,6 +933,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       const retry = await tool.run({ action: "stage", paths: [playModeFile] });
       expect(JSON.stringify(retry.content)).toContain("无需重复暂存");
       expect(gitAt(worker.cwd!, "show", ":" + playModeFile)).toBe(probe);
+      stageProbeMetas(worker.cwd!, playModeFile);
     }
     const leaf = host.orchestration.submit(worker.id, name, "核对自己的二进制文件", {
       ...(unityPlayModeTest && { testScope: "dynamic-ui", playModeFile, playModeMethod: unityPlayModeTest }),
@@ -942,6 +943,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
         : [{ criterion: `完成 ${name}`, status: "verified", detail: "核对自己的二进制文件" }],
     });
     if (unityPlayModeTest) {
+      expect(leaf.earlyUnity).toBeUndefined();
       const prematureReturn = () => host.orchestration.review(lead.id, leaf.id, false, "尚无 Unity runId、逐项 CHECK、帧回放及 frame-index.tsv。");
       expect(prematureReturn).toThrow("必须由总主控先提交候选");
       expect(prematureReturn).toThrow("必须由总主控先提交候选");
@@ -1120,9 +1122,10 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity).toMatchObject({ position: 1, occupant: { item: "DEMO-3" } });
   expect(launches).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(launches[0]!, "launch.json"), "utf8")).buildTarget).toBe("android");
-  const residue = join(active.project!, "Assets", "editor-residue.txt");
+  const residue = join(active.project!, "Logs", "editor-residue.txt");
+  mkdirSync(dirname(residue), { recursive: true });
   writeFileSync(residue, "left by the first isolated runner");
-  // Ordinary residue is removed before each candidate. A nonempty Editor lock must still block cleanup and launch.
+  // Known editor output is archived before each candidate. A nonempty Editor lock must still block cleanup and launch.
   const editorLock = join(active.project!, "Temp", "UnityLockfile");
   mkdirSync(join(active.project!, "Temp"), { recursive: true });
   writeFileSync(editorLock, "fixture editor still owns this project");
@@ -1144,7 +1147,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const bRun = await jobs.verifyUnityByBot(b.leadId, { ...startCheck, method: "UnityTests.PlayMode.Fixture.Tests.Play" }) as { runId: string };
   expect(bRun.runId).not.toBe(bQueued.runId);
   expect((await jobs.attention()).find((job) => job.rootTaskId === b.rootTaskId)?.unityEnvironment).toBeUndefined();
-  await vi.waitFor(() => expect(launches).toHaveLength(2), later);
+  await vi.waitFor(() => expect(launches, JSON.stringify(host.unity!.reviews.latestRun(b.jobId, b.rootTaskId, b.resultId))).toHaveLength(2), later);
   const current = JSON.parse(readFileSync(join(launches[1]!, "launch.json"), "utf8"));
   expect(current.cwd).toBe(active.project);
   expect(current.cwd).toMatch(/[\\/]worktree[\\/]JellybeanUnity$/);
@@ -1289,7 +1292,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
 
   expect(() => host.orchestration.reviewByUser(b.rootTaskId, b.resultId, true, "只有图片")).toThrow("生成验收文档");
   const scope = await jobs.verifyUnityByBot(b.leadId, { action: "status" });
-  expect(scope).toMatchObject({ fixtureScope: expect.stringContaining("1 个验收专用文件") });
+  expect(scope).toMatchObject({ fixtureScope: expect.stringContaining("3 个验收专用文件") });
   expect(scope).toMatchObject({ incrementalReview: { state: "waiting" } });
   await expect(jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bRun.runId, passed: true, verdict: "缺复核" })).rejects.toThrow(/增量复核尚未通过/);
   expect(store.listTopicDocs(b.topicId)).toHaveLength(0);
@@ -1354,7 +1357,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(git("branch", "--show-current")).toBe("feature-in-progress");
   const landing = git("rev-parse", "main");
   expect(gitAt(origin, "rev-parse", "main")).toBe(landing);
-  expect(git("diff", "--name-only", landing, b.commit!)).toBe("JellybeanUnity/Assets/MagicWarrior/Tests/Probe.cs");
+  expect(git("diff", "--name-only", landing, b.commit!).split("\n")).toEqual(["JellybeanUnity/Assets/MagicWarrior/Tests.meta", playModeFile, playModeFile + ".meta"]);
   expect((await jobs.forTask(b.rootTaskId))?.originalReview).toMatchObject({ state: "integrated", commit: b.commit, integrationCommit: landing });
   expect(finish.mock.calls[0]![0].summary).toContain(landing);
   expect(finish.mock.calls[0]![0].summary).toContain("已推送 origin/main");
@@ -4628,8 +4631,15 @@ it("lets a re-approved job's new lead session dispatch in the new version's tree
   await host.botLeads.flush();
 }, 60_000);
 
-it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy missing entry on the original worker without resetting business changes", async () => {
-  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+function stageProbeMetas(cwd: string, file: string) {
+  const folder = file.slice(0, file.lastIndexOf("/")) + ".meta";
+  writeFileSync(join(cwd, file + ".meta"), "fileFormatVersion: 2\nguid: " + "a".repeat(32) + "\n");
+  writeFileSync(join(cwd, folder), "fileFormatVersion: 2\nguid: " + "b".repeat(32) + "\nfolderAsset: yes\n");
+  gitAt(cwd, "add", "--sparse", "-f", "--", file + ".meta", folder);
+}
+
+async function singleUnityOrder() {
+  const { host, jobs, request, repo, git, store, servers, root: temp } = prepare(undefined, undefined, false);
   const path = "Client/Assets/Feature.cs", dir = "Client/Assets/Example/Tests";
   for (const folder of ["Client/Assets", "Client/Packages", "Client/ProjectSettings"]) mkdirSync(join(repo, folder), { recursive: true });
   writeFileSync(join(repo, path), "class Original {}");
@@ -4659,6 +4669,121 @@ it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy m
   }, waitOptions);
   const business = "class Feature {}";
   writeFileSync(join(worker.cwd!, path), business);
+  return { host, jobs, store, root, job, temp, worker, lead, id, git, business, path, dir };
+}
+
+it.skipIf(process.platform !== "win32").each(["pass", "changed", "environment", "failure", "baseline", "nunit", "missing editor", "missing meta"])("runs a single order before lead review (%s)", async scenario => {
+  const { host, jobs, store, root, job, temp, worker, lead, id, git, dir } = await singleUnityOrder();
+  const file = dir + "/Probe.cs", method = "Client.Probe.Test", editor = join(temp, "Unity.exe");
+  mkdirSync(join(worker.cwd!, dir), { recursive: true });
+  writeFileSync(join(worker.cwd!, file), "namespace Client { public class Probe { [NUnit.Framework.Test] public void Test() {} } }");
+  if (scenario !== "missing meta") stageProbeMetas(worker.cwd!, file);
+  gitAt(worker.cwd!, "add", "--sparse", "-f", "--", file);
+  const reviews = host.unity!.reviews, launches: string[] = [];
+  writeFileSync(editor, "isolated test runner");
+  const chooseEditor = vi.spyOn(reviews, "botEditor").mockReturnValue(editor);
+  if (scenario === "missing editor") chooseEditor.mockImplementationOnce(() => { throw new HostError("conflict", "未安装所需版本"); });
+  const enqueue = vi.spyOn(reviews, "enqueue");
+  Object.assign(reviews, { startProcess: (path: string) => {
+    launches.push(path);
+    writeFileSync(join(path, "owner.json"), JSON.stringify({ pid: process.pid }));
+    writeFileSync(join(path, "status.json"), JSON.stringify({ state: "recording", editorPid: process.pid }));
+  } });
+  const checks = [{ criterion: "打开面板", status: "unverified" as const, deferTo: "shared" as const, detail: "待共享实测", videoStep: "核对面板" }];
+  const submit = () => host.orchestration.submit(worker.id, "实现", "已预检", { acceptanceChecks: checks, playModeFile: file, playModeMethod: method });
+  const leaf = submit();
+  expect(leaf.earlyUnity?.state).toBe("pending");
+  expect(submit().id).toBe(leaf.id);
+  expect(() => host.orchestration.review(lead.id, leaf.id, true, "提前接收")).toThrow(/正在提前验收/);
+  await expect(jobs.verifyUnityByBot(worker.id, { action: "status" })).rejects.toThrow();
+  const latest = () => host.orchestration.results(id).at(-1)!;
+  const wait = { timeout: 30000, interval: 150 };
+  if (scenario === "missing meta") {
+    await vi.waitFor(() => expect(latest()).toMatchObject({ state: "returned", earlyUnity: { state: "failed",
+      message: expect.stringContaining(dir + ".meta") } }), wait);
+    expect(launches).toHaveLength(0);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(latest().earlyUnity?.pin).toBeUndefined();
+    return;
+  }
+  if (scenario === "missing editor") {
+    await vi.waitFor(() => expect(latest().earlyUnity?.state).toBe("blocked"), wait);
+    expect(launches).toHaveLength(0);
+    expect(await jobs.verifyUnityByBot(lead.id, { action: "status" })).toMatchObject({ state: "blocked", canRetry: true });
+    await expect(jobs.verifyUnityByBot(lead.id, { action: "start", method: "UnityTests.PlayMode.Other.Test" })).rejects.toThrow("原入口");
+    await jobs.verifyUnityByBot(lead.id, { action: "start", method: "UnityTests.PlayMode." + method });
+  }
+  await vi.waitFor(() => expect(launches.length || latest().earlyUnity?.state !== "pending").toBeTruthy(), wait);
+  expect(launches, JSON.stringify(latest().earlyUnity)).toHaveLength(1);
+  jobs["resumeJobs"](true);
+  const finish = (index: number, state: string, failureStage?: string) => {
+    const path = launches[index]!;
+    writeFileSync(join(path, "runtime.png"), Buffer.from(TINY_PNG_BASE64, "base64"));
+    writeFileSync(join(path, "tests.xml"), scenario === "nunit"
+      ? '<test-run total="1"><test-case fullname="Client.Probe.Test" result="Failed"><failure><message>模拟断言异常</message></failure></test-case></test-run>'
+      : '<test-run result="Passed"/>');
+    writeFileSync(join(path, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"面板正常"}\nAMO_UNITY_RUN_COMPLETE\n');
+    writeFileSync(join(path, "status.json"), JSON.stringify({ state, failureStage, message: state === "failed" ? "模拟断言异常" : undefined,
+      image: "png", evidence: { nunitPassed: true, logVerified: false, image: "png", completion: false, assertions: { complete: true, count: 1, passed: true } } }));
+  };
+  if (scenario === "failure" || scenario === "nunit") {
+    finish(0, "failed", scenario === "nunit" ? "environment" : "candidate");
+    await vi.waitFor(() => expect(latest()).toMatchObject({ state: "returned", earlyUnity: { state: "failed" } }), wait);
+    expect(store.getTask(id)?.column).toBe("doing");
+    expect(host.orchestration.results(root)).toEqual([]);
+    await vi.waitFor(() => expect(store.findItems(worker.id, "user").filter(row => row.type === "user" && row.text.includes("模拟断言异常"))).toHaveLength(1), wait);
+    if (scenario === "failure" || scenario === "nunit") {
+      await vi.waitFor(() => expect(store.getSession(worker.id)?.status).toBe("idle"), wait);
+      const repeated = submit();
+      expect(repeated.id).not.toBe(leaf.id);
+      await vi.waitFor(() => expect(latest().earlyUnity).toMatchObject({ state: "blocked", message: expect.stringContaining("停止重复排队") }), wait);
+      expect(launches).toHaveLength(1);
+    }
+    return;
+  }
+  if (scenario === "environment") {
+    finish(0, "failed", "environment");
+    await vi.waitFor(() => expect(latest()).toMatchObject({ state: "submitted", earlyUnity: { state: "blocked" } }), wait);
+    const before = latest().earlyUnity!;
+    await jobs.verifyUnityByBot(lead.id, { action: "start", method: "UnityTests.PlayMode." + method });
+    await vi.waitFor(() => expect(launches).toHaveLength(2), wait);
+    expect(latest().earlyUnity!.pin).toEqual(before.pin);
+    expect(latest().earlyUnity!.runId).not.toBe(before.runId);
+  }
+  finish(launches.length - 1, "ready");
+  await vi.waitFor(() => expect(latest().earlyUnity, JSON.stringify(latest().earlyUnity)).toMatchObject({ state: "passed" }), wait);
+  const early = latest().earlyUnity!;
+  expect(await jobs.verifyUnityByBot(lead.id, { action: "status" })).toMatchObject({ candidateId: early.candidateId, outcome: { id: early.runId, complete: true } });
+  expect(latest().state).toBe("submitted");
+  await vi.waitFor(() => host.orchestration.reviewAsync(lead.id, leaf.id, true, "已复核"), wait);
+  if (scenario === "changed") appendFileSync(editor, "new editor");
+  if (scenario === "baseline") git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "target advanced");
+  const result = await vi.waitFor(() => host.orchestration.submit(lead.id, "汇总", "待报告", { acceptanceChecks: checks,
+    unityPlayModeTest: method, playModeFile: file, playModeCheckCount: 1 }), wait);
+  const run = await vi.waitFor(() => {
+    const found = reviews.latestRun(job.jobId!, root, result.id);
+    expect(found).toBeDefined();
+    return found!;
+  }, wait);
+  if (scenario === "changed" || scenario === "baseline") {
+    if (scenario === "baseline") expect(run.commit).not.toBe(early.pin!.commit);
+    expect(run.id).not.toBe(early.runId);
+    await vi.waitFor(() => expect(launches).toHaveLength(2), wait);
+    finish(1, "ready");
+    await vi.waitFor(() => expect(reviews.latestRun(job.jobId!, root, result.id)?.state).toBe("ready"), wait);
+  } else {
+    expect(run).toMatchObject({ state: "ready", id: early.runId, commit: early.pin!.commit });
+    expect(enqueue).toHaveBeenCalledTimes(scenario === "environment" ? 2 : 1);
+  }
+  expect(() => host.orchestration.reviewByUser(root, result.id, true, "只有图片")).toThrow("生成验收文档");
+  await jobs.verifyUnityByBot(lead.id, { action: "report", runId: run.id, passed: true, verdict: "已核对本轮实测",
+    videoRanges: [{ index: 1, first: 0, last: 0, observed: "面板正常" }] });
+  expect(host.orchestration.results(root).at(-1)?.planeBotVerification?.documentId).toBeTruthy();
+  expect(git("status", "--porcelain")).toBe("");
+}, 90000);
+
+it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy missing entry on the original worker without resetting business changes", async () => {
+  const { host, jobs, store, root, worker, lead, id, git, business, path, dir } = await singleUnityOrder();
   const checks = [{ criterion: "核对事件", status: "verified" as const, detail: "已核对源码" }];
   const deliver = () => {
     const leaf = host.orchestration.submit(worker.id, "实现", "源码核对", { acceptanceChecks: checks });
@@ -4725,6 +4850,7 @@ it.skipIf(process.platform !== "win32")("lets the current lead repair a legacy m
   const playModeFile = dir + "/Probe.cs";
   mkdirSync(join(worker.cwd!, dir), { recursive: true });
   writeFileSync(join(worker.cwd!, playModeFile), "namespace Client; class Probe { public void Test() {} }");
+  stageProbeMetas(worker.cwd!, playModeFile);
   gitAt(worker.cwd!, "add", "--sparse", "-f", "--", playModeFile);
   deliver();
   vi.spyOn(host.unity!.reviews, "botEditor").mockImplementation(() => { throw new HostError("conflict", "本测试不启动 Editor"); });

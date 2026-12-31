@@ -1002,6 +1002,13 @@ test("团队工单要求可运行的 PlayMode 用例，确认前台改后台只�
     await dialog.getByRole("tab", { name: /诊断与日志/ }).click();
     const start = dialog.getByRole("button", { name: "在共享验收树运行并截图" });
     await expect(start).toBeVisible();
+    const diagnostics = dialog.locator(".plane-bot-review-body");
+    await expect(diagnostics).toHaveCSS("row-gap", "12px");
+    await expect.poll(() => dialog.locator(".plane-bot-diag-pane").evaluate(pane => {
+      const body = pane.parentElement!;
+      const left = pane.getBoundingClientRect().left - body.getBoundingClientRect().left;
+      return { left, right: body.clientWidth - left - pane.getBoundingClientRect().width, overflow: body.scrollWidth - body.clientWidth };
+    })).toEqual({ left: 20, right: 20, overflow: 0 });
     await start.click();
     const queue = dialog.getByRole("button", { name: "加入验收队列" });
     await expect(queue).toBeDisabled();

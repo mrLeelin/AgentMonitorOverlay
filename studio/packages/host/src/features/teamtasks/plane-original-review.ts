@@ -14,6 +14,7 @@ import { independentChanges, resolveUnityLayout } from "../unityproject/unity-la
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
 type Scope = { id: string; taskId: string; path: string; planHash: string; base: string; botId?: string; workspaceId?: string; plan?: string };
+type Early = NonNullable<TaskResult["earlyUnity"]>;
 export type ReviewedFile = ReviewResolution & { reason?: string };
 type ConflictReview = {
   target: string; files: ReviewResolution[]; original: ReviewResolution[]; confirmedBy?: string; evidence?: ReviewedFile[];
@@ -140,7 +141,43 @@ export class PlaneOriginalReviews {
 
   constructor(private readonly host: PlatformHost<"orchestration">, private readonly changed: (id: string) => void, private readonly selfTests?: PlaneOriginalSelfTest,
     private readonly unityProof?: (scope: Scope, resultId: string, commit: string) => PlaneReviewEvidence | undefined,
-    private readonly reportedCandidate?: (scope: Scope, result: TaskResult, files: ReviewResolution[]) => string | undefined) {}
+    private readonly reportedCandidate?: (scope: Scope, result: TaskResult, files: ReviewResolution[]) => string | undefined,
+    private readonly earlyReview?: {
+      match(result: TaskResult): Early | undefined;
+      bind(result: TaskResult, early: Early): void;
+    }) {}
+
+  /** The worker may only freeze under a private ref. Do not replace a previous integration or conflict review. */
+  async prepareEarly(scope: Scope, result: TaskResult, early: Early, check: () => void) {
+    const saved = this.read(scope.taskId);
+    if (!saved?.branch || saved.scope.id !== scope.id || saved.scope.planHash !== scope.planHash ||
+        saved.checkout || saved.integration || saved.conflicts || saved.requiresCheckout)
+      throw conflict("须由总主控汇总后核对目标分支或冲突。");
+    const branch = saved.branch, local = reviewRef(scope.path, branchRef(branch));
+    if (!local) throw conflict("读不到开发分支。");
+    const remote = await reviewOrigin(scope.path, branch), target = remote ?? local;
+    const projected = { ...result, unityPlayModeTest: early.method };
+    const fixtures = deliveryPolicy(scope, target, projected);
+    if (remote && target !== scope.base && JSON.stringify(fixtures) !== JSON.stringify(deliveryPolicy(scope, scope.base, projected)))
+      throw conflict("远端的验收专用目录已变化。");
+    const verify = () => {
+      check();
+      const current = this.read(scope.taskId);
+      if (current?.branch !== branch || current.integration || current.checkout || current.conflicts ||
+          reviewRef(scope.path, branchRef(branch)) !== local) throw conflict("目标开发分支或接入状态已变化。");
+    };
+    verify();
+    const commit = await prepareReviewCommit(scope.path, result.worktrees ?? [], target, candidateRef(scope, early.candidateId, target), verify, fixtures, !!remote);
+    verify();
+    return { commit, target, local, branch, remote: !!remote };
+  }
+
+  earlyPinned(scope: Scope, early: Early) {
+    const pin = early.pin, saved = this.read(scope.taskId);
+    return !!pin && saved?.scope.id === scope.id && saved.scope.planHash === scope.planHash && saved.branch === pin.branch &&
+      !saved.integration && !saved.checkout && !saved.conflicts && reviewRef(scope.path, branchRef(pin.branch)) === pin.local &&
+      reviewRef(scope.path, candidateRef(scope, early.candidateId, pin.target)) === pin.commit;
+  }
 
   private evidence(review: SavedReview) {
     return eligibleEvidence(review) ?? (review.commit ? this.unityProof?.(review.scope, review.resultId, review.commit) : undefined);
@@ -478,6 +515,7 @@ export class PlaneOriginalReviews {
     const oldEvidence = saved && (this.evidence(saved) ?? saved.selfTest?.evidence);
     const previous = saved?.commit && oldEvidence ? [...saved.previous ?? [], { resultId: saved.resultId, commit: saved.commit, evidence: oldEvidence, selfTest: saved.selfTest }] : saved?.previous;
     const next: SavedReview = { scope, resultId, target: local, branch: selected, state: "blocked", previous };
+    let reusable: Early | undefined;
     try {
       if (!local) throw conflict("读不到目标开发分支，请确认分支并重试。");
       const remote = await reviewOrigin(scope.path, selected);
@@ -530,6 +568,17 @@ export class PlaneOriginalReviews {
       }
       if (result.independentVerification) needsCandidate(scope, result, next.commit);
       await assertEvidence();
+      // Rebuild using the ordinary final merge rules first. Commit timestamps can differ even for identical trees.
+      const early = !action && !confirmed && this.earlyReview?.match(result);
+      if (early && early.pin && early.pin.branch === selected && early.pin.target === target && early.pin.remote === !!remote &&
+          early.pin.local === local && this.earlyPinned(scope, early)) {
+        const trees = reviewGit(scope.path, ["rev-parse", next.commit + "^{tree}", early.pin.commit + "^{tree}"]).trim().split(/\s+/);
+        if (trees.length === 2 && trees[0] === trees[1]) {
+          reviewGit(scope.path, ["update-ref", "--no-deref", ref, early.pin.commit, next.commit]);
+          next.commit = early.pin.commit;
+          reusable = early;
+        }
+      }
       if (confirmed) next.conflicts = confirmed;
       next.deliveryPaths = changedPaths(result);
       next.freezeMs = Math.round(performance.now() - start);
@@ -562,7 +611,13 @@ export class PlaneOriginalReviews {
     if (current?.integration !== saved?.integration || current?.pushedCommit !== saved?.pushedCommit) return;
     const latest = this.host.orchestration.results(scope.taskId).at(-1);
     if (latest?.id === resultId && latest.state === "submitted") {
-      this.save(next);
+      if (next.commit && reusable) {
+        const early = reusable;
+        this.host.transaction(() => {
+          this.earlyReview?.bind(latest, early);
+          this.save(next);
+        });
+      } else this.save(next);
       if (next.commit && !next.selfTest) this.launchSelfTest(scope, next, result);
     }
   }

@@ -12,7 +12,7 @@ import * as generated from "./generated.js";
 import * as live from "./live-checkout.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { runUnityReviewProcess, type UnityProcessState } from "./shared-process.js";
-import { invalidatedMessage, SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { invalidatedMessage, recordTeamRecoveryFailure, SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
 import { editorStamp } from "./shared-reuse.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -91,6 +91,21 @@ it("distinguishes NUnit success on a stale snapshot from acceptance of the curre
   const detail = invalidatedMessage({ ...run, report: { nunit: "passed" } }, "c".repeat(40));
   for (const part of ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "NUnit 已通过", "未确认当前版本通过"]) expect(detail).toContain(part);
   expect(invalidatedMessage(run, null)).not.toContain("NUnit 已通过");
+});
+
+it.each(["nunit", "assertion", "canceled", "unverified", "passed", "lost-ownership"])("keeps independent recovery and test outcomes (%s)", fault => {
+  const row: UnityReviewRun = { ...run, requestSource: "team", executionSessionId: undefined, snapshot: undefined,
+    state: "failed", canceled: fault === "canceled", failureStage: fault === "lost-ownership" ? "environment" : undefined,
+    message: "original result", report: { environment: "passed", nunit: fault === "unverified" ? "unverified" :
+      fault === "assertion" || fault === "passed" ? "passed" : "failed",
+      assertions: { state: fault === "assertion" ? "failed" : "unverified", total: 6, passed: 1 } } };
+  const before = structuredClone(row.report);
+  recordTeamRecoveryFailure(row, new live.UnknownEditorOutput("Tests.meta"));
+  expect(row.report).toMatchObject({ ...before, environment: "failed", reason: "Tests.meta" });
+  expect(row.message).toContain("original result");
+  expect(row.message).toContain("Tests.meta");
+  expect(row.state).toBe("failed");
+  expect(row.failureStage).toBe(fault === "nunit" || fault === "assertion" ? undefined : "environment");
 });
 
 it("collects only ordinary modified material blobs, never a staged edit, untracked material or mixed diff", async () => {

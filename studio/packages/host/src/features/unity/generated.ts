@@ -297,8 +297,8 @@ export async function emptyDirectoryTree(path: string): Promise<boolean> {
 }
 
 /** The caller has confirmed that the Editor is stopped. Recovery after an interrupted run requires recognizable output. */
-export async function archiveSequenceEditorOutput(cwd: string, commit: string, runDirectory: string, { recovery = false } = {}): Promise<void> {
-  await restoreRegeneratedUnityFiles(cwd, commit, join(runDirectory, "editor-regenerated"));
+export async function archiveSequenceEditorOutput(cwd: string, commit: string, runDirectory: string, { recovery = false, missingOnly = false } = {}): Promise<void> {
+  if (!missingOnly) await restoreRegeneratedUnityFiles(cwd, commit, join(runDirectory, "editor-regenerated"));
   const gitDirectory = ["--no-optional-locks", "-C", cwd];
   const gitArgs = (args: string[]) => [...gitDirectory, "--literal-pathspecs", ...args];
   const gitOptions = { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 };
@@ -327,6 +327,7 @@ export async function archiveSequenceEditorOutput(cwd: string, commit: string, r
   if (recovery && !canRefresh) return;
   for (const row of rows) {
     const missingMeta = canRefresh && row.startsWith(" D ") && row.endsWith(".asset.meta");
+    if (missingOnly && !missingMeta) continue;
     if (!missingMeta && !row.startsWith("!! ") && !(canRefresh && row.startsWith(" M "))) continue;
     const source = resolve(root, row.slice(3).replace(/\/$/, ""));
     if (!inside(cwd, source)) continue;
@@ -408,7 +409,7 @@ export async function archiveSequenceEditorOutput(cwd: string, commit: string, r
   if (paths.length || statOnly.length || allRestoredMeta.length) {
     await mkdir(runDirectory, { recursive: true });
     // A recovered Host may resume the same preparation after a partial archive. Retain each attempt's evidence.
-    const output = recovery ? await mkdtemp(join(runDirectory, "outputs-")) : runDirectory;
+    const output = recovery || missingOnly ? await mkdtemp(join(runDirectory, "outputs-")) : runDirectory;
     const archive = join(output, "editor-generated");
     await mkdir(archive);
     await writeFile(join(output, "editor-generated.json"), JSON.stringify({ commit, project: cwd,

@@ -11,6 +11,7 @@ import { readUnityChecks } from "./shared-process.js";
 import type { UnityReviewRun } from "./shared-review.js";
 import { kitReceipt } from "./acceptance-kit.js";
 import { inspectVisual } from "./visual-review.js";
+import { screenshotName } from "./screenshots.js";
 
 const hash = (values: unknown) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
 
@@ -61,10 +62,11 @@ export function evidenceIntact(dir: string, files?: EvidenceFile[]) {
   } catch { return false; }
 }
 
-// Only deduplicate an already finished request in the current Host. Never infer an
-// unchanged Editor from its install path alone, even for a private, same-task retry.
-export function requestStamp(run: UnityReviewRun, dir: string) {
-  if (run.visualAudit?.screenshots) return;
+// Ordinary deduplication is Host-local. For an order, persist the stamp at completion
+// so the same run can later be attached to the lead's delivery, including all PNGs.
+export function requestStamp(run: UnityReviewRun, dir: string, order = false) {
+  const steps = run.visualAudit?.screenshots;
+  if (steps && !order) return;
   try {
     if (relative(resolve(dir), realpathSync(dir))) return;
     const names = ["editor.log"];
@@ -75,6 +77,7 @@ export function requestStamp(run: UnityReviewRun, dir: string) {
     }
     const image = unityVisualFile(run);
     if (image) names.push(image);
+    if (steps) names.push("screenshots.json", ...steps.slice(1).map((_, i) => screenshotName(i + 1)));
     if (run.framework?.loaded) names.push("kit.started", "kit.complete");
     return hash([stamp(run.editor), ...names.map(name => stamp(join(dir, name)))]);
   } catch { return; }

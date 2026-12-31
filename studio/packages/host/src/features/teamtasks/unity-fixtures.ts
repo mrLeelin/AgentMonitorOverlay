@@ -46,7 +46,7 @@ export async function unityFixturePlan(path: string, base: string, target: strin
     }
     return { target, projectDirectory: project.directory, source, fixturePaths, assemblies,
       ...(unavailable.length ? { unreadableCommits: unavailable } : {}),
-      guidance: "路径相对 Git 根目录。将隔离目录和程序集线索交给原实现卡，按当前版本核对依赖、GUID 和预编译。history 仅供 git show 只读参考，不能代替本单入口或实测。没有合适入口时在批准目录内补齐本单离线用例及测试程序集。禁止改忽略规则、添加框架或写入正式业务目录。" };
+      guidance: "路径相对 Git 根目录。将隔离目录和程序集线索交给原实现卡，按当前版本核对依赖、GUID 和预编译。Assets 下的验收专用目录本身、子目录和文件都要交付配套 .meta，被忽略的文件也须逐项纳入交付清单。history 仅供 git show 只读参考，不能代替本单入口或实测。没有合适入口时在批准目录内补齐本单离线用例及测试程序集。禁止改忽略规则、添加框架或写入正式业务目录。" };
   } catch (error) {
     return { target, fixturePaths: [], assemblies: [], blocked: error instanceof HostError ? error.message : "无法核对固定提交的隔离范围，禁止猜测目录。请先核对 Git 和登记路径。" };
   }

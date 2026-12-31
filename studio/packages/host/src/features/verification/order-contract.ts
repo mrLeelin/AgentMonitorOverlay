@@ -27,6 +27,8 @@ export interface OrderReview {
 
 /** Implemented by a verification provider. Recovery, cleanup and shutdown stay with the Host. */
 export interface OrderReviews {
+  /** Bind an existing, sealed team run once, without copying evidence or changing its commit. */
+  bindCandidate(candidate: UnityCandidate, candidateId: string, runId: string, method: string, checks: number): boolean;
   proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">): PlaneReviewEvidence | undefined;
   view(candidate: UnityCandidate): PlaneUnityReview | undefined;
   enqueue(candidate: UnityCandidate, input: PlaneUnityReviewInput, automated?: true, expectedChecks?: number, mode?: PlaneUnityRun["mode"]): string;

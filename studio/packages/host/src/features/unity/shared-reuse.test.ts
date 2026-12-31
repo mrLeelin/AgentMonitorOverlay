@@ -96,6 +96,22 @@ it("rejects stale ownership and requires a still approved source report for the 
   }
 });
 
+it("seals every ordered PNG and its manifest for the same order without enabling general sharing", () => {
+  run.image = "png";
+  delete run.video;
+  run.visualAudit = { frames: 2, changes: "AA==", warnings: [], screenshots: ["open", "close"].map(label => ({ label, sha256: label })) };
+  writeFileSync(join(source, "screenshots.json"), '["open","close"]');
+  writeFileSync(join(source, "runtime.png"), "first");
+  writeFileSync(join(source, "runtime-0001.png"), "second");
+  const stamp = requestStamp(run, source, true);
+  expect(stamp).toBeTruthy();
+  expect(requestStamp(run, source)).toBeUndefined();
+  writeFileSync(join(source, "runtime-0001.png"), "changed");
+  expect(requestStamp(run, source, true)).not.toBe(stamp);
+  rmSync(join(source, "screenshots.json"));
+  expect(requestStamp(run, source, true)).toBeUndefined();
+});
+
 it("invalidates an idempotent same-task result on Editor replacement or evidence loss", () => {
   const stamp = requestStamp(run, source);
   expect(stamp).toBeTruthy();

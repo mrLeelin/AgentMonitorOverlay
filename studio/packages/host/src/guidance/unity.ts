@@ -26,7 +26,7 @@ export const UNITY_GUIDES = {
     "按主控从 team_unity_verification(action=plan) 取得的 fixtures.fixturePaths 选择验收目录。旧工程无清单时沿用 Host 核实的唯一隔离目录。先落盘最小可运行夹具，新场景先做开窗探针，再补齐依赖和断言。C# 夹具内拦截网络和登录，存档用内存替身或测试专用键，禁止改写真实 PlayerPrefs 后再还原。",
     "Studio 在共享全量树用 -batchmode，按能力使用常驻 Editor 或 -runTests -testPlatform PlayMode。除公共框架变量外，只提供 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动器。不要编写或要求包装脚本、独立账号或自定义环境标记。仅用已有适配器，不在工程中安装框架。",
     "游戏画面就绪时输出一次 AMO_UNITY_RUN_READY，在 AMO_UNITY_EVIDENCE_DIR 下保存实际渲染的 frames/frame-0000.png。按顺序输出 AMO_UNITY_CHECK 单行 JSON（index 从 1 起，passed 为布尔，observed 写实测值），最后输出一次 AMO_UNITY_RUN_COMPLETE。observed 非空且最多 1800 个 UTF-16 代码单元，长明细另留日志，不裁必要字段。动态绑定用 JSON 字符串，含正式入口 entry 和至少两组 samples，每组写 input、expected、display。playModePreview 可传隔离夹具的有序 {index,observed} 数组，仅查格式。",
-    "临时验收代码、程序集和元数据仅进验收版本。被忽略时仅在本单独立执行树用 task_git（action=stage、force=true，paths 逐项列测试文件及 .meta）暂存并核对回执，不提交、不改忽略规则、不在目录外加辅助代码。返工保留原暂存，检查全部差异。提交前做可用的预编译、资源和 GUID 核对。",
+    "临时验收代码、程序集和元数据仅进验收版本。Assets 下测试专用根目录自身、子目录和每个资源的配套 .meta 都须纳入交付。被忽略时仅在本单独立执行树用 task_git（action=stage、force=true，paths 逐项列测试文件及 .meta）暂存并核对回执，不提交、不改忽略规则、不在目录外加辅助代码。返工保留原暂存，检查全部差异。提交前做可用的预编译、资源和 GUID 核对。",
     SHARED_CANDIDATE_GUIDANCE + "执行卡提交待共享验证项时填 playModeFile（树内相对 .cs 路径）和 playModeMethod（命名空间.类.方法），写明实查结果与待测步骤。由 Studio 运行冻结版本。" + visual,
   ].join("\n"),
   "unity-visual": [
@@ -36,7 +36,7 @@ export const UNITY_GUIDES = {
     "每个可见步骤在 acceptanceChecks 上填 videoStep 和 deferTo。逐张查看 screenshotPaths，通过报告逐项提交 videoRanges。单图填 0–0，独立截图起止可相同，多帧按本次帧索引填写。visualAudit 有疑点时查看原帧，白块或漏步退回，符合设计时在 visualReview 写起止帧和依据。",
   ].join("\n"),
   "unity-submit": [
-    "先验收执行卡可冻结的源码、完整入口、预编译和 GUID 证据。执行卡不能启动 Host 验收，首次交付没有 runId、NUnit 或图片属正常。收到复核提醒先核对产出和正在运行的验证，重复调查时给原卡最小可执行步骤。",
+    "仅一张直属实现卡且有待共享验证项时，Host 在执行卡提交后提前冻结并运行。earlyUnity.state 为 pending 时结束本轮等通知。通过后用 status 核对运行、逐项断言与画面，复核源码、完整入口、预编译和 GUID 后验收原卡。汇总沿用原顺序、入口和文件，同版可沿用原 runId，仍须核对并 report。多卡或未提前运行时先验源码，整单汇总后运行。",
     SHARED_CANDIDATE_GUIDANCE + "总主控用 task_submit_result 提交。PlayMode 填 playModeFile（工作树相对 .cs 路径）、playModeCheckCount（全部 CHECK 数，含静态项，和条件逐项对应）和 unityPlayModeTest（执行卡确认的命名空间.类.方法）。仅已有可实测截图的 Editor 静态入口可用 unityEditorMethod，缺入口标未验证。",
     kit + "需要框架时填 unityRequireFramework=true，按 outcome.framework.loaded 核对加载和清理回执。",
     "独立的附加用例填 unityAdditionalTests，完整 NUnit 方法名不加 UnityTests.PlayMode. 前缀。仅主方法写断言和画面证据，批量画面验收将 READY、CHECK、COMPLETE 原文同时记入主方法 NUnit output 和 Editor 日志，夹具不支持时只跑主方法。附加用例不能改变流程、依赖顺序或重复写证据，每项均须通过。",

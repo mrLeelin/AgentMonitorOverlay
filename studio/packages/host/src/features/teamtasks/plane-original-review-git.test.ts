@@ -672,6 +672,42 @@ it("rejects ambiguous and overlapping fixture directories and ignores a candidat
   expect(integrationCommit(repo, base, changed)).toBe(changed);
 });
 
+it.each([false, true])("checks the complete test folder before pinning, including ignored root meta (merged: %s)", async merged => {
+  const { repo, worker, record, git } = fixture();
+  const dir = "Client/Assets/QA/Combat", sub = dir + "/Nested", file = sub + "/Case.cs";
+  mkdirSync(join(repo, ".amo"));
+  record(".gitignore", dir + "/\n" + dir + ".meta\n");
+  const baseCommit = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir] }));
+  const target = merged ? record("other.txt", "upstream") : baseCommit;
+  reviewGit(worker, ["checkout", "--detach", baseCommit]);
+  mkdirSync(join(worker, sub), { recursive: true });
+  const changedPaths = ["asset.bin", "release.md"];
+  const stage = (path: string, data: string) => {
+    writeFileSync(join(worker, path), data);
+    reviewGit(worker, ["add", "-f", "--", path]);
+    if (!changedPaths.includes(path)) changedPaths.push(path);
+  };
+  const meta = (id: string, folder = true) => "fileFormatVersion: 2\nguid: " + id.repeat(32) + "\n" + (folder ? "folderAsset: yes\n" : "");
+  const pin = "refs/amo/test/metadata";
+  const freeze = () => prepareReviewCommit(repo, { taskId:"t", sessionId:"s", cwd:worker, baseCommit, changedPaths }, target, pin, () => {});
+  stage(file, "probe");
+  stage(file + ".meta", meta("1", false));
+  writeFileSync(join(worker, dir + ".meta"), meta("2"));
+  await expect(freeze()).rejects.toThrow(/Combat\.meta.*Nested\.meta/);
+  expect(reviewRef(repo, pin)).toBeNull();
+  stage(dir + ".meta", meta("2"));
+  stage(sub + ".meta", meta("1"));
+  await expect(freeze()).rejects.toThrow(/GUID 重复/);
+  stage(sub + ".meta", meta("3"));
+  const candidate = await freeze();
+  expect(git("show", candidate + ":" + dir + ".meta")).toBe(meta("2").trim());
+  const business = integrationCommit(repo, target, candidate);
+  expect(git("diff", "--name-only", target, business, "--", dir, dir + ".meta")).toBe("");
+  stage(file + ".meta", "guid: invalid\n");
+  await expect(freeze()).rejects.toThrow(/Case.cs.meta/);
+  expect(reviewRef(repo, pin)).toBe(candidate);
+}, 60_000);
+
 it("uses the target's fixture list, keeps unrelated Tests and detects production links to an omitted asset", async () => {
   const { repo, worker, git, record } = fixture();
   const dir = "Assets/ReviewOnly", test = dir + "/Case.cs";
@@ -682,11 +718,12 @@ it("uses the target's fixture list, keeps unrelated Tests and detects production
   mkdirSync(join(worker, dir), { recursive: true });
   mkdirSync(join(worker, "Tests"));
   const guid = "guid: 1234567890abcdef1234567890abcdef";
+  writeFileSync(join(worker, dir + ".meta"), "guid: " + "b".repeat(32) + "\nfolderAsset: yes\n");
   writeFileSync(join(worker, test), "probe");
   writeFileSync(join(worker, test + ".meta"), guid + "\n");
   writeFileSync(join(worker, "Tests/Kept.cs"), "maintained");
   reviewGit(worker, ["add", "-f", "--", test, test + ".meta"]);
-  const changedPaths = ["asset.bin", "release.md", test, test + ".meta", "Tests/Kept.cs"];
+  const changedPaths = ["asset.bin", "release.md", test, test + ".meta", dir + ".meta", "Tests/Kept.cs"];
   const build = (pin: string) => prepareReviewCommit(repo, { taskId:"t", sessionId:"s", cwd:worker, baseCommit, changedPaths }, baseCommit, "refs/amo/test/" + pin, () => {});
   const candidate = await build("isolated");
   expect(git("show", candidate + ":" + test)).toBe("probe");
@@ -725,13 +762,14 @@ it("freezes explicitly staged ignored fixtures, then lands only business files o
   reviewGit(worker, ["checkout", "--detach", baseCommit]);
   mkdirSync(join(worker, dir), { recursive: true });
   writeFileSync(join(worker, test), "probe");
-  writeFileSync(join(worker, dir + ".meta"), "guid");
+  writeFileSync(join(worker, dir + ".meta"), "guid: " + "a".repeat(32) + "\nfolderAsset: yes\n");
+  writeFileSync(join(worker, test + ".meta"), "guid: " + "b".repeat(32) + "\n");
   writeFileSync(join(worker, dir, "unrelated.txt"), "ignored");
-  reviewGit(worker, ["add", "-f", "--", test, dir + ".meta"]);
-  const changedPaths = ["asset.bin", "release.md", test, dir + ".meta"];
+  reviewGit(worker, ["add", "-f", "--", test, test + ".meta", dir + ".meta"]);
+  const changedPaths = ["asset.bin", "release.md", test, test + ".meta", dir + ".meta"];
   const candidate = await prepareReviewCommit(repo, { taskId: "t", sessionId: "s", cwd: worker, baseCommit, changedPaths }, baseCommit, "refs/amo/test/full", () => {});
   expect(git("show", candidate + ":" + test)).toBe("probe");
-  expect(git("ls-tree", "-r", "--name-only", candidate, "--", dir)).toBe(test);
+  expect(git("ls-tree", "-r", "--name-only", candidate, "--", dir).split("\n")).toEqual([test, test + ".meta"]);
   git("switch", "-c", "feature");
   write("release.md", "my staged change");
   git("add", "release.md");

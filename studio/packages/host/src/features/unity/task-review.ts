@@ -128,6 +128,7 @@ export class UnityVerification {
   forOrders(): OrderVerification {
     const r = this.reviews;
     const reviews = Object.freeze<OrderReviews>({
+      bindCandidate: (...args) => r.bindCandidate(...args),
       proof: (...args) => r.proof(...args),
       view: (...args) => r.view(...args),
       enqueue: (...args) => r.enqueue(...args),
