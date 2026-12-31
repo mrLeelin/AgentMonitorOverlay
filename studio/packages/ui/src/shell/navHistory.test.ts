@@ -7,6 +7,17 @@ const board: Place = { view: { kind: "board" }, scope: all };
 const alive = () => true;
 
 describe("后退 / 前进 history", () => {
+  it("直接恢复团队任务时可回同范围看板，正常进入时只回实际上一页", () => {
+    const scope = { kind: "workspace", id: "w" } as const;
+    const team: Place = { view: { kind: "team" }, scope };
+    const restored = visit(EMPTY, team);
+    const back = step(restored, -1, alive)!;
+    expect(back.place).toEqual({ view: { kind: "board" }, scope });
+    expect(back.state.back).toEqual([]);
+    expect(step(back.state, 1, alive)?.place).toEqual(team);
+    expect(visit(visit(EMPTY, task("t", "s")), team).back).toEqual([task("t", "s")]);
+  });
+
   it("does not replay a delivery jump on back or forward", () => {
     const s = visit(visit(EMPTY, board), { view: { kind: "task", taskId: "t", sessionId: "home", deliveryId: "r" }, scope: all });
     const back = step(s, -1, alive)!;

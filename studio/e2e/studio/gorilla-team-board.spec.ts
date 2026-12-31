@@ -627,6 +627,82 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
   }
 });
 
+test("团队看板返回上一页，顶栏、鼠标侧键和快捷键共用工作台历史", async () => {
+  const fixture = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (path === "/ai/api/board/me") return response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    if (path === "/ai/board/") return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><title>团队看板</title><button>查看任务</button>');
+    return response.writeHead(404).end();
+  });
+  const port = await listenInStudioRange(fixture);
+  const studio = await launchStudio({ env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } });
+  try {
+    const { page, app } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("History") });
+    await studio.api("POST", "/api/tasks", { title: "返回前正在查看的任务", workspaceId: workspace.id });
+    await page.getByTestId("task-card").filter({ hasText: "返回前正在查看的任务" }).click();
+    const task = page.getByTestId("task-title");
+    await expect(task).toHaveText("返回前正在查看的任务");
+    const guest = () => app.evaluate(({ BrowserWindow, WebContentsView }) => {
+      const view = BrowserWindow.getAllWindows().flatMap(win => win.contentView.children).find(child => child instanceof WebContentsView && child.webContents.getURL().includes("/ai/board/"));
+      return view instanceof WebContentsView && view.getVisible() ? view.webContents.id : null;
+    });
+    await page.getByRole("navigation", { name: "范围" }).getByRole("button", { name: "团队任务", exact: true }).click();
+    await expect.poll(guest).not.toBeNull();
+    const id = (await guest())!;
+    const input = (key: "back" | "forward" | "Alt+Left" | "Alt+Right" | "left") => app.evaluate(async ({ webContents }, { id, key }) => {
+      const wc = webContents.fromId(id)!;
+      if (key === "Alt+Left" || key === "Alt+Right") {
+        for (const type of ["keyDown", "keyUp"] as const) wc.sendInputEvent({ type, keyCode: key === "Alt+Left" ? "Left" : "Right", modifiers: ["alt"] });
+      } else {
+        wc.debugger.attach();
+        try {
+          for (const type of ["mousePressed", "mouseReleased"]) await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: key, x: 28, y: 18, clickCount: 1 });
+        } finally { wc.debugger.detach(); }
+      }
+    }, { id, key });
+    await input("left");
+    await page.getByTestId("nav-back").click();
+    await expect(task).toHaveText("返回前正在查看的任务");
+    await page.getByTestId("nav-forward").click();
+    await expect.poll(guest).toBe(id);
+    await input("back");
+    await expect(task).toHaveText("返回前正在查看的任务");
+    await screenshot(app, "studio", "gorilla-history-mouse-back", page);
+    await page.getByTestId("nav-forward").click();
+    await expect.poll(guest).toBe(id);
+    await input("left");
+    await input("Alt+Left");
+    await expect(task).toHaveText("返回前正在查看的任务");
+    await screenshot(app, "studio", "gorilla-history-key-back", page);
+    await page.getByTestId("nav-forward").click();
+    await expect.poll(guest).toBe(id);
+    const card = page.getByTestId("task-card").filter({ hasText: "返回前正在查看的任务" });
+    await page.getByTestId("scope-ws-History").click();
+    await expect(card).toBeVisible();
+    for (const key of ["forward", "Alt+Right"] as const) {
+      await page.getByTestId("nav-back").click();
+      await expect.poll(guest).toBe(id);
+      await input(key);
+      await expect(card).toBeVisible();
+      await expect(page.getByTestId("nav-forward")).toBeDisabled();
+    }
+    await page.getByTestId("nav-back").click();
+    await expect.poll(guest).toBe(id);
+    await page.reload();
+    await expect(page.locator(".gorilla-native-region")).toBeVisible();
+    await expect.poll(guest).not.toBeNull();
+    await page.getByTestId("nav-back").click();
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId("nav-back")).toBeDisabled();
+    await screenshot(app, "studio", "gorilla-history-restored-back", page);
+  } finally {
+    await studio.close();
+    fixture.close();
+  }
+});
+
 test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接入标准 Bot 工单向导", async () => {
   const projectId = "pj_gorillafixture", itemId = "cd_gorillafixture";
   const robot = { id: "rb_fixture", name: "猩球演练机器人" };
@@ -753,6 +829,11 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await expect.poll(guestState).toBeNull();
     await expect(region).toHaveCSS("background-image", /^url\("data:image\/png/);
     await screenshot(app, "studio", "gorilla-layer-alt", page);
+    // Leave the portal mounted while its label moves outside the board and back.
+    await label.evaluate(node => { node.style.translate = `0 ${24 - node.getBoundingClientRect().top}px`; });
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await label.evaluate(node => { node.style.translate = ""; });
+    await expect.poll(guestState).toBeNull();
     await avatar.click({ button: "right" });
     await page.keyboard.up("Alt");
     const menu = page.getByRole("menu", { name: "Bot 操作" });
@@ -894,8 +975,46 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     const intake = page.getByRole("dialog", { name: "交给 Bot" });
     await expect(intake.getByText("#1")).toBeVisible();
     await expect(intake.getByText("核对承接说明")).toBeVisible();
+    const botSearch = intake.getByRole("searchbox", { name: "搜索机器人" });
+    await botSearch.fill("验证猩球工单接单");
     await intake.getByRole("group", { name: "接单机器人" }).locator("button").filter({ hasText: "派工演练 Bot" }).click();
+    await botSearch.clear();
+    const chosenBot = intake.locator('.plane-bot-choice[aria-pressed="true"]');
+    await expect(chosenBot.locator(".bot-avatar")).toBeVisible();
+    await expect(chosenBot.locator(".bot-model-summary .mark")).toBeVisible();
+    await expect(chosenBot.locator(".bot-model-summary")).toContainText("思考");
+    await screenshot(app, "studio", "gorilla-intake-robots", page);
+    await expect(intake.getByRole("tab").last().locator(".plane-intake-step-num")).toHaveText("2");
+    await studio.api("POST", "/api/bots", { name: "核对助手", purpose: "核实交付记录", memory: "", profileId: "codex-mock", model: "mock-model", effort: "medium", avatar: "mascot:B1", workspaceId: workspace.id, enabled: true });
+    const alternate = intake.locator(".plane-bot-choice").filter({ hasText: "核对助手" });
+    await alternate.click();
+    await expect(chosenBot.locator(".plane-bot-choice-meta")).toHaveText("核实交付记录");
+    await expect(chosenBot.locator(".bot-model-summary")).toContainText("mock-model");
+    await expect(chosenBot.locator(".effort-summary")).toHaveText("思考 中");
+    await expect(chosenBot.locator(".bot-model-summary .mark")).toBeVisible();
+    const chosenAvatar = await chosenBot.locator(".bot-avatar img").getAttribute("src");
     await intake.getByRole("button", { name: "下一步" }).click();
+    await expect(intake.locator(".plane-intake-assignee strong")).toHaveText("核对助手");
+    await expect(intake.locator(".plane-intake-assignee img")).toHaveAttribute("src", chosenAvatar!);
+    await intake.getByRole("button", { name: "更换", exact: true }).click();
+    const box = (await intake.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 5, box.y + box.height - 5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 410, box.y + 512, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await intake.boundingBox())!.width).toBeLessThan(480);
+    expect(await intake.locator(".plane-intake-content").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await screenshot(app, "studio", "gorilla-intake-narrow", page);
+    await intake.locator(".plane-bot-choice").filter({ hasText: "派工演练 Bot" }).click();
+    await intake.getByRole("button", { name: "下一步" }).click();
+    await expect(intake.locator(".plane-intake-assignee strong")).toHaveText("派工演练 Bot");
+    await expect(intake.getByRole("button", { name: "开始接单" })).toBeInViewport();
+    const small = (await intake.boundingBox())!;
+    await page.mouse.move(small.x + small.width - 5, small.y + small.height - 5);
+    await page.mouse.down();
+    await page.mouse.move(small.x + box.width - 5, small.y + 630, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await intake.boundingBox())!.width).toBeCloseTo(box.width, 0);
     const branch = "feature/merge";
     execFileSync("git", ["branch", branch], { cwd: repoPath, windowsHide: true });
     const endpoint = "/api/team-board/intake-center";
@@ -920,8 +1039,13 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await checkout.getByRole("radio", { name: "按需检出" }).check();
     await expect(intake).toContainText("本单使用按需检出");
     await screenshot(app, "studio", "checkout-mode-team", page);
+    await intake.getByRole("button", { name: "上一步" }).click();
+    await expect(chosenBot).toContainText("派工演练 Bot");
+    await intake.getByRole("button", { name: "下一步" }).click();
+    await expect(checkout.getByRole("radio", { name: "按需检出" })).toBeChecked();
     await worktree.uncheck();
     await expect(checkout).toHaveCount(0);
+    await expect(intake.getByRole("button", { name: "开始接单" })).toBeEnabled();
     await screenshot(app, "studio", "gorilla-card-dispatch", page);
     await intake.getByRole("button", { name: "开始接单" }).click();
     await expect(intake).toHaveCount(0, { timeout: 25_000 });

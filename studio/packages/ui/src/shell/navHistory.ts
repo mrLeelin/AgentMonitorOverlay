@@ -50,7 +50,11 @@ export function visit(s: NavState, arriving: Place): NavState {
   s = rest;
   const place =
     arriving.view.kind === "task" && !arriving.view.sessionId && picked?.taskId === arriving.view.taskId ? { ...arriving, view: { ...arriving.view, sessionId: picked.sessionId } } : arriving;
-  if (!s.current) return { ...s, current: place };
+  if (!s.current) {
+    // Reload restores the team board without its window history. Use the same exit as its sidebar toggle.
+    if (place.view.kind === "team") return { ...s, back: [{ view: { kind: "board" }, scope: place.scope }], current: place };
+    return { ...s, current: place };
+  }
   if (samePlace(s.current, place)) return { ...s, current: { ...place, ...(s.current.scroll !== undefined && place.scroll === undefined ? { scroll: s.current.scroll } : {}) } };
   return { back: [...s.back, s.current].slice(-MAX), current: place, forward: [] };
 }

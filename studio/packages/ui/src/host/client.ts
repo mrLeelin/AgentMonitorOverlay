@@ -52,6 +52,7 @@ declare global {
       /** Opens an http(s) link in the system browser (Electron); absent in a plain browser. */
       openExternal?(url: string): Promise<void>;
       teamGorilla?: {
+        onHistory?(cb: (direction: -1 | 1) => void): () => void;
         readLinkedCard?(requestId: string): void;
         checkSession(): Promise<"ready" | "login" | "unavailable">;
         badgeSummary?(query: GorillaBadgeQuery): Promise<GorillaBadgeSummary>;

@@ -479,6 +479,22 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     owner.once("closed", dispose);
     owner.webContents.once("did-start-loading", dispose);
     const contents = view.webContents;
+    // The guest has its own input stream. Only user navigation in the visible board belongs to Studio.
+    const history = (event: Electron.Event, direction: -1 | 1, commit: boolean) => {
+      if (guest !== current || owner.isDestroyed() || !view.getVisible()) return;
+      event.preventDefault();
+      if (commit) owner.webContents.send("amo:gorilla-history", direction);
+    };
+    contents.on("before-mouse-event", (event, mouse) => {
+      if (mouse.type !== "mouseDown" && mouse.type !== "mouseUp") return;
+      // Electron reports side buttons here even though MouseInputEvent only types the three primary buttons.
+      const button: string | undefined = mouse.button;
+      if (button === "back" || button === "forward") history(event, button === "back" ? -1 : 1, mouse.type === "mouseUp");
+    });
+    contents.on("before-input-event", (event, input) => {
+      if (!input.alt || input.control || input.meta || input.shift) return;
+      if (input.key === "ArrowLeft" || input.key === "ArrowRight") history(event, input.key === "ArrowLeft" ? -1 : 1, input.type === "keyDown" && !input.isAutoRepeat);
+    });
     contents.once("destroyed", () => {
       owner.removeListener("closed", dispose);
       owner.webContents.removeListener("did-start-loading", dispose);

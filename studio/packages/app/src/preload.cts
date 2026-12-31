@@ -39,6 +39,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
     start: (token: string) => electron.ipcRenderer.invoke("amo:versions-start", token),
   },
   teamGorilla: {
+    onHistory: (cb: (direction: -1 | 1) => void) => onDesktopEvent("amo:gorilla-history", cb),
     readLinkedCard: (requestId: string): void => electron.ipcRenderer.send("amo:gorilla-read-linked", requestId),
     checkSession: (): Promise<"ready" | "login" | "unavailable"> => electron.ipcRenderer.invoke("amo:gorilla-check-session"),
     badgeSummary: (query: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:gorilla-badge-summary", query),

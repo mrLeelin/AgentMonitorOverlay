@@ -156,6 +156,9 @@ export function App() {
   };
   const goRef = useRef(go);
   goRef.current = go;
+  useEffect(() => {
+    if (!remote && view.kind === "team" && currentAvailable) return window.amo?.teamGorilla?.onHistory?.(dir => goRef.current(dir));
+  }, [remote, view.kind, currentAvailable]);
   // Alt+← / Alt+→, and the mouse's back and forward buttons, as in VS Code and a browser.
   useEffect(() => {
     if (remote) return;
