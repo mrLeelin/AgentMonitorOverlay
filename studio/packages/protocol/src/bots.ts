@@ -276,7 +276,7 @@ export interface BotGroupPost {
   scope?: GroupScope;
   coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string;
     organized?: boolean; acting?: boolean; directReply?: boolean;
-    resolution?: "directories" | "blocked" | "assign" | "approve"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
+    resolution?: "directories" | "inspection" | "blocked" | "assign" | "approve"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
     defaultWorkspaceId?:Id|null; proposalId?:Id };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   images?: import("./entities.js").MessageImage[];

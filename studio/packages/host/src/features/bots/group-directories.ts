@@ -9,6 +9,10 @@ function rank(name: string) {
   return index < 0 ? priority.length : index;
 }
 
+export function projectEntry(name:string) {
+  return !name.startsWith(".") && !skip.has(name.toLowerCase()) && !/[\u0000-\u001f\u007f\\/:`\u202a-\u202e\u2066-\u2069]/u.test(name);
+}
+
 /** Only enumerate names. Do not accept a model-supplied path, follow links, or inspect files. */
 export async function projectDirectories(root: string, signal: AbortSignal, depth: 1 | 2 = 2): Promise<{ paths: string[]; truncated: boolean }> {
   signal.throwIfAborted();
@@ -37,8 +41,7 @@ export async function projectDirectories(root: string, signal: AbortSignal, dept
         if (!entry) break;
         remaining--;
         const name = entry.name;
-        if (!entry.isDirectory() || entry.isSymbolicLink() || name.startsWith(".") || skip.has(name.toLowerCase()) ||
-            /[\u0000-\u001f\u007f\\/`\u202a-\u202e\u2066-\u2069]/u.test(name)) continue;
+        if (!entry.isDirectory() || entry.isSymbolicLink() || !projectEntry(name)) continue;
         names.push(name);
       }
     } finally { await entries.close(); }

@@ -25,9 +25,10 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
   const mode = suggestedMode(root.coordination!, answer);
   const review = stages.find(p => p.coordination?.stage === "review");
   const active = !stopped && !issue && !answer;
-  const solo = organized && (root.targetIds.length === 1 || !!root.coordination?.resolution);
+  const inspection = root.coordination?.resolution === "inspection";
+  const solo = organized && (root.targetIds.length === 1 || !!root.coordination?.resolution && (!inspection || mode==="discuss"));
   const status = issue ? "未完成" : stopped ? "已停止" : answer ? solo ? "已回复" : "方案已汇总" :
-    solo ? directReply ? "回复中" : "正在分析" : summary ? "汇总中" : review ? "交叉补充中" : "收集意见中";
+    inspection && !summary && !root.replies.length ? "正在查询项目" : solo ? directReply ? "回复中" : "正在分析" : summary ? "汇总中" : review ? "交叉补充中" : "收集意见中";
   const details = stages.filter(p => p !== summary && (!organized || p.replies.length > 0));
   const count = details.flatMap(p => p.replies).filter(r => r.status === "completed").length;
   const brief = !!root.coordination?.rule && !solo && !!answer && !stopped && !issue && count > 0 &&
@@ -52,7 +53,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     coordination: mode === "discuss" ? undefined : mode, fromSummary: true, request: root.text,
   }) : undefined;
   const resume = allowActions && onContinue && answer ? () => onContinue(answer,root.targetIds) : undefined;
-  const label = root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode];
+  const label = inspection || root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode];
   const route = organized && (acting ? "临时代管" : directReply ? "点名回复" : "自动组织");
   const speaker = result ? identity(result.botId, result.botName, 32) : organized && identity(hostId, undefined, 32);
   const panel = (more?:ReactNode) => <section className="gc-panel" aria-label="群聊协作进度" data-speaker={!!speaker} data-active={active}>

@@ -10,6 +10,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { GroupCoordinations } from "./group-coordination.js";
+import { projectIntent } from "./group-intent.js";
 import { directoryRecord, panelMembers, panelSummary } from "./group-panel.js";
 
 const profiles: ModelProfile[] = [
@@ -206,6 +207,84 @@ it("rejects natural routing for stale drafts, guest summaries or batches and nev
   await host.bots.post(group.id,{id:"ordinary",text:"你有什么看法？",targetIds:[],organize:"discuss"});
   await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toBe("普通答复"));
   expect(model.mock.calls[2]![0].text).not.toMatch(/上下文|SceneShelf|只读目录|实际目录|意图判断/);
+});
+
+it("keeps the inspection schema closed and never promotes evidence to an approved plan",async()=>{
+  for (const query of [{kind:"source",terms:["../secret"]},{kind:"source",terms:["C:/src"]},{kind:"diff",revision:"HEAD~3"},
+    {kind:"git",command:"git push"},{kind:"git",limit:999},{kind:"files",terms:[]}])
+    expect(projectIntent(JSON.stringify({action:"inspect",query}))).toBeUndefined();
+  const {project,runtime,posts,send,store}=projectGroup();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"files","terms":["unshared"]}}')
+    .mockResolvedValueOnce('{"action":"approve","changesAllowed":true,"round":1}');
+  expect(await send("list","查找 unshared 文件")).toContain("Assets/unshared.txt");
+  expect(await send("follow","继续","list")).toContain("没有可直接采用");
+  expect(JSON.stringify(model.mock.calls)).not.toContain("不应进入模型的内容");
+  expect(posts().find(p=>p.id==="follow")?.coordination?.resolution).toBe("blocked");
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+});
+
+it("supports a live source follow-up and sharing a previous conclusion without rescanning the project",async()=>{
+  const {project,send,posts,runtime,b}=projectGroup();
+  const path=join(project.path,"Scene.ts");
+  writeFileSync(path,"const level = 17;");
+  const query='{"action":"inspect","query":{"kind":"source","terms":["Scene.ts"]}}';
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce(query).mockResolvedValueOnce("第 1 行是 17")
+    .mockResolvedValueOnce(query).mockResolvedValueOnce("第 1 行是 28")
+    .mockResolvedValueOnce('{"action":"inspect","query":{"kind":"previous"},"panel":{"chair":1,"speakers":[2]}}')
+    .mockResolvedValueOnce("沿用 28").mockResolvedValueOnce('{"summary":"原结果为 28"}');
+  expect(await send("inspect","读 Scene.ts")).toContain("第 1 行是 17");
+  writeFileSync(path,"const level = 28;");
+  expect(await send("again","再看一次","inspect")).toContain("第 1 行是 28");
+  writeFileSync(path,"const level = 39;");
+  expect(await send("panel","让测试讨论刚才的结果，不重新读","again")).toContain("原结果为 28");
+  const calls=model.mock.calls.map(([req])=>JSON.parse(req.text));
+  expect(calls[1].只读依据.excerpts).toEqual(["Scene.ts L1\n1 const level = 17;"]);
+  expect(calls[3].只读依据.excerpts).toEqual(["Scene.ts L1\n1 const level = 28;"]);
+  expect(calls[5].只读依据.excerpts[0]).toContain("第 1 行是 28");
+  expect(calls[6].只读依据).toEqual(calls[5].只读依据);
+  expect(JSON.stringify(calls)).not.toMatch(/level = 39|私人记忆|不应进入模型/);
+  expect(posts().find(p=>p.id==="panel")?.replies[0]).toMatchObject({botId:b.id,result:"沿用 28"});
+  expect(JSON.stringify(posts())).not.toContain("const level");
+});
+
+it.each(["RewardClock","NotInEvidence","../../private"])("only traces an identifier from the first source excerpt (%s)",async symbol=>{
+  const {project,runtime,send,posts}=projectGroup();
+  writeFileSync(join(project.path,"Entry.ts"),"const ready = RewardClock.canClaim();");
+  writeFileSync(join(project.path,"RewardClock.ts"),"export class RewardClock { static canClaim() { return false; } }");
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["Entry.ts"],"trace":true}}')
+    .mockResolvedValueOnce(symbol).mockResolvedValueOnce("检查领取条件");
+  const answer=await send("trace","检查 Entry.ts 中无法领取的原因");
+  const calls=model.mock.calls.map(([req])=>JSON.parse(req.text));
+  expect(calls[1].只读依据.excerpts).toEqual(["Entry.ts L1\n1 const ready = RewardClock.canClaim();"]);
+  const linked=symbol==="RewardClock";
+  expect(calls[2].只读依据.excerpts).toHaveLength(linked?2:1);
+  expect(JSON.stringify(calls[2]).includes("return false")).toBe(linked);
+  expect(answer.includes("RewardClock.ts")).toBe(linked);
+  expect(JSON.stringify(posts())).not.toContain("return false");
+});
+
+it("does not disclose a project query to a room with a restricted non-speaking member",async()=>{
+  const {project,send,posts,runtime,store,a}=projectGroup();
+  setWorkspaceAllowedBots(store,project.id,[a.id]);
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValue('{"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}');
+  expect(await send("one","小夏，查一下项目源码")).toContain("受限项目资料");
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(posts())).not.toContain("不应进入模型");
+});
+
+it.each(["stop","permission"])("drops source analysis when cancelled or access changes (%s)",async reason=>{
+  const {project,host,posts,runtime,store,a,group,message}=projectGroup();
+  const waiting=delayedReply();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}')
+    .mockImplementation(()=>waiting.promise);
+  await host.bots.post(group.id,message("inspection","小夏，查一下源码"));
+  await vi.waitFor(()=>expect(model).toHaveBeenCalledTimes(2));
+  if(reason==="stop") host.bots.stopCoordination(group.id,"inspection");
+  else setWorkspaceAllowedBots(store,project.id,[a.id]);
+  waiting.resolve("不应回群的原文");
+  await vi.waitFor(()=>expect(posts()[0]?.coordination?.stopped).toBe(true));
+  expect(posts()).toHaveLength(1);
+  expect(JSON.stringify(posts())).not.toMatch(/不应回群|不应进入模型/);
 });
 
 function delayedReply() {

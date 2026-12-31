@@ -71,9 +71,8 @@ export function GroupPolicyPanel({link,group,projects,enabled,loading}:Info&{ena
           {missing&&<option disabled value={draft.workspaceId}>{loading?"正在加载…":"项目不可用"}</option>}
           {projects.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
         </select></label>}
-      {enabled && draft.mode==="review" && <small>只提供分析和建议，不会在群聊里修改项目。</small>}
-      {enabled && draft.mode==="direct" && <small>查看主要目录会直接返回结果。明确要求修改项目时，点击「确认开工」即可执行。</small>}
-      {enabled && draft.mode==="plan" && <small>修改项目先讨论方案，选定方案后点击「确认开工」。只读查看主要目录无需确认。</small>}
+      {enabled && draft.mode!=="plain" && <small>可直接查目录、文件和本地 Git 记录，也可结合源码讨论。
+        {draft.mode==="review" ? "只提供分析和建议，不会修改项目。" : draft.mode==="direct" ? "明确要求修改项目时，点击「确认开工」即可执行。" : "修改项目先讨论方案，选定后点击「确认开工」。"}</small>}
       {!!stale&&!busy&&<small role="alert">群设置已变更，请取消后重新调整。</small>}
       <div className="gp-actions">
         <button type="button" className="btn-ghost small" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
