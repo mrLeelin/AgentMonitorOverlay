@@ -5,14 +5,12 @@ import { openWorkAccess } from "./botSurface.js";
 import { DispatchActions, DispatchBar, useAssignWork } from "./AssignWork.js";
 import { AssignmentPreview, useAssignmentPreview } from "./AssignmentPreview.js";
 import { WorkThread } from "./WorkThread.js";
-import { isCommon, projectWorkspaces, type BotRecipient, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { isCommon, type BotRecipient, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
-import { FileSelector } from "../attach/FileSelector.js";
-import { PromptTemplateDialog } from "../attach/PromptTemplateDialog.js";
-import { MentionList, useComposerMentions } from "../attach/useMentions.js";
+import { MentionList } from "../attach/useMentions.js";
+import { useBotComposerReferences } from "./useBotComposerReferences.js";
 import { discussionOnly, RecipientNotice, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
-import type { MentionPick } from "../attach/mentions.js";
 import { resourceMessage } from "../attach/inlineResources.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
 import { useAttachments } from "../attach/useAttachments.js";
@@ -26,7 +24,6 @@ import { TaskModelPill } from "../lib/TaskModels.js";
 import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
 import { useDeliveryTimeline } from "../task/DeliveryInbox.js";
 import { BotChatHeader } from "./BotChatHeader.js";
-import { markFileMessage } from "../marks/open.js";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { isLongPurpose, summarizePurpose } from "./purpose.js";
@@ -35,18 +32,6 @@ import "./BotWorkspaceChat.css";
 
 interface SendAttempt { id: string; text: string; attachments?: string[]; recipients?: BotRecipient[] }
 const draftSent = "amo:bot-draft-sent";
-
-function readPicks(key: string): ReadonlyMap<string, MentionPick> {
-  const saved = readStoredJson(key);
-  const picks = new Map<string, MentionPick>();
-  if (saved && typeof saved === "object") {
-    for (const [name, pick] of Object.entries(saved)) {
-      if (typeof pick?.id !== "string") continue;
-      if (pick.kind === "task" || pick.kind === "bot" || pick.kind === "session" || (pick.kind === "project" && typeof pick.path === "string")) picks.set(name, pick);
-    }
-  }
-  return picks;
-}
 
 export function BotChatEmpty({ bot, temporary = false }: { bot: StudioBot; temporary?: boolean }) {
   const work = useContext(WorkThread);
@@ -94,8 +79,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   link: HostLink; bot: StudioBot; bots: readonly StudioBot[]; onOpen(bot: StudioBot, session: Session): void; online?: boolean; initialText?: string;
   state: StateSnapshot; onOpenTask(taskId: string, sessionId?: string): void;
 }) {
-  const { tasks, sessions, workspaces } = state;
-  const projects = projectWorkspaces(workspaces);
+  const { tasks, workspaces } = state;
   const workspaceId = bot.workspaceId ?? workspaces.find(isCommon)?.id ?? null;
   const scope = JSON.stringify([bot.id, initialText]);
   const draftKey = `amo.botChat.draft.${scope}`;
@@ -103,8 +87,6 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const [text, setText] = useState(() => readStored(draftKey) ?? initialText);
   const picksKey = draftKey + ".mentions";
   const destinationsKey = draftKey + ".destinations";
-  const [picks, setPicks] = useState(() => readPicks(picksKey));
-  const [finding, setFinding] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -121,25 +103,15 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const disabled = sending || !!blocked || assignment.busy;
   const assignWork = assignment.action;
   const canSend = !disabled && !assignment.blocked && !!text.trim() && !attach.uploading && !attach.failed;
-  function savePicks(next: ReadonlyMap<string, MentionPick>) {
-    setPicks(next);
-    if (next.size) writeStoredJson(picksKey, Object.fromEntries(next));
-    else writeStored(picksKey, null);
-  }
   function writeDraft(value: string) {
     setText(value);
     writeStored(draftKey, value === initialText ? null : value);
     if (error) setError("");
-    if (picks.size) {
-      const remaining = new Map([...picks].filter(([name]) => value.includes("@" + name)));
-      if (remaining.size !== picks.size) savePicks(remaining);
-    }
+    prunePicks(value);
   }
   const availableBots = bots.filter((other) => other.enabled && other.id !== bot.id);
-  const mentions = useComposerMentions({
-    link, text, setText: writeDraft, tasks, sessions, projects, projectsAlways: true, workspaceId, current: null,
-    bots: availableBots, picks: { value: picks, set: savePicks },
-    onFile: (path) => attach.addFiles([path]), onMark: (ref) => attach.addRefs([ref]), onFind: setFinding, inlineFiles: true,
+  const { mentions, references, dialogs, prunePicks, setPicks, savePicks } = useBotComposerReferences({
+    link, field, picksKey, text, setText: writeDraft, state, bots: availableBots, workspaceId, attach,
   });
   const consult = !assignment.active && discussionOnly(text);
   const chain=!assignment.active && !consult && coordinatedMessage(text);
@@ -259,7 +231,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
               if (slash.onKeyDown(event) || mentions.onKeyDown(event)) return;
               if (workspaceId && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
                 event.preventDefault();
-                setFinding("");
+                references.find?.();
                 return;
               }
               if (event.nativeEvent.isComposing || !chatEnterAction(event, enterMode, newline, text.includes("\n"))) return;
@@ -272,7 +244,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
         <div className="chat-bar">
           <div className="status-line">
             <ComposerAddMenu attach={attach} fileInputId="bot-chat-attach-input" disabled={disabled} goal={{ detail: "当前会话暂不支持" }} assignWork={assignWork}
-              references={{ field, mentions, ...(workspaceId ? { find: () => setFinding("") } : {}) }} />
+              references={references} />
             {assignment.tag}
           </div>
           <div className="chat-send-actions">
@@ -290,16 +262,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
       workspaceId={assignment.target?.workspaceId ?? workspaceId ?? undefined} topicId={assignment.target?.topicId}
       recipients={preview.recipients} onTask={onOpenTask} onClose={preview.close}
       onDone={() => { preview.close(); assignment.clear(); writeDraft(""); attach.reset(); }} />}
-    {finding !== null && workspaceId && <FileSelector link={link} workspaceId={workspaceId} initialQuery={finding}
-      onPick={(path) => attach.addFiles([path])} onMark={(path) => markFileMessage(link, path)}
-      onClose={() => { setFinding(null); requestAnimationFrame(() => field.current?.focus()); }} />}
-    {mentions.askingTemplate && <PromptTemplateDialog link={link} workspaceId={workspaceId} projects={projects} onDone={(body) => {
-      const caret = mentions.finishTemplate(body);
-      requestAnimationFrame(() => {
-        field.current?.focus();
-        if (caret !== null) field.current?.setSelectionRange(caret, caret);
-      });
-    }} />}
+    {dialogs}
     {ticket && <LocalBotTicket directory={{ link, workspaces, onTask: onOpenTask }} bot={bot} workspaceId={bot.workspaceId} sessionId={null} seed={ticket}
       onClose={() => setTicket(undefined)} onCreated={() => {
         if (ticket.clearDraft !== undefined && (readStored(draftKey) ?? initialText) === ticket.clearDraft) {

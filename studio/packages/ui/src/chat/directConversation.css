@@ -1,0 +1,34 @@
+/* 只在机器人主聊天和临时聊天的记录区启用。保持任务、工单、子会话和输入区原样。 */
+.thread[data-bot-direct] { background: light-dark(#fbfcfd,#151619); }
+.thread[data-bot-direct] .thread-inner { gap: 20px; }
+.thread[data-bot-direct] .turn { gap: 16px; }
+.thread[data-bot-direct] .direct-time {
+  text-align: center; align-self: center; font-size: 12px; line-height: 18px;
+  font-variant-numeric: tabular-nums; color: light-dark(#606976,#a2aaba);
+}
+.thread[data-bot-direct] .msg-user-row:not([data-bot-letter]) > .msg-user {
+  padding: 10px 16px; border-radius: 17px 5px 17px 17px;
+  background: light-dark(#d1efe9,#1e4844); color: light-dark(#103e38,#effffb);
+  font-size: 15px; line-height: 1.7;
+}
+.thread[data-bot-direct] .msg-user-row:not([data-bot-letter]) > .msg-user[data-copyable] { max-width: min(81%,100% - 38px); }
+.thread[data-bot-direct] .msg-user-row:not([data-bot-letter]) > .msg-user > .icon-btn { inset-inline-end: 100%; }
+.thread[data-bot-direct] .msg-user .msg-role-update { color: light-dark(#34635f,#b2d5d1); }
+.thread[data-bot-direct] .direct-answer { min-width: 0; display: flex; align-items: flex-start; gap: 11px; }
+.thread[data-bot-direct] .direct-answer > .bot-avatar { margin-top: 2px; }
+.thread[data-bot-direct] .direct-answer > .msg-agent {
+  width: fit-content; max-width: min(83%, calc(100% - 45px)); padding: 11px 16px; border-radius: 5px 17px 17px 17px;
+  background: light-dark(#edf0f4,#26292f); color: light-dark(#222831,#ebedf1); overflow-wrap: anywhere;
+  font-size: 15px; line-height: 1.7; min-width: 0;
+}
+.thread[data-bot-direct] .direct-answer > .msg-agent:has(.md-codeblock,.md-table,img) { max-width: calc(100% - 45px); }
+.thread[data-bot-direct] .direct-answer .md { min-width: 0; gap: 9px; }
+.thread[data-bot-direct] .direct-answer .md li::marker { color: light-dark(#366c64,#81b9b0); }
+.thread[data-bot-direct] .turn-foot { flex-wrap: wrap; margin: -13px 0 -13px 40px; min-height: 28px; }
+.thread[data-bot-direct] .turn-foot:is(:focus-within,:has([aria-expanded=true])) { opacity: 1; }
+@container (max-width: 530px) {
+  .thread[data-bot-direct] .direct-answer > .msg-agent,
+  .thread[data-bot-direct] .msg-user-row:not([data-bot-letter]) > .msg-user { font-size: 14px; padding: 10px 12px; }
+  .thread[data-bot-direct] .direct-answer > .msg-agent { max-width: calc(100% - 45px); }
+  .thread[data-bot-direct] .turn-foot { margin-block: -10px; }
+}

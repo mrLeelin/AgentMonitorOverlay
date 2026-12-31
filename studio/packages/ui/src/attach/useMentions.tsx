@@ -10,7 +10,7 @@ import { enterKey } from "../chat/inputPrefs.js";
 import type { SlashAction } from "../chat/cli/slash.js";
 import type { FileRefItem } from "./refs.js";
 import { fileToken } from "./inlineResources.js";
-import { BotAvatar } from "../bots/BotAvatar.js";
+import { BotAvatar, BotGroupAvatar } from "../bots/BotAvatar.js";
 import { UserCheck, UserPlus } from "lucide-react";
 import { mentionPickKind, type RefLinkKind } from "./refKinds.js";
 import { mentionGroups, mentionSpans, QUICK_COMMIT, routingMentions, routingMentionError, withMentionRefs, type MentionGroup, type MentionOption, type MentionPick } from "./mentions.js";
@@ -32,6 +32,9 @@ export function useComposerMentions(input: {
   setText(next: string): void;
   tasks: readonly Task[];
   bots?: Parameters<typeof mentionGroups>[0]["bots"];
+  invitations?: Parameters<typeof mentionGroups>[0]["invitations"];
+  /** Team messages also route manually typed @names, so disambiguate a reference with the same name. */
+  referenceName?(option: MentionOption): string;
   /** Capability references consume the query, without inserting a message recipient. */
   onChooseBot?(bot: Pick<MentionOption, "id" | "name">, text: string): void;
   capabilityHint?(id: string): string | undefined;
@@ -116,6 +119,7 @@ export function useComposerMentions(input: {
     return mentionGroups({
       query,
       bots: input.bots,
+      invitations: input.invitations,
       routingConfig: input.routingConfig,
       tasks,
       pinnedTask,
@@ -126,9 +130,11 @@ export function useComposerMentions(input: {
       ...(projects && (query || projectsAlways) ? { topics, projects: pinnedFirst(projects, pins.project, (w) => w.id) } : {}),
       ...(draftMode ? { sessionsUnderTasks: true, find: !!workspaceId } : {}),
     });
-  }, [query, topics, tasks, pins, sessions, current, shownFiles, marks, workspaceId, projects, projectsAlways, draftMode, input.bots, input.routingConfig]);
+  }, [query, topics, tasks, pins, sessions, current, shownFiles, marks, workspaceId, projects, projectsAlways, draftMode, input.bots, input.invitations, input.routingConfig]);
   const flat = groups.flatMap((g) => g.options);
   const hl = Math.min(highlight, Math.max(flat.length - 1, 0));
+  const botPick = (id: string): MentionPick => input.invitations?.guests.some(bot => bot.id === id)
+    ? { kind: "bot", id, guest: true } : { kind: "bot", id };
 
   const choose = (option: MentionOption, join = false) => {
     if (!active) return;
@@ -161,14 +167,17 @@ export function useComposerMentions(input: {
       } else if (shownFiles) input.onFile(absolutePath(shownFiles.root, option.id));
       return;
     }
-    const inserted = `@${option.name} `;
+    const name = option.kind === "team" ? "团队·" + option.name : option.kind === "bot" ? option.name : input.referenceName?.(option) ?? option.name;
+    const inserted = `@${name} `;
     setText(text.slice(0, active.start) + inserted + text.slice(active.end));
     setCaret(active.start + inserted.length);
     const session = option.kind === "session" ? sessions.find((s) => s.id === option.id) : undefined;
     const project = option.kind === "project" ? projects?.find((w) => w.id === option.id) : undefined;
     const pick: MentionPick =
-      option.kind === "routing" || option.kind === "task" || option.kind === "topic" || option.kind === "bot" ? { kind: option.kind, id: option.id } : project ? { kind: "project", id: project.id, path: project.path } : { kind: "session", id: option.id, taskId: session?.taskId ?? null };
-    setPicked((cur) => new Map(cur).set(option.name, pick));
+      option.kind === "team" ? { kind: "team", id: option.id, botIds: option.team!.map(bot => bot.id) } :
+      option.kind === "bot" ? botPick(option.id) :
+      option.kind === "routing" || option.kind === "task" || option.kind === "topic" ? { kind: option.kind, id: option.id } : project ? { kind: "project", id: project.id, path: project.path } : { kind: "session", id: option.id, taskId: session?.taskId ?? null };
+    setPicked((cur) => new Map(cur).set(name, pick));
   };
 
   /** `name` put in the text at `at` (a space before it where needed); the caret after it. */
@@ -228,7 +237,7 @@ export function useComposerMentions(input: {
     dropBot: input.bots?.length ? {
       bots: input.bots,
       pick(id: string, name: string) {
-        setPicked(cur => new Map(cur).set(name, { kind: "bot", id }));
+        setPicked(cur => new Map(cur).set(name, botPick(id)));
       },
     } : undefined,
     /** Each picked @name's semantic kind for unified link styling in the composer. */
@@ -320,7 +329,7 @@ export function MentionList({ mentions, inline = false }: { mentions: ComposerMe
   return (
     <div ref={list} className={inline ? "suggest inline mention-list" : "suggest mention-list"} role="listbox" aria-label="提及" data-testid="suggest">
       {mentions.groups.map((g) => (
-        <Fragment key={g.kind}>
+        <Fragment key={g.kind + g.heading}>
           {g.heading && <div className="suggest-h">{g.kind === "bot" && mentions.capability ? "点击发消息 · 右侧添加协作" : g.heading}</div>}
           {g.options.map((o) => {
             const i = index++;
@@ -330,7 +339,7 @@ export function MentionList({ mentions, inline = false }: { mentions: ComposerMe
                 type="button"
                 role="option"
                 data-kind={o.kind}
-                aria-label={o.kind === "bot" ? o.name : undefined}
+                aria-label={o.kind === "bot" ? o.name : o.kind === "team" ? "邀请团队 " + o.name : undefined}
                 title={o.kind === "bot" && mentions.capability ? `给${o.name}发消息` : undefined}
                 aria-selected={i === mentions.highlight}
                 className={[i === mentions.highlight ? "hl" : "", o.sub ? "sub" : ""].filter(Boolean).join(" ") || undefined}
@@ -340,7 +349,8 @@ export function MentionList({ mentions, inline = false }: { mentions: ComposerMe
                   mentions.choose(o);
                 }}
               >
-                {o.kind === "bot" ? <span className="suggest-name bot-identity"><BotAvatar botId={o.id} name={o.name} avatar={o.avatar} size={22} /><span>{o.name}</span></span> : <span className="suggest-name">{o.sub ? `└ 会话「${o.name}」` : o.name}</span>}
+                {o.team ? <span className="suggest-name bot-identity"><BotGroupAvatar members={o.team} size={22} passive /><span>{o.name}</span></span> :
+                  o.kind === "bot" ? <span className="suggest-name bot-identity"><BotAvatar botId={o.id} name={o.name} avatar={o.avatar} size={22} /><span>{o.name}</span></span> : <span className="suggest-name">{o.sub ? `└ 会话「${o.name}」` : o.name}</span>}
                 <span className="suggest-hint">{o.hint}</span>
               </button>
             );

@@ -981,6 +981,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               bots={bots}
               botsEnabled={botsEnabled}
               botChat={botChat}
+              directBot={jobId ? undefined : chatBot}
               botBlock={botBlock || undefined}
               emptyBot={inBotWorkspace && session && !session.endedAt && !session.archivedAt ? ownerBot : undefined}
               {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}

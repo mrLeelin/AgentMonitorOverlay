@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, type ModelProfile } from "@amo-studio/protocol";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -33,6 +33,33 @@ function setup() {
   const post = { id: "first", text: "讨论布局，先别开工", targetIds: group.memberIds, coordination: { mode: "collaborate", hostId: a.id } };
   return { root, store, host, input, runtime, servers, a, b, group, post, posts: () => host.bots.posts(group.id) };
 }
+
+it("团队附图随讨论和普通消息送达，重试校验图片顺序且不重复派发", async () => {
+  const { host, group, posts, runtime, store, a, post } = setup();
+  const save = (name: string) => host.attachments.save(Buffer.from(TINY_PNG_BASE64, "base64"), { name, mime: "image/png" });
+  const first = save("版式.png"), second = save("图标.png");
+  const files = [first, second];
+  const attachments = files.map(image => image.id);
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValue("已核对两张图");
+  const payload = { ...post, text: "核对【图片 1：版式.png】【图片 2：图标.png】", attachments };
+  const invalid = host.attachments.saveFile(Buffer.from("text"), "file.txt");
+  for (const bad of [[invalid.id], [first.id, first.id], ["missing"], [1]]) {
+    await expect(host.bots.post(group.id, { ...payload, attachments: bad })).rejects.toMatchObject({ code: "bad_request" });
+  }
+  expect(posts()).toHaveLength(0);
+  const root = await host.bots.post(group.id, payload);
+  expect(root.images).toEqual(files.map(({id,path}) => ({id,path})));
+  await vi.waitFor(() => expect(posts().some(row => row.coordination?.stage === "summary" && row.replies[0]?.status === "completed")).toBe(true));
+  expect(model.mock.calls.length).toBeGreaterThanOrEqual(2);
+  for (const [input] of model.mock.calls) expect(input.images).toEqual(files);
+  expect(posts().find(row => row.id === root.id)?.images).toEqual(root.images);
+  await expect(host.bots.post(group.id, { ...payload, attachments: [...attachments].reverse() })).rejects.toMatchObject({ code: "conflict" });
+  const plain = { id: "plain", targetIds: [a.id], text: "【图片 1：图标.png】", attachments: [second.id] };
+  const sent = await host.bots.post(group.id, plain);
+  await host.bots.post(group.id, plain);
+  const session = sent.replies[0]!.sessionId!;
+  await vi.waitFor(() => expect(store.findItems(session, "user").flatMap(item => item.type === "user" ? item.images?.map(image => image.id) ?? [] : [])).toEqual([second.id]));
+});
 
 function projectGroup() {
   const env = setup();
@@ -301,6 +328,7 @@ it("lets only the chair select speakers, reuses the answer as the summary and ne
   });
   await Promise.all([host.bots.post(group.id, automatic),host.bots.post(group.id, automatic)]);
   await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("最终方案"));
+  expect(host.bots.groupsWithActivity()).toEqual([expect.objectContaining({ id: group.id, latestMessageAt: posts()[0]!.replies[0]!.settledAt })]);
   expect(posts().map(p => p.coordination?.stage)).toEqual(["summary","input"]);
   expect(posts()[1]?.replies.map(r => r.botId)).toEqual([b.id,c.id]);
   expect((await host.bots.post(group.id, automatic)).targetIds).toEqual([a.id,b.id,c.id]);
@@ -384,13 +412,17 @@ it("runs an isolated round, one independent critique and a host summary exactly 
 it("uses the actual mock Codex reply-only path and skips critique with one participant", async () => {
   const { host, runtime, servers, group, post, posts, a } = setup();
   const reply = vi.spyOn(runtime, "replyOnly");
-  await host.bots.post(group.id, { ...post, targetIds: [a.id], coordination: { mode: "discuss", hostId: a.id } });
+  const image = host.attachments.save(Buffer.from(TINY_PNG_BASE64, "base64"), { name: "参考图.png", mime: "image/png" });
+  await host.bots.post(group.id, { ...post, attachments: [image.id], targetIds: [a.id], coordination: { mode: "discuss", hostId: a.id } });
   await reply.mock.results[0]?.value;
   await vi.waitFor(() => expect(posts()[0]).toMatchObject({ coordination: { stage: "summary" }, replies: [{ status: "completed" }] }), { timeout: 3000 });
   expect(posts()).toHaveLength(2);
   const threads = servers.fakes.get("mock")!.calls.filter(call => call.method === "thread/start");
   expect(threads).toHaveLength(2);
   for (const call of threads) expect(call.params).toMatchObject({ ephemeral: true, sandbox: "read-only", environments: [] });
+  const turns = servers.fakes.get("mock")!.calls.filter(call => call.method === "turn/start");
+  expect(turns).toHaveLength(2);
+  for (const call of turns) expect(call.params).toMatchObject({ input: [{ type: "text" }, { type: "localImage", path: image.path }] });
 });
 
 it("stops the entire run and ignores a late reply even after the feature is disabled", async () => {

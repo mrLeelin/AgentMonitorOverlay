@@ -11,7 +11,7 @@ import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
 import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
-import { queueMessagePurpose } from "../message-purpose.js";
+import { isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { tracksInboxTurn } from "../items.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
@@ -262,7 +262,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       const history = this.loadHistory(id);
       // API requests replay history. Keep the live persona in system once per request, never in every saved user turn.
       const promptText = pending.text;
-      queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false);
+      queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false, isBotConversationInput(this.store.getItem(pending.itemId)));
       const nativeTurn = randomUUID();
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;
       this.setStatus(id, "running");

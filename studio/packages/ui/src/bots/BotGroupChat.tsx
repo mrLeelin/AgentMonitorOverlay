@@ -1,9 +1,14 @@
 import { acceptsBotMessages, groupSendDecision, latestGroupTopic } from "@amo-studio/protocol";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BotGroup, BotGroupPost, BotRequest, GroupPostInput, GroupWorkCard, GroupWorkDraft, GroupWorkReceipt, ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
-import { mentionSpans } from "../attach/mentions.js";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { BotGroup, BotGroupPost, BotRequest, GroupPostInput, GroupWorkCard, GroupWorkDraft, GroupWorkReceipt, StateSnapshot, StudioBot } from "@amo-studio/protocol";
+import { mentionSpans, splitMentionRefs } from "../attach/mentions.js";
+import { MentionNavigation } from "../attach/MentionNavigation.js";
+import { mentionTargetKind, REF_KIND_TAGS } from "../attach/refKinds.js";
+import { inlineMessage } from "../attach/InlineMessage.js";
+import { splitFileRefItems } from "../attach/refs.js";
+import { AttachLink, MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { IconOpenWindow, IconPeople, IconReply, IconStop, IconX } from "../chat/icons.js";
-import { ListChecks } from "lucide-react";
+import { AtSign, Crown, ListChecks } from "lucide-react";
 import { ReplyMenu, type ReplyContextMenu } from "../chat/ReplyMenu.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -25,12 +30,40 @@ import { attachmentUrl } from "../lib/attachments.js";
 import { BOT_REQUEST_STATUS } from "./BotRequests.js";
 import { groupMentionNames } from "./groupRouting.js";
 import { groupMembers, useBotGroup, useBots } from "./roster.js";
+import { useReadGroup } from "./groupInbox.js";
+import { GroupRelatedTasks } from "./GroupRelatedTasks.js";
+import "./groupConversation.css";
 
 type OpenChat = (taskId: string, sessionId?: string, botId?:string) => void;
 const stillWorking = (reply: BotRequest) => reply.status === "queued" || reply.status === "running" || reply.status === "waiting";
 const hours = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 
-type GroupContext = { link: HostLink; workEnabled: boolean; profiles: readonly ModelProfile[]; tasks: readonly Task[]; onOpen: OpenChat };
+type GroupContext = { link: HostLink; workEnabled: boolean; state: StateSnapshot; onOpen: OpenChat };
+
+function GroupBubble({ link, post, members }: { link: HostLink; post: BotGroupPost; members: readonly StudioBot[] }) {
+  const navigate = useContext(MentionNavigation);
+  const { text, refs } = splitFileRefItems(post.text);
+  const body = splitMentionRefs(text);
+  const invitation = post.scope?.invite;
+  const names = [...groupMentionNames(body.text, members), ...body.names.keys(), ...(invitation?.direct ? invitation.teams.map(team => "团队·" + team.name) : [])];
+  const message = inlineMessage(body.text, post.images ?? [], refs, part =>
+    mentionSpans(part, names).map((span, i) => {
+      if (!span.mention) return span.text;
+      const name = span.text.slice(1);
+      const detail = body.names.get(name);
+      const target = /^AMO (项目|专题|任务|会话) ([^，\s（]+)/u.exec(detail ?? "");
+      const kind = mentionTargetKind(name, detail);
+      if (navigate && target) return <button type="button" key={i} className="mention-link mention-token amo-ref" data-ref-kind={kind} data-ref-tag={REF_KIND_TAGS[kind]}
+        title={detail} onClick={() => navigate(target[1]!, target[2]!)}><span className="amo-ref-label">{span.text}</span></button>;
+      const member = members.find(bot => bot.name === name);
+      return member ? <span key={i} className="bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot}>
+        <BotAvatar botId={member.id} name={name} avatar={member.avatar} size={18} />{span.text}
+      </span> : <mark key={i} title={detail}>{span.text}</mark>;
+    }));
+  return <AttachLink.Provider value={link}><div className="bot-group-bubble">
+    {message.parts}<MessageImages images={message.images} /><MessageFiles files={message.files} />
+  </div></AttachLink.Provider>;
+}
 export function BotGroupPage({ id, onBack, ...ctx }: GroupContext & { id: string; onBack(): void }) {
   const { link } = ctx;
   const group = useBotGroup(link, id);
@@ -42,7 +75,8 @@ export function BotGroupPage({ id, onBack, ...ctx }: GroupContext & { id: string
     </>}</section>;
 }
 
-function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen }: GroupContext & { group: BotGroup; bots: readonly StudioBot[] }) {
+function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupContext & { group: BotGroup; bots: readonly StudioBot[] }) {
+  const { tasks, profiles } = state;
   const [overview, setOverview] = useState(() => !window.matchMedia("(max-width: 860px)").matches);
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 860px)");
@@ -58,18 +92,6 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
   const replySessions = useRef(new Set<string>());
   const members = groupMembers(group, bots);
   const owner = group.ownerId ? members.find((member) => member.id === group.ownerId) : undefined;
-  const [ownerBusy, setOwnerBusy] = useState(false);
-  async function setGroupOwner(nextOwnerId: string | null) {
-    if (ownerBusy) return;
-    setOwnerBusy(true);
-    try {
-      await call(link, "PATCH /api/bot-groups/:id", { id: group.id }, { ownerId: nextOwnerId });
-    } catch (error) {
-      showError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setOwnerBusy(false);
-    }
-  }
   const [selection, select] = useState<GroupSelection>();
   const [follow, setFollow] = useState<GroupWorkCard>();
   useEffect(() => { if (!workEnabled) { select(undefined); setFollow(undefined); } }, [workEnabled]);
@@ -116,6 +138,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
     reloadOn: (event) => event.type === "bot-group-posts.changed" ? event.groupId === group.id
       : event.type === "session.upserted" && replySessions.current.has(event.session.id),
   }, [link, group.id]);
+  useReadGroup(group.id, posts);
   const replies = posts?.flatMap((post) => post.replies) ?? [];
   replySessions.current = new Set(replies.flatMap((reply) => reply.sessionId ? [reply.sessionId] : []));
   const dispatching = !!posts?.some((post) => post.dispatchComplete === false);
@@ -232,7 +255,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
                 const resolution = root?.coordination?.resolution;
                 const assignment = resolution === "assign" || resolution === "approve";
                 return <article key={rootId} id={"gp-"+rootId} className="bot-group-message" data-testid="bot-group-post">
-                  {root && <div className="bot-group-user"><div className="bot-group-bubble">{root.text}</div>
+                  {root && <div className="bot-group-user"><GroupBubble link={link} post={root} members={root.scope?.invite?.direct ? bots.filter(bot => root.targetIds.includes(bot.id)) : members} />
                     <time dateTime={root.createdAt}>{hours.format(new Date(root.createdAt))}</time></div>}
                   {!(assignment && linked.length) && <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={root?.scope?.invite?bots:members} stages={stages} reload={reload}
                     projectTools={root?.scope && !resolution ? {...postTools,root,original:posts.find(p=>p.id===root.scope?.invite?.postId)} : undefined}
@@ -260,7 +283,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
                     {post.kind === "mention" ? `${author.botName} 提及 ${targetName || "群成员"}`
                       : targetName ? `${author.botName} 向 ${targetName} ${post.kind === "handoff" ? "交接" : "提问"}`
                       : `${author.botName} 发出${post.kind === "handoff" ? "交接" : "提问"}`}</span>}
-                  {!alreadyShown && <div className="bot-group-bubble">{mentionSpans(post.text, mentions).map((span, i) => span.mention ? <mark key={i}>{span.text}</mark> : span.text)}</div>}
+                  {!alreadyShown && <GroupBubble link={link} post={post} members={members} />}
                   {post.discussion?.image && <img className="gw-image" src={attachmentUrl(link,post.discussion.image)} alt="已分享的讨论快照"/>}
                   <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>{hours.format(new Date(post.createdAt))}</time>
                   {workEnabled && !post.acknowledgement && !post.discussion && !follow && !author && !linked.some(c => c.sources.some(s => s.postId === post.id && !s.replyId)) &&
@@ -291,7 +314,7 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
           </div>}
         </div>
         {follow ? <GroupFollowUp key={follow.taskId} {...common} card={follow} current={cards.find(c => c.taskId === follow.taskId)}/> :
-          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} ownerId={owner?.id} onSend={send} profiles={profiles} workEnabled={workEnabled}
+          <BotGroupComposer ref={composer} link={link} groupId={group.id} members={members} bots={bots} ownerId={owner?.id} onSend={send} state={state} workEnabled={workEnabled}
             projects={projects} loading={!loaded} policy={group.policy} posts={posts}/>}
       </div>
       {overview && <aside className="bot-group-overview" aria-label="团队信息">
@@ -300,12 +323,8 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
           <button className="bot-icon-button" type="button" aria-label="关闭团队信息" onClick={() => setOverview(false)}><IconX /></button>
         </header>
         <div className="bot-overview-body">
-          {!!cards.length && <dl className="bot-group-stats" aria-label="群内工作概况">
-            <div><dt>关联任务</dt><dd>{cards.length}</dd></div>
-            <div><dt>待验收</dt><dd data-attention={deliveries.pendingCount > 0}>{deliveries.pendingCount}</dd></div>
-            <div><dt>已验收</dt><dd>{deliveries.acceptedCount}</dd></div>
-          </dl>}
-          <GroupPolicyPanel {...{link,group,projects}} loading={!loaded} enabled={workEnabled}/>
+          {!!cards.length && <GroupRelatedTasks cards={cards} bots={bots} cardView={cardView} reports={deliveries.groupReports}
+            pending={deliveries.pendingCount} accepted={deliveries.acceptedCount}/>}
           <section className="bot-overview-section" aria-label="团队成员">
             <div className="bot-overview-section-head">
               <h3>团队成员<span className="bot-overview-count">{members.length}</span></h3>
@@ -316,30 +335,28 @@ function BotGroupChat({ link, workEnabled, group, bots, profiles, tasks, onOpen 
               const disabledStatus = !member.enabled ? "已暂停" : !acceptsBotMessages(member) ? "消息已关闭" : "";
               const subText = disabledStatus || member.purpose || "";
               return <li key={member.id} className={disabledStatus ? "is-muted" : undefined}>
-                <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={28} />
-                <span className="bot-group-member-copy">
+                <BotAvatar botId={member.id} name={member.name} avatar={member.avatar} size={32} />
+                <button type="button" className="bot-group-member-copy" disabled={!!disabledStatus || !!follow} aria-label={disabledStatus ? member.name : `提及 ${member.name}`} title={disabledStatus || `提及 ${member.name}`} onClick={() => {
+                  if (window.matchMedia("(max-width: 860px)").matches) setOverview(false);
+                  composer.current?.replyTo(member);
+                }}>
                   <span className="bot-group-member-name">
                     <strong>{member.name}</strong>
-                    {isOwner && <span className="bot-owner-badge">群主</span>}
+                    {isOwner && <span className="bot-owner-badge"><Crown size={13}/>群主</span>}
                   </span>
                   {subText && <small className={disabledStatus ? "is-status" : undefined} title={subText}>{subText}</small>}
-                </span>
-                {!isOwner && <button type="button" className="bot-owner-btn bot-owner-hover" disabled={ownerBusy} title={`将「${member.name}」设为群主`} onClick={() => void setGroupOwner(member.id)}>设为群主</button>}
+                  {!disabledStatus && !follow && <AtSign className="group-at-sign" aria-hidden="true" size={16}/>}
+                </button>
               </li>;
             })}</ul>
             {!members.length && <p className="bot-overview-empty">团队还没有成员。</p>}
           </section>
-          {cards.length > 0 && <section className="gw-related bot-overview-section" aria-label="关联任务">
-            <div className="bot-overview-section-head">
-              <h3>关联任务<span className="bot-overview-count">{cards.length}</span></h3>
-            </div>
-            <div className="gw-related-list">{cards.map(cardView)}</div>
-          </section>}
+          <GroupPolicyPanel {...{link,group,projects}} loading={!loaded} enabled={workEnabled}/>
         </div>
       </aside>}
     </div>
     {selection && <GroupWorkDialog {...common} ownerId={owner?.id} source={selection} posts={posts ?? []} profiles={profiles}/>}
-    {editing && <BotGroupDialog link={link} bots={bots} group={group} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
+    {editing && <BotGroupDialog sheet link={link} bots={bots} group={group} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
   </section>;
 }
 
@@ -357,7 +374,7 @@ function GroupReply({ reply, bot, onOpen, onReply, onWork, onStop }: { reply: Bo
   }
   return <section className="bot-group-reply" data-testid="bot-request" data-status={reply.status} aria-label={`${name}的回复`}>
     <header>
-      <BotAvatar botId={reply.botId} name={name} avatar={bot?.avatar} size={24} /><strong>{name}</strong>
+      <BotAvatar botId={reply.botId} name={name} avatar={bot?.avatar} size={32} /><strong>{name}</strong>
       <span className="bot-group-reply-status"><i aria-hidden="true" />{stopping ? "正在停止" : BOT_REQUEST_STATUS[reply.status]}</span>
       <div className="bot-group-reply-actions">
         {pending && <button type="button" className="bot-icon-button" aria-label={`停止 ${name} 的回复`} title="停止此回复" disabled={stopping} onClick={() => void stop()}><IconStop /></button>}

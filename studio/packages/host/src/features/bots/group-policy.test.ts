@@ -93,6 +93,58 @@ it("never recreates retired entries from old recording settings, even after dele
   expect(store.db.prepare("SELECT id,revision,summary FROM studio_library").all()).toEqual([{id:"old",revision:1,summary:"旧资料正文"}]);
 });
 
+it.each([true, false])("direct team mentions share just the new discussion and never enroll guests (project=%s)", async project => {
+  const { host, group, other, a, runtime, z, x, y } = setup();
+  if (!project) host.bots.patchGroup(group.id, { policy: null });
+  await host.bots.post(group.id, { id: "history", text: "群聊历史仅限本组", targetIds: [] });
+  const reply = vi.spyOn(runtime, "replyOnly").mockResolvedValue("仅本轮回答");
+  const invite = { direct: true, teams: [{ id: other.id, name: other.name, botIds: [z.id] }], botIds: [z.id, y.id] };
+  const input = { id: "current", text: "@团队·外部团队 @小测 检查布局", targetIds: invite.botIds,
+    scope: { workspaceId: project ? a.id : undefined, invite }, coordination: { mode: "discuss", hostId: y.id } };
+  await host.bots.post(group.id, input);
+  await vi.waitFor(() => expect(host.bots.posts(group.id).some(p => p.rootPostId === input.id && p.coordination?.stage === "summary" && p.replies[0]?.status === "completed")).toBe(true));
+  const calls = reply.mock.calls.map(([call]) => call.text);
+  expect(new Set(calls.map(text => JSON.parse(text).成员))).toEqual(new Set([z.name,y.name]));
+  for (const text of calls) {
+    expect(text).toContain(input.text);
+    expect(text).not.toMatch(/群聊历史仅限本组|私有偏好|近期经历|上轮原话|意图判断|可用团队/);
+  }
+  await host.bots.post(group.id, input);
+  expect(reply).toHaveBeenCalledTimes(calls.length);
+  expect(host.bots.group(group.id).memberIds).toEqual([x.id,y.id]);
+  expect(host.bots.group(other.id).memberIds).toEqual([z.id]);
+  expect(host.bots.posts(other.id)).toEqual([]);
+  expect(host.bots.posts(group.id).flatMap(p => p.replies).every(r => r.sessionId === null)).toBe(true);
+});
+
+it("one outside bot answers once without inviting the host team or retaining access", async () => {
+  const { host, group, runtime, z } = setup();
+  host.bots.patchGroup(group.id, { policy: null });
+  const reply = vi.spyOn(runtime, "replyOnly").mockResolvedValue("已核对");
+  await host.bots.post(group.id, { id: "single", text: "@专家 请检查", targetIds: [z.id],
+    scope: { invite: { direct: true, botIds: [z.id], teams: [] } } });
+  await vi.waitFor(() => expect(host.bots.posts(group.id)[0]?.replies[0]?.result).toBe("已核对"));
+  expect(reply).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(reply.mock.calls[0]![0].text).成员).toBe(z.name);
+  expect(host.bots.posts(group.id)[0]?.replies[0]?.sessionId).toBeNull();
+});
+
+it("rejects a changed roster, blocked project or invalid direct invitation before dispatch", async () => {
+  const { host, store, group, other, a, runtime, x, y, z } = setup();
+  const reply = vi.spyOn(runtime, "replyOnly");
+  const invite = { direct: true, teams: [{ id: other.id, name: other.name, botIds: [z.id] }], botIds: [z.id] };
+  const payload = { id: "invite", text: "@团队·外部团队 看下", targetIds: [z.id], scope: { workspaceId: a.id, invite } };
+  for (const invalid of [{ targetIds: [x.id] }, { organize: "discuss" }, { coordination: { mode: "relay", hostId: z.id } }])
+    await expect(host.bots.post(group.id, { ...payload, ...invalid })).rejects.toThrow();
+  setWorkspaceAllowedBots(store, a.id, [x.id]);
+  await expect(host.bots.post(group.id, payload)).rejects.toThrow("无权");
+  setWorkspaceAllowedBots(store, a.id, [x.id,z.id]);
+  host.bots.patchGroup(other.id, { memberIds: [z.id,y.id] });
+  await expect(host.bots.post(group.id, payload)).rejects.toThrow("成员已变化");
+  expect(reply).not.toHaveBeenCalled();
+  expect(host.bots.posts(group.id)).toEqual([]);
+});
+
 it("sends only the checked guest summary and rejects an in-flight answer after revocation",async()=>{
   const {host,group,other,a,runtime,post,z}=setup();
   await post("root","原群史的隐私",[]);

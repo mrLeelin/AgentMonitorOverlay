@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronRight, MessagesSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, Square } from "lucide-react";
 import type { BotGroupPost, StudioBot } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
@@ -17,6 +17,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
 }) {
   const [stopping, setStopping] = useState(false);
   const [expanded, setExpanded] = useState<boolean>();
+  const [showMeta, setShowMeta] = useState(false);
   const { stopped, issue, organized, acting, directReply, hostId } = root.coordination!;
   const summary = stages.find(p => p.coordination?.stage === "summary");
   const result = summary?.replies.find(r => r.status === "completed" && r.result?.trim());
@@ -40,10 +41,10 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     } catch (e) { showError(e instanceof Error ? e.message : String(e)); }
     finally { setStopping(false); }
   }
-  function identity(id: string, saved?: string) {
+  function identity(id: string, saved?: string, size = 22) {
     const bot = members.find(b => b.id === id);
     const name = bot?.name ?? saved ?? "原群成员";
-    return <span className="gc-person"><BotAvatar botId={bot?.id ?? null} name={name} avatar={bot?.avatar} size={21}/>{name}</span>;
+    return <span className="gc-person"><BotAvatar botId={bot?.id ?? null} name={name} avatar={bot?.avatar} size={size}/>{name}</span>;
   }
   const allowActions = !stopped && !issue && !root.coordination?.resolution;
   const adopt = allowActions && onAdopt && summary && result && answer && members.some(b=>b.id===result.botId) ? () => onAdopt({
@@ -51,13 +52,21 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     coordination: mode === "discuss" ? undefined : mode, fromSummary: true, request: root.text,
   }) : undefined;
   const resume = allowActions && onContinue && answer ? () => onContinue(answer,root.targetIds) : undefined;
-  const panel = (more?:ReactNode) => <section className="gc-panel" aria-label="群聊协作进度">
-    <header><MessagesSquare size={16}/><strong>{root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode]}</strong><span role="status">{status}</span>
-      {organized && <span>{acting ? "临时代管" : directReply ? "点名回复" : "自动组织"}</span>}
-      {organized && active && identity(hostId)}
-      {active && <button type="button" className="link-btn" disabled={stopping} onClick={() => void stop()}>{stopping ? "正在停止…" : "停止讨论"}</button>}
+  const label = root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode];
+  const route = organized && (acting ? "临时代管" : directReply ? "点名回复" : "自动组织");
+  const speaker = result ? identity(result.botId, result.botName, 32) : organized && identity(hostId, undefined, 32);
+  const panel = (more?:ReactNode) => <section className="gc-panel" aria-label="群聊协作进度" data-speaker={!!speaker} data-active={active}>
+    <header className="gc-line">
+      {speaker}
+      <button type="button" className="gc-meta" aria-expanded={showMeta} onClick={() => setShowMeta(!showMeta)}>
+        <strong>{label}</strong><ChevronDown size={13}/>
+      </button>
+      <span role="status" className={answer && solo && !issue && !stopped && !root.scope?.batch && !showMeta ? "gc-complete" : undefined}>{status}</span>
+      {showMeta && route && <span>{route}</span>}
+      {active && <button type="button" className="link-btn" disabled={stopping} onClick={() => void stop()}><Square size={12}/>{stopping ? "正在停止…" : "停止讨论"}</button>}
       {more}
     </header>
+    {showMeta && <div className="gc-facts">{result && (solo ? "成员回复" : "汇总回复")}<time dateTime={root.createdAt}>{new Date(root.createdAt).toLocaleString()}</time></div>}
     {details.length > 0 && <details open={showDetails}>
       <summary onClick={e=>{e.preventDefault();setExpanded(!showDetails);}}><ChevronRight size={14}/>讨论过程 · {count} 条意见</summary>
       {details.map(p => <div key={p.id} className="gc-stage">
@@ -74,7 +83,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     </details>}
     {issue && <p className="form-error" role="alert">{issue}</p>}
     {summary && result && answer && <>
-      <div className="gc-line">{identity(result.botId, result.botName)}<small>{solo ? "回复" : "汇总"}</small></div>
+      {showDetails && details.length > 0 && <div className="gc-line">{identity(result.botId, result.botName)}<small>汇总回复</small></div>}
       <Markdown source={answer}/>
       {!projectTools && (adopt || resume) && <footer>
         {adopt && <button type="button" className="btn-primary small" onClick={adopt}>预览交办</button>}

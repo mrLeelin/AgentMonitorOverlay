@@ -33,6 +33,7 @@ export const REF_KIND_TAGS: Record<RefLinkKind, string> = {
 
 /** 输入框选中的 MentionPick → 统一超链接类型。 */
 export function mentionPickKind(pick: MentionPick): RefLinkKind {
+  if (pick.kind === "team") return "bot";
   if (pick.kind === "routing" || pick.kind === "commit") return "action";
   return pick.kind;
 }

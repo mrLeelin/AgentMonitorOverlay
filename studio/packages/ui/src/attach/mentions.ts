@@ -1,10 +1,11 @@
 import { lineSuffix, RUNTIME_LABELS, type FileMark, type ProjectFile, type Session, SESSION_ROUTING_HEADER, sessionRoutingRef, type RoutingConfig, type Task, type Workspace } from "@amo-studio/protocol";
+import type { StudioBot } from "@amo-studio/protocol";
 import { baseName, dirName } from "./refs.js";
 
 // "@" in a session's composer (stage 11): grouped suggestions — tasks, sessions of the same project or topic, recently
 // changed files and the file selector. The hook and the list live beside it.
 
-export type MentionKind = "routing" | "bot" | "topic" | "task" | "session" | "project" | "mark" | "file" | "find";
+export type MentionKind = "routing" | "bot" | "team" | "topic" | "task" | "session" | "project" | "mark" | "file" | "find";
 
 export interface MentionOption {
   kind: MentionKind;
@@ -13,6 +14,7 @@ export interface MentionOption {
   name: string;
   hint: string;
   avatar?: string | null;
+  team?: readonly StudioBot[];
   /** A session listed under its task (the new-task page, 2026-10-29). */
   sub?: boolean;
 }
@@ -25,8 +27,10 @@ export interface MentionGroup {
 
 /** A reference or AMO action that keeps "@name" in the text and adds its details to the message. */
 export type MentionPick =
+  | { kind: "team"; id: string; botIds: string[] }
   | { kind: "topic"; id: string }
-  | { kind: "task" | "bot"; id: string }
+  | { kind: "task"; id: string }
+  | { kind: "bot"; id: string; guest?: boolean }
   | { kind: "session"; id: string; taskId: string | null }
   | { kind: "project"; id: string; path: string }
   | { kind: "routing"; id: string }
@@ -76,6 +80,7 @@ function taskSessions(sessions: readonly Session[]): Map<string, Session[]> {
 }
 
 export function mentionGroups(input: {
+  invitations?: { guests: MentionOption[]; teams: MentionOption[] };
   query: string;
   routingConfig?: RoutingConfig;
   bots?: readonly { id: string; name: string; purpose: string; avatar?: string | null }[];
@@ -138,7 +143,9 @@ export function mentionGroups(input: {
       hint: [g.id === input.routingConfig?.defaultGroupId ? "默认" : "", `${g.lanes.length} 个模型`, `${g.lanes.reduce((n, lane) => n + lane.behaviorIds.length, 0)} 个行为`].filter(Boolean).join(" · "),
     }));
   const groups: MentionGroup[] = [
-    { kind: "bot", heading: "Bots", options: (input.bots ?? []).filter((bot) => contains(bot.name, q)).map((bot) => ({ kind: "bot", id: bot.id, name: bot.name, avatar: bot.avatar, hint: bot.purpose.split("\n")[0]!.slice(0, 64) })) },
+    { kind: "bot", heading: input.invitations ? "本团队成员" : "Bots", options: (input.bots ?? []).filter((bot) => contains(bot.name, q)).map((bot) => ({ kind: "bot", id: bot.id, name: bot.name, avatar: bot.avatar, hint: bot.purpose.split("\n")[0]!.slice(0, 64) })) },
+    { kind: "bot", heading: "其他机器人 · 临时邀请", options: input.invitations?.guests.filter(o => contains(o.name, q)) ?? [] },
+    { kind: "team", heading: "其他团队 · 整组邀请", options: input.invitations?.teams.filter(o => contains(o.name, q)) ?? [] },
     { kind: "routing", heading: "子会话派工组 · 仅本条消息", options: routing },
     { kind: "task", heading: "任务", options: tasks },
     { kind: "session", heading: "会话", options: sessions },
@@ -189,7 +196,10 @@ export function splitMentionRefs(message: string): { text: string; names: Map<st
   const blocks = message.slice(at + 2);
   const names = new Map<string, string>();
   for (const line of blocks.split("\n")) {
-    const m = /^- @(派工组·.+?)：(先用 session_routes .*)$/.exec(line) ?? /^- @(.+?)：(.*)$/.exec(line);
+    // A title can itself contain a colon, for example a group chat named after its first image.
+    const m = /^- @(派工组·.+?)：(先用 session_routes .*)$/.exec(line)
+      ?? /^- @(.+?)：(AMO (?:项目|专题|任务|会话) .*)$/.exec(line)
+      ?? /^- @(.+?)：(.*)$/.exec(line);
     if (m) names.set(m[1]!, m[2]!);
   }
   const brief = blocks.indexOf(REF_HEADS[3]!);

@@ -335,6 +335,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 
 /* Bot avatar + micro corner state badge */
 .focus-avatar-wrap { position: relative; flex: none; margin-top: 1px; display: inline-flex; }
+.focus-row .bot-group-faces { display: inline-flex; align-items: center; justify-content: center; width: 34px; min-height: 25px; }
+.focus-row .bot-group-faces .bot-avatar + .bot-avatar { margin-left: -8px; outline: 1px solid var(--panel); }
 .focus-row .bot-avatar {
   display: inline-grid;
   flex: none;

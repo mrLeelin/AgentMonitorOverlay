@@ -21,6 +21,7 @@ import { WatchLayer } from "./bots/BotWatch.js";
 import { BotWorkspace, botConversationView } from "./bots/BotWorkspace.js";
 import { BotLeadTopicsDialog } from "./bots/LeadConversation.js";
 import { useBots } from "./bots/roster.js";
+import { listenForGroupJump } from "./bots/groupInbox.js";
 import { useHostState } from "./host/useHostState.js";
 import { QuickStart } from "./newtask/QuickStart.js";
 import { RecentGlyph, ShortcutMenu, pendingItems, recentSessions } from "./shell/WorkbenchShortcuts.js";
@@ -215,6 +216,16 @@ export function App() {
     !!settingsOpen, openSettings);
   const versions = useToolVersions(!!settingsOpen);
   const [quickOpen, setQuickOpen] = useState(false);
+  const groupHost = botsEnabled && host.kind === "ready" ? host.link.url : null;
+  useEffect(() => {
+    if (!groupHost) return;
+    return listenForGroupJump(groupHost, groupId => {
+      closeModalsForNavigation();
+      dismissSettings();
+      setQuickOpen(false);
+      setView({ kind: "bots", groupId });
+    });
+  }, [groupHost]);
   const [taskBarSource, setTaskBarSource] = useState<TaskBarSource | null>(null);
 
   // Ctrl N: the quick bar from anywhere; Ctrl Shift N: the draft task page.

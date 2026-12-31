@@ -1,4 +1,4 @@
-import { useMovableRef } from "../lib/dialogMove.js";
+import { BotContacts } from "./BotContacts.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +12,7 @@ import { moveNav, navOrder, useNavOrder } from "../board/navOrder.js";
 import { BellGlyph } from "../shell/WorkbenchShortcuts.js";
 import { ActionMenu, type MenuAction } from "../lib/ActionMenu.js";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
-import { useStoredIds } from "../lib/storedIds.js";
+import { useGroupInbox } from "./groupInbox.js";
 import { noteSeen } from "../lib/sessionSeen.js";
 import { useActiveSkin } from "../lib/skin.js";
 import { needsPerson, relativeTime } from "../lib/status.js";
@@ -28,7 +28,7 @@ import { BotGroupDialog } from "./BotGroupDialog.js";
 import { folderOfBot, useBotFolders, type BotFolder } from "./botFolders.js";
 import { BOT_SORTS, BotNavMenu, type BotFilters, type BotMenuAnchor, type BotSort } from "./BotNavMenu.js";
 import { BotRailOrbit, type RailBotEntry } from "./BotRailOrbit.js";
-import { groupMembers, useBotGroups, useBots } from "./roster.js";
+import { groupMembers, useBots } from "./roster.js";
 import { botTicketSummary, type BotNavStatusDetail } from "./botNavStatus.js";
 import { currentWork, directoryStatus, finished, progressOf, watching } from "./workDisplay.js";
 import { RunClock } from "./WorkThread.js";
@@ -38,7 +38,6 @@ const FOLD_KEY = "amo.bots.folded";
 const GROUPS_FOLD_KEY = "amo.botGroups.folded";
 const FILTER_KEY = "amo.bots.filters";
 const SORT_KEY = "amo.bots.sort";
-const UNREAD_KEY = "amo.bots.unread";
 const byName = new Intl.Collator("zh-CN", { numeric: true });
 const isActive = (session: Session) => inTurn(session.status) || needsPerson(session.status);
 const compareRecent = (a: string, b: string) => b.localeCompare(a);
@@ -58,12 +57,6 @@ const statusPaths: Record<SidebarStatus, string> = {
   paused: "M5 3.5v9M11 3.5v9",
 };
 
-function GroupChatIcon() {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M2.5 4.2A1.7 1.7 0 0 1 4.2 2.5h5.6a1.7 1.7 0 0 1 1.7 1.7v3.6a1.7 1.7 0 0 1-1.7 1.7H6.2l-2.4 2v-2H4.2a1.7 1.7 0 0 1-1.7-1.7V4.2Z" />
-    <path d="M11.5 5.5h.8a1.5 1.5 0 0 1 1.5 1.5v3.2a1.5 1.5 0 0 1-1.5 1.5h-.3v1.8l-2-1.8H7.2" />
-  </svg>;
-}
 
 export interface BotsNavActions {
   current: boolean;
@@ -82,7 +75,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   tasks: readonly Task[]; sessions: readonly Session[]; nav: BotsNavActions; rail?: boolean;
 }) {
   const bots = useBots(link);
-  const groups = useBotGroups(link);
+  const { groups, unread: unreadGroups, manual: unread, clear: clearGroup } = useGroupInbox(link);
   const botFolders = useBotFolders(link);
   function dropIntoFolder(draggedBotId: string, folderId: string) {
     const dragged = bots.find((b) => b.id === draggedBotId);
@@ -141,7 +134,6 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     return { hidePaused: saved?.hidePaused === true, hideIdleWorkers: saved?.hideIdleWorkers === true };
   });
   const order = useNavOrder("bots");
-  const unread = useStoredIds(UNREAD_KEY);
   const { detail, tasksById, unseenReplies, ticketsByTask, statusDetails } = useBotActivity();
   const watches = useWatches();
   const localCounts = useMemo(() => {
@@ -155,16 +147,12 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const [edit, setEdit] = useState<BotEntityEdit>();
   const [folderDialog, setFolderDialog] = useState<BotFolderDialogState>();
   const [groupDialog, setGroupDialog] = useState<{ initialName?: string; initialMemberIds?: readonly string[] }>();
-  const [railGroupsAnchor, setRailGroupsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [creation, setCreation] = useState<BotCreationEntry>();
   const [expandedTickets, setExpandedTickets] = useState<ReadonlySet<string>>(() => new Set());
   const orderAttention = useWorkbenchEntry("orderAttention");
   const [selectedTicket, setSelectedTicket] = useState<{ botId: string; job: PlaneBotAttention }>();
   const searchBox = useRef<HTMLInputElement>(null);
   const railListRef = useRef<HTMLDivElement>(null);
-  const railGroupsBtnRef = useRef<HTMLButtonElement>(null);
-  const railGroupsPopRef = useRef<HTMLDivElement>(null);
-  const movableRef = useMovableRef(railGroupsPopRef);
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerTimer = useRef<number | null>(null);
   const [drawerBox, setDrawerBox] = useState<{ left: number; top: number; height: number; scrollTop: number } | null>(null);
@@ -174,30 +162,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   useEffect(() => () => { if (drawerTimer.current !== null) window.clearTimeout(drawerTimer.current); }, []);
   useEffect(() => {
     if (!rail || railMode !== "drawer") setDrawerBox(null);
-    if (!rail) setRailGroupsAnchor(null);
   }, [rail, railMode]);
-  useEffect(() => {
-    if (!railGroupsAnchor) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (railGroupsPopRef.current?.contains(target) || railGroupsBtnRef.current?.contains(target)) return;
-      if ((target as Element).closest?.(".action-menu, .bot-dialog, .bot-backdrop")) return;
-      setRailGroupsAnchor(null);
-    };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setRailGroupsAnchor(null);
-        railGroupsBtnRef.current?.focus({ preventScroll: true });
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [railGroupsAnchor]);
   useEffect(() => {
     if (drawerBox && drawerRef.current) drawerRef.current.scrollTop = drawerBox.scrollTop;
   }, [drawerBox]);
@@ -241,7 +206,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const shown = sorted.filter(({ bot, preview, work }) => (!filters.hidePaused || bot.enabled) && normalizeSearch(`${bot.name} ${bot.purpose} ${preview} ${work?.title ?? ""}`).includes(term));
   const allGroups = groups.map((group) => ({ group, members: groupMembers(group, bots) }));
   const shownGroups = allGroups.filter(({ group, members }) => normalizeSearch(`${group.name} ${members.map((bot) => bot.name).join(" ")}`).includes(term));
-  const unreadGroupCount = groups.filter((group) => unread.has(`group:${group.id}`)).length;
+  const unreadGroupCount = unreadGroups.length;
   const avatars = sorted.filter(({ bot }) => !filters.hidePaused || bot.enabled);
   const manual = sort === "manual";
 
@@ -259,17 +224,6 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     writeStored(GROUPS_FOLD_KEY, groupsFolded ? "0" : "1");
   }
 
-  function toggleRailGroups() {
-    if (railGroupsAnchor) {
-      setRailGroupsAnchor(null);
-      return;
-    }
-    const rect = railGroupsBtnRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setDrawerBox(null);
-    setContext(undefined);
-    setRailGroupsAnchor({ left: Math.round(rect.right + 8), top: Math.max(12, Math.min(Math.round(rect.top), window.innerHeight - 280)) });
-  }
 
   function toggleMenu(type: BotMenuAnchor["type"], event: MouseEvent<HTMLButtonElement>) {
     const trigger = event.currentTarget;
@@ -290,12 +244,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
 
   function rightClick(event: MouseEvent<HTMLElement>, entity: BotEntity) {
     event.preventDefault();
-    // 名牌和抽屉会随菜单打开而消失，关闭菜单时让焦点回到对应的头像。
-    const trigger = railListRef.current?.querySelector<HTMLButtonElement>(`[data-bot-id="${CSS.escape(entity.item.id)}"]`) ?? event.currentTarget;
+    const trigger = event.currentTarget;
     const bounds = trigger.getBoundingClientRect();
-    if (rail) {
-      setDrawerBox(null);
-    }
     setMenu(undefined);
     setFolderContext(undefined);
     setContext({ entity, trigger, x: event.clientX || bounds.right, y: event.clientY || bounds.top });
@@ -323,8 +273,10 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     const key = `${entity.kind}:${entity.item.id}`;
     const unseen = entity.kind === "bot" ? unreadHome(entity.item) : null;
     const rename = { label: "重命名", icon: <IconEdit />, disabled: !live, run: () => setEdit({ action: "rename", entity }) };
-    const mark = { label: unread.has(key) || unseen ? "标记为已读" : "标记为未读", icon: <BellGlyph />, run: () => {
-      if (unseen) { noteSeen([unseen]); markRead(key); }
+    const unreadGroup = entity.kind === "group" && unreadGroups.find(g => g.id === entity.item.id);
+    const mark = { label: unreadGroup || unread.has(key) || unseen ? "标记为已读" : "标记为未读", icon: <BellGlyph />, run: () => {
+      if (unreadGroup) clearGroup(unreadGroup);
+      else if (unseen) { noteSeen([unseen]); markRead(key); }
       else unread.toggle(key);
     } };
     const remove = { label: entity.kind === "group" ? "删除团队…" : "删除 Bot…", icon: <IconTrash />, disabled: !live, danger: true, run: () => setEdit({ action: "delete", entity }) };
@@ -384,6 +336,10 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     order.save(moveNav(sorted.map(({ bot }) => bot.id), from, to, after));
   }
 
+  const creationDialog = creation && <BotCreation entry={creation} link={link} bots={bots} profiles={profiles} workspaces={workspaces}
+      onClose={() => setCreation(undefined)}
+      onBot={(bot) => { setCreation(undefined); setQuery(""); nav.open({ botId: bot.id }); }}
+      onGroup={(group) => { setQuery(""); nav.open({ groupId: group.id }); }} />;
   const entityOverlays = <>
     {context && createPortal(<ActionMenu label={context.entity.kind === "group" ? "团队操作" : "Bot 操作"} at={context} groups={entityActions(context.entity)} focus onClose={closeContext} />, document.body)}
     {folderContext && createPortal(<ActionMenu label="文件夹操作" at={folderContext} groups={folderMenuActions(folderContext.folder)} focus onClose={() => {
@@ -416,91 +372,33 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       onClose={() => setGroupDialog(undefined)}
       onSaved={(group) => {
         setGroupDialog(undefined);
-        setRailGroupsAnchor(null);
         setQuery("");
         nav.open({ groupId: group.id });
       }}
     />}
   </>;
 
-  const renderGroupRow = ({ group, members }: typeof allGroups[number], closePopover = false) => (
+  const renderGroupRow = ({ group, members }: typeof allGroups[number]) => (
     <button key={group.id} type="button" className="nav-row bot-nav-group" aria-label={group.name}
       {...botSurface(() => ({ kind: "group", key: group.id, title: group.name, text: "", hint: "松手与团队协作", memberIds: group.memberIds }))}
       {...(members.length && { ...botSource({ id: group.id, name: group.name }), "data-bot-team": JSON.stringify(group.memberIds) })}
       aria-current={nav.groupId === group.id || undefined} onContextMenu={(event) => rightClick(event, { kind: "group", item: group })}
-      onClick={() => { markRead(`group:${group.id}`); if (closePopover) setRailGroupsAnchor(null); nav.open({ groupId: group.id }); }}>
+      onClick={() => { clearGroup(group); nav.open({ groupId: group.id }); }}>
       <BotGroupAvatar members={members} size={19} onOpenHome={openHome} />
       <span className="bot-nav-copy">
         <span className="bot-nav-title"><strong>{group.name}</strong><span className="bot-group-count">{members.length}人</span></span>
         <span className="bot-nav-preview" title={members.map((bot) => bot.name).join("、")}>{members.map((bot) => bot.name).join("、") || "团队暂无成员"}</span>
       </span>
-      {unread.has(`group:${group.id}`) && <span className="bot-unread-dot" role="img" aria-label="未读" />}
+      {unreadGroups.some(g => g.id === group.id) && <span className="bot-unread-dot" role="img" aria-label="未读" />}
     </button>
   );
 
   if (rail) {
-    const railGroupsTrigger = <>
-      <button
-        ref={railGroupsBtnRef}
-        type="button"
-        className="nav-rail-btn nav-rail-groups-btn"
-        data-testid="nav-rail-groups"
-        aria-label="机器人团队"
-        aria-haspopup="dialog"
-        aria-expanded={!!railGroupsAnchor}
-        aria-current={!!nav.groupId || undefined}
-        title={groups.length ? `机器人团队（${groups.length} 个）` : "机器人团队 · 点击新建或查看"}
-        onClick={toggleRailGroups}
-      >
-        <GroupChatIcon />
-        {unreadGroupCount > 0 && <span className="nav-rail-dot attention" aria-label={`${unreadGroupCount} 个团队有未读消息`} />}
-      </button>
-      {railGroupsAnchor && createPortal(
-        <div
-          ref={movableRef}
-          className="nav-rail-groups-popover"
-          role="dialog"
-          aria-label="机器人团队"
-          style={{ left: railGroupsAnchor.left, top: railGroupsAnchor.top }}
-        >
-          <header className="nav-rail-groups-head">
-            <span>机器人团队{groups.length > 0 ? ` · ${groups.length}` : ""}</span>
-            <button
-              type="button"
-              className="bot-icon-button"
-              aria-label="新建团队"
-              title="新建团队"
-              disabled={!live}
-              onClick={() => { setRailGroupsAnchor(null); setGroupDialog({}); }}
-            >
-              <IconPlus />
-            </button>
-          </header>
-          <div className="nav-rail-groups-list">
-            {allGroups.length ? allGroups.map((entry) => renderGroupRow(entry, true)) : (
-              <div className="nav-rail-groups-empty">
-                <p>还没有团队</p>
-                <button type="button" className="add-ws-toggle" disabled={!live} onClick={() => { setRailGroupsAnchor(null); setGroupDialog({}); }}>
-                  + 新建团队
-                </button>
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
-    </>;
-    if (!avatars.length) {
-      return <>
-        {railGroupsTrigger}
-        {entityOverlays}
-      </>;
-    }
     const clearDrawerTimer = () => {
       if (drawerTimer.current !== null) { window.clearTimeout(drawerTimer.current); drawerTimer.current = null; }
     };
-    const openDrawer = () => {
-      if (railMode !== "drawer" || context || edit) return;
+    const openDrawer = (contactsOpen: boolean) => {
+      if (contactsOpen || railMode !== "drawer" || context || edit || document.documentElement.hasAttribute("data-drag-bot")) return;
       clearDrawerTimer();
       const box = railListRef.current;
       if (!box) return;
@@ -511,159 +409,190 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       clearDrawerTimer();
       drawerTimer.current = window.setTimeout(() => { drawerTimer.current = null; setDrawerBox(null); }, 90);
     };
-    const railItems = avatars.map((row) => {
-      const { bot, status, statusDetail, unreadLabel, suggestion } = row;
-      const state: SidebarStatus = bot.enabled ? status : "paused";
-      const ringBg = botStatusRingBackground(statusDetail.segments, bs, bot.enabled, !!unreadLabel);
-      const multiTip = bot.enabled && statusDetail.total > 1
-        ? statusDetail.entries.map(({ status: st, count }) => `${count} ${statusLabels[st]}`).join(" · ")
-        : state === "unread" && unreadLabel ? unreadLabel : statusLabels[state];
-      const hasWorking = bot.enabled && statusDetail.segments.includes("working");
-      const primaryCol = !bot.enabled || state === "idle" || state === "paused" ? "var(--text-faint)" : state === "unread" ? bs.colors.unread : bs.colors[state];
-      const glowFilter = bot.enabled && state !== "idle" && state !== "paused" ? botStatusGlowFilter(bs.glow, primaryCol) : undefined;
-      const ringBloom = bot.enabled && state !== "idle" && state !== "paused" ? botStatusRingBloom(bs.glow) : {};
-      const tall = bs.style === "pill" || bs.style === "dots";
-      const ringSize = 24 + (bs.gap + bs.thickness) * 2;
-      const ringMask = `radial-gradient(farthest-side, transparent calc(100% - ${bs.thickness + 0.3}px), #000 calc(100% - ${bs.thickness}px))`;
-      const humanCount = statusDetail.entries.filter(({ status: st }) => st === "help" || st === "review" || st === "archivable").reduce((n, e) => n + e.count, 0);
-      const autoCount = statusDetail.total - humanCount;
-      const animAttr = hasWorking ? (bs.workingAnim !== "none" ? bs.workingAnim : undefined) : (state === "help" && bs.helpPulse ? "pulse" : undefined);
-      const active = nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId);
-      const badgeVisual = <>
-        {bs.style === "ring" && ringBg && <span className="bot-status-ring-glow" aria-hidden="true">
-          {ringBg !== "paused" && ringBloom.bloom && <span className="bot-status-ring-bloom"
-            data-anim={animAttr}
-            style={{ width: ringSize, height: ringSize, background: ringBg, WebkitMask: ringMask, mask: ringMask, ...ringBloom.bloom }} />}
-          <span className="bot-status-ring"
-            data-anim={animAttr}
-            data-paused={!bot.enabled || undefined}
-            style={ringBg === "paused" ? { width: ringSize, height: ringSize } : { width: ringSize, height: ringSize, background: ringBg, WebkitMask: ringMask, mask: ringMask, filter: ringBloom.coreFilter }} />
-        </span>}
-        {bs.style === "badge" && bot.enabled && state !== "idle" && <>
-          <span className="bot-rail-badge" aria-hidden="true" data-anim={hasWorking && bs.workingAnim === "pulse" ? "pulse" : state === "help" && bs.helpPulse ? "pulse" : undefined} style={{ background: primaryCol, filter: glowFilter }} />
-          {statusDetail.entries.length > 1 && <span className="bot-rail-sats" aria-hidden="true">{statusDetail.entries.slice(1, 3).map((e) => <i key={e.status} style={{ background: bs.colors[e.status] }} />)}</span>}
-        </>}
-        {bs.style === "split" && state !== "idle" && <>
-          {bot.enabled && humanCount > 0 && <span className="bot-rail-split-h" aria-hidden="true" data-anim={state === "help" && bs.helpPulse ? "pulse" : undefined} style={{ background: primaryCol, filter: glowFilter }}>{humanCount}</span>}
-          {bot.enabled && autoCount > 0 && <span className="bot-rail-split-a" aria-hidden="true" data-anim={hasWorking && bs.workingAnim === "spin" ? "spin" : undefined} style={{ borderColor: hasWorking ? bs.colors.working : bs.colors.queued }} />}
-        </>}
-        {bs.style === "bar" && state !== "idle" && <span className="bot-rail-bars" aria-hidden="true" style={{ filter: glowFilter }}>
-          {(!bot.enabled ? [{ c: "var(--text-faint)", h: 6 }] : statusDetail.entries.length ? statusDetail.entries.slice(0, 4).map((e, i) => ({ c: bs.colors[e.status], h: i === 0 ? 10 : 5 })) : [{ c: primaryCol, h: 8 }]).map((g, i) => (
-            <i key={i} style={{ width: Math.max(2, Math.round(bs.thickness)), height: g.h, background: g.c }} />
-          ))}
-        </span>}
-        {bs.style === "dock" && state !== "idle" && <span className="bot-rail-dock" aria-hidden="true" data-anim={animAttr} style={{ height: Math.max(2, bs.thickness), filter: glowFilter }}>
-          {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
-        </span>}
-        <span className="bot-avatar-frame" data-frame={bs.frame} data-active={bot.enabled && state !== "idle" ? "true" : undefined}
-          style={bot.enabled && state !== "idle" ? ({ "--bot-frame-accent": primaryCol } as CSSProperties) : undefined}>
-          <BotAvatar botId={null} name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
-        </span>
-        {bs.style === "dots" && state !== "idle" && <span className="bot-rail-dots" aria-hidden="true">
-          {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
-        </span>}
-        {bs.style === "pill" && state !== "idle" && <span className="bot-rail-pill" aria-hidden="true" style={{ color: primaryCol, background: `color-mix(in srgb, ${primaryCol} 18%, transparent)` }}>
-          {!bot.enabled ? "暂停" : (statusDetail.total > 1 ? `${BOT_SHORT_LABELS[state]}+${statusDetail.total - 1}` : BOT_SHORT_LABELS[state])}
-        </span>}
-        {unreadLabel && !(bs.style === "split" && humanCount > 0) && <span className="nav-rail-dot attention" aria-label={unreadLabel} style={{ background: bs.colors.unread }} />}
-        {suggestion && <span className="bot-suggestion-ring" aria-label={`${suggestion.count} 条建议`}><IconSparkle /></span>}
-      </>;
-      return { bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual };
-    });
-    if (railMode !== "drawer") {
+    const entries = [
+      ...allGroups.map(({ group, members }) => ({
+        entity: { kind: "group" as const, item: group }, members, active: nav.groupId === group.id,
+        unread: unreadGroups.some(g => g.id === group.id), stamp: group.latestMessageAt ?? "",
+        detail: `团队 · ${members.length} 名成员`,
+      })),
+      ...avatars.map(({ bot, stamp, unreadLabel }) => ({
+        entity: { kind: "bot" as const, item: bot }, active: nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId),
+        unread: !!unreadLabel || unread.has("bot:" + bot.id), stamp, detail: bot.enabled ? bot.purpose || "机器人" : "已暂停",
+      })),
+    ];
+    // 团队成员可能未设为常用，或已在个人列表中隐藏暂停的机器人。
+    const avatarsById = new Map(rows.map(row => [row.bot.id, row]));
+    const railItem = (id: string): RailBotEntry => {
+        const row = avatarsById.get(id)!;
+        const { bot, status, statusDetail, suggestion } = row;
+        const unreadLabel = row.unreadLabel || (unread.has("bot:" + bot.id) ? "标记未读" : "");
+        const state: SidebarStatus = bot.enabled ? status : "paused";
+        const ringBg = botStatusRingBackground(statusDetail.segments, bs, bot.enabled, !!unreadLabel);
+        const multiTip = bot.enabled && statusDetail.total > 1
+          ? statusDetail.entries.map(({ status: st, count }) => `${count} ${statusLabels[st]}`).join(" · ")
+          : state === "unread" && unreadLabel ? unreadLabel : statusLabels[state];
+        const hasWorking = bot.enabled && statusDetail.segments.includes("working");
+        const primaryCol = !bot.enabled || state === "idle" || state === "paused" ? "var(--text-faint)" : state === "unread" ? bs.colors.unread : bs.colors[state];
+        const glowFilter = bot.enabled && state !== "idle" && state !== "paused" ? botStatusGlowFilter(bs.glow, primaryCol) : undefined;
+        const ringBloom = bot.enabled && state !== "idle" && state !== "paused" ? botStatusRingBloom(bs.glow) : {};
+        const tall = bs.style === "pill" || bs.style === "dots";
+        const ringSize = 24 + (bs.gap + bs.thickness) * 2;
+        const ringMask = `radial-gradient(farthest-side, transparent calc(100% - ${bs.thickness + 0.3}px), #000 calc(100% - ${bs.thickness}px))`;
+        const humanCount = statusDetail.entries.filter(({ status: st }) => st === "help" || st === "review" || st === "archivable").reduce((n, e) => n + e.count, 0);
+        const autoCount = statusDetail.total - humanCount;
+        const animAttr = hasWorking ? (bs.workingAnim !== "none" ? bs.workingAnim : undefined) : (state === "help" && bs.helpPulse ? "pulse" : undefined);
+        const active = nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId);
+        const badgeVisual = <>
+          {bs.style === "ring" && ringBg && <span className="bot-status-ring-glow" aria-hidden="true">
+            {ringBg !== "paused" && ringBloom.bloom && <span className="bot-status-ring-bloom"
+              data-anim={animAttr}
+              style={{ width: ringSize, height: ringSize, background: ringBg, WebkitMask: ringMask, mask: ringMask, ...ringBloom.bloom }} />}
+            <span className="bot-status-ring"
+              data-anim={animAttr}
+              data-paused={!bot.enabled || undefined}
+              style={ringBg === "paused" ? { width: ringSize, height: ringSize } : { width: ringSize, height: ringSize, background: ringBg, WebkitMask: ringMask, mask: ringMask, filter: ringBloom.coreFilter }} />
+          </span>}
+          {bs.style === "badge" && bot.enabled && state !== "idle" && <>
+            <span className="bot-rail-badge" aria-hidden="true" data-anim={hasWorking && bs.workingAnim === "pulse" ? "pulse" : state === "help" && bs.helpPulse ? "pulse" : undefined} style={{ background: primaryCol, filter: glowFilter }} />
+            {statusDetail.entries.length > 1 && <span className="bot-rail-sats" aria-hidden="true">{statusDetail.entries.slice(1, 3).map((e) => <i key={e.status} style={{ background: bs.colors[e.status] }} />)}</span>}
+          </>}
+          {bs.style === "split" && state !== "idle" && <>
+            {bot.enabled && humanCount > 0 && <span className="bot-rail-split-h" aria-hidden="true" data-anim={state === "help" && bs.helpPulse ? "pulse" : undefined} style={{ background: primaryCol, filter: glowFilter }}>{humanCount}</span>}
+            {bot.enabled && autoCount > 0 && <span className="bot-rail-split-a" aria-hidden="true" data-anim={hasWorking && bs.workingAnim === "spin" ? "spin" : undefined} style={{ borderColor: hasWorking ? bs.colors.working : bs.colors.queued }} />}
+          </>}
+          {bs.style === "bar" && state !== "idle" && <span className="bot-rail-bars" aria-hidden="true" style={{ filter: glowFilter }}>
+            {(!bot.enabled ? [{ c: "var(--text-faint)", h: 6 }] : statusDetail.entries.length ? statusDetail.entries.slice(0, 4).map((e, i) => ({ c: bs.colors[e.status], h: i === 0 ? 10 : 5 })) : [{ c: primaryCol, h: 8 }]).map((g, i) => (
+              <i key={i} style={{ width: Math.max(2, Math.round(bs.thickness)), height: g.h, background: g.c }} />
+            ))}
+          </span>}
+          {bs.style === "dock" && state !== "idle" && <span className="bot-rail-dock" aria-hidden="true" data-anim={animAttr} style={{ height: Math.max(2, bs.thickness), filter: glowFilter }}>
+            {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
+          </span>}
+          <span className="bot-avatar-frame" data-frame={bs.frame} data-active={bot.enabled && state !== "idle" ? "true" : undefined}
+            style={bot.enabled && state !== "idle" ? ({ "--bot-frame-accent": primaryCol } as CSSProperties) : undefined}>
+            <BotAvatar botId={null} name={bot.name} avatar={bot.avatar} size={tall || bs.style === "dock" ? 20 : 22} />
+          </span>
+          {bs.style === "dots" && state !== "idle" && <span className="bot-rail-dots" aria-hidden="true">
+            {(!bot.enabled ? ["var(--text-faint)"] : statusDetail.segments.length ? statusDetail.segments.slice(0, 4).map((st) => bs.colors[st]) : [primaryCol]).map((c, i) => <i key={i} style={{ background: c }} />)}
+          </span>}
+          {bs.style === "pill" && state !== "idle" && <span className="bot-rail-pill" aria-hidden="true" style={{ color: primaryCol, background: `color-mix(in srgb, ${primaryCol} 18%, transparent)` }}>
+            {!bot.enabled ? "暂停" : (statusDetail.total > 1 ? `${BOT_SHORT_LABELS[state]}+${statusDetail.total - 1}` : BOT_SHORT_LABELS[state])}
+          </span>}
+          {unreadLabel && !(bs.style === "split" && humanCount > 0) && <span className="nav-rail-dot attention" aria-label={unreadLabel} style={{ background: bs.colors.unread }} />}
+          {suggestion && <span className="bot-suggestion-ring" aria-label={`${suggestion.count} 条建议`}><IconSparkle /></span>}
+        </>;
+        return { bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual };
+    };
+    const renderFavorites = (ids: string[], contactsOpen: boolean, onContext: (event: MouseEvent<HTMLElement>, bot: StudioBot) => void) => {
+      const railItems = ids.map(railItem);
+      if (railMode !== "drawer") {
+        return <>
+          <BotRailOrbit
+            railItems={railItems}
+            folders={[]}
+            railMode={railMode}
+            orbitStyle={bs.orbitStyle}
+            botStyleVars={botStyleVars}
+            hasOverlay={!!(context || folderContext || edit || folderDialog || groupDialog || contactsOpen)}
+            botDropProps={bot => botSource(bot)}
+            onOpenBot={openHome}
+            onBotContextMenu={onContext}
+            onFolderContextMenu={rightClickFolder}
+            onDropToFolder={dropIntoFolder}
+            onEjectFromFolder={ejectFromFolder}
+          />
+        </>;
+      }
       return <>
-        {railGroupsTrigger}
-        <BotRailOrbit
-          railItems={railItems as RailBotEntry[]}
-          folders={botFolders.folders}
-          railMode={railMode}
-          orbitStyle={bs.orbitStyle}
-          botStyleVars={botStyleVars}
-          hasOverlay={!!(context || folderContext || edit || folderDialog || groupDialog || railGroupsAnchor)}
-          botDropProps={(bot) => partner(bot)}
-          onOpenBot={openHome}
-          onBotContextMenu={(event, bot) => rightClick(event, { kind: "bot", item: bot })}
-          onFolderContextMenu={rightClickFolder}
-          onDropToFolder={dropIntoFolder}
-          onEjectFromFolder={ejectFromFolder}
-        />
-        {entityOverlays}
-      </>;
-    }
-    return <>
-      {railGroupsTrigger}
-      <div
-        ref={railListRef}
-        className="nav-rail-bots"
-        role="group"
-        aria-label="机器人聊天"
-        data-rail-name={railMode}
-        style={botStyleVars}
-        onMouseEnter={openDrawer}
-        onMouseLeave={scheduleCloseDrawer}
-      >
-        {railItems.map(({ bot, state, tall, active, badgeVisual }) => (
-          <button
-            type="button"
-            key={bot.id}
-            data-bot-id={bot.id}
-            {...partner(bot)} {...(bot.enabled ? botSource(bot) : {})}
-            className={`nav-rail-btn${tall ? " is-bot-tall" : ""}`}
-            aria-label={bot.name}
-            onContextMenu={(event) => rightClick(event, { kind: "bot", item: bot })}
-            data-state={state}
-            data-paused={!bot.enabled || undefined}
-            aria-current={active || undefined}
-            onClick={() => openHome(bot.id)}
-          >
-            {badgeVisual}
-          </button>
-        ))}
-      </div>
-      {drawerBox && createPortal(
         <div
-          ref={drawerRef}
-          className="nav-rail-bots nav-rail-bots-drawer"
+          ref={railListRef}
+          className="nav-rail-bots"
           role="group"
-          aria-label="机器人快捷抽屉"
-          style={{ ...botStyleVars, left: drawerBox.left, top: drawerBox.top, maxHeight: drawerBox.height }}
-          onMouseEnter={clearDrawerTimer}
+          aria-label="机器人聊天"
+          data-rail-name={railMode}
+          style={botStyleVars}
+          onMouseEnter={() => openDrawer(contactsOpen)}
           onMouseLeave={scheduleCloseDrawer}
-          onKeyDown={(e) => { if (e.key === "Escape") setDrawerBox(null); }}
         >
-          {railItems.map(({ bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual }) => (
+          {railItems.map(({ bot, state, tall, active, badgeVisual }) => (
             <button
               type="button"
               key={bot.id}
-              className={`nav-rail-drawer-row${tall ? " is-bot-tall" : ""}`}
-              {...partner(bot)} {...(bot.enabled ? botSource(bot) : {})}
+              data-bot-id={bot.id}
+              {...botSource(bot)}
+              className={`nav-rail-btn${tall ? " is-bot-tall" : ""}`}
+              aria-label={bot.name}
+              onContextMenu={event => onContext(event, bot)}
               data-state={state}
               data-paused={!bot.enabled || undefined}
               aria-current={active || undefined}
-              onContextMenu={(event) => rightClick(event, { kind: "bot", item: bot })}
-              onClick={() => { setDrawerBox(null); openHome(bot.id); }}
+              onClick={() => openHome(bot.id)}
             >
-              <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual}</span>
-              <span className="nav-rail-drawer-copy">
-                <span className="nav-rail-drawer-top">
-                  <strong className="nav-rail-drawer-name">{bot.name}</strong>
-                  {suggestion && <span className="bot-suggestion-meta"><IconSparkle />{suggestion.count}</span>}
-                  {suggestion && (state !== "idle" || !bot.enabled) && (
-                    <span className="nav-rail-drawer-state" style={{ color: primaryCol }}>{!bot.enabled ? "已暂停" : multiTip}</span>
-                  )}
-                </span>
-                {suggestion
-                  ? <span className="nav-rail-drawer-sug"><IconSparkle /><span>{suggestion.latestTitle}</span></span>
-                  : <span className="nav-rail-drawer-meta" style={state !== "idle" || !bot.enabled ? { color: primaryCol } : undefined}>
-                      {multiTip}{unreadLabel && state !== "unread" ? " · " + unreadLabel : ""}
-                    </span>}
-              </span>
+              {badgeVisual}
             </button>
           ))}
-        </div>,
-        document.body,
-      )}
+        </div>
+        {drawerBox && !contactsOpen && createPortal(
+          <div
+            ref={drawerRef}
+            className="nav-rail-bots nav-rail-bots-drawer"
+            role="group"
+            aria-label="机器人快捷抽屉"
+            style={{ ...botStyleVars, left: drawerBox.left, top: drawerBox.top, maxHeight: drawerBox.height }}
+            onMouseEnter={clearDrawerTimer}
+            onMouseLeave={scheduleCloseDrawer}
+            onKeyDown={(e) => { if (e.key === "Escape") setDrawerBox(null); }}
+          >
+            {railItems.map(({ bot, state, multiTip, unreadLabel, suggestion, primaryCol, tall, active, badgeVisual }) => (
+              <button
+                type="button"
+                key={bot.id}
+                className={`nav-rail-drawer-row${tall ? " is-bot-tall" : ""}`}
+                data-bot-id={bot.id}
+                {...botSource(bot)}
+                data-state={state}
+                data-paused={!bot.enabled || undefined}
+                aria-current={active || undefined}
+                onContextMenu={event => onContext(event, bot)}
+                onClick={() => { setDrawerBox(null); openHome(bot.id); }}
+              >
+                <span className={`nav-rail-drawer-av${tall ? " is-bot-tall" : ""}`}>{badgeVisual}</span>
+                <span className="nav-rail-drawer-copy">
+                  <span className="nav-rail-drawer-top">
+                    <strong className="nav-rail-drawer-name">{bot.name}</strong>
+                    {suggestion && <span className="bot-suggestion-meta"><IconSparkle />{suggestion.count}</span>}
+                    {suggestion && (state !== "idle" || !bot.enabled) && (
+                      <span className="nav-rail-drawer-state" style={{ color: primaryCol }}>{!bot.enabled ? "已暂停" : multiTip}</span>
+                    )}
+                  </span>
+                  {suggestion
+                    ? <span className="nav-rail-drawer-sug"><IconSparkle /><span>{suggestion.latestTitle}</span></span>
+                    : <span className="nav-rail-drawer-meta" style={state !== "idle" || !bot.enabled ? { color: primaryCol } : undefined}>
+                        {multiTip}{unreadLabel && state !== "unread" ? " · " + unreadLabel : ""}
+                      </span>}
+                </span>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+      </>;
+    };
+    return <>
+      <BotContacts entries={entries} folders={botFolders.folders} live={live} actions={entityActions}
+        orbit={{ style: bs.orbitStyle, vars: botStyleVars, item: railItem, context: (event, bot) => rightClick(event, { kind: "bot", item: bot }) }}
+        overlay={!!(context || folderContext || edit || folderDialog || groupDialog || creation)}
+        openBot={openHome} openGroup={group => { clearGroup(group); nav.open({ groupId: group.id }); }}
+        onFolderMenu={rightClickFolder} moveFolder={(id, folder) => folder ? dropIntoFolder(id, folder) : ejectFromFolder(id)}
+        create={[
+          { label: "新建机器人", run: () => setCreation("blank") },
+          { label: "新建团队", run: () => setGroupDialog({}) },
+          { label: "新建文件夹", run: () => setFolderDialog({ mode: "create" }) },
+          { label: "浏览模板", run: () => setCreation("templates") },
+          { label: "导入机器人…", run: () => setCreation("import") },
+        ]}>{renderFavorites}</BotContacts>
       {entityOverlays}
+      {creationDialog}
     </>;
   }
 
@@ -883,10 +812,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       onFilter={(key) => { const next = { ...filters, [key]: !filters[key] }; setFilters(next); writeStoredJson(FILTER_KEY, next); }}
       onCreate={setCreation} onCreateFolder={() => setFolderDialog({ mode: "create" })} onWorkbench={() => nav.open()} onSettings={nav.openSettings} />}
     {entityOverlays}
-    {creation && <BotCreation entry={creation} link={link} bots={bots} profiles={profiles} workspaces={workspaces}
-      onClose={() => setCreation(undefined)}
-      onBot={(bot) => { setCreation(undefined); setQuery(""); nav.open({ botId: bot.id }); }}
-      onGroup={(group) => { setQuery(""); nav.open({ groupId: group.id }); }} />}
+    {creationDialog}
   </section>
   </>;
 }

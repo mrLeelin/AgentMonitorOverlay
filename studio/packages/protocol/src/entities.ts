@@ -304,7 +304,7 @@ export interface Session {
   cwd?: string;
   title: string;
   status: SessionStatus;
-  /** The current or last native turn handles an @Bot message or its reply. */
+  /** The current or last native turn handles a team message, an @Bot message or its reply. */
   botConversation?: true;
   /** Historical attribution; only the current term's designated session may manage. */
   botLeadTerm?: BotLeadAttribution;

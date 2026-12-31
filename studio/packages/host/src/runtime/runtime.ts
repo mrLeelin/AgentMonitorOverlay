@@ -120,6 +120,7 @@ export interface RuntimeEvents {
 }
 
 export interface ReplyOnlyInput {
+  images?: readonly Attachment[];
   profileId: Id;
   options: Pick<SessionOptions, "model" | "effort">;
   cwd: string;

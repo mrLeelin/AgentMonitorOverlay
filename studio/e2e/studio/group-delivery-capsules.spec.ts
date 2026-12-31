@@ -94,6 +94,34 @@ test("group deliveries stay in the private timeline as chat continues and each o
     expect(await posts()).toHaveLength(2);
     await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 12000 });
     await screenshot(app, "studio", "delivery-group-two", page);
+    const related = room.getByRole("region", { name:"关联任务" });
+    await related.getByRole("button",{ name:"查看全部" }).click();
+    const search = related.getByRole("searchbox");
+    for (const [index, job] of jobs.entries()) {
+      await search.fill(job.title);
+      const row = related.locator(".group-task-row");
+      await expect(row).toHaveCount(1);
+      await expect(row.locator("summary")).toContainText(leads[index]!.name);
+      await expect(row.locator("summary .bot-avatar")).toHaveCount(1);
+      await expect(row.locator("summary strong")).toHaveText(job.title);
+      await expect(row.locator(".group-task-owner > span").last()).toHaveText("商城体验");
+      await expect(row.locator(".group-task-status .lucide-clock3")).toHaveCount(1);
+      await expect(row.locator(".group-task-status")).toHaveText("等你验收");
+      expect(await row.locator("summary .bot-avatar").evaluate(el=>getComputedStyle(el).getPropertyValue("--avatar-hue").trim())).toBe(["307","330"][index]);
+      await row.locator("summary").click();
+      await expect(row.locator(".group-task-report")).toContainText(job.summary);
+      await expect(row.getByRole("button",{name:"查看任务"})).toBeVisible();
+      await screenshot(app, "studio", "conversation-look/task-" + index, page);
+      await row.getByRole("button",{name:"查看交付"}).click();
+      const review = page.getByTestId("root-delivery-review-dialog");
+      await expect(review).toContainText(job.summary);
+      await expect(review).not.toContainText(jobs[1-index]!.summary);
+      await page.keyboard.press("Escape");
+      await expect(review).toHaveCount(0);
+      await row.locator("summary").click();
+    }
+    await search.fill("");
+    await related.getByRole("button",{ name:"收起列表" }).click();
     const follow = "我先看一下，稍后回复。";
     const input = room.getByRole("textbox", { name: "团队消息" });
     await room.getByRole("button", { name: /^回复对象：/ }).click();
@@ -133,6 +161,13 @@ test("group deliveries stay in the private timeline as chat continues and each o
     await resultIn(studio, roots[1]!, "submitted", 15000);
     await expect(inbox).toContainText("1");
     await expect(counts).toHaveText(["2", "1", "1"]);
+    await related.getByRole("button",{ name:"查看全部" }).click();
+    await related.getByRole("button",{ name:"待验收", exact:true }).click();
+    await expect(related.locator("summary").first()).toContainText(jobs[1]!.title);
+    await related.getByRole("button",{ name:"已验收", exact:true }).click();
+    await expect(related.locator("summary").first()).toContainText(jobs[0]!.title);
+    await expect(related.locator(".group-task-status .lucide-circle-check")).toHaveCount(1);
+    await screenshot(app,"studio","conversation-look/accepted",page);
     await (await app.browserWindow(page)).evaluate(win => {
       win.setMinimumSize(540, 480);
       win.setContentSize(700, 720);

@@ -91,7 +91,7 @@ export async function codexReplyOnly(client: CodexRpcClient, profile: ModelProfi
     if (signal.aborted) onAbort();
     else void client.request("turn/start", {
       threadId: thread.id, approvalPolicy: "never", sandboxPolicy: { type: "readOnly", networkAccess: false },
-      input: [{ type: "text", text: input.text, text_elements: [] }],
+      input: [{ type: "text", text: input.text, text_elements: [] }, ...(input.images ?? []).map(({ path }) => ({ type: "localImage" as const, path }))],
     })
       .then(({ turn }) => { turnId ??= turn.id; }, reject);
     return await completed;

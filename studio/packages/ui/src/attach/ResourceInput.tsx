@@ -227,11 +227,13 @@ export function ResourceInput(props: ResourceInputProps) {
             span.dataset.botSettings = bot.id;
             if (latest.current.dropBot) span.dataset.botSource = "";
             span.contentEditable = "false";
-            span.tabIndex = 0;
-            span.setAttribute("role", "button");
-            span.setAttribute("aria-haspopup", "menu");
-            span.setAttribute("aria-label", `${name}，发送设置`);
-            span.title = "点击更改发送方式或聊天";
+            if (latest.current.onBotSettings) {
+              span.tabIndex = 0;
+              span.setAttribute("role", "button");
+              span.setAttribute("aria-haspopup", "menu");
+              span.setAttribute("aria-label", `${name}，发送设置`);
+              span.title = "点击更改发送方式或聊天";
+            }
             const avatar = document.createElement("span");
             avatar.className = "bot-avatar";
             avatar.title = `打开${name}的机器人工位`;
@@ -262,7 +264,7 @@ export function ResourceInput(props: ResourceInputProps) {
               image.src = src;
               avatar.replaceChildren(image);
             }
-            span.replaceChildren(avatar, document.createTextNode(name));
+            span.replaceChildren(avatar, document.createTextNode(latest.current.onBotSettings ? name : "@" + name));
           }
           fragment.append(span);
           at += name.length + 1;
@@ -454,7 +456,7 @@ export function ResourceInput(props: ResourceInputProps) {
     const el = root.current;
     if (!el || composing.current) return;
     // Editable skill spans must be redrawn as names change, including punctuation typed at their boundary.
-    const nextSignature = JSON.stringify([props.resources, props.mentions, props.mentionKinds, props.routingIds, props.botMentions, !!props.dropBot, props.skills, props.skills?.length ? props.value : null]);
+    const nextSignature = JSON.stringify([props.resources, props.mentions, props.mentionKinds, props.routingIds, props.botMentions, !!props.onBotSettings, !!props.dropBot, props.skills, props.skills?.length ? props.value : null]);
     const current = readNode(el);
     const focused = document.activeElement === el;
     let selection = restoreOnFocus.current && !focused ? held.current : selectionAt(el, held.current);

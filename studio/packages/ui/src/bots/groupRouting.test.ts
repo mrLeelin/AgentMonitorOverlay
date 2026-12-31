@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { DEFAULT_BOT_PREFERENCES, type StudioBot } from "@amo-studio/protocol";
 import { canDiscuss, groupReplyRoute, groupReplyTargets, inferCoordination, projectAllows, suggestedMode } from "./groupRouting.js";
+import { groupInvitation, invitationOptions } from "./groupInvitations.js";
 
 it("uses the summary recommendation only for automatic planning and never upgrades a discussion", () => {
   const recommendation = "建议方式：接力\n先处理，再检查。";
@@ -25,6 +26,27 @@ const members = [bot("a", "审核员"), bot("b", "审核员2"), bot("c", "Build 
 
 const auto = { project: false, ownerId: "b", workEnabled: true, method: "auto", mode: "auto",
   profiles: [{ id: "mock", label: "测试", runtime: "codex", provider: null, model: null }] } as const;
+
+it("keeps everyone local and checks the final deduplicated invitation before sending", () => {
+  const guests = Array.from({ length: 6 }, (_, index) => bot("g" + index, "顾问" + index));
+  const bots = [...members, ...guests];
+  const group = { id: "group", name: "评审组", memberIds: guests.map(guest => guest.id) };
+  const picks = new Map([["团队·评审组", { kind: "team" as const, id: group.id, botIds: group.memberIds }]]);
+  const resolve = (message: string) => groupInvitation(message, picks, members, bots, [group], auto.profiles);
+  expect(resolve("@everyone 讨论")).toBeUndefined();
+  expect(resolve("@everyone @顾问1")?.invite.botIds).toEqual(["a", "b", "c", "g1"]);
+  expect(resolve("@团队·评审组 @顾问1")).toMatchObject({ issue: "", invite: { botIds: group.memberIds } });
+  expect(resolve("@团队·评审组 @审核员")?.issue).toContain("最多邀请 6 人");
+  expect(resolve("@顾问10")).toBeUndefined();
+});
+
+it("does not redirect a saved guest mention to a replacement with the same name", () => {
+  const saved = new Map([["外援", { kind: "bot" as const, id: "former", guest: true }]]);
+  const replacement = bot("new", "外援");
+  expect(groupInvitation("@外援", saved, members, [...members, replacement], [], auto.profiles)?.issue).toContain("已变化");
+  const project = { id: "p", name: "测试", allowedBotIds: ["new"] };
+  expect(invitationOptions([...members, replacement], [], auto.profiles, project).map(o => o.id)).toEqual(["new"]);
+});
 
 it("delegates recipient selection even without a routing keyword and never broadcasts a suggestion", () => {
   expect(groupReplyRoute("增加进入战斗的 Timeline，UI 不像游戏。", members, auto)).toMatchObject({ organize: "discuss", targets: [] });

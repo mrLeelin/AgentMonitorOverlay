@@ -32,7 +32,7 @@ export const botsView: ViewDef<"bots"> = {
     const openChat = (taskId: string, sessionId?: string, botId?: string) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { ...view, ...(botId ? { botId } : {}) }, ...(botId ? { botWorkspace: botId } : {}), nav: Date.now() });
     if (view.chat && view.botId) return <BotConversationStart key={`${view.botId}:${view.chat}:${view.nav ?? 0}`} link={link} botId={view.botId}
       state={state} mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} onOpenTask={openChat} />;
-    return view.groupId ? <BotGroupPage link={link} workEnabled={!context.disabled.includes("botGroupWork")} profiles={state.profiles} tasks={state.tasks} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
+    return view.groupId ? <BotGroupPage link={link} workEnabled={!context.disabled.includes("botGroupWork")} state={state} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
       : <BotTeamOverview context={context} botId={view.botId} />;
   },
 };

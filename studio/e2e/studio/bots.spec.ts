@@ -45,7 +45,7 @@ test("collapsed rail avatars open the corresponding main chat below the merged t
     await expect(page.getByTestId("bot-workspace")).toBeVisible();
     await expect(chat).toHaveText(name);
     await expect(chat.locator("img")).toHaveAttribute("src", new RegExp(mascot + ".*\\.svg$"));
-    await expect(page.locator(".bot-workspace-chat-row").filter({ hasText: "主聊天" })).toHaveAttribute("aria-current", "true");
+    await expect(page.locator(".bot-workspace-chat-row").filter({ hasText: /^主聊天/ })).toHaveAttribute("aria-current", "true");
     await expect(page.getByTestId("bot-action")).toHaveCount(0);
   }
 });
@@ -680,6 +680,45 @@ test("Bot settings explain a fixed effort and let the user choose another model"
   await expect(picker.getByRole("slider")).toBeEnabled();
 });
 
+test("new mascot choices persist in contacts and the collapsed rail after reload", async () => {
+  studio = await launchStudio();
+  const { page, app, api } = studio;
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const settings = page.getByTestId("studio-bots-settings");
+  const inputs = [["小海獭", "检查排版", "M201"], ["芽芽号", "整理任务", "M209"]] as const;
+  for (const [name, purpose, id] of inputs) {
+    await settings.getByRole("button", { name: "新建机器人" }).click();
+    const dialog = page.getByRole("dialog", { name: "新建机器人" });
+    await dialog.getByLabel("名称", { exact: true }).fill(name);
+    await dialog.getByLabel("职责", { exact: true }).fill(purpose);
+    await dialog.getByRole("button", { name: "选择形象" }).click();
+    await dialog.getByRole("radio", { name: "形象 " + id, exact: true }).click();
+    await expect(dialog.getByTestId("bot-avatar-preview").locator("img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+    await dialog.getByRole("button", { name: "创建", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(settings.getByRole("button", { name, exact: true }).locator("img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+  }
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "返回看板", exact: true }).click();
+  await page.getByTestId("nav-collapse").click();
+  await page.reload();
+  const saved = await api<StudioBot[]>("GET", "/api/bots");
+  for (const [name, purpose, id] of inputs) {
+    expect(saved.find(b => b.name === name)).toMatchObject({ avatar: "mascot:" + id, purpose });
+    await expect(page.locator(".nav-rail-bots").getByRole("button", { name, exact: true }).locator("img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+  }
+  await page.getByTestId("nav-rail-contacts").click();
+  const panel = page.getByRole("dialog", { name: "通讯录" });
+  for (const [name, purpose, id] of inputs) {
+    const row = panel.getByRole("button", { name, exact: true });
+    await expect(row).toContainText(purpose);
+    await expect(row.locator("img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+  }
+  await screenshot(app, "studio", "avatar-new-contacts", page);
+});
+
 test("settings reveals the created Bot even when the roster request fails", async () => {
   studio = await launchStudio();
   const { page, app, api } = studio;
@@ -753,7 +792,21 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(avatarPreview.locator(".bot-avatar img")).toHaveAttribute("src", /\.(svg|webp)$/);
   await avatarPreview.getByRole("button", { name: "选择形象" }).click();
   const mascots = create.getByRole("radiogroup", { name: "形象" });
-  await expect(mascots.getByRole("radio")).toHaveCount(49);
+  await expect(mascots.getByRole("radio")).toHaveCount(65);
+  for (let i = 0; i < 16; i++) {
+    const id = "M" + (201 + i);
+    const option = mascots.getByRole("radio").nth(i);
+    await expect(option).toHaveAccessibleName("形象 " + id);
+    await expect(option.locator("img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+    await expect.poll(() => option.locator("img").evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([128, 128]);
+  }
+  for (const id of ["M201", "M209", "M216"]) {
+    const option = mascots.getByRole("radio", { name: "形象 " + id, exact: true });
+    await option.click();
+    await expect(option).toHaveAttribute("aria-checked", "true");
+    await expect(avatarPreview.locator(".bot-avatar img")).toHaveAttribute("src", new RegExp(id + ".*\\.svg$"));
+    if (id === "M209") await screenshot(app, "studio", "avatar-new-picker", page);
+  }
   await mascots.getByRole("radio", { name: "形象 V101" }).click();
   await expect(avatarPreview.locator(".bot-avatar img")).toHaveAttribute("src", /V101.*\.webp$/);
   await expect.poll(() => avatarPreview.locator(".bot-avatar img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
@@ -1062,7 +1115,7 @@ test("group chat routes its default, explicit mentions and all-member replies in
   const reply = (name: string) => group.getByRole("button", { name: `回复对象：${name}` });
   const menu = page.getByRole("menu", { name: "谁来回复" });
   await expect(group.getByText("@everyone", { exact: true })).toBeVisible();
-  await expect(input).toHaveAttribute("aria-placeholder", "给团队发消息，输入 @ 可选成员");
+  await expect(input).toHaveAttribute("aria-placeholder", "给团队发消息，@ 成员或引用项目、任务，支持粘贴图片");
   await expect(group.getByRole("heading", { name: "团队成员" })).toBeVisible();
   await group.getByRole("button", { name: "关闭团队信息" }).click();
   await expect(group.getByRole("heading", { name: "团队成员" })).toBeHidden();
@@ -1096,7 +1149,9 @@ test("group chat routes its default, explicit mentions and all-member replies in
   await expect(input).toHaveText("");
   await group.getByRole("button", { name: "提及", exact: true }).click();
   const picks = group.getByRole("listbox", { name: "提及" });
-  await expect(picks.getByRole("option")).toHaveCount(3);
+  await expect(picks.locator('[role="option"][data-kind="bot"]')).toHaveCount(3);
+  await expect(picks.locator('[data-kind="session"]')).toContainText("先检查回归用例。");
+  await expect(picks.locator('[data-kind="find"]')).toContainText("找文件");
   await screenshot(app, "studio", "bots-group-mentions", page);
   await picks.getByRole("option", { name: /everyone/ }).click();
   await page.keyboard.insertText("分别检查同一份改动。");
@@ -1134,14 +1189,14 @@ test("group chat routes its default, explicit mentions and all-member replies in
   await groupRow.getByText("复核小组", { exact: true }).click();
   await expect(group).toBeVisible();
   await screenshot(app, "studio", "bot-groups-sidebar-dark", page);
-  // 折叠窄条里应保留独立的机器人团队入口和浮层
+  // 收起时从通讯录切到团队，成员仍在独立的机器人列表中。
   await page.getByRole("button", { name: "收起左栏" }).click();
-  const railGroupsBtn = page.getByTestId("nav-rail-groups");
-  await expect(railGroupsBtn).toHaveAccessibleName("机器人团队");
-  await expect(railGroupsBtn).toHaveAttribute("title", "机器人团队（1 个）");
+  const railGroupsBtn = page.getByTestId("nav-rail-contacts");
+  await expect(railGroupsBtn).toHaveAccessibleName("通讯录");
   await railGroupsBtn.click();
-  const railPopover = page.getByRole("dialog", { name: "机器人团队" });
-  await expect(railPopover.getByText("机器人团队 · 1", { exact: true })).toBeVisible();
+  const railPopover = page.getByRole("dialog", { name: "通讯录" });
+  await railPopover.getByRole("button", { name: "团队", exact: true }).click();
+  await expect(railPopover.getByText("团队 · 1", { exact: true })).toBeVisible();
   await expect(railPopover.getByRole("button", { name: "复核小组", exact: true })).toBeVisible();
   await screenshot(app, "studio", "bot-groups-rail-popover-dark", page);
   await page.keyboard.press("Escape");
@@ -1167,10 +1222,14 @@ test("group Bots see peer replies and ask another runtime to answer in the same 
       return { kind: "text", text: knowsPeer ? "能看到 Claude 刚才在群里发过消息。" : "看不到群聊记录。" };
     }
     if (req.lastUserText.includes(`${current}${asked}`)) {
-      if (req.afterToolOutput) return { kind: "text", text: "已经问过 Claude，他会在群里回复。" };
+      if (req.afterToolOutput && req.lastTool?.name.endsWith("bot_group_ask")) return { kind: "text", text: "已经问过 Claude，他会在群里回复。" };
       const requestId = /requestId 为 ([\da-f]{64})/.exec(req.lastUserText)?.[1];
-      if (requestId && req.lastUserText.includes(JSON.stringify({ botId: peerId, name: "Claude" }))) {
-        return defaultScript({ ...req, lastUserText: `[[mcp: bot_group_ask ${JSON.stringify({ requestId, botId: peerId, text: question })}]]` });
+      // “他”没有点名，当前消息只提供请求编号。先按该编号查询可转问的群成员。
+      if (requestId && !req.afterToolOutput) {
+        return defaultScript({ ...req, lastUserText: `[[mcp: bot_peers ${JSON.stringify({ requestId })}]]` });
+      }
+      if (requestId && req.lastTool?.name.endsWith("bot_peers") && req.lastTool.output.includes(peerId) && req.lastTool.output.includes("Claude")) {
+        return defaultScript({ ...req, afterToolOutput: false, lastUserText: `[[mcp: bot_group_ask ${JSON.stringify({ requestId, botId: peerId, text: question })}]]` });
       }
     }
     if (req.lastUserText.includes(`【来自 Claude 的群内提问】\n${returnQuestion}`)) return { kind: "text", text: "收到了，谢谢。" };

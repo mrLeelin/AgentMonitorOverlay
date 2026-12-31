@@ -76,6 +76,7 @@ export function BotRailOrbit({
   // 悬停名牌 & Alt 透视状态
   const [dockHover, setDockHover] = useState<{ key: string; left: number; top: number } | null>(null);
   const [altPeek, setAltPeek] = useState(false);
+  const [peekScrollTop, setPeekScrollTop] = useState(0);
 
   // 拖拽状态（从卫星起拖时在侧栏显示「移出」落点区）
   const [draggingFromOrbit, setDraggingFromOrbit] = useState(false);
@@ -83,14 +84,8 @@ export function BotRailOrbit({
   // 卫星轨道状态
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
   const [orbitAnchor, setOrbitAnchor] = useState<{ left: number; y: number }>({ left: 48, y: 260 });
-  const [orbitEntered, setOrbitEntered] = useState(false);
-  const [outerPage, setOuterPage] = useState(0);
-  const [orbitSearch, setOrbitSearch] = useState("");
-  const [hoveredOrbitBotId, setHoveredOrbitBotId] = useState<string | null>(null);
-
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
-  const wheelLockRef = useRef(false);
 
   // 连续高斯弹簧鱼眼状态
   const fisheyeRef = useRef<{
@@ -167,7 +162,8 @@ export function BotRailOrbit({
   }, [slots.length]);
 
   const fisheyeActive = slots.length * 38 > railHeight;
-  const baseSize = fisheyeActive ? Math.max(22, Math.min(30, Math.floor((railHeight - 8) / Math.max(1, slots.length)) - 4)) : 34;
+  // 长列表滚动查看，避免继续压缩头像和拖动热区。
+  const baseSize = fisheyeActive ? 30 : 34;
   const visualScale = fisheyeActive ? Number((baseSize / 34).toFixed(3)) : 1;
   const fisheyeScrollable = fisheyeActive && slots.length * (baseSize + 4) + 8 > railHeight;
 
@@ -185,12 +181,7 @@ export function BotRailOrbit({
     const y = Math.round(btnRect ? btnRect.top + btnRect.height / 2 : (railRect ? railRect.top + railRect.height / 2 : window.innerHeight / 2));
     setOrbitAnchor({ left, y });
     setOpenFolderId(folderId);
-    setOuterPage(0);
-    setOrbitSearch("");
-    setHoveredOrbitBotId(null);
     setDockHover(null);
-    setOrbitEntered(false);
-    requestAnimationFrame(() => setOrbitEntered(true));
   }
 
   function scheduleOpenOrbit(folderId: string, anchorEl: HTMLElement) {
@@ -208,8 +199,6 @@ export function BotRailOrbit({
   function closeOrbitNow() {
     cancelTimers();
     setOpenFolderId(null);
-    setOrbitEntered(false);
-    setHoveredOrbitBotId(null);
   }
 
   function scheduleCloseOrbit() {
@@ -220,8 +209,6 @@ export function BotRailOrbit({
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       setOpenFolderId(null);
-      setOrbitEntered(false);
-      setHoveredOrbitBotId(null);
     }, 140);
   }
 
@@ -285,6 +272,7 @@ export function BotRailOrbit({
       if (event.key !== "Alt" || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
       if (hasOverlay) return;
       setDockHover(null);
+      setPeekScrollTop(railRef.current?.scrollTop ?? 0);
       setAltPeek(true);
     };
     const clear = () => setAltPeek(false);
@@ -310,7 +298,7 @@ export function BotRailOrbit({
         return;
       }
       const nodes = box.querySelectorAll<HTMLElement>("[data-rail-slot-key]");
-      const sigma = baseSize <= 22 ? 42 : 52;
+      const sigma = 52;
       const maxScale = Math.min(1.85, 36 / Math.max(16, baseSize));
       let moving = false;
 
@@ -325,7 +313,7 @@ export function BotRailOrbit({
           targetScale = Math.min(1.6, maxScale);
           targetTx = 4;
         } else if (state.pointerY !== null) {
-          const baseY = el.offsetTop + el.offsetHeight / 2;
+          const baseY = el.offsetTop + el.offsetHeight / 2 - box.scrollTop;
           const dy = baseY - state.pointerY;
           const g = Math.exp(-(dy * dy) / (2 * sigma * sigma));
           targetScale = 1 + (maxScale - 1) * g;
@@ -373,13 +361,14 @@ export function BotRailOrbit({
   const altPeekRows = useMemo(() => {
     if (!altPeek || openFolderId || hasOverlay || !railRef.current) return [];
     const box = railRef.current;
+    const bounds = box.getBoundingClientRect();
     const els = Array.from(box.querySelectorAll<HTMLElement>("[data-rail-slot-key]"));
     const compact = els.length > 14;
     const minGap = compact ? 22 : 28;
     const rows = els.map((el) => {
       const rect = el.getBoundingClientRect();
       return { key: el.dataset.railSlotKey!, left: Math.round(rect.right + 6), y: rect.top + rect.height / 2 };
-    });
+    }).filter(row => row.y >= bounds.top && row.y <= bounds.bottom);
     for (let i = 1; i < rows.length; i++) {
       if (rows[i]!.y - rows[i - 1]!.y < minGap) rows[i]!.y = rows[i - 1]!.y + minGap;
     }
@@ -389,7 +378,7 @@ export function BotRailOrbit({
       for (const row of rows) row.y = Math.max(14, row.y - shift);
     }
     return rows.map((row) => ({ ...row, compact }));
-  }, [altPeek, openFolderId, hasOverlay, slots]);
+  }, [altPeek, openFolderId, hasOverlay, slots, peekScrollTop]);
 
   // 侧栏退夹落点（从卫星中拖到侧栏空白或顶部「移出」区时退出文件夹）
   const ejectSurface = botSurface(() => ({
@@ -422,77 +411,6 @@ export function BotRailOrbit({
     ? slots.find((s): s is Extract<RailSlot, { kind: "folder" }> => s.kind === "folder" && s.folder.id === openFolderId)
     : undefined;
 
-  const orbitGeometry = useMemo(() => {
-    if (!openFolderSlot) return null;
-    const { folder, members } = openFolderSlot;
-    const sorted = [...members].sort((a, b) => priorityOf(b) - priorityOf(a));
-    const q = orbitSearch.trim().toLowerCase();
-    const filtered = q
-      ? sorted.filter((m) => `${m.bot.name} ${m.bot.purpose}`.toLowerCase().includes(q))
-      : sorted;
-
-    const isHeavy = sorted.length > 12;
-    const isDuo = !isHeavy && filtered.length <= 2;
-    const isDualRing = filtered.length > 6;
-
-    const W = isDuo ? 190 : isDualRing ? 300 : 230;
-    const H = isDuo ? 196 : isDualRing ? 444 : 316;
-    const cy = H / 2;
-    const innerR = isDuo ? 116 : isDualRing ? 124 : 124;
-    const outerR = isDualRing ? 192 : innerR;
-
-    let innerList: RailBotEntry[] = [];
-    let outerList: RailBotEntry[] = [];
-    let totalPages = 1;
-
-    if (isDualRing) {
-      const active = filtered.filter((m) => priorityOf(m) > 0);
-      innerList = (active.length ? active : filtered).slice(0, 5);
-      const innerIds = new Set(innerList.map((m) => m.bot.id));
-      const outerAll = filtered.filter((m) => !innerIds.has(m.bot.id));
-      totalPages = Math.max(1, Math.ceil(outerAll.length / OUTER_PAGE_SIZE));
-      const safePage = Math.max(0, Math.min(totalPages - 1, outerPage));
-      outerList = outerAll.slice(safePage * OUTER_PAGE_SIZE, (safePage + 1) * OUTER_PAGE_SIZE);
-    } else {
-      innerList = filtered;
-    }
-
-    const place = (list: RailBotEntry[], radius: number, startDeg: number, endDeg: number, size: number, ring: "inner" | "outer") =>
-      list.map((entry, i) => {
-        const t = list.length <= 1 ? 0.5 : i / (list.length - 1);
-        const deg = startDeg + (endDeg - startDeg) * t;
-        const rad = (deg * Math.PI) / 180;
-        return {
-          entry,
-          ring,
-          size,
-          rad,
-          x: radius * Math.cos(rad),
-          y: cy + radius * Math.sin(rad),
-          delay: i * 8,
-        };
-      });
-
-    const nodes = isDuo
-      ? place(innerList, innerR, innerList.length === 1 ? 0 : -28, innerList.length === 1 ? 0 : 28, 42, "inner")
-      : !isDualRing
-        ? (() => {
-            const span = innerList.length === 3 ? 44 : innerList.length === 4 ? 54 : 62;
-            return place(innerList, innerR, -span, span, 42, "inner");
-          })()
-        : [
-            ...place(innerList, innerR, innerList.length <= 3 ? -46 : -62, innerList.length <= 3 ? 46 : 62, 40, "inner"),
-            ...place(outerList, outerR, outerList.length <= 4 ? -48 : -68, outerList.length <= 4 ? 48 : 68, 36, "outer"),
-          ];
-
-    const clampedTop = Math.max(H / 2 + 12, Math.min(window.innerHeight - H / 2 - 12, orbitAnchor.y));
-    return { folder, W, H, cy, innerR, outerR, isDuo, isDualRing, isHeavy, totalPages, safePage: Math.min(totalPages - 1, outerPage), nodes, clampedTop };
-  }, [openFolderSlot, orbitSearch, outerPage, orbitAnchor.y]);
-
-  const hoveredNode = hoveredOrbitBotId
-    ? orbitGeometry?.nodes.find((n) => n.entry.bot.id === hoveredOrbitBotId)
-    : undefined;
-
   return (
     <>
       <div
@@ -502,6 +420,11 @@ export function BotRailOrbit({
         role="group"
         aria-label="机器人聊天"
         data-rail-name={railMode}
+        onScroll={event => {
+          setDockHover(null);
+          if (altPeek) setPeekScrollTop(event.currentTarget.scrollTop);
+          if (fisheyeActive) startFisheyeLoop();
+        }}
         style={{ ...botStyleVars, "--rail-base-size": `${baseSize}px`, "--rail-visual-scale": String(visualScale) } as CSSProperties}
         onPointerMove={(event) => {
           if (!fisheyeActive) return;
@@ -659,10 +582,12 @@ export function BotRailOrbit({
               return (
                 <div
                   key={pill.key}
+                  onContextMenu={event => onBotContextMenu(event, item.bot)}
                   className={`nav-rail-dock-pill${isRich ? " is-rich" : ""}${item.active ? " is-active" : ""}${altPeekRows.length > 0 ? " is-peek" : ""}`}
                   style={{ left: pill.left, top: Math.round(pill.y), ...(pill.compact ? { padding: "2px 8px", fontSize: 11 } : {}) }}
                 >
                   <div className="nav-rail-dock-row">
+                    <BotAvatar botId={null} name={item.bot.name} avatar={item.bot.avatar} size={16} />
                     <span className="nav-rail-dock-name">{item.bot.name}</span>
                     {showState && (
                       <span className="nav-rail-dock-state" style={{ color: item.primaryCol }}>
@@ -711,13 +636,122 @@ export function BotRailOrbit({
         document.body,
       )}
 
-      {/* 轻盈悬浮星轨浮层 */}
-      {!hasOverlay && orbitGeometry && createPortal(
+      {!hasOverlay && openFolderSlot && <MemberOrbit key={openFolderSlot.folder.id}
+        name={openFolderSlot.folder.name} color={openFolderSlot.folder.color} members={openFolderSlot.members}
+        orbitAnchor={orbitAnchor} orbitStyle={orbitStyle} botStyleVars={botStyleVars}
+        orbitShellRef={orbitShellRef} orbitSearchRef={orbitSearchRef} botDropProps={botDropProps}
+        onEnter={cancelTimers} onLeave={scheduleCloseOrbit} onClose={closeOrbitNow}
+        onDragStart={() => setDraggingFromOrbit(true)} onOpenBot={onOpenBot} onBotContextMenu={onBotContextMenu} />}
+    </>
+  );
+}
+
+// 文件夹和常用团队共用布局和皮肤，成员来源、点击及拖动行为由各自入口提供。
+export function MemberOrbit({ name, members, color = "var(--primary)", team, orbitStyle, orbitAnchor, botStyleVars,
+  orbitShellRef, orbitSearchRef, onEnter, onLeave, onClose, onOpenBot, onBotContextMenu, botDropProps, onDragStart }: {
+  name: string; members: RailBotEntry[]; color?: string; team?: boolean;
+  orbitStyle: SkinBotOrbitStyle; orbitAnchor: { left: number; y: number }; botStyleVars: CSSProperties;
+  orbitShellRef: React.RefObject<HTMLDivElement | null>; orbitSearchRef?: React.RefObject<HTMLInputElement | null>;
+  onEnter(): void; onLeave(): void; onClose(): void; onOpenBot(id: string): void;
+  onBotContextMenu(event: MouseEvent<HTMLElement>, bot: StudioBot): void;
+  botDropProps?(bot: StudioBot): Record<string, unknown>; onDragStart?(): void;
+}) {
+  const [orbitEntered, setOrbitEntered] = useState(false);
+  const [outerPage, setOuterPage] = useState(0);
+  const [orbitSearch, setOrbitSearch] = useState("");
+  const [hoveredOrbitBotId, setHoveredOrbitBotId] = useState<string | null>(null);
+
+  const wheelLockRef = useRef(false);
+  const [altPeek, setAltPeek] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setOrbitEntered(true));
+    const peek = (event: KeyboardEvent) => { if (event.key === "Alt") setAltPeek(event.type === "keydown"); };
+    window.addEventListener("keydown", peek);
+    window.addEventListener("keyup", peek);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", peek);
+      window.removeEventListener("keyup", peek);
+    };
+  }, []);
+
+  const orbitGeometry = useMemo(() => {
+    const sorted = [...members].sort((a, b) => priorityOf(b) - priorityOf(a));
+    const q = orbitSearch.trim().toLowerCase();
+    const filtered = q
+      ? sorted.filter((m) => `${m.bot.name} ${m.bot.purpose}`.toLowerCase().includes(q))
+      : sorted;
+
+    const isHeavy = sorted.length > 12;
+    const isDuo = !isHeavy && filtered.length <= 2;
+    const isDualRing = filtered.length > 6;
+
+    // 筛选时固定搜索框和标题的位置，避免输入中星盘跳动。
+    const W = isDuo ? 190 : isDualRing || isHeavy ? 300 : 230;
+    const H = isDuo ? 228 : isDualRing || isHeavy ? 472 : 332;
+    const cy = H / 2;
+    const innerR = isDuo ? 116 : 124;
+    const outerR = isDualRing ? 192 : innerR;
+
+    let innerList: RailBotEntry[] = [];
+    let outerList: RailBotEntry[] = [];
+    let totalPages = 1;
+
+    if (isDualRing) {
+      const active = filtered.filter((m) => priorityOf(m) > 0);
+      innerList = (active.length ? active : filtered).slice(0, 5);
+      const innerIds = new Set(innerList.map((m) => m.bot.id));
+      const outerAll = filtered.filter((m) => !innerIds.has(m.bot.id));
+      totalPages = Math.max(1, Math.ceil(outerAll.length / OUTER_PAGE_SIZE));
+      const safePage = Math.max(0, Math.min(totalPages - 1, outerPage));
+      outerList = outerAll.slice(safePage * OUTER_PAGE_SIZE, (safePage + 1) * OUTER_PAGE_SIZE);
+    } else {
+      innerList = filtered;
+    }
+
+    const place = (list: RailBotEntry[], radius: number, startDeg: number, endDeg: number, size: number, ring: "inner" | "outer") =>
+      list.map((entry, i) => {
+        const t = list.length <= 1 ? 0.5 : i / (list.length - 1);
+        const deg = startDeg + (endDeg - startDeg) * t;
+        const rad = (deg * Math.PI) / 180;
+        return {
+          entry,
+          ring,
+          size,
+          rad,
+          x: radius * Math.cos(rad),
+          y: cy + radius * Math.sin(rad),
+          delay: i * 8,
+        };
+      });
+
+    const nodes = isDuo
+      ? place(innerList, innerR, innerList.length === 1 ? 0 : -28, innerList.length === 1 ? 0 : 28, 42, "inner")
+      : !isDualRing
+        ? (() => {
+            const span = innerList.length === 3 ? 44 : innerList.length === 4 ? 54 : 62;
+            return place(innerList, innerR, -span, span, 42, "inner");
+          })()
+        : [
+            ...place(innerList, innerR, innerList.length <= 3 ? -46 : -62, innerList.length <= 3 ? 46 : 62, 40, "inner"),
+            ...place(outerList, outerR, outerList.length <= 4 ? -48 : -68, outerList.length <= 4 ? 48 : 68, 36, "outer"),
+          ];
+
+    const clampedTop = Math.max(H / 2 + 12, Math.min(window.innerHeight - H / 2 - 12, orbitAnchor.y));
+    return { W, H, cy, innerR, outerR, isDuo, isDualRing, isHeavy, totalPages, safePage: Math.min(totalPages - 1, outerPage), nodes, clampedTop };
+  }, [members, orbitSearch, outerPage, orbitAnchor.y]);
+
+  const hoveredNode = hoveredOrbitBotId
+    ? orbitGeometry.nodes.find((n) => n.entry.bot.id === hoveredOrbitBotId)
+    : undefined;
+
+  return createPortal(
         <div
           ref={orbitShellRef}
+          data-team-orbit={team || undefined}
           className={`bot-orbit-shell${orbitEntered ? " is-entered" : " is-entering"}`}
           role="group"
-          aria-label={`${orbitGeometry.folder.name} 卫星轨道`}
+          aria-label={team ? `${name} 成员星盘` : `${name} 卫星轨道`}
           style={{
             ...botStyleVars,
             left: orbitAnchor.left,
@@ -725,8 +759,8 @@ export function BotRailOrbit({
             width: orbitGeometry.W,
             height: orbitGeometry.H,
           }}
-          onPointerEnter={cancelTimers}
-          onPointerLeave={scheduleCloseOrbit}
+          onPointerEnter={onEnter}
+          onPointerLeave={onLeave}
           onWheel={(event) => {
             if (orbitGeometry.totalPages <= 1) return;
             event.preventDefault();
@@ -863,21 +897,21 @@ export function BotRailOrbit({
             </>}
           </svg>
 
-          {/* 顶部极简文件夹标题 + 超载时迷你搜索框（完全不挡卫星） */}
+          {/* 星盘标题与大组成员筛选 */}
           <div className="bot-orbit-top-title">
-            <span className="bot-nav-folder-dot" style={{ background: orbitGeometry.folder.color }} />
-            <strong>{orbitGeometry.folder.name}</strong>
-            <span>{openFolderSlot!.members.length}</span>
+            <span className="bot-nav-folder-dot" style={{ background: color }} />
+            <strong>{name}</strong>
+            <span>{members.length}</span>
             {orbitGeometry.isHeavy && (
               <input
                 ref={orbitSearchRef}
                 type="text"
                 className="bot-orbit-search"
-                aria-label={`筛选 ${orbitGeometry.folder.name} 成员`}
-                placeholder="筛本组…"
+                aria-label={`筛选 ${name} 成员`}
+                placeholder="筛选成员"
                 value={orbitSearch}
                 onChange={(event) => { setOrbitSearch(event.target.value); setOuterPage(0); }}
-                onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setOpenFolderId(null); } }}
+                onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
               />
             )}
           </div>
@@ -885,7 +919,7 @@ export function BotRailOrbit({
           {/* 游标卡尺皮肤左缘极简等宽数字读数 */}
           {orbitStyle === "vernier" && (
             <div className="bot-orbit-readout" aria-hidden="true">
-              <span className="bot-orbit-readout-num">{String(openFolderSlot!.members.length).padStart(2, "0")}</span>
+              <span className="bot-orbit-readout-num">{String(members.length).padStart(2, "0")}</span>
               <span className="bot-orbit-readout-sub">ARC</span>
             </div>
           )}
@@ -919,29 +953,32 @@ export function BotRailOrbit({
             </div>
           )}
 
+          {!orbitGeometry.nodes.length && <span className="bot-orbit-empty">{members.length ? "没有匹配的成员" : "暂无成员"}</span>}
           {orbitGeometry.nodes.map(({ entry, ring, size, rad, x, y, delay }) => {
             const { bot, state, active, badgeVisual, primaryCol } = entry;
             const isHovered = hoveredOrbitBotId === bot.id;
-            const isDimmed = hoveredOrbitBotId !== null && !isHovered;
+            const isDimmed = !!hoveredNode && !isHovered;
             const leftPos = orbitEntered ? (isHovered ? x + 5 * Math.cos(rad) : x) : 14;
             const topPos = orbitEntered ? (isHovered ? y + 5 * Math.sin(rad) : y) : orbitGeometry.cy;
-            const tagPosStyle: CSSProperties = ring === "outer" || orbitGeometry.isDuo
-              ? { left: size + 6, top: "50%", transform: "translateY(-50%)" }
-              : { left: "50%", top: size + 4, transform: "translateX(-50%)" };
+            // 名牌沿水平方向向外排，双环时让内环向左展开，避开下一颗头像。
+            const inside = orbitGeometry.isDualRing && ring === "inner";
+            const tagPosStyle: CSSProperties = {
+              [inside ? "right" : "left"]: size + 3, top: "50%", transform: "translateY(-50%)",
+              maxWidth: inside ? Math.floor(orbitAnchor.left + x - size / 2 - 10) : 200,
+            };
 
-            const dragProps = bot.enabled ? botSource(bot) : {};
-            const origPointerDown = (dragProps as { onPointerDown?: (e: React.PointerEvent) => void }).onPointerDown;
+            const dragProps = bot.enabled ? botSource(bot) : undefined;
 
             return (
               <button
                 key={bot.id}
                 type="button"
                 data-bot-id={bot.id}
-                {...botDropProps(bot)}
+                {...botDropProps?.(bot)}
                 {...dragProps}
                 onPointerDown={(event) => {
-                  if (event.button === 0) setDraggingFromOrbit(true);
-                  origPointerDown?.(event);
+                  if (event.button === 0 && dragProps) onDragStart?.();
+                  dragProps?.onPointerDown(event);
                 }}
                 className={`bot-orbit-node${isHovered ? " is-hovered" : ""}${isDimmed ? " is-dimmed" : ""}`}
                 aria-label={bot.name}
@@ -962,12 +999,11 @@ export function BotRailOrbit({
                 onMouseEnter={() => setHoveredOrbitBotId(bot.id)}
                 onMouseLeave={() => setHoveredOrbitBotId((cur) => (cur === bot.id ? null : cur))}
                 onContextMenu={(event) => {
-                  cancelTimers();
+                  onClose();
                   onBotContextMenu(event, bot);
                 }}
                 onClick={() => {
-                  cancelTimers();
-                  setOpenFolderId(null);
+                  onClose();
                   onOpenBot(bot.id);
                 }}
               >
@@ -979,10 +1015,10 @@ export function BotRailOrbit({
                     <path d="M 4 34 A 20 20 0 0 1 4 14" fill="none" stroke="var(--text)" strokeWidth="1" />
                   </svg>
                 )}
-                {badgeVisual}
+                <span className="nav-rail-bot-visual">{badgeVisual}</span>
                 {(altPeek || isHovered) && (
                   <span className="bot-orbit-alt-tag" style={tagPosStyle}>
-                    {bot.name}
+                    <span>{bot.name}</span>
                     {bot.enabled && state !== "idle" && <i style={{ background: primaryCol }} />}
                   </span>
                 )}
@@ -991,7 +1027,5 @@ export function BotRailOrbit({
           })}
         </div>,
         document.body,
-      )}
-    </>
   );
 }

@@ -1778,10 +1778,14 @@ it("fans out to group members, keeps separate conversations and does not repeat 
   // Start the shared fake profile before two calls attempt to use it concurrently.
   await host.bots.home(alpha.id);
   const group = host.bots.saveGroup({ name: "复核组", memberIds: [alpha.id, beta.id] });
+  expect(host.bots.groupsWithActivity()).toEqual([group]);
   const first = await host.bots.post(group.id, { id: "post-1", text: "Inspect the same change", targetIds: [alpha.id, beta.id] });
   expect(first.replies.map((r) => r.botId).sort()).toEqual([alpha.id, beta.id].sort());
   expect(new Set(first.replies.map((r) => r.sessionId)).size).toBe(2);
   await vi.waitFor(() => expect(host.bots.posts(group.id)[0]?.replies.map(({ status, result }) => ({ status, result }))).toEqual([expect.objectContaining({ status: "completed" }), expect.objectContaining({ status: "completed" })]));
+  const replies = host.bots.posts(group.id)[0]!.replies;
+  expect(host.bots.groupsWithActivity()).toEqual([{ ...group, latestMessageAt: replies.map(r => r.settledAt).sort().at(-1) }]);
+  for (const reply of replies) expect(store.getSession(reply.sessionId!)?.botConversation).toBe(true);
   const next = await host.bots.post(group.id, { id: "post-2", text: "Second opinion", targetIds: [alpha.id] });
   expect(next.replies[0]?.sessionId).toBe(first.replies.find((r) => r.botId === alpha.id)?.sessionId);
   await host.bots.post(group.id, { id: "post-2", text: "Second opinion", targetIds: [alpha.id] });

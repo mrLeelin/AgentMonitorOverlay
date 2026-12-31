@@ -182,6 +182,8 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
       return realpathSync(file);
     };
     const global = writeSkill(join(root, "test-skill-home", ".gemini", "config", "skills"), "global-review");
+    // Keep skill discovery inside the fixture even when TEMP is under the Studio repository.
+    mkdirSync(join(wsDir, ".git"));
     writeSkill(join(wsDir, ".agents", "skills"), "workspace-only");
     const repo = join(root, "worktree");
     const cwd = join(repo, "subfolder");

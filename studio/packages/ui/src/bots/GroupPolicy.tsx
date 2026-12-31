@@ -71,6 +71,7 @@ export function GroupPolicyPanel({link,group,projects,enabled,loading}:Info&{ena
           {missing&&<option disabled value={draft.workspaceId}>{loading?"正在加载…":"项目不可用"}</option>}
           {projects.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
         </select></label>}
+      {enabled && draft.mode==="review" && <small>只提供分析和建议，不会在群聊里修改项目。</small>}
       {enabled && draft.mode==="direct" && <small>查看主要目录会直接返回结果。明确要求修改项目时，点击「确认开工」即可执行。</small>}
       {enabled && draft.mode==="plan" && <small>修改项目先讨论方案，选定方案后点击「确认开工」。只读查看主要目录无需确认。</small>}
       {!!stale&&!busy&&<small role="alert">群设置已变更，请取消后重新调整。</small>}
@@ -122,7 +123,7 @@ export function PostTools(props:PostProps & {answer?:string;adopt?():void;resume
       const sibling=document.getElementById("gp-"+batch.id+"-"+((batch.index+1)%batch.count));
       if(sibling)sibling.scrollIntoView({block:"center"});else showError("其他项目的消息不在当前记录中。");
     }}>同次发送 · {scope.batch.index+1}/{scope.batch.count}　查看下一项</button>}
-    {guest&&<><span title={source}>临时邀请 · {scope.revoked?"已撤销":answer?"已结束":"仅分享摘要"}</span>
+    {guest&&<><span title={source}>临时邀请 · {scope.revoked?"已撤销":answer?"已结束":guest.direct?"仅分享本条消息":"仅分享摘要"}</span>
       {source&&<button className="link-btn" type="button" onClick={()=>document.getElementById("gp-"+guest.postId)?.scrollIntoView({block:"center"})}>回到原消息</button>}
       {!scope.revoked&&!answer&&!root.coordination?.stopped&&<button type="button" className="link-btn" disabled={busy} onClick={()=>void revoke()}>撤销邀请</button>}</>}
     </div>
@@ -159,7 +160,7 @@ function Invite({link,group,projects,root,bots,profiles,send,close}:PostProps&{c
     try{await send({id,text,targetIds:ids,coordination:{mode:"discuss",hostId:host.id},scope:{workspaceId,invite:{postId:root.id,groupId:team||undefined,botIds:ids}}});close();}
     catch(e){fail(message(e));}finally{block(false);}
   }
-  return <Modal portal className="gp-invite" label="邀请协作" busy={busy} onClose={close} closeOnBackdrop={false}>
+  return <Modal portal movable={false} className="gp-invite group-sheet" backdropClassName="group-sheet-layer" label="邀请协作" busy={busy} onClose={close} closeOnBackdrop={false}>
     <h2>邀请协作</h2>
     <p>{project?.name??(workspaceId?"原项目不可用":"通用讨论")} · 受邀成员仅参与本次讨论，只能看到下方分享的摘要。</p>
     {workspaceId&&!project&&<p className="form-error" role="alert">原项目已归档或不可访问，无法邀请。</p>}

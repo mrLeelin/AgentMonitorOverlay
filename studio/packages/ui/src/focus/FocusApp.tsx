@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { type DecisionRequest, type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
-import { BotAvatar } from "../bots/BotAvatar.js";
-import { botChatName, unreadBotHomes, useBots } from "../bots/roster.js";
+import { BotAvatar, BotGroupAvatar } from "../bots/BotAvatar.js";
+import { botChatName, groupMembers, unreadBotHomes, useBots } from "../bots/roster.js";
+import { openGroupFromFocus, useGroupInbox } from "../bots/groupInbox.js";
 import { useHostState } from "../host/useHostState.js";
 import { useBotReminders } from "./botReminders.js";
 import { useGorillaAttention } from "./gorillaAttention.js";
 import { jumpToGorilla } from "../platforms/gorilla/navigation.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
-import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
+import { endedOf, hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotArchiveReason, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
@@ -120,6 +121,7 @@ export function FocusApp() {
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
   const queues = useResourceQueues(host.kind === "ready" ? host.link : null, workbenchEntries(settings).unity);
   const botsEnabled = settings?.botsEnabled !== false;
+  const { unread: teamReplies, clear: clearTeam } = useGroupInbox(host.kind === "ready" && botsEnabled ? host.link : NO_LINK);
   const bots = useBots(host.kind === "ready" ? host.link : NO_LINK);
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
   const gorilla = useGorillaAttention(host.kind === "ready" ? host.link : null, settings);
@@ -402,6 +404,16 @@ export function FocusApp() {
   const botReplies = botsEnabled ? unreadBotHomes(bots, tasks, unseen) : [];
   const unreadBotSessions = new Set(botReplies.map(({ session }) => session.id));
   const latestBotReply = botReplies[0]?.session;
+  const latestTeam = teamReplies[0];
+  const replyCount = teamReplies.length + botReplies.length;
+  const openTeam = (team: (typeof teamReplies)[number]) => {
+    openGroupFromFocus(link.url, team.id);
+    clearTeam(team);
+  };
+  const openLatestReply = () => {
+    if (latestTeam && (!latestBotReply || (latestTeam.latestMessageAt ?? "") > endedOf(latestBotReply))) openTeam(latestTeam);
+    else if (latestBotReply) goTo(latestBotReply.id, latestBotReply.taskId);
+  };
   // 进行中 (2026-10-20): what is working now, so the open panel tells what goes on, not only what waits. Also a session
   // waiting for subagents of its own (2026-10-21).
   const working = runningSessions
@@ -833,9 +845,9 @@ export function FocusApp() {
   const slotSay = demo === "alert" ? "1 件事（测试）" : demo === "calm" ? "1 个完成待审核（测试）" : summary(things, reviewCount);
   const rootCalm = demo ? demo === "calm" : calm;
 
-  const hasListContent = needs > 0 || botRows.size > 0 || regularWorking.length > 0 || pinned.length > 0;
+  const hasListContent = needs > 0 || teamReplies.length > 0 || botRows.size > 0 || regularWorking.length > 0 || pinned.length > 0;
   const hasBody = !compact && (hasListContent || history.length > 0);
-  const denseHead = Boolean(latestBotReply && (locked || passthrough));
+  const denseHead = replyCount > 0 && (locked || passthrough);
   const panelClass = ["focus-panel", compact ? "compact" : "", !hasBody ? "no-body" : "", locked ? "locked" : "", moving ? "moving" : "", alerting ? "alerting" : "", passthrough ? "passthrough" : ""].filter(Boolean).join(" ");
   return (
     <div className={rootCalm ? "focus-root calm" : "focus-root"}>
@@ -869,7 +881,7 @@ export function FocusApp() {
           setPop(true);
         }}
       >
-        <div className="focus-head" data-bot-replies={latestBotReply ? "" : undefined} data-dense={denseHead ? "" : undefined} {...headDrag}>
+        <div className="focus-head" data-bot-replies={replyCount ? "" : undefined} data-dense={denseHead ? "" : undefined} {...headDrag}>
           {/* Always takes clicks (a button, even under 点击穿透): brings the main window forward, where it is. The icon
               and the name are one button (2026-10-19). */}
           <button type="button" className="focus-home" aria-label="打开 AMO 主窗口" title="打开 AMO 主窗口" onClick={() => void window.amo?.openInWorkbench?.({ show: true })} data-testid="focus-home">
@@ -892,9 +904,9 @@ export function FocusApp() {
           ) : (
             <span className="focus-dim" data-testid="focus-running">· 运行中 0</span>
           )}
-          {latestBotReply && (
-            <button type="button" className="focus-reply-count focus-reply-label" title={`有新回复 ${botReplies.length}，打开最近收到回复的机器人主聊天`} aria-label={`有新回复 ${botReplies.length}`} data-testid="focus-bot-replies" onClick={() => goTo(latestBotReply.id, latestBotReply.taskId)}>
-              {ICON.reply}{botReplies.length > 99 ? "99+" : botReplies.length}
+          {replyCount > 0 && (
+            <button type="button" className="focus-reply-count focus-reply-label" title={`有新回复 ${replyCount}，打开最近收到回复的聊天`} aria-label={`有新回复 ${replyCount}`} data-testid="focus-bot-replies" onClick={openLatestReply}>
+              {ICON.reply}{replyCount > 99 ? "99+" : replyCount}
             </button>
           )}
           <span className="spacer" />
@@ -968,6 +980,20 @@ export function FocusApp() {
             {(Object.entries(groups) as Array<[keyof typeof groups, ReactNode[]]>).map(([label, rows]) => rows.length > 0 && <div className="focus-group" key={label} data-testid="focus-check-group">
               <div className={`focus-group-head tone-${GROUP_TONE[label]}`}><span>{label}</span> <span className="focus-group-count">{rows.length}</span></div>{rows}
             </div>)}
+            {teamReplies.length > 0 && (
+              <div className="focus-group" data-testid="focus-teams">
+                <div className="focus-group-head"><span>团队</span> <span className="focus-group-count">{teamReplies.length}</span></div>
+                {teamReplies.map(group => <div key={group.id} className="focus-entry" data-tone="reply" data-testid="focus-team-reply">
+                  <button type="button" className="focus-row" title={`打开团队聊天 · ${group.name}`} onClick={() => openTeam(group)}>
+                    <span className="focus-avatar-wrap"><BotGroupAvatar members={groupMembers(group, bots)} size={21} /></span>
+                    <span className="focus-row-text"><span className="focus-row-head">
+                      <span className="focus-title">{group.name}</span>
+                      <span className="focus-reply-label">{ICON.reply}{BOT_REPLY.label}</span>
+                    </span></span>
+                  </button>
+                </div>)}
+              </div>
+            )}
             {botRows.size > 0 && (
               <div className="focus-group" data-testid="focus-bots">
                 <div className="focus-group-head"><span>机器人</span> <span className="focus-group-count">{botEntries.length}</span></div>

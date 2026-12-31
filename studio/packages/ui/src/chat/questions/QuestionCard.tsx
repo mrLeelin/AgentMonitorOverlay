@@ -93,10 +93,11 @@ function CardHead({ eyebrow, title, minimized, onMinimize, onClose, busy, intera
 // ---- questions --------------------------------------------------------------------------------------------------
 
 /** Shared question UI: runtime questions and AMO decisions keep their own answer transport. */
-export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, inlineTask, allowSkip = true, interaction = "blocking", origin, detail }: Omit<CardProps, "item"> & {
+export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, inlineTask, autoFocus = true, allowSkip = true, interaction = "blocking", origin, detail }: Omit<CardProps, "item"> & {
   item: Pick<QuestionItem, "id" | "questions">;
   eyebrow: string;
   onReply?: (body: QuestionReply) => Promise<string | null>;
+  autoFocus?: boolean;
   allowSkip?: boolean;
   interaction?: Interaction;
   origin?: string;
@@ -120,9 +121,9 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, i
 
   // An incoming inline request must not capture keystrokes intended for the main composer.
   useEffect(() => {
-    if (inlineTask) return;
+    if (inlineTask || !autoFocus) return;
     if (!card.current?.contains(document.activeElement)) card.current?.querySelector<HTMLElement>(".qc-other textarea, .qc-other input, .qc-option")?.focus();
-  }, [flow.index, inlineTask]);
+  }, [flow.index, inlineTask, autoFocus]);
 
   if (!q || !draft) return null;
   const last = flow.index === questions.length - 1;

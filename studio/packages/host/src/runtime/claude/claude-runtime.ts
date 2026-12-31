@@ -135,8 +135,11 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     input.signal.throwIfAborted();
     input.signal.addEventListener("abort", abort, { once: true });
     try {
+      async function* withImages(): AsyncGenerator<SDKUserMessage> {
+        yield { type: "user", message: { role: "user", content: messageContent(input.text, input.images ?? []) }, parent_tool_use_id: null, session_id: "" };
+      }
       const run = query({
-        prompt: input.text,
+        prompt: input.images?.length ? withImages() : input.text,
         options: {
           cwd: input.cwd,
           env: agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(home.login === "local" ? claudeSettingsEnv(home.dir) : {}) }),

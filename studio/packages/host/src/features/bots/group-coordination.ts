@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { acceptsBotMessages, groupTopicHistory, latestGroupTopic, supportsIsolatedReply, type BotGroupPost, type BotRequest, type Id, type StudioBot } from "@amo-studio/protocol";
+import { acceptsBotMessages, groupTopicHistory, latestGroupTopic, supportsIsolatedReply, type Attachment, type BotGroupPost, type BotRequest, type Id, type StudioBot } from "@amo-studio/protocol";
 import type { HostCore } from "../../core/feature.js";
 import { DISABLED_FEATURES_KEY, HostError } from "../../core/shared.js";
 import { assertBotsEnabled } from "../botdata/data.js";
 import type { BotsFeature } from "./service.js";
-import { scopedProject } from "./group-policy.js";
+import { checkInvitedTeams, scopedProject } from "./group-policy.js";
 import { recallDiscussion, rememberDiscussion } from "./recent.js";
 import { availableTeam, clarifyPrompt, organizePrompt, organizerDecision, roster } from "./group-organizer.js";
 import { directoryPrompt, directoryReport, projectIntent, projectIntentPrompt } from "./group-intent.js";
@@ -14,7 +14,7 @@ import { directoryRecord, panelMembers, panelSummary, panelSummaryPrompt } from 
 export const groupAskId = (group: Id, post: Id, bot: Id) => createHash("sha256").update(JSON.stringify([group, post, bot])).digest("hex");
 type Coordination = NonNullable<BotGroupPost["coordination"]>;
 type Post = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "rootPostId" | "scope"> & { coordination: Coordination };
-type Run = { groupId: Id; root: Post; members: StudioBot[]; controller: AbortController; ownerId?: Id };
+type Run = { groupId: Id; root: Post; images: readonly Attachment[]; members: StudioBot[]; controller: AbortController; ownerId?: Id };
 const advice = {
   discuss: "直接回应本次需求。仅在用户需要比较方案时列出选项。不要扩大范围或要求重复确认。",
   collaborate: "建议分工、可并行的工作和独立验收条件。",
@@ -45,7 +45,8 @@ export class GroupCoordinations {
         root.coordination.defaultWorkspaceId !== (group.policy.workspaceId ?? null))) throw new HostError("conflict","项目或开工规则已变化。");
     const invite=root.scope?.invite;
     const team=invite?.groupId ? this.bots.group(invite.groupId) : undefined;
-    if (root.scope && !group.policy || root.coordination.organized && !!root.scope !== !!group.policy) throw new HostError("conflict","项目协作设置已变化。");
+    if (invite?.direct) checkInvitedTeams(this.bots, group, invite);
+    else if (root.scope && !group.policy || root.coordination.organized && !!root.scope !== !!group.policy) throw new HostError("conflict","项目协作设置已变化。");
     return root.targetIds.map(id => {
       const bot = this.bots.bot(id);
       const allowed=invite ? invite.botIds.includes(id) && (!team || team.memberIds.includes(id)) : group.memberIds.includes(id);
@@ -93,9 +94,9 @@ export class GroupCoordinations {
     return requests;
   }
 
-  start(groupId: Id, root: Post) {
+  start(groupId: Id, root: Post, images: readonly Attachment[] = []) {
     const members = this.members(groupId, root);
-    const run = { groupId, root, members, controller: new AbortController(), ownerId: this.bots.group(groupId).ownerId };
+    const run = { groupId, root, images, members, controller: new AbortController(), ownerId: this.bots.group(groupId).ownerId };
     scopedProject(this.host,root.scope,members);
     const requests = this.beginStage(groupId, root, root.coordination.rule ? [] : root.coordination.organized ? members.filter(b => b.id !== root.coordination.hostId) : members);
     this.active.set(root.id, run);
@@ -150,6 +151,7 @@ export class GroupCoordinations {
         ? recallDiscussion(this.host.store, bot, root.text, {groupId, workspaceId, members:root.targetIds, exclude:[root.id,...rounds.map(r=>r.rootId)]}) : undefined;
       if (!operation && !root.scope?.invite) rememberDiscussion(this.host.store, groupId, root, [bot.id, hostId]);
       const answer = await this.host.runtime.replyOnly!({
+        ...(!operation && run.images.length ? { images: run.images } : {}),
         cwd, signal, profileId: bot.profileId, options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined },
         instructions: operation ? prompt : [
           "你是群内讨论成员。只输出本群可见的讨论文字，控制在 1200 字以内。不调用工具、不派工、不声称已经执行。",

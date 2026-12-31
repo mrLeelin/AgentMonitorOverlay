@@ -148,7 +148,7 @@ export function DecisionCard({
 }
 
 /** AMO's nonblocking decision uses the same popup as runtime questions, sending its answer as mail (or a message after the turn). */
-export function DecisionPrompt({ link, decision, onClose, onAnswer }: { link: HostLink; decision: DecisionRequest; onClose(): void; onAnswer?(value: string): Promise<void> }) {
+export function DecisionPrompt({ link, decision, onClose, onAnswer, autoFocus }: { autoFocus?: boolean; link: HostLink; decision: DecisionRequest; onClose(): void; onAnswer?(value: string): Promise<void> }) {
   const item = useMemo(() => ({
     id: decision.id,
     questions: [{ id: decision.id, question: decision.question, options: decision.options.map((label) => ({ label })), other: true }],
@@ -165,7 +165,7 @@ export function DecisionPrompt({ link, decision, onClose, onAnswer }: { link: Ho
       return err instanceof Error ? err.message : String(err);
     }
   };
-  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={decision.audience === "plane-requester" ? "猩球原单提问" : "等你决定"} origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<>{decision.audience === "plane-requester" && <p className="side-note">{decisionAudienceLabel(decision)}</p>}<DecisionDetail detail={decision.detail} /></>} />;
+  return <PromptCard autoFocus={autoFocus} key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={decision.audience === "plane-requester" ? "猩球原单提问" : "等你决定"} origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<>{decision.audience === "plane-requester" && <p className="side-note">{decisionAudienceLabel(decision)}</p>}<DecisionDetail detail={decision.detail} /></>} />;
 }
 
 /** Compact rows reopen a decision's popup; options no longer take space from the conversation. */

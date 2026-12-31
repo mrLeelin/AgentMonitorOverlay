@@ -114,7 +114,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("POST /api/bot-requests/:id/worker", ({ params, body }) => host.bots.worker(params.id!, undefined, obj(body).operationId)),
     route("GET /api/bot-folders", () => readFolders(host).folders),
     route("POST /api/bot-folders", ({ body }) => changeFolders(host, body)),
-    route("GET /api/bot-groups", () => host.bots.groups()),
+    route("GET /api/bot-groups", ({ query }) => query.get("activity") === "1" ? host.bots.groupsWithActivity() : host.bots.groups()),
     route("GET /api/bot-groups/projects/list", () => groupProjects(host)),
     route("POST /api/bot-groups", ({ body }) => host.bots.saveGroup(obj(body))),
     route("PUT /api/bot-groups/:id", ({ params, body }) => host.bots.saveGroup(obj(body), params.id!)),

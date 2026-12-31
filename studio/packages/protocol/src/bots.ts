@@ -111,8 +111,12 @@ export interface BotSkillCatalog {
   note?: string;
 }
 
-/** Orca v1.4.274's mascots, stored as `mascot:<id>` like Orca does; ids are never renamed. */
-export const BOT_MASCOT_IDS = ["A1", "B1", "D1", "E1", "F1", "G1", "H1", "H2", "I1", "J1", "K2", "L2", "M1", "N1", "O1", "P3", "Q1", "R3", "S2", "T1",
+/** Picker order. Saved avatars use stable mascot IDs, never array positions. */
+export const BOT_MASCOT_IDS = [
+  "M201", "M202", "M203", "M204", "M205", "M206", "M207", "M208",
+  "M209", "M210", "M211", "M212", "M213", "M214", "M215", "M216",
+  // Original Orca v1.4.274 set and previously shipped artwork.
+  "A1", "B1", "D1", "E1", "F1", "G1", "H1", "H2", "I1", "J1", "K2", "L2", "M1", "N1", "O1", "P3", "Q1", "R3", "S2", "T1",
   "V101", "V102", "V103", "V104", "V105", "V106", "V107", "V108", "V109", "V110", "V111", "V112", "V113", "V114", "V115", "V116", "V117", "V118", "V119", "V120", "V121", "V122", "V123", "V124", "V125", "V126", "V127", "V128", "V129", "V130"] as const;
 export type BotMascotId = typeof BOT_MASCOT_IDS[number];
 /** Orca retired S2 from its picker; a Bot that already wears it keeps it. */
@@ -229,10 +233,18 @@ export interface GroupPolicy {
   mode: "review" | "plan" | "direct";
   workspaceId?: Id;
 }
+/** A one-message discussion. Keep the selected roster so a changed team can't widen an invitation. */
+export interface DirectGroupInvite {
+  direct: true;
+  postId?: never;
+  groupId?: never;
+  teams: { id: Id; name: string; botIds: Id[] }[];
+  botIds: Id[];
+}
 export interface GroupScope {
   workspaceId?: Id;
   batch?: { id: Id; index: number; count: number };
-  invite?: { postId: Id; groupId?: Id; botIds: Id[] };
+  invite?: { postId: Id; groupId?: Id; botIds: Id[]; direct?: never } | DirectGroupInvite;
   revoked?: boolean;
   /** Older posts only. Their referenced material can no longer be revalidated or forwarded. */
   references?: readonly unknown[];
@@ -255,6 +267,7 @@ export interface GroupPostInput {
   organize?: GroupCoordinationMode;
   scope?: Pick<GroupScope,"workspaceId" | "invite" | "batch">;
   id: Id; text: string; targetIds: Id[];
+  attachments?: Id[];
   coordination?: GroupCoordinationInput;
 }
 
@@ -266,6 +279,7 @@ export interface BotGroupPost {
     resolution?: "directories" | "blocked" | "assign" | "approve"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
     defaultWorkspaceId?:Id|null; proposalId?:Id };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
+  images?: import("./entities.js").MessageImage[];
   id: Id;
   text: string;
   targetIds: Id[];
@@ -519,7 +533,7 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "GET /api/bot-requests": { req: void; res: BotRequest[] };
   "GET /api/bot-folders": { req: void; res: BotFolder[] };
   "POST /api/bot-folders": { req: BotFolderChange; res: BotFolder[] };
-  "GET /api/bot-groups": { req: void; res: BotGroup[] };
+  "GET /api/bot-groups": { req: void; res: (BotGroup & { latestMessageAt?: Timestamp })[] };
   "GET /api/bot-groups/projects/list": { req: void; res: GroupProject[] };
   "POST /api/bot-groups": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null; startWithPlan?: boolean }; res: BotGroup };
   "PUT /api/bot-groups/:id": { req: Omit<BotGroup, "id"> & { ownerId?: Id | null }; res: BotGroup };

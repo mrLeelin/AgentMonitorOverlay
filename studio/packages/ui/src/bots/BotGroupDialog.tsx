@@ -5,8 +5,8 @@ import { Modal } from "../lib/Modal.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotDialogHeader } from "./BotDialogHeader.js";
 
-export function BotGroupDialog({ link, bots, group, initialName, initialMemberIds, onSaved, onClose }: {
-  link: HostLink; bots: readonly StudioBot[]; group?: BotGroup; initialName?: string; initialMemberIds?: readonly string[];
+export function BotGroupDialog({ link, bots, group, sheet = false, initialName, initialMemberIds, onSaved, onClose }: {
+  link: HostLink; bots: readonly StudioBot[]; group?: BotGroup; sheet?: boolean; initialName?: string; initialMemberIds?: readonly string[];
   onSaved(group: BotGroup): void; onClose(): void;
 }) {
   // Compare against the values at open so a change in another window isn't written back by an unrelated edit.
@@ -60,7 +60,7 @@ export function BotGroupDialog({ link, bots, group, initialName, initialMemberId
     } finally { setBusy(false); }
   }
 
-  return <Modal portal placementKey="bot-group" label={title} className="bot-dialog" backdropClassName="bot-backdrop" busy={busy} onClose={onClose} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+  return <Modal portal placementKey="bot-group" label={title} className={sheet ? "bot-dialog group-sheet" : "bot-dialog"} backdropClassName={sheet ? "bot-backdrop group-sheet-layer" : "bot-backdrop"} movable={!sheet} busy={busy} onClose={onClose} onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <BotDialogHeader title={title} busy={busy} onClose={onClose} />
     <label className="bot-form-field">团队名称<input className="field" autoFocus required maxLength={40} placeholder="为团队命名" value={name} disabled={busy} onChange={(event) => { setError(""); setName(event.target.value); }} /></label>
     <fieldset className="bot-member-list">

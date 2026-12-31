@@ -13,7 +13,7 @@ import { AcpConnection, AcpError } from "../acp/connection.js";
 import { ANTIGRAVITY_DEFAULT_PERMISSION, ANTIGRAVITY_PERMISSIONS, antigravityPermissionMode, type AntigravityPermissionMode } from "../choices.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { acpServer, type McpSource } from "../mcp-launch.js";
-import { currentMessagePurpose, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
+import { currentMessagePurpose, isBotConversationInput, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { agyUnavailable, resolveAgyCommand, type AgyCommand } from "./launch.js";
 import { antigravitySkillCommands } from "./skills.js";
@@ -798,6 +798,7 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
       return { mode: "queue" };
     }
     const itemId = makeItem("start", live, "held");
+    if (isBotConversationInput(this.store.getItem(itemId))) queueMessagePurpose(this.store, sessionId, options.purpose ?? "work", false, true);
     await this.prompt(sessionId, live, text, blocks, skillReferences, [itemId], options.beforeDispatch, options.confirmedEarly).catch((err) => {
       this.updateItem(itemId, (row) => (row.type === "user" && row.delivery !== "expired" ? withDelivery(row, "unsent") : row));
       throw err;
@@ -931,12 +932,12 @@ export abstract class AntigravityRuntime extends RuntimeBase implements SessionR
         const joinedImages = valid.flatMap((q) => q.images);
         const skillReferences = valid.flatMap((q) => q.skillReferences);
         const ids = valid.map((q) => q.itemId);
-        const purposes = valid.map((q) => {
-          const row = this.store.getItem(q.itemId);
+        const rows = ids.map(id => this.store.getItem(id));
+        const purposes = rows.map(row => {
           return row?.type === "user" && row.messagePurpose ? row.messagePurpose : "work";
         });
         const merged = mergeMessagePurposes(purposes);
-        if (merged) queueMessagePurpose(this.store, sessionId, merged, false);
+        if (merged) queueMessagePurpose(this.store, sessionId, merged, false, rows.every(isBotConversationInput));
         void this.prompt(sessionId, live, joinedText, joinedImages, skillReferences, ids, valid.at(-1)?.beforeDispatch, valid.at(-1)?.confirmedEarly).catch((err) => {
           for (const id of ids) this.updateItem(id, (row) => (row.type === "user" && row.delivery !== "expired" ? withDelivery(row, "unsent") : row));
           this.appendItem(sessionId, { type: "notice", level: "warning", message: this.explain(err).message }, { method: "session/prompt" });

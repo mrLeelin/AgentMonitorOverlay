@@ -1,0 +1,69 @@
+.bot-contact-rail { display: flex; flex-direction: column; align-items: center; width: 100%; min-height: 0; gap: 3px; overflow-y: auto; scrollbar-width: none; }
+.bot-contact-rail > .nav-rail-bots, .bot-contact-rail > .nav-rail-bots.is-fisheye { position: relative; flex: 0 1 auto; overflow: hidden auto; }
+.bot-contact-rail .contact-teams { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; min-height: 34px; overflow: hidden auto; scrollbar-width: none; }
+.bot-contact-rail > .nav-rail-bots:has([data-bot-id]) { min-height: 42px; }
+.bot-contact-rail .contact-teams .nav-rail-btn:is(:hover,[aria-expanded=true]) { background: var(--selected); }
+.contact-teams [data-contact-drop=before]:first-child::after { top: -1px; }
+.contact-teams [data-contact-drop=after]:last-child::after { bottom: -1px; }
+.bot-contact-rail > [data-contacts-trigger], .bot-contact-rail > [data-contact-inbox] { position: sticky; z-index: 5; background: var(--bg-nav); }
+.bot-contact-rail > [data-contacts-trigger] { top: 0; }
+.bot-contact-rail > [data-contact-inbox] { bottom: 0; }
+.bot-contact-rail > .nav-rail-btn:is(:hover,[aria-expanded=true]) { background: var(--selected); }
+.bot-contact-rail .nav-rail-btn[aria-current]::before { content: ""; position: absolute; left: -7px; width: 3px; height: 20px; border-radius: 2px; background: var(--primary); }
+.bot-contact-rail [data-contacts-trigger] svg { width: 20px; height: 20px; }
+.bot-contact-rail [data-contact-inbox] { margin-top: 3px; }
+.contact-count { position: absolute; top: -1px; right: -3px; padding: 1px 4px; font-size: 10px; font-weight: 600; background: var(--primary); color: var(--on-primary, white); border-radius: 10px; }
+.bot-contacts {
+  position: fixed; z-index: 42; display: flex; flex-direction: column; width: min(338px, calc(100vw - 66px)); height: min(612px, calc(100vh - 24px));
+  border-radius: 14px; border: 1px solid var(--border-strong); background: var(--panel-raised); color: var(--text); box-shadow: 0 12px 36px var(--shadow);
+  overflow: hidden; font-size: 13px; -webkit-app-region: no-drag;
+}
+.bot-contacts[data-away] { visibility: hidden; pointer-events: none; }
+.bot-contacts button { background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
+.bot-contacts button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.bot-contacts button:disabled { opacity: .5; cursor: default; }
+.bot-contacts header, .contact-search, .contact-row, .contact-open, .contact-icon, .contact-tabs, .contact-folder, .contact-back { display: flex; align-items: center; }
+.bot-contacts header { padding: 11px 11px 9px 17px; gap: 4px; }
+.bot-contacts header strong { font-size: 16px; margin-right: auto; }
+.bot-contacts .contact-icon { flex: none; justify-content: center; width: 29px; height: 30px; border-radius: 6px; color: var(--text-dim); }
+.bot-contacts .contact-icon:hover, .contact-row:hover, .bot-contacts .contact-folder:hover { background: var(--chip); color: var(--text); }
+.contact-icon svg, .contact-search svg, .contact-back svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.contact-icon[aria-pressed=true] svg { color: var(--primary); fill: currentColor; }
+.contact-search { gap: 7px; padding: 0 9px; margin: 0 13px; border-radius: 8px; height: 36px; flex: none; background: var(--bg); border: 1px solid var(--border); color: var(--text-dim); }
+.contact-search:focus-within { border-color: var(--primary); }
+.contact-search input { flex: 1; background: transparent; border: none; min-width: 0; padding: 0; color: var(--text); font: inherit; outline: none; box-shadow: none; }
+.contact-search kbd { white-space: nowrap; font-size: 11px; }
+.contact-tabs { flex: none; padding: 4px 17px 0; gap: 19px; border-bottom: 1px solid var(--border); }
+.contact-tabs button { height: 39px; color: var(--text-dim); border-bottom: 2px solid transparent; }
+.contact-tabs button:is(:hover,[aria-pressed=true]) { color: var(--primary); }
+.contact-tabs button[aria-pressed=true] { border-color: currentColor; font-weight: 600; }
+.contact-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 8px 10px; }
+.contact-list p { text-align: center; color: var(--text-dim); margin: 32px auto; }
+.contact-section { color: var(--text-dim); font-size: 12px; padding: 12px 9px 5px; }
+.contact-row { border-radius: 8px; padding-right: 4px; min-width: 0; }
+.contact-row[data-active] { background: var(--selected); }
+.contact-row .contact-open { flex: 1; text-align: left; padding: 8px 9px; gap: 10px; min-width: 0; }
+.contact-name { flex: 1; min-width: 0; }
+.contact-name strong, .contact-name small, .contact-folder span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contact-name strong { font-weight: 550; }
+.contact-name small { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
+.contact-open .bot-unread-dot { flex: none; }
+.contact-open .bot-avatar, .bot-contact-rail [data-bot-source] { cursor: grab; }
+:is(.bot-contact-rail, .bot-contacts) .bot-group-faces { flex: none; display: block; position: relative; width: 32px; height: 32px; border-radius: 9px; background: var(--chip); border: 1px solid var(--border-strong); }
+.bot-contact-rail .bot-group-faces { width: 28px; height: 28px; }
+:is(.bot-contact-rail,.bot-contacts) .bot-group-faces .bot-avatar { position: absolute; top: 1px; left: 1px; }
+:is(.bot-contact-rail,.bot-contacts) .bot-group-faces .bot-avatar + .bot-avatar { inset: auto 1px 1px auto; margin: 0; outline: 1.5px solid var(--panel-raised); }
+.bot-contacts .contact-back { padding: 10px 5px 0; gap: 6px; font-weight: 600; }
+.contact-back svg { transform: rotate(180deg); }
+.contact-folders { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin: 12px 4px; }
+.bot-contacts .contact-folder, .contact-targets button { background: var(--chip); padding: 8px; gap: 6px; border-radius: 7px; min-width: 0; }
+.contact-folder svg { flex: none; }
+.contact-folder small { margin-left: auto; color: var(--text-dim); }
+.contact-targets { display: none; }
+[data-drag-bot] .contact-targets { display: flex; flex: none; gap: 4px; padding: 6px; border-top: 1px solid var(--border); }
+.contact-targets button { flex: 1; font-size: 12px; }
+.contact-targets .contact-folder small { display: none; }
+[data-contact-drop=on] { outline: 2px solid var(--primary); outline-offset: -2px; }
+.bot-contact-rail [data-contact-drop]::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; top: -3px; background: var(--primary); border-radius: 3px; }
+.bot-contact-rail [data-contact-drop=after]::after { top: auto; bottom: -3px; }
+[data-contact-remove] { position: fixed; z-index: 61; bottom: 72px; left: 56px; padding: 12px; border-radius: 10px; background: var(--panel-raised); border: 1px dashed var(--text-dim); font-size: 12px; }

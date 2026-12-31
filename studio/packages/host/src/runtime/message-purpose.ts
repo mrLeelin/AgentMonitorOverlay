@@ -8,7 +8,7 @@ function state(store: Store, sessionId: Id): PurposeState {
 }
 
 export function isBotConversationInput(item: SessionItem | undefined): boolean {
-  return item?.type === "user" && (item.botLetter?.kind === "mention" || item.botLetter?.kind === "reply");
+  return item?.type === "user" && (item.communication?.kind === "group" || item.botLetter?.kind === "mention" || item.botLetter?.kind === "reply");
 }
 export function currentMessagePurpose(store: Store, sessionId: Id): MessagePurpose {
   return state(store, sessionId).active ?? "work";

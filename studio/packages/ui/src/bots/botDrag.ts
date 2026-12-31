@@ -23,6 +23,19 @@ function directTargets(id?: string) {
 }
 const dropTimers = new WeakMap<HTMLElement, number>();
 
+// 通讯录沿用同一套指针捕获和结束路径。命中通讯录自己的落点才接管拖动。
+type ContactDrag = {
+  move(event: PointerEvent): void;
+  target(hit: Element, event: PointerEvent, drop: boolean): { hint: string; blocked?: boolean } | undefined;
+  end(): void;
+};
+type ContactHandler = (origin: Element, id: string, team: boolean) => ContactDrag | undefined;
+let contactHandler: ContactHandler | undefined;
+export function registerContactDrag(handler: ContactHandler) {
+  contactHandler = handler;
+  return () => { if (contactHandler === handler) contactHandler = undefined; };
+}
+
 function flashDropped(el: HTMLElement, mode: string) {
   if (!mode) return;
   const prev = dropTimers.get(el);
@@ -86,6 +99,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
   let preview: HTMLElement | undefined;
+  let contacts: ContactDrag | undefined;
   const team = origin.getAttribute("data-bot-team");
   const ids: string[] = team ? JSON.parse(team) : [id];
   const paused = !!origin.closest('[data-paused="true"]');
@@ -258,6 +272,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       return;
     }
     position(preview, point.x, point.y);
+    contacts?.move(e);
     const hit = document.elementFromPoint(point.x, point.y);
     let target = hit instanceof HTMLElement ? hit : hit?.parentElement;
     while (target && !targets.has(target) && !target.hasAttribute("data-bot-surface")) target = target.parentElement;
@@ -312,6 +327,16 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       }
       label("15", full ? "超过上限 · 仅核对前 20 份" : picks.length ? "松手核对圈选 · " + picks.length + " 份" : "请圈住卡片中心", picks.length ? "join" : "");
       if (drop && picks.length) action("15", picks);
+      return;
+    }
+    const contact = !bag.length && !pocket && hit && contacts?.target(hit, e, drop);
+    if (contact) {
+      // 窄栏只有一个头像宽，预览贴着指针会完全盖住排序线。
+      if (hit.closest(".bot-contact-rail")) position(preview, point.x + 64, point.y);
+      stopCollecting();
+      frame.clear();
+      label("R3", contact.hint, contact.blocked ? "blocked" : "join");
+      if (drop) landed = !contact.blocked;
       return;
     }
     if (!paused && !team && !bag.length && !shift && !drop && shaken(point, performance.now())) pocket = true;
@@ -418,6 +443,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
     resetTarget();
     directTargets();
     delete root.dataset.dragBot;
+    contacts?.end();
     if (root.hasPointerCapture(pointerId)) root.releasePointerCapture(pointerId);
     toys?.end(blackHole);
     effects?.finish(landed, thrown);
@@ -432,6 +458,7 @@ export function startBotDrag(event: ReactPointerEvent, id: string, name: string,
       beginBotIntent();
       root.dataset.dragBot = "";
       preview = makePreview(origin, name, paused, canSnip());
+      contacts = contactHandler?.(origin, id, !!team);
       toys = dragToys(preview, origin, !paused && !team);
       wheel = createBotWheel(origin);
       effects = flightEffects(preview, { x: clientX, y: clientY });

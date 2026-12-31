@@ -100,7 +100,7 @@ test("scope dots follow live task columns, sit beside names and update without a
   await expect(page.getByTestId("scope-all").locator(".nav-task-dot")).toHaveCount(0);
 });
 
-test("collapsed rail gives the shortcuts space back to robot avatars", async () => {
+test("collapsed rail gives shortcuts space back to favorites and keeps all bots in contacts", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
@@ -111,7 +111,14 @@ test("collapsed rail gives the shortcuts space back to robot avatars", async () 
   await page.getByTestId("nav-collapse").click();
   const toggle = page.getByRole("button", { name: /快捷入口/ });
   const avatars = page.locator(".nav-rail-bots .nav-rail-btn");
-  await expect(avatars).toHaveCount(20);
+  await expect(avatars).toHaveCount(4);
+  const contacts = page.getByTestId("nav-rail-contacts");
+  await contacts.click();
+  const directory = page.getByRole("dialog", { name: "通讯录" });
+  await expect(directory.locator(".contact-open")).toHaveCount(20);
+  await screenshot(app, "studio", "contacts-open", page);
+  await page.keyboard.press("Escape");
+  await expect(directory).toBeHidden();
   const first = avatars.first();
   const before = await first.boundingBox();
   const visibleCount = () => avatars.evaluateAll(buttons => {
@@ -127,7 +134,7 @@ test("collapsed rail gives the shortcuts space back to robot avatars", async () 
   await expect(page.getByTestId("nav-rail-team")).toHaveCount(0);
   await expect(toggle.locator(".nav-rail-dot")).toHaveCount(0);
   await expect.poll(async () => (await first.boundingBox())!.y).toBeLessThan(before!.y - 80);
-  await expect.poll(visibleCount).toBeGreaterThan(visibleBefore);
+  await expect.poll(visibleCount).toBe(4);
   await screenshot(app, "studio", "nav-rail-bots-folded", page);
   await toggle.click();
   await expect.poll(visibleCount).toBe(visibleBefore);
@@ -187,7 +194,7 @@ test("collapsed rail shows running/inbox triage and project/topic doing & review
     await expect(page.getByTestId("nav-rail-menu")).toBeHidden();
   }
   await expect(rail.getByRole("button", { name: "机器人团队总览" })).toBeVisible();
-  await expect(page.getByTestId("nav-rail-groups")).toBeVisible();
+  await expect(page.getByTestId("nav-rail-contacts")).toBeVisible();
   await screenshot(studio.app, "studio", "nav-rail-shortcuts-folded", page);
   await page.reload();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

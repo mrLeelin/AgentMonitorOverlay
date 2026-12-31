@@ -1,12 +1,13 @@
 import { useMovableRef } from "../lib/dialogMove.js";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Annotation, ApprovalDecision, Session, SessionItem, TurnCharge, TurnUsage } from "@amo-studio/protocol";
+import type { Annotation, ApprovalDecision, Session, SessionItem, StudioBot, TurnCharge, TurnUsage } from "@amo-studio/protocol";
 import { RequestRows, TimingBreakdown, speedDescription } from "./TurnTiming.js";
 import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-studio/protocol";
 import { Markdown, renderPlainFilePaths } from "../lib/markdown.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { Discuss } from "../bots/GroupDiscussion.js";
-import { MessagesSquare } from "lucide-react";
+import { MessagesSquare, Reply } from "lucide-react";
+import "./directConversation.css";
 import { ReplyMenu, type ReplyContextMenu } from "./ReplyMenu.js";
 import { copyText } from "../host/client.js";
 import type { EarlierItems } from "../host/useSessionItems.js";
@@ -57,6 +58,8 @@ import { pinScroll } from "../lib/scrollPin.js";
 
 /** Asks the transcript to unfold whatever hides an item (e.g. to locate an annotation). */
 export const REVEAL_ITEM_EVENT = "amo:reveal-item";
+
+export const DirectConversation = createContext<{ bot: StudioBot; quote?: (text: string) => void } | null>(null);
 
 interface TranscriptProps {
   deliveryCards?: readonly TranscriptDeliveryCard[] | undefined;
@@ -133,6 +136,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   const fromKey = settled ? from.key : startAt(windowStart(segments, unfoldedWork, segments.length, undefined, keepTurn));
   const start = fromKey === null ? 0 : Math.min(Math.max(0, segments.findIndex((s) => s.key === fromKey)), windowStart(segments, unfoldedWork));
   const currentWork = useContext(WorkThread);
+  const direct = useContext(DirectConversation);
   const { reports, attached } = useMemo(() => {
     const attached = new Map<string, React.ReactNode[]>();
     const roots = new Set<string>();
@@ -253,6 +257,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
         {seg === last && carried && <ExecutionPlanCard key={carried.item.id} plan={carried.plan} running={false} showSteps={false} recordedAt={carried.item.createdAt} previous />}
         <TurnView
           seg={seg}
+          timestamp={direct ? directTime(seg, i ? segments[start + i - 1] : undefined) : undefined}
           latest={start + i === segments.length - 1}
           recent={start + i >= segments.length - RECENT_TURNS}
           view={view}
@@ -293,7 +298,19 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+// 用相邻对话的开始时间分隔，加载更早记录后重新判断首条是否需要时间。
+function directTime(seg: Segment, previous?: Segment) {
+  const began = (s: Segment) => s.inputs[0]?.createdAt ?? s.turn?.createdAt ?? s.answer?.createdAt;
+  const now = began(seg);
+  if (!now) return;
+  const last = previous && began(previous);
+  const date = new Date(now);
+  if (last && date.toDateString() === new Date(last).toDateString() && date.getTime() - Date.parse(last) < 5 * 60_000) return;
+  return now;
+}
+
 const TurnView = memo(function TurnView({
+  timestamp,
   seg,
   latest,
   recent,
@@ -307,6 +324,7 @@ const TurnView = memo(function TurnView({
   onJump,
 }: {
   seg: Segment;
+  timestamp: string | undefined;
   latest: boolean;
   recent: boolean;
   view: TranscriptView;
@@ -347,6 +365,9 @@ const TurnView = memo(function TurnView({
   const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && (row.item.type === "delegation" || latest && row.plan)) : displayRows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
+      {timestamp && <time className="direct-time" dateTime={timestamp} title={new Date(timestamp).toLocaleString()}>
+        {new Date(timestamp).toDateString() !== new Date().toDateString() && new Date(timestamp).toLocaleDateString() + " "}{clock(timestamp)}
+      </time>}
       {seg.inputs.map((item) => (item.type === "user" ? <UserBubble key={item.id} item={item} /> : null))}
       {finished && seg.rows.length > 0 && (!work || canFold || seg.turn?.state !== "completed") && (
         <button
@@ -687,16 +708,22 @@ function DeliveryLine({ item, report = false }: { item: Extract<SessionItem, { t
 const STREAM_CARET = <span className="stream-caret" aria-label="生成中" />;
 
 function AgentReply({ item, highlights, onContextMenu }: { item: AgentItem; highlights: readonly Annotation[]; onContextMenu?: ReplyContextMenu }) {
+  const directBot = useContext(DirectConversation)?.bot;
   const files = useFileLinks();
   const surface = useMemo(() => !item.streaming && item.markdown ? replySurface(item.id, item.markdown, !files?.remote) : {},
     [item.id, item.streaming, item.markdown, files?.remote]);
-  return (
+  const message = (
     <div className="msg-agent" data-testid="msg-agent" data-item-id={item.id} data-item-type="agent" data-streaming={item.streaming || undefined}
       {...surface} onContextMenu={onContextMenu}>
       {item.markdown ? <Markdown source={item.markdown} highlights={highlights} {...(item.streaming ? { trailing: STREAM_CARET } : {})} /> : null}
       {item.streaming && !item.markdown ? STREAM_CARET : null}
     </div>
   );
+  if (!directBot) return message;
+  return <div className="direct-answer">
+    <BotAvatar botId={directBot.id} name={directBot.name} avatar={directBot.avatar} size={34}/>
+    {message}
+  </div>;
 }
 
 const APPROVAL_TITLE: Record<ApprovalItem["kind"], string> = { command: "请求执行命令", fileChange: "请求修改文件", permissions: "请求更多权限" };
@@ -773,11 +800,14 @@ export const ForkFromReply = createContext<((turnItemId: string, answer: string)
 
 function TurnFooter({ turnItemId, answer, turn, charge, subs, endedAt, model, always, replyMenu }: { turnItemId: string | undefined; answer: AgentItem; turn?: TurnItem; charge?: TurnCharge; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean; replyMenu: React.Ref<ReplyContextMenu> }) {
   const fork = useContext(ForkFromReply);
+  const direct = useContext(DirectConversation);
+  const quoteReply = direct?.quote;
   const work = useContext(WorkThread);
   const branch = fork && turnItemId ? () => fork(turnItemId, answer.markdown) : undefined;
   const speed = outputSpeed(turn);
   return (
-    <div className="turn-foot" data-reveal={always ? "always" : "hover"} data-testid="turn-foot">
+    <div className="turn-foot" data-reveal={always && !direct ? "always" : "hover"} data-testid="turn-foot">
+      {quoteReply && <button type="button" className="icon-btn" aria-label="引用回复" title="引用回复" onClick={() => quoteReply(answer.markdown)}><Reply size={15}/></button>}
       <CopyMessageButton copy={() => copyText(answer.markdown)} label="复制回复" />
       {branch && <button type="button" className="icon-btn" aria-label="从这条回复创建分支" title="从这条回复创建分支" onClick={branch}><IconBranch /></button>}
       {work?.enabled && work.sessionId === answer.sessionId &&

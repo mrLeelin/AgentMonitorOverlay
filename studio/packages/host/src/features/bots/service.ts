@@ -93,7 +93,7 @@ function botAvatar(value: unknown): string | null {
   throw new HostError("bad_request", "头像格式无效，请重新选择图片。");
 }
 type DiscussionOrigin = import("./discussion.js").DiscussionOrigin;
-type SavedPost = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "author" | "rootPostId" | "mentionFromPostId" | "coordination" | "scope"> & { peer?: BotPeerRequest; sourceSessionId?: Id; automaticMention?: true; origin?: DiscussionOrigin; coordinationPending?: true; closedForDispatch?:true;
+type SavedPost = Pick<BotGroupPost, "id" | "text" | "images" | "targetIds" | "createdAt" | "author" | "rootPostId" | "mentionFromPostId" | "coordination" | "scope"> & { peer?: BotPeerRequest; sourceSessionId?: Id; automaticMention?: true; origin?: DiscussionOrigin; coordinationPending?: true; closedForDispatch?:true;
   autoRequest?: { mode: string; targets: Id[]; natural?: GroupPostInput["natural"] } };
 type PostRow = { group_id: Id; data: string; dispatched: number };
 const activeBot = "json_extract(data, '$.deletedAt') IS NULL";
@@ -1191,6 +1191,24 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return rows.map(({ data }) => this.withGroupOwner(JSON.parse(data) as BotGroup));
   }
 
+  /** Match the chat's history window without loading transcripts or advancing outstanding requests. */
+  groupsWithActivity() {
+    const recent = this.store.db.prepare(`SELECT id, created_at, json_extract(data, '$.targetIds') AS targets,
+      json_extract(data, '$.author.botId') AS author FROM studio_bot_group_posts
+      WHERE group_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100`);
+    const replies = this.store.db.prepare(`SELECT max(json_extract(data, '$.settledAt')) AS latest FROM studio_bot_requests
+      WHERE id IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.status') = 'completed'
+      AND length(trim(json_extract(data, '$.result'))) > 0`);
+    return this.groups().map(group => {
+      const posts = recent.all(group.id) as unknown as { id: Id; created_at: string; targets: string; author: string | null }[];
+      const ids = posts.flatMap(post => (JSON.parse(post.targets) as Id[]).map(botId => groupAskId(group.id, post.id, botId)));
+      const { latest } = replies.get(JSON.stringify(ids)) as { latest: string | null };
+      const sent = posts.find(post => post.author)?.created_at;
+      const latestMessageAt = latest && (!sent || latest > sent) ? latest : sent;
+      return latestMessageAt ? { ...group, latestMessageAt } : group;
+    });
+  }
+
   group(id: Id): BotGroup {
     const row = this.store.db.prepare("SELECT data FROM studio_bot_groups WHERE id = ?").get(id) as { data: string } | undefined;
     if (!row) throw new HostError("not_found", "找不到这个 Bot 团队。");
@@ -1338,6 +1356,16 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const previous = old ? JSON.parse(old.data) as SavedPost : undefined;
       if(source && group.policy) throw new HostError("read_only","项目协作群只接受独立文本讨论，请在群中核对要分享的摘要。");
       const scope=groupScope(this.host,this,group,raw.scope,targetIds,text);
+      const ids = raw.attachments === undefined ? [] : raw.attachments;
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== "string") || new Set(ids).size !== ids.length)
+        throw new HostError("bad_request", "请提供不重复的图片编号。");
+      if (ids.length && (source || scope?.invite && !scope.invite.direct)) throw new HostError("bad_request", "转发或邀请讨论时不能追加图片。");
+      if (previous && !isDeepStrictEqual(previous.images?.map(image => image.id) ?? [], ids))
+        throw new HostError("conflict", "本次发送的图片已变化。");
+      const images = this.f.attachments.messageImages(ids);
+      if (images.some(image => !image.mime.startsWith("image/") || !existsSync(image.path)))
+        throw new HostError("bad_request", "图片不可用，请重新添加。");
+      const media = images.length ? { images: images.map(({ id, path }) => ({ id, path })) } : {};
       if(scope?.batch&&id!==scope.batch.id+"-"+scope.batch.index || previous&&!isDeepStrictEqual(previous.scope?.batch,scope?.batch))
         throw new HostError("conflict","本次发送的消息分组已变化。");
       if(previous && (!!previous.scope!==!!scope || previous.scope?.workspaceId!==scope?.workspaceId || !isDeepStrictEqual(previous.scope?.invite,scope?.invite))) throw new HostError("conflict","消息项目或受邀人发生变化。");
@@ -1362,7 +1390,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         if (natural && (latestGroupTopic(this.posts(groupId))?.id ?? null) !== natural.topicId)
           throw new HostError("conflict","群里已有新话题，请核对消息后再发。");
         const choice = chooseChair(this.host, group, group.memberIds.map(member => this.bot(member)), scope, text, targetIds);
-        const record = { id, text, createdAt: new Date().toISOString(), scope, autoRequest, targetIds: choice?.targetIds ?? [] };
+        const record = { id, text, ...media, createdAt: new Date().toISOString(), scope, autoRequest, targetIds: choice?.targetIds ?? [] };
         if (!choice) {
           this.store.db.prepare("INSERT INTO studio_bot_group_posts (id,group_id,created_at,data,dispatched) VALUES (?,?,?,?,1)")
             .run(id, groupId, record.createdAt, JSON.stringify(record));
@@ -1374,11 +1402,18 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           ...(scope && group.policy ? {defaultWorkspaceId:group.policy.workspaceId ?? null} : {}),
           ...(natural ? {rule:natural.mode, priorId:natural.topicId} : {}) };
         const root = { ...record, coordination };
-        this.coordinations.start(groupId, root);
+        this.coordinations.start(groupId, root, images);
         return this.readPost(groupId, root, true);
       }
       if (previous?.autoRequest) throw new HostError("conflict", "消息编号已用于自动讨论。");
       const coordination = parseCoordination(raw.coordination ?? (scope && targetIds.length ? {mode:"discuss",hostId:targetIds[0]} : undefined), id, targetIds);
+      if (scope?.invite?.direct && (coordination?.mode !== "discuss" || coordination.automatic))
+        throw new HostError("bad_request", "跨团队提及仅限本次讨论。");
+      if (scope?.invite?.direct && coordination && targetIds.length === 1) {
+        // One named guest answers once, without a separate opinion and summary.
+        coordination.organized = true;
+        coordination.directReply = true;
+      }
       if (coordination && source) throw new HostError("bad_request", "请从普通群消息发起协作讨论。");
       if (previous && (previous.coordination?.mode !== coordination?.mode || previous.coordination?.hostId !== coordination?.hostId || previous.coordination?.automatic !== coordination?.automatic ||
         (previous.coordination && previous.coordination.stage !== "input"))) throw new HostError("conflict", "这条群消息的协作方式或汇总成员已变化。");
@@ -1386,11 +1421,11 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if (previous && previous.origin?.fingerprint !== origin?.fingerprint) throw new HostError("conflict","群消息的来源或版本已变化。");
       if (previous && (previous.author || old?.group_id !== groupId || previous.text !== text || JSON.stringify(previous.targetIds) !== JSON.stringify(targetIds))) throw new HostError("conflict", "消息编号已用于另一条群消息。");
       if (previous && old?.dispatched) return this.readPost(groupId, previous, true);
-      const record = previous ?? { id, text, targetIds, createdAt: new Date().toISOString(), origin, scope };
+      const record = previous ?? { id, text, ...media, targetIds, createdAt: new Date().toISOString(), origin, scope };
       if (coordination) {
         if (previous) throw new HostError("conflict", "已有讨论未完成派发。");
         const root = { ...record, coordination };
-        this.coordinations.start(groupId, root);
+        this.coordinations.start(groupId, root, images);
         return this.readPost(groupId, root, true);
       }
       if (!previous) {
@@ -1566,7 +1601,8 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       const destination: BotDestination = prior?.destination ?? (session && !session.archivedAt ? { sessionId: session.id } : "new");
       let result: BotRequest;
       try {
-        result = await this.request(botId, { id, text: prior?.text ?? record.text, destination, ...(record.origin?.image ? {attachments:[record.origin.image]} : {}), ...(record.sourceSessionId ? { sourceSessionId: record.sourceSessionId } : {}) },
+        const attachments = record.origin?.image ? [record.origin.image] : record.images?.map(image => image.id);
+        result = await this.request(botId, { id, text: prior?.text ?? record.text, destination, attachments, ...(record.sourceSessionId ? { sourceSessionId: record.sourceSessionId } : {}) },
           !!record.peer && !record.automaticMention, { groupId: group.id, postId: record.id }, undefined, false, record.peer);
       } catch (error) {
         // A Bot can be paused or removed while its earlier dispatch holds its lock.
@@ -2571,6 +2607,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
       if (request.group && request.status === "completed") this.rememberOrdinaryPost(request);
     });
     if (request.peer) this.publish({ type: "bots.changed" });
+    if (request.group && request.status === "completed") this.publish({ type: "bot-group-posts.changed", groupId: request.group.groupId });
     this.report(request);
     this.followGroupMentions(request);
     if (request.planningWorkspace) this.onRequestSettled(request.id);
