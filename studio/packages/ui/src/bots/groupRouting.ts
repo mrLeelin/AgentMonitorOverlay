@@ -1,4 +1,4 @@
-import { acceptsBotMessages, botMentionNames, supportsIsolatedReply, type GroupCoordinationMode, type LibraryProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { acceptsBotMessages, botMentionNames, supportsIsolatedReply, type GroupCoordinationMode, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
 
 export const coordinationLabels = { discuss: "讨论", collaborate: "协作", relay: "接力" };
 export type GroupChoice = "auto" | "plain" | GroupCoordinationMode;
@@ -40,7 +40,7 @@ export function canDiscuss(bot: StudioBot, profiles: readonly ModelProfile[]) {
     supportsIsolatedReply(profiles.find(p => p.id === bot.profileId && !p.unavailable && !p.hidden)?.runtime);
 }
 
-export function projectAllows(bot: StudioBot, project: LibraryProject) {
+export function projectAllows(bot: StudioBot, project: GroupProject) {
   return (!project.allowedBotIds?.length || project.allowedBotIds.includes(bot.id)) &&
     (!bot.preferences?.workProjectIds || bot.preferences.workProjectIds.includes(project.id));
 }
@@ -54,7 +54,7 @@ export function groupReplyRoute(text: string, members: readonly StudioBot[], opt
   const named = groupMentionNames(text, members);
   const canOrganize = workEnabled && enabled.some(bot => canDiscuss(bot, profiles));
   const intent = project ? "auto" : workEnabled ? method : "plain";
-  const plan = intent === "auto" ? inferCoordination(text) : intent === "plain" ? undefined : intent;
+  const plan = project ? undefined : intent === "auto" ? inferCoordination(text) : intent === "plain" ? undefined : intent;
   // Keep a follow-up in the ordinary group session that can see its peers. Project groups
   // must never inherit these tool-enabled sessions, even if they previously used ordinary chat.
   const automatic = project || (canOrganize && mode === "auto" && method === "auto" && !named.length && (!options.ordinaryThread || !!plan));

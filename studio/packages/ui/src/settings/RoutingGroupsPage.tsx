@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Bot, Blocks, Bug, ChevronDown, CircleDot, ClipboardCheck, CodeXml, Ellipsis, Files, FileSearch, Gauge, GitPullRequest, Inbox, LibraryBig, PanelsTopLeft, Plus, Sparkles, Star } from "lucide-react";
 import {
   DEFAULT_ROUTING_BEHAVIORS,
   ROUTING_NAME_MAX,
   ROUTING_PROMPT_MAX,
   supportsIsolatedReply,
   type ModelProfile,
+  type ProfileChoices,
   type RoutingBehavior,
   type RoutingBotRoute,
   type RoutingConfig,
@@ -14,17 +16,19 @@ import {
   type StudioSettings,
 } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { useFreshModels, modelName, useChoicesFor } from "../lib/choices.js";
-import { pickable, shortModel } from "../lib/profiles.js";
+import { useFreshModels, effortLabel, modelName, useChoicesFor } from "../lib/choices.js";
+import { pickable } from "../lib/profiles.js";
 import { botProfiles, useBots } from "../bots/roster.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { useProfiles } from "../lib/balance.js";
 import { FastToggle, Mark } from "../chat/pickers.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
-import { IconChevronDown, IconPlus, IconSparkle, IconX } from "../chat/icons.js";
+import { IconX } from "../chat/icons.js";
+import { SettingsPageActions } from "./PageActions.js";
+import { behaviorKey } from "./routingLayout.js";
+import { RoutingCanvas, type CanvasItem } from "./RoutingCanvas.js";
 import "./routing-groups.css";
-import { RoutingCanvas } from "./RoutingCanvas.js";
 
 const AI_PRESETS = [
   { label: "多模型均衡协作", prompt: "架构设计和验收用 Claude 高思考，疑难 Bug 排查用高思考，常规写代码交给 Codex，查资料和补单测用便宜快速模型。" },
@@ -40,19 +44,12 @@ const emptyConfig = (): RoutingConfig => ({
 
 const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-function Grip() {
-  return (
-    <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
-      <circle cx="4" cy="4" r="1" /><circle cx="8" cy="4" r="1" />
-      <circle cx="4" cy="8" r="1" /><circle cx="8" cy="8" r="1" />
-      <circle cx="4" cy="12" r="1" /><circle cx="8" cy="12" r="1" />
-    </svg>
-  );
-}
-
-// Bot 持卡 step 4b (2026-12-11, plans/bot-card-holder.md 「派工组路线的归属」): the 「交给 Bot」 column. A behavior sits in
-// one place per group, so dropping it here takes it off its lane; the fallback stays on a lane (no button here).
 const BOT_TARGET = "bots";
+const palette = ["lime", "blue", "orange", "violet", "pink", "aqua"];
+const behaviorIcons: Record<string, typeof CodeXml> = {
+  code: CodeXml, refactor: Files, review: GitPullRequest, plan: Blocks, debug: Bug, quick: FileSearch,
+  ui: PanelsTopLeft, test: ClipboardCheck, perf: Gauge,
+};
 
 /** The group with these Bot routes, leaving the field out when there are none (as the Host saves it). */
 function withBotRoutes(g: RoutingGroup, botRoutes: RoutingBotRoute[]): RoutingGroup {
@@ -74,6 +71,36 @@ function showModelDialog(dialog: HTMLDialogElement | null) {
   return () => dialog.close();
 }
 
+function Panel({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
+  return <dialog className="rg-modal rg-panel" ref={showModelDialog} aria-label={title} closedby="any"
+    onKeyDown={e => e.stopPropagation()} onClose={e => { if (!e.currentTarget.open) close(); }}>
+    <div className="rg-modal-head">
+      <h3>{title}</h3>
+      <button type="button" className="btn-ghost small" aria-label="关闭" onClick={close}><IconX /></button>
+    </div>
+    <div className="rg-panel-body">{children}</div>
+  </dialog>;
+}
+
+function modelInfo(profileId: string, modelId: string | null | undefined, effort: string | null | undefined,
+  profiles: readonly ModelProfile[], choices: ReadonlyMap<string, ProfileChoices | null>) {
+  const profile = profiles.find(p => p.id === profileId);
+  const catalog = choices.get(profileId);
+  const models = catalog?.models ?? [];
+  const model = modelId ? models.find(m => m.id === modelId) : models.find(m => m.isDefault) ?? models[0];
+  const title = modelName(model) ?? modelId ?? profile?.label ?? "默认型号";
+  const channel = !profile || profile.unavailable ? (profile?.label ?? profileId) + "（不可用）" : profile.label;
+  const unsupported = model && !catalog?.effortsPending && !model.efforts.length;
+  const level = unsupported ? "不支持" : effort ? effortLabel(effort) : model?.defaultEffort ? "默认 · " + effortLabel(model.defaultEffort) : "默认";
+  return { profile, catalog, model, title, channel, level };
+}
+
+function ModelSummary({ info }: { info: ReturnType<typeof modelInfo> }) {
+  return <span className="rg-summary" title={info.channel}>
+    <Mark profile={info.profile} small /><span>{info.title}</span><small>思考 {info.level}</small>
+  </span>;
+}
+
 export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialGroupId?: string; link: HostLink; settings: StudioSettings | null }) {
   const profiles = useProfiles(link);
   const bots = useBots(link);
@@ -87,7 +114,8 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
 
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => initialGroupId ?? settings?.routingConfig?.defaultGroupId ?? settings?.routingConfig?.groups[0]?.id ?? null);
   const [editingPoolId, setEditingPoolId] = useState<string | null>(null);
-  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"groups" | "pool" | "help" | null>(null);
+  const [optionsId, setOptionsId] = useState<string | null>(null);
   const [pickerLaneId, setPickerLaneId] = useState<string | null>(null);
   const [modelDialogLaneId, setModelDialogLaneId] = useState<string | null>(null);
 
@@ -97,7 +125,6 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
   const [aiProfileId, setAiProfileId] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<{ before: RoutingConfig; after: RoutingConfig } | null>(null);
-  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const [wide, setWide] = useState(false);
 
   useEffect(() => {
@@ -156,6 +183,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
       defaultGroupId: cur.defaultGroupId ?? id,
     }), `已新建「${baseName}」`);
     setSelectedGroupId(id);
+    setPanel(null);
   }
 
   function renameGroup(g: RoutingGroup, raw: string) {
@@ -169,6 +197,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
       const groups = cur.groups.filter((x) => x.id !== g.id);
       return { ...cur, groups, defaultGroupId: cur.defaultGroupId === g.id ? (groups[0]?.id ?? null) : cur.defaultGroupId };
     }, `已删除「${g.name}」`);
+    setPanel(null);
     setSelectedGroupId(null);
   }
 
@@ -178,7 +207,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
     const item: RoutingBehavior = { id, key: `route_${idx}`, name: `新行为 ${idx}`, description: "填写选择这条路线的条件" };
     commit((cur) => ({ ...cur, behaviors: [...cur.behaviors, item] }), "已新建公用行为");
     setEditingPoolId(id);
-    setExpandedCardId(null);
+    setPanel(null);
   }
 
   function updateBehavior(id: string, patch: Partial<Pick<RoutingBehavior, "name" | "description">>) {
@@ -199,8 +228,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
         (g.botRoutes ?? []).filter((r) => r.behaviorId !== b.id),
       )),
     }), `已从公用行为池删除「${b.name}」`);
-    if (editingPoolId === b.id) setEditingPoolId(null);
-    if (expandedCardId === b.id) setExpandedCardId(null);
+    setEditingPoolId(null);
   }
 
   function updateGroup(groupId: string, edit: (g: RoutingGroup) => RoutingGroup, msg?: string) {
@@ -214,24 +242,25 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
     updateGroup(g.id, (cur) => ({
       ...cur,
       lanes: [...cur.lanes, { id, profileId: first.id, model: null, isFallback: cur.lanes.length === 0, behaviorIds: [] }],
-    }), "已添加模型列");
+    }), "已添加模型");
     setModelDialogLaneId(id);
   }
 
   function removeLane(g: RoutingGroup, laneId: string) {
-    if (g.lanes.length <= 1) { flash("至少保留 1 个模型列"); return; }
+    if (g.lanes.length <= 1) { flash("至少保留 1 个模型"); return; }
     updateGroup(g.id, (cur) => {
       const lanes = cur.lanes.filter((l) => l.id !== laneId);
       if (lanes.length && !lanes.some((l) => l.isFallback)) lanes[0] = { ...lanes[0]!, isFallback: true };
       return { ...cur, lanes };
-    }, "已移除模型列，行为已退回公用行为池");
+    }, "已移除模型，行为已退回公用行为池");
+    setOptionsId(null);
   }
 
   function setFallback(g: RoutingGroup, laneId: string) {
     updateGroup(g.id, (cur) => ({
       ...cur,
       lanes: cur.lanes.map((l) => ({ ...l, isFallback: l.id === laneId })),
-    }), "已更新主力兜底列");
+    }), "已更新兜底模型");
   }
 
   /** Moves a behavior to a lane, the 「交给 Bot」 column (BOT_TARGET) or back to the pool, out of wherever it was. */
@@ -252,7 +281,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
       const botRoutes = target === BOT_TARGET ? [...kept, existing ?? { behaviorId, botId: firstBot!.id }] : kept;
       return withBotRoutes({ ...cur, lanes }, botRoutes);
     });
-    if (target !== "pool" && editingPoolId === behaviorId) setEditingPoolId(null);
+    setEditingPoolId(null);
     setPickerLaneId(null);
   }
 
@@ -270,18 +299,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
       const [moved] = lanes.splice(fromIdx, 1);
       lanes.splice(toIdx, 0, moved!);
       return { ...cur, lanes };
-    }, "已调整模型列顺序");
-  }
-
-  function handleDrop(e: React.DragEvent, g: RoutingGroup, target: string) {
-    e.preventDefault();
-    setDragOverTarget(null);
-    const raw = e.dataTransfer.getData("text/plain");
-    if (!raw) return;
-    try {
-      const data = JSON.parse(raw) as { kind: "behavior"; id: string };
-      if (data.kind === "behavior") assignBehavior(g, data.id, target);
-    } catch { /* ignore external drags */ }
+    }, "已调整备用顺位");
   }
 
   async function runAiGenerate() {
@@ -339,51 +357,217 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
 
   if (!profiles) return <span className="settings-hint">正在读取模型渠道…</span>;
 
-  const usedInGroup = new Set(group ? [...group.lanes.flatMap((l) => l.behaviorIds), ...(group.botRoutes ?? []).map((r) => r.behaviorId)] : []);
-  const unassigned = config.behaviors.filter((b) => !usedInGroup.has(b.id));
-  const editingPoolItem = unassigned.find((b) => b.id === editingPoolId) ?? null;
-  const dialogLane = group?.lanes.find((l) => l.id === modelDialogLaneId) ?? null;
+  const editing = config.behaviors.find(b => b.id === editingPoolId);
+  const options = group?.lanes.find(l => l.id === optionsId);
+  const dialogLane = group?.lanes.find(l => l.id === modelDialogLaneId);
+  const routes = group?.botRoutes ?? [];
+  const routeFor = (id: string) => routes.find(r => r.behaviorId === id);
+  const owner = (id: string) => group?.lanes.find(l => l.behaviorIds.includes(id))?.id ?? (routeFor(id) ? BOT_TARGET : "pool");
+  const unassigned = config.behaviors.filter(b => owner(b.id) === "pool");
+  const tone = (id: string) => {
+    const index = group?.lanes.findIndex(l => l.id === id) ?? -1;
+    return index < 0 ? "neutral" : palette[index % palette.length]!;
+  };
+  const infoFor = (l: RoutingLane) => modelInfo(l.profileId, l.model, l.effort, allProfiles, choices);
+  const botInfo = (b: StudioBot) => modelInfo(b.profileId, b.model, b.effort, allProfiles, choices);
+  const errorMessage = error && <div className="form-error" role="alert">{error}</div>;
+
+  function botRoute(route: RoutingBotRoute) {
+    const bot = bots.find(b => b.id === route.botId);
+    const issue = routeBotIssue(bot, allProfiles);
+    return <button type="button" key={route.behaviorId} data-testid="rg-bot-route" className="rg-bot-row" data-unavailable={issue ? "" : undefined}
+      onClick={() => setEditingPoolId(route.behaviorId)}>
+      <span className="rg-bot-name">
+        <BotAvatar botId={null} name={bot?.name ?? ""} avatar={bot?.avatar} size={20} />{bot?.name ?? "已删除的 Bot"}
+        <small>{config.behaviors.find(b => b.id === route.behaviorId)?.name}</small>
+      </span>
+      {bot && <ModelSummary info={botInfo(bot)} />}
+      {issue && <span className="rg-warning">{issue}，派工会失败</span>}
+    </button>;
+  }
+
+  function laneNode(g: RoutingGroup, lane: RoutingLane): CanvasItem {
+    const { profile, catalog, model, title, channel, level } = infoFor(lane);
+    const patch = (changes: Partial<RoutingLane>) => updateGroup(g.id, cur => ({
+      ...cur, lanes: cur.lanes.map(l => l.id === lane.id ? { ...l, ...changes } : l),
+    }));
+    const fast = <FastToggle fast={model?.fast} value={lane.fast ?? catalog?.defaultFast} onChange={value => patch({ fast: value })} iconOnly />;
+    return { id: lane.id, kind: "model", tone: tone(lane.id), content: (
+      <article className="rg-lane" aria-label={`${channel} · ${title} · 思考 ${level}`}>
+        <div className="rg-lane-top">
+          <span className="rg-grip" title="拖动模型卡"><Mark profile={profile} /></span>
+          <div className="rg-identity">
+            <button type="button" className="rg-model-btn" aria-haspopup="dialog" title={`${channel} · ${title} · 思考 ${level}，点击更换模型`}
+              onClick={() => setModelDialogLaneId(lane.id)}>{title}</button>
+            <div className="rg-controls">
+              {model?.efforts.length ? <>
+                <span className="rg-signal" data-level={lane.effort ?? model.defaultEffort} aria-hidden="true"><i /><i /><i /></span>
+                <span className="rg-level">{!lane.effort && model.defaultEffort ? "默认" : "思考"}</span>
+                <EffortPicker key={`${lane.id}/${lane.profileId}/${model.id}`} isGpt={profile?.runtime === "codex"} continuous={settings?.modelPrefs?.[lane.profileId]?.continuousMode === true}
+                  efforts={model.efforts} value={lane.effort ?? null} fallback={model.defaultEffort} modelLabel={title} fastControl={fast}
+                  onChange={effort => patch({ effort })} onOpen={() => {}} onModel={() => setModelDialogLaneId(lane.id)} />
+              </> : <span className="rg-level">思考 {level}</span>}
+              {fast}
+            </div>
+          </div>
+          <button type="button" className="rg-icon" title={`模型设置 · ${channel}`} aria-label="模型设置" onClick={() => setOptionsId(lane.id)}><Ellipsis /></button>
+        </div>
+        {(!profile || profile.unavailable) && <div className="rg-warning">{channel}</div>}
+        <div className="rg-foot">
+          <label className="rg-order" title="兜底模型不可用时，按顺位选择可用模型">顺位
+            <select aria-label={`${title} 的备用顺位`} value={lane.id} onChange={e => reorderLane(g, lane.id, e.target.value)}>
+              {g.lanes.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
+            </select>
+          </label>
+          {lane.isFallback && <span className="rg-default" title="默认兜底"><Star size={13} fill="currentColor" />兜底</span>}
+          <button type="button" title="分配行为" onClick={() => setPickerLaneId(lane.id)}><Plus size={14} />{lane.behaviorIds.length} 项行为</button>
+        </div>
+      </article>
+    ) };
+  }
+
+  const items: CanvasItem[] = group ? group.lanes.map(l => laneNode(group, l)) : [];
+  items.push({ id: "pool", kind: "pool", tone: "neutral", content: (
+    <article className="rg-lane rg-small">
+      <div className="rg-lane-top"><Inbox /><b>未分配</b><span>{unassigned.length}</span>
+        <button type="button" className="rg-icon" aria-label="新建公用行为" title="新建公用行为" onClick={addBehaviorInPool}><Plus /></button>
+      </div>
+    </article>
+  ) }, { id: BOT_TARGET, kind: "bot", tone: "neutral", content: (
+    <article className="rg-lane rg-small" data-testid="rg-bot-lane">
+      <div className="rg-lane-top" title="仅主控任务可交给 Bot，使用它自己的模型">
+        <Bot /><b>交给 Bot</b><span>{routes.length}</span>
+        <button type="button" className="rg-icon" aria-label="添加 Bot 行为" title="添加 Bot 行为" onClick={() => setPickerLaneId(BOT_TARGET)}><Plus /></button>
+      </div>
+      {routes.map(botRoute)}
+    </article>
+  ) });
+  for (const b of config.behaviors) {
+    const target = owner(b.id);
+    const Icon = Object.hasOwn(behaviorIcons, b.key) ? behaviorIcons[b.key]! : CircleDot;
+    items.push({ id: behaviorKey(b.id), kind: "behavior", behaviorId: b.id, target, tone: tone(target), content: (
+      <button type="button" className={`rg-behavior${target === "pool" ? " rg-pool-chip" : ""}`} title={`${b.name}\n${b.description || "点击补充选择条件"}`}
+        data-behavior={b.id} aria-haspopup="dialog" onClick={() => setEditingPoolId(b.id)}>
+        <Icon size={16} /><span>{b.name}</span>
+      </button>
+    ) });
+  }
 
   return (
-    <div className="rg-page" data-expanded={wide && !!group} onDragEnd={() => setDragOverTarget(null)}>
-      <div className="rg-bar">
-        <div className="rg-pills" role="group" aria-label="派工组">
-          {config.groups.map((g) => (
-            <button key={g.id} type="button" className="rg-pill" aria-pressed={group?.id === g.id}
-              onClick={() => { setSelectedGroupId(g.id); setExpandedCardId(null); setPickerLaneId(null); }}>
-              <span className="rg-group-name">{g.name}</span>
-              {config.defaultGroupId === g.id ? <span className="rg-tag">默认</span> : <span className="rg-tag">{g.lanes.length} 列</span>}
-            </button>
-          ))}
-          <button type="button" className={config.groups.length ? "btn-ghost small" : "btn-primary small"} onClick={createGroup}><IconPlus />新建分组</button>
+    <div className="rg-page" data-expanded={wide && !!group}>
+      <SettingsPageActions>
+        <div className="rg-header">
+          <button type="button" className="rg-group" aria-label="切换或管理派工组" title={group?.name ?? "新建分组"} onClick={() => setPanel("groups")}>
+            <span>{group?.name ?? "派工组"}</span><ChevronDown size={15} />
+          </button>
+          {undoSnapshot && <button type="button" onClick={undoAi}>撤销 AI 生成</button>}
+          <button type="button" title="公用行为池" aria-label="公用行为池" onClick={() => setPanel("pool")}><LibraryBig /><span>行为池</span></button>
+          <button type="button" title="AI 生成配置" aria-label="AI 生成配置" onClick={() => setAiOpen(true)}><Sparkles /><span>AI 生成</span></button>
+          {group && <button type="button" className="rg-add" onClick={() => addLane(group)} title="添加模型" aria-label="添加模型"><Plus /><span>添加模型</span></button>}
         </div>
+      </SettingsPageActions>
+      {!aiOpen && !editing && !pickerLaneId && !panel && errorMessage}
+      {group ? <RoutingCanvas key={group.id} groupId={group.id} items={items} wide={wide} toggle={() => setWide(!wide)}
+        assign={(id, target) => assignBehavior(group, id, target)} help={() => setPanel("help")} /> :
+        <div className="rg-empty-group">
+          <h3>还没有派工组</h3>
+          <p>新建分组或用 AI 生成配置后，即可在主控任务和子会话中使用。</p>
+          <button type="button" className="btn-primary small" onClick={createGroup}>新建分组</button>
+        </div>}
+      <div className="rg-save-status" role="status">{saving ? "保存中…" : notice}</div>
 
-        <div className="rg-ops">
-          {undoSnapshot && <button type="button" className="btn-ghost small" onClick={undoAi}>撤销 AI 生成</button>}
-          <button type="button" className="btn-ghost small rg-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen((v) => !v)}><IconSparkle />AI 生成配置</button>
-        </div>
-      </div>
+      {panel === "help" && <Panel title="画布操作" close={() => setPanel(null)}>
+        <p>拖动模型、行为和 Bot 卡片调整位置。左键框选，按住 Shift 加选。滚轮缩放，按住中键或空格拖动画布。</p>
+        <p>将单个行为拖到模型、Bot 或「未分配」上更改去向。也可以点击行为选择去向。移动和撤销布局不改变分工。</p>
+        <p>主控任务与子会话共用模型、思考强度和 Fast。输入 @ 选择派工组，未指定时使用默认组。只有主控任务可把行为交给 Bot。</p>
+        <p>未匹配行为时由兜底模型处理。兜底模型不可用时按顺位选择。</p>
+      </Panel>}
 
-      {error && <div className="form-error" role="alert">{error}</div>}
-
-      {/* AI 生成配置面板 */}
-      {aiOpen && (
-        <div className="rg-ai-panel" aria-busy={aiBusy}>
-          <div className="rg-ai-head">
-            <h3 className="rg-section-title">生成派工配置</h3>
-            <button type="button" className="btn-ghost small" onClick={() => setAiOpen(false)}>收起</button>
+      {panel === "groups" && <Panel title="派工组" close={() => setPanel(null)}>
+        {errorMessage}
+        {config.groups.map(g => <button type="button" key={g.id} className="rg-choice rg-pill" aria-pressed={g.id === group?.id}
+          onClick={() => { setSelectedGroupId(g.id); setPanel(null); }}>
+          <span>{g.name}</span><small>{g.id === config.defaultGroupId ? "全局默认" : g.lanes.length + " 个模型"}</small>
+        </button>)}
+        <button type="button" className="btn-ghost small" onClick={createGroup}><Plus size={15} />新建分组</button>
+        {group && <>
+          <label>当前分组名称<input className="field" defaultValue={group.name} maxLength={ROUTING_NAME_MAX} key={group.id + group.name}
+            onBlur={e => renameGroup(group, e.target.value)} /></label>
+          <div className="rg-ops">
+            {config.defaultGroupId !== group.id && <button type="button" className="btn-ghost small" onClick={() => commit(cur => ({ ...cur, defaultGroupId: group.id }), "已设为全局默认组")}>设为默认</button>}
+            <button type="button" className="btn-ghost small soft-danger" onClick={() => { if (window.confirm(`删除派工组「${group.name}」？公用行为将保留。`)) deleteGroup(group); }}>删除此分组</button>
           </div>
+        </>}
+      </Panel>}
+
+      {options && group && <Panel title="模型设置" close={() => setOptionsId(null)}>
+        <ModelSummary info={infoFor(options)} />
+        <p>渠道 · {infoFor(options).channel}</p>
+        <button type="button" className="rg-choice" onClick={() => { setOptionsId(null); setModelDialogLaneId(options.id); }}>更换模型</button>
+        {options.isFallback ? <p>当前模型负责默认兜底。</p> :
+          <button type="button" className="rg-choice" onClick={() => { setFallback(group, options.id); setOptionsId(null); }}>设为兜底</button>}
+        <button type="button" className="btn-ghost small soft-danger" disabled={group.lanes.length < 2} onClick={() => removeLane(group, options.id)}>移除模型，退回所分配的行为</button>
+      </Panel>}
+
+      {(panel === "pool" || pickerLaneId) && <Panel title={pickerLaneId ? "分配行为" : "公用行为池"} close={() => { setPanel(null); setPickerLaneId(null); }}>
+        {errorMessage}
+        {pickerLaneId === BOT_TARGET && <p>主控派工时，Bot 使用自己的模型持卡执行。更换持卡人需要说明理由。Bot 不能兜底。</p>}
+        {!pickerLaneId && <p>各分组共享行为名称和选择条件。当前组还有 {unassigned.length} 项未分配。</p>}
+        {config.behaviors.map(b => {
+          const current = owner(b.id);
+          const l = group?.lanes.find(x => x.id === current);
+          return <button type="button" className="rg-choice" key={b.id} aria-pressed={current === pickerLaneId}
+            onClick={() => {
+              if (pickerLaneId && group) {
+                if (current !== pickerLaneId) assignBehavior(group, b.id, pickerLaneId);
+                else setPickerLaneId(null);
+              } else { setPanel(null); setEditingPoolId(b.id); }
+            }}>
+            <span>{b.name}<small>{b.description}</small></span>
+            <small>{l ? "顺位 " + (group!.lanes.indexOf(l) + 1) : current === BOT_TARGET ? "交给 Bot" : "未分配"}</small>
+          </button>;
+        })}
+        <button type="button" className="btn-ghost small" onClick={() => { setPickerLaneId(null); addBehaviorInPool(); }}><Plus size={15} />新建公用行为</button>
+      </Panel>}
+
+      {editing && <Panel title="公用行为" close={() => setEditingPoolId(null)}>
+        {errorMessage}
+        <label>行为名称（全局同步）<input className="field" defaultValue={editing.name} key={editing.id} maxLength={ROUTING_NAME_MAX}
+          onBlur={e => { const name = e.target.value.trim(); if (name && name !== editing.name) updateBehavior(editing.id, { name }); else e.target.value = editing.name; }} /></label>
+        <label>边界说明（主控与子会话共用）<textarea className="field" defaultValue={editing.description} rows={3}
+          onBlur={e => { const description = e.target.value.trim(); if (description !== editing.description) updateBehavior(editing.id, { description }); }} /></label>
+        {group && <>
+          <div className="rg-hint">分配给</div>
+          {group.lanes.map((l, i) => <button type="button" className="rg-choice" key={l.id} aria-pressed={owner(editing.id) === l.id}
+            onClick={() => { if (owner(editing.id) !== l.id) assignBehavior(group, editing.id, l.id); }}>
+            <small>顺位 {i + 1}</small><ModelSummary info={infoFor(l)} />{l.isFallback && <Star size={14} />}
+          </button>)}
+          <button type="button" className="rg-choice" aria-pressed={owner(editing.id) === BOT_TARGET}
+            onClick={() => { if (!routeFor(editing.id)) assignBehavior(group, editing.id, BOT_TARGET); }}><Bot size={17} />交给 Bot<small>仅用于主控任务</small></button>
+          {routeFor(editing.id) && <div className="rg-bots" role="group" aria-label={`「${editing.name}」交给哪个 Bot`}>
+            {bots.map(bot => <button type="button" key={bot.id} className="rg-choice" aria-pressed={routeFor(editing.id)?.botId === bot.id}
+              onClick={() => setRouteBot(group, editing.id, bot.id)}>
+              <BotAvatar botId={null} name={bot.name} avatar={bot.avatar} size={22} />{bot.name}
+              {routeBotIssue(bot, allProfiles) && <span className="rg-warning">{routeBotIssue(bot, allProfiles)}</span>}
+              <ModelSummary info={botInfo(bot)} />
+            </button>)}
+          </div>}
+          {owner(editing.id) !== "pool" && <button type="button" className="rg-choice" onClick={() => assignBehavior(group, editing.id, "pool")}><Inbox size={17} />移回公用行为池</button>}
+        </>}
+        <button type="button" className="btn-ghost small soft-danger" onClick={() => deleteBehaviorGlobal(editing)}>从所有分组删除行为</button>
+      </Panel>}
+
+      {aiOpen && <Panel title="生成派工配置" close={() => setAiOpen(false)}>
+        {errorMessage}
+        <div className="rg-ai-panel" aria-busy={aiBusy}>
           <label className="rg-ai-generator">
             <span>生成渠道</span>
             <select className="field" value={aiProfile?.id ?? ""} disabled={aiBusy || !aiProfiles.length} onChange={(e) => setAiProfileId(e.target.value)}>
               {!aiProfiles.length && <option value="">暂无可用的 Codex 或 Claude 渠道</option>}
-              {aiProfiles.map((profile) => {
-                const models = choices.get(profile.id)?.models ?? [];
-                const model = modelName(models.find((item) => item.isDefault) ?? models[0]);
-                return <option key={profile.id} value={profile.id}>{model ? `${profile.label} · ${model}` : profile.label}</option>;
-              })}
+              {aiProfiles.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
             </select>
           </label>
+          {aiProfile && <ModelSummary info={modelInfo(aiProfile.id, null, null, allProfiles, choices)} />}
           <textarea className="field" aria-label="模型分工要求" rows={3} maxLength={ROUTING_PROMPT_MAX} disabled={aiBusy} value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)}
             placeholder="用一句话描述分工，例如：架构设计与验收用 Claude 高思考，常规写代码交给 Codex，查资料和补单测用 DeepSeek。" />
           <div className="rg-ai-recipes" role="group" aria-label="分工示例">
@@ -401,252 +585,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
             </button>
           </div>
         </div>
-      )}
-
-      {/* 公用行为池 */}
-      <section className={`rg-pool${dragOverTarget === "pool" ? " drag-over" : ""}`} aria-labelledby="rg-pool-title"
-        onDragOver={(e) => { e.preventDefault(); setDragOverTarget("pool"); }}
-        onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverTarget((t) => (t === "pool" ? null : t)); }}
-        onDrop={(e) => group && handleDrop(e, group, "pool")}>
-        <div className="rg-pool-head">
-          <div className="rg-pool-heading">
-            <div className="rg-pool-title">
-              <h3 id="rg-pool-title" className="rg-section-title">公用行为池</h3>
-              <span className="rg-count">{group ? `本组未分配 ${unassigned.length} / 共 ${config.behaviors.length} 项` : `共 ${config.behaviors.length} 项`}</span>
-            </div>
-            <p className="rg-hint">所有分组共享。点击编辑，拖到模型或 Bot 卡片上分配。</p>
-          </div>
-          <button type="button" className="btn-ghost small" onClick={addBehaviorInPool}><IconPlus />新建公用行为</button>
-        </div>
-
-        <div className="rg-pool-items">
-          {unassigned.length ? unassigned.map((b) => (
-            <button key={b.id} type="button" className="rg-pool-chip" aria-expanded={editingPoolId === b.id} draggable
-              onClick={() => { setEditingPoolId((cur) => cur === b.id ? null : b.id); setExpandedCardId(null); }}
-              onDragStart={(e) => e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "behavior", id: b.id }))}
-              title="点击修改，拖动到下方任意模型列">
-              <span className="rg-grip"><Grip /></span>
-              <span>{b.name}</span>
-            </button>
-          )) : <span className="rg-hint">{config.behaviors.length ? "本组的公用行为已全部分配。" : "暂无公用行为，可在此新建。"}</span>}
-        </div>
-
-        {editingPoolItem && (
-          <div className="rg-pool-editor">
-            <label className="rg-field-col">
-              <span>行为名称（全局同步）</span>
-              <input className="field" defaultValue={editingPoolItem.name} key={`pn-${editingPoolItem.id}-${editingPoolItem.name}`}
-                onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== editingPoolItem.name && updateBehavior(editingPoolItem.id, { name: e.target.value.trim() })} />
-            </label>
-            <label className="rg-field-col">
-              <span>边界说明（主控与子会话共用）</span>
-              <textarea className="field" rows={2} defaultValue={editingPoolItem.description} key={`pd-${editingPoolItem.id}-${editingPoolItem.description}`}
-                onBlur={(e) => e.target.value.trim() !== editingPoolItem.description && updateBehavior(editingPoolItem.id, { description: e.target.value.trim() })} />
-            </label>
-            <div className="rg-ops">
-              <button type="button" className="btn-ghost small soft-danger" onClick={() => deleteBehaviorGlobal(editingPoolItem)}>删除</button>
-              <button type="button" className="btn-ghost small" onClick={() => setEditingPoolId(null)}>收起</button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {!group ? (
-        <div className="rg-empty-group">
-          <h3 className="rg-section-title">还没有派工组</h3>
-          <p className="rg-hint">新建分组或用 AI 生成配置后，即可在主控任务和子会话中使用派工组。</p>
-        </div>
-      ) : (
-        <section className="rg-board" aria-labelledby="rg-board-title">
-          <div className="rg-group-settings">
-            <label className="rg-group-field">
-              <span>分组名称</span>
-              <input className="field" defaultValue={group.name} key={`gn-${group.id}-${group.name}`}
-                onBlur={(e) => renameGroup(group, e.target.value)} />
-            </label>
-            <div className="rg-ops">
-              {config.defaultGroupId === group.id
-                ? <span className="rg-badge">全局默认组</span>
-                : <button type="button" className="btn-ghost small" onClick={() => commit((cur) => ({ ...cur, defaultGroupId: group.id }), `已将「${group.name}」设为全局默认`)}>设为默认</button>}
-              <button type="button" className="btn-ghost small soft-danger" onClick={() => deleteGroup(group)}>删除此分组</button>
-            </div>
-          </div>
-
-          <RoutingCanvas key={group.id} groupId={group.id} ids={[...group.lanes.map(l => l.id), BOT_TARGET]} add={() => addLane(group)} wide={wide} toggle={() => setWide(!wide)}>
-            {group.lanes.map((lane) => {
-              const profile: ModelProfile | undefined = allProfiles.find((p) => p.id === lane.profileId);
-              const catalog = choices.get(lane.profileId);
-              const models = catalog?.models ?? [];
-              const model = lane.model ? models.find((m) => m.id === lane.model) : (models.find((m) => m.isDefault) ?? models[0]);
-              const title = modelName(model) ?? lane.model ?? profile?.label ?? "选择模型";
-              const laneBehaviors = lane.behaviorIds.map((id) => config.behaviors.find((b) => b.id === id)).filter((x): x is RoutingBehavior => !!x);
-              const fastProps = {
-                fast: model?.fast,
-                value: lane.fast ?? catalog?.defaultFast,
-                onChange: (fast: boolean) => updateGroup(group.id, (cur) => ({ ...cur, lanes: cur.lanes.map((l) => l.id === lane.id ? { ...l, fast } : l) })),
-              };
-              const channelLabel = !profile || profile.unavailable ? `${profile?.label ?? lane.profileId}（不可用）` : profile.label;
-
-              return (
-                <article key={lane.id} className={`rg-lane${dragOverTarget === lane.id ? " drag-over" : ""}`} aria-label={title}
-                  onDragOver={(e) => { e.preventDefault(); setDragOverTarget(lane.id); }}
-                  onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverTarget((t) => (t === lane.id ? null : t)); }}
-                  onDrop={(e) => handleDrop(e, group, lane.id)}>
-                  <div className="rg-lane-head">
-                    <div className="rg-lane-top">
-                      <span className="rg-grip" title="拖动卡片"><Grip /></span>
-                      <button type="button" className="rg-model-btn" aria-haspopup="dialog" onClick={() => setModelDialogLaneId(lane.id)} title={`更换模型：${title}`}>
-                        <Mark profile={profile} small />
-                        <span className="rg-model-text">
-                          <span className="rg-model-main">{title}</span>
-                          {channelLabel !== title && <span className="rg-model-sub">{channelLabel}</span>}
-                        </span>
-                        <IconChevronDown />
-                      </button>
-                      <button type="button" className="btn-ghost small" aria-label="移除此列" title="移除此列" onClick={() => removeLane(group, lane.id)}><IconX /></button>
-                    </div>
-
-                    <div className="rg-lane-controls">
-                      {group.lanes.length > 1 && <label className="rg-order" title="主力兜底不可用时，按顺位寻找可用模型">
-                        顺位
-                        <select aria-label={`${title} 的备用顺位`} value={lane.id} onChange={e => reorderLane(group, lane.id, e.target.value)}>
-                          {group.lanes.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
-                        </select>
-                      </label>}
-                      {model?.efforts.length ? (
-                        <EffortPicker
-                          key={`${lane.id}/${lane.profileId}/${model.id}`}
-                          isGpt={profile?.runtime === "codex"} continuous={settings?.modelPrefs?.[lane.profileId]?.continuousMode === true}
-                          efforts={model.efforts}
-                          value={lane.effort ?? null}
-                          fallback={model.defaultEffort}
-                          modelLabel={title}
-                          fastControl={<FastToggle {...fastProps} iconOnly />}
-                          onChange={(effort) => updateGroup(group.id, (cur) => ({ ...cur, lanes: cur.lanes.map((l) => l.id === lane.id ? { ...l, effort } : l) }))}
-                          onOpen={() => {}}
-                          onModel={() => setModelDialogLaneId(lane.id)}
-                        />
-                      ) : (
-                        <span className="rg-hint">此型号无思考强度</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="rg-cards">
-                    <div className="rg-lane-meta">
-                      <span>{laneBehaviors.length} 项负责行为</span>
-                      {lane.isFallback
-                        ? <span className="rg-default">默认兜底</span>
-                        : <button type="button" className="btn-ghost small" onClick={() => setFallback(group, lane.id)}>设为兜底</button>}
-                    </div>
-                    {laneBehaviors.length ? laneBehaviors.map((b) => {
-                      const expanded = expandedCardId === b.id;
-                      return (
-                        <div key={b.id} className={`rg-card${expanded ? " expanded" : ""}`} draggable
-                          onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "behavior", id: b.id })); }}>
-                          <button type="button" className="rg-card-head" aria-expanded={expanded}
-                            onClick={() => { setExpandedCardId((cur) => cur === b.id ? null : b.id); setEditingPoolId(null); }}>
-                            <span className="rg-card-title">
-                              <span className="rg-grip"><Grip /></span>
-                              <span>{b.name}</span>
-                            </span>
-                            <span className="rg-card-chevron"><IconChevronDown /></span>
-                            {!expanded && <span className="rg-card-preview">{b.description || "点击补充选择此行为的条件"}</span>}
-                          </button>
-                          {expanded && (
-                            <div className="rg-card-body">
-                              <label className="rg-field-col">
-                                <span>行为名称（全局同步）</span>
-                                <input className="field" defaultValue={b.name} key={`cn-${b.id}-${b.name}`}
-                                  onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== b.name && updateBehavior(b.id, { name: e.target.value.trim() })} />
-                              </label>
-                              <label className="rg-field-col">
-                                <span>边界说明（主控与子会话共用）</span>
-                                <textarea className="field" rows={2} defaultValue={b.description} key={`cd-${b.id}-${b.description}`}
-                                  onBlur={(e) => e.target.value.trim() !== b.description && updateBehavior(b.id, { description: e.target.value.trim() })} />
-                              </label>
-                              <div className="rg-card-actions">
-                                <button type="button" className="btn-ghost small" onClick={() => assignBehavior(group, b.id, "pool")}>移回公用行为池</button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    }) : <div className="rg-empty-drop">拖入公用行为，或从下方选择</div>}
-                  </div>
-
-                  {pickerLaneId === lane.id ? (
-                    <div className="rg-picker">
-                      <div className="rg-picker-head">
-                        <span>从公用行为池选择（剩余 {unassigned.length} 项）</span>
-                        <button type="button" className="btn-ghost small" aria-label="收起行为选择" onClick={() => setPickerLaneId(null)}><IconX /></button>
-                      </div>
-                      {unassigned.length ? unassigned.map((b) => (
-                        <button key={b.id} type="button" className="rg-picker-item" onClick={() => assignBehavior(group, b.id, lane.id)}>
-                          <span className="rg-picker-name">{b.name}</span>
-                          <span className="rg-picker-desc">{b.description}</span>
-                        </button>
-                      )) : (
-                        <div className="rg-empty-drop">
-                          行为池已全部分配完毕，请在顶部「公用行为池」新建行为。
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <button type="button" className="btn-ghost small" onClick={() => setPickerLaneId(lane.id)}><IconPlus />从行为池添加</button>
-                  )}
-                </article>
-              );
-            })}
-
-            <article className={`rg-lane rg-bot-lane${dragOverTarget === BOT_TARGET ? " drag-over" : ""}`} aria-label="交给 Bot" data-testid="rg-bot-lane"
-              onDragOver={(e) => { e.preventDefault(); setDragOverTarget(BOT_TARGET); }}
-              onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverTarget((t) => (t === BOT_TARGET ? null : t)); }}
-              onDrop={(e) => handleDrop(e, group, BOT_TARGET)}>
-              <div className="rg-lane-head">
-                <h4 className="rg-bot-lane-title"><span className="rg-grip"><Grip /></span>交给 Bot <span className="rg-tag">{group.botRoutes?.length ?? 0} 条路线</span></h4>
-                <p className="rg-hint">这类活由 Bot 持卡，用它自己的模型。主控要换人或不用 Bot，必须写理由。兜底只能放在模型列。</p>
-              </div>
-              <div className="rg-cards">
-                {(group.botRoutes ?? []).map((route) => {
-                  const b = config.behaviors.find((x) => x.id === route.behaviorId);
-                  if (!b) return null;
-                  const bot = bots.find((x) => x.id === route.botId);
-                  const issue = routeBotIssue(bot, allProfiles);
-                  const model = bot ? bot.model ?? shortModel(allProfiles.find((p) => p.id === bot.profileId)) : "";
-                  return (
-                    <div key={b.id} className="rg-card rg-bot-row" data-unavailable={issue ? "" : undefined} data-testid="rg-bot-route" draggable title={issue ? `${issue}，派工会失败` : b.description}
-                      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "behavior", id: b.id })); }}>
-                      <div className="rg-bot-top">
-                        <span className="rg-grip"><Grip /></span>
-                        <span className="rg-card-title">{b.name}</span>
-                        <span className="rg-bot-arrow" aria-hidden="true">→</span>
-                        {bot && <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={18} />}
-                        <span className="rg-bot-name">{bot?.name ?? "已删除的 Bot"}</span>
-                        {model && <span className="rg-bot-model">· {model}</span>}
-                      </div>
-                      <div className="rg-bot-bottom">
-                        <select className="field rg-bot-select" aria-label={`「${b.name}」交给哪个 Bot`} value={route.botId} onChange={(e) => setRouteBot(group, b.id, e.target.value)}>
-                          {!bot && <option value={route.botId}>已删除的 Bot</option>}
-                          {bots.map((x) => {
-                            const why = routeBotIssue(x, allProfiles);
-                            return <option key={x.id} value={x.id}>{why ? `${x.name}（${why.replace(/^Bot /, "")}）` : x.name}</option>;
-                          })}
-                        </select>
-                        <button type="button" className="btn-ghost small" onClick={() => assignBehavior(group, b.id, "pool")}>移回公用行为池</button>
-                      </div>
-                      {issue && <span className="rg-bot-unavailable" role="note">{issue}，派工会失败</span>}
-                    </div>
-                  );
-                })}
-                {!group.botRoutes?.length && <div className="rg-empty-drop">{bots.length ? "把公用行为或模型列里的行为拖到这里" : "还没有 Bot，先在 Bot 页新建"}</div>}
-              </div>
-            </article>
-          </RoutingCanvas>
-        </section>
-      )}
-
-      <div className="rg-save-status" role="status">{saving ? "保存中…" : notice}</div>
+      </Panel>}
 
       {/* 工程同款 ModelDrawer 弹窗 */}
       {group && dialogLane && (
@@ -658,7 +597,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
               <h3 id="rg-model-dialog-title">选择模型</h3>
               <button type="button" className="btn-ghost small" aria-label="关闭模型选择" onClick={() => setModelDialogLaneId(null)}><IconX /></button>
             </div>
-            <ModelDrawer
+            <ModelDrawer showEffort
               profiles={pickable(allProfiles, dialogLane.profileId)}
               choices={choices}
               pick={{ profileId: dialogLane.profileId, model: dialogLane.model }}

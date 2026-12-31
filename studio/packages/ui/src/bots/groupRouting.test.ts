@@ -37,7 +37,7 @@ it("isolates project discussions from previous manual settings and preserves exa
   const project = { ...auto, project: true, mode: "all", method: "relay" } as const;
   expect(groupReplyRoute("当前进展？", members, project)).toMatchObject({ organize: "discuss", targets: [] });
   expect(groupReplyRoute("@审核员2 看看界面", members, project)).toMatchObject({ organize: "discuss", targets: ["b"] });
-  expect(groupReplyRoute("@审核员 检查，然后 @Build Bot 验证", members, project)).toMatchObject({ organize: "relay", targets: ["a","c"] });
+  expect(groupReplyRoute("@审核员 检查，然后 @Build Bot 验证", members, project)).toMatchObject({ organize: "discuss", targets: ["a","c"] });
   expect(groupReplyRoute("@everyone 一起看看", members, project)).toMatchObject({ organize: "discuss", targets: ["a","b","c"] });
   expect(groupReplyRoute("@已暂停 看看", members, project).missing).toBe(true);
   expect(groupReplyRoute("@审核员 @不收消息 看看", members, project).missing).toBe(true);
@@ -61,7 +61,7 @@ it("keeps manual routes and the ordinary owner fallback available outside projec
 
 it("checks channel and project eligibility before sending a batch", () => {
   const candidate = bot("b","审核员");
-  const project = {id:"p", name:"Demo", autoRecord:false, allowedBotIds:["b"]};
+  const project = {id:"p", name:"Demo", allowedBotIds:["b"]};
   expect(projectAllows(candidate, project)).toBe(true);
   expect(projectAllows(candidate, { ...project, allowedBotIds:["a"] })).toBe(false);
   expect(projectAllows({ ...candidate, preferences:{...DEFAULT_BOT_PREFERENCES, workProjectIds:[]} }, project)).toBe(false);

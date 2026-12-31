@@ -128,6 +128,8 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // The trigger may still own focus before the popover's toggle event. Let Escape dismiss that layer first.
+        if (content.current?.querySelector(".rg-page .effort-picker:popover-open")) return;
         if (searching) { setSearch(""); searchInput.current?.focus(); return; }
         onClose();
         return;

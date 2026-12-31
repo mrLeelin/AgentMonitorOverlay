@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ModelProfile, ProfileChoices } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
-import { useChoicesFor } from "../lib/choices.js";
+import { effortLabel, useChoicesFor } from "../lib/choices.js";
 import { commonPicks, isHiddenPick, normalPick, samePick, tileCount, type ModelPick } from "../lib/recents.js";
 import { pickable } from "../lib/profiles.js";
 import { Mark, ModelMenu, ModelTile, pickLabel } from "../chat/pickers.js";
@@ -87,12 +87,13 @@ export function ModelRow({
 
 /** The same master-detail catalog for new sessions and Bot settings (2026-12-16): left channel rail, right models pane
  *  so channels with identical model names never visually bleed into each other, even inside narrow Bot sidebars. */
-export function ModelDrawer({ profiles, choices, pick, onPick, note }: {
+export function ModelDrawer({ profiles, choices, pick, onPick, note, showEffort }: {
   profiles: readonly ModelProfile[];
   choices: ReadonlyMap<string, ProfileChoices | null>;
   pick: ModelPick;
   onPick(pick: ModelPick, isDefault: boolean): void;
   note?: string;
+  showEffort?: boolean;
 }) {
   const [viewingId, setViewingId] = useState<string>(() =>
     profiles.some((p) => p.id === pick.profileId) ? pick.profileId : (profiles[0]?.id ?? ""),
@@ -158,7 +159,9 @@ export function ModelDrawer({ profiles, choices, pick, onPick, note }: {
                   aria-pressed={samePick(pick, { profileId: activeProfile.id, model: null })}
                   onClick={() => onPick({ profileId: activeProfile.id, model: null }, true)}
                 >
+                  {showEffort && <Mark profile={activeProfile} small />}
                   <span className="drawer-model-name">默认</span>
+                  {showEffort && <small>思考默认</small>}
                   {samePick(pick, { profileId: activeProfile.id, model: null }) && (
                     <span className="drawer-model-check" aria-hidden="true">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
@@ -178,8 +181,10 @@ export function ModelDrawer({ profiles, choices, pick, onPick, note }: {
                     title={m.description}
                     onClick={() => onPick({ profileId: activeProfile.id, model: m.id }, !!m.isDefault)}
                   >
+                    {showEffort && <Mark profile={activeProfile} small />}
                     <div className="drawer-model-info">
                       <span className="drawer-model-name">{m.label}</span>
+                      {showEffort && <small>思考 {m.defaultEffort ? "默认 · " + effortLabel(m.defaultEffort) : activeChoices.effortsPending || m.efforts.length ? "默认" : "不支持"}</small>}
                       {m.description && <span className="drawer-model-desc">{m.description}</span>}
                     </div>
                     <span className="drawer-model-state" aria-hidden="true">
