@@ -69,6 +69,7 @@
       { "label": "任务名片的交付与验收入口", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "task-delivery-review-open" },
       { "label": "人工拖动完成与普通对话保留交付", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "patchTask(id:" },
       { "label": "自动拆分与依赖启动", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "startReady():" },
+      { "label": "共享 Unity 工单给完整验收目录的负责卡补齐同级元数据路径", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "function includeFixtureMeta(" },
       { "label": "任务交付面板", "path": "studio/packages/ui/src/task/TaskWorkflow.tsx", "anchor": "export function TaskWorkflow" },
       { "label": "总主控待审提示、团队样式验收窗口与执行卡反向提示", "path": "studio/packages/ui/src/task/RootDeliveryReview.tsx", "anchor": "export function RootDeliveryNotice" },
       { "label": "验收卡中的完成条件、验证证据与人工验证动作", "path": "studio/packages/ui/src/task/AcceptanceChecks.tsx", "anchor": "export function AcceptanceChecks" },

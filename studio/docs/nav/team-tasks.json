@@ -45,6 +45,8 @@
       { "label": "原单链接与猩球工单适配", "path": "studio/packages/host/src/features/teamtasks/board.ts", "anchor": "export class TeamBoardHost" },
       { "label": "Bot 接单与验收回写", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "export class PlaneBotJobs" },
       { "label": "单执行卡提前验收与失败退回", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async advanceEarly(" },
+      { "label": "主控一次复核与同版自动生成报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async decideEarly(" },
+      { "label": "工单 Unity 运行阶段与主控复核状态", "path": "studio/packages/ui/src/teamtasks/unityEvidence.ts", "anchor": "export function unityStage(" },
       { "label": "工单候选冻结与最终合并树核对", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "async prepareEarly(" },
       { "label": "同版运行证据绑定整单交付", "path": "studio/packages/host/src/features/unity/shared-review.ts", "anchor": "bindCandidate(candidate:" },
       { "label": "接单首条消息和续派的执行范围", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "function planeExecutionInstruction(" },
